@@ -1,5 +1,6 @@
 'use client';
-import { GoHintsContext } from "@/shared/shortcuts/context";
+import { DialogScope } from "@altitutor/ui";
+import { GoHintsContext, type PaletteModifier } from "@/shared/shortcuts/context";
 import { GoHint } from "@/shared/shortcuts/GoHint";
 
 import { AdminToolbarViewsProvider } from '@/features/quick-filters/components/ToolbarViewsService';
@@ -8,7 +9,8 @@ import { useUnreadConversationCount } from '@/features/messages/api/queries';
 import { useUnreadMailCount } from '@/features/email/api/client';
 import { ProfileMenu } from '@/shared/components/layouts/ProfileMenu';
 import { MobileSidebar } from '@/shared/components/layouts/MobileSidebar';
-import { AccessoryPanelLayout } from '@/shared/components/accessory-panel/AccessoryPanelLayout';
+import { adminPageHeaderClass } from "@/shared/components/adminPageHeaderStyle";
+import { EmbeddedPaneEvents, PaneWorkspace, useEmbeddedPane } from "@/shared/components/pane-workspace/PaneWorkspace";
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { AdminPageActionsTarget } from '@/shared/components/AdminPageActions';
@@ -16,11 +18,19 @@ import Link from 'next/link';
 import { usePaneNavigation, accessoryDestination } from '@/shared/hooks/usePaneNavigation';
 import { usePathname } from 'next/navigation';
 import { ChevronDown } from 'lucide-react';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@altitutor/ui';
+import {
+  Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSub,
+  DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
+  Tooltip, TooltipContent, TooltipProvider, TooltipTrigger,
+} from '@altitutor/ui';
+import { useAuthStore } from '@/shared/lib/supabase/auth';
+import { requestPane } from '@/shared/components/pane-workspace/pane-routing';
+import { SidebarPreferencesDialog } from '@/features/sidebar/SidebarPreferencesDialog';
+import { defaultSidebarPreferences, orderSidebarEntries, setSidebarVisibility, sidebarChildKey, sidebarEntries, sidebarPreferencesSchema, type SidebarPreferences } from '@/features/sidebar/preferences';
 import { cn, navLinkActiveStyles, navLinkInactiveStyles } from '@/shared/utils/index';
 import { ScrollArea } from '@altitutor/ui';
-import { useQuickActions } from '@/shared/contexts/QuickActionsContext';
-import { useQueryClient } from '@tanstack/react-query';
+import { QuickActionsProvider, useQuickActions } from '@/shared/contexts/QuickActionsContext';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useToast } from '@altitutor/ui';
 import { CheckInBookSessionModal } from '@/features/sessions/components/CheckInBookSessionModal';
 import { payTiersKeys } from '@/features/pay-tiers/api/queryKeys';
@@ -38,7 +48,7 @@ import { useCurrentStaff } from '@/shared/hooks';
 import { useMobileMenu } from '@/shared/contexts/MobileMenuContext';
 import { Breadcrumb, AdminUrlSyncBoundary, Navbar } from '@/shared/components';
 import { useBreadcrumbs } from '@/shared/hooks/useBreadcrumbs';
-import { useAdminShell } from '@/shared/contexts/AdminShellContext';
+import { adminSidebarWidth, useAdminShell } from '@/shared/contexts/AdminShellContext';
 import { SettingsNavMenu } from '@/features/settings/SettingsNavMenu';
 import { isSettingsRoute } from '@/features/settings/settings-nav';
 import { invalidateCheckInSurfaces } from '@/shared/lib/query-invalidation';
@@ -117,36 +127,47 @@ function NavSectionHeading({ title }: { title: string }) {
   );
 }
 
-const isNavItemActive = (
-  pathname: string,
-  item: Extract<NavItem, { type?: "link" }>,
-) => {
-  if (item.title === "Dashboard") {
-    return pathname === "/dashboard" || pathname.startsWith("/dashboard/");
-  }
-  if (item.href.startsWith("/ucat/")) {
-    return pathname === item.href || pathname.startsWith(`${item.href}/`);
-  }
-  return pathname === item.href;
-};
+const ActivePanePath = React.createContext<string | null>(null);
 
-function useSectionExpanded(pathname: string, href: string) {
-  const [expanded, setExpanded] = useState(() => pathname.startsWith(href));
+const isNavItemActive = (pathname: string, item: Extract<NavItem, { type?: "link" }>) =>
+  pathname === item.href || pathname.startsWith(`${item.href}/`);
+
+function useSectionExpanded(active: boolean) {
+  const [expanded, setExpanded] = useState(active);
   useEffect(() => {
-    if (pathname === href || pathname.startsWith(`${href}/`)) {
-      setExpanded(true);
-    }
-  }, [href, pathname]);
+    if (active) setExpanded(true);
+  }, [active]);
   return [expanded, () => setExpanded((current) => !current)] as const;
 }
 
 function childNavActive(
   pathname: string,
-  parentHref: string,
   childHref: string,
 ) {
-  if (childHref === parentHref) return pathname === parentHref;
   return pathname === childHref || pathname.startsWith(`${childHref}/`);
+}
+
+function SidebarSignals({
+  href,
+  label,
+  collapsed = false,
+  children,
+}: {
+  href: string;
+  label: string;
+  collapsed?: boolean;
+  children?: React.ReactNode;
+}) {
+  return (
+    <span className={collapsed ? "contents" : "ml-auto hidden shrink-0 items-center gap-1.5 has-[>span:not(:empty)]:flex"}>
+      <span className={collapsed ? "absolute right-0.5 top-0 empty:hidden" : "inline-flex empty:hidden"}>
+        {children}
+      </span>
+      <span className={collapsed ? "absolute bottom-0 left-0.5 empty:hidden" : "inline-flex empty:hidden"}>
+        <GoHint href={href} label={label} />
+      </span>
+    </span>
+  );
 }
 
 function ExpandableNavGroup({
@@ -154,6 +175,7 @@ function ExpandableNavGroup({
   pathname,
   collapsed = false,
   counts,
+  visibleChildren,
 }: {
   item: Extract<NavItem, { type?: "link" }> & {
     children: { title: string; href: string }[];
@@ -161,10 +183,16 @@ function ExpandableNavGroup({
   pathname: string;
   collapsed?: boolean;
   counts: ReconciliationCounts;
+  visibleChildren: { title: string; href: string }[];
 }) {
-  const activePath = item.href === '/billing' && pathname.startsWith('/invoices/') ? '/billing/invoices' : pathname;
-  const [expanded, toggleExpanded] = useSectionExpanded(activePath, item.href);
-  const active = activePath === item.href || activePath.startsWith(`${item.href}/`);
+  const activePath = pathname.replace(/^\/invoices(?=\/|$)/, "/billing/invoices")
+    .replace(/^\/notes(?=\/|$)/, "/documents");
+  const active =
+    activePath === item.href ||
+    activePath.startsWith(`${item.href}/`) ||
+    item.children.some((child) => childNavActive(activePath, child.href));
+  const [expanded, toggleExpanded] = useSectionExpanded(active);
+  const goHints = React.useContext(GoHintsContext);
   const Icon = item.icon;
   const queues = sidebarReconciliationQueues[item.href];
 
@@ -175,6 +203,8 @@ function ExpandableNavGroup({
           <TooltipTrigger asChild>
             <Link
               href={item.href}
+              data-sidebar-entry={item.href}
+              aria-current={active ? "page" : undefined}
               prefetch={false}
               className={cn(
                 "relative flex items-center justify-center rounded-md px-0 py-2 text-sm",
@@ -183,7 +213,9 @@ function ExpandableNavGroup({
             >
               <Icon className="h-6 w-6" />
               <span className="sr-only">{item.title}</span>
-              {queues && <ReconciliationCountBadge queues={queues} counts={counts} className="absolute right-0.5 top-0 text-[10px]" />}
+              <SidebarSignals href={item.href} label={item.title} collapsed>
+                {queues && <ReconciliationCountBadge queues={queues} counts={counts} className="text-[10px]" />}
+              </SidebarSignals>
             </Link>
           </TooltipTrigger>
           <TooltipContent side="right" sideOffset={10} className="max-w-sm whitespace-pre-line">
@@ -197,6 +229,7 @@ function ExpandableNavGroup({
   return (
     <div className="space-y-0.5">
       <div
+        data-sidebar-entry={item.href}
         className={cn(
           "flex items-center rounded-md text-sm",
           active ? navLinkActiveStyles : navLinkInactiveStyles,
@@ -205,20 +238,21 @@ function ExpandableNavGroup({
         <Link
           href={item.href}
           prefetch={false}
-          className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2"
+          className="flex min-w-0 flex-1 items-center gap-3 py-2 pl-3"
         >
           <Icon className="h-5 w-5 shrink-0" />
           <span className="truncate">{item.title}</span>
-          <GoHint href={item.href} />
-          {queues && <ReconciliationCountBadge queues={queues} counts={counts} className="ml-auto" />}
+          <SidebarSignals href={item.href} label={item.title}>
+            {queues && <ReconciliationCountBadge queues={queues} counts={counts} />}
+          </SidebarSignals>
         </Link>
-        <button
+        {visibleChildren.length > 0 && <button
           type="button"
           aria-expanded={expanded}
           aria-label={
             expanded ? `Collapse ${item.title}` : `Expand ${item.title}`
           }
-          className="mr-1 rounded p-1 text-muted-foreground hover:text-foreground"
+          className="mx-1 shrink-0 rounded p-1 text-muted-foreground hover:text-foreground"
           onClick={toggleExpanded}
         >
           <ChevronDown
@@ -227,24 +261,28 @@ function ExpandableNavGroup({
               expanded ? "rotate-0" : "-rotate-90",
             )}
           />
-        </button>
+        </button>}
       </div>
-      <SidebarExpandablePanel expanded={expanded}>
+      <SidebarExpandablePanel expanded={visibleChildren.length > 0 && (expanded || goHints)}>
         <div className="ml-4 space-y-0.5 border-l border-border pl-2">
-          {item.children.map((child) => (
+          {visibleChildren.map((child) => (
             <Link
               key={child.href}
               href={child.href}
+              data-sidebar-entry={sidebarChildKey(item.href, child.href)}
+              aria-current={childNavActive(activePath, child.href) ? "page" : undefined}
               prefetch={false}
               className={cn(
-                "flex items-center rounded-md px-2 py-1.5 text-sm",
-                childNavActive(activePath, item.href, child.href)
+                "flex items-center gap-2 rounded-md py-1.5 pl-2 pr-8 text-sm",
+                childNavActive(activePath, child.href)
                   ? navLinkActiveStyles
                   : navLinkInactiveStyles,
               )}
             >
-              {child.title}
-              {sidebarReconciliationQueues[child.href] && <ReconciliationCountBadge queues={sidebarReconciliationQueues[child.href]} counts={counts} className="ml-auto" />}
+              <span className="truncate">{child.title}</span>
+              <SidebarSignals href={child.href} label={child.title}>
+                {sidebarReconciliationQueues[child.href] && <ReconciliationCountBadge queues={sidebarReconciliationQueues[child.href]} counts={counts} />}
+              </SidebarSignals>
             </Link>
           ))}
         </div>
@@ -262,12 +300,54 @@ function AdminNavMenu({
 }) {
   const { router: paneRouter } = usePaneNavigation();
   const { collapsedGroups } = useAdminShell();
-  const pathname = usePathname();
+  const currentPath = usePathname();
+  const pathname = React.useContext(ActivePanePath) ?? currentPath;
   const { data: unreadMessages = 0 } = useUnreadConversationCount();
   const { data: unreadMail = 0 } = useUnreadMailCount();
   const counts = useReconciliationCounts();
+  const { user } = useAuthStore();
+  const queryClient = useQueryClient();
+  const queryKey = ['admin-sidebar-preferences', user?.id] as const;
+  const query = useQuery({
+    queryKey,
+    enabled: Boolean(user?.id),
+    queryFn: () => loadSidebarPreferences(),
+    staleTime: 60_000,
+  });
+  const save = useMutation({
+    mutationFn: (next: SidebarPreferences) => loadSidebarPreferences(next),
+    onSuccess: (next) => queryClient.setQueryData(queryKey, next),
+  });
+  const preferences = query.data ?? defaultSidebarPreferences;
   const sections = groupNavItems(navItems);
   const goHints = React.useContext(GoHintsContext);
+  const [draft, setDraft] = useState<SidebarPreferences | null>(null);
+  const [contextMenu, setContextMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const contextEntry = sidebarEntries.find(({ id }) => id === contextMenu?.id);
+  const children = navItems.find((item): item is NavLink => item.type !== 'heading' && item.href === contextEntry?.id)?.children;
+  const canEdit = query.isSuccess && !save.isPending;
+  const hiddenEntries = sidebarEntries.filter(({ id }) => preferences.hidden.includes(id));
+  const openInNewPane = (href: string) => {
+    requestPane('open', href);
+    onAccessoryNavigate?.();
+  };
+  const customise = () => setDraft(preferences);
+  const setVisible = (id: string, visible: boolean) => {
+    if (!canEdit) return;
+    save.mutate(setSidebarVisibility(preferences, id, visible), {
+      onError: () => toast({ title: 'Could not save sidebar preferences.', variant: 'destructive' }),
+    });
+  };
+  const { toast } = useToast();
+
+  function openContextMenu(event: React.MouseEvent<HTMLDivElement>) {
+    const item = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-sidebar-entry]') : null;
+    const id = item?.dataset.sidebarEntry;
+    if (!item || !id) return;
+    event.preventDefault();
+    const rect = item.getBoundingClientRect();
+    setContextMenu({ id, x: event.clientX || rect.left, y: event.clientY || rect.bottom });
+  }
 
   const openAccessory = (event: React.MouseEvent, href: string) => {
     if (!accessoryDestination(href)) return;
@@ -277,13 +357,15 @@ function AdminNavMenu({
   };
 
   return (
-    <>
+    <div className="contents" onContextMenu={openContextMenu}>
       {sections.map((section) => {
         const sectionExpanded =
           goHints || collapsed ||
           !section.title ||
           !collapsedGroups.includes(section.title);
-        const links = section.items.map((item) => {
+        const links = orderSidebarEntries(section.items, preferences.order, (item) => item.href)
+          .filter((item) => !preferences.hidden.includes(item.href))
+          .map((item) => {
           const Icon = item.icon;
           const itemHref = item.href;
           if (item.children?.length) {
@@ -294,6 +376,8 @@ function AdminNavMenu({
                 pathname={pathname}
                 collapsed={collapsed}
                 counts={counts}
+                visibleChildren={orderSidebarEntries(item.children, preferences.order, (child) => sidebarChildKey(item.href, child.href))
+                  .filter((child) => !preferences.hidden.includes(sidebarChildKey(item.href, child.href)))}
               />
             );
           }
@@ -306,15 +390,17 @@ function AdminNavMenu({
           const link = (
             <Link
               href={itemHref}
+              data-sidebar-entry={itemHref}
               onClick={(event) => openAccessory(event, itemHref)}
               prefetch={false}
               aria-label={linkLabel}
+              aria-current={isNavItemActive(pathname, item) ? "page" : undefined}
               className={cn(
-                "relative flex items-center gap-3 rounded-md px-3 py-2 text-sm",
+                "relative flex items-center gap-3 rounded-md py-2 pl-3 pr-8 text-sm",
                 isNavItemActive(pathname, item)
                   ? navLinkActiveStyles
                   : navLinkInactiveStyles,
-                collapsed && "justify-center px-0",
+                collapsed && "justify-center pl-0 pr-0",
               )}
             >
               <Icon className={cn("size-5 shrink-0", collapsed && "size-6")} aria-hidden />
@@ -325,16 +411,17 @@ function AdminNavMenu({
                   {item.title}
                 </span>
               )}
-              <GoHint href={itemHref} />
-              {count > 0 ? (
-                <RedCountBadge
-                  count={collapsed && count > 99 ? '99+' : count}
-                  tooltip={`${count} ${countLabel}`}
-                  className={cn(
-                    collapsed ? "absolute right-0.5 top-0 text-[10px]" : "ml-auto",
-                  )}
-                />
-              ) : sidebarReconciliationQueues[itemHref] ? <ReconciliationCountBadge queues={sidebarReconciliationQueues[itemHref]} counts={counts} className={collapsed ? "absolute right-0.5 top-0 text-[10px]" : "ml-auto"} /> : null}
+              <SidebarSignals href={itemHref} label={item.title} collapsed={collapsed}>
+                {count > 0 ? (
+                  <RedCountBadge
+                    count={collapsed && count > 99 ? "99+" : count}
+                    tooltip={`${count} ${countLabel}`}
+                    className={collapsed ? "text-[10px]" : undefined}
+                  />
+                ) : sidebarReconciliationQueues[itemHref] ? (
+                  <ReconciliationCountBadge queues={sidebarReconciliationQueues[itemHref]} counts={counts} className={collapsed ? "text-[10px]" : undefined} />
+                ) : null}
+              </SidebarSignals>
             </Link>
           );
 
@@ -373,8 +460,60 @@ function AdminNavMenu({
           </div>
         );
       })}
-    </>
+      {sections.every((section) => section.items.every((item) => preferences.hidden.includes(item.href))) && (
+        <Button variant="ghost" size="sm" disabled={!canEdit} onClick={customise}>Customise sidebar</Button>
+      )}
+      <DropdownMenu open={contextMenu !== null} onOpenChange={(open) => { if (!open) setContextMenu(null); }} modal={false}>
+        <DropdownMenuTrigger asChild>
+          <span tabIndex={-1} aria-hidden className="pointer-events-none fixed size-px"
+            style={{ left: contextMenu?.x, top: contextMenu?.y }} />
+        </DropdownMenuTrigger>
+        {contextEntry && (
+          <DropdownMenuContent align="start" onCloseAutoFocus={(event) => event.preventDefault()}>
+            {children?.length ? (
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger>Open</DropdownMenuSubTrigger>
+                <DropdownMenuSubContent>
+                  {children.map((child) => <DropdownMenuItem key={child.href} onSelect={() => {
+                    paneRouter.push(child.href);
+                    onAccessoryNavigate?.();
+                  }}>{child.title}</DropdownMenuItem>)}
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
+            ) : null}
+            <DropdownMenuItem onSelect={() => openInNewPane(contextEntry.href)}>Open in new pane</DropdownMenuItem>
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger disabled={!canEdit}>Visibility</DropdownMenuSubTrigger>
+              <DropdownMenuSubContent>
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger disabled={!hiddenEntries.length}>Show</DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent>
+                    {hiddenEntries.map((entry) => <DropdownMenuItem key={entry.id} onSelect={() => setVisible(entry.id, true)}>
+                      {entry.parent ? `${sidebarEntries.find(({ id }) => id === entry.parent)?.title} › ` : ''}{entry.title}
+                    </DropdownMenuItem>)}
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+                <DropdownMenuItem onSelect={() => setVisible(contextEntry.id, false)}>Hide</DropdownMenuItem>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+            <DropdownMenuItem disabled={!canEdit} onSelect={customise}>Customise sidebar</DropdownMenuItem>
+          </DropdownMenuContent>
+        )}
+      </DropdownMenu>
+      {draft && <SidebarPreferencesDialog preferences={draft} saving={save.isPending}
+        onSave={async (next) => { await save.mutateAsync(next); }} onClose={() => setDraft(null)} />}
+    </div>
   );
+}
+
+async function loadSidebarPreferences(preferences?: SidebarPreferences) {
+  const response = await fetch('/api/sidebar/preferences', preferences ? {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(preferences),
+  } : undefined);
+  if (!response.ok) throw new Error('Sidebar preferences are unavailable.');
+  return sidebarPreferencesSchema.parse(await response.json());
 }
 
 function ShellNav({
@@ -384,9 +523,10 @@ function ShellNav({
   collapsed?: boolean;
   onAccessoryNavigate?: () => void;
 }) {
-  const pathname = usePathname();
+  const primaryPath = usePathname();
+  const pathname = React.useContext(ActivePanePath) ?? primaryPath;
   if (isSettingsRoute(pathname))
-    return <SettingsNavMenu collapsed={collapsed} />;
+    return <SettingsNavMenu collapsed={collapsed} activePath={pathname} />;
   return (
     <AdminNavMenu
       collapsed={collapsed}
@@ -421,8 +561,7 @@ function SidebarNav({ className, collapsed, ...props }: SidebarNavProps) {
     <div
       data-admin-sidebar
       className={cn(
-        "hidden md:flex shrink-0 flex-col bg-card h-[calc(100dvh-var(--navbar-height))] transition-all duration-300",
-        collapsed ? "w-[70px]" : "w-[250px]",
+        "hidden h-full w-[var(--admin-sidebar-width)] shrink-0 flex-col overflow-hidden bg-card transition-[width] duration-200 ease-out motion-reduce:transition-none md:flex",
         className,
       )}
       {...props}
@@ -440,7 +579,7 @@ function SidebarNav({ className, collapsed, ...props }: SidebarNavProps) {
   );
 }
 
-function AdminLayoutContent({ children }: { children: React.ReactNode }) {
+function QuickActionDialogs({ onlyWhenOpen = false }: { onlyWhenOpen?: boolean }) {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const {
@@ -471,11 +610,121 @@ function AdminLayoutContent({ children }: { children: React.ReactNode }) {
     checkInPrefill,
     closeCheckInModal,
   } = useQuickActions();
+  const { data: currentStaff } = useCurrentStaff();
+  if (!currentStaff?.id || (onlyWhenOpen && ![
+    isTutorLogModalOpen, isLogAbsenceDialogOpen, isLogStaffAbsenceDialogOpen,
+    isAnnouncementsModalOpen, isBookingModalOpen, isCreateTaskDialogOpen,
+    isCreateIssueDialogOpen, isCreateProjectDialogOpen, isCheckInModalOpen,
+  ].some(Boolean))) return null;
+
+  return (
+    <>
+      <LogSessionModal
+        isOpen={isTutorLogModalOpen}
+        onClose={closeTutorLogModal}
+        currentStaffId={currentStaff.id}
+        adminMode={true}
+      />
+      <LogAbsenceDialog
+        isOpen={isLogAbsenceDialogOpen}
+        onClose={closeLogAbsenceDialog}
+        staffId={currentStaff.id}
+      />
+      <LogStaffAbsenceDialog
+        isOpen={isLogStaffAbsenceDialogOpen}
+        onClose={closeLogStaffAbsenceDialog}
+        staffId={currentStaff.id}
+      />
+      <AnnouncementsModal
+        isOpen={isAnnouncementsModalOpen}
+        initialStudentIds={announcementStudentIds}
+        initialStaffIds={announcementStaffIds}
+        onClose={closeAnnouncementsModal}
+      />
+      {bookingSessionType === "STAFF_INTERVIEW" ? (
+        <StaffInterviewBookSessionModal
+          isOpen={isBookingModalOpen}
+          onClose={closeBookingModal}
+          onBookingCreated={closeBookingModal}
+          initialPhone={bookingPrefill?.initialStaffPhone}
+        />
+      ) : (
+        bookingSessionType && (
+          <BookSessionModal
+            isOpen={isBookingModalOpen}
+            onClose={closeBookingModal}
+            sessionType={bookingSessionType}
+            onBookingCreated={closeBookingModal}
+            initialStudentId={bookingPrefill?.initialStudentId}
+            initialParent={bookingPrefill?.initialParent}
+            initialCreateStudent={bookingPrefill?.createNewStudent}
+          />
+        )
+      )}
+      <CreateTaskDialog
+        reference={taskReference}
+        isOpen={isCreateTaskDialogOpen}
+        onClose={closeCreateTaskDialog}
+      />
+      <CreateIssueDialog
+        reference={issueReference}
+        isOpen={isCreateIssueDialogOpen}
+        onClose={closeCreateIssueDialog}
+      />
+      <CreateProjectDialog
+        isOpen={isCreateProjectDialogOpen}
+        onClose={closeCreateProjectDialog}
+      />
+      <CheckInBookSessionModal
+        isOpen={isCheckInModalOpen}
+        onClose={closeCheckInModal}
+        sessionType={checkInSessionType}
+        initialPrefill={checkInPrefill}
+        onCreated={(sessionId, staffIds) => {
+          void invalidateCheckInSurfaces(queryClient);
+          if (checkInSessionType === "CHECK_IN") {
+            for (const staffId of staffIds) {
+              void queryClient.invalidateQueries({
+                queryKey: payTiersKeys.staffProgress(staffId),
+              });
+              void queryClient.invalidateQueries({
+                queryKey: payTiersKeys.staffCheckIns(staffId),
+              });
+            }
+            void queryClient.invalidateQueries({
+              queryKey: payTiersKeys.staffSummaries(),
+            });
+          }
+          closeCheckInModal();
+          toast({
+            title:
+              checkInSessionType === "ADMIN_MEETING"
+                ? "Admin meeting scheduled"
+                : "Check-in scheduled",
+            description: "Session was created.",
+            action: {
+              label: "View session",
+              onClick: () =>
+                window.dispatchEvent(
+                  new CustomEvent("open-session-modal", {
+                    detail: { id: sessionId },
+                  }),
+                ),
+            },
+            duration: 12_000,
+          });
+        }}
+      />
+    </>
+  );
+}
+
+function AdminLayoutContent({ children }: { children: React.ReactNode }) {
+  const embeddedPane = useEmbeddedPane();
   const { sidebarCollapsed: collapsed } = useAdminShell();
   const { isOpen: isMobileMenuOpen, close: closeMobileMenu } = useMobileMenu();
   const { isOpen: isCommandPaletteOpen, close: closeCommandPalette } =
     useCommandPalette();
-  const { data: currentStaff } = useCurrentStaff();
   const breadcrumbs = useBreadcrumbs();
   const pathname = usePathname();
   const [actionsTarget, setActionsTarget] = useState<HTMLDivElement | null>(
@@ -487,155 +736,80 @@ function AdminLayoutContent({ children }: { children: React.ReactNode }) {
     () => ({ primary: actionsTarget, secondary: secondaryActionsTarget }),
     [actionsTarget, secondaryActionsTarget],
   );
+  const [activePanePath, setActivePanePath] = useState<string | null>(null);
+  const [peerGoHintsActive, setPeerGoHintsActive] = useState(false);
+  const [peerPaletteModifier, setPeerPaletteModifier] = useState<PaletteModifier>(null);
+  const [tabsTarget, setTabsTarget] = useState<HTMLDivElement | null>(null);
   const showBreadcrumbs =
+    pathname !== "/messages" &&
+    pathname !== "/email" &&
+    !/^\/(tasks|issues|projects|documents|notes|email)\/[^/]+$/.test(pathname) &&
     !/^\/subjects\/[^/]+\/topics\/[^/]+$/.test(pathname) &&
     !/^\/(students|parents|staff|classes|sessions|invoices|subjects|topics|admin-shifts)\/[^/]+$/.test(
       pathname,
     );
 
+  const wrapWorkspace = (content: React.ReactNode) => embeddedPane
+    ? content
+    : <PaneWorkspace tabsTarget={tabsTarget} onActivePathChange={setActivePanePath} onPeerGoHintsChange={setPeerGoHintsActive} onPeerPaletteChange={setPeerPaletteModifier}>{content}</PaneWorkspace>;
+
   return (
     <AdminToolbarViewsProvider>
-      <AdminShortcuts>
-        <Navbar />
-        <MobileMenu isOpen={isMobileMenuOpen} onClose={closeMobileMenu} />
-        <CommandPaletteModal
-          isOpen={isCommandPaletteOpen}
-          onClose={closeCommandPalette}
-        />
-        <div className="mt-[var(--navbar-height)] flex h-[calc(100dvh-var(--navbar-height))] overflow-hidden bg-card">
-          <SidebarNav collapsed={collapsed} />
-          <AccessoryPanelLayout>
-            <div
-              data-admin-main
-              className="relative flex h-full min-h-0 flex-col overflow-hidden rounded-tl-2xl rounded-tr-2xl bg-background ring-1 ring-border/70"
-            >
-              {showBreadcrumbs && (
+      <AdminShortcuts peerGoHintsActive={peerGoHintsActive} peerPaletteModifier={peerPaletteModifier}>
+        <ActivePanePath.Provider value={activePanePath}>
+        <div className="flex h-dvh flex-col overflow-hidden bg-card" style={{ "--admin-sidebar-width": `${collapsed ? adminSidebarWidth.collapsed : adminSidebarWidth.expanded}px` } as React.CSSProperties}>
+        {embeddedPane ? <EmbeddedPaneEvents /> : <Navbar tabsRef={setTabsTarget} />}
+        {!embeddedPane && <MobileMenu isOpen={isMobileMenuOpen} onClose={closeMobileMenu} />}
+        <QuickActionsProvider>
+          {!embeddedPane && (
+            <CommandPaletteModal
+              isOpen={isCommandPaletteOpen}
+              onClose={closeCommandPalette}
+            />
+          )}
+          <QuickActionDialogs onlyWhenOpen />
+        </QuickActionsProvider>
+        <div data-admin-workspace-row data-admin-embedded-pane={embeddedPane || undefined} className={cn("flex min-h-0 flex-1 overflow-hidden", embeddedPane && "flex-col")}>
+          {!embeddedPane && <SidebarNav collapsed={collapsed} />}
+          {wrapWorkspace(
+            <DialogScope>
+              <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
                 <div
-                  data-admin-page-header
-                  className="flex min-h-16 shrink-0 flex-wrap items-center justify-between gap-3 border-b px-6 py-3"
+                  data-admin-main
+                  className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background"
                 >
-                  <Breadcrumb
-                    items={breadcrumbs}
-                    className="mb-0 min-w-0 flex-1"
-                  />
-                  <div
-                    ref={setSecondaryActionsTarget}
-                    className="flex max-w-full flex-wrap items-center gap-2"
-                  />
-                  <div
-                    ref={setActionsTarget}
-                    className="flex max-w-full flex-wrap items-center justify-end gap-2"
-                  />
+                  {showBreadcrumbs && (
+                    <div
+                      data-admin-page-header
+                      className={cn(adminPageHeaderClass, "flex-wrap")}
+                    >
+                      <Breadcrumb
+                        items={breadcrumbs}
+                        className="mb-0 min-w-0 flex-1"
+                      />
+                      <div
+                        ref={setSecondaryActionsTarget}
+                        className="flex max-w-full flex-wrap items-center gap-2"
+                      />
+                      <div
+                        ref={setActionsTarget}
+                        className="flex max-w-full flex-wrap items-center justify-end gap-2"
+                      />
+                    </div>
+                  )}
+                  <div className="flex min-h-0 flex-1 flex-col overflow-auto">
+                    <AdminPageActionsTarget.Provider value={actionTargets}>
+                      <AdminUrlSyncBoundary>{children}</AdminUrlSyncBoundary>
+                    </AdminPageActionsTarget.Provider>
+                  </div>
                 </div>
-              )}
-              <div className="flex min-h-0 flex-1 flex-col overflow-auto">
-                <AdminPageActionsTarget.Provider value={actionTargets}>
-                  <AdminUrlSyncBoundary>{children}</AdminUrlSyncBoundary>
-                </AdminPageActionsTarget.Provider>
+                <QuickActionDialogs />
               </div>
-            </div>
-            {/* Quick action modals */}
-            {currentStaff?.id && (
-              <>
-                <LogSessionModal
-                  isOpen={isTutorLogModalOpen}
-                  onClose={closeTutorLogModal}
-                  currentStaffId={currentStaff.id}
-                  adminMode={true}
-                />
-                <LogAbsenceDialog
-                  isOpen={isLogAbsenceDialogOpen}
-                  onClose={closeLogAbsenceDialog}
-                  staffId={currentStaff.id}
-                />
-                <LogStaffAbsenceDialog
-                  isOpen={isLogStaffAbsenceDialogOpen}
-                  onClose={closeLogStaffAbsenceDialog}
-                  staffId={currentStaff.id}
-                />
-                <AnnouncementsModal
-                  isOpen={isAnnouncementsModalOpen}
-                  initialStudentIds={announcementStudentIds}
-                  initialStaffIds={announcementStaffIds}
-                  onClose={closeAnnouncementsModal}
-                />
-                {bookingSessionType === "STAFF_INTERVIEW" ? (
-                  <StaffInterviewBookSessionModal
-                    isOpen={isBookingModalOpen}
-                    onClose={closeBookingModal}
-                    onBookingCreated={closeBookingModal}
-                    initialPhone={bookingPrefill?.initialStaffPhone}
-                  />
-                ) : (
-                  bookingSessionType && (
-                    <BookSessionModal
-                      isOpen={isBookingModalOpen}
-                      onClose={closeBookingModal}
-                      sessionType={bookingSessionType}
-                      onBookingCreated={closeBookingModal}
-                      initialStudentId={bookingPrefill?.initialStudentId}
-                      initialCreateStudent={bookingPrefill?.createNewStudent}
-                    />
-                  )
-                )}
-                <CreateTaskDialog
-                  reference={taskReference}
-                  isOpen={isCreateTaskDialogOpen}
-                  onClose={closeCreateTaskDialog}
-                />
-                <CreateIssueDialog
-                  reference={issueReference}
-                  isOpen={isCreateIssueDialogOpen}
-                  onClose={closeCreateIssueDialog}
-                />
-                <CreateProjectDialog
-                  isOpen={isCreateProjectDialogOpen}
-                  onClose={closeCreateProjectDialog}
-                />
-                <CheckInBookSessionModal
-                  isOpen={isCheckInModalOpen}
-                  onClose={closeCheckInModal}
-                  sessionType={checkInSessionType}
-                  initialPrefill={checkInPrefill}
-                  onCreated={(sessionId, staffIds) => {
-                    void invalidateCheckInSurfaces(queryClient);
-                    if (checkInSessionType === "CHECK_IN") {
-                      for (const staffId of staffIds) {
-                        void queryClient.invalidateQueries({
-                          queryKey: payTiersKeys.staffProgress(staffId),
-                        });
-                        void queryClient.invalidateQueries({
-                          queryKey: payTiersKeys.staffCheckIns(staffId),
-                        });
-                      }
-                      void queryClient.invalidateQueries({
-                        queryKey: payTiersKeys.staffSummaries(),
-                      });
-                    }
-                    closeCheckInModal();
-                    toast({
-                      title:
-                        checkInSessionType === "ADMIN_MEETING"
-                          ? "Admin meeting scheduled"
-                          : "Check-in scheduled",
-                      description: "Session was created.",
-                      action: {
-                        label: "View session",
-                        onClick: () =>
-                          window.dispatchEvent(
-                            new CustomEvent("open-session-modal", {
-                              detail: { id: sessionId },
-                            }),
-                          ),
-                      },
-                      duration: 12_000,
-                    });
-                  }}
-                />
-              </>
-            )}
-          </AccessoryPanelLayout>
+            </DialogScope>
+          )}
         </div>
+        </div>
+        </ActivePanePath.Provider>
       </AdminShortcuts>
     </AdminToolbarViewsProvider>
   );

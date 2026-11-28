@@ -7,7 +7,9 @@ import { useDraggable } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
 import { FileText, FolderKanban, MoreVertical, Trash2, Pencil } from 'lucide-react';
 import { cn } from '@/shared/utils';
-import { Button, navLinkInactiveStyles } from '@altitutor/ui';
+import { useRunRecordAction } from '@/features/command-palette/RecordActionsContext';
+import { workItemPropertyActions } from '@/features/work-item-editing/propertyActions';
+import { entityReferenceDragProps, Button, navLinkInactiveStyles } from '@altitutor/ui';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -44,6 +46,10 @@ export function DraggableNote({ note, project, onClick, onProjectClick, indent =
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
   const [isRenameDialogOpen, setIsRenameDialogOpen] = useState(false);
   const deleteNote = useDeleteNote();
+  const runRecordAction = useRunRecordAction();
+  const properties = workItemPropertyActions('note', (actionId) => {
+    runRecordAction?.('note', note.id, actionId);
+  });
 
   const {
     attributes,
@@ -77,6 +83,11 @@ export function DraggableNote({ note, project, onClick, onProjectClick, indent =
     <>
       <div
         data-shortcut-list-item
+        tabIndex={-1}
+        data-record-type="note"
+        data-record-id={note.id}
+        data-label={note.title}
+        {...entityReferenceDragProps({ type: "note", id: note.id, label: note.title || 'Document' })}
         ref={setNodeRef}
         style={style}
         className={cn(
@@ -91,10 +102,11 @@ export function DraggableNote({ note, project, onClick, onProjectClick, indent =
             onClick(e);
           }
         }}
-        {...attributes}
-        {...listeners}
       >
-        <FileText className="h-4 w-4 text-muted-foreground flex-shrink-0" />
+        <button type="button" className="shrink-0 text-muted-foreground" aria-label={`Move ${note.title}`}
+          {...attributes} {...listeners} onClick={(event) => event.stopPropagation()}>
+          <FileText className="h-4 w-4" aria-hidden />
+        </button>
         <span className="flex-1 truncate">{note.title}</span>
         {project && onProjectClick && (
           <button
@@ -117,6 +129,9 @@ export function DraggableNote({ note, project, onClick, onProjectClick, indent =
               variant="outline"
               size="icon"
               className="h-7 w-7 shrink-0"
+              data-shortcut-menu
+              aria-keyshortcuts="M"
+              aria-label="Document actions"
               onClick={(e) => {
                 e.stopPropagation();
               }}
@@ -137,6 +152,16 @@ export function DraggableNote({ note, project, onClick, onProjectClick, indent =
                 <Pencil className="h-4 w-4 mr-2" />
                 Rename
               </DropdownMenuItem>
+              {properties.map((property) => (
+                <DropdownMenuItem
+                  key={property.id}
+                  disabled={!runRecordAction}
+                  onSelect={property.action}
+                >
+                  <property.icon className="h-4 w-4 mr-2" />
+                  {property.title}
+                </DropdownMenuItem>
+              ))}
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 onClick={(e) => {

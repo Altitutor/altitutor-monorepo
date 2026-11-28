@@ -2806,6 +2806,7 @@ export type Database = {
           last_message_id: string | null
           needs_follow_up: boolean
           owned_number_id: string
+          scheduled_message_at: string | null
           status: string
           updated_at: string | null
         }
@@ -2824,6 +2825,7 @@ export type Database = {
           last_message_id?: string | null
           needs_follow_up?: boolean
           owned_number_id: string
+          scheduled_message_at?: string | null
           status?: string
           updated_at?: string | null
         }
@@ -2842,6 +2844,7 @@ export type Database = {
           last_message_id?: string | null
           needs_follow_up?: boolean
           owned_number_id?: string
+          scheduled_message_at?: string | null
           status?: string
           updated_at?: string | null
         }
@@ -3371,16 +3374,19 @@ export type Database = {
         Row: {
           address: string
           bound_at: string
+          folder_inventory_synced_at: string | null
           singleton: boolean
         }
         Insert: {
           address: string
           bound_at?: string
+          folder_inventory_synced_at?: string | null
           singleton?: boolean
         }
         Update: {
           address?: string
           bound_at?: string
+          folder_inventory_synced_at?: string | null
           singleton?: boolean
         }
         Relationships: []
@@ -6360,6 +6366,7 @@ export type Database = {
           maximum_points: number
           name: string
           prompt: Json
+          publication_status: string
           updated_at: string
           version: number
         }
@@ -6370,6 +6377,7 @@ export type Database = {
           maximum_points?: number
           name: string
           prompt: Json
+          publication_status?: string
           updated_at?: string
           version?: number
         }
@@ -6380,6 +6388,7 @@ export type Database = {
           maximum_points?: number
           name?: string
           prompt?: Json
+          publication_status?: string
           updated_at?: string
           version?: number
         }
@@ -7292,6 +7301,8 @@ export type Database = {
           read_at: string | null
           received_at: string | null
           resent_from_message_id: string | null
+          scheduled_at: string | null
+          scheduled_dispatch_at: string | null
           sent_at: string | null
           status: string
           status_updated_at: string | null
@@ -7327,6 +7338,8 @@ export type Database = {
           read_at?: string | null
           received_at?: string | null
           resent_from_message_id?: string | null
+          scheduled_at?: string | null
+          scheduled_dispatch_at?: string | null
           sent_at?: string | null
           status: string
           status_updated_at?: string | null
@@ -7362,6 +7375,8 @@ export type Database = {
           read_at?: string | null
           received_at?: string | null
           resent_from_message_id?: string | null
+          scheduled_at?: string | null
+          scheduled_dispatch_at?: string | null
           sent_at?: string | null
           status?: string
           status_updated_at?: string | null
@@ -38003,6 +38018,12 @@ export type Database = {
         }
         Relationships: []
       }
+      vtutor_interview_statistics: {
+        Row: {
+          data: Json | null
+        }
+        Relationships: []
+      }
       vtutor_lesson_documents: {
         Row: {
           available: boolean | null
@@ -47537,6 +47558,21 @@ export type Database = {
         }
         Returns: Json
       }
+      create_scheduled_admin_text: {
+        Args: {
+          p_attachments?: Json
+          p_body: string
+          p_conversation_id: string
+          p_from_number?: string
+          p_message_id?: string
+          p_onboarding_journey_id?: string
+          p_onboarding_purpose?: string
+          p_resent_from_message_id?: string
+          p_scheduled_at: string
+          p_to_number: string
+        }
+        Returns: string
+      }
       create_teaching_tutor_log: {
         Args: { p_annotations: Json; p_input: Json; p_submission_id: string }
         Returns: Json
@@ -47824,6 +47860,14 @@ export type Database = {
           record_id: string
           record_type: string
         }[]
+      }
+      email_read_sync_folder_inventory: {
+        Args: { p_mailbox_address: string; p_token: string }
+        Returns: string[]
+      }
+      email_reconcile_sync_folder_inventory: {
+        Args: { p_folders: Json; p_mailbox_address: string; p_token: string }
+        Returns: undefined
       }
       email_release_sync: { Args: { p_token: string }; Returns: undefined }
       email_reset_sync_cursor: {

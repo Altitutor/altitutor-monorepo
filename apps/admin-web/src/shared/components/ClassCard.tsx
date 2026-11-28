@@ -5,7 +5,7 @@ import { openEntityReference } from '@/shared/utils/entityReference';
 import { StudentCount } from '@/shared/components/StudentCount';
 import React, { useState, useEffect } from 'react';
 import { Users, Calendar, Clock, MoreVertical } from 'lucide-react';
-import { Badge } from '@altitutor/ui';
+import { entityReferenceDragProps, Badge } from '@altitutor/ui';
 import { Button } from '@altitutor/ui';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '@altitutor/ui';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@altitutor/ui';
@@ -74,7 +74,8 @@ export function ClassCard({
   cardWidth
 }: ClassCardProps) {
   const students = suppliedStudents ?? [];
-  const studentRoster = details?.students ?? suppliedStudents;
+  const studentRoster = details?.students ?? students;
+  const staffRoster = details?.staff ?? staff;
 
   // Measure actual card dimensions using ResizeObserver
   const [, cardSize] = useElementSize<HTMLDivElement>();
@@ -134,9 +135,13 @@ export function ClassCard({
   // Icon stroke color (adapts to background luminance)
   const iconStrokeColor = getIconStrokeColor(subjectColorHex);
 
+  const referenceDrag = { type: "class", id: classData.id, label: classData.short_name || classData.long_name || subjectDisplay };
+
   return (
-    <CalendarDetailsTooltip subject={details?.subject ?? subject ?? undefined} openEntity={{href:`/classes/${classData.id}`,label:"Open class"}} enabled={isCalendarView} title={classData.long_name?.trim() || classData.short_name?.trim() || subjectDisplay} subtitle={<><span>{getDayOfWeek(classData.day_of_week)}</span><span>{formatTime(classData.start_time)} - {formatTime(classData.end_time)}</span></>} status={classData.status} students={studentRoster} staff={details?.staff ?? staff}>
+    <CalendarDetailsTooltip referenceDrag={referenceDrag} subject={details?.subject ?? subject ?? undefined} openEntity={{href:`/classes/${classData.id}`,label:"Open class"}} enabled={isCalendarView} title={classData.long_name?.trim() || classData.short_name?.trim() || subjectDisplay} subtitle={<><span>{getDayOfWeek(classData.day_of_week)}</span><span>{formatTime(classData.start_time)} - {formatTime(classData.end_time)}</span></>} status={classData.status} students={studentRoster} staff={staffRoster}>
     <div
+      {...(!isCalendarView && entityReferenceDragProps(referenceDrag))}
+      data-shortcut-record={Boolean(hasMenuActions) || undefined}
       className={cn(
         'relative border rounded-lg transition-colors w-full bg-card',
         isCalendarView ? 'h-full overflow-hidden' : 'h-auto',
@@ -198,6 +203,9 @@ export function ClassCard({
                   </TooltipProvider>
                 )}
                 <StudentCount count={studentRoster?.length} />
+                <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                  {staffRoster.length} staff
+                </span>
                 {!shouldUseCompact && classData.level && (
                   <span className="text-xs text-muted-foreground">• {classData.level}</span>
                 )}
@@ -224,7 +232,7 @@ export function ClassCard({
                     variant="outline" 
                     size="icon" 
                     className="h-8 w-8 flex-shrink-0"
-                    aria-label="Class actions"
+                    data-shortcut-menu aria-keyshortcuts="M" aria-label="Class actions"
                     onClick={(e) => e.stopPropagation()}
                   >
                     <MoreVertical className="h-4 w-4" />
