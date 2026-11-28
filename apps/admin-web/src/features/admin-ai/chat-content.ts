@@ -98,7 +98,7 @@ export function describeAgentTool(name: string, input: unknown, entityLabel?: st
 }
 
 export function readAgentToolParts(parts: UIMessage['parts']) {
-  const entities: AgentEntity[] = [];
+  const entities = new Map<string, AgentEntity>();
   const activities: AgentActivity[] = [];
   for (const part of parts) {
     if (!('toolCallId' in part)) continue;
@@ -106,6 +106,7 @@ export function readAgentToolParts(parts: UIMessage['parts']) {
     const output = part.state === 'output-available' ? part.output : undefined;
     const fields = z.object({
       entity: entityReference.optional(),
+      references: z.array(z.object({ entity: entityReference })).optional(),
       error: z.string().optional(),
       result: z.object({
         returnedRows: z.number().int().nonnegative().optional(),
@@ -115,7 +116,8 @@ export function readAgentToolParts(parts: UIMessage['parts']) {
         }).optional(),
       }).optional(),
     }).safeParse(output).data;
-    if (fields?.entity) entities.push(fields.entity);
+    for (const { entity } of fields?.references ?? []) entities.set(`${entity.type}:${entity.id}`, entity);
+    if (fields?.entity) entities.set(`${fields.entity.type}:${fields.entity.id}`, fields.entity);
     const record = fields?.result?.record;
     const recordName = record?.title || record?.name || [record?.first_name, record?.last_name].filter(Boolean).join(' ');
     activities.push({
@@ -126,5 +128,5 @@ export function readAgentToolParts(parts: UIMessage['parts']) {
       count: fields?.result?.returnedRows,
     });
   }
-  return { entities: entities.slice(0, 24), activities: activities.slice(0, 24) };
+  return { entities: [...entities.values()].slice(0, 24), activities: activities.slice(0, 24) };
 }

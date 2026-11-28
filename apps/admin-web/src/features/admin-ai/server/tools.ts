@@ -4,7 +4,8 @@ import { defineAdminTools } from '@/features/admin-mcp/server/register-tools';
 import { agentEntityInfo } from './references';
 import { agentNavigationInput } from '../navigation';
 import { resolveAgentNavigation } from './navigation';
-import { entityIdentity } from '../chat-content';
+import { agentReference, toolReferenceCandidates } from './tool-references';
+import { entityIdentity, type AgentEntity } from '../chat-content';
 import type { getAdminAiClient } from './settings';
 
 export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof getAdminAiClient>>>, writes?: {
@@ -12,6 +13,16 @@ export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof get
   propose: (name: string, input: unknown) => Promise<string>;
 }) {
   const tools: ToolSet = {};
+  const referenceLookups = new Map<string, Promise<AgentEntity | null>>();
+  function getToolReference(candidate: Pick<AgentEntity, 'type' | 'id'>) {
+    const key = `${candidate.type}:${candidate.id}`;
+    const cached = referenceLookups.get(key);
+    if (cached) return cached;
+    if (referenceLookups.size >= 24) return Promise.resolve(null);
+    const found = agentEntityInfo(client, candidate).then((details) => details?.entity ?? null);
+    referenceLookups.set(key, found);
+    return found;
+  }
   defineAdminTools((name, definition, execute) => {
     if (!definition.annotations.readOnlyHint) {
       if (!writes?.enabled.has(name)) return;
@@ -44,7 +55,9 @@ export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof get
         if (JSON.stringify(output).length > 24000) {
           return { error: 'The result is too large for chat. Narrow the query or request an aggregate.' };
         }
-        return output;
+        const references = (await Promise.all(toolReferenceCandidates(name, input, output).map(getToolReference)))
+          .filter((entity) => entity !== null).map(agentReference);
+        return references.length && !Array.isArray(output) ? { ...output, references } : output;
       },
     });
   });
@@ -74,7 +87,7 @@ export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof get
       if (error || data !== true) throw new Error('Administrator access required.');
       const details = await agentEntityInfo(client, input);
       if (!details) return { error: 'Record unavailable.' };
-      return { entity: details.entity, marker: `[[entity:${input.type}:${input.id}]]` };
+      return agentReference(details.entity);
     },
   });
   return tools;

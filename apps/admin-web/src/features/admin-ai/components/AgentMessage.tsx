@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { Fragment, memo, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { remarkAgentRecords } from './remark-agent-records';
 import { Check, CircleAlert, LoaderCircle } from 'lucide-react';
 import { EntityChipIcon, entityChipStyles, entityReferenceDragProps, type JSONContent } from '@altitutor/ui';
 import { AltiAgentIcon } from '@/shared/components/AltiAgentIcon';
@@ -73,9 +74,10 @@ export function formatComposerNode(value: unknown, entities: Map<string, AgentEn
 
 export const AgentMessage = memo(function AgentMessage({ message, streaming }: { message: AgentChatMessage; streaming: boolean }) {
   const text = message.parts.flatMap((part) => part.type === 'text' ? [part.text] : []).join('\n');
-  const { entities, activities } = message.metadata?.activities
-    ? message.metadata
-    : message.role === 'assistant' ? readAgentToolParts(message.parts) : { entities: message.metadata?.entities, activities: [] };
+  const streamed = message.role === 'assistant' && !message.metadata?.activities
+    ? readAgentToolParts(message.parts) : undefined;
+  const entities = [...(message.metadata?.entities ?? []), ...(streamed?.entities ?? [])];
+  const activities = message.metadata?.activities ?? streamed?.activities;
   const entityByKey = new Map(entities?.map((entity) => [referenceKey(entity), entity]));
   if (message.role === 'user') {
     return (
@@ -110,7 +112,7 @@ export const AgentMessage = memo(function AgentMessage({ message, streaming }: {
         )}
         {markdown && (
           <div className="prose prose-sm dark:prose-invert max-w-none break-words prose-p:leading-relaxed prose-pre:overflow-x-auto">
-            <Markdown skipHtml remarkPlugins={[remarkGfm]} disallowedElements={['img']} components={{
+            <Markdown skipHtml remarkPlugins={streaming ? [remarkGfm] : [remarkGfm, remarkAgentRecords(entities)]} disallowedElements={['img']} components={{
               a: ({ href, children }) => {
                 if (href?.startsWith('#agent-entity-')) {
                   const key = href.slice('#agent-entity-'.length);
