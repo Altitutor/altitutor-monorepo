@@ -9,7 +9,7 @@ export function AiSettingsForm({
   profiles,
 }: {
   settings: { model_profile_id: string | null; system_prompt: string };
-  profiles: { id: string; label: string; available: boolean }[];
+  profiles: { id: string; label: string; unavailable: string | null }[];
 }) {
   const [message, action, pending] = useActionState(saveAdminAiSettings, '');
   const selected = profiles.find(({ id }) => id === settings.model_profile_id)?.id ?? '';
@@ -19,13 +19,13 @@ export function AiSettingsForm({
         <Label htmlFor="chat-model">Chat model</Label>
         <select id="chat-model" name="model_profile_id" defaultValue={selected} className="w-full rounded-md border bg-background px-3 py-2">
           <option value="">Chat disabled</option>
-          {profiles.map(({ id, label, available }) => (
-            <option key={id} value={id} disabled={!available && id !== selected}>
-              {label}{available ? '' : ' · API key required'}
+          {profiles.map(({ id, label, unavailable }) => (
+            <option key={id} value={id} disabled={Boolean(unavailable) && id !== selected}>
+              {label}{unavailable ? ` · ${unavailable}` : ''}
             </option>
           ))}
         </select>
-        <p className="text-sm text-muted-foreground">Choose a model that supports tool calling. Each step can generate up to 4,096 tokens.</p>
+        <p className="text-sm text-muted-foreground">Choose a model that supports tool calling.</p>
         {settings.model_profile_id && !selected && <p role="status">The selected model is unavailable. Choose another to enable chat.</p>}
       </div>
       <div className="space-y-2">

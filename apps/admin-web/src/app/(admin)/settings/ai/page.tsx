@@ -2,28 +2,32 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { SettingsPageHeader } from '@/shared/components';
 import { AiSettingsForm } from '@/features/admin-ai/components/AiSettingsForm';
-import { getAdminAiClient, getChatApiKey, getChatProfiles, getChatProviderKind, getChatSettings } from '@/features/admin-ai/server/settings';
+import { getConnectedCodexProviders } from '@/features/admin-ai/server/codex-model';
+import { getAdminAiClient, getChatApiKey, getChatProfiles, getChatProviderKind, getChatSettings, isCodexChatEnabled } from '@/features/admin-ai/server/settings';
 
 export default async function AiSettingsPage() {
   const client = await getAdminAiClient();
   if (!client) notFound();
   const [settings, profiles] = await Promise.all([getChatSettings(client), getChatProfiles(client)]);
 
+  const connectedCodexProviders = isCodexChatEnabled() ? await getConnectedCodexProviders() : new Set<string>();
+
   return (
     <div className="max-w-3xl space-y-6 p-6">
       <SettingsPageHeader title="Staff chat" />
       <AiSettingsForm
         settings={settings}
-        profiles={profiles
-          .filter(({ provider }) => getChatProviderKind(provider))
-          .map(({ id, name, provider }) => ({
-            id,
-            label: `${name} · ${provider.name}`,
-            available: Boolean(getChatApiKey(getChatProviderKind(provider))),
-          }))}
+        profiles={profiles.flatMap(({ id, name, provider }) => {
+          const kind = getChatProviderKind(provider);
+          if (!kind) return [];
+          const unavailable = kind === 'codex'
+            ? (connectedCodexProviders.has(provider.id) ? null : 'Connect ChatGPT')
+            : (getChatApiKey(kind) ? null : 'API key required');
+          return [{ id, label: `${name} · ${provider.name}`, unavailable }];
+        })}
       />
       <p className="text-sm text-muted-foreground">
-        Manage shared providers and model profiles in{' '}
+        {isCodexChatEnabled() ? 'Connect ChatGPT or manage model profiles in ' : 'Manage shared providers and model profiles in '}
         <Link className="underline" href="/settings/ai-models">Model providers</Link>.
       </p>
     </div>

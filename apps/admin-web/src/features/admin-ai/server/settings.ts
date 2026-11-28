@@ -1,4 +1,5 @@
 import 'server-only';
+import { CODEX_BASE_URL } from '@altitutor/shared/ucat/codex-oauth/server';
 import { z } from 'zod';
 import { createClient } from '@/shared/lib/supabase/server-ssr';
 
@@ -32,7 +33,7 @@ export async function getChatSettings(client: AdminClient) {
 export async function getChatProfiles(client: AdminClient) {
   const { data, error } = await client
     .from('ucat_ai_generation_model_profiles')
-    .select('id, name, model, temperature, max_completion_tokens, provider:ucat_ai_generation_providers!inner(name, base_url, provider_kind, is_enabled, secret_env_var_name)')
+    .select('id, name, model, temperature, max_completion_tokens, provider:ucat_ai_generation_providers!inner(id, name, base_url, provider_kind, is_enabled, secret_env_var_name)')
     .eq('is_enabled', true)
     .eq('provider.is_enabled', true)
     .order('name');
@@ -42,9 +43,18 @@ export async function getChatProfiles(client: AdminClient) {
 
 type ChatProvider = Awaited<ReturnType<typeof getChatProfiles>>[number]['provider'];
 
+export function isCodexChatEnabled() {
+  // Device OAuth uses the private Codex transport, scoped to the owned local preview.
+  return process.env.NODE_ENV === 'development' &&
+    Boolean(process.env.ALTITUTOR_WORKTREE_DEV_MANIFEST && process.env.UCAT_CODEX_OAUTH_ENCRYPTION_KEY);
+}
+
 export function getChatProviderKind(provider: ChatProvider) {
-  if (provider.provider_kind !== 'chat_completions') return null;
   const baseUrl = provider.base_url.replace(/\/+$/, '');
+  if (isCodexChatEnabled() && provider.provider_kind === 'codex_oauth' && baseUrl === CODEX_BASE_URL) {
+    return 'codex';
+  }
+  if (provider.provider_kind !== 'chat_completions') return null;
   if (baseUrl === 'https://api.openai.com/v1' && provider.secret_env_var_name === 'OPENAI_API_KEY') {
     return 'openai';
   }

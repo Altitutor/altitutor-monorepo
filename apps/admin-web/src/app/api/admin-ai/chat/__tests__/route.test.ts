@@ -1,6 +1,7 @@
 /** @jest-environment node */
 import { MockLanguageModelV4 } from 'ai/test';
 import { POST } from '../route';
+import { createCodexChatModel } from '@/features/admin-ai/server/codex-model';
 import { getAdminAiClient, getChatProfiles, getChatSettings } from '@/features/admin-ai/server/settings';
 import { getChatThread, saveChatTurn } from '@/features/admin-ai/server/threads';
 
@@ -9,6 +10,9 @@ jest.mock('@ai-sdk/openai', () => ({
   createOpenAI: () => ({ responses: mockResponses }),
 }));
 jest.mock('server-only', () => ({}));
+jest.mock('@/features/admin-ai/server/codex-model', () => ({
+  createCodexChatModel: jest.fn(),
+}));
 jest.mock('@/features/admin-ai/server/settings', () => ({
   ...jest.requireActual('@/features/admin-ai/server/settings'),
   getAdminAiClient: jest.fn(),
@@ -53,8 +57,15 @@ it('rejects callers before resolving models or attempting a tool call', async ()
   expect(mockResponses).not.toHaveBeenCalled();
 });
 
-it('runs an Admin MCP read between model steps, streams the answer, and saves only the text', async () => {
-  jest.replaceProperty(process, 'env', { ...process.env, ADMIN_AI_OPENAI_API_KEY: 'synthetic-test-key' });
+it.each(['openai', 'codex'] as const)('uses %s to stream an Admin MCP read and save the answer', async (kind) => {
+  const codex = kind === 'codex';
+  jest.replaceProperty(process, 'env', {
+    ...process.env,
+    ADMIN_AI_OPENAI_API_KEY: codex ? undefined : 'synthetic-test-key',
+    NODE_ENV: codex ? 'development' : 'test',
+    ALTITUTOR_WORKTREE_DEV_MANIFEST: codex ? 'synthetic-manifest' : undefined,
+    UCAT_CODEX_OAUTH_ENCRYPTION_KEY: codex ? 'synthetic-encryption-key' : undefined,
+  });
   const rpc = jest.fn().mockResolvedValue({ data: true, error: null });
   jest.mocked(getAdminAiClient).mockResolvedValue({ rpc } as unknown as NonNullable<Awaited<ReturnType<typeof getAdminAiClient>>>);
   jest.mocked(getChatSettings).mockResolvedValue({
@@ -64,8 +75,12 @@ it('runs an Admin MCP read between model steps, streams the answer, and saves on
   jest.mocked(getChatProfiles).mockResolvedValue([{
     id: profileId, name: 'Codex', model: 'gpt-5.3-codex', temperature: 0.4, max_completion_tokens: 1024,
     provider: {
-      name: 'OpenAI', base_url: 'https://api.openai.com/v1', secret_env_var_name: 'OPENAI_API_KEY',
-      provider_kind: 'chat_completions', is_enabled: true,
+      id: 'synthetic-provider',
+      name: codex ? 'ChatGPT' : 'OpenAI',
+      base_url: codex ? 'https://chatgpt.com/backend-api/codex' : 'https://api.openai.com/v1',
+      secret_env_var_name: codex ? 'UCAT_CODEX_OAUTH_ENCRYPTION_KEY' : 'OPENAI_API_KEY',
+      provider_kind: codex ? 'codex_oauth' : 'chat_completions',
+      is_enabled: true,
     },
   }]);
   jest.mocked(getChatThread).mockResolvedValue(null);
@@ -97,6 +112,9 @@ it('runs an Admin MCP read between model steps, streams the answer, and saves on
     ],
   });
   mockResponses.mockReturnValue(model);
+  jest.mocked(createCodexChatModel).mockResolvedValue(
+    model as unknown as NonNullable<Awaited<ReturnType<typeof createCodexChatModel>>>,
+  );
 
   const response = await POST(turnRequest());
   expect(response.status).toBe(200);
@@ -104,7 +122,15 @@ it('runs an Admin MCP read between model steps, streams the answer, and saves on
   expect(stream).toContain('tool-output-available');
   expect(stream).toContain('Enquiry data is available.');
   expect(rpc).toHaveBeenCalledWith('is_adminstaff_active');
-  expect(mockResponses).toHaveBeenCalledWith('gpt-5.3-codex');
+  if (codex) {
+    expect(createCodexChatModel).toHaveBeenCalledWith(
+      'synthetic-provider', 'gpt-5.3-codex', expect.stringContaining('Use the reporting catalog.'),
+    );
+    expect(mockResponses).not.toHaveBeenCalled();
+  } else {
+    expect(mockResponses).toHaveBeenCalledWith('gpt-5.3-codex');
+    expect(createCodexChatModel).not.toHaveBeenCalled();
+  }
   expect(model.doStreamCalls).toHaveLength(2);
   expect(model.doStreamCalls[0].tools?.map((tool) => tool.name)).not.toContain('change_admin_issue');
   expect(saveChatTurn).toHaveBeenCalledWith(expect.anything(), threadId, [

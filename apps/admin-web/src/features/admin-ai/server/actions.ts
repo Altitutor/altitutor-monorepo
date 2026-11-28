@@ -1,5 +1,6 @@
 'use server';
 
+import { getConnectedCodexProviders } from './codex-model';
 import { revalidatePath } from 'next/cache';
 import { chatSettingsSchema, getAdminAiClient, getChatApiKey, getChatProfiles, getChatProviderKind, getChatSettings } from './settings';
 
@@ -18,9 +19,14 @@ export async function saveAdminAiSettings(_previous: string, form: FormData) {
     if (profileId) {
       const profiles = await getChatProfiles(client);
       const profile = profiles.find(({ id }) => id === profileId);
-      if (!profile || !getChatProviderKind(profile.provider)) return 'Select a supported chat model.';
-      if (profile.id !== (await getChatSettings(client)).model_profile_id &&
-        !getChatApiKey(getChatProviderKind(profile.provider))) return 'Add a server API key for this provider first.';
+      const kind = profile && getChatProviderKind(profile.provider);
+      if (!profile || !kind) return 'Select a supported chat model.';
+      if (profile.id !== (await getChatSettings(client)).model_profile_id) {
+        if (kind === 'codex' && !(await getConnectedCodexProviders()).has(profile.provider.id)) {
+          return 'Connect ChatGPT in Model providers first.';
+        }
+        if (kind !== 'codex' && !getChatApiKey(kind)) return 'Add a server API key for this provider first.';
+      }
     }
     const { error } = await client.from('admin_ai_chat_settings').update(parsed.data).eq('id', true).select('id').single();
     if (error) return 'AI settings could not be saved.';

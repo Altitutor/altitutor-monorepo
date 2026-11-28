@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import signal
 import socket
@@ -262,6 +263,7 @@ def run(repository, apps, skip_install):
                     database_environment['SUPABASE_ANON_KEY'], database_environment['SUPABASE_SERVICE_ROLE_KEY'])
                 environment['DATABASE_URL'] = database_environment['DATABASE_URL']
                 environment['ALTITUTOR_WORKTREE_DEV_MANIFEST'] = str(manifest)
+                environment['UCAT_CODEX_OAUTH_ENCRYPTION_KEY'] = secrets.token_hex(32)
                 db.seed(repository, workdir, project)
                 with ExitStack() as files:
                     for app, port in app_ports.items():
