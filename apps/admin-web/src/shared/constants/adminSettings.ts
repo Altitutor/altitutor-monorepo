@@ -26,13 +26,13 @@ export const settingsSections = [
       {
         title: "Agent",
         description: "Set the agent model and system prompt",
-        href: "/settings/ai",
+        href: "/settings/agent",
         icon: Bot,
       },
       {
         title: "Archived chats",
         description: "Open, restore or delete archived Agent chats",
-        href: "/settings/ai/archive",
+        href: "/settings/agent/archive",
         icon: Bot,
       },
       {

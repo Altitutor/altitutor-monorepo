@@ -22,8 +22,8 @@ describe('settings navigation', () => {
       {
         title: 'AI settings',
         items: [
-          { title: 'Agent', href: '/settings/ai' },
-          { title: 'Archived chats', href: '/settings/ai/archive' },
+          { title: 'Agent', href: '/settings/agent' },
+          { title: 'Archived chats', href: '/settings/agent/archive' },
           { title: 'Model providers', href: '/settings/ai-models' },
           { title: 'MCP connections', href: '/settings/ai-connections' },
         ],
@@ -90,7 +90,7 @@ describe('settings navigation', () => {
   });
 
   it('opens the first settings page from the settings index', () => {
-    expect(firstSettingsHref).toBe('/settings/ai');
+    expect(firstSettingsHref).toBe('/settings/agent');
   });
 
   it('sends Back to app to the dashboard', () => {

@@ -33,10 +33,10 @@ const message = {
   parts: [{ type: 'text', text: 'What reporting data is available?' }],
 } as const;
 
-function turnRequest() {
+function turnRequest(modelProfileId?: string) {
   return new Request('http://localhost/api/admin-ai/chat', {
     method: 'POST',
-    body: JSON.stringify({ threadId, message }),
+    body: JSON.stringify({ threadId, message, modelProfileId }),
   });
 }
 
@@ -136,5 +136,21 @@ it.each(['openai', 'codex'] as const)('uses %s to stream an Admin MCP read and s
   expect(saveChatTurn).toHaveBeenCalledWith(expect.anything(), threadId, [
     message,
     expect.objectContaining({ parts: [{ type: 'text', text: 'Enquiry data is available.' }] }),
-  ], null, null);
+  ], null, profileId);
+});
+
+it('rejects changing the model of an existing chat before starting inference', async () => {
+  const client = { rpc: jest.fn() } as unknown as NonNullable<Awaited<ReturnType<typeof getAdminAiClient>>>;
+  jest.mocked(getAdminAiClient).mockResolvedValue(client);
+  jest.mocked(getChatSettings).mockResolvedValue({ model_profile_id: profileId, system_prompt: 'Answer directly.' });
+  jest.mocked(getChatProfiles).mockResolvedValue([]);
+  jest.mocked(getChatThread).mockResolvedValue({
+    id: threadId, title: 'Existing chat', messages: [], updated_at: '2026-11-28T00:00:00Z',
+    archived_at: null, model_profile_id: profileId,
+  });
+  const response = await POST(turnRequest('cd6c61ff-10b5-4f54-acfd-b039bab1687d'));
+  expect(response.status).toBe(409);
+  expect(await response.text()).toBe('Start a new chat to use a different model.');
+  expect(mockResponses).not.toHaveBeenCalled();
+  expect(createCodexChatModel).not.toHaveBeenCalled();
 });

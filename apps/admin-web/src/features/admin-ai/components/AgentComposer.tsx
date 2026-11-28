@@ -1,8 +1,8 @@
 'use client';
 
 import { useCallback, useState } from 'react';
-import { ArrowUp, Square } from 'lucide-react';
-import { Button, RichTextEditorBottomToolbar, type JSONContent, type RichTextEditorProps } from '@altitutor/ui';
+import { ArrowUp, Cpu, Square } from 'lucide-react';
+import { Button, RichTextEditorBottomToolbar, SearchableSelect, type JSONContent, type RichTextEditorProps } from '@altitutor/ui';
 import { AdminRichTextEditor } from '@/shared/components/AdminRichTextEditor';
 import { composerDocument, readComposer } from '../chat-content';
 
@@ -12,12 +12,14 @@ export function AgentComposer({
   onSubmit,
   onStop,
   busy,
+  modelPicker,
 }: {
   document: JSONContent | null;
   onChange: (document: JSONContent) => void;
   onSubmit: (document: JSONContent) => void;
   onStop: () => void;
   busy: boolean;
+  modelPicker?: { models: { id: string; name: string }[]; value: string; onChange: (id: string) => void };
 }) {
   const [editor, setEditor] = useState<Parameters<NonNullable<RichTextEditorProps['onEditorReady']>>[0] | null>(null);
   const connectEditor = useCallback<NonNullable<RichTextEditorProps['onEditorReady']>>((editor) => {
@@ -56,6 +58,25 @@ export function AgentComposer({
           <RichTextEditorBottomToolbar editor={editor} variant="plain" />
         </div>
         {document && (!parsed.success || text.length > 4000) && <p role="status" className="mr-auto text-xs text-destructive">Shorten this message to send it.</p>}
+        {modelPicker && (
+          <SearchableSelect
+            items={modelPicker.models}
+            value={modelPicker.models.find(({ id }) => id === modelPicker.value) ?? null}
+            onValueChange={(item) => { if (item) modelPicker.onChange(item.id); }}
+            getItemId={(item) => item.id}
+            getItemLabel={(item) => item.name}
+            placeholder="Choose model"
+            searchPlaceholder="Search models…"
+            emptyMessage="No configured models."
+            align="end"
+            trigger={
+              <Button type="button" size="icon" variant="ghost" aria-label="Choose model"
+                title={modelPicker.models.find(({ id }) => id === modelPicker.value)?.name ?? 'Choose model'}>
+                <Cpu className="size-4" />
+              </Button>
+            }
+          />
+        )}
         {busy ? (
           <Button size="icon" variant="outline" type="button" onClick={onStop} aria-label="Stop"><Square className="size-3 fill-current" /></Button>
         ) : (

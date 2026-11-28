@@ -34,7 +34,7 @@ export async function saveAdminAiSettings(_previous: string, form: FormData) {
     }
     const { error } = await client.from('admin_ai_chat_settings').update(parsed.data).eq('id', true).select('id').single();
     if (error) return 'AI settings could not be saved.';
-    revalidatePath('/settings/ai');
+    revalidatePath('/settings/agent');
     return 'AI settings saved.';
   } catch {
     return 'AI settings could not be saved.';
@@ -55,7 +55,7 @@ export async function changeAgentChat(id: string, action: 'archive' | 'restore' 
       : table.update({ archived_at: null, updated_at: now }).not('archived_at', 'is', null);
   const { data, error } = await query.eq('id', id).select('id').maybeSingle();
   if (error || !data) return 'The chat changed or is unavailable. Refresh and try again.';
-  revalidatePath('/ai-chat');
-  revalidatePath('/settings/ai/archive');
+  revalidatePath('/agent');
+  revalidatePath('/settings/agent/archive');
   return '';
 }

@@ -56,9 +56,12 @@ export async function POST(request: Request) {
     return new Response('This message was already saved. Reopen the conversation.', { status: 409 });
   }
   if (thread?.archived_at) return new Response('Restore this chat before sending another message.', { status: 409 });
-  const modelProfileId = parsed.data.modelProfileId === undefined
-    ? thread?.model_profile_id ?? null : parsed.data.modelProfileId;
-  const profile = profiles.find(({ id }) => id === (modelProfileId ?? settings.model_profile_id));
+  const requestedModel = parsed.data.modelProfileId;
+  if (thread && requestedModel != null && requestedModel !== thread.model_profile_id) {
+    return new Response('Start a new chat to use a different model.', { status: 409 });
+  }
+  const modelProfileId = (thread ? thread.model_profile_id : requestedModel) ?? settings.model_profile_id;
+  const profile = profiles.find(({ id }) => id === modelProfileId);
   const kind = profile ? getChatProviderKind(profile.provider) : null;
   const apiKey = getChatApiKey(kind);
   if (!profile || !kind || (kind !== 'codex' && !apiKey)) {
@@ -104,7 +107,7 @@ export async function POST(request: Request) {
         ...(activity.activities.length ? { metadata: activity } : {}),
         parts: [{ type: 'text', text: text.slice(0, 16000) }],
       });
-      await saveChatTurn(client, threadId, [userMessage, reply], thread, modelProfileId);
+      await saveChatTurn(client, threadId, [userMessage, reply], thread, profile.id);
     },
     abortSignal: request.signal,
     generateMessageId: randomUUID,

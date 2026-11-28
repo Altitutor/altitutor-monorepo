@@ -9,8 +9,8 @@ import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport } from 'ai';
 import { Archive, ArchiveRestore, Bot, PanelLeft, SquarePen } from 'lucide-react';
 import { Button, DropdownMenuItem, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, type JSONContent } from '@altitutor/ui';
-import { AdminActionGroup } from '@/shared/components/AdminActionGroup';
-import { adminPageHeaderClass } from '@/shared/components/adminPageHeaderStyle';
+import { AdminPageActions } from '@/shared/components/AdminPageActions';
+import { AdminPageActionButton } from '@/shared/components/admin-page-action-button';
 import { AgentComposer } from './AgentComposer';
 import { AgentMessage } from './AgentMessage';
 import { type AgentChatMessage, composerDocument, readComposer } from '../chat-content';
@@ -40,22 +40,25 @@ export function AdminChat({
   selectedModel = null,
   defaultModel,
   archived = false,
+  hasThread = initialMessages.length > 0,
 }: {
   id: string;
   initialMessages: AgentChatMessage[];
   threads: { id: string; title: string; first_message?: string | null }[];
   models?: { id: string; name: string }[];
   selectedModel?: string | null;
-  defaultModel?: string;
+  defaultModel?: { id: string; name: string };
   archived?: boolean;
+  hasThread?: boolean;
 }) {
   const [draft, setDraft] = useState<JSONContent | null>(null);
   const [notice, setNotice] = useState('');
   const router = useRouter();
   const [newChat, setNewChat] = useState<{ id: string; title: string; first_message: string }>();
-  const [model, setModel] = useState(selectedModel ?? '');
+  const [model, setModel] = useState(selectedModel ?? defaultModel?.id ?? '');
   const [changing, startTransition] = useTransition();
   const [showHistory, setShowHistory] = useState(false);
+  const historyToggle = useRef<HTMLButtonElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const { messages, sendMessage, setMessages, status, stop, error } = useChat<AgentChatMessage>({
@@ -77,13 +80,14 @@ export function AdminChat({
         }
         return;
       }
-      window.history.replaceState(null, '', `/ai-chat?thread=${id}`);
+      window.history.replaceState(null, '', `/agent?thread=${id}`);
       const firstUser = conversation.find(({ role }) => role === 'user');
       const title = firstUser?.parts.find((part) => part.type === 'text')?.text.trim() ?? '';
       setNewChat({ id, title: Array.from(title).slice(0, 100).join(''), first_message: title });
     },
   });
   const busy = status === 'submitted' || status === 'streaming';
+  const started = hasThread || Boolean(newChat);
   const chats = newChat && !threads.some((thread) => thread.id === id)
     ? [newChat, ...threads]
     : threads;
@@ -96,7 +100,7 @@ export function AdminChat({
         return;
       }
       if (archived) router.refresh();
-      else router.push('/ai-chat');
+      else router.push('/agent');
     });
   }
 
@@ -113,41 +117,44 @@ export function AdminChat({
     follow.current = true;
     setDraft(null);
     setNotice('');
-    void sendMessage({ text, metadata: { document: parsed.data, entities: mentions } }, { body: { modelProfileId: model || null } });
+    void sendMessage({ text, metadata: { document: parsed.data, entities: mentions } }, started ? undefined : { body: { modelProfileId: model || null } });
   }
 
   return (
-    <section aria-label="Agent" className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
-      <header className={adminPageHeaderClass} data-admin-page-header>
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <Button type="button" variant="ghost" size="icon" className="size-8 md:hidden" aria-label="Chats" aria-expanded={showHistory} aria-controls="agent-chats" onClick={() => setShowHistory(!showHistory)}>
-            <PanelLeft className="size-4" />
-          </Button>
-          <h1 data-pane-title="Agent" className="truncate text-sm font-medium">Agent</h1>
-        </div>
-        <AdminActionGroup label="Agent actions">
-          <select aria-label="Chat model" value={model} disabled={busy || changing || archived}
-            onChange={(event) => setModel(event.target.value)}
-            className="h-8 min-w-0 max-w-36 truncate rounded-md border bg-background px-2 text-sm sm:max-w-52">
-            <option value="">{defaultModel ? `Default · ${defaultModel}` : 'Default model'}</option>
-            {model && !models.some(({ id }) => id === model) && <option value={model} disabled>Model unavailable</option>}
-            {models.map(({ id, name }) => <option value={id} key={id}>{name}</option>)}
-          </select>
-          <Button asChild size="sm" title="New chat">
-            <Link href="/ai-chat"><SquarePen className="size-4" /> New chat</Link>
-          </Button>
-          <ListSettingsMenu list="agent" inline>
-            {(initialMessages.length > 0 || newChat) && (
-              <DropdownMenuItem onSelect={updateArchive} disabled={busy || changing}>
-                {archived ? <ArchiveRestore /> : <Archive />}
-                {archived ? 'Restore chat' : 'Archive chat'}
-              </DropdownMenuItem>
-            )}
-          </ListSettingsMenu>
-        </AdminActionGroup>
-      </header>
+    <section aria-label="Agent" className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && showHistory && !event.defaultPrevented) {
+          setShowHistory(false);
+          historyToggle.current?.focus();
+        }
+      }}>
+      <ListSettingsMenu list="agent">
+        {started && (
+          <DropdownMenuItem onSelect={updateArchive} disabled={busy || changing} className="gap-2">
+            {archived ? <ArchiveRestore className="size-4 shrink-0" /> : <Archive className="size-4 shrink-0" />}
+            {archived ? 'Restore chat' : 'Archive chat'}
+          </DropdownMenuItem>
+        )}
+      </ListSettingsMenu>
+      <AdminPageActions>
+        <AdminPageActionButton icon={<SquarePen className="size-4" />} label="New chat" onClick={() => {
+          if (!started && !busy) setDraft(null);
+          router.push('/agent');
+        }} />
+      </AdminPageActions>
+      <div className="flex shrink-0 items-center border-b px-2 py-1 md:hidden">
+        <Button ref={historyToggle} type="button" variant="ghost" size="sm" aria-expanded={showHistory} aria-controls="agent-chats"
+          onClick={() => setShowHistory(!showHistory)}>
+          <PanelLeft className="size-4" /> Chats
+        </Button>
+      </div>
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        <aside id="agent-chats" aria-label="Chats" className={`${showHistory ? 'absolute inset-y-0 left-0 z-10 flex shadow-lg' : 'hidden'} w-56 shrink-0 flex-col border-r bg-muted/25 md:static md:flex md:shadow-none ${showHistory ? 'bg-background' : ''}`}>
+        {showHistory && (
+          <button type="button" aria-label="Close chat history" tabIndex={-1} onClick={() => setShowHistory(false)}
+            className="absolute inset-0 z-10 bg-black/20 md:hidden" />
+        )}
+        <aside id="agent-chats" aria-label="Chats"
+          className={`absolute inset-y-0 left-0 z-20 flex w-56 shrink-0 flex-col border-r bg-background shadow-lg ease-out motion-safe:transition-[translate,visibility] motion-safe:duration-200 md:static md:visible md:translate-x-0 md:shadow-none ${showHistory ? 'visible translate-x-0' : 'invisible -translate-x-full'}`}>
           <h2 className="px-4 pb-2 pt-4 text-xs font-medium text-muted-foreground">Chats</h2>
           <nav className="min-h-0 flex-1 overflow-y-auto px-2 pb-3" aria-label="Chat history">
             {chats.length === 0 && <p className="px-2 py-2 text-sm text-muted-foreground">No chats yet</p>}
@@ -155,7 +162,7 @@ export function AdminChat({
               {chats.map((thread) => (
                 <Tooltip key={thread.id}>
                   <TooltipTrigger asChild>
-                    <Link aria-current={thread.id === id ? 'page' : undefined} href={`/ai-chat?thread=${thread.id}`}
+                    <Link aria-current={thread.id === id ? 'page' : undefined} href={`/agent?thread=${thread.id}`}
                       onClick={() => setShowHistory(false)}
                       className="block truncate rounded-md px-2.5 py-2 text-sm outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-muted aria-[current=page]:font-medium">
                       {thread.title}
@@ -196,7 +203,8 @@ export function AdminChat({
                 <p>This chat is archived.</p>
                 <Button size="sm" variant="outline" onClick={updateArchive} disabled={changing}>Restore chat</Button>
               </div>
-            ) : <AgentComposer document={draft} onChange={setDraft} onSubmit={submit} busy={busy} onStop={() => void stop()} />}
+            ) : <AgentComposer document={draft} onChange={setDraft} onSubmit={submit} busy={busy} onStop={() => void stop()}
+              modelPicker={!started && !busy ? { models, value: model, onChange: setModel } : undefined} />}
           </div>
         </div>
       </div>

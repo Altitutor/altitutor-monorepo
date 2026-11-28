@@ -32,7 +32,7 @@ export function ArchivedChatList({ chats }: {
           {chats.map(({ id, title, archived_at }) => (
             <li key={id} className="flex flex-wrap items-center justify-between gap-3 p-3">
               <div className="min-w-0 flex-1">
-                <Link href={`/ai-chat?thread=${id}`} className="break-words text-sm font-medium hover:underline">{title}</Link>
+                <Link href={`/agent?thread=${id}`} className="break-words text-sm font-medium hover:underline">{title}</Link>
                 {archived_at && <p className="text-xs text-muted-foreground">Archived {archiveDate.format(new Date(archived_at))}</p>}
               </div>
               <div className="flex items-center gap-1">

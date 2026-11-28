@@ -53,7 +53,7 @@ export async function saveChatTurn(
   id: string,
   turn: [ChatMessage, ChatMessage],
   existing: Awaited<ReturnType<typeof getChatThread>>,
-  modelProfileId: string | null,
+  modelProfileId: string,
 ) {
   if (!existing) {
     const { error } = await client.from('admin_ai_chat_threads').insert({
@@ -72,7 +72,7 @@ export async function saveChatTurn(
   const { error } = await client.from('admin_ai_chat_threads')
     .update({
       messages,
-      model_profile_id: modelProfileId,
+      model_profile_id: existing.model_profile_id ?? modelProfileId,
       updated_at: new Date().toISOString(),
     })
     .eq('id', id)

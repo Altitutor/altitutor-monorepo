@@ -23,7 +23,7 @@ export type NavItem =
 
 export const navItems: NavItem[] = [
   { title: "Home", href: "/dashboard", icon: Home },
-  { title: "Agent", href: "/ai-chat", icon: Bot },
+  { title: "Agent", href: "/agent", icon: Bot },
   {
     title: "Calendar",
     href: "/sessions",
