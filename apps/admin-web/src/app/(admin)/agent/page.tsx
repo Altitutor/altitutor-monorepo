@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { notFound } from 'next/navigation';
 import { z } from 'zod';
 import { getAgentWriteProposals } from '@/features/admin-ai/server/write-proposals';
-import { supportsAgentReasoning } from '@/features/admin-ai/reasoning';
+import { agentReasoningOptions, reasoningEffortSchema } from '@/features/admin-ai/reasoning';
 import { AdminChat } from '@/features/admin-ai/components/AdminChat';
 import { getConnectedCodexProviders } from '@/features/admin-ai/server/codex-model';
 import { getAdminAiClient, getChatApiKey, getChatProfiles, getChatProviderKind, getChatSettings, isCodexChatEnabled } from '@/features/admin-ai/server/settings';
@@ -33,7 +33,7 @@ export default async function AgentPage({
   const models = profiles.flatMap(({ id, name, model, provider }) => {
     const kind = getChatProviderKind(provider);
     const available = kind === 'codex' ? connected.has(provider.id) : Boolean(getChatApiKey(kind));
-    return available ? [{ id, name, supportsReasoning: supportsAgentReasoning(kind, model) }] : [];
+    return available ? [{ id, name, reasoningOptions: agentReasoningOptions(kind, model) }] : [];
   });
   return <AdminChat
     key={id}
@@ -45,6 +45,7 @@ export default async function AgentPage({
     archived={Boolean(existing?.archived_at)}
     models={models}
     selectedModel={existing?.model_profile_id ?? null}
+    defaultReasoning={reasoningEffortSchema.safeParse(settings.reasoning_effort).data ?? null}
     defaultModel={models.find((model) => model.id === settings.model_profile_id)}
   />;
 }

@@ -90,6 +90,7 @@ export function describeAgentTool(name: string, input: unknown, entityLabel?: st
     case 'find_admin_references': return 'Find references to a record';
     case 'read_admin_file': return 'Read file details';
     case 'get_admin_change_history': return `Read ${args.kind?.slice(0, 60) || 'record'} change history`;
+    case 'open_admin_pane': return 'Open a workspace pane';
     case 'tag_admin_entity': return entityLabel ? `Link ${entityLabel}` : `Resolve ${args.type || 'record'} link`;
     default: return 'Check Altitutor records';
   }

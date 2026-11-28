@@ -3,6 +3,7 @@
 import { getConnectedCodexProviders } from './codex-model';
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
+import { agentReasoningOptions } from '../reasoning';
 import { agentWriteName } from '../write-tools';
 
 import { chatSettingsSchema, getAdminAiClient, getChatApiKey, getChatProfiles, getChatProviderKind, getChatSettings } from './settings';
@@ -15,6 +16,7 @@ export async function saveAdminAiSettings(_previous: string, form: FormData) {
 
   const parsed = chatSettingsSchema.safeParse({
     model_profile_id: form.get('model_profile_id') || null,
+    reasoning_effort: form.get('reasoning_effort') || null,
     system_prompt: form.get('system_prompt'),
   });
   if (!parsed.success) return 'Enter a valid model and a system prompt of 1–8,000 characters.';
@@ -26,16 +28,22 @@ export async function saveAdminAiSettings(_previous: string, form: FormData) {
       const profile = profiles.find(({ id }) => id === profileId);
       const kind = profile && getChatProviderKind(profile.provider);
       if (!profile || !kind) return 'Select a supported chat model.';
+      if (parsed.data.reasoning_effort && !agentReasoningOptions(kind, profile.model).includes(parsed.data.reasoning_effort)) {
+        return 'Choose a reasoning effort supported by this model.';
+      }
       if (profile.id !== (await getChatSettings(client)).model_profile_id) {
         if (kind === 'codex' && !(await getConnectedCodexProviders()).has(profile.provider.id)) {
           return 'Connect ChatGPT in Model providers first.';
         }
         if (kind !== 'codex' && !getChatApiKey(kind)) return 'Add a server API key for this provider first.';
       }
+    } else if (parsed.data.reasoning_effort) {
+      return 'Select a chat model first.';
     }
     const { error } = await client.from('admin_ai_chat_settings').update(parsed.data).eq('id', true).select('id').single();
     if (error) return 'AI settings could not be saved.';
     revalidatePath('/settings/agent');
+    revalidatePath('/agent');
     return 'AI settings saved.';
   } catch {
     return 'AI settings could not be saved.';

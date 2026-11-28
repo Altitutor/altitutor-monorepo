@@ -5,6 +5,7 @@ import { useRecordRecentPage } from "@/features/recently-viewed/useRecordRecentP
 import { useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button } from '@altitutor/ui';
 import { AlertTriangle, FileText, FolderKanban, PanelTop, X } from "lucide-react";
 import { navItems } from "@/shared/constants/adminNavigation";
 import { navLinkActiveStyles, navLinkInactiveStyles } from "@/shared/utils";
@@ -14,7 +15,7 @@ import { GoHintsContext, PaletteModifierContext, type PaletteModifier } from "@/
 import { adminSidebarWidth, useAdminShell } from "@/shared/contexts/AdminShellContext";
 import { useMobileMenu } from "@/shared/contexts/MobileMenuContext";
 import {
-  openReferenceInPane, paneFrameAttribute, paneHref, paneRequestEvent,
+  agentPaneRequestEvent, type AgentPaneTarget, openReferenceInPane, paneFrameAttribute, paneHref, paneRequestEvent,
   requestPane, withPaneCloseGate, type PaneRequest,
 } from "./pane-routing";
 
@@ -36,6 +37,7 @@ type FrameMessage =
   | { action: "location"; href: string; title?: string }
   | { action: "shortcut-hints"; go: boolean; palette: PaletteModifier }
   | { action: "open"; href: string }
+  | { action: "agent-open"; target: AgentPaneTarget }
   | { action: "back" | "close" };
 
 function getShiftDestination(event: MouseEvent) {
@@ -57,6 +59,27 @@ function getShiftDestination(event: MouseEvent) {
 
 function currentRoute(pathname: string, search: string) {
   return paneHref(`${pathname}${search ? `?${search}` : ""}`) ?? "/dashboard";
+}
+
+function usePaneSection(href: string) {
+  useEffect(() => {
+    const anchor = new URL(href, location.origin).searchParams.get("paneSection");
+    if (!anchor || !/^[a-z][a-z0-9-]{0,79}$/i.test(anchor)) return;
+    const scroll = () => {
+      const target = document.getElementById(anchor);
+      if (!target?.getClientRects().length) return false;
+      target.scrollIntoView({ block: "start" });
+      return true;
+    };
+    if (scroll()) return;
+    const observer = new MutationObserver(() => { if (scroll()) observer.disconnect(); });
+    observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["id", "hidden"] });
+    const timeout = window.setTimeout(() => observer.disconnect(), 15000);
+    return () => {
+      observer.disconnect();
+      window.clearTimeout(timeout);
+    };
+  }, [href]);
 }
 
 function usePaneTitle(href: string) {
@@ -90,6 +113,7 @@ export function EmbeddedPaneEvents() {
   const search = useSearchParams().toString();
   const href = currentRoute(pathname, search);
   const title = usePaneTitle(href);
+  usePaneSection(href);
   const goHints = useContext(GoHintsContext);
   const paletteModifier = useContext(PaletteModifierContext);
   useEffect(() => {
@@ -111,6 +135,10 @@ export function EmbeddedPaneEvents() {
       if (target && action === "navigate") withPaneCloseGate(() => router.push(target));
       if (target && action === "replace") router.replace(target);
     };
+    const agentOpen = (event: Event) => {
+      const target = (event as CustomEvent<AgentPaneTarget>).detail;
+      send({ action: "agent-open", target });
+    };
     const receive = (event: MessageEvent) => {
       if (event.origin !== location.origin || event.source !== window.parent) return;
       const command = event.data?.adminPaneCommand as PaneRequest | undefined;
@@ -127,6 +155,7 @@ export function EmbeddedPaneEvents() {
     };
     window.addEventListener("message", receive);
     window.addEventListener(paneRequestEvent, handleRequest);
+    window.addEventListener(agentPaneRequestEvent, agentOpen);
     document.addEventListener("pointerdown", activate, true);
     document.addEventListener("focusin", activate, true);
     window.addEventListener("click", shift, true);
@@ -134,6 +163,7 @@ export function EmbeddedPaneEvents() {
     return () => {
       window.removeEventListener("message", receive);
       window.removeEventListener(paneRequestEvent, handleRequest);
+      window.removeEventListener(agentPaneRequestEvent, agentOpen);
       document.removeEventListener("pointerdown", activate, true);
       document.removeEventListener("focusin", activate, true);
       window.removeEventListener("click", shift, true);
@@ -179,11 +209,14 @@ export function PaneWorkspace({
   const search = useSearchParams().toString();
   const mainHref = currentRoute(pathname, search);
   const mainTitle = usePaneTitle(mainHref);
+  usePaneSection(mainHref);
   const params = new URLSearchParams(search);
   const [mainOpen, setMainOpen] = useState(() => params.get("hidePrimaryPane") !== "1");
   const [peers, setPeers] = useState(() => initialPeers(params).slice(0, mainOpen ? 2 : 3));
   const visibleIds = [...(mainOpen ? [primary] : []), ...peers.map((peer) => peer.id)];
   const [active, setActive] = useState(() => visibleIds[Number(params.get("activePane"))] ?? visibleIds[0] ?? primary);
+  const [agentRequest, setAgentRequest] = useState<(AgentPaneTarget & { source: string }) | null>(null);
+  const replaceForAgent = useRef<(id: string, request: AgentPaneTarget & { source: string }) => void>(() => {});
   const [goHintPane, setGoHintPane] = useState<string | null>(null);
   const [paletteHint, setPaletteHint] = useState<{ id: string; modifier: PaletteModifier } | null>(null);
   const restoreFocus = useRef(false);
@@ -338,6 +371,34 @@ export function PaneWorkspace({
         setPeers((current) => current.map((peer) => peer.id === id ? { ...peer, initial: href, href, title: undefined } : peer));
       }
     }
+    function openForAgent(source: string, target: AgentPaneTarget) {
+      const href = paneHref(target?.href);
+      if (!href || typeof target.title !== "string") return;
+      const snapshot = latest.current;
+      const destination = new URL(href, location.origin);
+      const existing = snapshot.visibleIds.find((id) => {
+        const pane = id === primary ? snapshot.mainHref : snapshot.peers.find((peer) => peer.id === id)?.href;
+        return pane && (pane === href || (!destination.search && !destination.hash &&
+          new URL(pane, location.origin).pathname === destination.pathname));
+      });
+      if (existing) {
+        setActive(existing);
+      } else if (snapshot.visibleIds.length >= 3) {
+        setAgentRequest({ href, title: target.title.slice(0, 160), source });
+      } else {
+        open(href);
+      }
+    }
+    replaceForAgent.current = (id, pending) => {
+      setAgentRequest(null);
+      const snapshot = latest.current;
+      if (snapshot.visibleIds.length < 3) openForAgent(pending.source, pending);
+      else if (id !== pending.source && snapshot.visibleIds.includes(id)) {
+        setActive(id);
+        navigate(id, pending.href);
+      }
+    };
+    const agentOpen = (event: Event) => openForAgent(primary, (event as CustomEvent<AgentPaneTarget>).detail);
     function back(id: string) {
       const href = histories.current.get(id)?.pop();
       if (!href) return;
@@ -371,6 +432,7 @@ export function PaneWorkspace({
       }
       if (message.action === "close") close(id);
       if (message.action === "back") back(id);
+      if (message.action === "agent-open") openForAgent(id, message.target);
       if (message.action === "open") {
         const href = paneHref(message.href);
         if (href) open(href);
@@ -400,10 +462,12 @@ export function PaneWorkspace({
       event.stopPropagation();
     };
     window.addEventListener(paneRequestEvent, request);
+    window.addEventListener(agentPaneRequestEvent, agentOpen);
     window.addEventListener("message", receive);
     window.addEventListener("click", click, true);
     return () => {
       window.removeEventListener(paneRequestEvent, request);
+      window.removeEventListener(agentPaneRequestEvent, agentOpen);
       window.removeEventListener("message", receive);
       window.removeEventListener("click", click, true);
     };
@@ -484,6 +548,25 @@ export function PaneWorkspace({
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col px-1 pb-1" data-admin-pane-workspace>
+      <AlertDialog open={Boolean(agentRequest)} onOpenChange={(open) => { if (!open) setAgentRequest(null); }}>
+        {agentRequest && (
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Open {agentRequest.title} alongside Agent?</AlertDialogTitle>
+              <AlertDialogDescription>All three panes are open. Choose a pane to close and replace.</AlertDialogDescription>
+            </AlertDialogHeader>
+            <div className="grid gap-2">
+              {visibleIds.filter((id) => id !== agentRequest.source).map((id) => {
+                const peer = peers.find((pane) => pane.id === id);
+                const title = id === primary ? mainTitle ?? paneTitle(mainHref) : peer?.title ?? paneTitle(peer?.href ?? "");
+                return <Button key={id} type="button" variant="outline" className="justify-start"
+                  onClick={() => replaceForAgent.current(id, agentRequest)}>Replace {title}</Button>;
+              })}
+            </div>
+            <AlertDialogFooter><AlertDialogCancel>Keep all panes</AlertDialogCancel></AlertDialogFooter>
+          </AlertDialogContent>
+        )}
+      </AlertDialog>
       {narrow && tabsTarget && createPortal(
         <div role="tablist" aria-label="Open panes" className="flex h-full min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {visibleIds.map((id, index) => {

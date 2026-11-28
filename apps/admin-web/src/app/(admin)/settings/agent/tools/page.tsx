@@ -1,7 +1,6 @@
 import { notFound } from 'next/navigation';
-import { Button } from '@altitutor/ui';
 import { SettingsPageHeader } from '@/shared/components';
-import { toggleAgentWrite } from '@/features/admin-ai/server/actions';
+import { AgentWriteToolSwitch } from '@/features/admin-ai/components/AgentWriteToolSwitch';
 import { getAdminAiClient } from '@/features/admin-ai/server/settings';
 import { getEnabledAgentWrites } from '@/features/admin-ai/server/write-proposals';
 import { agentWriteNames, describeWriteTool } from '@/features/admin-ai/write-tools';
@@ -19,17 +18,7 @@ export default async function AgentWriteToolsPage() {
           const { create, noun } = describeWriteTool(name);
           const on = enabled.has(name);
           const label = `${create ? 'Create' : 'Update'} ${noun}`;
-          return (
-            <li key={name} className="flex items-center justify-between gap-3 p-3">
-              <span className="text-sm font-medium">{label}</span>
-              <form action={toggleAgentWrite} className="flex items-center gap-3">
-                <input name="tool" type="hidden" value={name} />
-                <input name="enabled" type="hidden" value={String(!on)} />
-                <span className="text-xs text-muted-foreground">{on ? 'Enabled' : 'Disabled'}</span>
-                <Button size="sm" variant="outline" aria-label={`${on ? 'Disable' : 'Enable'} ${label}`}>{on ? 'Disable' : 'Enable'}</Button>
-              </form>
-            </li>
-          );
+          return <AgentWriteToolSwitch key={name} tool={name} label={label} enabled={on} />;
         })}
       </ul>
     </div>

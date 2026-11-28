@@ -4,8 +4,9 @@ import Link from 'next/link';
 import { Fragment, memo, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Bot, Check, CircleAlert, LoaderCircle } from 'lucide-react';
+import { Check, CircleAlert, LoaderCircle } from 'lucide-react';
 import { EntityChipIcon, entityChipStyles, entityReferenceDragProps, type JSONContent } from '@altitutor/ui';
+import { AltiAgentIcon } from '@/shared/components/AltiAgentIcon';
 import { openEntityReference, referenceKey } from '@/shared/utils/entityReference';
 import { entityReference, readAgentToolParts, type AgentChatMessage, type AgentEntity } from '../chat-content';
 
@@ -92,7 +93,7 @@ export const AgentMessage = memo(function AgentMessage({ message, streaming }: {
   );
   return (
     <article aria-label="Agent" className="grid grid-cols-[1.75rem_minmax(0,1fr)] gap-3 text-sm">
-      <span className="flex size-7 items-center justify-center rounded-full border bg-background text-muted-foreground"><Bot className="size-4" aria-hidden /></span>
+      <span className="flex size-7 items-center justify-center rounded-full border bg-background text-muted-foreground"><AltiAgentIcon className="size-4" /></span>
       <div className="min-w-0 space-y-3 pt-0.5">
         {Boolean(activities?.length) && (
           <ul aria-label="Data activity" className="space-y-1 text-xs text-muted-foreground">

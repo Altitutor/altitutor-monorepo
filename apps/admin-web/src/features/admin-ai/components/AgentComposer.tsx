@@ -4,7 +4,7 @@ import { useCallback, useState } from 'react';
 import { ArrowUp, Brain, Cpu, Square } from 'lucide-react';
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, RichTextEditorBottomToolbar, SearchableSelect, type JSONContent, type RichTextEditorProps } from '@altitutor/ui';
 import { AdminRichTextEditor } from '@/shared/components/AdminRichTextEditor';
-import { reasoningEffortSchema, type AgentModelOption, type AgentReasoningEffort } from '../reasoning';
+import { reasoningEffortSchema, reasoningLabels, type AgentModelOption, type AgentReasoningEffort } from '../reasoning';
 import { composerDocument, readComposer } from '../chat-content';
 
 export function AgentComposer({
@@ -79,11 +79,11 @@ export function AgentComposer({
             }
           />
         )}
-        {modelPicker && selectedModel?.supportsReasoning && (
+        {modelPicker && Boolean(selectedModel?.reasoningOptions.length) && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button type="button" size="icon" variant="ghost" aria-label="Reasoning effort"
-                title={modelPicker.reasoning ? `Reasoning: ${modelPicker.reasoning}` : 'Reasoning: Model default'}>
+                title={modelPicker.reasoning ? `Reasoning: ${reasoningLabels[modelPicker.reasoning]}` : 'Reasoning: Model default'}>
                 <Brain className="size-4" />
               </Button>
             </DropdownMenuTrigger>
@@ -93,9 +93,9 @@ export function AgentComposer({
                 modelPicker.onReasoningChange(result.success ? result.data : null);
               }}>
                 <DropdownMenuRadioItem value="default">Model default</DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="low">Low</DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="medium">Medium</DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="high">High</DropdownMenuRadioItem>
+                {selectedModel?.reasoningOptions.map((effort) => (
+                  <DropdownMenuRadioItem key={effort} value={effort}>{reasoningLabels[effort]}</DropdownMenuRadioItem>
+                ))}
               </DropdownMenuRadioGroup>
             </DropdownMenuContent>
           </DropdownMenu>

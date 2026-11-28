@@ -8,10 +8,14 @@ import { changeAgentChat } from '../server/actions';
 import { Fragment, useEffect, useRef, useState, useTransition } from 'react';
 import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport } from 'ai';
-import { Archive, ArchiveRestore, Bot, PanelLeft, SquarePen } from 'lucide-react';
+import { Archive, ArchiveRestore, PanelLeft, SquarePen } from 'lucide-react';
 import { Button, DropdownMenuItem, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, type JSONContent } from '@altitutor/ui';
 import { AdminPageActions } from '@/shared/components/AdminPageActions';
 import { AdminPageActionButton } from '@/shared/components/admin-page-action-button';
+import { requestAgentPane } from '@/shared/components/pane-workspace/pane-routing';
+import { usePanelMediaQuery } from '@/shared/hooks/usePanelMediaQuery';
+import { AltiAgentIcon } from '@/shared/components/AltiAgentIcon';
+import { readAgentPaneTarget } from '../navigation';
 import { AgentComposer } from './AgentComposer';
 import { AgentMessage } from './AgentMessage';
 import { WriteApprovalCard } from './WriteApprovalCard';
@@ -43,6 +47,7 @@ export function AdminChat({
   models = [],
   selectedModel = null,
   defaultModel,
+  defaultReasoning = null,
   archived = false,
   proposals = [],
   hasThread = initialMessages.length > 0,
@@ -53,6 +58,7 @@ export function AdminChat({
   models?: AgentModelOption[];
   selectedModel?: string | null;
   defaultModel?: AgentModelOption;
+  defaultReasoning?: AgentReasoningEffort | null;
   archived?: boolean;
   proposals?: WriteProposal[];
   hasThread?: boolean;
@@ -61,10 +67,14 @@ export function AdminChat({
   const [notice, setNotice] = useState('');
   const router = useRouter();
   const [newChat, setNewChat] = useState<{ id: string; title: string; first_message: string }>();
-  const [reasoning, setReasoning] = useState<AgentReasoningEffort | null>(null);
+  const modelDefault = defaultReasoning && defaultModel?.reasoningOptions.includes(defaultReasoning) ? defaultReasoning : null;
+  const [reasoning, setReasoning] = useState<AgentReasoningEffort | null>(modelDefault);
   const [model, setModel] = useState(selectedModel ?? defaultModel?.id ?? '');
   const [changing, startTransition] = useTransition();
+  const wide = usePanelMediaQuery('(min-width: 768px)');
   const [showHistory, setShowHistory] = useState(false);
+  const openHistory = wide || showHistory;
+  const [waitingLonger, setWaitingLonger] = useState(false);
   const historyToggle = useRef<HTMLButtonElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
@@ -80,12 +90,13 @@ export function AdminChat({
       const hasProposal = message.parts.some((part) =>
         'state' in part && part.state === 'output-available' &&
         z.object({ proposalId: z.uuid() }).safeParse(part.output).success);
-      if (hasProposal && !hasAnswer) {
+      const paneTarget = !isAbort && !isError && !isDisconnect ? readAgentPaneTarget(message.parts) : undefined;
+      if ((hasProposal || paneTarget) && !hasAnswer) {
         setMessages(conversation.map((entry) => entry.id === message.id
-          ? { ...entry, parts: [{ type: 'text', text: 'I’ve prepared a change for your approval.' }] }
+          ? { ...entry, parts: [{ type: 'text', text: hasProposal ? 'I’ve prepared a change for your approval.' : `Requested a pane for ${paneTarget?.title}.` }] }
           : entry));
       }
-      if (!hasProposal && (isAbort || isError || isDisconnect || !hasAnswer)) {
+      if (!hasProposal && !paneTarget && (isAbort || isError || isDisconnect || !hasAnswer)) {
         if (original) {
           setDraft((original.metadata?.document as JSONContent | undefined) ?? textDocument(firstText?.text ?? ''));
           setMessages(conversation.slice(0, lastUser));
@@ -95,7 +106,10 @@ export function AdminChat({
         }
         return;
       }
-      window.history.replaceState(null, '', `/agent?thread=${id}`);
+      const chatUrl = new URL(location.href);
+      chatUrl.searchParams.set('thread', id);
+      window.history.replaceState(null, '', chatUrl);
+      if (paneTarget) requestAgentPane(paneTarget);
       const firstUser = conversation.find(({ role }) => role === 'user');
       const title = firstUser?.parts.find((part) => part.type === 'text')?.text.trim() ?? '';
       setNewChat({ id, title: Array.from(title).slice(0, 100).join(''), first_message: title });
@@ -103,6 +117,16 @@ export function AdminChat({
     },
   });
   const busy = status === 'submitted' || status === 'streaming';
+  const modelName = models.find(({ id }) => id === model)?.name ?? 'the model';
+  const latest = messages.at(-1);
+  const waiting = busy && (latest?.role !== 'assistant' ||
+    !latest.parts.some((part) => (part.type === 'text' && part.text.trim()) || 'toolCallId' in part));
+  useEffect(() => {
+    if (!waiting) return;
+    const timeout = window.setTimeout(() => setWaitingLonger(true), 8000);
+    return () => window.clearTimeout(timeout);
+  }, [waiting]);
+
   const awaitingApproval = proposals.some(({ state }) => state === 'pending');
   const started = hasThread || Boolean(newChat);
   const chats = newChat && !threads.some((thread) => thread.id === id)
@@ -134,13 +158,14 @@ export function AdminChat({
     follow.current = true;
     setDraft(null);
     setNotice('');
+    setWaitingLonger(false);
     void sendMessage({ text, metadata: { document: parsed.data, entities: mentions } }, started ? undefined : { body: { modelProfileId: model || null, reasoningEffort: reasoning } });
   }
 
   return (
     <section aria-label="Agent" className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
       onKeyDown={(event) => {
-        if (event.key === 'Escape' && showHistory && !event.defaultPrevented) {
+        if (event.key === 'Escape' && !wide && showHistory && !event.defaultPrevented) {
           setShowHistory(false);
           historyToggle.current?.focus();
         }
@@ -159,19 +184,25 @@ export function AdminChat({
           router.push('/agent');
         }} />
       </AdminPageActions>
-      <div className="flex shrink-0 items-center border-b px-2 py-1 md:hidden">
-        <Button ref={historyToggle} type="button" variant="ghost" size="sm" aria-expanded={showHistory} aria-controls="agent-chats"
-          onClick={() => setShowHistory(!showHistory)}>
-          <PanelLeft className="size-4" /> Chats
-        </Button>
-      </div>
+      {!wide && (
+        <AdminPageActions priority="leading">
+          <Button ref={historyToggle} type="button" variant="ghost" size="icon" aria-expanded={showHistory}
+            aria-controls="agent-chats" aria-label={showHistory ? 'Hide chats' : 'Show chats'}
+            onClick={() => setShowHistory((visible) => !visible)}>
+            <PanelLeft className="size-4" />
+          </Button>
+        </AdminPageActions>
+      )}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        {showHistory && (
-          <button type="button" aria-label="Close chat history" tabIndex={-1} onClick={() => setShowHistory(false)}
-            className="absolute inset-0 z-10 bg-black/20 md:hidden" />
+        {!wide && (
+          <button type="button" aria-label="Close chat history" tabIndex={-1} inert={!showHistory}
+            onClick={() => { setShowHistory(false); historyToggle.current?.focus(); }}
+            className={`absolute inset-0 z-10 bg-black/20 motion-safe:transition-opacity motion-safe:duration-200 ${showHistory ? 'opacity-100' : 'pointer-events-none opacity-0'}`} />
         )}
-        <aside id="agent-chats" aria-label="Chats"
-          className={`absolute inset-y-0 left-0 z-20 flex w-56 shrink-0 flex-col border-r bg-background shadow-lg ease-out motion-safe:transition-[translate,visibility] motion-safe:duration-200 md:static md:visible md:translate-x-0 md:shadow-none ${showHistory ? 'visible translate-x-0' : 'invisible -translate-x-full'}`}>
+        <aside id="agent-chats" aria-label="Chats" inert={!openHistory}
+          className={`z-20 flex w-56 shrink-0 flex-col border-r bg-background ${wide
+            ? 'relative'
+            : `absolute inset-y-0 left-0 shadow-lg motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-[cubic-bezier(0.23,1,0.32,1)] ${showHistory ? 'translate-x-0' : '-translate-x-full'}`}`}>
           <h2 className="px-4 pb-2 pt-4 text-xs font-medium text-muted-foreground">Chats</h2>
           <nav className="min-h-0 flex-1 overflow-y-auto px-2 pb-3" aria-label="Chat history">
             {chats.length === 0 && <p className="px-2 py-2 text-sm text-muted-foreground">No chats yet</p>}
@@ -201,7 +232,7 @@ export function AdminChat({
             <div aria-label="Conversation" className="mx-auto flex min-h-full w-full max-w-3xl flex-col gap-6 px-4 py-6 sm:px-8">
               {messages.length === 0 && (
                 <div className="m-auto flex max-w-sm flex-col items-center gap-3 px-3 text-center">
-                  <span className="rounded-2xl border bg-muted/50 p-3"><Bot className="size-6" aria-hidden /></span>
+                  <span className="rounded-2xl border bg-muted/50 p-3"><AltiAgentIcon className="size-7" /></span>
                   <h2 className="text-xl font-semibold tracking-tight">What can I help you with?</h2>
                   <p className="text-sm text-muted-foreground">Ask about Altitutor records, or reference a record directly in your message.</p>
                 </div>
@@ -214,7 +245,9 @@ export function AdminChat({
                   ))}
                 </Fragment>
               ))}
-              {status === 'submitted' && <p role="status" className="text-sm text-muted-foreground">Working on your request…</p>}
+              {waiting && <p role="status" className="text-sm text-muted-foreground">
+                {waitingLonger ? `Still waiting for ${modelName}. You can stop this request.` : `Waiting for ${modelName}…`}
+              </p>}
             </div>
           </div>
           <div className="mx-auto w-full max-w-3xl shrink-0 px-4 pb-4 pt-2 sm:px-8">
@@ -229,7 +262,7 @@ export function AdminChat({
               : <AgentComposer document={draft} onChange={setDraft} onSubmit={submit} busy={busy} onStop={() => void stop()}
               modelPicker={!started && !busy ? { models, value: model, reasoning, onReasoningChange: setReasoning, onChange: (id) => {
                 setModel(id);
-                setReasoning(null);
+                setReasoning(id === defaultModel?.id ? modelDefault : null);
               } } : undefined} />}
           </div>
         </div>

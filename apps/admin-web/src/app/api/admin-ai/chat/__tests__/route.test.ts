@@ -75,6 +75,7 @@ it.each(['openai', 'codex'] as const)('uses %s to stream an Admin MCP read and s
   jest.mocked(getAdminAiClient).mockResolvedValue({ rpc } as unknown as NonNullable<Awaited<ReturnType<typeof getAdminAiClient>>>);
   jest.mocked(getChatSettings).mockResolvedValue({
     model_profile_id: profileId,
+    reasoning_effort: null,
     system_prompt: 'Use the reporting catalog.',
   });
   jest.mocked(getChatProfiles).mockResolvedValue([{
@@ -148,7 +149,7 @@ it.each(['openai', 'codex'] as const)('uses %s to stream an Admin MCP read and s
 it('rejects changing the model of an existing chat before starting inference', async () => {
   const client = { rpc: jest.fn() } as unknown as NonNullable<Awaited<ReturnType<typeof getAdminAiClient>>>;
   jest.mocked(getAdminAiClient).mockResolvedValue(client);
-  jest.mocked(getChatSettings).mockResolvedValue({ model_profile_id: profileId, system_prompt: 'Answer directly.' });
+  jest.mocked(getChatSettings).mockResolvedValue({ model_profile_id: profileId, reasoning_effort: null, system_prompt: 'Answer directly.' });
   jest.mocked(getChatProfiles).mockResolvedValue([]);
   jest.mocked(getChatThread).mockResolvedValue({
     id: threadId, title: 'Existing chat', messages: [], updated_at: '2026-11-28T00:00:00Z',
@@ -164,7 +165,7 @@ it('rejects changing the model of an existing chat before starting inference', a
 it('locks reasoning effort to the new chat selection', async () => {
   const client = { rpc: jest.fn() } as unknown as NonNullable<Awaited<ReturnType<typeof getAdminAiClient>>>;
   jest.mocked(getAdminAiClient).mockResolvedValue(client);
-  jest.mocked(getChatSettings).mockResolvedValue({ model_profile_id: profileId, system_prompt: 'Answer directly.' });
+  jest.mocked(getChatSettings).mockResolvedValue({ model_profile_id: profileId, reasoning_effort: null, system_prompt: 'Answer directly.' });
   jest.mocked(getChatProfiles).mockResolvedValue([]);
   jest.mocked(getChatThread).mockResolvedValue({
     id: threadId, title: 'Existing chat', messages: [], updated_at: '2026-11-28T00:00:00Z',

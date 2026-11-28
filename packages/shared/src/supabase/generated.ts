@@ -319,16 +319,19 @@ export type Database = {
         Row: {
           id: boolean
           model_profile_id: string | null
+          reasoning_effort: string | null
           system_prompt: string
         }
         Insert: {
           id?: boolean
           model_profile_id?: string | null
+          reasoning_effort?: string | null
           system_prompt: string
         }
         Update: {
           id?: boolean
           model_profile_id?: string | null
+          reasoning_effort?: string | null
           system_prompt?: string
         }
         Relationships: [

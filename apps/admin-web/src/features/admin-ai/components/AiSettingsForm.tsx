@@ -1,23 +1,31 @@
 'use client';
 
-import { useActionState } from 'react';
+import { startTransition, useActionState, useState } from 'react';
 import { Button, Label, Textarea } from '@altitutor/ui';
+import { reasoningEffortSchema, reasoningLabels, type AgentReasoningEffort } from '../reasoning';
 import { saveAdminAiSettings } from '../server/actions';
 
 export function AiSettingsForm({
   settings,
   profiles,
 }: {
-  settings: { model_profile_id: string | null; system_prompt: string };
-  profiles: { id: string; label: string; unavailable: string | null }[];
+  settings: { model_profile_id: string | null; system_prompt: string; reasoning_effort: string | null };
+  profiles: { id: string; label: string; unavailable: string | null; reasoningOptions: readonly AgentReasoningEffort[] }[];
 }) {
   const [message, action, pending] = useActionState(saveAdminAiSettings, '');
-  const selected = profiles.find(({ id }) => id === settings.model_profile_id)?.id ?? '';
+  const [selected, setSelected] = useState(profiles.find(({ id }) => id === settings.model_profile_id)?.id ?? '');
+  const [effort, setEffort] = useState<AgentReasoningEffort | ''>(reasoningEffortSchema.safeParse(settings.reasoning_effort).data ?? '');
+  const options = profiles.find(({ id }) => id === selected)?.reasoningOptions ?? [];
+  const defaultEffort = effort && options.includes(effort) ? effort : '';
   return (
-    <form action={action} className="space-y-5 rounded-lg border bg-card p-5">
+    <form onSubmit={(event) => {
+      event.preventDefault();
+      const form = new FormData(event.currentTarget);
+      startTransition(() => action(form));
+    }} className="space-y-5 rounded-lg border bg-card p-5">
       <div className="space-y-2">
         <Label htmlFor="chat-model">Chat model</Label>
-        <select id="chat-model" name="model_profile_id" defaultValue={selected} className="w-full rounded-md border bg-background px-3 py-2">
+        <select id="chat-model" name="model_profile_id" value={selected} onChange={(event) => { setSelected(event.target.value); setEffort(''); }} className="w-full rounded-md border bg-background px-3 py-2">
           <option value="">Chat disabled</option>
           {profiles.map(({ id, label, unavailable }) => (
             <option key={id} value={id} disabled={Boolean(unavailable) && id !== selected}>
@@ -28,6 +36,18 @@ export function AiSettingsForm({
         <p className="text-sm text-muted-foreground">Choose a model that supports tool calling.</p>
         {settings.model_profile_id && !selected && <p role="status">The selected model is unavailable. Choose another to enable chat.</p>}
       </div>
+      {options.length > 0 && (
+        <div className="space-y-2">
+          <Label htmlFor="chat-reasoning">Default reasoning</Label>
+          <select id="chat-reasoning" name="reasoning_effort" value={defaultEffort}
+            onChange={(event) => setEffort(reasoningEffortSchema.safeParse(event.target.value).data ?? '')}
+            className="w-full rounded-md border bg-background px-3 py-2">
+            <option value="">Model default</option>
+            {options.map((option) => <option key={option} value={option}>{reasoningLabels[option]}</option>)}
+          </select>
+          <p className="text-sm text-muted-foreground">Applies to new chats that use the default model.</p>
+        </div>
+      )}
       <div className="space-y-2">
         <Label htmlFor="chat-system-prompt">System prompt</Label>
         <Textarea id="chat-system-prompt" name="system_prompt" defaultValue={settings.system_prompt} required maxLength={8000} rows={7} />

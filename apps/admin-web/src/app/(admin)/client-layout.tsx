@@ -727,14 +727,15 @@ function AdminLayoutContent({ children }: { children: React.ReactNode }) {
     useCommandPalette();
   const breadcrumbs = useBreadcrumbs();
   const pathname = usePathname();
+  const [leadingActionsTarget, setLeadingActionsTarget] = useState<HTMLDivElement | null>(null);
   const [actionsTarget, setActionsTarget] = useState<HTMLDivElement | null>(
     null,
   );
   const [secondaryActionsTarget, setSecondaryActionsTarget] =
     useState<HTMLDivElement | null>(null);
   const actionTargets = useMemo(
-    () => ({ primary: actionsTarget, secondary: secondaryActionsTarget }),
-    [actionsTarget, secondaryActionsTarget],
+    () => ({ primary: actionsTarget, secondary: secondaryActionsTarget, leading: leadingActionsTarget }),
+    [actionsTarget, secondaryActionsTarget, leadingActionsTarget],
   );
   const [activePanePath, setActivePanePath] = useState<string | null>(null);
   const [peerGoHintsActive, setPeerGoHintsActive] = useState(false);
@@ -783,6 +784,7 @@ function AdminLayoutContent({ children }: { children: React.ReactNode }) {
                       data-admin-page-header
                       className={cn(adminPageHeaderClass, "flex-wrap")}
                     >
+                      <div ref={setLeadingActionsTarget} className="empty:hidden" />
                       <Breadcrumb
                         items={breadcrumbs}
                         className="mb-0 min-w-0 flex-1"

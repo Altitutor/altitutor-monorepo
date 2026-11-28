@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { SettingsPageHeader } from '@/shared/components';
+import { agentReasoningOptions } from '@/features/admin-ai/reasoning';
 import { AiSettingsForm } from '@/features/admin-ai/components/AiSettingsForm';
 import { getConnectedCodexProviders } from '@/features/admin-ai/server/codex-model';
 import { getAdminAiClient, getChatApiKey, getChatProfiles, getChatProviderKind, getChatSettings, isCodexChatEnabled } from '@/features/admin-ai/server/settings';
@@ -17,13 +18,13 @@ export default async function AiSettingsPage() {
       <SettingsPageHeader title="Agent" />
       <AiSettingsForm
         settings={settings}
-        profiles={profiles.flatMap(({ id, name, provider }) => {
+        profiles={profiles.flatMap(({ id, name, model, provider }) => {
           const kind = getChatProviderKind(provider);
           if (!kind) return [];
           const unavailable = kind === 'codex'
             ? (connectedCodexProviders.has(provider.id) ? null : 'Connect ChatGPT')
             : (getChatApiKey(kind) ? null : 'API key required');
-          return [{ id, label: `${name} · ${provider.name}`, unavailable }];
+          return [{ id, label: `${name} · ${provider.name}`, unavailable, reasoningOptions: agentReasoningOptions(kind, model) }];
         })}
       />
       <p className="text-sm text-muted-foreground">

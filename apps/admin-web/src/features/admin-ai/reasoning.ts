@@ -1,14 +1,26 @@
 import { z } from 'zod';
 
-export const reasoningEffortSchema = z.enum(['low', 'medium', 'high']);
+export const reasoningEffortSchema = z.enum(['none', 'low', 'medium', 'high', 'xhigh', 'max']);
 export type AgentReasoningEffort = z.infer<typeof reasoningEffortSchema>;
 
-const supportedModels = new Set([
-  'gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-5.4',
-]);
+export const reasoningLabels: Record<AgentReasoningEffort, string> = {
+  none: 'None', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra High', max: 'Max',
+};
 
-export function supportsAgentReasoning(provider: string | null, model: string) {
-  return (provider === 'openai' || provider === 'codex') && supportedModels.has(model);
+const standard = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+const modelEfforts: Readonly<Record<string, readonly AgentReasoningEffort[]>> = {
+  'gpt-5.4': ['none', 'low', 'medium', 'high', 'xhigh'],
+  'gpt-6-astra': standard,
+  'gpt-6-sol': standard,
+  'gpt-6-luna': ['none', ...standard],
+  'gpt-6.1-terra': ['none', ...standard],
+  'gpt-6.1-sol': standard,
+  'gpt-6.2-sol': standard,
+  'gpt-6.2-astra': standard,
+};
+
+export function agentReasoningOptions(provider: string | null, model: string): readonly AgentReasoningEffort[] {
+  return provider === 'openai' || provider === 'codex' ? modelEfforts[model] ?? [] : [];
 }
 
-export type AgentModelOption = { id: string; name: string; supportsReasoning: boolean };
+export type AgentModelOption = { id: string; name: string; reasoningOptions: readonly AgentReasoningEffort[] };

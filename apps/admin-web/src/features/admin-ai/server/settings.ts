@@ -1,6 +1,7 @@
 import 'server-only';
 import { CODEX_BASE_URL } from '@altitutor/shared/ucat/codex-oauth/server';
 import { z } from 'zod';
+import { reasoningEffortSchema } from '../reasoning';
 import { createClient } from '@/shared/lib/supabase/server-ssr';
 
 type AdminClient = Awaited<ReturnType<typeof createClient>>;
@@ -17,13 +18,14 @@ export async function getAdminAiClient() {
 
 export const chatSettingsSchema = z.object({
   model_profile_id: z.uuid().nullable(),
+  reasoning_effort: reasoningEffortSchema.nullable(),
   system_prompt: z.string().trim().min(1).max(8000),
 });
 
 export async function getChatSettings(client: AdminClient) {
   const { data, error } = await client
     .from('admin_ai_chat_settings')
-    .select('model_profile_id, system_prompt')
+    .select('model_profile_id, system_prompt, reasoning_effort')
     .eq('id', true)
     .single();
   if (error) throw error;

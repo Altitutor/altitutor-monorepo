@@ -63,3 +63,22 @@ it('streams a Codex tool call and sends its result back through stateless Respon
     expect.objectContaining({ type: 'function_call_output', call_id: 'call_catalog' }),
   ]));
 });
+
+it('passes Luna Max through the ChatGPT Responses connector', async () => {
+  const fetch = jest.spyOn(globalThis, 'fetch').mockResolvedValue(events(
+    { type: 'response.output_item.added', output_index: 0, item: { type: 'message', id: 'msg_answer' } },
+    { type: 'response.output_text.delta', output_index: 0, item_id: 'msg_answer', delta: 'Ready' },
+    { type: 'response.output_item.done', output_index: 0, item: { type: 'message', id: 'msg_answer' } },
+    { type: 'response.completed', response: {} },
+  ));
+  const agent = new ToolLoopAgent({
+    model: createOpenAI({ apiKey: 'synthetic', fetch: codexResponsesFetch('Assist staff.') }).responses('gpt-6-luna'),
+    providerOptions: { openai: { reasoningEffort: 'max' } },
+  });
+  const response = await agent.stream({ prompt: 'Reply Ready.' });
+  const answer: string[] = [];
+  for await (const delta of response.textStream) answer.push(delta);
+  expect(answer.join('')).toBe('Ready');
+  const body: unknown = JSON.parse(String(fetch.mock.calls[0]?.[1]?.body));
+  expect(body).toMatchObject({ model: 'gpt-6-luna', reasoning: { effort: 'max' } });
+});

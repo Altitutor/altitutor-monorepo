@@ -2,6 +2,8 @@ import 'server-only';
 import { tool, type ToolSet } from 'ai';
 import { defineAdminTools } from '@/features/admin-mcp/server/register-tools';
 import { agentEntityInfo } from './references';
+import { agentNavigationInput } from '../navigation';
+import { resolveAgentNavigation } from './navigation';
 import { entityIdentity } from '../chat-content';
 import type { getAdminAiClient } from './settings';
 
@@ -45,6 +47,24 @@ export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof get
         return output;
       },
     });
+  });
+  let opened = false;
+  tools.open_admin_pane = tool({
+    description: 'Ask the Admin workspace to open a page or verified record alongside this chat. Use only when the user asks to open, show, or jump to something in Admin. For a specific message, use its actual message ID to open Messages and jump to it. Supports one destination per turn. The workspace asks the user which pane it may close if the workspace is full.',
+    inputSchema: agentNavigationInput,
+    async execute(input) {
+      if (opened) return { error: 'A pane has already been requested this turn.' };
+      // Reserve the slot before looking up records, as tools can run concurrently.
+      opened = true;
+      try {
+        const result = await resolveAgentNavigation(client, input);
+        if ('error' in result) opened = false;
+        return result;
+      } catch {
+        opened = false;
+        return { error: 'Could not resolve the page or record.' };
+      }
+    },
   });
   tools.tag_admin_entity = tool({
     description: 'Verify an Altitutor record and return its marker for a clickable entity chip. Use a real record ID from the conversation or a tool result.',
