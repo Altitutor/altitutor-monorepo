@@ -16,6 +16,7 @@ import { usePanelMediaQuery } from '@/shared/hooks/usePanelMediaQuery';
 import { AltiAgentIcon } from '@/shared/components/AltiAgentIcon';
 import { agentChatHref, useAgentChatSessions } from './AgentChatSessions';
 import { AgentComposer } from './AgentComposer';
+import { AgentProgress, agentProgress } from './AgentProgress';
 import { AgentMessage } from './AgentMessage';
 import { WriteApprovalCard } from './WriteApprovalCard';
 import type { WriteProposal } from '../server/write-proposals';
@@ -78,7 +79,6 @@ export function AdminChat({
   const resizeStart = useRef<{ x: number; width: number } | null>(null);
   const [showHistory, setShowHistory] = useState(false);
   const openHistory = wide || showHistory;
-  const [waitingLonger, setWaitingLonger] = useState(false);
   const historyToggle = useRef<HTMLButtonElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
@@ -98,15 +98,7 @@ export function AdminChat({
   }, [approval, canAffectView, id, proposals, router]);
   const busy = status === 'submitted' || status === 'streaming';
   const modelName = models.find(({ id }) => id === model)?.name ?? 'the model';
-  const latest = messages.at(-1);
-  const waiting = busy && (latest?.role !== 'assistant' ||
-    !latest.parts.some((part) => (part.type === 'text' && part.text.trim()) ||
-      ('toolCallId' in part && (part.state === 'input-streaming' || part.state === 'input-available'))));
-  useEffect(() => {
-    if (!waiting) return;
-    const timeout = window.setTimeout(() => setWaitingLonger(true), 8000);
-    return () => window.clearTimeout(timeout);
-  }, [waiting]);
+  const progress = busy ? agentProgress(messages.at(-1), status === 'submitted') : null;
 
   const awaitingApproval = proposals.some(({ state }) => state === 'pending') ||
     Boolean(approval && !proposals.some(({ messageId }) => messageId === approval));
@@ -148,7 +140,7 @@ export function AdminChat({
   useEffect(() => {
     const panel = scroller.current;
     if (panel && follow.current) panel.scrollTop = panel.scrollHeight;
-  }, [messages, busy]);
+  }, [messages, busy, progress?.key]);
 
   function submit(document: JSONContent) {
     const parsed = composerDocument.safeParse(document);
@@ -159,7 +151,6 @@ export function AdminChat({
     follow.current = true;
     setDraft(null);
     setNotice('');
-    setWaitingLonger(false);
     void sendMessage({ text, metadata: { document: parsed.data, entities: mentions } }, { body: { panes: getOtherWorkspacePanes(), ...(!saved ? { modelProfileId: model || null, reasoningEffort: reasoning } : {}) } });
   }
 
@@ -278,7 +269,7 @@ export function AdminChat({
             follow.current = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 96;
           }}>
             <div aria-label="Conversation" className="mx-auto flex min-h-full w-full max-w-3xl flex-col gap-6 px-4 py-6 sm:px-8">
-              {messages.length === 0 && (
+              {messages.length === 0 && !retry && (
                 <div className="m-auto flex max-w-sm flex-col items-center gap-3 px-3 text-center">
                   <span className="rounded-2xl border bg-muted/50 p-3"><AltiAgentIcon className="size-7" /></span>
                   <h2 className="text-xl font-semibold tracking-tight">What can I help you with?</h2>
@@ -293,15 +284,8 @@ export function AdminChat({
                   ))}
                 </Fragment>
               ))}
-              {waiting && <div className="flex items-center gap-3">
-                <span aria-hidden="true" className="flex h-7 w-7 shrink-0 items-center justify-center">
-                  <span className="size-3 rounded-full bg-foreground/65 motion-safe:animate-pulse" />
-                </span>
-                <p role="status" className="text-sm text-muted-foreground">
-                  {waitingLonger ? `Still waiting for ${modelName}. You can stop this request.`
-                    : status === 'submitted' ? `Waiting for ${modelName}…` : 'Thinking…'}
-                </p>
-              </div>}
+              {retry?.activity && <AgentMessage message={retry.activity} streaming={false} />}
+              {progress && <AgentProgress key={progress.key} phase={progress.phase} modelName={modelName} />}
             </div>
           </div>
           <div className="mx-auto w-full max-w-3xl shrink-0 px-4 pb-4 pt-2 sm:px-8">

@@ -71,7 +71,7 @@ it('keeps a tool-only turn on the draft chat and lets the user retry it', () => 
   expect(location.search).toBe(`?draft=${first}`);
   expect(chat.messages).toEqual([]);
   expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('How many enquiries?');
-  expect(screen.getByRole('status')).toHaveTextContent('The agent finished without an answer.');
+  expect(screen.getByRole('status')).toHaveTextContent('The model returned an empty response.');
 });
 
 it('keeps the live chat instance across switches and defers its pane action when it finishes in the background', () => {

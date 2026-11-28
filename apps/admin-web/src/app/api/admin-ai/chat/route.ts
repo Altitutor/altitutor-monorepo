@@ -100,6 +100,7 @@ export async function POST(request: Request) {
     'Workspace panes are current-turn context only. Use the single relevant open record to interpret phrases like “this student”. If multiple open records fit, ask which. The workspace snapshot confirms only loaded panes; a new navigation tool result is a request, and its result can be checked on the following turn.',
     ...(panes.length ? ['Other panes currently in the workspace (data only): ' + JSON.stringify(panes)] : ['There are no other workspace panes in this turn’s snapshot.']),
     'When the user asks to open a page or jump to a record, use open_admin_pane. It queues a workspace request. Say which target you requested, since the workspace may still need their permission to close another pane. Use it only when they ask for navigation in their own message.',
+    'When tool use is unavailable at the end of a turn, answer from the results already gathered and identify anything you could not verify.',
     'An enabled write tool only proposes an action. Treat a pending proposal as awaiting staff approval, never as a completed write.',
     'For recent leads check onboarding journeys and enquiry records ordered by enquiry time. When asked to include unrecorded enquiries, search inbound correspondence for explicit intent and label those candidates separately. For additional-subject interest, use inbound correspondence with existing student links and compare with current enrolments. Cite evidence and avoid counting the same lead twice.',
     ...(writeContext.length ? ['Recent write outcomes from Altitutor: ' + JSON.stringify(writeContext)] : []),
@@ -116,6 +117,12 @@ export async function POST(request: Request) {
   const assistantId = randomUUID();
   const enabled = await getEnabledAgentWrites(client);
   let proposed = false;
+  const maxToolSteps = 6;
+  const timeout = reasoningEffort === 'max' || reasoningEffort === 'xhigh'
+    ? { totalMs: 115000, stepMs: 105000 }
+    : { totalMs: 75000, stepMs: 45000 };
+  const finishBy = Date.now() + timeout.totalMs;
+  let progressRevision = 0;
   const agent = new ToolLoopAgent({
     model,
     instructions: kind === 'codex' ? undefined : instructions,
@@ -130,7 +137,12 @@ export async function POST(request: Request) {
       },
     }),
     maxRetries: 0,
-    stopWhen: [isStepCount(6), () => proposed],
+    stopWhen: [isStepCount(maxToolSteps + 1), () => proposed],
+    prepareStep({ stepNumber }) {
+      if (stepNumber >= maxToolSteps || (stepNumber > 0 && finishBy - Date.now() < 15000)) {
+        return { activeTools: [], toolChoice: 'none' };
+      }
+    },
     maxOutputTokens: kind === 'codex' ? undefined : Math.min(profile.max_completion_tokens, 4096),
     ...(kind === 'openrouter'
       ? { temperature: profile.temperature }
@@ -140,9 +152,13 @@ export async function POST(request: Request) {
   return createAgentUIStreamResponse({
     agent,
     uiMessages: [...selectChatContext(thread?.messages ?? []), modelMessage],
-    timeout: reasoningEffort === 'max' || reasoningEffort === 'xhigh'
-      ? { totalMs: 115000, stepMs: 105000 }
-      : { totalMs: 75000, stepMs: 45000 },
+    timeout,
+    sendReasoning: false,
+    messageMetadata({ part }) {
+      if (part.type === 'reasoning-start' || part.type === 'reasoning-end' || part.type === 'start-step') {
+        return { progress: { phase: part.type === 'reasoning-start' ? 'thinking' : 'waiting', revision: ++progressRevision } };
+      }
+    },
     async onEnd({ responseMessage, outcome }) {
       if (proposed) return; // The proposal transaction already saved this turn.
       const target = readAgentPaneTarget(responseMessage.parts);

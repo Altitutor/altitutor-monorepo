@@ -6,7 +6,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import type { JSONContent } from '@altitutor/ui';
 import { z } from 'zod';
 import { requestAgentPane, type AgentPaneTarget } from '@/shared/components/pane-workspace/pane-routing';
-import type { AgentChatMessage } from '../chat-content';
+import { readAgentToolParts, type AgentChatMessage } from '../chat-content';
 import { readAgentPaneTarget } from '../navigation';
 import type { AgentReasoningEffort } from '../reasoning';
 
@@ -26,7 +26,7 @@ type Session = {
   reasoning: AgentReasoningEffort | null;
   saved: boolean;
   running: boolean;
-  retry?: { document?: JSONContent; text: string; notice?: string };
+  retry?: { document?: JSONContent; text: string; notice?: string; activity?: AgentChatMessage };
   approval?: string;
   pane?: AgentPaneTarget;
 };
@@ -77,7 +77,7 @@ function useSessions() {
     if (existing) return existing.chat;
     const chat = new Chat<AgentChatMessage>({
       id, messages, transport,
-      onFinish({ message, messages: conversation, isAbort, isError, isDisconnect }) {
+      onFinish({ message, messages: conversation, isAbort, isError, isDisconnect, finishReason }) {
         const session = current.current.get(id);
         if (!session || session.chat !== chat) return;
         const hasAnswer = message.parts.some((part) => part.type === 'text' && part.text.trim());
@@ -89,10 +89,16 @@ function useSessions() {
         const pane = !isAbort && !isError && !isDisconnect ? readAgentPaneTarget(message.parts) : undefined;
         if (!approval && !pane && (isAbort || isError || isDisconnect || !hasAnswer)) {
           if (user) chat.messages = conversation.slice(0, lastUser);
+          const { activities } = readAgentToolParts(message.parts);
+          const notice = isAbort || isError || isDisconnect ? undefined
+            : finishReason === 'length' ? 'The model reached its output limit before finishing. You can retry.'
+            : activities.length ? 'The run ended after the tool calls below, before the model returned an answer. You can retry.'
+            : 'The model returned an empty response. You can retry.';
           save(id, { ...session, running: false, retry: {
             document: user?.metadata?.document as JSONContent | undefined,
             text: user?.parts.find((part) => part.type === 'text')?.text ?? '',
-            notice: isAbort || isError || isDisconnect ? undefined : 'The agent finished without an answer. Try a narrower question.',
+            notice,
+            activity: activities.length ? { id: message.id, role: 'assistant', metadata: { activities }, parts: [] } : undefined,
           } });
           return;
         }

@@ -62,7 +62,7 @@ it('rejects callers before resolving models or attempting a tool call', async ()
   expect(mockResponses).not.toHaveBeenCalled();
 });
 
-it.each(['openai', 'codex'] as const)('uses %s to stream an Admin MCP read and save the answer', async (kind) => {
+it.each([['openai', 1], ['codex', 1], ['codex', 6]] as const)('uses %s to stream %d Admin MCP steps and save the answer', async (kind, discoverySteps) => {
   const codex = kind === 'codex';
   jest.replaceProperty(process, 'env', {
     ...process.env,
@@ -92,21 +92,24 @@ it.each(['openai', 'codex'] as const)('uses %s to stream an Admin MCP read and s
   jest.mocked(getChatThread).mockResolvedValue(null);
   const model = new MockLanguageModelV4({
     doStream: [
-      {
+      ...Array.from({ length: discoverySteps }, (_, index) => ({
         stream: new ReadableStream({
           start(controller) {
             controller.enqueue({
-              type: 'tool-call', toolName: 'discover_admin_data', toolCallId: 'catalog',
+              type: 'tool-call', toolName: 'discover_admin_data', toolCallId: `catalog-${index}`,
               input: '{"search":"enquiries"}',
             });
             controller.enqueue({ type: 'finish', usage, finishReason: { unified: 'tool-calls', raw: undefined } });
             controller.close();
           },
         }),
-      },
+      })),
       {
         stream: new ReadableStream({
           start(controller) {
+            controller.enqueue({ type: 'reasoning-start', id: 'reasoning' });
+            controller.enqueue({ type: 'reasoning-delta', id: 'reasoning', delta: 'Internal reasoning fixture.' });
+            controller.enqueue({ type: 'reasoning-end', id: 'reasoning' });
             controller.enqueue({ type: 'text-start', id: 'text' });
             controller.enqueue({ type: 'text-delta', id: 'text', delta: 'Enquiry data is available.' });
             controller.enqueue({ type: 'text-end', id: 'text' });
@@ -127,6 +130,8 @@ it.each(['openai', 'codex'] as const)('uses %s to stream an Admin MCP read and s
   const stream = await response.text();
   expect(stream).toContain('tool-output-available');
   expect(stream).toContain('Enquiry data is available.');
+  expect(stream).toContain('"phase":"thinking"');
+  expect(stream).not.toContain('Internal reasoning fixture.');
   expect(rpc).toHaveBeenCalledWith('is_adminstaff_active');
   if (codex) {
     expect(createCodexChatModel).toHaveBeenCalledWith(
@@ -137,7 +142,8 @@ it.each(['openai', 'codex'] as const)('uses %s to stream an Admin MCP read and s
     expect(mockResponses).toHaveBeenCalledWith('gpt-6.1-terra');
     expect(createCodexChatModel).not.toHaveBeenCalled();
   }
-  expect(model.doStreamCalls).toHaveLength(2);
+  expect(model.doStreamCalls).toHaveLength(discoverySteps + 1);
+  if (discoverySteps === 6) expect(model.doStreamCalls.at(-1)?.tools ?? []).toEqual([]);
   expect(model.doStreamCalls[0].providerOptions?.openai?.reasoningEffort).toBe('low');
   expect(model.doStreamCalls[0].tools?.map((tool) => tool.name)).not.toContain('change_admin_issue');
   expect(saveChatTurn).toHaveBeenCalledWith(expect.anything(), threadId, [
