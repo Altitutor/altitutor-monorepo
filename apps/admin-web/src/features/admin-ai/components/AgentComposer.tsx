@@ -1,10 +1,10 @@
 'use client';
 
 import { useCallback, useState } from 'react';
-import { ArrowUp, Brain, Cpu, Square } from 'lucide-react';
-import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, RichTextEditorBottomToolbar, SearchableSelect, type JSONContent, type RichTextEditorProps } from '@altitutor/ui';
+import { ArrowUp, Check, ChevronDown, Cpu, Square } from 'lucide-react';
+import { Button, Input, Popover, PopoverContent, PopoverTrigger, RichTextEditorBottomToolbar, type JSONContent, type RichTextEditorProps } from '@altitutor/ui';
 import { AdminRichTextEditor } from '@/shared/components/AdminRichTextEditor';
-import { reasoningEffortSchema, reasoningLabels, type AgentModelOption, type AgentReasoningEffort } from '../reasoning';
+import { reasoningLabels, type AgentModelOption, type AgentReasoningEffort } from '../reasoning';
 import { composerDocument, readComposer } from '../chat-content';
 
 export function AgentComposer({
@@ -22,6 +22,7 @@ export function AgentComposer({
   busy: boolean;
   modelPicker?: { models: AgentModelOption[]; value: string; onChange: (id: string) => void; reasoning: AgentReasoningEffort | null; onReasoningChange: (effort: AgentReasoningEffort | null) => void };
 }) {
+  const [modelSearch, setModelSearch] = useState('');
   const [editor, setEditor] = useState<Parameters<NonNullable<RichTextEditorProps['onEditorReady']>>[0] | null>(null);
   const connectEditor = useCallback<NonNullable<RichTextEditorProps['onEditorReady']>>((editor) => {
     setEditor(editor);
@@ -61,44 +62,41 @@ export function AgentComposer({
         </div>
         {document && (!parsed.success || text.length > 4000) && <p role="status" className="mr-auto text-xs text-destructive">Shorten this message to send it.</p>}
         {modelPicker && (
-          <SearchableSelect
-            items={modelPicker.models}
-            value={selectedModel ?? null}
-            onValueChange={(item) => { if (item) modelPicker.onChange(item.id); }}
-            getItemId={(item) => item.id}
-            getItemLabel={(item) => item.name}
-            placeholder="Choose model"
-            searchPlaceholder="Search models…"
-            emptyMessage="No configured models."
-            align="end"
-            trigger={
-              <Button type="button" size="icon" variant="ghost" aria-label="Choose model"
-                title={selectedModel?.name ?? 'Choose model'}>
+          <Popover onOpenChange={(open) => { if (!open) setModelSearch(''); }}>
+            <PopoverTrigger asChild>
+              <Button type="button" variant="ghost" size="sm" aria-label="Model and reasoning"
+                title={selectedModel ? `${selectedModel.name} · ${modelPicker.reasoning ? reasoningLabels[modelPicker.reasoning] : 'Model default'}` : 'Choose model'}>
                 <Cpu className="size-4" />
+                <span className="hidden max-w-28 truncate sm:inline">{selectedModel?.name ?? 'Model'}</span>
+                <ChevronDown className="size-3" />
               </Button>
-            }
-          />
-        )}
-        {modelPicker && Boolean(selectedModel?.reasoningOptions.length) && (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button type="button" size="icon" variant="ghost" aria-label="Reasoning effort"
-                title={modelPicker.reasoning ? `Reasoning: ${reasoningLabels[modelPicker.reasoning]}` : 'Reasoning: Model default'}>
-                <Brain className="size-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuRadioGroup value={modelPicker.reasoning ?? 'default'} onValueChange={(value) => {
-                const result = reasoningEffortSchema.safeParse(value);
-                modelPicker.onReasoningChange(result.success ? result.data : null);
-              }}>
-                <DropdownMenuRadioItem value="default">Model default</DropdownMenuRadioItem>
-                {selectedModel?.reasoningOptions.map((effort) => (
-                  <DropdownMenuRadioItem key={effort} value={effort}>{reasoningLabels[effort]}</DropdownMenuRadioItem>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-64 space-y-2 p-2">
+              <Input aria-label="Search models" placeholder="Search models…" value={modelSearch}
+                onChange={(event) => setModelSearch(event.target.value)} />
+              <div role="group" aria-label="Models" className="max-h-40 overflow-y-auto">
+                {modelPicker.models.filter(({ name }) => name.toLowerCase().includes(modelSearch.toLowerCase())).map((option) => (
+                  <Button key={option.id} type="button" variant="ghost" size="sm" aria-pressed={option.id === modelPicker.value}
+                    className="w-full justify-between" onClick={() => { modelPicker.onChange(option.id); setModelSearch(''); }}>
+                    <span className="truncate">{option.name}</span>
+                    {option.id === modelPicker.value && <Check className="size-3.5 shrink-0" />}
+                  </Button>
                 ))}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
+              </div>
+              {Boolean(selectedModel?.reasoningOptions.length) && (
+                <div role="group" aria-label="Reasoning effort" className="space-y-1 border-t pt-2">
+                  <p className="px-2 text-xs text-muted-foreground">Reasoning effort</p>
+                  {[null, ...(selectedModel?.reasoningOptions ?? [])].map((effort) => (
+                    <Button key={effort ?? 'default'} size="sm" variant="ghost" type="button" className="w-full justify-between"
+                      aria-pressed={effort === modelPicker.reasoning} onClick={() => modelPicker.onReasoningChange(effort)}>
+                      {effort ? reasoningLabels[effort] : 'Model default'}
+                      {effort === modelPicker.reasoning && <Check className="size-3.5" />}
+                    </Button>
+                  ))}
+                </div>
+              )}
+            </PopoverContent>
+          </Popover>
         )}
         {busy ? (
           <Button size="icon" variant="outline" type="button" onClick={onStop} aria-label="Stop"><Square className="size-3 fill-current" /></Button>

@@ -1,10 +1,10 @@
 import 'server-only';
 
-import type { Json } from '@altitutor/shared';
+import { BUSINESS_TIMEZONE, type Json } from '@altitutor/shared';
 import { normalizeContent } from '@/features/admin-mcp/server/operations';
 import { agentEntityInfo } from './references';
 import { agentWriteName, describeWriteTool } from '../write-tools';
-import { entityIdentity, type AgentEntity } from '../chat-content';
+import { composerDocument, entityIdentity, readComposer, type AgentEntity } from '../chat-content';
 import { boundedChatMessages, type ChatMessage, type getChatThread } from './threads';
 import type { AgentReasoningEffort } from '../reasoning';
 import type { getAdminAiClient } from './settings';
@@ -77,7 +77,17 @@ const referenceKinds: Record<string, string> = {
   issue_id: 'issue', project_id: 'project', folder_id: 'folder', parent_id: 'folder',
 };
 
-export type WriteValue = { text: string; chips: AgentEntity[] };
+const calendarDate = new Intl.DateTimeFormat('en-AU', { dateStyle: 'long', timeZone: 'UTC' });
+const dateAndTime = new Intl.DateTimeFormat('en-AU', { dateStyle: 'long', timeStyle: 'short', timeZone: BUSINESS_TIMEZONE });
+
+function formatWriteDate(key: string, raw: string) {
+  if (!key.endsWith('_date') && !key.endsWith('_at')) return raw;
+  const date = new Date(raw);
+  if (Number.isNaN(date.getTime())) return raw;
+  return (/^\d{4}-\d{2}-\d{2}$/.test(raw) ? calendarDate : dateAndTime).format(date);
+}
+
+export type WriteValue = { text: string; chips: AgentEntity[]; document?: Json };
 export interface WriteProposal {
   id: string;
   messageId: string;
@@ -111,6 +121,12 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
     const properties = z.record(z.string(), z.json()).parse(row.properties);
     const previous = z.record(z.string(), z.json()).parse(row.previous_values);
     const value = async (key: string, raw: Json): Promise<WriteValue> => {
+      const doc = composerDocument.safeParse(raw);
+      if (doc.success) {
+        const { mentions } = readComposer(doc.data);
+        const chips = await Promise.all(mentions.map(({ type, id }) => resolve(type, id)));
+        return { text: '', document: doc.data, chips: chips.filter((chip) => chip !== null) };
+      }
       const targetKind = properties.target_type === 'document' ? 'note' : properties.target_type;
       const type = key === 'target_id' && kind === 'note' ? String(targetKind) : referenceKinds[key];
       if (type && raw !== null) {
@@ -119,7 +135,7 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
         const unresolved = ids.filter((_, index) => !entries[index]);
         return { text: unresolved.join(', '), chips: entries.filter((entry) => entry !== null) };
       }
-      return { text: raw === null ? 'Cleared' : typeof raw === 'object' ? JSON.stringify(raw, null, 2) : String(raw), chips: [] };
+      return { text: raw === null ? 'Cleared' : typeof raw === 'object' ? JSON.stringify(raw, null, 2) : typeof raw === 'string' ? formatWriteDate(key, raw) : String(raw), chips: [] };
     };
     const changes = await Promise.all(Object.entries(properties).map(async ([key, raw]) => ({
       key, label: labels[key] ?? key.replaceAll('_', ' '),

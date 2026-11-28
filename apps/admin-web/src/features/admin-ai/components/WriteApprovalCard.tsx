@@ -5,10 +5,14 @@ import { useState, useTransition } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import { Button } from '@altitutor/ui';
 import { decideAgentWrite } from '../server/actions';
-import { EntityChip } from './AgentMessage';
+import { referenceKey } from '@/shared/utils/entityReference';
+import { EntityChip, formatComposerNode } from './AgentMessage';
 import type { WriteProposal, WriteValue } from '../server/write-proposals';
 
 function Value({ value }: { value: WriteValue }) {
+  if (value.document) return <div className="mt-1 space-y-1 break-words">
+    {formatComposerNode(value.document, new Map(value.chips.map((chip) => [referenceKey(chip), chip])))}
+  </div>;
   return <>
     {value.chips.map((chip) => <EntityChip key={chip.id} entity={chip} />)}
     {value.text && <span className="whitespace-pre-wrap break-words">{value.text}</span>}

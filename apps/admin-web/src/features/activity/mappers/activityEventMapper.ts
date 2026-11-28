@@ -408,6 +408,10 @@ function eventPresentation(event: ActivityEvent, payload: Payload): {
 function resolvePerformer(event: ActivityEvent, payload: Payload): { id: string; name: string } {
   const display = asRecord(payload.display);
   const actorType = text(payload.actor_type);
+  if (payload.admin_agent === true) {
+    const approver = text(display.actor_name) || event.actorName;
+    return { id: '', name: approver ? `Alti Agent (approved by ${approver})` : 'Alti Agent' };
+  }
   if (event.actor_staff_id) {
     return {
       id: event.actor_staff_id,

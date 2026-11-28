@@ -1,5 +1,5 @@
 begin;
-select plan(11);
+select plan(14);
 
 insert into auth.users(id) values
   ('ac390000-0000-4000-8000-000000000001'),
@@ -10,10 +10,13 @@ insert into public.staff(id,user_id,first_name,last_name,role,status) values
 
 set local role authenticated;
 select set_config('request.jwt.claims','{"sub":"ac390000-0000-4000-8000-000000000001","role":"authenticated"}',true);
+insert into public.admin_agent_write_tools(tool_name,enabled)
+  values ('create_admin_task',false)
+  on conflict (tool_name) do update set enabled=false,updated_by=auth.uid();
 select throws_ok($$select public.propose_admin_agent_write(
   'ac390000-0000-4000-8000-000000000021','reply', 'create_admin_task',null,null,
   '{"title":"Agent approval SQL fixture"}','[]','Create a task',null,null,'low')$$,
-  '42501','Agent write tool disabled','absent settings disable a tool');
+  '42501','Agent write tool disabled','disabled settings reject a proposal');
 
 insert into public.admin_agent_write_tools(tool_name,enabled)
   values ('create_admin_task',true), ('change_admin_task',true)
@@ -50,5 +53,21 @@ select is((select public.decide_admin_agent_write(id,'ac390000-0000-4000-8000-00
   'failed','a stale revision cannot overwrite a newer edit');
 select is((select count(*) from public.tasks where title='Agent approval manual title'),1::bigint,'the newer edit remains intact');
 
+reset role;
+select is((
+  select e.payload->>'admin_agent' from public.domain_events e
+  join public.admin_agent_write_proposals p on p.result_id=e.subject_id
+  where p.thread_id='ac390000-0000-4000-8000-000000000021' and e.event_name='task.created'
+), 'true', 'the task creation activity is attributed to Agent');
+select is((
+  select e.actor_staff_id from public.domain_events e
+  join public.admin_agent_write_proposals p on p.result_id=e.subject_id
+  where p.thread_id='ac390000-0000-4000-8000-000000000021' and e.event_name='task.created'
+), 'ac390000-0000-4000-8000-000000000011'::uuid, 'the approving staff member remains auditable');
+select is((
+  select c.client_id from admin_operations.changes c
+  join public.admin_agent_write_proposals p on p.result_id=c.entity_id
+  where p.thread_id='ac390000-0000-4000-8000-000000000021' and c.before_record is null
+), 'admin-agent', 'work-item history also identifies the Agent origin');
 select * from finish();
 rollback;

@@ -99,3 +99,14 @@ export async function decideAgentWrite(threadId: string, proposalId: string, app
   revalidatePath('/agent');
   return '';
 }
+
+export async function setAgentChatPinned(id: string, pinned: boolean) {
+  const client = await getAdminAiClient();
+  if (!client || !uuid.safeParse(id).success || typeof pinned !== 'boolean') return 'Chat is unavailable.';
+  const { data, error } = await client.from('admin_ai_chat_threads')
+    .update({ pinned_at: pinned ? new Date().toISOString() : null })
+    .eq('id', id).is('archived_at', null).select('id').maybeSingle();
+  if (error || !data) return 'The chat changed or is unavailable. Refresh and try again.';
+  revalidatePath('/agent');
+  return '';
+}

@@ -433,6 +433,7 @@ export type Database = {
           id: string
           messages: Json
           model_profile_id: string | null
+          pinned_at: string | null
           reasoning_effort: string | null
           title: string
           updated_at: string
@@ -444,6 +445,7 @@ export type Database = {
           id: string
           messages: Json
           model_profile_id?: string | null
+          pinned_at?: string | null
           reasoning_effort?: string | null
           title: string
           updated_at?: string
@@ -455,6 +457,7 @@ export type Database = {
           id?: string
           messages?: Json
           model_profile_id?: string | null
+          pinned_at?: string | null
           reasoning_effort?: string | null
           title?: string
           updated_at?: string

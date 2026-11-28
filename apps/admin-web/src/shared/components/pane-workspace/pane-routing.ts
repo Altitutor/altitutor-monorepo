@@ -76,3 +76,20 @@ export function withPaneCloseGate(run: () => void) {
   const event = new CustomEvent(paneCloseEvent, { cancelable: true, detail: run });
   if (window.dispatchEvent(event)) run();
 }
+
+
+export type WorkspacePaneSnapshot = { href: string; ready: boolean; targetVisible?: boolean };
+export const agentPaneSnapshotEvent = "admin-agent-pane-snapshot";
+export type PaneSnapshotRequest = {
+  source: Window;
+  respond: (panes: WorkspacePaneSnapshot[]) => void;
+};
+
+export function getOtherWorkspacePanes(): WorkspacePaneSnapshot[] {
+  let panes: WorkspacePaneSnapshot[] = [];
+  const host = window.frameElement?.hasAttribute(paneFrameAttribute) ? window.parent : window;
+  host.dispatchEvent(new CustomEvent<PaneSnapshotRequest>(agentPaneSnapshotEvent, {
+    detail: { source: window, respond: (snapshot) => { panes = snapshot; } },
+  }));
+  return panes;
+}

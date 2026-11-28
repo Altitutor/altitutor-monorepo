@@ -21,7 +21,7 @@ export function EntityChip({ entity }: { entity: AgentEntity }) {
   );
 }
 
-function formatComposerNode(value: unknown, entities: Map<string, AgentEntity>, depth = 0): ReactNode {
+export function formatComposerNode(value: unknown, entities: Map<string, AgentEntity>, depth = 0): ReactNode {
   if (!value || typeof value !== 'object' || Array.isArray(value) || depth > 20) return null;
   const node = value as JSONContent;
   if (node.type === 'mention') {
@@ -91,6 +91,7 @@ export const AgentMessage = memo(function AgentMessage({ message, streaming }: {
   const markdown = completeText.replace(/\[\[entity:([\w-]+:[\w+=/-]+)\]\]/gu, (_, key: string) =>
     entityByKey.has(key) ? `[Record](#agent-entity-${encodeURIComponent(key)})` : 'record',
   );
+  if (!markdown && !activities?.length) return null;
   return (
     <article aria-label="Agent" className="grid grid-cols-[1.75rem_minmax(0,1fr)] gap-3 text-sm">
       <span className="flex size-7 items-center justify-center rounded-full border bg-background text-muted-foreground"><AltiAgentIcon className="size-4" /></span>

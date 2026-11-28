@@ -1,4 +1,6 @@
 import 'server-only';
+import { entityIdentity } from '../chat-content';
+import { agentEntityInfo } from './references';
 
 import { referenceDetails } from '@/features/entity-references/server/details';
 import { paneHref, paneRecordHref } from '@/shared/components/pane-workspace/pane-routing';
@@ -33,4 +35,35 @@ export async function resolveAgentNavigation(client: AdminClient, input: z.infer
 
   const title = (details.destination?.kind === 'messages' ? 'Messages' : details.title).slice(0, 160);
   return agentNavigationOutput.parse({ pane: { title, href: withSection(href, input.anchor) } });
+}
+
+const paneEntityTypes: Record<string, string> = {
+  students: 'student', parents: 'parent', staff: 'staff', classes: 'class',
+  sessions: 'session', tasks: 'task', issues: 'issue', projects: 'project',
+  documents: 'note', invoices: 'invoice', subjects: 'subject', topics: 'topic',
+  'admin-shifts': 'adminShift',
+};
+
+export async function describeOtherPanes(client: AdminClient, panes: { href: string; ready: boolean; targetVisible?: boolean }[]) {
+  const descriptions = await Promise.all(panes.map(async ({ href, ready, targetVisible }) => {
+    const route = paneHref(href);
+    if (!route) return null;
+    const url = new URL(route, 'https://admin.invalid');
+    const [, root, id] = url.pathname.split('/');
+    const page = Object.values(agentPages).find((item) => item.href === '/' + root)?.title ?? root.replaceAll('-', ' ');
+    const candidate = root === 'messages'
+      ? { type: 'message', id: url.searchParams.get('message') }
+      : root === 'email' ? { type: 'email', id: url.searchParams.get('message') ?? id }
+        : { type: paneEntityTypes[root], id };
+    const parsed = entityIdentity.safeParse(candidate);
+    const record = ready && parsed.success ? await agentEntityInfo(client, parsed.data) : null;
+    return {
+      page,
+      status: ready ? 'open' : 'loading',
+      section: url.searchParams.get('paneSection')?.slice(0, 80),
+      targetVisible,
+      ...(record ? { record } : {}),
+    };
+  }));
+  return descriptions.filter((pane) => pane !== null);
 }

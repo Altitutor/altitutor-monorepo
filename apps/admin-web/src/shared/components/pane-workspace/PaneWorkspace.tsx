@@ -15,7 +15,7 @@ import { GoHintsContext, PaletteModifierContext, type PaletteModifier } from "@/
 import { adminSidebarWidth, useAdminShell } from "@/shared/contexts/AdminShellContext";
 import { useMobileMenu } from "@/shared/contexts/MobileMenuContext";
 import {
-  agentPaneRequestEvent, type AgentPaneTarget, openReferenceInPane, paneFrameAttribute, paneHref, paneRequestEvent,
+  agentPaneRequestEvent, agentPaneSnapshotEvent, type PaneSnapshotRequest, type WorkspacePaneSnapshot, type AgentPaneTarget, openReferenceInPane, paneFrameAttribute, paneHref, paneRequestEvent,
   requestPane, withPaneCloseGate, type PaneRequest,
 } from "./pane-routing";
 
@@ -31,7 +31,7 @@ const isEmbedded = () => window.frameElement?.hasAttribute(paneFrameAttribute) ?
 export function useEmbeddedPane() {
   return useSyncExternalStore(subscribe, isEmbedded, () => false);
 }
-type Peer = { id: string; initial: string; href: string; title?: string };
+type Peer = { id: string; initial: string; href: string; title?: string; confirmed?: boolean };
 type FrameMessage =
   | { action: "activate" | "ready" }
   | { action: "location"; href: string; title?: string }
@@ -59,6 +59,16 @@ function getShiftDestination(event: MouseEvent) {
 
 function currentRoute(pathname: string, search: string) {
   return paneHref(`${pathname}${search ? `?${search}` : ""}`) ?? "/dashboard";
+}
+
+function describePane(href: string, ready: boolean, doc: Document | null): WorkspacePaneSnapshot {
+  const url = new URL(href, location.origin);
+  const anchor = url.searchParams.get("paneSection");
+  const message = url.pathname === "/messages" && url.searchParams.get("message");
+  if (!ready || !doc || (!anchor && !message)) return { href, ready };
+  const target = anchor ? doc.getElementById(anchor) : doc.querySelector(`[data-message-id="${CSS.escape(String(message))}"]`);
+  const bounds = target?.getBoundingClientRect();
+  return { href, ready, targetVisible: Boolean(bounds && bounds.height && bounds.bottom > 0 && bounds.top < doc.documentElement.clientHeight) };
 }
 
 function usePaneSection(href: string) {
@@ -368,7 +378,7 @@ export function PaneWorkspace({
       } else if (canReachPeer(id)) {
         send(id, { action: replace ? "replace" : "navigate", href });
       } else {
-        setPeers((current) => current.map((peer) => peer.id === id ? { ...peer, initial: href, href, title: undefined } : peer));
+        setPeers((current) => current.map((peer) => peer.id === id ? { ...peer, initial: href, href, title: undefined, confirmed: false } : peer));
       }
     }
     function openForAgent(source: string, target: AgentPaneTarget) {
@@ -442,11 +452,11 @@ export function PaneWorkspace({
         const peer = latest.current.peers.find((value) => value.id === id);
         if (!href || !peer) return;
         const title = typeof message.title === "string" ? message.title : undefined;
-        if (peer.href === href && peer.title === title) return;
+        if (peer.href === href && peer.title === title && peer.confirmed) return;
         if (peer.href !== href && !pendingReplace.current.delete(id)) {
           histories.current.set(id, [...(histories.current.get(id) ?? []), peer.href]);
         }
-        setPeers((current) => current.map((value) => value.id === id ? { ...value, href, title } : value));
+        setPeers((current) => current.map((value) => value.id === id ? { ...value, href, title, confirmed: true } : value));
       }
     };
     const click = (event: MouseEvent) => {
@@ -462,12 +472,26 @@ export function PaneWorkspace({
       event.stopPropagation();
     };
     window.addEventListener(paneRequestEvent, request);
+    const snapshotPanes = (event: Event) => {
+      const request = (event as CustomEvent<PaneSnapshotRequest>).detail;
+      const source = request.source === window ? primary : [...frameRefs.current]
+        .find(([, frame]) => frame.contentWindow === request.source)?.[0];
+      if (!source) return;
+      const snapshot = latest.current;
+      request.respond([
+        ...(source !== primary && snapshot.mainOpen ? [describePane(snapshot.mainHref, true, document)] : []),
+        ...snapshot.peers.filter(({ id }) => id !== source).map(({ id, href, confirmed }) =>
+          describePane(href, Boolean(confirmed), frameRefs.current.get(id)?.contentDocument ?? null)),
+      ]);
+    };
     window.addEventListener(agentPaneRequestEvent, agentOpen);
+    window.addEventListener(agentPaneSnapshotEvent, snapshotPanes);
     window.addEventListener("message", receive);
     window.addEventListener("click", click, true);
     return () => {
       window.removeEventListener(paneRequestEvent, request);
       window.removeEventListener(agentPaneRequestEvent, agentOpen);
+      window.removeEventListener(agentPaneSnapshotEvent, snapshotPanes);
       window.removeEventListener("message", receive);
       window.removeEventListener("click", click, true);
     };

@@ -32,7 +32,7 @@ export async function getChatThread(client: AdminClient, id: string) {
 
 export async function listChatThreads(client: AdminClient) {
   const { data, error } = await client.from('admin_ai_chat_threads')
-    .select('id, title, first_message').is('archived_at', null).order('updated_at', { ascending: false }).limit(30);
+    .select('id, title, first_message, pinned_at').is('archived_at', null).order('pinned_at', { ascending: false, nullsFirst: false }).order('updated_at', { ascending: false }).limit(30);
   if (error) throw error;
   return data;
 }
