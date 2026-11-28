@@ -1,4 +1,5 @@
 import 'server-only';
+import type { AgentReasoningEffort } from '../reasoning';
 import { z } from 'zod';
 import { chatMetadata } from '../chat-content';
 import type { getAdminAiClient } from './settings';
@@ -15,11 +16,11 @@ export const chatMessage = z.object({
   })).min(1).max(8),
 });
 
-type ChatMessage = z.infer<typeof chatMessage>;
+export type ChatMessage = z.infer<typeof chatMessage>;
 
 export async function getChatThread(client: AdminClient, id: string) {
   const { data, error } = await client.from('admin_ai_chat_threads')
-    .select('id, title, messages, updated_at, archived_at, model_profile_id').eq('id', id).maybeSingle();
+    .select('id, title, messages, updated_at, archived_at, model_profile_id, reasoning_effort').eq('id', id).maybeSingle();
   if (error) throw error;
   if (!data) return null;
   const parsed = z.array(chatMessage).max(40).safeParse(data.messages);
@@ -54,6 +55,7 @@ export async function saveChatTurn(
   turn: [ChatMessage, ChatMessage],
   existing: Awaited<ReturnType<typeof getChatThread>>,
   modelProfileId: string,
+  reasoningEffort: AgentReasoningEffort | null = null,
 ) {
   if (!existing) {
     const { error } = await client.from('admin_ai_chat_threads').insert({
@@ -61,13 +63,13 @@ export async function saveChatTurn(
       title: Array.from(turn[0].parts[0].text.trim()).slice(0, 100).join(''),
       first_message: turn[0].parts[0].text.trim(),
       model_profile_id: modelProfileId,
+      reasoning_effort: reasoningEffort,
       messages: turn,
     });
     if (error) throw error;
     return;
   }
-  const messages = [...existing.messages, ...turn].slice(-40);
-  while (Buffer.byteLength(JSON.stringify(messages)) > 500000) messages.splice(0, 2);
+  const messages = boundedChatMessages(existing.messages, turn);
 
   const { error } = await client.from('admin_ai_chat_threads')
     .update({
@@ -81,6 +83,12 @@ export async function saveChatTurn(
     .select('id')
     .single();
   if (error) throw error;
+}
+
+export function boundedChatMessages(messages: ChatMessage[], turn: [ChatMessage, ChatMessage]) {
+  const result = [...messages, ...turn].slice(-40);
+  while (Buffer.byteLength(JSON.stringify(result)) > 500000) result.splice(0, 2);
+  return result;
 }
 
 export function selectChatContext(messages: ChatMessage[]) {

@@ -3,8 +3,9 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ListSettingsMenu } from '@/shared/components/ListSettingsMenu';
+import type { AgentModelOption, AgentReasoningEffort } from '../reasoning';
 import { changeAgentChat } from '../server/actions';
-import { useEffect, useRef, useState, useTransition } from 'react';
+import { Fragment, useEffect, useRef, useState, useTransition } from 'react';
 import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport } from 'ai';
 import { Archive, ArchiveRestore, Bot, PanelLeft, SquarePen } from 'lucide-react';
@@ -13,6 +14,9 @@ import { AdminPageActions } from '@/shared/components/AdminPageActions';
 import { AdminPageActionButton } from '@/shared/components/admin-page-action-button';
 import { AgentComposer } from './AgentComposer';
 import { AgentMessage } from './AgentMessage';
+import { WriteApprovalCard } from './WriteApprovalCard';
+import type { WriteProposal } from '../server/write-proposals';
+import { z } from 'zod';
 import { type AgentChatMessage, composerDocument, readComposer } from '../chat-content';
 
 const transport = new DefaultChatTransport<AgentChatMessage>({
@@ -40,21 +44,24 @@ export function AdminChat({
   selectedModel = null,
   defaultModel,
   archived = false,
+  proposals = [],
   hasThread = initialMessages.length > 0,
 }: {
   id: string;
   initialMessages: AgentChatMessage[];
   threads: { id: string; title: string; first_message?: string | null }[];
-  models?: { id: string; name: string }[];
+  models?: AgentModelOption[];
   selectedModel?: string | null;
-  defaultModel?: { id: string; name: string };
+  defaultModel?: AgentModelOption;
   archived?: boolean;
+  proposals?: WriteProposal[];
   hasThread?: boolean;
 }) {
   const [draft, setDraft] = useState<JSONContent | null>(null);
   const [notice, setNotice] = useState('');
   const router = useRouter();
   const [newChat, setNewChat] = useState<{ id: string; title: string; first_message: string }>();
+  const [reasoning, setReasoning] = useState<AgentReasoningEffort | null>(null);
   const [model, setModel] = useState(selectedModel ?? defaultModel?.id ?? '');
   const [changing, startTransition] = useTransition();
   const [showHistory, setShowHistory] = useState(false);
@@ -70,7 +77,15 @@ export function AdminChat({
       const lastUser = conversation.findLastIndex(({ role }) => role === 'user');
       const original = conversation[lastUser];
       const firstText = original?.parts.find((part) => part.type === 'text');
-      if (isAbort || isError || isDisconnect || !hasAnswer) {
+      const hasProposal = message.parts.some((part) =>
+        'state' in part && part.state === 'output-available' &&
+        z.object({ proposalId: z.uuid() }).safeParse(part.output).success);
+      if (hasProposal && !hasAnswer) {
+        setMessages(conversation.map((entry) => entry.id === message.id
+          ? { ...entry, parts: [{ type: 'text', text: 'I’ve prepared a change for your approval.' }] }
+          : entry));
+      }
+      if (!hasProposal && (isAbort || isError || isDisconnect || !hasAnswer)) {
         if (original) {
           setDraft((original.metadata?.document as JSONContent | undefined) ?? textDocument(firstText?.text ?? ''));
           setMessages(conversation.slice(0, lastUser));
@@ -84,9 +99,11 @@ export function AdminChat({
       const firstUser = conversation.find(({ role }) => role === 'user');
       const title = firstUser?.parts.find((part) => part.type === 'text')?.text.trim() ?? '';
       setNewChat({ id, title: Array.from(title).slice(0, 100).join(''), first_message: title });
+      if (hasProposal) router.refresh();
     },
   });
   const busy = status === 'submitted' || status === 'streaming';
+  const awaitingApproval = proposals.some(({ state }) => state === 'pending');
   const started = hasThread || Boolean(newChat);
   const chats = newChat && !threads.some((thread) => thread.id === id)
     ? [newChat, ...threads]
@@ -111,13 +128,13 @@ export function AdminChat({
 
   function submit(document: JSONContent) {
     const parsed = composerDocument.safeParse(document);
-    if (!parsed.success || busy || changing || archived) return;
+    if (!parsed.success || busy || changing || archived || awaitingApproval) return;
     const { text, mentions } = readComposer(parsed.data);
     if (!text || text.length > 4000) return;
     follow.current = true;
     setDraft(null);
     setNotice('');
-    void sendMessage({ text, metadata: { document: parsed.data, entities: mentions } }, started ? undefined : { body: { modelProfileId: model || null } });
+    void sendMessage({ text, metadata: { document: parsed.data, entities: mentions } }, started ? undefined : { body: { modelProfileId: model || null, reasoningEffort: reasoning } });
   }
 
   return (
@@ -190,7 +207,12 @@ export function AdminChat({
                 </div>
               )}
               {messages.map((message, index) => (
-                <AgentMessage key={message.id} message={message} streaming={busy && index === messages.length - 1} />
+                <Fragment key={message.id}>
+                  <AgentMessage message={message} streaming={busy && index === messages.length - 1} />
+                  {proposals.filter(({ messageId }) => messageId === message.id).map((proposal) => (
+                    <WriteApprovalCard key={proposal.id} proposal={proposal} threadId={id} archived={archived} />
+                  ))}
+                </Fragment>
               ))}
               {status === 'submitted' && <p role="status" className="text-sm text-muted-foreground">Working on your request…</p>}
             </div>
@@ -203,8 +225,12 @@ export function AdminChat({
                 <p>This chat is archived.</p>
                 <Button size="sm" variant="outline" onClick={updateArchive} disabled={changing}>Restore chat</Button>
               </div>
-            ) : <AgentComposer document={draft} onChange={setDraft} onSubmit={submit} busy={busy} onStop={() => void stop()}
-              modelPicker={!started && !busy ? { models, value: model, onChange: setModel } : undefined} />}
+            ) : awaitingApproval ? <p className="text-sm text-muted-foreground">Approve or decline the proposed action to continue.</p>
+              : <AgentComposer document={draft} onChange={setDraft} onSubmit={submit} busy={busy} onStop={() => void stop()}
+              modelPicker={!started && !busy ? { models, value: model, reasoning, onReasoningChange: setReasoning, onChange: (id) => {
+                setModel(id);
+                setReasoning(null);
+              } } : undefined} />}
           </div>
         </div>
       </div>

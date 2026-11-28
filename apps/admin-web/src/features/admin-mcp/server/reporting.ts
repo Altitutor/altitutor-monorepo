@@ -3,7 +3,7 @@ import { parse, toSql } from "pgsql-ast-parser";
 import { catalogVersion, datasets } from "./catalog";
 
 const functions = new Set(
-  "count sum avg min max round abs ceil ceiling floor trunc coalesce nullif greatest least lower upper length char_length trim btrim ltrim rtrim substring replace concat concat_ws date_trunc date_part age now row_number rank dense_rank lag lead first_value last_value ntile percent_rank cume_dist stddev stddev_pop stddev_samp variance var_pop var_samp bool_and bool_or string_agg array_agg json_agg jsonb_agg json_build_object jsonb_build_object json_array_length jsonb_array_length json_extract_path_text jsonb_extract_path_text to_jsonb unnest".split(
+  "count sum avg min max round abs ceil ceiling floor trunc coalesce nullif greatest least lower upper length char_length trim btrim ltrim rtrim substring strpos replace concat concat_ws date_trunc date_part age now row_number rank dense_rank lag lead first_value last_value ntile percent_rank cume_dist stddev stddev_pop stddev_samp variance var_pop var_samp bool_and bool_or string_agg array_agg json_agg jsonb_agg json_build_object jsonb_build_object json_array_length jsonb_array_length json_extract_path_text jsonb_extract_path_text to_jsonb unnest".split(
     " ",
   ),
 );

@@ -6,8 +6,12 @@ export const entityType = z.enum([
   'student', 'parent', 'staff', 'class', 'session', 'subject', 'task', 'issue',
   'project', 'topic', 'file', 'note', 'invoice', 'message', 'email', 'adminShift', 'tutorLog',
 ]);
-export const entityIdentity = z.object({ type: entityType, id: z.guid() });
-export const entityReference = entityIdentity.extend({ label: z.string().min(1).max(160) });
+const guid = z.guid();
+export const entityIdentity = z.object({
+  type: entityType,
+  id: z.string().min(1).max(512).regex(/^[A-Za-z0-9_+=/-]+$/u),
+}).refine(({ type, id }) => type === 'email' || guid.safeParse(id).success, { path: ['id'], message: 'Invalid record ID.' });
+export const entityReference = entityIdentity.safeExtend({ label: z.string().min(1).max(160) });
 export type AgentEntity = z.infer<typeof entityReference>;
 
 export const composerDocument = z.json().refine((document) =>
@@ -61,6 +65,7 @@ export function describeAgentTool(name: string, input: unknown, entityLabel?: st
     dataset: z.string().optional(), search: z.string().optional(), query: z.string().optional(),
     sql: z.string().optional(), kind: z.string().optional(), type: z.string().optional(),
     filters: z.array(z.object({ field: z.string() })).optional(),
+    terms: z.array(z.string()).optional(),
   }).safeParse(input).data ?? {};
   const dataset = args.dataset && words(args.dataset.slice(0, 100));
   switch (name) {
@@ -72,6 +77,10 @@ export function describeAgentTool(name: string, input: unknown, entityLabel?: st
       const sources = [...new Set(Array.from((args.sql ?? '').matchAll(/\badmin_reporting\."?([a-z_][a-z0-9_]*)/gi), ([, table]) => words(table)))];
       const verb = /\bcount\s*\(/i.test(args.sql ?? '') ? 'Count records in' : 'Query';
       return sources.length ? `${verb} ${sources.join(', ')}`.slice(0, 260) : 'Run a reporting query';
+    }
+    case 'search_admin_correspondence': {
+      const terms = args.terms?.map((term) => `“${term}”`).join(', ');
+      return terms ? `Search email, SMS and iMessage for ${terms}`.slice(0, 260) : 'Search email, SMS and iMessage';
     }
     case 'search_admin_entities': {
       const fields = args.filters?.map(({ field }) => words(field)).join(', ');

@@ -5,10 +5,24 @@ import { agentEntityInfo } from './references';
 import { entityIdentity } from '../chat-content';
 import type { getAdminAiClient } from './settings';
 
-export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof getAdminAiClient>>>) {
+export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof getAdminAiClient>>>, writes?: {
+  enabled: ReadonlySet<string>;
+  propose: (name: string, input: unknown) => Promise<string>;
+}) {
   const tools: ToolSet = {};
   defineAdminTools((name, definition, execute) => {
-    if (!definition.annotations.readOnlyHint) return;
+    if (!definition.annotations.readOnlyHint) {
+      if (!writes?.enabled.has(name)) return;
+      const inputSchema = definition.inputSchema.omit({ idempotencyKey: true });
+      tools[name] = tool({
+        description: `Propose a change for approval. This action does not apply before approval. ${definition.description.replace('Reuse idempotencyKey on retries. ', '')}`,
+        inputSchema,
+        async execute(input) {
+          return { proposalId: await writes.propose(name, inputSchema.parse(input)) };
+        },
+      });
+      return;
+    }
     tools[name] = tool({
       description: name === 'read_admin_file'
         ? 'Retrieve authorized file metadata. Open the file in Altitutor to view its content.'

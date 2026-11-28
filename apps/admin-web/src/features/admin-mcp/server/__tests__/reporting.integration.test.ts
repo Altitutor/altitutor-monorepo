@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import { correspondenceQuery } from "../correspondence";
 import { searchEntities } from "../entities";
 import { runReportingQuery } from "../reporting";
 
@@ -26,6 +27,28 @@ integration("dedicated reporting connection", () => {
       expect(result.truncated).toBe(false);
     }
   });
+  it("queries the added catalog through the reporting reader", async () => {
+    for (const table of [
+      "interview_rounds", "interview_stations", "interview_questions",
+      "interview_result_releases", "interview_performance_reviews", "interview_recordings",
+      "onboarding_journeys", "onboarding_email_links", "email_messages",
+      "session_lesson_plans", "teaching_log_submissions", "student_flashcard_review_states",
+    ]) {
+      const result = await runReportingQuery(`select count(*) as total from admin_reporting.${table}`);
+      expect(result.rows).toHaveLength(1);
+    }
+  });
+
+  it("supports a restricted recent correspondence search with literal phrases", async () => {
+    const result = await runReportingQuery(correspondenceQuery({
+      terms: ["O'Brien", "interested in"],
+      inboundOnly: true,
+      studentId: "6cd32f6e-caa3-4171-8342-f69b81f68858",
+    }), 4);
+    expect(result.rows).toHaveLength(0);
+    expect(result.columns.map((column) => column.name)).toContain("excerpt");
+  });
+
   it("finds a student by the full name a staff member types", async () => {
     const fixture = await runReportingQuery(
       "select id, first_name, last_name from admin_reporting.students where first_name is not null and last_name is not null order by id",

@@ -348,6 +348,81 @@ export type Database = {
           },
         ]
       }
+      admin_agent_write_proposals: {
+        Row: {
+          created_at: string
+          decided_at: string | null
+          expires_at: string
+          failure: string | null
+          id: string
+          message_id: string
+          previous_values: Json
+          properties: Json
+          result_id: string | null
+          state: string
+          target_id: string | null
+          target_revision: number | null
+          thread_id: string
+          tool_name: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          decided_at?: string | null
+          expires_at?: string
+          failure?: string | null
+          id?: string
+          message_id: string
+          previous_values?: Json
+          properties: Json
+          result_id?: string | null
+          state?: string
+          target_id?: string | null
+          target_revision?: number | null
+          thread_id: string
+          tool_name: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          decided_at?: string | null
+          expires_at?: string
+          failure?: string | null
+          id?: string
+          message_id?: string
+          previous_values?: Json
+          properties?: Json
+          result_id?: string | null
+          state?: string
+          target_id?: string | null
+          target_revision?: number | null
+          thread_id?: string
+          tool_name?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      admin_agent_write_tools: {
+        Row: {
+          enabled: boolean
+          tool_name: string
+          updated_at: string
+          updated_by: string
+        }
+        Insert: {
+          enabled?: boolean
+          tool_name: string
+          updated_at?: string
+          updated_by?: string
+        }
+        Update: {
+          enabled?: boolean
+          tool_name?: string
+          updated_at?: string
+          updated_by?: string
+        }
+        Relationships: []
+      }
       admin_ai_chat_threads: {
         Row: {
           archived_at: string | null
@@ -355,6 +430,7 @@ export type Database = {
           id: string
           messages: Json
           model_profile_id: string | null
+          reasoning_effort: string | null
           title: string
           updated_at: string
           user_id: string
@@ -365,6 +441,7 @@ export type Database = {
           id: string
           messages: Json
           model_profile_id?: string | null
+          reasoning_effort?: string | null
           title: string
           updated_at?: string
           user_id?: string
@@ -375,6 +452,7 @@ export type Database = {
           id?: string
           messages?: Json
           model_profile_id?: string | null
+          reasoning_effort?: string | null
           title?: string
           updated_at?: string
           user_id?: string
@@ -47644,6 +47722,14 @@ export type Database = {
           student_id: string
         }[]
       }
+      decide_admin_agent_write: {
+        Args: {
+          p_approve: boolean
+          p_id: string
+          p_thread: string
+        }
+        Returns: string
+      }
       delete_ucat_product_learning_data: {
         Args: { p_student_id: string }
         Returns: undefined
@@ -48919,6 +49005,22 @@ export type Database = {
       preview_student_merge: {
         Args: { p_retained: string; p_source: string }
         Returns: Json
+      }
+      propose_admin_agent_write: {
+        Args: {
+          p_expected_updated_at: string | null
+          p_first_message: string
+          p_message: string
+          p_messages: Json
+          p_model: string
+          p_properties: Json
+          p_reasoning: string | null
+          p_revision: number | null
+          p_target: string | null
+          p_thread: string
+          p_tool: string
+        }
+        Returns: string
       }
       purge_expired_admin_shift_session_tombstones: {
         Args: never

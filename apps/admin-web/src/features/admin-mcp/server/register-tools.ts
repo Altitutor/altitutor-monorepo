@@ -6,6 +6,7 @@ import type { CallToolResult } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { createAdminMcpClient } from "./auth";
 import { catalogVersion, dataset, describeCatalog } from "./catalog";
+import { correspondenceQuery } from "./correspondence";
 import { runReportingQuery } from "./reporting";
 import { captureReportingAuditDiagnostic } from "./reporting-audit-diagnostics";
 import {
@@ -86,6 +87,28 @@ export type RegisterAdminTool = <Schema extends z.ZodObject>(
   execute: (input: z.output<Schema>, context: ToolContext) => Promise<CallToolResult>,
 ) => void;
 
+async function runAuditedReportingQuery(sql: string, limit: number, extra: ToolContext) {
+  const queryStarted = performance.now();
+  const output = await runReportingQuery(sql, limit, extra.signal);
+  const queryMs = performance.now() - queryStarted;
+  const auditStarted = performance.now();
+  const { error } = await extra.userClient().rpc("admin_record_reporting_query", {
+    p_fingerprint: createHash("sha256").update(sql).digest("hex"),
+    p_rows: output.returnedRows,
+    p_truncated: output.truncated,
+  });
+  if (error) {
+    captureReportingAuditDiagnostic({
+      code: error.code,
+      verifiedAt: extra.verifiedAt,
+      queryMs,
+      auditMs: performance.now() - auditStarted,
+    });
+    throw new Error("Could not record this reporting request.");
+  }
+  return output;
+}
+
 export function defineAdminTools(register: RegisterAdminTool) {
   register(
     "discover_admin_data",
@@ -96,6 +119,20 @@ export function defineAdminTools(register: RegisterAdminTool) {
       annotations: readAnnotations,
     },
     ({ search }) => result(() => describeCatalog(search)),
+  );
+  register(
+    "search_admin_correspondence",
+    {
+      description: "Find newest SMS, iMessage and shared/onboarding email evidence for enquiries or a student's subject interest. Use short phrases or synonyms as terms (any can match). Returns linked student IDs and excerpts with source IDs. Start with onboarding_journeys for the newest recorded leads. Correspondence matches are evidence, not confirmed leads.",
+      inputSchema: z.object({
+        terms: z.array(z.string().trim().min(1).max(80)).max(8).optional(),
+        studentId: uuid.optional(),
+        inboundOnly: z.boolean().default(false),
+        limit: z.number().int().min(1).max(20).default(12),
+      }),
+      annotations: readAnnotations,
+    },
+    (input, extra) => result(() => runAuditedReportingQuery(correspondenceQuery(input), input.limit, extra)),
   );
   register(
     "describe_admin_dataset",
@@ -120,30 +157,7 @@ export function defineAdminTools(register: RegisterAdminTool) {
       annotations: readAnnotations,
     },
     ({ sql, rowLimit }, extra) =>
-      result(async () => {
-        const queryStarted = performance.now();
-        const output = await runReportingQuery(sql, rowLimit, extra.signal);
-        const queryMs = performance.now() - queryStarted;
-        const auditStarted = performance.now();
-        const { error } = await extra.userClient().rpc(
-          "admin_record_reporting_query",
-          {
-            p_fingerprint: createHash("sha256").update(sql).digest("hex"),
-            p_rows: output.returnedRows,
-            p_truncated: output.truncated,
-          },
-        );
-        if (error) {
-          captureReportingAuditDiagnostic({
-            code: error.code,
-            verifiedAt: extra.verifiedAt,
-            queryMs,
-            auditMs: performance.now() - auditStarted,
-          });
-          throw new Error("Could not record this reporting request.");
-        }
-        return output;
-      }),
+      result(() => runAuditedReportingQuery(sql, rowLimit, extra)),
   );
   register(
     "search_admin_entities",

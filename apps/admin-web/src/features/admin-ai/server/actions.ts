@@ -3,6 +3,7 @@
 import { getConnectedCodexProviders } from './codex-model';
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
+import { agentWriteName } from '../write-tools';
 
 import { chatSettingsSchema, getAdminAiClient, getChatApiKey, getChatProfiles, getChatProviderKind, getChatSettings } from './settings';
 
@@ -57,5 +58,36 @@ export async function changeAgentChat(id: string, action: 'archive' | 'restore' 
   if (error || !data) return 'The chat changed or is unavailable. Refresh and try again.';
   revalidatePath('/agent');
   revalidatePath('/settings/agent/archive');
+  return '';
+}
+
+
+export async function toggleAgentWrite(form: FormData) {
+  const client = await getAdminAiClient();
+  const tool = agentWriteName.safeParse(form.get('tool'));
+  const enabled = z.enum(['true', 'false']).safeParse(form.get('enabled'));
+  if (!client || !tool.success || !enabled.success) throw new Error('Invalid write tool setting.');
+  const { data } = await client.auth.getClaims();
+  if (!data?.claims.sub) throw new Error('Administrator access required.');
+  const { error } = await client.from('admin_agent_write_tools').upsert({
+    tool_name: tool.data,
+    enabled: enabled.data === 'true',
+    updated_by: data.claims.sub,
+    updated_at: new Date().toISOString(),
+  });
+  if (error) throw new Error('Could not save the write tool setting.');
+  revalidatePath('/settings/agent/tools');
+}
+
+export async function decideAgentWrite(threadId: string, proposalId: string, approve: boolean) {
+  const client = await getAdminAiClient();
+  if (!client || !uuid.safeParse(threadId).success || !uuid.safeParse(proposalId).success || typeof approve !== 'boolean') {
+    return 'This proposal is unavailable.';
+  }
+  const { error } = await client.rpc('decide_admin_agent_write', {
+    p_id: proposalId, p_thread: threadId, p_approve: approve,
+  });
+  if (error) return 'This action could not be completed. Refresh and check its status before trying again.';
+  revalidatePath('/agent');
   return '';
 }

@@ -30,6 +30,12 @@ export const settingsSections = [
         icon: Bot,
       },
       {
+        title: "Agent write tools",
+        description: "Choose which actions Agent can propose",
+        href: "/settings/agent/tools",
+        icon: Bot,
+      },
+      {
         title: "Archived chats",
         description: "Open, restore or delete archived Agent chats",
         href: "/settings/agent/archive",

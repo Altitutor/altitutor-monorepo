@@ -25,6 +25,11 @@ jest.mock('@/features/admin-ai/server/threads', () => ({
   saveChatTurn: jest.fn(),
 }));
 
+jest.mock('@/features/admin-ai/server/write-proposals', () => ({
+  getAgentWriteContext: jest.fn().mockResolvedValue([]),
+  getEnabledAgentWrites: jest.fn().mockResolvedValue(new Set()),
+}));
+
 const threadId = 'd81484c0-1e47-4d5a-8ebc-613ec776626d';
 const profileId = 'ae15634f-6bc4-48ac-8c72-4a5f7859f4d9';
 const message = {
@@ -33,10 +38,10 @@ const message = {
   parts: [{ type: 'text', text: 'What reporting data is available?' }],
 } as const;
 
-function turnRequest(modelProfileId?: string) {
+function turnRequest(modelProfileId?: string, reasoningEffort?: 'low' | 'medium' | 'high') {
   return new Request('http://localhost/api/admin-ai/chat', {
     method: 'POST',
-    body: JSON.stringify({ threadId, message, modelProfileId }),
+    body: JSON.stringify({ threadId, message, modelProfileId, reasoningEffort }),
   });
 }
 
@@ -73,7 +78,7 @@ it.each(['openai', 'codex'] as const)('uses %s to stream an Admin MCP read and s
     system_prompt: 'Use the reporting catalog.',
   });
   jest.mocked(getChatProfiles).mockResolvedValue([{
-    id: profileId, name: 'Codex', model: 'gpt-5.3-codex', temperature: 0.4, max_completion_tokens: 1024,
+    id: profileId, name: 'Codex', model: 'gpt-6.1-terra', temperature: 0.4, max_completion_tokens: 1024,
     provider: {
       id: 'synthetic-provider',
       name: codex ? 'ChatGPT' : 'OpenAI',
@@ -116,7 +121,7 @@ it.each(['openai', 'codex'] as const)('uses %s to stream an Admin MCP read and s
     model as unknown as NonNullable<Awaited<ReturnType<typeof createCodexChatModel>>>,
   );
 
-  const response = await POST(turnRequest());
+  const response = await POST(turnRequest(undefined, 'low'));
   expect(response.status).toBe(200);
   const stream = await response.text();
   expect(stream).toContain('tool-output-available');
@@ -124,19 +129,20 @@ it.each(['openai', 'codex'] as const)('uses %s to stream an Admin MCP read and s
   expect(rpc).toHaveBeenCalledWith('is_adminstaff_active');
   if (codex) {
     expect(createCodexChatModel).toHaveBeenCalledWith(
-      'synthetic-provider', 'gpt-5.3-codex', expect.stringContaining('Use the reporting catalog.'),
+      'synthetic-provider', 'gpt-6.1-terra', expect.stringContaining('Use the reporting catalog.'),
     );
     expect(mockResponses).not.toHaveBeenCalled();
   } else {
-    expect(mockResponses).toHaveBeenCalledWith('gpt-5.3-codex');
+    expect(mockResponses).toHaveBeenCalledWith('gpt-6.1-terra');
     expect(createCodexChatModel).not.toHaveBeenCalled();
   }
   expect(model.doStreamCalls).toHaveLength(2);
+  expect(model.doStreamCalls[0].providerOptions?.openai?.reasoningEffort).toBe('low');
   expect(model.doStreamCalls[0].tools?.map((tool) => tool.name)).not.toContain('change_admin_issue');
   expect(saveChatTurn).toHaveBeenCalledWith(expect.anything(), threadId, [
     message,
     expect.objectContaining({ parts: [{ type: 'text', text: 'Enquiry data is available.' }] }),
-  ], null, profileId);
+  ], null, profileId, 'low');
 });
 
 it('rejects changing the model of an existing chat before starting inference', async () => {
@@ -146,11 +152,26 @@ it('rejects changing the model of an existing chat before starting inference', a
   jest.mocked(getChatProfiles).mockResolvedValue([]);
   jest.mocked(getChatThread).mockResolvedValue({
     id: threadId, title: 'Existing chat', messages: [], updated_at: '2026-11-28T00:00:00Z',
-    archived_at: null, model_profile_id: profileId,
+    archived_at: null, model_profile_id: profileId, reasoning_effort: null,
   });
   const response = await POST(turnRequest('cd6c61ff-10b5-4f54-acfd-b039bab1687d'));
   expect(response.status).toBe(409);
   expect(await response.text()).toBe('Start a new chat to use a different model.');
+  expect(mockResponses).not.toHaveBeenCalled();
+  expect(createCodexChatModel).not.toHaveBeenCalled();
+});
+
+it('locks reasoning effort to the new chat selection', async () => {
+  const client = { rpc: jest.fn() } as unknown as NonNullable<Awaited<ReturnType<typeof getAdminAiClient>>>;
+  jest.mocked(getAdminAiClient).mockResolvedValue(client);
+  jest.mocked(getChatSettings).mockResolvedValue({ model_profile_id: profileId, system_prompt: 'Answer directly.' });
+  jest.mocked(getChatProfiles).mockResolvedValue([]);
+  jest.mocked(getChatThread).mockResolvedValue({
+    id: threadId, title: 'Existing chat', messages: [], updated_at: '2026-11-28T00:00:00Z',
+    archived_at: null, model_profile_id: profileId, reasoning_effort: 'low',
+  });
+  const response = await POST(turnRequest(undefined, 'high'));
+  expect(response.status).toBe(409);
   expect(mockResponses).not.toHaveBeenCalled();
   expect(createCodexChatModel).not.toHaveBeenCalled();
 });

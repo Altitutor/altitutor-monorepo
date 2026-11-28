@@ -9,7 +9,7 @@ import { EntityChipIcon, entityChipStyles, entityReferenceDragProps, type JSONCo
 import { openEntityReference, referenceKey } from '@/shared/utils/entityReference';
 import { entityReference, readAgentToolParts, type AgentChatMessage, type AgentEntity } from '../chat-content';
 
-function EntityChip({ entity }: { entity: AgentEntity }) {
+export function EntityChip({ entity }: { entity: AgentEntity }) {
   return (
     <button type="button" data-mention="true" data-type={entity.type} data-id={entity.id}
       {...entityReferenceDragProps(entity)} onClick={() => openEntityReference(entity.type, entity.id)}
@@ -87,8 +87,8 @@ export const AgentMessage = memo(function AgentMessage({ message, streaming }: {
   }
 
   const completeText = streaming ? text.replace(/\[\[entity:[^\]]*\]?$/u, '') : text;
-  const markdown = completeText.replace(/\[\[entity:([\w-]+:[\w-]+)\]\]/gu, (_, key: string) =>
-    entityByKey.has(key) ? `[Record](#agent-entity-${key})` : 'record',
+  const markdown = completeText.replace(/\[\[entity:([\w-]+:[\w+=/-]+)\]\]/gu, (_, key: string) =>
+    entityByKey.has(key) ? `[Record](#agent-entity-${encodeURIComponent(key)})` : 'record',
   );
   return (
     <article aria-label="Agent" className="grid grid-cols-[1.75rem_minmax(0,1fr)] gap-3 text-sm">
@@ -111,7 +111,8 @@ export const AgentMessage = memo(function AgentMessage({ message, streaming }: {
             <Markdown skipHtml remarkPlugins={[remarkGfm]} disallowedElements={['img']} components={{
               a: ({ href, children }) => {
                 if (href?.startsWith('#agent-entity-')) {
-                  const entity = entityByKey.get(href.slice('#agent-entity-'.length));
+                  const key = href.slice('#agent-entity-'.length);
+                  const entity = entities?.find((entry) => encodeURIComponent(referenceKey(entry)) === key);
                   return entity ? <EntityChip entity={entity} /> : <>{children}</>;
                 }
                 return href?.startsWith('/') && !href.startsWith('//')

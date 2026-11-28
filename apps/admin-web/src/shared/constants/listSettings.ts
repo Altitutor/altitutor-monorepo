@@ -21,6 +21,7 @@ export const listSettingsLinks = {
   agent: [
     { title: "Agent", href: "/settings/agent" },
     { title: "Archived chats", href: "/settings/agent/archive" },
+    { title: "Write tools", href: "/settings/agent/tools" },
     { title: "Model providers", href: "/settings/ai-models" },
   ],
   mail: [{ title: "Email", href: "/settings/email" }],
