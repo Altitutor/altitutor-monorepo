@@ -11,13 +11,13 @@ import { getChatThread, listChatThreads } from '@/features/admin-ai/server/threa
 export default async function AgentPage({
   searchParams,
 }: {
-  searchParams: Promise<{ thread?: string | string[] }>;
+  searchParams: Promise<{ thread?: string | string[]; draft?: string | string[] }>;
 }) {
   const client = await getAdminAiClient();
   if (!client) notFound();
-  const { thread } = await searchParams;
-  const parsed = z.uuid().safeParse(thread);
-  if (thread && !parsed.success) notFound();
+  const { thread, draft } = await searchParams;
+  const parsed = z.uuid().safeParse(thread ?? draft);
+  if ((thread || draft) && !parsed.success) notFound();
 
   const [existing, threads, settings, profiles, connected, proposals] = await Promise.all([
     parsed.success ? getChatThread(client, parsed.data) : null,
@@ -27,9 +27,9 @@ export default async function AgentPage({
     isCodexChatEnabled() ? getConnectedCodexProviders() : new Set<string>(),
     parsed.success ? getAgentWriteProposals(client, parsed.data) : [],
   ]);
-  if (parsed.success && !existing) notFound();
+  if (thread && !existing) notFound();
 
-  const id = existing?.id ?? randomUUID();
+  const id = existing?.id ?? parsed.data ?? randomUUID();
   const models = profiles.flatMap(({ id, name, model, provider }) => {
     const kind = getChatProviderKind(provider);
     const available = kind === 'codex' ? connected.has(provider.id) : Boolean(getChatApiKey(kind));

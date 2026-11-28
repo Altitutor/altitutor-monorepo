@@ -5,30 +5,21 @@ import { useRouter } from 'next/navigation';
 import { ListSettingsMenu } from '@/shared/components/ListSettingsMenu';
 import type { AgentModelOption, AgentReasoningEffort } from '../reasoning';
 import { changeAgentChat, setAgentChatPinned } from '../server/actions';
-import { Fragment, useEffect, useRef, useState, useTransition } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, useTransition } from 'react';
 import { useChat } from '@ai-sdk/react';
-import { DefaultChatTransport } from 'ai';
 import { Archive, ArchiveRestore, PanelLeft, Pin, PinOff, SquarePen } from 'lucide-react';
 import { Button, DropdownMenuItem, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, type JSONContent } from '@altitutor/ui';
 import { AdminPageActions } from '@/shared/components/AdminPageActions';
 import { AdminPageActionButton } from '@/shared/components/admin-page-action-button';
-import { getOtherWorkspacePanes, requestAgentPane } from '@/shared/components/pane-workspace/pane-routing';
+import { getOtherWorkspacePanes } from '@/shared/components/pane-workspace/pane-routing';
 import { usePanelMediaQuery } from '@/shared/hooks/usePanelMediaQuery';
 import { AltiAgentIcon } from '@/shared/components/AltiAgentIcon';
-import { readAgentPaneTarget } from '../navigation';
+import { agentChatHref, useAgentChatSessions } from './AgentChatSessions';
 import { AgentComposer } from './AgentComposer';
 import { AgentMessage } from './AgentMessage';
 import { WriteApprovalCard } from './WriteApprovalCard';
 import type { WriteProposal } from '../server/write-proposals';
-import { z } from 'zod';
 import { type AgentChatMessage, composerDocument, readComposer } from '../chat-content';
-
-const transport = new DefaultChatTransport<AgentChatMessage>({
-  api: '/api/admin-ai/chat',
-  prepareSendMessagesRequest({ id, messages, body }) {
-    return { body: { ...body, threadId: id, message: messages.at(-1) } };
-  },
-});
 
 function textDocument(text: string): JSONContent {
   return {
@@ -66,10 +57,13 @@ export function AdminChat({
   const [draft, setDraft] = useState<JSONContent | null>(null);
   const [notice, setNotice] = useState('');
   const router = useRouter();
-  const [newChat, setNewChat] = useState<{ id: string; title: string; first_message: string }>();
+  const { entries, createChat, attach, detach, start, showPane, canAffectView, remove } = useAgentChatSessions();
+  const session = entries.get(id);
+  const [chat] = useState(() => createChat(id, initialMessages));
+  useLayoutEffect(() => attach(id), [attach, id]);
   const modelDefault = defaultReasoning && defaultModel?.reasoningOptions.includes(defaultReasoning) ? defaultReasoning : null;
-  const [reasoning, setReasoning] = useState<AgentReasoningEffort | null>(modelDefault);
-  const [model, setModel] = useState(selectedModel ?? defaultModel?.id ?? '');
+  const [reasoning, setReasoning] = useState<AgentReasoningEffort | null>(session ? session.reasoning : modelDefault);
+  const [model, setModel] = useState(session?.model ?? selectedModel ?? defaultModel?.id ?? '');
   const [changing, startTransition] = useTransition();
   const wide = usePanelMediaQuery('(min-width: 768px)');
   const [historyWidth, setHistoryWidth] = useState(224);
@@ -88,44 +82,20 @@ export function AdminChat({
   const historyToggle = useRef<HTMLButtonElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
-  const { messages, sendMessage, setMessages, status, stop, error } = useChat<AgentChatMessage>({
-    id,
-    messages: initialMessages,
-    transport,
-    onFinish: ({ message, messages: conversation, isAbort, isError, isDisconnect }) => {
-      const hasAnswer = message.parts.some((part) => part.type === 'text' && part.text.trim());
-      const lastUser = conversation.findLastIndex(({ role }) => role === 'user');
-      const original = conversation[lastUser];
-      const firstText = original?.parts.find((part) => part.type === 'text');
-      const hasProposal = message.parts.some((part) =>
-        'state' in part && part.state === 'output-available' &&
-        z.object({ proposalId: z.uuid() }).safeParse(part.output).success);
-      const paneTarget = !isAbort && !isError && !isDisconnect ? readAgentPaneTarget(message.parts) : undefined;
-      if ((hasProposal || paneTarget) && !hasAnswer) {
-        setMessages(conversation.map((entry) => entry.id === message.id
-          ? { ...entry, parts: [{ type: 'text', text: hasProposal ? 'I’ve prepared a change for your approval.' : `Requested a pane for ${paneTarget?.title}.` }] }
-          : entry));
-      }
-      if (!hasProposal && !paneTarget && (isAbort || isError || isDisconnect || !hasAnswer)) {
-        if (original) {
-          setDraft((original.metadata?.document as JSONContent | undefined) ?? textDocument(firstText?.text ?? ''));
-          setMessages(conversation.slice(0, lastUser));
-        }
-        if (!isAbort && !isError && !isDisconnect) {
-          setNotice('The agent finished without an answer. Try a narrower question.');
-        }
-        return;
-      }
-      const chatUrl = new URL(location.href);
-      chatUrl.searchParams.set('thread', id);
-      window.history.replaceState(null, '', chatUrl);
-      if (paneTarget) requestAgentPane(paneTarget);
-      const firstUser = conversation.find(({ role }) => role === 'user');
-      const title = firstUser?.parts.find((part) => part.type === 'text')?.text.trim() ?? '';
-      setNewChat({ id, title: Array.from(title).slice(0, 100).join(''), first_message: title });
-      if (hasProposal) router.refresh();
-    },
-  });
+  const { messages, sendMessage, status, stop, error } = useChat({ chat });
+  const retry = session?.retry;
+  useEffect(() => {
+    if (retry) setDraft(retry.document ?? textDocument(retry.text));
+  }, [retry]);
+
+  const refreshApproval = useRef<string | undefined>(undefined);
+  const approval = session?.approval;
+  useEffect(() => {
+    if (approval && canAffectView(id) && refreshApproval.current !== approval && !proposals.some(({ messageId }) => messageId === approval)) {
+      refreshApproval.current = approval;
+      router.refresh();
+    }
+  }, [approval, canAffectView, id, proposals, router]);
   const busy = status === 'submitted' || status === 'streaming';
   const modelName = models.find(({ id }) => id === model)?.name ?? 'the model';
   const latest = messages.at(-1);
@@ -138,19 +108,24 @@ export function AdminChat({
     return () => window.clearTimeout(timeout);
   }, [waiting]);
 
-  const awaitingApproval = proposals.some(({ state }) => state === 'pending');
-  const started = hasThread || Boolean(newChat);
-  const chats = newChat && !threads.some((thread) => thread.id === id)
-    ? [newChat, ...threads]
-    : threads;
+  const awaitingApproval = proposals.some(({ state }) => state === 'pending') ||
+    Boolean(approval && !proposals.some(({ messageId }) => messageId === approval));
+  const saved = hasThread || Boolean(session?.saved);
+  const started = saved || Boolean(session?.running);
+  const savedIds = new Set(threads.map(({ id }) => id));
+  const liveChats = [...entries.values()].reverse().filter((entry) => !savedIds.has(entry.id));
+  const chats = [...threads.filter(({ pinned_at }) => pinned_at), ...liveChats, ...threads.filter(({ pinned_at }) => !pinned_at)];
 
   function updateThread(threadId: string, action: 'pin' | 'unpin' | 'archive') {
     startTransition(async () => {
       const failure = action === 'archive' ? await changeAgentChat(threadId, 'archive')
         : await setAgentChatPinned(threadId, action === 'pin');
       if (failure) return setNotice(failure);
-      if (action === 'archive' && threadId === id) router.push('/agent');
-      else router.refresh();
+      if (action === 'archive') remove(threadId);
+      if (action === 'archive' && threadId === id) {
+        detach(id);
+        router.push('/agent');
+      } else router.refresh();
     });
   }
 
@@ -162,7 +137,11 @@ export function AdminChat({
         return;
       }
       if (archived) router.refresh();
-      else router.push('/agent');
+      else {
+        remove(id);
+        detach(id);
+        router.push('/agent');
+      }
     });
   }
 
@@ -173,14 +152,15 @@ export function AdminChat({
 
   function submit(document: JSONContent) {
     const parsed = composerDocument.safeParse(document);
-    if (!parsed.success || busy || changing || archived || awaitingApproval) return;
+    if (!parsed.success || busy || session?.running || changing || archived || awaitingApproval) return;
     const { text, mentions } = readComposer(parsed.data);
     if (!text || text.length > 4000) return;
+    if (!start(chat, { model, reasoning, saved, firstMessage: text })) return;
     follow.current = true;
     setDraft(null);
     setNotice('');
     setWaitingLonger(false);
-    void sendMessage({ text, metadata: { document: parsed.data, entities: mentions } }, { body: { panes: getOtherWorkspacePanes(), ...(!started ? { modelProfileId: model || null, reasoningEffort: reasoning } : {}) } });
+    void sendMessage({ text, metadata: { document: parsed.data, entities: mentions } }, { body: { panes: getOtherWorkspacePanes(), ...(!saved ? { modelProfileId: model || null, reasoningEffort: reasoning } : {}) } });
   }
 
   return (
@@ -192,7 +172,7 @@ export function AdminChat({
         }
       }}>
       <ListSettingsMenu list="agent">
-        {started && (
+        {saved && (
           <DropdownMenuItem onSelect={updateArchive} disabled={busy || changing} className="gap-2">
             {archived ? <ArchiveRestore className="size-4 shrink-0" /> : <Archive className="size-4 shrink-0" />}
             {archived ? 'Restore chat' : 'Archive chat'}
@@ -202,6 +182,7 @@ export function AdminChat({
       <AdminPageActions>
         <AdminPageActionButton icon={<SquarePen className="size-4" />} label="New chat" onClick={() => {
           if (!started && !busy) setDraft(null);
+          detach(id);
           router.push('/agent');
         }} />
       </AdminPageActions>
@@ -228,15 +209,24 @@ export function AdminChat({
           <nav className="min-h-0 flex-1 overflow-y-auto px-2 pb-3" aria-label="Chat history">
             {chats.length === 0 && <p className="px-2 py-2 text-sm text-muted-foreground">No chats yet</p>}
             <TooltipProvider delayDuration={350}>
-              {chats.map((thread) => (
-                <div key={thread.id} className="group relative rounded-md hover:bg-muted focus-within:bg-muted">
+              {chats.map((thread) => {
+                const entry = entries.get(thread.id);
+                const threadSaved = savedIds.has(thread.id) || Boolean(entry?.saved);
+                const href = agentChatHref(thread.id, threadSaved);
+                return <div key={thread.id} className="group relative rounded-md hover:bg-muted focus-within:bg-muted">
                 <Tooltip>
                   <TooltipTrigger asChild>
-                    <Link aria-current={thread.id === id ? 'page' : undefined} href={`/agent?thread=${thread.id}`}
-                      onClick={() => setShowHistory(false)}
+                    <Link aria-current={thread.id === id ? 'page' : undefined} href={href} prefetch={false}
+                      onClick={(event) => {
+                        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                        if (thread.id !== id) detach(id);
+                        setShowHistory(false);
+                      }}
                       className="flex min-w-0 items-center gap-1.5 rounded-md px-2.5 py-2 text-sm outline-none group-hover:pr-16 group-focus-within:pr-16 [@media(hover:none)]:pr-16 focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-muted aria-[current=page]:font-medium">
                       {'pinned_at' in thread && thread.pinned_at && <Pin className="size-3 shrink-0 text-muted-foreground" aria-label="Pinned" />}
                       <span className="truncate">{thread.title}</span>
+                      {entry?.running && <span aria-label="Generating reply" role="img"
+                        className="size-1.5 shrink-0 rounded-full bg-foreground/65 motion-safe:animate-pulse" />}
                     </Link>
                   </TooltipTrigger>
                   <TooltipContent side="right" className="max-w-[min(22rem,70vw)]">
@@ -244,18 +234,18 @@ export function AdminChat({
                   </TooltipContent>
                 </Tooltip>
                 <div className="absolute inset-y-0 right-1 flex items-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
-                  <Button size="icon" variant="ghost" type="button" className="size-7" disabled={changing || (busy && thread.id === id)}
+                  <Button size="icon" variant="ghost" type="button" className="size-7" disabled={changing || !threadSaved || entry?.running}
                     aria-label={`${'pinned_at' in thread && thread.pinned_at ? 'Unpin' : 'Pin'} ${thread.title}`}
                     onClick={() => updateThread(thread.id, 'pinned_at' in thread && thread.pinned_at ? 'unpin' : 'pin')}>
                     {'pinned_at' in thread && thread.pinned_at ? <PinOff className="size-4" /> : <Pin className="size-4" />}
                   </Button>
-                  <Button size="icon" variant="ghost" type="button" className="size-7" disabled={changing || (busy && thread.id === id)}
+                  <Button size="icon" variant="ghost" type="button" className="size-7" disabled={changing || !threadSaved || entry?.running}
                     aria-label={`Archive ${thread.title}`} onClick={() => updateThread(thread.id, 'archive')}>
                     <Archive className="size-4" />
                   </Button>
                 </div>
-                </div>
-              ))}
+                </div>;
+              })}
             </TooltipProvider>
           </nav>
         </aside>
@@ -315,7 +305,9 @@ export function AdminChat({
             </div>
           </div>
           <div className="mx-auto w-full max-w-3xl shrink-0 px-4 pb-4 pt-2 sm:px-8">
-            {notice && <p role="status" className="mb-2 text-sm text-muted-foreground">{notice}</p>}
+            {(notice || retry?.notice) && <p role="status" className="mb-2 text-sm text-muted-foreground">{notice || retry?.notice}</p>}
+            {session?.pane && <Button type="button" size="sm" variant="outline" className="mb-2"
+              onClick={() => showPane(id)}>Open {session.pane.title} alongside</Button>}
             {error && <p role="alert" className="mb-2 text-sm text-destructive">{error.message}</p>}
             {archived ? (
               <div className="flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm">
