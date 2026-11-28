@@ -350,27 +350,44 @@ export type Database = {
       }
       admin_ai_chat_threads: {
         Row: {
+          archived_at: string | null
+          first_message: string | null
           id: string
           messages: Json
+          model_profile_id: string | null
           title: string
           updated_at: string
           user_id: string
         }
         Insert: {
+          archived_at?: string | null
+          first_message?: string | null
           id: string
           messages: Json
+          model_profile_id?: string | null
           title: string
           updated_at?: string
           user_id?: string
         }
         Update: {
+          archived_at?: string | null
+          first_message?: string | null
           id?: string
           messages?: Json
+          model_profile_id?: string | null
           title?: string
           updated_at?: string
           user_id?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "admin_ai_chat_threads_model_profile_id_fkey"
+            columns: ["model_profile_id"]
+            isOneToOne: false
+            referencedRelation: "ucat_ai_generation_model_profiles"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       admin_mcp_grants: {
         Row: {

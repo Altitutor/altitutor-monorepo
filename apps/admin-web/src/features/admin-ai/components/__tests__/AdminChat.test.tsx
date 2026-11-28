@@ -6,6 +6,8 @@ import { AdminChat } from '../AdminChat';
 const mockSetMessages = jest.fn();
 const mockUseChat = jest.fn().mockReturnValue({ messages: [], setMessages: mockSetMessages, status: 'ready' });
 jest.mock('@ai-sdk/react', () => ({ useChat: (options: ChatInit<AgentChatMessage>) => mockUseChat(options) }));
+jest.mock('next/navigation', () => ({ useRouter: () => ({ push: jest.fn(), refresh: jest.fn() }) }));
+jest.mock('../../server/actions', () => ({ changeAgentChat: jest.fn() }));
 jest.mock('ai', () => ({ DefaultChatTransport: jest.fn() }));
 jest.mock('../AgentMessage', () => ({ AgentMessage: () => null }));
 jest.mock('../AgentComposer', () => ({

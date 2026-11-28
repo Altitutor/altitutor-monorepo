@@ -23,6 +23,7 @@ describe('settings navigation', () => {
         title: 'AI settings',
         items: [
           { title: 'Agent', href: '/settings/ai' },
+          { title: 'Archived chats', href: '/settings/ai/archive' },
           { title: 'Model providers', href: '/settings/ai-models' },
           { title: 'MCP connections', href: '/settings/ai-connections' },
         ],

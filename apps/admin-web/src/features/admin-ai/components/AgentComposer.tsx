@@ -1,7 +1,8 @@
 'use client';
 
+import { useCallback, useState } from 'react';
 import { ArrowUp, Square } from 'lucide-react';
-import { Button, type JSONContent } from '@altitutor/ui';
+import { Button, RichTextEditorBottomToolbar, type JSONContent, type RichTextEditorProps } from '@altitutor/ui';
 import { AdminRichTextEditor } from '@/shared/components/AdminRichTextEditor';
 import { composerDocument, readComposer } from '../chat-content';
 
@@ -18,6 +19,13 @@ export function AgentComposer({
   onStop: () => void;
   busy: boolean;
 }) {
+  const [editor, setEditor] = useState<Parameters<NonNullable<RichTextEditorProps['onEditorReady']>>[0] | null>(null);
+  const connectEditor = useCallback<NonNullable<RichTextEditorProps['onEditorReady']>>((editor) => {
+    setEditor(editor);
+    editor.view.dom.setAttribute('role', 'textbox');
+    editor.view.dom.setAttribute('aria-label', 'Message');
+    editor.view.dom.setAttribute('aria-multiline', 'true');
+  }, []);
   const parsed = composerDocument.safeParse(document);
   const text = parsed.success ? readComposer(parsed.data).text : '';
   const canSend = Boolean(text) && text.length <= 4000;
@@ -39,16 +47,14 @@ export function AgentComposer({
           placeholder="Ask anything. Type @ or drop a record to reference it."
           minHeight="2.75rem"
           autoHeight
-          floatingToolbar
           allowMedia={false}
-          onEditorReady={(editor) => {
-            editor.view.dom.setAttribute('role', 'textbox');
-            editor.view.dom.setAttribute('aria-label', 'Message');
-            editor.view.dom.setAttribute('aria-multiline', 'true');
-          }}
+          onEditorReady={connectEditor}
         />
       </div>
-      <div className="flex items-center justify-end gap-2 px-1 pb-0.5">
+      <div className="flex items-center justify-between gap-2 px-1 pb-0.5">
+        <div className="min-w-0 flex-1" inert={busy}>
+          <RichTextEditorBottomToolbar editor={editor} variant="plain" />
+        </div>
         {document && (!parsed.success || text.length > 4000) && <p role="status" className="mr-auto text-xs text-destructive">Shorten this message to send it.</p>}
         {busy ? (
           <Button size="icon" variant="outline" type="button" onClick={onStop} aria-label="Stop"><Square className="size-3 fill-current" /></Button>

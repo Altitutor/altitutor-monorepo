@@ -14,6 +14,7 @@ export const maxDuration = 60;
 
 const chatRequest = z.object({
   threadId: z.uuid(),
+  modelProfileId: z.uuid().nullable().optional(),
   message: chatMessage.refine(({ role, parts }) =>
     role === 'user' && parts.length === 1 && parts[0].text.trim().length > 0 && parts[0].text.length <= 4000),
 });
@@ -54,7 +55,10 @@ export async function POST(request: Request) {
   if (thread?.messages.some(({ id }) => id === message.id)) {
     return new Response('This message was already saved. Reopen the conversation.', { status: 409 });
   }
-  const profile = profiles.find(({ id }) => id === settings.model_profile_id);
+  if (thread?.archived_at) return new Response('Restore this chat before sending another message.', { status: 409 });
+  const modelProfileId = parsed.data.modelProfileId === undefined
+    ? thread?.model_profile_id ?? null : parsed.data.modelProfileId;
+  const profile = profiles.find(({ id }) => id === (modelProfileId ?? settings.model_profile_id));
   const kind = profile ? getChatProviderKind(profile.provider) : null;
   const apiKey = getChatApiKey(kind);
   if (!profile || !kind || (kind !== 'codex' && !apiKey)) {
@@ -100,10 +104,15 @@ export async function POST(request: Request) {
         ...(activity.activities.length ? { metadata: activity } : {}),
         parts: [{ type: 'text', text: text.slice(0, 16000) }],
       });
-      await saveChatTurn(client, threadId, [userMessage, reply], thread);
+      await saveChatTurn(client, threadId, [userMessage, reply], thread, modelProfileId);
     },
     abortSignal: request.signal,
     generateMessageId: randomUUID,
-    onError: () => 'The assistant could not finish this turn. Try again.',
+    onError: (error) => {
+      if (z.object({ data: z.object({ error: z.object({ code: z.literal('model_not_found') }) }) }).safeParse(error).success) {
+        return 'The provider no longer offers this model. Choose another model.';
+      }
+      return 'The agent could not finish this turn. Try again.';
+    },
   });
 }

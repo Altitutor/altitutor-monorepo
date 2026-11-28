@@ -2,7 +2,11 @@
 
 import { getConnectedCodexProviders } from './codex-model';
 import { revalidatePath } from 'next/cache';
+import { z } from 'zod';
+
 import { chatSettingsSchema, getAdminAiClient, getChatApiKey, getChatProfiles, getChatProviderKind, getChatSettings } from './settings';
+
+const uuid = z.uuid();
 
 export async function saveAdminAiSettings(_previous: string, form: FormData) {
   const client = await getAdminAiClient();
@@ -35,4 +39,23 @@ export async function saveAdminAiSettings(_previous: string, form: FormData) {
   } catch {
     return 'AI settings could not be saved.';
   }
+}
+
+export async function changeAgentChat(id: string, action: 'archive' | 'restore' | 'delete') {
+  const client = await getAdminAiClient();
+  if (!client || !uuid.safeParse(id).success) return 'Chat is unavailable.';
+  if (action !== 'archive' && action !== 'restore' && action !== 'delete') return 'Invalid chat action.';
+
+  const table = client.from('admin_ai_chat_threads');
+  const now = new Date().toISOString();
+  const query = action === 'delete'
+    ? table.delete().not('archived_at', 'is', null)
+    : action === 'archive'
+      ? table.update({ archived_at: now, updated_at: now }).is('archived_at', null)
+      : table.update({ archived_at: null, updated_at: now }).not('archived_at', 'is', null);
+  const { data, error } = await query.eq('id', id).select('id').maybeSingle();
+  if (error || !data) return 'The chat changed or is unavailable. Refresh and try again.';
+  revalidatePath('/ai-chat');
+  revalidatePath('/settings/ai/archive');
+  return '';
 }

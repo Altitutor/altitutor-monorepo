@@ -22,6 +22,7 @@ const pathLabelMap: Record<string, string> = {
   dashboard: 'Home',
   'ai-chat': 'Agent',
   ai: 'Agent',
+  archive: 'Archived chats',
   'ai-models': 'Model providers',
   'ai-connections': 'MCP connections',
   tasks: 'Tasks',

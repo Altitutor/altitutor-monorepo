@@ -1,11 +1,14 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { ListSettingsMenu } from '@/shared/components/ListSettingsMenu';
+import { changeAgentChat } from '../server/actions';
+import { useEffect, useRef, useState, useTransition } from 'react';
 import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport } from 'ai';
-import { Bot, PanelLeft, Settings2, SquarePen } from 'lucide-react';
-import { Button, type JSONContent } from '@altitutor/ui';
+import { Archive, ArchiveRestore, Bot, PanelLeft, SquarePen } from 'lucide-react';
+import { Button, DropdownMenuItem, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, type JSONContent } from '@altitutor/ui';
 import { AdminActionGroup } from '@/shared/components/AdminActionGroup';
 import { adminPageHeaderClass } from '@/shared/components/adminPageHeaderStyle';
 import { AgentComposer } from './AgentComposer';
@@ -14,8 +17,8 @@ import { type AgentChatMessage, composerDocument, readComposer } from '../chat-c
 
 const transport = new DefaultChatTransport<AgentChatMessage>({
   api: '/api/admin-ai/chat',
-  prepareSendMessagesRequest({ id, messages }) {
-    return { body: { threadId: id, message: messages.at(-1) } };
+  prepareSendMessagesRequest({ id, messages, body }) {
+    return { body: { ...body, threadId: id, message: messages.at(-1) } };
   },
 });
 
@@ -33,14 +36,25 @@ export function AdminChat({
   id,
   initialMessages,
   threads,
+  models = [],
+  selectedModel = null,
+  defaultModel,
+  archived = false,
 }: {
   id: string;
   initialMessages: AgentChatMessage[];
-  threads: { id: string; title: string }[];
+  threads: { id: string; title: string; first_message?: string | null }[];
+  models?: { id: string; name: string }[];
+  selectedModel?: string | null;
+  defaultModel?: string;
+  archived?: boolean;
 }) {
   const [draft, setDraft] = useState<JSONContent | null>(null);
   const [notice, setNotice] = useState('');
-  const [newTitle, setNewTitle] = useState('');
+  const router = useRouter();
+  const [newChat, setNewChat] = useState<{ id: string; title: string; first_message: string }>();
+  const [model, setModel] = useState(selectedModel ?? '');
+  const [changing, startTransition] = useTransition();
   const [showHistory, setShowHistory] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
@@ -66,13 +80,25 @@ export function AdminChat({
       window.history.replaceState(null, '', `/ai-chat?thread=${id}`);
       const firstUser = conversation.find(({ role }) => role === 'user');
       const title = firstUser?.parts.find((part) => part.type === 'text')?.text.trim() ?? '';
-      setNewTitle(title.slice(0, 100));
+      setNewChat({ id, title: Array.from(title).slice(0, 100).join(''), first_message: title });
     },
   });
   const busy = status === 'submitted' || status === 'streaming';
-  const chats = newTitle && !threads.some((thread) => thread.id === id)
-    ? [{ id, title: newTitle }, ...threads]
+  const chats = newChat && !threads.some((thread) => thread.id === id)
+    ? [newChat, ...threads]
     : threads;
+
+  function updateArchive() {
+    startTransition(async () => {
+      const failure = await changeAgentChat(id, archived ? 'restore' : 'archive');
+      if (failure) {
+        setNotice(failure);
+        return;
+      }
+      if (archived) router.refresh();
+      else router.push('/ai-chat');
+    });
+  }
 
   useEffect(() => {
     const panel = scroller.current;
@@ -81,13 +107,13 @@ export function AdminChat({
 
   function submit(document: JSONContent) {
     const parsed = composerDocument.safeParse(document);
-    if (!parsed.success || busy) return;
+    if (!parsed.success || busy || changing || archived) return;
     const { text, mentions } = readComposer(parsed.data);
     if (!text || text.length > 4000) return;
     follow.current = true;
     setDraft(null);
     setNotice('');
-    void sendMessage({ text, metadata: { document: parsed.data, entities: mentions } });
+    void sendMessage({ text, metadata: { document: parsed.data, entities: mentions } }, { body: { modelProfileId: model || null } });
   }
 
   return (
@@ -100,12 +126,24 @@ export function AdminChat({
           <h1 data-pane-title="Agent" className="truncate text-sm font-medium">Agent</h1>
         </div>
         <AdminActionGroup label="Agent actions">
-          <Button asChild variant="ghost" size="icon" className="size-8" aria-label="Agent settings" title="Agent settings">
-            <Link href="/settings/ai"><Settings2 className="size-4" /></Link>
-          </Button>
-          <Button asChild variant="outline" size="sm" title="New chat">
+          <select aria-label="Chat model" value={model} disabled={busy || changing || archived}
+            onChange={(event) => setModel(event.target.value)}
+            className="h-8 min-w-0 max-w-36 truncate rounded-md border bg-background px-2 text-sm sm:max-w-52">
+            <option value="">{defaultModel ? `Default · ${defaultModel}` : 'Default model'}</option>
+            {model && !models.some(({ id }) => id === model) && <option value={model} disabled>Model unavailable</option>}
+            {models.map(({ id, name }) => <option value={id} key={id}>{name}</option>)}
+          </select>
+          <Button asChild size="sm" title="New chat">
             <Link href="/ai-chat"><SquarePen className="size-4" /> New chat</Link>
           </Button>
+          <ListSettingsMenu list="agent" inline>
+            {(initialMessages.length > 0 || newChat) && (
+              <DropdownMenuItem onSelect={updateArchive} disabled={busy || changing}>
+                {archived ? <ArchiveRestore /> : <Archive />}
+                {archived ? 'Restore chat' : 'Archive chat'}
+              </DropdownMenuItem>
+            )}
+          </ListSettingsMenu>
         </AdminActionGroup>
       </header>
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
@@ -113,13 +151,22 @@ export function AdminChat({
           <h2 className="px-4 pb-2 pt-4 text-xs font-medium text-muted-foreground">Chats</h2>
           <nav className="min-h-0 flex-1 overflow-y-auto px-2 pb-3" aria-label="Chat history">
             {chats.length === 0 && <p className="px-2 py-2 text-sm text-muted-foreground">No chats yet</p>}
-            {chats.map((thread) => (
-              <Link key={thread.id} aria-current={thread.id === id ? 'page' : undefined} href={`/ai-chat?thread=${thread.id}`}
-                onClick={() => setShowHistory(false)} title={thread.title}
-                className="block truncate rounded-md px-2.5 py-2 text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-accent aria-[current=page]:font-medium">
-                {thread.title}
-              </Link>
-            ))}
+            <TooltipProvider delayDuration={350}>
+              {chats.map((thread) => (
+                <Tooltip key={thread.id}>
+                  <TooltipTrigger asChild>
+                    <Link aria-current={thread.id === id ? 'page' : undefined} href={`/ai-chat?thread=${thread.id}`}
+                      onClick={() => setShowHistory(false)}
+                      className="block truncate rounded-md px-2.5 py-2 text-sm outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-muted aria-[current=page]:font-medium">
+                      {thread.title}
+                    </Link>
+                  </TooltipTrigger>
+                  <TooltipContent side="right" className="max-w-[min(22rem,70vw)]">
+                    <span className="line-clamp-8 whitespace-pre-wrap break-words">{thread.first_message || thread.title}</span>
+                  </TooltipContent>
+                </Tooltip>
+              ))}
+            </TooltipProvider>
           </nav>
         </aside>
         <div className="flex min-w-0 flex-1 flex-col">
@@ -144,7 +191,12 @@ export function AdminChat({
           <div className="mx-auto w-full max-w-3xl shrink-0 px-4 pb-4 pt-2 sm:px-8">
             {notice && <p role="status" className="mb-2 text-sm text-muted-foreground">{notice}</p>}
             {error && <p role="alert" className="mb-2 text-sm text-destructive">{error.message}</p>}
-            <AgentComposer document={draft} onChange={setDraft} onSubmit={submit} busy={busy} onStop={() => void stop()} />
+            {archived ? (
+              <div className="flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm">
+                <p>This chat is archived.</p>
+                <Button size="sm" variant="outline" onClick={updateArchive} disabled={changing}>Restore chat</Button>
+              </div>
+            ) : <AgentComposer document={draft} onChange={setDraft} onSubmit={submit} busy={busy} onStop={() => void stop()} />}
           </div>
         </div>
       </div>

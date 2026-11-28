@@ -30,6 +30,12 @@ export const settingsSections = [
         icon: Bot,
       },
       {
+        title: "Archived chats",
+        description: "Open, restore or delete archived Agent chats",
+        href: "/settings/ai/archive",
+        icon: Bot,
+      },
+      {
         title: "Model providers",
         description: "Manage shared AI providers and model profiles",
         href: "/settings/ai-models",

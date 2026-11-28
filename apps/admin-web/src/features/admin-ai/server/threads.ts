@@ -19,7 +19,7 @@ type ChatMessage = z.infer<typeof chatMessage>;
 
 export async function getChatThread(client: AdminClient, id: string) {
   const { data, error } = await client.from('admin_ai_chat_threads')
-    .select('id, messages, updated_at').eq('id', id).maybeSingle();
+    .select('id, title, messages, updated_at, archived_at, model_profile_id').eq('id', id).maybeSingle();
   if (error) throw error;
   if (!data) return null;
   const parsed = z.array(chatMessage).max(40).safeParse(data.messages);
@@ -31,9 +31,21 @@ export async function getChatThread(client: AdminClient, id: string) {
 
 export async function listChatThreads(client: AdminClient) {
   const { data, error } = await client.from('admin_ai_chat_threads')
-    .select('id, title').order('updated_at', { ascending: false }).limit(30);
+    .select('id, title, first_message').is('archived_at', null).order('updated_at', { ascending: false }).limit(30);
   if (error) throw error;
   return data;
+}
+
+export async function listArchivedChats(client: AdminClient, page: number) {
+  const start = (page - 1) * 30;
+  const { data, error } = await client.from('admin_ai_chat_threads')
+    .select('id, title, archived_at')
+    .not('archived_at', 'is', null)
+    .order('archived_at', { ascending: false })
+    .order('id')
+    .range(start, start + 30);
+  if (error) throw error;
+  return { chats: data.slice(0, 30), hasMore: data.length > 30 };
 }
 
 export async function saveChatTurn(
@@ -41,11 +53,14 @@ export async function saveChatTurn(
   id: string,
   turn: [ChatMessage, ChatMessage],
   existing: Awaited<ReturnType<typeof getChatThread>>,
+  modelProfileId: string | null,
 ) {
   if (!existing) {
     const { error } = await client.from('admin_ai_chat_threads').insert({
       id,
       title: Array.from(turn[0].parts[0].text.trim()).slice(0, 100).join(''),
+      first_message: turn[0].parts[0].text.trim(),
+      model_profile_id: modelProfileId,
       messages: turn,
     });
     if (error) throw error;
@@ -57,9 +72,11 @@ export async function saveChatTurn(
   const { error } = await client.from('admin_ai_chat_threads')
     .update({
       messages,
+      model_profile_id: modelProfileId,
       updated_at: new Date().toISOString(),
     })
     .eq('id', id)
+    .is('archived_at', null)
     .eq('updated_at', existing.updated_at)
     .select('id')
     .single();

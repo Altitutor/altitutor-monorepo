@@ -18,6 +18,11 @@ const richText: ListSettingsLink[] = [
 ];
 
 export const listSettingsLinks = {
+  agent: [
+    { title: "Agent", href: "/settings/ai" },
+    { title: "Archived chats", href: "/settings/ai/archive" },
+    { title: "Model providers", href: "/settings/ai-models" },
+  ],
   mail: [{ title: "Email", href: "/settings/email" }],
   students: [
     { title: "Duplicate students", href: "/settings/duplicate-students" },
