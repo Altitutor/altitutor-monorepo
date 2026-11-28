@@ -30,7 +30,8 @@ export type ReportingDataset = {
 export const datasets: ReportingDataset[] =
   (registry as unknown as ReportingDataset[]).filter(({ name }) => name !== "notes_daily");
 export function dataset(name: string) {
-  const found = datasets.find((entry) => entry.name === name);
+  const canonical = name.trim().replace(/^admin_reporting\./i, "");
+  const found = datasets.find((entry) => entry.name === canonical);
   if (!found)
     throw new Error(
       `Unknown reporting dataset: ${name}. Discover the catalog first.`,

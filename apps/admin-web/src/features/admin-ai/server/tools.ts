@@ -1,6 +1,8 @@
 import 'server-only';
 import { tool, type ToolSet } from 'ai';
 import { defineAdminTools } from '@/features/admin-mcp/server/register-tools';
+import { agentEntityInfo } from './references';
+import { entityIdentity } from '../chat-content';
 import type { getAdminAiClient } from './settings';
 
 export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof getAdminAiClient>>>) {
@@ -16,7 +18,12 @@ export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof get
         const { data, error } = await client.rpc('is_adminstaff_active');
         if (error || data !== true) throw new Error('Administrator access required.');
         const result = await execute(definition.inputSchema.parse(input), { userClient: () => client, signal: abortSignal, includeFileDownloadUrl: false });
-        if (result.isError) throw new Error('The Altitutor tool could not complete this request.');
+        if (result.isError) {
+          const failure = result.content.some((part) =>
+            part.type === 'text' && part.text === 'Reporting connection is not configured.',
+          );
+          throw new Error(failure ? 'Reporting is not configured for this environment.' : 'The Altitutor tool could not complete this request.');
+        }
         const output = result.structuredContent ?? result.content;
         if (JSON.stringify(output).length > 24000) {
           return { error: 'The result is too large for chat. Narrow the query or request an aggregate.' };
@@ -24,6 +31,17 @@ export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof get
         return output;
       },
     });
+  });
+  tools.tag_admin_entity = tool({
+    description: 'Verify an Altitutor record and return its marker for a clickable entity chip. Use a real record ID from the conversation or a tool result.',
+    inputSchema: entityIdentity,
+    async execute(input) {
+      const { data, error } = await client.rpc('is_adminstaff_active');
+      if (error || data !== true) throw new Error('Administrator access required.');
+      const details = await agentEntityInfo(client, input);
+      if (!details) return { error: 'Record unavailable.' };
+      return { entity: details.entity, marker: `[[entity:${input.type}:${input.id}]]` };
+    },
   });
   return tools;
 }

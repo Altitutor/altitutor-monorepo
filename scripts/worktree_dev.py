@@ -213,6 +213,20 @@ def stop_group(child):
         child.wait()
 
 
+def configure_reporting_reader(workdir, project):
+    identifier = db.container(workdir, project)[0]
+    _, _, port, _ = db.configuration(workdir)
+    password = secrets.token_hex(32)
+    subprocess.run(
+        ['docker', 'exec', '-i', identifier, 'psql', '-U', 'postgres', '-d', 'postgres',
+         '-v', 'ON_ERROR_STOP=1', '-q'],
+        input=f"ALTER ROLE admin_reporting_reader PASSWORD '{password}';\n",
+        text=True, check=True,
+    )
+    return f'postgresql://admin_reporting_reader:{password}@127.0.0.1:{port}/postgres'
+
+
+
 def run(repository, apps, skip_install):
     control = control_directory(repository)
     with db.exclusive(control / 'session.lock', wait=False):
@@ -264,6 +278,8 @@ def run(repository, apps, skip_install):
                 environment['DATABASE_URL'] = database_environment['DATABASE_URL']
                 environment['ALTITUTOR_WORKTREE_DEV_MANIFEST'] = str(manifest)
                 environment['UCAT_CODEX_OAUTH_ENCRYPTION_KEY'] = secrets.token_hex(32)
+                if 'admin-web' in app_ports:
+                    environment['ADMIN_REPORTING_DATABASE_URL'] = configure_reporting_reader(workdir, project)
                 db.seed(repository, workdir, project)
                 with ExitStack() as files:
                     for app, port in app_ports.items():

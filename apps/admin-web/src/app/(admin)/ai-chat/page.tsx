@@ -5,7 +5,7 @@ import { AdminChat } from '@/features/admin-ai/components/AdminChat';
 import { getAdminAiClient } from '@/features/admin-ai/server/settings';
 import { getChatThread, listChatThreads } from '@/features/admin-ai/server/threads';
 
-export default async function StaffChatPage({
+export default async function AgentPage({
   searchParams,
 }: {
   searchParams: Promise<{ thread?: string | string[] }>;

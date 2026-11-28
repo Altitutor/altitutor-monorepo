@@ -1,5 +1,6 @@
 import 'server-only';
 import { z } from 'zod';
+import { chatMetadata } from '../chat-content';
 import type { getAdminAiClient } from './settings';
 
 type AdminClient = NonNullable<Awaited<ReturnType<typeof getAdminAiClient>>>;
@@ -7,6 +8,7 @@ type AdminClient = NonNullable<Awaited<ReturnType<typeof getAdminAiClient>>>;
 export const chatMessage = z.object({
   id: z.string().min(1).max(100),
   role: z.enum(['user', 'assistant']),
+  metadata: chatMetadata.optional(),
   parts: z.array(z.object({
     type: z.literal('text'),
     text: z.string().max(16000),

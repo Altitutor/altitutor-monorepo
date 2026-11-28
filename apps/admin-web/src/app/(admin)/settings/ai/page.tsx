@@ -14,7 +14,7 @@ export default async function AiSettingsPage() {
 
   return (
     <div className="max-w-3xl space-y-6 p-6">
-      <SettingsPageHeader title="Staff chat" />
+      <SettingsPageHeader title="Agent" />
       <AiSettingsForm
         settings={settings}
         profiles={profiles.flatMap(({ id, name, provider }) => {

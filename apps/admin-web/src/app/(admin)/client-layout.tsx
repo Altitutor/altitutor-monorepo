@@ -743,6 +743,7 @@ function AdminLayoutContent({ children }: { children: React.ReactNode }) {
   const showBreadcrumbs =
     pathname !== "/messages" &&
     pathname !== "/email" &&
+    pathname !== "/ai-chat" &&
     !/^\/(tasks|issues|projects|documents|notes|email)\/[^/]+$/.test(pathname) &&
     !/^\/subjects\/[^/]+\/topics\/[^/]+$/.test(pathname) &&
     !/^\/(students|parents|staff|classes|sessions|invoices|subjects|topics|admin-shifts)\/[^/]+$/.test(

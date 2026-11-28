@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import { searchEntities } from "../entities";
 import { runReportingQuery } from "../reporting";
 
 const integration = process.env.ADMIN_REPORTING_DATABASE_URL
@@ -25,6 +26,20 @@ integration("dedicated reporting connection", () => {
       expect(result.truncated).toBe(false);
     }
   });
+  it("finds a student by the full name a staff member types", async () => {
+    const fixture = await runReportingQuery(
+      "select id, first_name, last_name from admin_reporting.students where first_name is not null and last_name is not null order by id",
+      1,
+    );
+    const student = fixture.rows[0];
+    expect(student).toBeDefined();
+    const result = await searchEntities({
+      dataset: "students",
+      query: [student.first_name, student.last_name].join(" "),
+    });
+    expect(result.rows.some(({ id }) => id === student.id)).toBe(true);
+  });
+
   it("executes a novel cohort, relationship join and windowed count", async () => {
     const result = await runReportingQuery(`with cohort as (
       select id from admin_reporting.students where status = 'ACTIVE'

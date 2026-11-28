@@ -31,7 +31,7 @@ export function AiSettingsForm({
       <div className="space-y-2">
         <Label htmlFor="chat-system-prompt">System prompt</Label>
         <Textarea id="chat-system-prompt" name="system_prompt" defaultValue={settings.system_prompt} required maxLength={8000} rows={7} />
-        <p className="text-sm text-muted-foreground">These instructions apply to staff chat across Altitutor.</p>
+        <p className="text-sm text-muted-foreground">These instructions apply to the agent across Altitutor.</p>
       </div>
       <Button type="submit" disabled={pending}>{pending ? 'Saving…' : 'Save settings'}</Button>
       {message && <p role="status" className="text-sm">{message}</p>}

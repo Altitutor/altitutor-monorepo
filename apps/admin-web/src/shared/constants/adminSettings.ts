@@ -24,8 +24,8 @@ export const settingsSections = [
     title: "AI settings",
     items: [
       {
-        title: "Staff chat",
-        description: "Set the staff chat model and system prompt",
+        title: "Agent",
+        description: "Set the agent model and system prompt",
         href: "/settings/ai",
         icon: Bot,
       },

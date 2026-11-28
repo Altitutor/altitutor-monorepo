@@ -10,6 +10,7 @@ import sys
 import time
 import unittest
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 import worktree_dev
 
@@ -117,6 +118,13 @@ class WorktreeDevelopmentTests(unittest.TestCase):
         self.assertEqual(environment['NEXT_PUBLIC_UCAT_URL'], data['apps']['ucat-web'])
         self.assertEqual(environment['UCAT_APP_ORIGIN'], data['apps']['ucat-web'])
         self.assertEqual(environment['NEXT_PUBLIC_AUTH_COOKIE_NAME'], data['project_id'] + '-admin-web')
+        self.assertIn('ADMIN_REPORTING_DATABASE_URL', environment)
+        reporting = urlsplit(environment['ADMIN_REPORTING_DATABASE_URL'])
+        self.assertEqual(reporting.username, 'admin_reporting_reader')
+        self.assertEqual(reporting.hostname, '127.0.0.1')
+        self.assertEqual(reporting.port, urlsplit(environment['DATABASE_URL']).port)
+        self.assertTrue(reporting.password)
+        self.assertNotIn('ADMIN_REPORTING_DATABASE_URL', self.call('status').stdout)
         self.assertEqual(environment['SENTRY_DISABLED'], 'true')
         result = self.call('exec', '--', sys.executable, '-c',
                            'import os;print(os.environ["NEXT_PUBLIC_SUPABASE_URL"])')
