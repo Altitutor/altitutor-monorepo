@@ -31,6 +31,8 @@ import {
 } from "./purchase-workflow";
 import { createAppleBillingApi } from "./purchase-api";
 
+import { normalizeApplePurchaseError } from "./purchase-error";
+
 const appleApi = createAppleBillingApi(api);
 
 export function ApplePurchasesProvider(
@@ -76,6 +78,8 @@ function StorePurchases({
     };
   }, []);
   const showError = useCallback((value: unknown) => {
+    value = normalizeApplePurchaseError(value);
+    if (isUserCancelledError(value)) return;
     if (active.current)
       setError(
         value instanceof Error
@@ -120,7 +124,7 @@ function StorePurchases({
     },
     onPurchaseError: (value) => {
       if (active.current) setBusy(false);
-      if (isUserCancelledError(value)) {
+      if (isUserCancelledError(normalizeApplePurchaseError(value))) {
         if (purchaseOwner.current === currentUser.current)
           void appleApi.release().catch(showError);
         return;
@@ -172,8 +176,10 @@ function StorePurchases({
     try {
       await action();
     } catch (value) {
-      showError(value);
-      throw value;
+      const error = normalizeApplePurchaseError(value);
+      if (isUserCancelledError(error)) return;
+      showError(error);
+      throw error;
     } finally {
       if (active.current) setBusy(false);
       await refetch();
@@ -224,7 +230,8 @@ function StorePurchases({
                   }),
               });
             } catch (value) {
-              if (!isUserCancelledError(value)) throw value;
+              if (!isUserCancelledError(normalizeApplePurchaseError(value)))
+                throw value;
               if (owner === currentUser.current) await appleApi.release();
             }
           });
