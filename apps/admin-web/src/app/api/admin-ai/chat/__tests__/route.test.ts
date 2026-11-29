@@ -143,9 +143,6 @@ it.each([['openai', 1], ['codex', 1], ['codex', 8]] as const)('uses %s to stream
     expect(createCodexChatModel).not.toHaveBeenCalled();
   }
   expect(model.doStreamCalls).toHaveLength(discoverySteps + 1);
-  if (codex) expect(createCodexChatModel).toHaveBeenCalledWith(
-    expect.any(String), expect.any(String), expect.stringContaining('Help the signed-in admin staff member'),
-  );
   if (discoverySteps === 8) expect(model.doStreamCalls.at(-1)?.tools ?? []).toEqual([]);
   expect(model.doStreamCalls[0].providerOptions?.openai?.reasoningEffort).toBe('low');
   expect(model.doStreamCalls[0].tools?.map((tool) => tool.name)).not.toContain('change_admin_issue');

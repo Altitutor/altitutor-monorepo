@@ -3,6 +3,7 @@
 import { startTransition, useActionState, useState } from 'react';
 import { Button, Label, Textarea } from '@altitutor/ui';
 import { reasoningEffortSchema, reasoningLabels, type AgentReasoningEffort } from '../reasoning';
+import { defaultAgentSystemPrompt } from '../system-prompt';
 import { saveAdminAiSettings } from '../server/actions';
 
 export function AiSettingsForm({
@@ -13,6 +14,7 @@ export function AiSettingsForm({
   profiles: { id: string; label: string; unavailable: string | null; reasoningOptions: readonly AgentReasoningEffort[] }[];
 }) {
   const [message, action, pending] = useActionState(saveAdminAiSettings, '');
+  const [prompt, setPrompt] = useState(settings.system_prompt);
   const [selected, setSelected] = useState(profiles.find(({ id }) => id === settings.model_profile_id)?.id ?? '');
   const [effort, setEffort] = useState<AgentReasoningEffort | ''>(reasoningEffortSchema.safeParse(settings.reasoning_effort).data ?? '');
   const options = profiles.find(({ id }) => id === selected)?.reasoningOptions ?? [];
@@ -50,8 +52,13 @@ export function AiSettingsForm({
       )}
       <div className="space-y-2">
         <Label htmlFor="chat-system-prompt">System prompt</Label>
-        <Textarea id="chat-system-prompt" name="system_prompt" defaultValue={settings.system_prompt} required maxLength={8000} rows={7} />
-        <p className="text-sm text-muted-foreground">Agent uses Altitutor’s default guidance and adds any staff instructions you save here.</p>
+        <Textarea id="chat-system-prompt" name="system_prompt" value={prompt} onChange={(event) => setPrompt(event.target.value)} required maxLength={8000} rows={7} />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm text-muted-foreground">Applies to new replies after you save.</p>
+          <Button type="button" variant="ghost" size="sm" disabled={pending} onClick={() => setPrompt(defaultAgentSystemPrompt)}>
+            Use Altitutor default
+          </Button>
+        </div>
       </div>
       <Button type="submit" disabled={pending}>{pending ? 'Saving…' : 'Save settings'}</Button>
       {message && <p role="status" className="text-sm">{message}</p>}

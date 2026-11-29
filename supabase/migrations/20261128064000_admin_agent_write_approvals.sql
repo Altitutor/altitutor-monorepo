@@ -65,7 +65,7 @@ begin
 
   select * into v_thread from public.admin_ai_chat_threads where id=p_thread for update;
   if found then
-    if v_thread.user_id<>auth.uid() or v_thread.archived_at is not null
+    if v_thread.user_id<>(select auth.uid()) or v_thread.archived_at is not null
        or v_thread.updated_at is distinct from p_expected_updated_at then
       raise exception 'Conversation changed' using errcode='40001';
     end if;
@@ -76,7 +76,7 @@ begin
     raise exception 'Conversation changed' using errcode='40001';
   else
     insert into public.admin_ai_chat_threads(id, user_id, title, first_message, messages, model_profile_id, reasoning_effort)
-    values(p_thread, auth.uid(), left(trim(p_first_message),100),p_first_message,p_messages,p_model,p_reasoning);
+    values(p_thread, (select auth.uid()), left(trim(p_first_message),100),p_first_message,p_messages,p_model,p_reasoning);
   end if;
   perform 1 from public.admin_agent_write_tools where tool_name=p_tool and enabled for share;
   if not found then raise exception 'Agent write tool disabled' using errcode='42501'; end if;
@@ -92,7 +92,7 @@ begin
   update public.admin_agent_write_proposals set state='expired',decided_at=now()
     where thread_id=p_thread and state='pending' and expires_at<=now();
   insert into public.admin_agent_write_proposals(thread_id,user_id,message_id,tool_name,target_id,target_revision,properties,previous_values)
-  values(p_thread,auth.uid(),p_message,p_tool,p_target,p_revision,p_properties,v_previous)
+  values(p_thread,(select auth.uid()),p_message,p_tool,p_target,p_revision,p_properties,v_previous)
   returning id into v_id;
   return v_id;
 end $$;
@@ -110,10 +110,10 @@ begin
   perform admin_operations.assert_actor();
   if nullif((select auth.jwt())->>'client_id','') is not null then raise exception 'Staff browser access required' using errcode='42501'; end if;
   -- The same lock order is used for creating proposals and deciding them.
-  perform 1 from public.admin_ai_chat_threads where id=p_thread and user_id=auth.uid() and archived_at is null for update;
+  perform 1 from public.admin_ai_chat_threads where id=p_thread and user_id=(select auth.uid()) and archived_at is null for update;
   if not found then raise exception 'Conversation unavailable' using errcode='42501'; end if;
   select * into v_proposal from public.admin_agent_write_proposals
-    where id=p_id and thread_id=p_thread and user_id=auth.uid() for update;
+    where id=p_id and thread_id=p_thread and user_id=(select auth.uid()) for update;
   if not found then raise exception 'Proposal unavailable' using errcode='42501'; end if;
   if v_proposal.state<>'pending' then return v_proposal.state; end if;
   if p_approve is distinct from true then

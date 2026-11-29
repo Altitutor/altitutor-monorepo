@@ -37,10 +37,10 @@ begin
   perform admin_operations.assert_actor();
   if nullif((select auth.jwt())->>'client_id','') is not null then raise exception 'Staff browser access required' using errcode='42501'; end if;
   -- The same lock order is used for creating proposals and deciding them.
-  perform 1 from public.admin_ai_chat_threads where id=p_thread and user_id=auth.uid() and archived_at is null for update;
+  perform 1 from public.admin_ai_chat_threads where id=p_thread and user_id=(select auth.uid()) and archived_at is null for update;
   if not found then raise exception 'Conversation unavailable' using errcode='42501'; end if;
   select * into v_proposal from public.admin_agent_write_proposals
-    where id=p_id and thread_id=p_thread and user_id=auth.uid() for update;
+    where id=p_id and thread_id=p_thread and user_id=(select auth.uid()) for update;
   if not found then raise exception 'Proposal unavailable' using errcode='42501'; end if;
   if v_proposal.state<>'pending' then return v_proposal.state; end if;
   if p_approve is distinct from true then

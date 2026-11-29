@@ -1,5 +1,7 @@
 import 'server-only';
 import { tool, type ToolSet } from 'ai';
+import { z } from 'zod';
+import { extractTextFromNoteContent } from '@/shared/utils/noteContentUtils';
 import { defineAdminTools } from '@/features/admin-mcp/server/register-tools';
 import { agentEntityInfo } from './references';
 import { agentNavigationInput } from '../navigation';
@@ -7,6 +9,15 @@ import { resolveAgentNavigation } from './navigation';
 import { agentReference, toolReferenceCandidates } from './tool-references';
 import { entityIdentity, type AgentEntity } from '../chat-content';
 import type { getAdminAiClient } from './settings';
+
+const documentResult = z.object({
+  result: z.object({
+    dataset: z.literal('notes_documents'),
+    adminUiPath: z.string().nullish(),
+    revision: z.string().optional(),
+    record: z.object({ id: z.string(), title: z.string(), content: z.json() }),
+  }),
+});
 
 export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof getAdminAiClient>>>, writes?: {
   enabled: ReadonlySet<string>;
@@ -51,9 +62,20 @@ export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof get
           );
           throw new Error(failure ? 'Reporting is not configured for this environment.' : 'The Altitutor tool could not complete this request.');
         }
-        const output = result.structuredContent ?? result.content;
+        let output = result.structuredContent ?? result.content;
         if (JSON.stringify(output).length > 24000) {
-          return { error: 'The result is too large for chat. Narrow the query or request an aggregate.' };
+          const document = name === 'get_admin_entity' ? documentResult.safeParse(output).data?.result : undefined;
+          if (!document) return { error: 'The result is too large for chat. Narrow the query or request an aggregate.' };
+          const { record, ...metadata } = document;
+          const text = extractTextFromNoteContent(record.content);
+          output = {
+            result: {
+              ...metadata,
+              record: { id: record.id, title: record.title, content: text.slice(0, 6000) },
+              contentPreview: true,
+              truncated: text.length > 6000,
+            },
+          };
         }
         const references = (await Promise.all(toolReferenceCandidates(name, input, output).map(getToolReference)))
           .filter((entity) => entity !== null).map(agentReference);
