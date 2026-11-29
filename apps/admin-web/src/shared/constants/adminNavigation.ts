@@ -9,6 +9,7 @@ import {
   ListTodo,
   type LucideIcon,
 } from "lucide-react";
+import { AltiAgentIcon } from "@/shared/components/AltiAgentIcon";
 
 export type NavItem =
   | {
@@ -22,6 +23,7 @@ export type NavItem =
 
 export const navItems: NavItem[] = [
   { title: "Home", href: "/dashboard", icon: Home },
+  { title: "Agent", href: "/agent", icon: AltiAgentIcon },
   {
     title: "Calendar",
     href: "/sessions",

@@ -1,4 +1,6 @@
-import { createCipheriv, createHash, randomBytes } from 'crypto';
+import { deriveAccountId } from '@altitutor/shared/ucat/codex-oauth/server';
+
+export { deriveAccountId, encryptSecret } from '@altitutor/shared/ucat/codex-oauth/server';
 
 export type CodexOAuthTokens = {
   accessToken: string;
@@ -8,84 +10,8 @@ export type CodexOAuthTokens = {
   accountId?: string | null;
 };
 
-type EncryptedSecret = {
-  v: 1;
-  alg: 'aes-256-gcm';
-  iv: string;
-  tag: string;
-  ciphertext: string;
-};
-
 const DEFAULT_CLIENT_ID = 'app_EMoamEEZ73f0CkXaXp7hrann';
 const DEFAULT_ISSUER = 'https://auth.openai.com';
-
-function encryptionKey(): Buffer {
-  const raw = process.env.UCAT_CODEX_OAUTH_ENCRYPTION_KEY;
-  if (!raw) {
-    throw new Error('UCAT_CODEX_OAUTH_ENCRYPTION_KEY is not configured');
-  }
-
-  const maybeBase64 = Buffer.from(raw, 'base64');
-  if (maybeBase64.length === 32 && maybeBase64.toString('base64').replace(/=+$/u, '') === raw.replace(/=+$/u, '')) {
-    return maybeBase64;
-  }
-
-  if (Buffer.byteLength(raw, 'utf8') === 32) {
-    return Buffer.from(raw, 'utf8');
-  }
-
-  return createHash('sha256').update(raw).digest();
-}
-
-export function encryptSecret(value: string): EncryptedSecret {
-  const iv = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', encryptionKey(), iv);
-  const ciphertext = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
-  return {
-    v: 1,
-    alg: 'aes-256-gcm',
-    iv: iv.toString('base64'),
-    tag: cipher.getAuthTag().toString('base64'),
-    ciphertext: ciphertext.toString('base64'),
-  };
-}
-
-function decodeBase64Url(value: string): string | null {
-  try {
-    const base64 = value.replace(/-/g, '+').replace(/_/g, '/');
-    const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
-    return Buffer.from(padded, 'base64').toString('utf8');
-  } catch {
-    return null;
-  }
-}
-
-function parseJwtClaims(token?: string | null): Record<string, unknown> | null {
-  if (!token) return null;
-  const [, payload] = token.split('.');
-  if (!payload) return null;
-  const decoded = decodeBase64Url(payload);
-  if (!decoded) return null;
-  try {
-    const parsed = JSON.parse(decoded);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-export function deriveAccountId(tokens: Pick<CodexOAuthTokens, 'accessToken' | 'idToken' | 'accountId'>): string | null {
-  if (tokens.accountId) return tokens.accountId;
-  for (const token of [tokens.idToken, tokens.accessToken]) {
-    const claims = parseJwtClaims(token);
-    const auth = claims?.['https://api.openai.com/auth'];
-    if (auth && typeof auth === 'object' && !Array.isArray(auth)) {
-      const accountId = (auth as { chatgpt_account_id?: unknown }).chatgpt_account_id;
-      if (typeof accountId === 'string' && accountId.trim()) return accountId;
-    }
-  }
-  return null;
-}
 
 export async function startCodexDeviceFlow(): Promise<{
   deviceAuthId: string;

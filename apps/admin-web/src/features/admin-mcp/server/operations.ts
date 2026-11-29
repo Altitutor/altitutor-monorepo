@@ -9,7 +9,7 @@ import {
 export { operationSchemas, changeSchema, workItemTables } from "../contracts";
 export type { WorkItemKind } from "../contracts";
 
-function normalizeContent(fields: Record<string, Json>): Record<string, Json> {
+export function normalizeContent(fields: Record<string, Json>): Record<string, Json> {
   const result = { ...fields };
   for (const key of ["description", "content", "note"]) {
     const value = result[key];

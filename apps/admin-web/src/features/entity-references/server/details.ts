@@ -152,7 +152,7 @@ export async function referenceDetails(
         ),
       ]);
       return {
-        title: row.long_name || row.short_name || "Class",
+        title: row.long_name || row.short_name || (row.subjects?.name ? `${row.subjects.name} class` : "Class"),
         status: row.status,
         fields: [
           field("Subject", row.subjects?.short_name || row.subjects?.name),

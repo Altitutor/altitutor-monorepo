@@ -541,7 +541,7 @@ export function SessionDetailsTab({
           {/* Students Section */}
           <div>
             <div className="flex items-center justify-between gap-3 mb-4">
-              <h3 className="text-lg font-semibold">Students ({studentsData.length})</h3>
+              <h3 id="students" className="text-lg font-semibold">Students ({studentsData.length})</h3>
               <div className="flex flex-wrap justify-end gap-2">
                 {meetingMode && onMeetingAddStudent ? (
                   <MeetingEntitySearchAdd
@@ -745,7 +745,7 @@ export function SessionDetailsTab({
       {/* Staff Section */}
       <div>
         <div className="flex items-center justify-between gap-3 mb-4">
-          <h3 className="text-lg font-semibold">Staff ({staffData.length})</h3>
+          <h3 id="staff" className="text-lg font-semibold">Staff ({staffData.length})</h3>
           <div className="flex flex-wrap justify-end gap-2">
             {meetingMode && onMeetingAddStaff ? (
               <MeetingEntitySearchAdd
@@ -1038,7 +1038,7 @@ export function SessionDetailsTab({
         <>
           <Separator />
           <div>
-            <h3 className="text-lg font-semibold mb-3">Tutor log</h3>
+            <h3 id="tutor-log" className="text-lg font-semibold mb-3">Tutor log</h3>
             <div className="flex items-center gap-3 text-sm">
               <span className="text-muted-foreground">Logged by</span>
               {tutorLog.created_by_staff.first_name && tutorLog.created_by_staff.last_name ? (

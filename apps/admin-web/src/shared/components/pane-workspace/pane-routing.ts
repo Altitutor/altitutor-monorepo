@@ -1,3 +1,6 @@
+export type AgentPaneTarget = { href: string; title: string };
+export const agentPaneRequestEvent = "admin-agent-pane-request";
+
 export type PaneAction = "navigate" | "replace" | "open" | "back" | "close";
 export type PaneRequest = { action: PaneAction; href?: string; source?: "primary" };
 export const paneRequestEvent = "admin-pane-request";
@@ -38,10 +41,19 @@ const paths: Record<string, string> = {
   document: "documents", file: "files",
 };
 
+export function paneRecordHref(type: string, id: string) {
+  const root = Object.hasOwn(paths, type) ? paths[type] : undefined;
+  return root ? `/${root}/${encodeURIComponent(id)}` : undefined;
+}
+
+export function requestAgentPane(target: AgentPaneTarget) {
+  window.dispatchEvent(new CustomEvent(agentPaneRequestEvent, { detail: target }));
+}
+
 export function openReferenceInPane(type: string, id: string, href?: string, action: "open" | "navigate" = "open") {
   if (href && requestPane(action, href)) return true;
-  const root = paths[type];
-  if (root) return requestPane(action, `/${root}/${encodeURIComponent(id)}`);
+  const route = paneRecordHref(type, id);
+  if (route) return requestPane(action, route);
   if (!["message", "email", "tutor-log", "tutorLog"].includes(type)) return false;
   void fetch(`/api/entity-references/${encodeURIComponent(type)}/${encodeURIComponent(id)}`)
     .then(async (response) => {
@@ -63,4 +75,21 @@ export function openReferenceInPane(type: string, id: string, href?: string, act
 export function withPaneCloseGate(run: () => void) {
   const event = new CustomEvent(paneCloseEvent, { cancelable: true, detail: run });
   if (window.dispatchEvent(event)) run();
+}
+
+
+export type WorkspacePaneSnapshot = { href: string; ready: boolean; targetVisible?: boolean };
+export const agentPaneSnapshotEvent = "admin-agent-pane-snapshot";
+export type PaneSnapshotRequest = {
+  source: Window;
+  respond: (panes: WorkspacePaneSnapshot[]) => void;
+};
+
+export function getOtherWorkspacePanes(): WorkspacePaneSnapshot[] {
+  let panes: WorkspacePaneSnapshot[] = [];
+  const host = window.frameElement?.hasAttribute(paneFrameAttribute) ? window.parent : window;
+  host.dispatchEvent(new CustomEvent<PaneSnapshotRequest>(agentPaneSnapshotEvent, {
+    detail: { source: window, respond: (snapshot) => { panes = snapshot; } },
+  }));
+  return panes;
 }

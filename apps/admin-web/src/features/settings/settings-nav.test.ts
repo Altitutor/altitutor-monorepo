@@ -20,8 +20,14 @@ describe('settings navigation', () => {
       })),
     ).toEqual([
       {
-        title: 'AI applications',
-        items: [{ title: 'AI connections', href: '/settings/ai-connections' }],
+        title: 'AI settings',
+        items: [
+          { title: 'Agent', href: '/settings/agent' },
+          { title: 'Agent write tools', href: '/settings/agent/tools' },
+          { title: 'Archived chats', href: '/settings/agent/archive' },
+          { title: 'Model providers', href: '/settings/ai-models' },
+          { title: 'MCP connections', href: '/settings/ai-connections' },
+        ],
       },
       {
         title: 'Student records',
@@ -85,7 +91,7 @@ describe('settings navigation', () => {
   });
 
   it('opens the first settings page from the settings index', () => {
-    expect(firstSettingsHref).toBe('/settings/ai-connections');
+    expect(firstSettingsHref).toBe('/settings/agent');
   });
 
   it('sends Back to app to the dashboard', () => {

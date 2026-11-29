@@ -36,10 +36,15 @@ export async function searchEntities(input: {
 }) {
   const entry = dataset(input.dataset);
   const predicates = [entityWhere(entry.name, input.filters ?? [])];
-  if (input.query)
-    predicates.push(
-      `to_jsonb(t)::text ILIKE ${quote(`%${input.query.replace(/[\\%_]/g, "\\$&")}%`)}`,
-    );
+  const query = input.query?.trim();
+  if (query) {
+    const pattern = quote(`%${query.replace(/[\\%_]/g, "\\$&")}%`);
+    const fields = ["to_jsonb(t)::text"];
+    if ("first_name" in entry.fields && "last_name" in entry.fields) {
+      fields.push("concat_ws(' ', t.first_name, t.last_name)");
+    }
+    predicates.push(`(${fields.map((field) => `${field} ILIKE ${pattern}`).join(" OR ")})`);
+  }
   const offset = input.offset ?? 0;
   if (!Number.isInteger(offset) || offset < 0 || offset > 100000)
     throw new Error("Invalid offset.");
@@ -286,6 +291,7 @@ export async function readExistingFile(
   client: SupabaseClient<Database>,
   id: string,
   kind: "file" | "topic_resource",
+  includeDownloadUrl = true,
 ) {
   let fileId = id;
   if (kind === "topic_resource") {
@@ -304,6 +310,9 @@ export async function readExistingFile(
     .eq("id", fileId)
     .single();
   if (error || !file || file.deleted_at) throw new Error("File not found.");
+  if (!includeDownloadUrl) {
+    return { id: file.id, filename: file.filename, mimeType: file.mimetype, sizeBytes: file.size_bytes };
+  }
   if (file.external_url) {
     const url = new URL(file.external_url);
     if (url.protocol !== "https:")
