@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { readFileSync, existsSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { Script } from "node:vm";
@@ -13,6 +14,7 @@ const cancelled =
 // Render the real provider. Only native StoreKit, hooks and the network boundary
 // are substituted; error mapping and the application workflow are real modules.
 function renderPurchases(failure: unknown) {
+  const queries = new QueryClient();
   const errors: unknown[] = [];
   const busy: unknown[] = [];
   let reconciled = false;
@@ -42,7 +44,7 @@ function renderPurchases(failure: unknown) {
     "expo-constants": { default: { appOwnership: "standalone" } },
     "react-native": { AppState: {}, Linking: {} },
     "@tanstack/react-query": {
-      useQueryClient: () => ({ invalidateQueries: async () => {} }),
+      useQueryClient: () => queries,
       useQuery: () => ({ data: { configured: true }, refetch: async () => {} }),
     },
     "@altitutor/shared": { UCAT_APPLE_PRODUCTS: [] },
@@ -102,6 +104,7 @@ function renderPurchases(failure: unknown) {
     purchases: rendered.props.value as { restore: () => Promise<void> },
     errors,
     busy,
+    queries,
     reconciled: () => reconciled,
   };
 }
@@ -144,4 +147,23 @@ test("a malformed native restore error is not mistaken for a cancellation", asyn
   );
   await assert.rejects(screen.purchases.restore(), /Apple could not complete/);
   assert.equal(screen.errors.filter(Boolean).length, 1);
+});
+
+test("restore refreshes a mounted Free allowance after Apple finds no active purchases", async () => {
+  const screen = renderPurchases(undefined);
+  screen.queries.setQueryData(["quota"], { onlineTier: "unlimited" });
+  const observer = new QueryObserver(screen.queries, {
+    queryKey: ["quota"],
+    queryFn: async () => ({ onlineTier: "free" }),
+    staleTime: Infinity,
+  });
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    assert.equal(observer.getCurrentResult().data?.onlineTier, "unlimited");
+    await screen.purchases.restore();
+    assert.equal(observer.getCurrentResult().data?.onlineTier, "free");
+  } finally {
+    unsubscribe();
+    screen.queries.clear();
+  }
 });

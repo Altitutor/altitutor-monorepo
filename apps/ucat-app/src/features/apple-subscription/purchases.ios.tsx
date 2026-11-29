@@ -141,7 +141,9 @@ function StorePurchases({
     });
     for (const purchase of purchases) await confirm(purchase);
     await refetch();
-  }, [confirm, refetch]);
+    // Expiry can leave no active StoreKit items, so confirm() never runs.
+    await queries.invalidateQueries({ queryKey: ["quota"] });
+  }, [confirm, refetch, queries]);
   const { connected, fetchProducts } = iap;
   useEffect(() => {
     if (!ready || !connected || !state.data?.configured) return;
