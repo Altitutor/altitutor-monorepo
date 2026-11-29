@@ -70,6 +70,7 @@ export default function Exam() {
     useNavigation<NavigationProp<{ "(tabs)": undefined }>>("/");
   const { session } = useAuth();
   const [canLeave, setCanLeave] = useState(false);
+  const [exitTab, setExitTab] = useState<"practice" | "(home)">("practice");
   const tools = useExamTools();
   const draftKey = `ucat-draft:${session?.user.id}:${kindFromParams(params.kind)}:${params.id}`;
 
@@ -182,7 +183,7 @@ export default function Exam() {
               index: 0,
               routes: [
                 {
-                  name: "practice",
+                  name: exitTab,
                   state: { index: 0, routes: [{ name: "index" }] },
                 },
               ],
@@ -190,7 +191,7 @@ export default function Exam() {
           },
         ],
       });
-  }, [canLeave, rootNavigation]);
+  }, [canLeave, exitTab, rootNavigation]);
   useEffect(() => {
     if (finished && attempt)
       router.replace({
@@ -522,6 +523,11 @@ export default function Exam() {
   const errorView = error ? (
     <Failure
       error={error}
+      onQuotaExit={() => {
+        // Pause and save through the normal attempt guard before going Home.
+        setExitTab("(home)");
+        void leave();
+      }}
       retry={
         state
           ? () => {

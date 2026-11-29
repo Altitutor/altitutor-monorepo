@@ -1,3 +1,6 @@
+import { getQuotaLimit } from "@/features/ucat-access/quota-limit";
+import { UCAT_QUOTA_AREA_LABELS } from "@/features/ucat-access/types/quota";
+import { useOpenScreen } from "@/features/navigation/use-open-screen";
 import { useAppTheme } from "@/features/settings/theme";
 import { useAttemptBannerInset } from "@/features/practice/components/attempt-banner-inset";
 import {
@@ -472,10 +475,46 @@ export function Loading({
 export function Failure({
   error,
   retry,
+  onQuotaExit,
 }: {
   error: unknown;
   retry?: () => void;
+  onQuotaExit?: () => void;
 }) {
+  const openScreen = useOpenScreen();
+  const router = useRouter();
+  const quota = getQuotaLimit(error);
+  if (quota) {
+    const label = UCAT_QUOTA_AREA_LABELS[quota.area];
+    return (
+      <Group title="Free limit reached">
+        <Copy large>Keep going with Unlimited</Copy>
+        <Copy>
+          {quota.limit === 0
+            ? `${label} are included with UCAT Unlimited.`
+            : `Your Free plan includes ${quota.limit} ${label.toLowerCase()} per ${quota.period}. This activity would exceed that allowance.`}
+        </Copy>
+        <Copy muted>
+          Get unlimited practice, sets, mocks, learning and skill trainers
+          across web and app. Your existing progress stays with you.
+        </Copy>
+        {quota.limit > 0 && (
+          <Copy muted>
+            You can also keep using Free when your allowance resets.
+          </Copy>
+        )}
+        <Action
+          title={Platform.OS === "ios" ? "See Unlimited options" : "View plan"}
+          onPress={() => openScreen("/settings/plan")}
+        />
+        <Action
+          title="Cancel and go home"
+          secondary
+          onPress={onQuotaExit ?? (() => router.dismissTo("/"))}
+        />
+      </Group>
+    );
+  }
   return (
     <Group>
       <Copy>
