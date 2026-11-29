@@ -16,7 +16,7 @@ export default function MobilePrivacyPage() {
         <p className={styles.eyebrow}>Altitutor</p>
         <h1>Mobile app privacy</h1>
         <div className={styles.copy}>
-          <p>Last updated: 3 November 2026</p>
+          <p>Last updated: 29 November 2026</p>
           <p>
             This notice applies to the Altitutor Student, Altitutor UCAT and Altitutor Teaching apps,
             including the account pages they open in a browser. It supplements our{" "}
@@ -81,6 +81,16 @@ export default function MobilePrivacyPage() {
             features. We may process content you create, such as flashcards or study notes.
           </p>
           <p>
+            UCAT Unlimited subscriptions purchased in the iOS app are billed by Apple.
+            We receive and store purchase and subscription identifiers, the selected
+            product, subscription status and access expiry, linked to your Altitutor
+            account. We use these records to verify purchases, restore access, provide
+            the same learning access across web and app, and apply subscription updates
+            such as renewals, refunds and revocations. Apple handles your payment details;
+            we do not receive your Apple Account password or full card details. Website
+            subscriptions continue to be billed through Stripe.
+          </p>
+          <p>
             If you enable push notifications, we store a token for each registered device
             and your notification preferences. We also receive basic app activity and
             diagnostic information needed to operate, secure and improve the apps, such as
@@ -114,6 +124,12 @@ export default function MobilePrivacyPage() {
           </p>
 
           <h2>Retention and deletion</h2>
+          <p>
+            Deleting your Altitutor account does not cancel an Apple subscription.
+            Manage its renewal or cancellation through your Apple Account subscription
+            settings. Purchase ownership records may remain after account closure to
+            prevent a subscription from being restored into a different Altitutor account.
+          </p>
           <p>
             We keep account and service records while they are needed to provide the
             service, resolve issues and meet applicable record-keeping obligations. Some
