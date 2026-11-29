@@ -1,6 +1,7 @@
 import 'server-only';
 import { CODEX_BASE_URL } from '@altitutor/shared/ucat/codex-oauth/server';
 import { z } from 'zod';
+import { canUseDefaultAgentPrompt, defaultAgentSystemPrompt } from '../system-prompt';
 import { reasoningEffortSchema } from '../reasoning';
 import { createClient } from '@/shared/lib/supabase/server-ssr';
 
@@ -29,7 +30,7 @@ export async function getChatSettings(client: AdminClient) {
     .eq('id', true)
     .single();
   if (error) throw error;
-  return data;
+  return { ...data, system_prompt: canUseDefaultAgentPrompt(data.system_prompt) ? defaultAgentSystemPrompt : data.system_prompt };
 }
 
 export async function getChatProfiles(client: AdminClient) {

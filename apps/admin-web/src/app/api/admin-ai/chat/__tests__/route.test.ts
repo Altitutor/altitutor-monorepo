@@ -62,7 +62,7 @@ it('rejects callers before resolving models or attempting a tool call', async ()
   expect(mockResponses).not.toHaveBeenCalled();
 });
 
-it.each([['openai', 1], ['codex', 1], ['codex', 6]] as const)('uses %s to stream %d Admin MCP steps and save the answer', async (kind, discoverySteps) => {
+it.each([['openai', 1], ['codex', 1], ['codex', 8]] as const)('uses %s to stream %d Admin MCP steps and save the answer', async (kind, discoverySteps) => {
   const codex = kind === 'codex';
   jest.replaceProperty(process, 'env', {
     ...process.env,
@@ -143,7 +143,10 @@ it.each([['openai', 1], ['codex', 1], ['codex', 6]] as const)('uses %s to stream
     expect(createCodexChatModel).not.toHaveBeenCalled();
   }
   expect(model.doStreamCalls).toHaveLength(discoverySteps + 1);
-  if (discoverySteps === 6) expect(model.doStreamCalls.at(-1)?.tools ?? []).toEqual([]);
+  if (codex) expect(createCodexChatModel).toHaveBeenCalledWith(
+    expect.any(String), expect.any(String), expect.stringContaining('Help the signed-in admin staff member'),
+  );
+  if (discoverySteps === 8) expect(model.doStreamCalls.at(-1)?.tools ?? []).toEqual([]);
   expect(model.doStreamCalls[0].providerOptions?.openai?.reasoningEffort).toBe('low');
   expect(model.doStreamCalls[0].tools?.map((tool) => tool.name)).not.toContain('change_admin_issue');
   expect(saveChatTurn).toHaveBeenCalledWith(expect.anything(), threadId, [

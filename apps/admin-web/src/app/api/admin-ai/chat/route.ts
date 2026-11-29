@@ -3,6 +3,7 @@ import { createOpenAI } from '@ai-sdk/openai';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { createAgentUIStreamResponse, isStepCount, ToolLoopAgent } from 'ai';
 import { z } from 'zod';
+import { agentSystemInstructions } from '@/features/admin-ai/system-prompt';
 import { agentReasoningOptions, reasoningEffortSchema } from '@/features/admin-ai/reasoning';
 import { describeOtherPanes } from '@/features/admin-ai/server/navigation';
 import { readAgentPaneTarget } from '@/features/admin-ai/navigation';
@@ -108,7 +109,7 @@ export async function POST(request: Request) {
     'An enabled write tool only proposes an action. Treat a pending proposal as awaiting staff approval, never as a completed write.',
     'For recent leads check onboarding journeys and enquiry records ordered by enquiry time. When asked to include unrecorded enquiries, search inbound correspondence for explicit intent and label those candidates separately. For additional-subject interest, use inbound correspondence with existing student links and compare with current enrolments. Cite evidence and avoid counting the same lead twice.',
     ...(writeContext.length ? ['Recent write outcomes from Altitutor: ' + JSON.stringify(writeContext)] : []),
-    settings.system_prompt,
+    agentSystemInstructions(settings.system_prompt),
   ].join('\n\n');
   const model = kind === 'codex'
     ? await createCodexChatModel(profile.provider.id, profile.model, instructions).catch(() => null)
@@ -121,7 +122,7 @@ export async function POST(request: Request) {
   const assistantId = randomUUID();
   const enabled = await getEnabledAgentWrites(client);
   let proposed = false;
-  const maxToolSteps = 6;
+  const maxToolSteps = 8;
   const timeout = reasoningEffort === 'max' || reasoningEffort === 'xhigh'
     ? { totalMs: 115000, stepMs: 105000 }
     : { totalMs: 75000, stepMs: 45000 };
