@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { BUSINESS_TIMEZONE, type Json } from '@altitutor/shared';
+import { BUSINESS_TIMEZONE, type Database, type Json } from '@altitutor/shared';
 import { normalizeContent } from '@/features/admin-mcp/server/operations';
 import { agentEntityInfo } from './references';
 import { agentWriteName, describeWriteTool } from '../write-tools';
@@ -11,6 +11,8 @@ import type { getAdminAiClient } from './settings';
 import { z } from 'zod';
 
 type AdminClient = NonNullable<Awaited<ReturnType<typeof getAdminAiClient>>>;
+type ProposeWriteArgs = Database['public']['Functions']['propose_admin_agent_write']['Args'];
+type NullableProposalArgs = 'p_target' | 'p_revision' | 'p_expected_updated_at' | 'p_reasoning';
 
 export async function getEnabledAgentWrites(client: AdminClient) {
   const { data, error } = await client.from('admin_agent_write_tools').select('tool_name').eq('enabled', true);
@@ -50,7 +52,9 @@ export async function proposeAgentWrite(client: AdminClient, scope: {
     role: 'assistant',
     parts: [{ type: 'text', text: 'I’ve prepared a change for your approval.' }],
   };
-  const { data, error } = await client.rpc('propose_admin_agent_write', {
+  const args: Omit<ProposeWriteArgs, NullableProposalArgs> & {
+    [Key in NullableProposalArgs]: ProposeWriteArgs[Key] | null;
+  } = {
     p_thread: scope.threadId,
     p_message: scope.assistantId,
     p_tool: name,
@@ -62,7 +66,10 @@ export async function proposeAgentWrite(client: AdminClient, scope: {
     p_expected_updated_at: scope.thread?.updated_at ?? null,
     p_model: scope.modelProfileId,
     p_reasoning: scope.effort,
-  });
+  };
+  // Generated RPC types omit nullability. The SQL function uses null for missing targets,
+  // revisions, existing threads, and reasoning settings.
+  const { data, error } = await client.rpc('propose_admin_agent_write', args as ProposeWriteArgs);
   if (error) throw new Error('Could not prepare this change. Check the record and try again.');
   return data;
 }
