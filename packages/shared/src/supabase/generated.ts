@@ -315,42 +315,6 @@ export type Database = {
           },
         ]
       }
-      admin_ai_chat_settings: {
-        Row: {
-          id: boolean
-          model_profile_id: string | null
-          reasoning_effort: string | null
-          system_prompt: string
-        }
-        Insert: {
-          id?: boolean
-          model_profile_id?: string | null
-          reasoning_effort?: string | null
-          system_prompt: string
-        }
-        Update: {
-          id?: boolean
-          model_profile_id?: string | null
-          reasoning_effort?: string | null
-          system_prompt?: string
-        }
-        Relationships: [
-          {
-            foreignKeyName: "admin_ai_chat_settings_model_profile_id_fkey"
-            columns: ["model_profile_id"]
-            isOneToOne: false
-            referencedRelation: "ucat_ai_generation_model_profiles"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "admin_ai_chat_settings_model_profile_id_fkey"
-            columns: ["model_profile_id"]
-            isOneToOne: false
-            referencedRelation: "vtutor_ucat_ai_generation_model_profiles"
-            referencedColumns: ["id"]
-          },
-        ]
-      }
       admin_agent_write_proposals: {
         Row: {
           created_at: string
@@ -403,7 +367,22 @@ export type Database = {
           tool_name?: string
           user_id?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "admin_agent_write_proposals_thread_id_fkey"
+            columns: ["thread_id"]
+            isOneToOne: false
+            referencedRelation: "admin_ai_chat_threads"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "admin_agent_write_proposals_tool_name_fkey"
+            columns: ["tool_name"]
+            isOneToOne: false
+            referencedRelation: "admin_agent_write_tools"
+            referencedColumns: ["tool_name"]
+          },
+        ]
       }
       admin_agent_write_tools: {
         Row: {
@@ -425,6 +404,42 @@ export type Database = {
           updated_by?: string
         }
         Relationships: []
+      }
+      admin_ai_chat_settings: {
+        Row: {
+          id: boolean
+          model_profile_id: string | null
+          reasoning_effort: string | null
+          system_prompt: string
+        }
+        Insert: {
+          id?: boolean
+          model_profile_id?: string | null
+          reasoning_effort?: string | null
+          system_prompt: string
+        }
+        Update: {
+          id?: boolean
+          model_profile_id?: string | null
+          reasoning_effort?: string | null
+          system_prompt?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "admin_ai_chat_settings_model_profile_id_fkey"
+            columns: ["model_profile_id"]
+            isOneToOne: false
+            referencedRelation: "ucat_ai_generation_model_profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "admin_ai_chat_settings_model_profile_id_fkey"
+            columns: ["model_profile_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_ai_generation_model_profiles"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       admin_ai_chat_threads: {
         Row: {
@@ -469,6 +484,13 @@ export type Database = {
             columns: ["model_profile_id"]
             isOneToOne: false
             referencedRelation: "ucat_ai_generation_model_profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "admin_ai_chat_threads_model_profile_id_fkey"
+            columns: ["model_profile_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_ai_generation_model_profiles"
             referencedColumns: ["id"]
           },
         ]
@@ -47729,11 +47751,7 @@ export type Database = {
         }[]
       }
       decide_admin_agent_write: {
-        Args: {
-          p_approve: boolean
-          p_id: string
-          p_thread: string
-        }
+        Args: { p_approve: boolean; p_id: string; p_thread: string }
         Returns: string
       }
       delete_ucat_product_learning_data: {
@@ -49014,15 +49032,15 @@ export type Database = {
       }
       propose_admin_agent_write: {
         Args: {
-          p_expected_updated_at: string | null
+          p_expected_updated_at: string
           p_first_message: string
           p_message: string
           p_messages: Json
           p_model: string
           p_properties: Json
-          p_reasoning: string | null
-          p_revision: number | null
-          p_target: string | null
+          p_reasoning: string
+          p_revision: number
+          p_target: string
           p_thread: string
           p_tool: string
         }
