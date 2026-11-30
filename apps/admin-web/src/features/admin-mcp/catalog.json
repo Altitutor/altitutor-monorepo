@@ -9494,5 +9494,2052 @@
       "SELECT count(*) AS recorded_rows FROM admin_reporting.staff_files"
     ],
     "constraints": []
+  },
+  {
+    "name": "interviews",
+    "area": "offering",
+    "description": "Interview definitions and interview names.",
+    "fields": {
+      "id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Id.",
+        "nullMeaning": "Required for this record."
+      },
+      "updated_at": {
+        "type": "timestamptz",
+        "nullable": false,
+        "meaning": "Updated at.",
+        "nullMeaning": "Required for this record."
+      },
+      "name": {
+        "type": "text",
+        "nullable": true,
+        "meaning": "Name.",
+        "nullMeaning": "Unknown or not recorded."
+      }
+    },
+    "rowGrain": {
+      "description": "Interview definitions and interview names.",
+      "keys": [
+        "id"
+      ]
+    },
+    "limitations": [],
+    "examples": [],
+    "constraints": [],
+    "relationships": []
+  },
+  {
+    "name": "interview_rounds",
+    "area": "offering",
+    "description": "Scheduled and completed interview rounds, participants and phase.",
+    "fields": {
+      "id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Id.",
+        "nullMeaning": "Required for this record."
+      },
+      "interview_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Interview id.",
+        "nullMeaning": "Required for this record."
+      },
+      "student_ids": {
+        "type": "uuid[]",
+        "nullable": false,
+        "meaning": "Student ids.",
+        "nullMeaning": "Required for this record."
+      },
+      "tutor_ids": {
+        "type": "uuid[]",
+        "nullable": false,
+        "meaning": "Tutor ids.",
+        "nullMeaning": "Required for this record."
+      },
+      "updated_at": {
+        "type": "timestamptz",
+        "nullable": false,
+        "meaning": "Updated at.",
+        "nullMeaning": "Required for this record."
+      },
+      "name": {
+        "type": "text",
+        "nullable": true,
+        "meaning": "Name.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "phase": {
+        "type": "text",
+        "nullable": true,
+        "meaning": "Phase.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "started_at": {
+        "type": "timestamptz",
+        "nullable": true,
+        "meaning": "Started at.",
+        "nullMeaning": "Unknown or not recorded."
+      }
+    },
+    "rowGrain": {
+      "description": "Scheduled and completed interview rounds, participants and phase.",
+      "keys": [
+        "id"
+      ]
+    },
+    "limitations": [],
+    "examples": [],
+    "constraints": [],
+    "relationships": [
+      {
+        "field": "interview_id",
+        "dataset": "interviews",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      }
+    ]
+  },
+  {
+    "name": "interview_stations",
+    "area": "offering",
+    "description": "Reusable interview station bank, prompts, categories and maximum points.",
+    "fields": {
+      "id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Id.",
+        "nullMeaning": "Required for this record."
+      },
+      "name": {
+        "type": "text",
+        "nullable": false,
+        "meaning": "Name.",
+        "nullMeaning": "Required for this record."
+      },
+      "category_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Category id.",
+        "nullMeaning": "Required for this record."
+      },
+      "maximum_points": {
+        "type": "numeric",
+        "nullable": false,
+        "meaning": "Maximum points.",
+        "nullMeaning": "Required for this record."
+      },
+      "prompt": {
+        "type": "jsonb",
+        "nullable": false,
+        "meaning": "Prompt.",
+        "nullMeaning": "Required for this record."
+      },
+      "publication_status": {
+        "type": "text",
+        "nullable": false,
+        "meaning": "Publication status.",
+        "nullMeaning": "Required for this record."
+      },
+      "archived": {
+        "type": "boolean",
+        "nullable": false,
+        "meaning": "Archived.",
+        "nullMeaning": "Required for this record."
+      },
+      "updated_at": {
+        "type": "timestamptz",
+        "nullable": false,
+        "meaning": "Updated at.",
+        "nullMeaning": "Required for this record."
+      }
+    },
+    "rowGrain": {
+      "description": "Reusable interview station bank, prompts, categories and maximum points.",
+      "keys": [
+        "id"
+      ]
+    },
+    "limitations": [],
+    "examples": [],
+    "constraints": [],
+    "relationships": [
+      {
+        "field": "category_id",
+        "dataset": "interview_categories",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      }
+    ]
+  },
+  {
+    "name": "interview_questions",
+    "area": "offering",
+    "description": "Questions and marking rubrics within interview stations.",
+    "fields": {
+      "id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Id.",
+        "nullMeaning": "Required for this record."
+      },
+      "station_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Station id.",
+        "nullMeaning": "Required for this record."
+      },
+      "position": {
+        "type": "integer",
+        "nullable": false,
+        "meaning": "Position.",
+        "nullMeaning": "Required for this record."
+      },
+      "question": {
+        "type": "jsonb",
+        "nullable": false,
+        "meaning": "Question.",
+        "nullMeaning": "Required for this record."
+      },
+      "rubric": {
+        "type": "jsonb",
+        "nullable": false,
+        "meaning": "Rubric.",
+        "nullMeaning": "Required for this record."
+      },
+      "rubric_version": {
+        "type": "integer",
+        "nullable": false,
+        "meaning": "Rubric version.",
+        "nullMeaning": "Required for this record."
+      },
+      "suggested_time_seconds": {
+        "type": "integer",
+        "nullable": false,
+        "meaning": "Suggested time seconds.",
+        "nullMeaning": "Required for this record."
+      },
+      "tag_ids": {
+        "type": "uuid[]",
+        "nullable": false,
+        "meaning": "Tag ids.",
+        "nullMeaning": "Required for this record."
+      },
+      "archived": {
+        "type": "boolean",
+        "nullable": false,
+        "meaning": "Archived.",
+        "nullMeaning": "Required for this record."
+      },
+      "updated_at": {
+        "type": "timestamptz",
+        "nullable": false,
+        "meaning": "Updated at.",
+        "nullMeaning": "Required for this record."
+      }
+    },
+    "rowGrain": {
+      "description": "Questions and marking rubrics within interview stations.",
+      "keys": [
+        "id"
+      ]
+    },
+    "limitations": [],
+    "examples": [],
+    "constraints": [],
+    "relationships": [
+      {
+        "field": "station_id",
+        "dataset": "interview_stations",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      }
+    ]
+  },
+  {
+    "name": "interview_categories",
+    "area": "offering",
+    "description": "Interview station categories and their parent categories.",
+    "fields": {
+      "id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Id.",
+        "nullMeaning": "Required for this record."
+      },
+      "name": {
+        "type": "text",
+        "nullable": false,
+        "meaning": "Name.",
+        "nullMeaning": "Required for this record."
+      },
+      "parent_id": {
+        "type": "uuid",
+        "nullable": true,
+        "meaning": "Parent id.",
+        "nullMeaning": "Unknown or not recorded."
+      }
+    },
+    "rowGrain": {
+      "description": "Interview station categories and their parent categories.",
+      "keys": [
+        "id"
+      ]
+    },
+    "limitations": [],
+    "examples": [],
+    "constraints": [],
+    "relationships": []
+  },
+  {
+    "name": "interview_tags",
+    "area": "offering",
+    "description": "Tags used by interview questions.",
+    "fields": {
+      "id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Id.",
+        "nullMeaning": "Required for this record."
+      },
+      "name": {
+        "type": "text",
+        "nullable": false,
+        "meaning": "Name.",
+        "nullMeaning": "Required for this record."
+      }
+    },
+    "rowGrain": {
+      "description": "Tags used by interview questions.",
+      "keys": [
+        "id"
+      ]
+    },
+    "limitations": [],
+    "examples": [],
+    "constraints": [],
+    "relationships": []
+  },
+  {
+    "name": "interview_rubric_revisions",
+    "area": "offering",
+    "description": "Versioned interview question scoring rubrics.",
+    "fields": {
+      "question_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Question id.",
+        "nullMeaning": "Required for this record."
+      },
+      "version": {
+        "type": "integer",
+        "nullable": false,
+        "meaning": "Version.",
+        "nullMeaning": "Required for this record."
+      },
+      "actor_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Actor id.",
+        "nullMeaning": "Required for this record."
+      },
+      "rubric": {
+        "type": "jsonb",
+        "nullable": false,
+        "meaning": "Rubric.",
+        "nullMeaning": "Required for this record."
+      },
+      "created_at": {
+        "type": "timestamptz",
+        "nullable": false,
+        "meaning": "Created at.",
+        "nullMeaning": "Required for this record."
+      }
+    },
+    "rowGrain": {
+      "description": "Versioned interview question scoring rubrics.",
+      "keys": [
+        "question_id",
+        "version"
+      ]
+    },
+    "limitations": [],
+    "examples": [],
+    "constraints": [],
+    "relationships": [
+      {
+        "field": "question_id",
+        "dataset": "interview_questions",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      }
+    ]
+  },
+  {
+    "name": "interview_scores",
+    "area": "offering",
+    "description": "Recorded scores and unassessed reasons by student and station attempt in an interview round.",
+    "fields": {
+      "round_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Round id.",
+        "nullMeaning": "Required for this record."
+      },
+      "attempt_position": {
+        "type": "bigint",
+        "nullable": false,
+        "meaning": "Attempt position.",
+        "nullMeaning": "Required for this record."
+      },
+      "student_id": {
+        "type": "uuid",
+        "nullable": true,
+        "meaning": "Student id.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "station_assignment_id": {
+        "type": "text",
+        "nullable": true,
+        "meaning": "Station assignment id.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "score": {
+        "type": "numeric",
+        "nullable": true,
+        "meaning": "Score.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "not_assessed_reason": {
+        "type": "text",
+        "nullable": true,
+        "meaning": "Not assessed reason.",
+        "nullMeaning": "Unknown or not recorded."
+      }
+    },
+    "rowGrain": {
+      "description": "Recorded scores and unassessed reasons by student and station attempt in an interview round.",
+      "keys": [
+        "round_id",
+        "attempt_position"
+      ]
+    },
+    "limitations": [
+      "Scores may be unpublished. Use result releases to distinguish published scores. A round station assignment is distinct from the reusable station bank."
+    ],
+    "examples": [],
+    "constraints": [],
+    "relationships": [
+      {
+        "field": "round_id",
+        "dataset": "interview_rounds",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      },
+      {
+        "field": "student_id",
+        "dataset": "students",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      }
+    ]
+  },
+  {
+    "name": "interview_result_releases",
+    "area": "offering",
+    "description": "Versioned released interview scores and possible points per student.",
+    "fields": {
+      "round_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Round id.",
+        "nullMeaning": "Required for this record."
+      },
+      "student_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Student id.",
+        "nullMeaning": "Required for this record."
+      },
+      "revision": {
+        "type": "integer",
+        "nullable": false,
+        "meaning": "Revision.",
+        "nullMeaning": "Required for this record."
+      },
+      "released_by": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Released by.",
+        "nullMeaning": "Required for this record."
+      },
+      "created_at": {
+        "type": "timestamptz",
+        "nullable": false,
+        "meaning": "Created at.",
+        "nullMeaning": "Required for this record."
+      },
+      "score": {
+        "type": "numeric",
+        "nullable": true,
+        "meaning": "Score.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "possible_points": {
+        "type": "numeric",
+        "nullable": true,
+        "meaning": "Possible points.",
+        "nullMeaning": "Unknown or not recorded."
+      }
+    },
+    "rowGrain": {
+      "description": "Versioned released interview scores and possible points per student.",
+      "keys": [
+        "round_id",
+        "student_id",
+        "revision"
+      ]
+    },
+    "limitations": [
+      "Historical releases can be withdrawn or superseded."
+    ],
+    "examples": [],
+    "constraints": [],
+    "relationships": [
+      {
+        "field": "round_id",
+        "dataset": "interview_rounds",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      },
+      {
+        "field": "student_id",
+        "dataset": "students",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      },
+      {
+        "field": "released_by",
+        "dataset": "staff",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      }
+    ]
+  },
+  {
+    "name": "interview_performance_reviews",
+    "area": "offering",
+    "description": "Staff performance reviews and feedback from mock interviews.",
+    "fields": {
+      "id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Id.",
+        "nullMeaning": "Required for this record."
+      },
+      "student_id": {
+        "type": "uuid",
+        "nullable": true,
+        "meaning": "Student id.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "author_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Author id.",
+        "nullMeaning": "Required for this record."
+      },
+      "title": {
+        "type": "text",
+        "nullable": true,
+        "meaning": "Title.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "body": {
+        "type": "jsonb",
+        "nullable": false,
+        "meaning": "Body.",
+        "nullMeaning": "Required for this record."
+      },
+      "review_date": {
+        "type": "date",
+        "nullable": false,
+        "meaning": "Review date.",
+        "nullMeaning": "Required for this record."
+      },
+      "template_name": {
+        "type": "text",
+        "nullable": false,
+        "meaning": "Template name.",
+        "nullMeaning": "Required for this record."
+      },
+      "version": {
+        "type": "integer",
+        "nullable": false,
+        "meaning": "Version.",
+        "nullMeaning": "Required for this record."
+      },
+      "updated_at": {
+        "type": "timestamptz",
+        "nullable": false,
+        "meaning": "Updated at.",
+        "nullMeaning": "Required for this record."
+      }
+    },
+    "rowGrain": {
+      "description": "Staff performance reviews and feedback from mock interviews.",
+      "keys": [
+        "id"
+      ]
+    },
+    "limitations": [],
+    "examples": [],
+    "constraints": [],
+    "relationships": [
+      {
+        "field": "student_id",
+        "dataset": "students",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      },
+      {
+        "field": "author_id",
+        "dataset": "staff",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      }
+    ]
+  },
+  {
+    "name": "interview_performance_review_releases",
+    "area": "offering",
+    "description": "History of released interview performance reviews.",
+    "fields": {
+      "review_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Review id.",
+        "nullMeaning": "Required for this record."
+      },
+      "revision": {
+        "type": "integer",
+        "nullable": false,
+        "meaning": "Revision.",
+        "nullMeaning": "Required for this record."
+      },
+      "created_at": {
+        "type": "timestamptz",
+        "nullable": false,
+        "meaning": "Created at.",
+        "nullMeaning": "Required for this record."
+      }
+    },
+    "rowGrain": {
+      "description": "History of released interview performance reviews.",
+      "keys": [
+        "review_id",
+        "revision"
+      ]
+    },
+    "limitations": [],
+    "examples": [],
+    "constraints": [],
+    "relationships": [
+      {
+        "field": "review_id",
+        "dataset": "interview_performance_reviews",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      }
+    ]
+  },
+  {
+    "name": "interview_recordings",
+    "area": "offering",
+    "description": "Interview recording availability, dates, lifecycle and linked attempt metadata.",
+    "fields": {
+      "id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Id.",
+        "nullMeaning": "Required for this record."
+      },
+      "round_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Round id.",
+        "nullMeaning": "Required for this record."
+      },
+      "attempt_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Attempt id.",
+        "nullMeaning": "Required for this record."
+      },
+      "kind": {
+        "type": "text",
+        "nullable": false,
+        "meaning": "Kind.",
+        "nullMeaning": "Required for this record."
+      },
+      "state": {
+        "type": "text",
+        "nullable": false,
+        "meaning": "State.",
+        "nullMeaning": "Required for this record."
+      },
+      "started_at": {
+        "type": "timestamptz",
+        "nullable": true,
+        "meaning": "Started at.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "created_at": {
+        "type": "timestamptz",
+        "nullable": false,
+        "meaning": "Created at.",
+        "nullMeaning": "Required for this record."
+      },
+      "expires_at": {
+        "type": "timestamptz",
+        "nullable": false,
+        "meaning": "Expires at.",
+        "nullMeaning": "Required for this record."
+      }
+    },
+    "rowGrain": {
+      "description": "Interview recording availability, dates, lifecycle and linked attempt metadata.",
+      "keys": [
+        "id"
+      ]
+    },
+    "limitations": [
+      "Recording content and storage paths require the existing authorized interview recording viewer."
+    ],
+    "examples": [],
+    "constraints": [],
+    "relationships": [
+      {
+        "field": "round_id",
+        "dataset": "interview_rounds",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      }
+    ]
+  },
+  {
+    "name": "onboarding_journeys",
+    "area": "acquisition",
+    "description": "In-person tutoring enquiries, leads and onboarding journeys, including returning students and latest contact targets.",
+    "fields": {
+      "id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Id.",
+        "nullMeaning": "Required for this record."
+      },
+      "contact_id": {
+        "type": "uuid",
+        "nullable": true,
+        "meaning": "Contact id.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "student_id": {
+        "type": "uuid",
+        "nullable": true,
+        "meaning": "Student id.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "enquiry_parent_id": {
+        "type": "uuid",
+        "nullable": true,
+        "meaning": "Enquiry parent id.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "label": {
+        "type": "text",
+        "nullable": false,
+        "meaning": "Label.",
+        "nullMeaning": "Required for this record."
+      },
+      "enquiry_at": {
+        "type": "timestamptz",
+        "nullable": true,
+        "meaning": "Enquiry at.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "is_returning": {
+        "type": "boolean",
+        "nullable": false,
+        "meaning": "Is returning.",
+        "nullMeaning": "Required for this record."
+      },
+      "historical": {
+        "type": "boolean",
+        "nullable": false,
+        "meaning": "Historical.",
+        "nullMeaning": "Required for this record."
+      },
+      "next_contact_at": {
+        "type": "timestamptz",
+        "nullable": true,
+        "meaning": "Next contact at.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "closed_at": {
+        "type": "timestamptz",
+        "nullable": true,
+        "meaning": "Closed at.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "closure_reason": {
+        "type": "text",
+        "nullable": true,
+        "meaning": "Closure reason.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "created_at": {
+        "type": "timestamptz",
+        "nullable": false,
+        "meaning": "Created at.",
+        "nullMeaning": "Required for this record."
+      }
+    },
+    "rowGrain": {
+      "description": "In-person tutoring enquiries, leads and onboarding journeys, including returning students and latest contact targets.",
+      "keys": [
+        "id"
+      ]
+    },
+    "limitations": [],
+    "examples": [],
+    "constraints": [],
+    "relationships": [
+      {
+        "field": "contact_id",
+        "dataset": "contacts",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      },
+      {
+        "field": "student_id",
+        "dataset": "students",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      },
+      {
+        "field": "enquiry_parent_id",
+        "dataset": "parents",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      }
+    ]
+  },
+  {
+    "name": "onboarding_enquiry_submissions",
+    "area": "acquisition",
+    "description": "Intake source and resulting journeys for submitted leads.",
+    "fields": {
+      "id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Id.",
+        "nullMeaning": "Required for this record."
+      },
+      "source_kind": {
+        "type": "text",
+        "nullable": true,
+        "meaning": "Source kind.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "source_id": {
+        "type": "text",
+        "nullable": true,
+        "meaning": "Source id.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "journey_ids": {
+        "type": "jsonb",
+        "nullable": true,
+        "meaning": "Journey ids.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "session_ids": {
+        "type": "jsonb",
+        "nullable": true,
+        "meaning": "Session ids.",
+        "nullMeaning": "Unknown or not recorded."
+      }
+    },
+    "rowGrain": {
+      "description": "Intake source and resulting journeys for submitted leads.",
+      "keys": [
+        "id"
+      ]
+    },
+    "limitations": [],
+    "examples": [],
+    "constraints": [],
+    "relationships": []
+  },
+  {
+    "name": "onboarding_enquiry_messages",
+    "area": "acquisition",
+    "description": "Links between onboarding enquiries and SMS or iMessage contact evidence.",
+    "fields": {
+      "journey_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Journey id.",
+        "nullMeaning": "Required for this record."
+      },
+      "message_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Message id.",
+        "nullMeaning": "Required for this record."
+      }
+    },
+    "rowGrain": {
+      "description": "Links between onboarding enquiries and SMS or iMessage contact evidence.",
+      "keys": [
+        "journey_id",
+        "message_id"
+      ]
+    },
+    "limitations": [],
+    "examples": [],
+    "constraints": [],
+    "relationships": [
+      {
+        "field": "journey_id",
+        "dataset": "onboarding_journeys",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      },
+      {
+        "field": "message_id",
+        "dataset": "messages",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      }
+    ]
+  },
+  {
+    "name": "onboarding_email_links",
+    "area": "acquisition",
+    "description": "Links between an onboarding journey and its enquiry or follow-up email correspondence.",
+    "fields": {
+      "journey_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Journey id.",
+        "nullMeaning": "Required for this record."
+      },
+      "email_id": {
+        "type": "text",
+        "nullable": false,
+        "meaning": "Email id.",
+        "nullMeaning": "Required for this record."
+      },
+      "purpose": {
+        "type": "text",
+        "nullable": true,
+        "meaning": "Purpose.",
+        "nullMeaning": "Unknown or not recorded."
+      }
+    },
+    "rowGrain": {
+      "description": "Links between an onboarding journey and its enquiry or follow-up email correspondence.",
+      "keys": [
+        "journey_id",
+        "email_id"
+      ]
+    },
+    "limitations": [],
+    "examples": [],
+    "constraints": [],
+    "relationships": [
+      {
+        "field": "journey_id",
+        "dataset": "onboarding_journeys",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      },
+      {
+        "field": "email_id",
+        "dataset": "onboarding_emails",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      }
+    ]
+  },
+  {
+    "name": "onboarding_emails",
+    "area": "communication",
+    "description": "Imported email correspondence for onboarding, enquiries and leads.",
+    "fields": {
+      "id": {
+        "type": "text",
+        "nullable": false,
+        "meaning": "Id.",
+        "nullMeaning": "Required for this record."
+      },
+      "conversation_id": {
+        "type": "text",
+        "nullable": true,
+        "meaning": "Conversation id.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "direction": {
+        "type": "text",
+        "nullable": false,
+        "meaning": "Direction.",
+        "nullMeaning": "Required for this record."
+      },
+      "subject": {
+        "type": "text",
+        "nullable": false,
+        "meaning": "Subject.",
+        "nullMeaning": "Required for this record."
+      },
+      "sender": {
+        "type": "text",
+        "nullable": false,
+        "meaning": "Sender.",
+        "nullMeaning": "Required for this record."
+      },
+      "body_text": {
+        "type": "text",
+        "nullable": false,
+        "meaning": "Body text.",
+        "nullMeaning": "Required for this record."
+      },
+      "occurred_at": {
+        "type": "timestamptz",
+        "nullable": false,
+        "meaning": "Occurred at.",
+        "nullMeaning": "Required for this record."
+      },
+      "delivery_status": {
+        "type": "text",
+        "nullable": false,
+        "meaning": "Delivery status.",
+        "nullMeaning": "Required for this record."
+      },
+      "ignored": {
+        "type": "boolean",
+        "nullable": false,
+        "meaning": "Ignored.",
+        "nullMeaning": "Required for this record."
+      }
+    },
+    "rowGrain": {
+      "description": "Imported email correspondence for onboarding, enquiries and leads.",
+      "keys": [
+        "id"
+      ]
+    },
+    "limitations": [],
+    "examples": [],
+    "constraints": [],
+    "relationships": []
+  },
+  {
+    "name": "email_threads",
+    "area": "communication",
+    "description": "Shared Admin mailbox conversations and assigned staff.",
+    "fields": {
+      "id": {
+        "type": "text",
+        "nullable": false,
+        "meaning": "Id.",
+        "nullMeaning": "Required for this record."
+      },
+      "assigned_staff_id": {
+        "type": "uuid",
+        "nullable": true,
+        "meaning": "Assigned staff id.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "assigned_at": {
+        "type": "timestamptz",
+        "nullable": true,
+        "meaning": "Assigned at.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "created_at": {
+        "type": "timestamptz",
+        "nullable": false,
+        "meaning": "Created at.",
+        "nullMeaning": "Required for this record."
+      }
+    },
+    "rowGrain": {
+      "description": "Shared Admin mailbox conversations and assigned staff.",
+      "keys": [
+        "id"
+      ]
+    },
+    "limitations": [],
+    "examples": [],
+    "constraints": [],
+    "relationships": [
+      {
+        "field": "assigned_staff_id",
+        "dataset": "staff",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      }
+    ]
+  },
+  {
+    "name": "email_messages",
+    "area": "communication",
+    "description": "Searchable plain text of sent and received shared Admin mailbox email, including tutoring interest and lead evidence.",
+    "fields": {
+      "id": {
+        "type": "text",
+        "nullable": false,
+        "meaning": "Id.",
+        "nullMeaning": "Required for this record."
+      },
+      "thread_id": {
+        "type": "text",
+        "nullable": false,
+        "meaning": "Thread id.",
+        "nullMeaning": "Required for this record."
+      },
+      "occurred_at": {
+        "type": "timestamptz",
+        "nullable": true,
+        "meaning": "Occurred at.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "subject": {
+        "type": "text",
+        "nullable": true,
+        "meaning": "Subject.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "body_text": {
+        "type": "text",
+        "nullable": true,
+        "meaning": "Body text.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "sender": {
+        "type": "text",
+        "nullable": true,
+        "meaning": "Sender.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "sent_at": {
+        "type": "timestamptz",
+        "nullable": true,
+        "meaning": "Sent at.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "received_at": {
+        "type": "timestamptz",
+        "nullable": true,
+        "meaning": "Received at.",
+        "nullMeaning": "Unknown or not recorded."
+      }
+    },
+    "rowGrain": {
+      "description": "Searchable plain text of sent and received shared Admin mailbox email, including tutoring interest and lead evidence.",
+      "keys": [
+        "id"
+      ]
+    },
+    "limitations": [
+      "Only indexed messages in Admin shared mailboxes are included. Drafts, removed emails, attachments and HTML are excluded."
+    ],
+    "examples": [],
+    "constraints": [],
+    "relationships": [
+      {
+        "field": "thread_id",
+        "dataset": "email_threads",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      }
+    ]
+  },
+  {
+    "name": "email_record_links",
+    "area": "communication",
+    "description": "Explicit associations from email threads to students, parents and other Admin records.",
+    "fields": {
+      "thread_id": {
+        "type": "text",
+        "nullable": false,
+        "meaning": "Thread id.",
+        "nullMeaning": "Required for this record."
+      },
+      "record_type": {
+        "type": "text",
+        "nullable": false,
+        "meaning": "Record type.",
+        "nullMeaning": "Required for this record."
+      },
+      "record_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Record id.",
+        "nullMeaning": "Required for this record."
+      },
+      "source": {
+        "type": "text",
+        "nullable": false,
+        "meaning": "Source.",
+        "nullMeaning": "Required for this record."
+      }
+    },
+    "rowGrain": {
+      "description": "Explicit associations from email threads to students, parents and other Admin records.",
+      "keys": [
+        "thread_id",
+        "record_type",
+        "record_id"
+      ]
+    },
+    "limitations": [],
+    "examples": [],
+    "constraints": [],
+    "relationships": [
+      {
+        "field": "thread_id",
+        "dataset": "email_threads",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      }
+    ]
+  },
+  {
+    "name": "session_lesson_plans",
+    "area": "offering",
+    "description": "Tutor lesson plans and revision metadata organized by session.",
+    "fields": {
+      "session_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Session id.",
+        "nullMeaning": "Required for this record."
+      },
+      "revision": {
+        "type": "integer",
+        "nullable": false,
+        "meaning": "Revision.",
+        "nullMeaning": "Required for this record."
+      },
+      "updated_at": {
+        "type": "timestamptz",
+        "nullable": false,
+        "meaning": "Updated at.",
+        "nullMeaning": "Required for this record."
+      },
+      "updated_by": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Updated by.",
+        "nullMeaning": "Required for this record."
+      }
+    },
+    "rowGrain": {
+      "description": "Tutor lesson plans and revision metadata organized by session.",
+      "keys": [
+        "session_id"
+      ]
+    },
+    "limitations": [],
+    "examples": [],
+    "constraints": [],
+    "relationships": [
+      {
+        "field": "session_id",
+        "dataset": "sessions",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      }
+    ]
+  },
+  {
+    "name": "session_lesson_plan_topics",
+    "area": "offering",
+    "description": "Topics planned for tutoring sessions.",
+    "fields": {
+      "session_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Session id.",
+        "nullMeaning": "Required for this record."
+      },
+      "topic_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Topic id.",
+        "nullMeaning": "Required for this record."
+      }
+    },
+    "rowGrain": {
+      "description": "Topics planned for tutoring sessions.",
+      "keys": [
+        "session_id",
+        "topic_id"
+      ]
+    },
+    "limitations": [],
+    "examples": [],
+    "constraints": [],
+    "relationships": [
+      {
+        "field": "session_id",
+        "dataset": "sessions",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      },
+      {
+        "field": "topic_id",
+        "dataset": "topics",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      }
+    ]
+  },
+  {
+    "name": "session_lesson_plan_files",
+    "area": "offering",
+    "description": "Resources selected for a tutor lesson plan.",
+    "fields": {
+      "session_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Session id.",
+        "nullMeaning": "Required for this record."
+      },
+      "topic_file_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Topic file id.",
+        "nullMeaning": "Required for this record."
+      }
+    },
+    "rowGrain": {
+      "description": "Resources selected for a tutor lesson plan.",
+      "keys": [
+        "session_id",
+        "topic_file_id"
+      ]
+    },
+    "limitations": [],
+    "examples": [],
+    "constraints": [],
+    "relationships": [
+      {
+        "field": "session_id",
+        "dataset": "sessions",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      },
+      {
+        "field": "topic_file_id",
+        "dataset": "topics_files",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      }
+    ]
+  },
+  {
+    "name": "teaching_documents",
+    "area": "offering",
+    "description": "Teaching document metadata, worksheet or resource purpose, tutor, session and publication state.",
+    "fields": {
+      "id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Id.",
+        "nullMeaning": "Required for this record."
+      },
+      "document_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Document id.",
+        "nullMeaning": "Required for this record."
+      },
+      "owner_staff_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Owner staff id.",
+        "nullMeaning": "Required for this record."
+      },
+      "session_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Session id.",
+        "nullMeaning": "Required for this record."
+      },
+      "tutor_log_id": {
+        "type": "uuid",
+        "nullable": true,
+        "meaning": "Tutor log id.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "file_id": {
+        "type": "uuid",
+        "nullable": true,
+        "meaning": "File id.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "filename": {
+        "type": "text",
+        "nullable": false,
+        "meaning": "Filename.",
+        "nullMeaning": "Required for this record."
+      },
+      "purpose": {
+        "type": "text",
+        "nullable": false,
+        "meaning": "Purpose.",
+        "nullMeaning": "Required for this record."
+      },
+      "state": {
+        "type": "text",
+        "nullable": false,
+        "meaning": "State.",
+        "nullMeaning": "Required for this record."
+      },
+      "size_bytes": {
+        "type": "integer",
+        "nullable": false,
+        "meaning": "Size bytes.",
+        "nullMeaning": "Required for this record."
+      },
+      "created_at": {
+        "type": "timestamptz",
+        "nullable": false,
+        "meaning": "Created at.",
+        "nullMeaning": "Required for this record."
+      },
+      "published_at": {
+        "type": "timestamptz",
+        "nullable": true,
+        "meaning": "Published at.",
+        "nullMeaning": "Unknown or not recorded."
+      }
+    },
+    "rowGrain": {
+      "description": "Teaching document metadata, worksheet or resource purpose, tutor, session and publication state.",
+      "keys": [
+        "id"
+      ]
+    },
+    "limitations": [
+      "File access follows the existing authorized document surface."
+    ],
+    "examples": [],
+    "constraints": [],
+    "relationships": [
+      {
+        "field": "owner_staff_id",
+        "dataset": "staff",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      },
+      {
+        "field": "session_id",
+        "dataset": "sessions",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      },
+      {
+        "field": "tutor_log_id",
+        "dataset": "tutor_logs",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      },
+      {
+        "field": "file_id",
+        "dataset": "files",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      }
+    ]
+  },
+  {
+    "name": "teaching_document_students",
+    "area": "offering",
+    "description": "Student associations for teaching documents.",
+    "fields": {
+      "document_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Document id.",
+        "nullMeaning": "Required for this record."
+      },
+      "student_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Student id.",
+        "nullMeaning": "Required for this record."
+      }
+    },
+    "rowGrain": {
+      "description": "Student associations for teaching documents.",
+      "keys": [
+        "document_id",
+        "student_id"
+      ]
+    },
+    "limitations": [],
+    "examples": [],
+    "constraints": [],
+    "relationships": [
+      {
+        "field": "student_id",
+        "dataset": "students",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      }
+    ]
+  },
+  {
+    "name": "teaching_log_submissions",
+    "area": "offering",
+    "description": "Submissions of tutor teaching logs for sessions.",
+    "fields": {
+      "id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Id.",
+        "nullMeaning": "Required for this record."
+      },
+      "session_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Session id.",
+        "nullMeaning": "Required for this record."
+      },
+      "tutor_log_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Tutor log id.",
+        "nullMeaning": "Required for this record."
+      },
+      "owner_staff_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Owner staff id.",
+        "nullMeaning": "Required for this record."
+      },
+      "created_at": {
+        "type": "timestamptz",
+        "nullable": false,
+        "meaning": "Created at.",
+        "nullMeaning": "Required for this record."
+      }
+    },
+    "rowGrain": {
+      "description": "Submissions of tutor teaching logs for sessions.",
+      "keys": [
+        "id"
+      ]
+    },
+    "limitations": [],
+    "examples": [],
+    "constraints": [],
+    "relationships": [
+      {
+        "field": "session_id",
+        "dataset": "sessions",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      },
+      {
+        "field": "tutor_log_id",
+        "dataset": "tutor_logs",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      },
+      {
+        "field": "owner_staff_id",
+        "dataset": "staff",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      }
+    ]
+  },
+  {
+    "name": "teaching_workspace_resources",
+    "area": "offering",
+    "description": "Worksheet and solution references in a tutor teaching workspace.",
+    "fields": {
+      "session_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Session id.",
+        "nullMeaning": "Required for this record."
+      },
+      "item_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Item id.",
+        "nullMeaning": "Required for this record."
+      },
+      "owner_staff_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Owner staff id.",
+        "nullMeaning": "Required for this record."
+      },
+      "worksheet_artifact_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Worksheet artifact id.",
+        "nullMeaning": "Required for this record."
+      },
+      "solutions_artifact_id": {
+        "type": "uuid",
+        "nullable": true,
+        "meaning": "Solutions artifact id.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "created_at": {
+        "type": "timestamptz",
+        "nullable": false,
+        "meaning": "Created at.",
+        "nullMeaning": "Required for this record."
+      }
+    },
+    "rowGrain": {
+      "description": "Worksheet and solution references in a tutor teaching workspace.",
+      "keys": [
+        "session_id",
+        "item_id"
+      ]
+    },
+    "limitations": [],
+    "examples": [],
+    "constraints": [],
+    "relationships": [
+      {
+        "field": "session_id",
+        "dataset": "sessions",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      },
+      {
+        "field": "owner_staff_id",
+        "dataset": "staff",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      }
+    ]
+  },
+  {
+    "name": "flashcards",
+    "area": "product",
+    "description": "Flashcard catalog with card type, cloze text and subject topic reference.",
+    "fields": {
+      "id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Id.",
+        "nullMeaning": "Required for this record."
+      },
+      "topic_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Topic id.",
+        "nullMeaning": "Required for this record."
+      },
+      "card_type": {
+        "type": "text",
+        "nullable": false,
+        "meaning": "Card type.",
+        "nullMeaning": "Required for this record."
+      },
+      "cloze_text": {
+        "type": "text",
+        "nullable": true,
+        "meaning": "Cloze text.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "image_alt_text": {
+        "type": "text",
+        "nullable": true,
+        "meaning": "Image alt text.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "created_at": {
+        "type": "timestamptz",
+        "nullable": false,
+        "meaning": "Created at.",
+        "nullMeaning": "Required for this record."
+      },
+      "updated_at": {
+        "type": "timestamptz",
+        "nullable": false,
+        "meaning": "Updated at.",
+        "nullMeaning": "Required for this record."
+      }
+    },
+    "rowGrain": {
+      "description": "Flashcard catalog with card type, cloze text and subject topic reference.",
+      "keys": [
+        "id"
+      ]
+    },
+    "limitations": [],
+    "examples": [],
+    "constraints": [],
+    "relationships": [
+      {
+        "field": "topic_id",
+        "dataset": "topics",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      }
+    ]
+  },
+  {
+    "name": "flashcard_review_cards",
+    "area": "product",
+    "description": "Individual review cards or cloze slots generated from flashcards.",
+    "fields": {
+      "id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Id.",
+        "nullMeaning": "Required for this record."
+      },
+      "flashcard_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Flashcard id.",
+        "nullMeaning": "Required for this record."
+      },
+      "cloze_index": {
+        "type": "integer",
+        "nullable": false,
+        "meaning": "Cloze index.",
+        "nullMeaning": "Required for this record."
+      },
+      "created_at": {
+        "type": "timestamptz",
+        "nullable": false,
+        "meaning": "Created at.",
+        "nullMeaning": "Required for this record."
+      }
+    },
+    "rowGrain": {
+      "description": "Individual review cards or cloze slots generated from flashcards.",
+      "keys": [
+        "id"
+      ]
+    },
+    "limitations": [],
+    "examples": [],
+    "constraints": [],
+    "relationships": [
+      {
+        "field": "flashcard_id",
+        "dataset": "flashcards",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      }
+    ]
+  },
+  {
+    "name": "flashcard_study_presets",
+    "area": "product",
+    "description": "Flashcard scheduling presets used for student revision.",
+    "fields": {
+      "id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Id.",
+        "nullMeaning": "Required for this record."
+      },
+      "name": {
+        "type": "text",
+        "nullable": false,
+        "meaning": "Name.",
+        "nullMeaning": "Required for this record."
+      },
+      "is_default": {
+        "type": "boolean",
+        "nullable": false,
+        "meaning": "Is default.",
+        "nullMeaning": "Required for this record."
+      },
+      "created_at": {
+        "type": "timestamptz",
+        "nullable": false,
+        "meaning": "Created at.",
+        "nullMeaning": "Required for this record."
+      },
+      "archived_at": {
+        "type": "timestamptz",
+        "nullable": true,
+        "meaning": "Archived at.",
+        "nullMeaning": "Unknown or not recorded."
+      }
+    },
+    "rowGrain": {
+      "description": "Flashcard scheduling presets used for student revision.",
+      "keys": [
+        "id"
+      ]
+    },
+    "limitations": [],
+    "examples": [],
+    "constraints": [],
+    "relationships": []
+  },
+  {
+    "name": "student_flashcard_review_states",
+    "area": "product",
+    "description": "Student flashcard scheduling state and progress, including review due dates.",
+    "fields": {
+      "id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Id.",
+        "nullMeaning": "Required for this record."
+      },
+      "student_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Student id.",
+        "nullMeaning": "Required for this record."
+      },
+      "review_card_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Review card id.",
+        "nullMeaning": "Required for this record."
+      },
+      "state": {
+        "type": "text",
+        "nullable": false,
+        "meaning": "State.",
+        "nullMeaning": "Required for this record."
+      },
+      "due_at": {
+        "type": "timestamptz",
+        "nullable": false,
+        "meaning": "Due at.",
+        "nullMeaning": "Required for this record."
+      },
+      "reps": {
+        "type": "integer",
+        "nullable": false,
+        "meaning": "Reps.",
+        "nullMeaning": "Required for this record."
+      },
+      "lapses": {
+        "type": "integer",
+        "nullable": false,
+        "meaning": "Lapses.",
+        "nullMeaning": "Required for this record."
+      },
+      "last_reviewed_at": {
+        "type": "timestamptz",
+        "nullable": true,
+        "meaning": "Last reviewed at.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "updated_at": {
+        "type": "timestamptz",
+        "nullable": false,
+        "meaning": "Updated at.",
+        "nullMeaning": "Required for this record."
+      }
+    },
+    "rowGrain": {
+      "description": "Student flashcard scheduling state and progress, including review due dates.",
+      "keys": [
+        "id"
+      ]
+    },
+    "limitations": [],
+    "examples": [],
+    "constraints": [],
+    "relationships": [
+      {
+        "field": "student_id",
+        "dataset": "students",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      },
+      {
+        "field": "review_card_id",
+        "dataset": "flashcard_review_cards",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      }
+    ]
+  },
+  {
+    "name": "student_flashcard_review_logs",
+    "area": "product",
+    "description": "Individual student flashcard review events and ratings.",
+    "fields": {
+      "id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Id.",
+        "nullMeaning": "Required for this record."
+      },
+      "student_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Student id.",
+        "nullMeaning": "Required for this record."
+      },
+      "review_card_id": {
+        "type": "uuid",
+        "nullable": false,
+        "meaning": "Review card id.",
+        "nullMeaning": "Required for this record."
+      },
+      "preset_id": {
+        "type": "uuid",
+        "nullable": true,
+        "meaning": "Preset id.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "action": {
+        "type": "text",
+        "nullable": false,
+        "meaning": "Action.",
+        "nullMeaning": "Required for this record."
+      },
+      "rating": {
+        "type": "text",
+        "nullable": true,
+        "meaning": "Rating.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "answered_at": {
+        "type": "timestamptz",
+        "nullable": false,
+        "meaning": "Answered at.",
+        "nullMeaning": "Required for this record."
+      },
+      "recorded_at": {
+        "type": "timestamptz",
+        "nullable": false,
+        "meaning": "Recorded at.",
+        "nullMeaning": "Required for this record."
+      },
+      "undone_at": {
+        "type": "timestamptz",
+        "nullable": true,
+        "meaning": "Undone at.",
+        "nullMeaning": "Unknown or not recorded."
+      }
+    },
+    "rowGrain": {
+      "description": "Individual student flashcard review events and ratings.",
+      "keys": [
+        "id"
+      ]
+    },
+    "limitations": [],
+    "examples": [],
+    "constraints": [],
+    "relationships": [
+      {
+        "field": "student_id",
+        "dataset": "students",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      },
+      {
+        "field": "review_card_id",
+        "dataset": "flashcard_review_cards",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      },
+      {
+        "field": "preset_id",
+        "dataset": "flashcard_study_presets",
+        "targetField": "id",
+        "cardinality": "many-to-one"
+      }
+    ]
+  },
+  {
+    "name": "correspondence",
+    "area": "communication",
+    "description": "Search SMS, iMessage, shared mailbox email and linked onboarding correspondence for enquiries or existing student interest.",
+    "fields": {
+      "id": {
+        "type": "text",
+        "nullable": false,
+        "meaning": "Source message identifier.",
+        "nullMeaning": "Required for this record."
+      },
+      "channel": {
+        "type": "text",
+        "nullable": false,
+        "meaning": "message, email or onboarding_email.",
+        "nullMeaning": "Required for this record."
+      },
+      "thread_id": {
+        "type": "text",
+        "nullable": true,
+        "meaning": "Source conversation or email thread identifier.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "occurred_at": {
+        "type": "timestamptz",
+        "nullable": true,
+        "meaning": "Contact event time.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "direction": {
+        "type": "text",
+        "nullable": true,
+        "meaning": "Inbound, outbound or unknown. Email direction is inferred only when a shared mailbox identity exists.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "subject": {
+        "type": "text",
+        "nullable": true,
+        "meaning": "Plain-text email subject.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "body_text": {
+        "type": "text",
+        "nullable": true,
+        "meaning": "Plain-text content. Use short result excerpts for evidence.",
+        "nullMeaning": "Unknown or not recorded."
+      },
+      "linked_students": {
+        "type": "jsonb",
+        "nullable": false,
+        "meaning": "Array of student IDs explicitly linked to the source contact, parent, thread or onboarding journey.",
+        "nullMeaning": "Required for this record."
+      }
+    },
+    "rowGrain": {
+      "description": "One row per source message. A message can be imported into more than one source.",
+      "keys": [
+        "channel",
+        "id"
+      ]
+    },
+    "limitations": [
+      "Mailbox coverage is limited to indexed shared mail. Linkage is explicit and may be missing. Deduplicate lead evidence before counting."
+    ],
+    "examples": [],
+    "constraints": [],
+    "relationships": []
   }
 ]

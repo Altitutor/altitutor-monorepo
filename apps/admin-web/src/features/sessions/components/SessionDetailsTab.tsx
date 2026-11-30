@@ -123,8 +123,8 @@ type SessionDetailsTabProps = {
   onOpenParent: (parentId: string) => void;
   onOpenClass: (classId: string) => void;
   onOpenAdminShift?: (adminShiftId: string) => void;
-  onMessageStudent: (studentId: string) => void;
-  onMessageStaff: (staffId: string) => void;
+  onMessageStudent: (studentId: string, openInNewPane?: boolean) => void;
+  onMessageStaff: (staffId: string, openInNewPane?: boolean) => void;
   onOpenTopic: (topicId: string) => void;
   onOpenFile: (fileId: string) => void;
   onLogAbsenceStudent?: (studentId: string) => void;
@@ -541,7 +541,7 @@ export function SessionDetailsTab({
           {/* Students Section */}
           <div>
             <div className="flex items-center justify-between gap-3 mb-4">
-              <h3 className="text-lg font-semibold">Students ({studentsData.length})</h3>
+              <h3 id="students" className="text-lg font-semibold">Students ({studentsData.length})</h3>
               <div className="flex flex-wrap justify-end gap-2">
                 {meetingMode && onMeetingAddStudent ? (
                   <MeetingEntitySearchAdd
@@ -588,6 +588,7 @@ export function SessionDetailsTab({
                           <div className="flex flex-wrap items-center gap-2">
                             <button
                               type="button"
+                              data-pane-href={`/students/${encodeURIComponent(data.student.id)}`}
                               onClick={() => onOpenStudent(data.student.id)}
                               className="text-left hover:underline font-medium"
                             >
@@ -644,7 +645,7 @@ export function SessionDetailsTab({
                               <DropdownMenuItem
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  onMessageStudent(data.student.id);
+                                  onMessageStudent(data.student.id, e.shiftKey);
                                 }}
                               >
                                 <MessageSquare className="h-4 w-4 mr-2" />
@@ -744,7 +745,7 @@ export function SessionDetailsTab({
       {/* Staff Section */}
       <div>
         <div className="flex items-center justify-between gap-3 mb-4">
-          <h3 className="text-lg font-semibold">Staff ({staffData.length})</h3>
+          <h3 id="staff" className="text-lg font-semibold">Staff ({staffData.length})</h3>
           <div className="flex flex-wrap justify-end gap-2">
             {meetingMode && onMeetingAddStaff ? (
               <MeetingEntitySearchAdd
@@ -866,7 +867,7 @@ export function SessionDetailsTab({
                           <DropdownMenuItem
                             onClick={(e) => {
                               e.stopPropagation();
-                              onMessageStaff(data.staff.id);
+                              onMessageStaff(data.staff.id, e.shiftKey);
                             }}
                           >
                             <MessageSquare className="h-4 w-4 mr-2" />
@@ -1037,7 +1038,7 @@ export function SessionDetailsTab({
         <>
           <Separator />
           <div>
-            <h3 className="text-lg font-semibold mb-3">Tutor log</h3>
+            <h3 id="tutor-log" className="text-lg font-semibold mb-3">Tutor log</h3>
             <div className="flex items-center gap-3 text-sm">
               <span className="text-muted-foreground">Logged by</span>
               {tutorLog.created_by_staff.first_name && tutorLog.created_by_staff.last_name ? (
@@ -1118,6 +1119,7 @@ export function SessionDetailsTab({
                           {students.slice(0, 5).map((student) => (
                             <button
                               key={student.id}
+                              data-pane-href={`/students/${encodeURIComponent(student.id)}`}
                               onClick={() => onOpenStudent(student.id)}
                               className="cursor-pointer hover:opacity-80 transition-opacity focus:outline-none focus:ring-2 focus:ring-blue-500 rounded-full"
                             >

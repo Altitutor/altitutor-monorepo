@@ -1,0 +1,116 @@
+import 'server-only';
+import { tool, type ToolSet } from 'ai';
+import { z } from 'zod';
+import { extractTextFromNoteContent } from '@/shared/utils/noteContentUtils';
+import { defineAdminTools } from '@/features/admin-mcp/server/register-tools';
+import { agentEntityInfo } from './references';
+import { agentNavigationInput } from '../navigation';
+import { resolveAgentNavigation } from './navigation';
+import { agentReference, toolReferenceCandidates } from './tool-references';
+import { entityIdentity, type AgentEntity } from '../chat-content';
+import type { getAdminAiClient } from './settings';
+
+const documentResult = z.object({
+  result: z.object({
+    dataset: z.literal('notes_documents'),
+    adminUiPath: z.string().nullish(),
+    revision: z.string().optional(),
+    record: z.object({ id: z.string(), title: z.string(), content: z.json() }),
+  }),
+});
+
+export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof getAdminAiClient>>>, writes?: {
+  enabled: ReadonlySet<string>;
+  propose: (name: string, input: unknown) => Promise<string>;
+}) {
+  const tools: ToolSet = {};
+  const referenceLookups = new Map<string, Promise<AgentEntity | null>>();
+  function getToolReference(candidate: Pick<AgentEntity, 'type' | 'id'>) {
+    const key = `${candidate.type}:${candidate.id}`;
+    const cached = referenceLookups.get(key);
+    if (cached) return cached;
+    if (referenceLookups.size >= 24) return Promise.resolve(null);
+    const found = agentEntityInfo(client, candidate).then((details) => details?.entity ?? null);
+    referenceLookups.set(key, found);
+    return found;
+  }
+  defineAdminTools((name, definition, execute) => {
+    if (!definition.annotations.readOnlyHint) {
+      if (!writes?.enabled.has(name)) return;
+      const inputSchema = definition.inputSchema.omit({ idempotencyKey: true });
+      tools[name] = tool({
+        description: `Propose a change for approval. This action does not apply before approval. ${definition.description.replace('Reuse idempotencyKey on retries. ', '')}`,
+        inputSchema,
+        async execute(input) {
+          return { proposalId: await writes.propose(name, inputSchema.parse(input)) };
+        },
+      });
+      return;
+    }
+    tools[name] = tool({
+      description: name === 'read_admin_file'
+        ? 'Retrieve authorized file metadata. Open the file in Altitutor to view its content.'
+        : definition.description,
+      inputSchema: definition.inputSchema,
+      async execute(input, { abortSignal }) {
+        const { data, error } = await client.rpc('is_adminstaff_active');
+        if (error || data !== true) throw new Error('Administrator access required.');
+        const result = await execute(definition.inputSchema.parse(input), { userClient: () => client, signal: abortSignal, includeFileDownloadUrl: false });
+        if (result.isError) {
+          const failure = result.content.some((part) =>
+            part.type === 'text' && part.text === 'Reporting connection is not configured.',
+          );
+          throw new Error(failure ? 'Reporting is not configured for this environment.' : 'The Altitutor tool could not complete this request.');
+        }
+        let output = result.structuredContent ?? result.content;
+        if (JSON.stringify(output).length > 24000) {
+          const document = name === 'get_admin_entity' ? documentResult.safeParse(output).data?.result : undefined;
+          if (!document) return { error: 'The result is too large for chat. Narrow the query or request an aggregate.' };
+          const { record, ...metadata } = document;
+          const text = extractTextFromNoteContent(record.content);
+          output = {
+            result: {
+              ...metadata,
+              record: { id: record.id, title: record.title, content: text.slice(0, 6000) },
+              contentPreview: true,
+              truncated: text.length > 6000,
+            },
+          };
+        }
+        const references = (await Promise.all(toolReferenceCandidates(name, input, output).map(getToolReference)))
+          .filter((entity) => entity !== null).map(agentReference);
+        return references.length && !Array.isArray(output) ? { ...output, references } : output;
+      },
+    });
+  });
+  let opened = false;
+  tools.open_admin_pane = tool({
+    description: 'Ask the Admin workspace to open a page or verified record alongside this chat. Use only when the user asks to open, show, or jump to something in Admin. For a specific message, use its actual message ID to open Messages and jump to it. Supports one destination per turn. The workspace asks the user which pane it may close if the workspace is full.',
+    inputSchema: agentNavigationInput,
+    async execute(input) {
+      if (opened) return { error: 'A pane has already been requested this turn.' };
+      // Reserve the slot before looking up records, as tools can run concurrently.
+      opened = true;
+      try {
+        const result = await resolveAgentNavigation(client, input);
+        if ('error' in result) opened = false;
+        return result;
+      } catch {
+        opened = false;
+        return { error: 'Could not resolve the page or record.' };
+      }
+    },
+  });
+  tools.tag_admin_entity = tool({
+    description: 'Verify an Altitutor record and return its marker for a clickable entity chip. Use a real record ID from the conversation or a tool result.',
+    inputSchema: entityIdentity,
+    async execute(input) {
+      const { data, error } = await client.rpc('is_adminstaff_active');
+      if (error || data !== true) throw new Error('Administrator access required.');
+      const details = await agentEntityInfo(client, input);
+      if (!details) return { error: 'Record unavailable.' };
+      return agentReference(details.entity);
+    },
+  });
+  return tools;
+}

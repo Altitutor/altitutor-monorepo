@@ -315,6 +315,186 @@ export type Database = {
           },
         ]
       }
+      admin_agent_write_proposals: {
+        Row: {
+          created_at: string
+          decided_at: string | null
+          expires_at: string
+          failure: string | null
+          id: string
+          message_id: string
+          previous_values: Json
+          properties: Json
+          result_id: string | null
+          state: string
+          target_id: string | null
+          target_revision: number | null
+          thread_id: string
+          tool_name: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          decided_at?: string | null
+          expires_at?: string
+          failure?: string | null
+          id?: string
+          message_id: string
+          previous_values?: Json
+          properties: Json
+          result_id?: string | null
+          state?: string
+          target_id?: string | null
+          target_revision?: number | null
+          thread_id: string
+          tool_name: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          decided_at?: string | null
+          expires_at?: string
+          failure?: string | null
+          id?: string
+          message_id?: string
+          previous_values?: Json
+          properties?: Json
+          result_id?: string | null
+          state?: string
+          target_id?: string | null
+          target_revision?: number | null
+          thread_id?: string
+          tool_name?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "admin_agent_write_proposals_thread_id_fkey"
+            columns: ["thread_id"]
+            isOneToOne: false
+            referencedRelation: "admin_ai_chat_threads"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "admin_agent_write_proposals_tool_name_fkey"
+            columns: ["tool_name"]
+            isOneToOne: false
+            referencedRelation: "admin_agent_write_tools"
+            referencedColumns: ["tool_name"]
+          },
+        ]
+      }
+      admin_agent_write_tools: {
+        Row: {
+          enabled: boolean
+          tool_name: string
+          updated_at: string
+          updated_by: string
+        }
+        Insert: {
+          enabled?: boolean
+          tool_name: string
+          updated_at?: string
+          updated_by?: string
+        }
+        Update: {
+          enabled?: boolean
+          tool_name?: string
+          updated_at?: string
+          updated_by?: string
+        }
+        Relationships: []
+      }
+      admin_ai_chat_settings: {
+        Row: {
+          id: boolean
+          model_profile_id: string | null
+          reasoning_effort: string | null
+          system_prompt: string
+        }
+        Insert: {
+          id?: boolean
+          model_profile_id?: string | null
+          reasoning_effort?: string | null
+          system_prompt: string
+        }
+        Update: {
+          id?: boolean
+          model_profile_id?: string | null
+          reasoning_effort?: string | null
+          system_prompt?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "admin_ai_chat_settings_model_profile_id_fkey"
+            columns: ["model_profile_id"]
+            isOneToOne: false
+            referencedRelation: "ucat_ai_generation_model_profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "admin_ai_chat_settings_model_profile_id_fkey"
+            columns: ["model_profile_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_ai_generation_model_profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      admin_ai_chat_threads: {
+        Row: {
+          archived_at: string | null
+          first_message: string | null
+          id: string
+          messages: Json
+          model_profile_id: string | null
+          pinned_at: string | null
+          reasoning_effort: string | null
+          title: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          archived_at?: string | null
+          first_message?: string | null
+          id: string
+          messages: Json
+          model_profile_id?: string | null
+          pinned_at?: string | null
+          reasoning_effort?: string | null
+          title: string
+          updated_at?: string
+          user_id?: string
+        }
+        Update: {
+          archived_at?: string | null
+          first_message?: string | null
+          id?: string
+          messages?: Json
+          model_profile_id?: string | null
+          pinned_at?: string | null
+          reasoning_effort?: string | null
+          title?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "admin_ai_chat_threads_model_profile_id_fkey"
+            columns: ["model_profile_id"]
+            isOneToOne: false
+            referencedRelation: "ucat_ai_generation_model_profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "admin_ai_chat_threads_model_profile_id_fkey"
+            columns: ["model_profile_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_ai_generation_model_profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       admin_mcp_grants: {
         Row: {
           client_id: string
@@ -2749,6 +2929,7 @@ export type Database = {
           last_message_id: string | null
           needs_follow_up: boolean
           owned_number_id: string
+          scheduled_message_at: string | null
           status: string
           updated_at: string | null
         }
@@ -2767,6 +2948,7 @@ export type Database = {
           last_message_id?: string | null
           needs_follow_up?: boolean
           owned_number_id: string
+          scheduled_message_at?: string | null
           status?: string
           updated_at?: string | null
         }
@@ -2785,6 +2967,7 @@ export type Database = {
           last_message_id?: string | null
           needs_follow_up?: boolean
           owned_number_id?: string
+          scheduled_message_at?: string | null
           status?: string
           updated_at?: string | null
         }
@@ -3314,16 +3497,19 @@ export type Database = {
         Row: {
           address: string
           bound_at: string
+          folder_inventory_synced_at: string | null
           singleton: boolean
         }
         Insert: {
           address: string
           bound_at?: string
+          folder_inventory_synced_at?: string | null
           singleton?: boolean
         }
         Update: {
           address?: string
           bound_at?: string
+          folder_inventory_synced_at?: string | null
           singleton?: boolean
         }
         Relationships: []
@@ -6303,6 +6489,7 @@ export type Database = {
           maximum_points: number
           name: string
           prompt: Json
+          publication_status: string
           updated_at: string
           version: number
         }
@@ -6313,6 +6500,7 @@ export type Database = {
           maximum_points?: number
           name: string
           prompt: Json
+          publication_status?: string
           updated_at?: string
           version?: number
         }
@@ -6323,6 +6511,7 @@ export type Database = {
           maximum_points?: number
           name?: string
           prompt?: Json
+          publication_status?: string
           updated_at?: string
           version?: number
         }
@@ -7235,6 +7424,8 @@ export type Database = {
           read_at: string | null
           received_at: string | null
           resent_from_message_id: string | null
+          scheduled_at: string | null
+          scheduled_dispatch_at: string | null
           sent_at: string | null
           status: string
           status_updated_at: string | null
@@ -7270,6 +7461,8 @@ export type Database = {
           read_at?: string | null
           received_at?: string | null
           resent_from_message_id?: string | null
+          scheduled_at?: string | null
+          scheduled_dispatch_at?: string | null
           sent_at?: string | null
           status: string
           status_updated_at?: string | null
@@ -7305,6 +7498,8 @@ export type Database = {
           read_at?: string | null
           received_at?: string | null
           resent_from_message_id?: string | null
+          scheduled_at?: string | null
+          scheduled_dispatch_at?: string | null
           sent_at?: string | null
           status?: string
           status_updated_at?: string | null
@@ -21592,6 +21787,110 @@ export type Database = {
           },
         ]
       }
+      ucat_apple_accounts: {
+        Row: {
+          account_token: string
+          created_at: string
+          student_id: string
+        }
+        Insert: {
+          account_token?: string
+          created_at?: string
+          student_id: string
+        }
+        Update: {
+          account_token?: string
+          created_at?: string
+          student_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ucat_apple_accounts_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: true
+            referencedRelation: "students"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_apple_accounts_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: true
+            referencedRelation: "vadmin_reconciliation_students_without_payment_method"
+            referencedColumns: ["student_id"]
+          },
+          {
+            foreignKeyName: "ucat_apple_accounts_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_profile"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_apple_accounts_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: true
+            referencedRelation: "vtutor_students"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_apple_accounts_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: true
+            referencedRelation: "vtutor_ucat_student_progress_summary"
+            referencedColumns: ["student_id"]
+          },
+        ]
+      }
+      ucat_apple_subscriptions: {
+        Row: {
+          access_until: string | null
+          account_token: string
+          environment: string
+          last_checked_at: string | null
+          observed_at: string
+          original_transaction_id: string
+          product_id: string
+          sandbox_authorized: boolean
+          signed_at: string
+          status: number
+          transaction_id: string
+        }
+        Insert: {
+          access_until?: string | null
+          account_token: string
+          environment: string
+          last_checked_at?: string | null
+          observed_at: string
+          original_transaction_id: string
+          product_id: string
+          sandbox_authorized?: boolean
+          signed_at: string
+          status: number
+          transaction_id: string
+        }
+        Update: {
+          access_until?: string | null
+          account_token?: string
+          environment?: string
+          last_checked_at?: string | null
+          observed_at?: string
+          original_transaction_id?: string
+          product_id?: string
+          sandbox_authorized?: boolean
+          signed_at?: string
+          status?: number
+          transaction_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ucat_apple_subscriptions_account_token_fkey"
+            columns: ["account_token"]
+            isOneToOne: false
+            referencedRelation: "ucat_apple_accounts"
+            referencedColumns: ["account_token"]
+          },
+        ]
+      }
       ucat_checkout_holds: {
         Row: {
           checkout_session_id: string | null
@@ -33011,6 +33310,15 @@ export type Database = {
           },
         ]
       }
+      vstudent_ucat_apple_subscriptions: {
+        Row: {
+          access_until: string | null
+          environment: string | null
+          product_id: string | null
+          status: number | null
+        }
+        Relationships: []
+      }
       vstudent_ucat_attempt_reviews: {
         Row: {
           attempt_id: string | null
@@ -37943,6 +38251,12 @@ export type Database = {
         Row: {
           data: Json | null
           id: string | null
+        }
+        Relationships: []
+      }
+      vtutor_interview_statistics: {
+        Row: {
+          data: Json | null
         }
         Relationships: []
       }
@@ -47480,6 +47794,21 @@ export type Database = {
         }
         Returns: Json
       }
+      create_scheduled_admin_text: {
+        Args: {
+          p_attachments?: Json
+          p_body: string
+          p_conversation_id: string
+          p_from_number?: string
+          p_message_id?: string
+          p_onboarding_journey_id?: string
+          p_onboarding_purpose?: string
+          p_resent_from_message_id?: string
+          p_scheduled_at: string
+          p_to_number: string
+        }
+        Returns: string
+      }
       create_teaching_tutor_log: {
         Args: { p_annotations: Json; p_input: Json; p_submission_id: string }
         Returns: Json
@@ -47533,6 +47862,10 @@ export type Database = {
           session_id: string
           student_id: string
         }[]
+      }
+      decide_admin_agent_write: {
+        Args: { p_approve: boolean; p_id: string; p_thread: string }
+        Returns: string
       }
       delete_ucat_product_learning_data: {
         Args: { p_student_id: string }
@@ -47768,6 +48101,14 @@ export type Database = {
           record_type: string
         }[]
       }
+      email_read_sync_folder_inventory: {
+        Args: { p_mailbox_address: string; p_token: string }
+        Returns: string[]
+      }
+      email_reconcile_sync_folder_inventory: {
+        Args: { p_folders: Json; p_mailbox_address: string; p_token: string }
+        Returns: undefined
+      }
       email_release_sync: { Args: { p_token: string }; Returns: undefined }
       email_reset_sync_cursor: {
         Args: { p_expected_cursor: string; p_folder_id: string }
@@ -47948,6 +48289,10 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      ensure_ucat_apple_account: {
+        Args: { p_student_id: string }
+        Returns: string
       }
       expire_stale_ucat_exam_attempts: {
         Args: { p_student_id: string }
@@ -48355,6 +48700,10 @@ export type Database = {
         Returns: string[]
       }
       has_admin_mcp_access: { Args: never; Returns: boolean }
+      has_managed_ucat_apple_subscription: {
+        Args: { p_student_id: string }
+        Returns: boolean
+      }
       has_student_selected_subjects: {
         Args: { student_id: string }
         Returns: boolean
@@ -48788,6 +49137,10 @@ export type Database = {
         Args: { p_artifact_id: string; p_owner_staff_id: string }
         Returns: string
       }
+      prepare_ucat_apple_purchase: {
+        Args: { p_product_id: string; p_student_id: string }
+        Returns: string
+      }
       preview_admin_shift_schedule: {
         Args: { p_proposal: Json }
         Returns: Json
@@ -48801,6 +49154,22 @@ export type Database = {
       preview_student_merge: {
         Args: { p_retained: string; p_source: string }
         Returns: Json
+      }
+      propose_admin_agent_write: {
+        Args: {
+          p_expected_updated_at: string
+          p_first_message: string
+          p_message: string
+          p_messages: Json
+          p_model: string
+          p_properties: Json
+          p_reasoning: string
+          p_revision: number
+          p_target: string
+          p_thread: string
+          p_tool: string
+        }
+        Returns: string
       }
       purge_expired_admin_shift_session_tombstones: {
         Args: never
@@ -48904,6 +49273,14 @@ export type Database = {
         Args: { p_customer_id: string; p_student_id: string }
         Returns: undefined
       }
+      record_ucat_apple_subscription: {
+        Args: {
+          p_allow_sandbox?: boolean
+          p_observed_at: string
+          p_snapshot: Json
+        }
+        Returns: boolean
+      }
       record_ucat_resend_email_event: {
         Args: {
           p_event_type: string
@@ -48974,6 +49351,10 @@ export type Database = {
       release_billing_runner_lock: {
         Args: { p_lock_name?: string; p_run_id?: string }
         Returns: boolean
+      }
+      release_ucat_apple_checkout: {
+        Args: { p_student_id: string }
+        Returns: undefined
       }
       replace_scheduled_class_enrolment: {
         Args: {
