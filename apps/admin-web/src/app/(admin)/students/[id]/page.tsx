@@ -330,7 +330,6 @@ export default function StudentDetailPage(props: { params: Promise<{ id: string 
       {/* Header */}
       <div className={insetAdminPageHeaderClass} data-admin-page-header>
         <PrimaryEntityBreadcrumb label={`${student.first_name ?? ""} ${student.last_name ?? ""}`.trim()} />
-        <EntityPropertiesToggle />
         <NoteAlertPills entityType="student" entityId={student.id} />
 
         {!student.deleted_at && <FormResponseCommands record={{ type: "student", id: student.id, title: `${student.first_name ?? ""} ${student.last_name ?? ""}`.trim() }} />}
@@ -341,6 +340,7 @@ export default function StudentDetailPage(props: { params: Promise<{ id: string 
           {...studentActions}
         />}
         {student.deleted_at && currentStaff?.role === 'ADMINSTAFF' && <Button onClick={() => void restoreStudent()} disabled={isRestoring}>{isRestoring ? 'Restoring…' : 'Restore Student'}</Button>}
+        <EntityPropertiesToggle />
       </div>
 
       {student.deleted_at && <p role="status" className="my-4 rounded-md border p-4 text-sm">Deleted {new Date(student.deleted_at).toLocaleString()}. History is retained. Restore this Student before editing their details or starting new services. Their existing login can also restore the record; released contact details belong to their current owners.</p>}

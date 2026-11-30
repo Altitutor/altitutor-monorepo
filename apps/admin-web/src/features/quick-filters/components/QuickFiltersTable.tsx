@@ -101,7 +101,7 @@ export function QuickFiltersTable({ filters, onUpdate, onCreateTrigger }: QuickF
   const getEntityLabel = (entityId: string) =>
     SUPPORTED_ENTITIES.find((entity) => entity.id === entityId)?.label ?? entityId.replace('_', ' ');
 
-  const renderConfig = (filter: QuickFilter) => getViewSettings(filter.config) ? <span className="text-sm text-muted-foreground">Full display view · double-click its pill on the {getEntityLabel(filter.target_entity)} page to edit</span> : (
+  const renderConfig = (filter: QuickFilter) => getViewSettings(filter.config) ? <span className="text-sm text-muted-foreground">Full display view · right-click its view on the {getEntityLabel(filter.target_entity)} page to edit</span> : (
     <div className="flex flex-wrap gap-1">
       {Object.entries(filter.config).map(([key, values]) => {
         const entityConfig = SUPPORTED_ENTITIES.find(e => e.id === filter.target_entity);
@@ -181,7 +181,7 @@ export function QuickFiltersTable({ filters, onUpdate, onCreateTrigger }: QuickF
   return (
     <>
       <SettingsDataTable
-        data={filters}
+        data={filters.filter((filter) => !filter.config.$seed_removed?.[0])}
         columns={columns}
         getRowId={(filter) => filter.id}
         emptyMessage="No views configured"
@@ -195,7 +195,7 @@ export function QuickFiltersTable({ filters, onUpdate, onCreateTrigger }: QuickF
           },
         ]}
         defaultSort={{ field: 'entity', direction: 'asc' }}
-        getActions={(filter) => [
+        getActions={(filter) => filter.config.$seed_key ? [] : [
           {
             id: 'edit',
             label: 'Edit',
@@ -283,7 +283,7 @@ export function QuickFiltersTable({ filters, onUpdate, onCreateTrigger }: QuickF
               </div>
             </div>
 
-            {getViewSettings(formData.config ?? {}) ? <p className="text-sm text-muted-foreground">Edit layout, filters and properties by double-clicking this view on its page.</p> : <div className="space-y-4">
+            {getViewSettings(formData.config ?? {}) ? <p className="text-sm text-muted-foreground">Edit layout, filters and properties by right-clicking this view on its page.</p> : <div className="space-y-4">
               <Label className="text-base">Filter Configuration</Label>
               <div className="space-y-6 border rounded-lg p-4 bg-muted/30">
                 {selectedEntity?.fields.map((field) => (

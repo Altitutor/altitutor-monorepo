@@ -6,6 +6,7 @@ import { interviewRoundFromRow } from "../utils/interviewRoundEvents";
 export function useInterviewRoundEvents(
   rangeStart?: string,
   rangeEnd?: string,
+  enabled = true,
 ) {
   return useQuery({
     queryKey: ["interview-round-events", rangeStart, rangeEnd],
@@ -28,5 +29,6 @@ export function useInterviewRoundEvents(
       });
     },
     staleTime: 30_000,
+    enabled,
   });
 }

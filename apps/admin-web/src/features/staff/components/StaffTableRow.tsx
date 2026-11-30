@@ -228,7 +228,7 @@ export const StaffTableRow = memo(function StaffTableRow({
       {visibleColumns.includes('classes') && (
         <TableCell>
           {classes.length > 0 ? (
-            <div className="flex flex-col gap-1">
+            <div className="flex flex-col items-start gap-1">
               {classes
                 .sort((a, b) => a.day_of_week - b.day_of_week || a.start_time.localeCompare(b.start_time))
                 .map((cls) => (

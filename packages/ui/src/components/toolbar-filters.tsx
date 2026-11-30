@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { DATE_FILTER_OPERATORS, dateFilterBounds } from "@altitutor/shared";
+import { DATE_FILTER_OPERATORS, dateFilterBounds, resolveQuickFilterPlaceholders } from "@altitutor/shared";
 import { SmartDatePickerPopover } from "./smart-date-picker";
 import type {
   DataTableFilterDefinition,
@@ -36,6 +36,7 @@ import {
 } from "./toolbar-filter-pill";
 
 export type ToolbarFilterEditorContext = {
+  layout?: string;
   filters: Record<string, unknown[]>;
   onChange: (filters: Record<string, unknown[]>) => void;
 };
@@ -56,11 +57,19 @@ export interface ToolbarFiltersProps {
   clearVersion?: number;
 }
 
+const relativeDateOptions = [
+  { token: "$TODAY$", label: "Today" },
+  { token: "$YESTERDAY$", label: "Yesterday" },
+  { token: "$TOMORROW$", label: "Tomorrow" },
+  { token: "$THIS_WEEK$", label: "This week" },
+];
+
 function definitionKeys(definition: DataTableFilterDefinition) {
   return [
     definition.key,
     `${definition.key}__operator`,
     `${definition.key}__anchor`,
+    `${definition.key}__relative`,
     definition.minKey,
     definition.maxKey,
     definition.fromKey,
@@ -118,23 +127,39 @@ function FilterValueEditor({
     definition.fromKey &&
     definition.toKey
   ) {
+    const relativeKey = `${definition.key}__relative`;
+    const applyDates = (from: string | null, to: string | null) => {
+      const next = { ...filters };
+      delete next[`${definition.key}__operator`];
+      delete next[`${definition.key}__anchor`];
+      delete next[relativeKey];
+      if (from) next[definition.fromKey!] = [from];
+      else delete next[definition.fromKey!];
+      if (to) next[definition.toKey!] = [to];
+      else delete next[definition.toKey!];
+      onChange(next);
+    };
     return (
+      <>
       <DateRangeFilter
         fromValue={String(filters[definition.fromKey]?.[0] ?? "")}
         toValue={String(filters[definition.toKey]?.[0] ?? "")}
-        onFromChange={(value) => setValue(definition.fromKey!, value)}
-        onToChange={(value) => setValue(definition.toKey!, value)}
-        onRangeChange={(from, to) => {
-          const next = { ...filters };
-          delete next[`${definition.key}__operator`];
-          delete next[`${definition.key}__anchor`];
-          if (from) next[definition.fromKey!] = [from];
-          else delete next[definition.fromKey!];
-          if (to) next[definition.toKey!] = [to];
-          else delete next[definition.toKey!];
-          onChange(next);
-        }}
+        onFromChange={(value) => applyDates(value, String(filters[definition.toKey!]?.[0] ?? ""))}
+        onToChange={(value) => applyDates(String(filters[definition.fromKey!]?.[0] ?? ""), value)}
+        onRangeChange={applyDates}
       />
+      <div className="flex flex-wrap gap-1 p-3 pt-0" role="group" aria-label="Relative dates">
+        {relativeDateOptions.map(({ token, label }) => (
+          <Button key={token} type="button" size="sm" variant="outline" className="h-7 rounded-full text-xs" onClick={() => {
+            const next = { ...filters };
+            delete next[`${definition.key}__anchor`];
+            delete next[`${definition.key}__operator`];
+            next[relativeKey] = [{ token, fromKey: definition.fromKey, toKey: definition.toKey, operator: "between" }];
+            onChange(resolveQuickFilterPlaceholders(next));
+          }}>{label}</Button>
+        ))}
+      </div>
+      </>
     );
   }
   if (
@@ -239,6 +264,10 @@ function DateFilterSegments({
   const anchor = String(
     filters[`${definition.key}__anchor`]?.[0] ?? from ?? to,
   );
+  const relative = filters[`${definition.key}__relative`]?.[0];
+  const relativeLabel = relative && typeof relative === "object" && "token" in relative
+    ? relativeDateOptions.find((option) => option.token === relative.token)?.label
+    : undefined;
   const parts =
     operator === "between"
       ? [
@@ -255,6 +284,7 @@ function DateFilterSegments({
           onChange={(isoValue) => {
             const value = isoValue?.split("T")[0] ?? null;
             const next = { ...filters };
+            delete next[`${definition.key}__relative`];
             if (operator === "between") {
               if (value) next[part.key] = [value];
               else delete next[part.key];
@@ -275,7 +305,7 @@ function DateFilterSegments({
             className={filterSegmentClass}
             aria-label={`Change ${part.label} for ${definition.label}`}
           >
-            {part.value || "Select date…"}
+            {relativeLabel && part.key === fromKey ? relativeLabel : part.value || "Select date…"}
           </button>
         </SmartDatePickerPopover>
       ))}
@@ -295,6 +325,7 @@ function changeDateOperator(
       filters[definition.toKey!]?.[0] ??
       "",
   );
+  delete next[`${definition.key}__relative`];
   next[`${definition.key}__operator`] = [operator];
   if (operator === "between") {
     delete next[`${definition.key}__anchor`];

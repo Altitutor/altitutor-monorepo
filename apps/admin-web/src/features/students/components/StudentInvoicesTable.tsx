@@ -258,7 +258,7 @@ export function StudentInvoicesTable({ studentId }: StudentInvoicesTableProps) {
         filterDefinitions={filterDefinitions}
         sortOptions={sortOptions}
         columnDefinitions={columnDefinitions}
-        quickFilters={quickFilters} viewTarget="invoices"
+        quickFilters={quickFilters} viewTarget="invoices" seedScope="student"
         searchPlaceholder="Search invoice numbers..."
         isLoading={isFetching}
       />

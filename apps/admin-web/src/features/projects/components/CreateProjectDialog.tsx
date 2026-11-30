@@ -21,6 +21,8 @@ import type { SubmitHandler } from "react-hook-form";
 import { ProjectTitleField } from "./fields/ProjectTitleField";
 import { ProjectDescriptionField } from "./fields/ProjectDescriptionField";
 import { ProjectPropertyPills } from "./fields/ProjectPropertyPills";
+import { ProjectPropertiesFields } from "./fields/ProjectPropertiesFields";
+import { InlineEntityProperties } from "@/shared/components/EntityPropertiesLayout";
 import { useCurrentStaff, useDialogHotkeys } from "@/shared/hooks";
 import { AdminDialogShell } from "@/shared/components";
 import { useCreateDialogDraft } from "@/shared/hooks/useCreateDialogDraft";
@@ -233,7 +235,7 @@ export function CreateProjectDialog({
                     onEnter={handleTitleEnter}
                     titleRef={titleFieldRef}
                   />
-                  <ProjectPropertyPills form={form} />
+                  <InlineEntityProperties><ProjectPropertyPills form={form} /></InlineEntityProperties>
                   <ProjectDescriptionField
                     form={form}
                     descriptionRef={descriptionFieldRef}
@@ -241,8 +243,8 @@ export function CreateProjectDialog({
                 </div>
               }
               sidebar={
-                <div className="hidden h-full w-full overflow-y-auto p-6 md:block">
-                  <ProjectPropertyPills form={form} />
+                <div className="h-full w-full overflow-y-auto p-6">
+                  <ProjectPropertiesFields form={form} />
                 </div>
               }
             />

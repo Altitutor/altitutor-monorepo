@@ -98,7 +98,6 @@ export function DocumentDetailView({
             {
               <>
                 <EditorControls editor={editor} />
-                <div ref={setSidebarToggleTarget} className="empty:hidden" />
                 <ActionsMenu
                   type="document"
                   entityId={noteId}
@@ -120,6 +119,7 @@ export function DocumentDetailView({
                     onSaveAsTemplateClick: () => setSaveTemplate(true),
                   }}
                 />
+                <div ref={setSidebarToggleTarget} className="empty:hidden" />
               </>
             }
           </div>

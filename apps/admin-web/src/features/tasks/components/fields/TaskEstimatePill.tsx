@@ -5,6 +5,7 @@ import {
   FormField,
   FormItem,
   SearchableSelect,
+  SearchableSelectFieldTrigger,
   Button,
 } from '@altitutor/ui';
 import { Gauge } from 'lucide-react';
@@ -19,9 +20,10 @@ const ESTIMATE_ITEMS = [
 
 interface TaskEstimatePillProps {
   form: UseFormReturn<TaskFormData>;
+  pill?: boolean;
 }
 
-export function TaskEstimatePill({ form }: TaskEstimatePillProps) {
+export function TaskEstimatePill({ form, pill = true }: TaskEstimatePillProps) {
   return (
     <FormField
       control={form.control}
@@ -45,7 +47,8 @@ export function TaskEstimatePill({ form }: TaskEstimatePillProps) {
                 placeholder="Estimate"
                 searchPlaceholder="Search..."
                 emptyMessage="No options found"
-                trigger={
+                fullWidth={!pill}
+                trigger={pill ? (
                   <Button
                     variant="outline"
                     data-property-empty={estimateValue == null || undefined}
@@ -60,7 +63,12 @@ export function TaskEstimatePill({ form }: TaskEstimatePillProps) {
                       </span>
                     </div>
                   </Button>
-                }
+                ) : (
+                  <SearchableSelectFieldTrigger>
+                    <Gauge className="size-4 text-muted-foreground" />
+                    <span>{selectedItem?.label ?? 'None'}</span>
+                  </SearchableSelectFieldTrigger>
+                )}
               />
             </FormControl>
           </FormItem>

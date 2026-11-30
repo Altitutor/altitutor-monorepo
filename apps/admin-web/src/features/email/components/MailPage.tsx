@@ -24,7 +24,7 @@ import {
 } from "@altitutor/shared";
 import { useQuickFilters } from "@/features/quick-filters/hooks/useQuickFilters";
 import { useRegisterPageActions } from "@/features/command-palette/RecordActionsContext";
-import { useMailboxList, useSyncMailbox } from "../api/client";
+import { findAdjacentMailboxThread, useMailboxList, useSyncMailbox } from "../api/client";
 import { useOpenEmailThread } from "../hooks/useOpenEmailThread";
 import type { EmailSummary } from "../types";
 import { EmailIconButton } from "./EmailIconButton";
@@ -42,6 +42,8 @@ export function MailPage() {
   const inlineThread = searchParams.get("conversation");
   const routeFolder = searchParams.get("folder");
   const folder = routeFolder ?? list.folder;
+  const currentPreview = useRef({ inlineThread, folder });
+  currentPreview.current = { inlineThread, folder };
   const [headerTarget, setHeaderTarget] = useState<HTMLDivElement | null>(null);
   const [dragging, setDragging] = useState(false);
   const [composing, setComposing] = useState(false);
@@ -91,14 +93,15 @@ export function MailPage() {
     return () => window.removeEventListener(paneCloseEvent, close);
   }, []);
   const [hovered, setHovered] = useState<string>();
-  const mailbox = useMailboxList({
+  const mailboxParams = {
     folder,
     search: term ?? search,
     assignee: settings.filters.assignee?.map(String).join(",") || "all",
     from: settings.filters.from?.map(String).join(",") || "",
     sort: settings.sortBy ?? "received",
     direction: settings.sortDirection,
-  }, ready);
+  };
+  const mailbox = useMailboxList(mailboxParams, ready);
   const mailboxData = mailbox.data?.pages[0];
   const { fetchNextPage, hasNextPage, isFetching, isFetchNextPageError, isPlaceholderData } = mailbox;
   const scrollList = useRef<HTMLDivElement>(null);
@@ -225,6 +228,22 @@ export function MailPage() {
       router.replace(href, { scroll: false });
     });
   }
+  async function prepareDelete(threadId: string) {
+    if (currentPreview.current.inlineThread !== threadId) return () => {};
+    const index = rows.findIndex((row) => row.id === threadId);
+    const nextLoaded = index === -1 ? undefined : rows.slice(index + 1).find((row) => !row.draft);
+    const matched = nextLoaded ?? (index === -1 || hasNextPage
+      ? await findAdjacentMailboxThread(mailboxParams, threadId)
+      : rows.slice(0, index).findLast((row) => !row.draft));
+    const next = matched ?? (mailboxParams.search || mailboxParams.assignee !== "all" || mailboxParams.from
+      ? await findAdjacentMailboxThread({ folder, sort: mailboxParams.sort, direction: mailboxParams.direction }, threadId)
+      : undefined);
+    return () => {
+      if (currentPreview.current.inlineThread !== threadId || currentPreview.current.folder !== folder) return;
+      setSelected(next?.id);
+      setPreviewThread(next?.id);
+    };
+  }
   function open(row: EmailSummary) {
     setSelected(row.id);
     if (row.draft) {
@@ -335,6 +354,7 @@ export function MailPage() {
         >
           <DataTableToolbar
             viewTarget="email"
+            hideViews={!ready}
             state={{
               search,
               ...settings,
@@ -528,6 +548,7 @@ export function MailPage() {
                           !settings.visibleColumns.includes("assignee")
                         }
                         compact
+                        prepareDelete={() => prepareDelete(row.id)}
                         onReply={() => openThread(row.id, row.subject, "reply")}
                         onForward={() =>
                           openThread(row.id, row.subject, "forward")
@@ -593,6 +614,7 @@ export function MailPage() {
             threadId={inlineThread}
             registerInlineClose={registerInlineClose}
             onBack={() => setPreviewThread()}
+            prepareDelete={() => prepareDelete(inlineThread)}
             headerTarget={headerTarget}
             folderItem={folderItem}
           />

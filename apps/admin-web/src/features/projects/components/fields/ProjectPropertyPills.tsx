@@ -69,6 +69,10 @@ export function ProjectPropertyPills({
                   onValueChange={(item) => field.onChange(item?.value as ProjectStatus)}
                   getItemLabel={(o) => o.label}
                   getItemId={(o) => o.value}
+                  renderItem={(option) => {
+                    const Icon = getProjectStatusIcon(option.value);
+                    return <><Icon className={cn('size-4', getProjectStatusIconColor(option.value))} /><span>{option.label}</span></>;
+                  }}
                   trigger={
                     <Button variant="outline" className="h-8 rounded-full px-3 text-xs">
                       <StatusIcon className={cn('h-3 w-3', statusIconColor)} />
@@ -99,6 +103,10 @@ export function ProjectPropertyPills({
                   onValueChange={(item) => field.onChange(item ? (item.value as ProjectPriority) : 0)}
                   getItemLabel={(o) => o.label}
                   getItemId={(o) => String(o.value)}
+                  renderItem={(option) => {
+                    const Icon = getProjectPriorityIcon(option.value);
+                    return <><Icon className={cn('size-4', getProjectPriorityIconColor(option.value))} /><span>{option.label}</span></>;
+                  }}
                   trigger={
                     <Button variant="outline" data-property-empty={priority === 0 || undefined} className="h-8 rounded-full px-3 text-xs">
                       <PriorityIcon className={cn('h-3 w-3', priorityIconColor)} />

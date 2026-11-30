@@ -96,7 +96,7 @@ export function readViewSettings(
       filters: resolveQuickFilterPlaceholders(settings.filters, userId),
     };
   const legacy = Object.fromEntries(
-    Object.entries(config).filter(([key]) => key !== DISPLAY_KEY),
+    Object.entries(config).filter(([key]) => !key.startsWith("$")),
   );
   const filters = resolveQuickFilterPlaceholders(legacy, userId);
   for (const alias of ["assigned_to", "assignedTo"]) {

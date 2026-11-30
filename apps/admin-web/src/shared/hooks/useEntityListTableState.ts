@@ -51,6 +51,7 @@ export function useEntityListTableState({
 
   return {
     committedViewHref: state.committedViewHref,
+    defaultViewSettings: state.defaultViewSettings,
     visiblePillKeys: state.columnsConfigured ? state.visibleColumns : undefined,
     setVisiblePillKeys: setVisibleColumns,
     search: state.search,

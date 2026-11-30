@@ -17,6 +17,7 @@ import {
   UserX,
   type LucideIcon,
 } from "lucide-react";
+import { openReferenceInPane } from "@/shared/components/pane-workspace/pane-routing";
 import { openEntityReference } from "@/shared/utils/entityReference";
 import type { ActionsMenuProps } from "./ActionsMenu";
 import { SESSION_QUICK_ACTIONS } from "@/shared/constants/quickActions";
@@ -28,6 +29,7 @@ export type RecordMenuAction = {
   context?: { type: string; id: string; label: string };
   icon: LucideIcon;
   action: () => void;
+  openInNewPane?: () => void;
   disabled?: boolean;
   destructive?: boolean;
   group?: string;
@@ -65,7 +67,12 @@ export function recordMenuActions(
       : props.type === "tutorLog"
         ? "tutor log"
         : props.type;
-  add("open", `Open ${entityLabel}`, ExternalLink, props.onOpenInPage);
+  const entityId = props.entityId;
+  add("open", `Open ${entityLabel}`, ExternalLink, props.onOpenInPage, {
+    openInNewPane: entityId ? () => {
+      if (!openReferenceInPane(props.type, entityId)) props.onOpenInPage?.();
+    } : undefined,
+  });
   add("copy-id", "Copy ID", Copy, common.copy);
   add("message", "Message", MessageSquare, common.message, {
     disabled: common.messageDisabled,
@@ -155,7 +162,11 @@ export function recordMenuActions(
     case "parent":
       for (const student of props.students ?? []) {
         add(`go-to-student-${student.id}`, `Go to ${student.name || "student"}`, ExternalLink,
-          () => openEntityReference("student", student.id));
+          () => openEntityReference("student", student.id), {
+            openInNewPane: () => {
+              if (!openReferenceInPane("student", student.id)) openEntityReference("student", student.id);
+            },
+          });
       }
       add("edit", "Edit details", Pencil, props.onEditDetails);
       add("check-in", "Book check in", ClipboardCheck, props.onBookCheckIn, {

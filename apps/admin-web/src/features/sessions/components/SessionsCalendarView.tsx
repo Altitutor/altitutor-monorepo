@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { addDays, startOfWeek, endOfWeek, format, parse, isValid } from 'date-fns';
+import { addDays, startOfWeek, format, parse, isValid } from 'date-fns';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useSessionsWithDetails } from '../hooks/useSessionsQuery';
 import { useInterviewRoundEvents } from '../hooks/useInterviewRoundEvents';
@@ -29,6 +29,7 @@ type Props = {
   renderSessionActions?: (session: Tables<'sessions'>) => ReactNode;
   initialDate?: string;
   initialViewMode?: 'day' | 'week';
+  daysVisible?: 1 | 3 | 7;
   preview?: {
     startAt: string;
     endAt: string;
@@ -43,27 +44,14 @@ function parseDateParam(value?: string): Date | null {
   return isValid(parsed) ? parsed : null;
 }
 
-export function SessionsCalendarView({ expandToSessions = true, focusedStudentId, onOpenSession, renderSessionActions, initialDate, initialViewMode, source, roundEvents: providedRounds, visibleProperties, onRangeChange, preview }: Props) {
+export function SessionsCalendarView({ expandToSessions = true, focusedStudentId, onOpenSession, renderSessionActions, initialDate, initialViewMode, daysVisible, source, roundEvents: providedRounds, visibleProperties, onRangeChange, preview }: Props) {
   const parsedInitialDate = useMemo(() => parseDateParam(initialDate), [initialDate]);
   const [anchor, setAnchor] = useState<Date>(parsedInitialDate ?? new Date());
   const [selectedRoundId, setSelectedRoundId] = useState<string | null>(null);
   useEffect(() => {if(parsedInitialDate) setAnchor(parsedInitialDate)},[parsedInitialDate]);
-  const viewMode = initialViewMode ?? 'week';
-
-  // Calculate date range based on view mode
-  const rangeStart = useMemo(() => {
-    if (viewMode === 'day') {
-      return anchor;
-    }
-    return startOfWeek(anchor, { weekStartsOn: 1 });
-  }, [anchor, viewMode]);
-
-  const rangeEnd = useMemo(() => {
-    if (viewMode === 'day') {
-      return anchor;
-    }
-    return endOfWeek(anchor, { weekStartsOn: 1 });
-  }, [anchor, viewMode]);
+  const dayCount = daysVisible ?? (initialViewMode === 'day' ? 1 : 7);
+  const rangeStart = useMemo(() => dayCount === 7 ? startOfWeek(anchor, { weekStartsOn: 1 }) : anchor, [anchor, dayCount]);
+  const rangeEnd = useMemo(() => addDays(rangeStart, dayCount - 1), [rangeStart, dayCount]);
 
   const { data:fetchedData } = useSessionsWithDetails({
     rangeStart: format(rangeStart, 'yyyy-MM-dd'),
@@ -79,11 +67,10 @@ export function SessionsCalendarView({ expandToSessions = true, focusedStudentId
   useEffect(() => onRangeChange?.(from,to),[from,to,onRangeChange]);
   const showProperty = (key:string) => !visibleProperties || visibleProperties.includes(key);
 
-  const days = useMemo(() => {
-    if (viewMode === 'day') return [anchor];
-    const weekStart = startOfWeek(anchor, { weekStartsOn: 1 });
-    return Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
-  }, [anchor, viewMode]);
+  const days = useMemo(
+    () => Array.from({ length: dayCount }, (_, index) => addDays(rangeStart, index)),
+    [dayCount, rangeStart],
+  );
   const previewStartDay = preview ? utcToAdelaideDate(preview.startAt) : '';
   const previewEndDay = preview ? utcToAdelaideDate(preview.endAt) : '';
   const previewSegments = new Map(days.flatMap((day) => {
@@ -140,15 +127,14 @@ export function SessionsCalendarView({ expandToSessions = true, focusedStudentId
   const currentMinutesFromStart = minutesFromStart(now);
   const showTodayIndicator = currentMinutesFromStart >= 0 && currentMinutesFromStart < slots.length * 60;
 
-  // Calculate navigation step based on view mode
-  const navigationStep = viewMode === 'day' ? 1 : 7;
+  const periodLabel = dayCount === 7 ? 'week' : dayCount === 1 ? 'day' : 'three days';
 
   const handlePrevious = () => {
-    setAnchor(addDays(anchor, -navigationStep));
+    setAnchor(addDays(anchor, -dayCount));
   };
 
   const handleNext = () => {
-    setAnchor(addDays(anchor, navigationStep));
+    setAnchor(addDays(anchor, dayCount));
   };
 
   const handleToday = () => {
@@ -161,11 +147,11 @@ export function SessionsCalendarView({ expandToSessions = true, focusedStudentId
 
 
         <div className="flex gap-2">
-          <Button variant="outline" aria-label={`Previous ${viewMode}`} onClick={handlePrevious}>
+          <Button variant="outline" aria-label={`Previous ${periodLabel}`} onClick={handlePrevious}>
             <ChevronLeft className="h-4 w-4" />
           </Button>
           <Button variant="outline" onClick={handleToday}>Today</Button>
-          <Button variant="outline" aria-label={`Next ${viewMode}`} onClick={handleNext}>
+          <Button variant="outline" aria-label={`Next ${periodLabel}`} onClick={handleNext}>
             <ChevronRight className="h-4 w-4" />
           </Button>
         </div>

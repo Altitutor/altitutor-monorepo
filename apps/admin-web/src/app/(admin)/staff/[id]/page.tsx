@@ -223,7 +223,6 @@ export default function StaffDetailPage(props: { params: Promise<{ id: string }>
       {/* Header */}
       <div className={insetAdminPageHeaderClass} data-admin-page-header>
         <PrimaryEntityBreadcrumb />
-        <EntityPropertiesToggle />
         <IssuePill entityType="staff" entityId={id} enabled />
         <NoteAlertPills entityType="staff" entityId={staffMember.id} />
 
@@ -234,6 +233,7 @@ export default function StaffDetailPage(props: { params: Promise<{ id: string }>
           copyTagDisplayText={`${staffMember.first_name || ''} ${staffMember.last_name || ''}`.trim()}
           {...staffActions}
         />
+        <EntityPropertiesToggle />
       </div>
 
       {/* Sections */}

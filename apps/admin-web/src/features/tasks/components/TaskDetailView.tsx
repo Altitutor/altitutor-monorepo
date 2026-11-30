@@ -159,7 +159,6 @@ export function TaskDetailView({
               {
                 <>
                   <EditorControls editor={editor} />
-                  <div ref={setSidebarToggleTarget} className="empty:hidden" />
                   <ActionsMenu
                     type="task"
                     entityId={taskId}
@@ -180,6 +179,7 @@ export function TaskDetailView({
                       onSaveAsTemplateClick: () => setIsSaveDialogOpen(true),
                     }}
                   />
+                  <div ref={setSidebarToggleTarget} className="empty:hidden" />
                 </>
               }
             </div>

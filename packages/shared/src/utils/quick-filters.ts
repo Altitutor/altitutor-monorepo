@@ -5,6 +5,8 @@ import {
   startOfWeek, 
   endOfWeek
 } from 'date-fns';
+import { BUSINESS_TIMEZONE } from './session-format';
+import { dateFilterBounds } from './filter-operators';
 import { QuickFilterConfig } from '../types/quick-filters';
 
 /**
@@ -19,7 +21,10 @@ export function resolveQuickFilterPlaceholders(
   currentUserId?: string
 ): QuickFilterConfig {
   const resolved: QuickFilterConfig = {};
-  const now = new Date();
+  const [year, month, day] = new Intl.DateTimeFormat("en-CA", {
+    timeZone: BUSINESS_TIMEZONE, year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(new Date()).split("-").map(Number);
+  const now = new Date(year, month - 1, day, 12);
   const mondayThisWeek = startOfWeek(now, { weekStartsOn: 1 });
   const sundayThisWeek = endOfWeek(now, { weekStartsOn: 1 });
 
@@ -56,5 +61,32 @@ export function resolveQuickFilterPlaceholders(
     });
   }
 
+  for (const [key, values] of Object.entries(config)) {
+    if (!key.endsWith('__relative')) continue;
+    const marker = values[0];
+    if (!marker || typeof marker !== "object") continue;
+    const { token, fromKey, toKey, operator } = marker as Record<string, unknown>;
+    if (typeof token !== "string" || typeof fromKey !== "string" || typeof toKey !== "string" || typeof operator !== "string") continue;
+    const today = resolveQuickFilterPlaceholders({ from: [token] }).from[0];
+    if (typeof today !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(today)) continue;
+    const range = operator === "between"
+      ? { from: today, to: String(resolveQuickFilterPlaceholders({ to: [token] }).to[0]) }
+      : dateFilterBounds(operator, today);
+    const field = key.slice(0, -"__relative".length);
+    const nested = resolved[field]?.[0];
+    if (nested && typeof nested === "object" && "type" in nested && nested.type === "date_range") {
+      resolved[field] = [{
+        type: "date_range",
+        ...(range.from ? { start: range.from } : {}),
+        ...(range.to ? { end: range.to } : {}),
+        ...(!range.to ? { operator: "gte" } : !range.from ? { operator: "lte" } : {}),
+      }];
+    } else {
+      if (range.from) resolved[fromKey] = [range.from];
+      else delete resolved[fromKey];
+      if (range.to) resolved[toKey] = [range.to];
+      else delete resolved[toKey];
+    }
+  }
   return resolved;
 }

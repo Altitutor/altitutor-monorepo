@@ -41,7 +41,7 @@ export function EntityReferencePreview({ type, id, fallbackTitle, embedded = fal
       data-entity-reference-preview
       role="dialog"
       aria-label={`${label} preview`}
-      className={embedded ? "text-sm" : "max-h-[min(70dvh,var(--entity-preview-height,calc(100dvh-24px)))] overflow-y-auto overscroll-contain w-80 max-w-[calc(100vw-24px)] rounded-xl border bg-popover p-4 text-sm text-popover-foreground shadow-lg"}
+      className={embedded ? "text-sm" : "max-h-[min(70dvh,var(--entity-preview-height,calc(100dvh-24px)))] overflow-y-auto overscroll-contain w-80 max-w-[calc(100vw-24px)] rounded-xl border bg-popover p-4 pb-0 text-sm text-popover-foreground shadow-lg"}
     >
       <div className="mb-3 flex items-start justify-between gap-3">
         <EntityChip entityType={type} entityId={id} label={query.data?.title || fallbackTitle || "Preview"} className="min-w-0 max-w-full font-semibold" onClick={() => {onActivate?.(); openEntityReference(type,id);}} />

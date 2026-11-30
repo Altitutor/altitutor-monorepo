@@ -18,8 +18,10 @@ export function useQuickFilters(
   entity?: string,
   defaultView?: { name: string; settings: DisplaySettings },
   includeOperationalViews = true,
+  enabled = true,
 ) {
   const query = useQuery({
+    enabled,
     queryKey: entity ? quickFiltersKeys.list(entity) : quickFiltersKeys.lists(),
     queryFn: () =>
       entity ? quickFiltersApi.list(entity) : quickFiltersApi.listAll(),

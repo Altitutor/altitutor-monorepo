@@ -1,4 +1,5 @@
 'use client';
+import { RecordNavigationMenuItem } from "@/shared/components/RecordNavigationMenuItem";
 import { EntityActionChip } from '@/shared/components/EntityActionChip';
 
 import React from 'react';
@@ -557,10 +558,10 @@ export function SessionsTableRowStudentActions({
       <DropdownMenuContent align="end" onClick={(event) => event.stopPropagation()}>
         {invoiceActions}
         {compact && onOpenSession && (
-          <DropdownMenuItem onSelect={() => onOpenSession(session.id)}>
+          <RecordNavigationMenuItem type="session" id={session.id} onOpen={() => onOpenSession(session.id)}>
             <ExternalLink className="mr-2 h-4 w-4" />
             Open session
-          </DropdownMenuItem>
+          </RecordNavigationMenuItem>
         )}
         <DropdownMenuItem
           onClick={async () => {

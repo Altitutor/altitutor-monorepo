@@ -23,6 +23,7 @@ export interface UseSessionsTableProps {
   classId?: string;
   adminShiftId?: string;
   limit?: number;
+  exhaustPages?: boolean;
   rangeStart?: string;
   rangeEnd?: string;
   hideStudentFilter?: boolean;
@@ -85,6 +86,7 @@ export function useSessionsTable({
   classId,
   adminShiftId,
   limit,
+  exhaustPages = false,
   rangeStart,
   rangeEnd,
   hideStudentFilter = false,
@@ -167,7 +169,7 @@ export function useSessionsTable({
     ascending: sortDirection === 'asc',
     matchingIds: queueIds,
     loggedOnly: showLogged && !showUnlogged,
-    exhaustPages: filters.type__operator?.[0] !== 'none' && typeFilters.includes('ADMIN_MEETING'),
+    exhaustPages: exhaustPages || (filters.type__operator?.[0] !== 'none' && typeFilters.includes('ADMIN_MEETING')),
   }, { enabled: (!queueActive || !!queueIds) && !(effectiveRangeStart && effectiveRangeEnd && effectiveRangeStart > effectiveRangeEnd) });
   const retry = useCallback(async () => {
     if (queueActive && !queueIds) return retryQueue();

@@ -44,7 +44,7 @@ import {
   responsePersonLabel,
 } from './FormResponseDialog';
 
-import { buildAnswerFilterToolbar } from '../lib/answer-filter-toolbar';
+import { answerFiltersFromConditions, buildAnswerFilterToolbar } from '../lib/answer-filter-toolbar';
 import { buildAnswerFilterQuestions, matchesAnswerFilters, type AnswerFilter } from '../lib/answer-filters';
 
 type AnswerRow = FormResponseAnswer & {
@@ -88,10 +88,22 @@ function answerValue(answer: AnswerRow | FormResponseAnswer) {
   return answer.text_value || '-';
 }
 
+function matchesReportMetadata(response: FormResponseDetail, filters: DataTableState['filters']) {
+  if (filters.respondent_type?.length && !filters.respondent_type.includes(response.respondent_type)) return false;
+  if (filters.respondent?.length && !filters.respondent.includes(personKey(response, 'respondent'))) return false;
+  if (filters.recorded_by?.length && !filters.recorded_by.includes(response.recorded_by_staff?.id ?? '')) return false;
+  if (filters.session_linked?.length) {
+    const linkage = response.session_id ? 'linked' : 'unlinked';
+    if (!filters.session_linked.includes(linkage)) return false;
+  }
+  return true;
+}
+
 export function FormReportsPage() {
   const [answerFilters, setAnswerFilters] = useState<AnswerFilter[]>([]);
   const [forms, setForms] = useState<AdminFormRow[]>([]);
   const [formId, setFormId] = useState<string>('');
+  const [loadedFormId, setLoadedFormId] = useState<string>();
   const {data:savedViews=[]}=useQuickFilters(`form_reports:${formId}`);
   const [answers, setAnswers] = useState<AnswerRow[]>([]);
   const [responses, setResponses] = useState<FormResponseDetail[]>([]);
@@ -124,6 +136,7 @@ export function FormReportsPage() {
       }
       setAnswers(json.report?.answers ?? []);
       setResponses(json.report?.responses ?? []);
+      setLoadedFormId(formId);
       setResponseCount(json.report?.responseCount ?? 0);
       setSelectedQuestion(null);
       setSelectedResponse(null);
@@ -202,13 +215,7 @@ export function FormReportsPage() {
         if (!matchingResponseIds.has(response.id)) return false;
         const filters = filterState.filters;
         const query = filterState.search.trim().toLowerCase();
-        if (filters.respondent_type?.length && !filters.respondent_type.includes(response.respondent_type)) return false;
-        if (filters.respondent?.length && !filters.respondent.includes(personKey(response, 'respondent'))) return false;
-        if (filters.recorded_by?.length && !filters.recorded_by.includes(response.recorded_by_staff?.id ?? '')) return false;
-        if (filters.session_linked?.length) {
-          const linkage = response.session_id ? 'linked' : 'unlinked';
-          if (!filters.session_linked.includes(linkage)) return false;
-        }
+        if (!matchesReportMetadata(response, filters)) return false;
         if (query) {
           const haystack = [
             answer.question_label_snapshot,
@@ -278,6 +285,10 @@ export function FormReportsPage() {
       </div>
       <DataTableToolbar
         state={filterState}
+        countViewMatches={(settings) => formId && formId === loadedFormId ? responses.filter((response) =>
+          matchesReportMetadata(response, settings.filters) &&
+          matchesAnswerFilters(response, answerFiltersFromConditions(answerQuestions, settings.conditions ?? [])),
+        ).length : null}
         conditionFilters={buildAnswerFilterToolbar(answerQuestions, answerFilters, setAnswerFilters)}
         onSearchChange={(search) => setFilterState((current) => ({ ...current, search, page: 1 }))}
         onFiltersChange={(filters) => setFilterState((current) => ({ ...current, filters, page: 1 }))}
@@ -285,8 +296,8 @@ export function FormReportsPage() {
         onGroupByChange={(groupBy) => setFilterState((current) => ({ ...current, groupBy }))}
         onVisibleColumnsChange={(visibleColumns) => setFilterState((current) => ({ ...current, visibleColumns }))}
         onQuickFilterApply={(view) => {const settings=getViewSettings(view.config);if(settings) setFilterState((previous) => ({...previous,...settings,page:1}));}}
-        quickFilters={savedViews}
-        viewTarget={`form_reports:${formId}`}
+        quickFilters={formId ? savedViews : []}
+        viewTarget={formId ? `form_reports:${formId}` : undefined}
         onReset={() => { setFilterState(REPORT_FILTER_STATE); setAnswerFilters([]); }}
         filterDefinitions={filterDefinitions}
         sortOptions={[]}

@@ -1,6 +1,8 @@
 'use client';
 import { RetainedDeletionMessage } from "@/shared/components/RetainedDeletionMessage";
 
+import { EntityPropertiesLayout, EntityPropertiesToggle } from '@/shared/components/EntityPropertiesLayout';
+import { EntitySidebarSection } from '@/shared/components/EntitySidebarCard';
 import { IssuePill } from '@/features/issues';
 import { PrimaryEntityBreadcrumb } from '@/shared/components/PrimaryEntityBreadcrumb';
 import { insetAdminPageHeaderClass } from "@/shared/components/adminPageHeaderStyle";
@@ -168,6 +170,24 @@ export default function ClassDetailPage(props: { params: Promise<{ id: string }>
   }
 
   return (
+    <EntityPropertiesLayout id={`class-${id}-properties`} editing={isEditing} sidebar={
+      <EntitySidebarSection title="Class details">
+        <ClassInfoTab
+          classData={classData}
+          subject={subject || undefined}
+          subjects={allSubjects}
+          isEditing={isEditing}
+          isLoading={isLoading}
+          onEdit={() => setIsEditing(true)}
+          onCancelEdit={() => setIsEditing(false)}
+          onSaved={() => {
+            setIsEditing(false);
+            void invalidateClassSurfaces(queryClient, classData.id);
+            toast({ title: 'Class updated', description: 'Class details and future Sessions were updated.' });
+          }}
+        />
+      </EntitySidebarSection>
+    }>
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-4 [--detail-page-gutter:1rem]">
       <div className={insetAdminPageHeaderClass} data-admin-page-header>
         <PrimaryEntityBreadcrumb />
@@ -188,6 +208,7 @@ export default function ClassDetailPage(props: { params: Promise<{ id: string }>
           copyTagDisplayText={classData.short_name?.trim() ?? ''}
           {...classActions}
         />
+        <EntityPropertiesToggle />
       </div>
 
       {/* Sections */}
@@ -201,23 +222,9 @@ export default function ClassDetailPage(props: { params: Promise<{ id: string }>
           { value: 'activity', label: 'Activity' },
         ]}
       >
-        {(activeTab === "details" || isEditing) && (
-          <div className={activeTab === "details" ? "flex flex-col gap-6" : "hidden"}>
-        <ClassInfoTab
-          classData={classData}
-          subject={subject || undefined}
-          subjects={allSubjects}
-          isEditing={isEditing}
-          isLoading={isLoading}
-          onEdit={() => setIsEditing(true)}
-          onCancelEdit={() => setIsEditing(false)}
-          onSaved={() => {
-            setIsEditing(false);
-            void invalidateClassSurfaces(queryClient, classData.id);
-            toast({ title: 'Class updated', description: 'Class details and future Sessions were updated.' });
-          }}
-        />
-        {!isEditing && <div className="border-t pt-6">
+        {activeTab === "details" && (
+          <div className="flex flex-col gap-6">
+        {!isEditing && <div>
           <ClassPeopleTab
             classData={classData}
             classSubject={subject || undefined}
@@ -304,6 +311,7 @@ export default function ClassDetailPage(props: { params: Promise<{ id: string }>
         </AlertDialogContent>
       </AlertDialog>
     </div>
+    </EntityPropertiesLayout>
 
 
   );

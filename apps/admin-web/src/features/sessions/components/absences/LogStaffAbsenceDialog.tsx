@@ -7,7 +7,7 @@ import {
   useMissingStaffSession,
   useInitialStaffForAbsence,
 } from '../../hooks/useAbsenceInitialData';
-import { StaffAbsenceSessionSelector } from './StaffAbsenceSessionSelector';
+import { AbsenceSessionSelector } from './AbsenceSessionSelector';
 import { StaffAbsenceBulkActionSelector } from './StaffAbsenceBulkActionSelector';
 import { StaffCard } from '@/shared/components/StaffCard';
 import type {
@@ -345,7 +345,7 @@ export function LogStaffAbsenceDialog({ isOpen, onClose, staffId, initialStaffId
 
             {/* Scrollable Content */}
             <div className="flex-1 overflow-y-auto space-y-4">
-              <StaffAbsenceSessionSelector
+              <AbsenceSessionSelector
                 sessions={allSessions || []}
                 selectedSessionIds={selectedSessionIds}
                 onToggleSession={handleToggleSession}

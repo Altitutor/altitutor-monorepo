@@ -68,6 +68,7 @@ export function ProjectsList({
 
   const {
     committedViewHref,
+    defaultViewSettings,
     visiblePillKeys,
     setVisiblePillKeys,
     filters,
@@ -465,6 +466,7 @@ export function ProjectsList({
         ]}
         viewTarget="projects"
         committedViewHref={committedViewHref}
+        defaultViewSettings={{ ...defaultViewSettings, layout: "board" }}
         layout={layout}
         board={{
           columnDefs,

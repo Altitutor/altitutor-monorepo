@@ -68,3 +68,23 @@ it("keeps existing current-user presets working when read as full views", () => 
     ).filters,
   ).toEqual({ assignee: ["staff-1"], status: ["todo"] });
 });
+
+it("recomputes saved relative dates on the Adelaide calendar after midnight", () => {
+  const filters = {
+    from: ["2026-11-29"],
+    to: ["2026-11-29"],
+    date__relative: [{ token: "$TODAY$", fromKey: "from", toKey: "to", operator: "between" }],
+  };
+  jest.useFakeTimers().setSystemTime(new Date("2026-11-30T14:00:00Z"));
+  try {
+    const config = encodeViewConfig({ ...defaults, filters });
+    expect(readViewSettings(config, defaults).filters).toEqual({
+      ...filters,
+      from: ["2026-12-01"],
+      to: ["2026-12-01"],
+    });
+    expect(getViewSettings(config)?.filters.from).toEqual(["2026-11-29"]);
+  } finally {
+    jest.useRealTimers();
+  }
+});
