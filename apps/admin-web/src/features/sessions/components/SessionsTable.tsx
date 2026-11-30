@@ -6,6 +6,7 @@ import { sessionQueueOptions } from '@/features/reconciliation/api/sessionQueues
 import React, { useState, useMemo, useCallback } from "react";
 import {
   type ToolbarView,
+  Button,
   Table,
   TableBody,
   TableCell,
@@ -244,28 +245,15 @@ export function SessionsTable({
       config: encodeViewConfig(config),
     });
     if (studentId || staffId || parentId) {
-      const today = format(new Date(), 'yyyy-MM-dd');
       const contextualSettings = { ...settings, layout: 'table' as const };
       return [
         builtIn('context-all', 'All sessions', contextualSettings),
-        builtIn('context-upcoming', 'Upcoming', { ...contextualSettings, filters: { from: [today] } }),
-        builtIn('context-past', 'Past', { ...contextualSettings, sortDirection: 'desc', filters: { to: [format(new Date(Date.now() - 86400000), 'yyyy-MM-dd')] } }),
+        builtIn('context-upcoming', 'Upcoming', { ...contextualSettings, filters: { from: ['$TODAY$'], date__relative: [{ token: '$TODAY$', fromKey: 'from', toKey: 'to', operator: 'on_or_after' }] } }),
+        builtIn('context-past', 'Past', { ...contextualSettings, sortDirection: 'desc', filters: { to: ['$YESTERDAY$'], date__relative: [{ token: '$YESTERDAY$', fromKey: 'from', toKey: 'to', operator: 'on_or_before' }] } }),
         ...savedViews.filter(view => !view.id.startsWith('builtin:sessions:')),
       ];
     }
-    const today = new Date();
-    return [
-      builtIn("calendar", "Calendar", settings),
-      builtIn("this-week", "This week", {
-        ...settings,
-        layout: "table",
-        filters: {
-          from: [format(startOfWeek(today, { weekStartsOn: 1 }), "yyyy-MM-dd")],
-          to: [format(endOfWeek(today, { weekStartsOn: 1 }), "yyyy-MM-dd")],
-        },
-      }),
-      ...savedViews,
-    ];
+    return [builtIn("calendar", "Calendar", settings), ...savedViews];
   }, [savedViews, toolbarView, defaultSort, defaultVisibleColumns, studentId, staffId, parentId]);
 
   const {
@@ -289,12 +277,17 @@ export function SessionsTable({
       "staff",
       "tutor_log",
       "reconciliation",
+      "calendar_days",
       "from",
       "to",
     ],
     skipUrlSync,
   });
 
+  const calendarDays = (filters: Record<string, unknown[]>) => {
+    const days = Number(filters.calendar_days?.[0]);
+    return days === 1 || days === 3 || days === 7 ? days : initialCalendarMode === "day" ? 1 : 7;
+  };
   const calendarFrom = String(state.filters.from?.[0] ?? "");
   const calendarTo = String(state.filters.to?.[0] ?? "");
   const queryRangeStart =
@@ -648,6 +641,31 @@ export function SessionsTable({
             displayChoiceFilter={toolbarView || renderMode === "calendar"
               ? { key: "type", label: "Session type", layout: "calendar" }
               : undefined}
+            viewContent={({ layout, filters, onChange }) => layout === "calendar" || (!toolbarView && renderMode === "calendar") ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 py-1">
+                <span className="text-sm text-muted-foreground">Calendar days</span>
+                <div role="group" aria-label="Calendar days" className="flex gap-1">
+                  {([1, 3, 7] as const).map((days) => (
+                    <Button
+                      key={days}
+                      type="button"
+                      size="sm"
+                      variant={calendarDays(filters) === days ? "secondary" : "outline"}
+                      className="h-7 rounded-full px-2.5 text-xs"
+                      aria-pressed={calendarDays(filters) === days}
+                      onClick={() => {
+                        const next = { ...filters };
+                        if (days === (initialCalendarMode === "day" ? 1 : 7)) delete next.calendar_days;
+                        else next.calendar_days = [days];
+                        onChange(next);
+                      }}
+                    >
+                      {days} {days === 1 ? "day" : "days"}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
             sortOptions={sortOptions}
             columnDefinitions={
               renderMode === "calendar"
@@ -658,6 +676,7 @@ export function SessionsTable({
             }
             quickFilters={quickFilters}
             viewTarget="sessions"
+            seedScope={studentId ? "student" : staffId ? "staff" : parentId ? "parent" : classId ? "class" : adminShiftId ? "admin-shift" : undefined}
             hideSearch={_hideSearch}
             filterSearchValues={{
               student: studentFilterSearch,
@@ -711,7 +730,7 @@ export function SessionsTable({
             />
           ) : undefined}
           initialDate={calendarFrom || calendarTo || initialCalendarDate}
-          initialViewMode={initialCalendarMode}
+          daysVisible={calendarDays(state.filters)}
           onRangeChange={changeCalendarRange}
           focusedStudentId={isStudentAttendanceView ? studentId : undefined}
           visibleProperties={isStudentAttendanceView

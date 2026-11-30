@@ -105,7 +105,7 @@ export const issuesApi = {
   /**
    * Get all issues with optional filters
    */
-  list: async (filters?: IssueFilters): Promise<IssueWithTags[]> => {
+  list: async (filters?: IssueFilters, page?: { offset: number; limit: number }): Promise<IssueWithTags[]> => {
     const supabase = getSupabaseClient() as SupabaseClient<Database>;
     const { status, search, ...otherFilters } = filters || {};
 
@@ -152,6 +152,8 @@ export const issuesApi = {
     }
 
     query = query.order('created_at', { ascending: false });
+    if (page) query = query.order('id').range(page.offset, page.offset + page.limit - 1);
+
 
     const { data, error } = await query;
     if (error) throw error;

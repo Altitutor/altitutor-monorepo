@@ -21,38 +21,25 @@ type PropertiesState = {
   narrow: boolean;
   id: string;
   setAnimate: (animate: boolean) => void;
-  focusSidebar: () => void;
 };
 const PropertiesContext = createContext<PropertiesState | null>(null);
 
 /** The same control is placed in each record's own header, including accessory records. */
-export function EntityPropertiesToggle({ showDocked = false }: { showDocked?: boolean } = {}) {
+export function InlineEntityProperties({ children }: { children: ReactNode }) {
   const state = useContext(PropertiesContext);
-  if (!state || (!state.narrow && !showDocked)) return null;
-  if (!state.narrow) {
-    return (
-      <Button
-        type="button"
-        variant="outline"
-        size="icon"
-        className="h-9 w-9 shrink-0"
-        aria-label="Right sidebar"
-        aria-controls={state.id}
-        data-entity-properties-toggle
-        title="Focus right sidebar"
-        onClick={state.focusSidebar}
-      >
-        <PanelRight className="h-4 w-4" />
-      </Button>
-    );
-  }
+  return state?.narrow === false ? null : children;
+}
+
+export function EntityPropertiesToggle() {
+  const state = useContext(PropertiesContext);
+  if (!state?.narrow) return null;
   return (
     <DialogPrimitive.Trigger asChild>
       <Button
         type="button"
-        variant="outline"
+        variant="ghost"
         size="icon"
-        className="h-9 w-9 shrink-0"
+        className="h-9 w-9 shrink-0 text-muted-foreground"
         aria-label="Right sidebar"
         aria-controls={state.id}
         data-entity-properties-toggle
@@ -130,7 +117,7 @@ export function EntityPropertiesLayout({
     />
   );
   return (
-    <PropertiesContext.Provider value={{ narrow, id, setAnimate, focusSidebar: () => sidebarRef.current?.focus() }}>
+    <PropertiesContext.Provider value={{ narrow, id, setAnimate }}>
       <DialogPrimitive.Root
         open={narrow && open}
         onOpenChange={setOpen}

@@ -180,6 +180,7 @@ export function ReferenceActions({
     title: `Open ${type === "note" ? "document" : type === "adminShift" ? "admin shift" : type === "tutorLog" ? "tutor log" : type.replaceAll("-", " ")}`,
     icon: ExternalLink,
     action: () => openEntityReference(type, id),
+    openInNewPane: () => { openReferenceInPane(type, id, details?.href); },
   };
   const actions = [
     open,
@@ -207,13 +208,17 @@ export function ReferenceActions({
         }).concat(workItemPropertyActions(type, run))
       : [{ id: "copy-id", title: "Copy ID", icon: Copy, action: copy }]),
   ];
+  const withPaneNavigation = actions.map((action) => action.id === "message" ? {
+    ...action,
+    openInNewPane: () => { void messages.openMessages(true); },
+  } : action);
   return (
     <section
       aria-label="Entity actions"
       className="mt-3 space-y-0.5 border-t pt-2"
       onClick={(event) => event.stopPropagation()}
     >
-      <ReferenceActionList actions={actions} onActivate={onActivate} />
+      <ReferenceActionList actions={withPaneNavigation} onActivate={onActivate} />
       {details && (type === "message" || (type === "email" && details.actionState?.emailActionAvailable !== false)) && (
         <CorrespondenceReferenceActions
           type={type}

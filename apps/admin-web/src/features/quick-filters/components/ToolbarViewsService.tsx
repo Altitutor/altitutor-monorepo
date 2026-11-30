@@ -1,17 +1,19 @@
 "use client";
-import { useCallback, useMemo } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ToolbarViewsProvider, type ToolbarViewsService,
-  type ToolbarViewDialogProps,
+  type ToolbarViewDialogProps, savedViewShowsBadge,
 } from "@altitutor/ui";
-import type { SavedView } from '@altitutor/shared';
+import { displaySettingsMatch, getViewSettings, type SavedView } from '@altitutor/shared';
 import { useReconciliationCounts } from '@/features/reconciliation/api/useReconciliationCounts';
-import { reconciliationViewKey, type ReconciliationViewKey } from '../config/operationalViews';
-import { ReconciliationCountBadge } from '@/features/reconciliation/components/ReconciliationCountBadge';
+import { operationalViews, reconciliationViewKey, type ReconciliationViewKey } from '../config/operationalViews';
+import { requestPane, paneHref } from "@/shared/components/pane-workspace/pane-routing";
+import { useAuthStore } from "@/shared/lib/supabase/auth";
 import { useCurrentStaff } from "@/shared/hooks";
+import { observeSavedViewUpdates, refreshSavedViews } from "../hooks/useQuickFilters";
 import { quickFiltersApi } from "../api/quick-filters";
-import { RedCountBadge } from '@/shared/components/RedCountBadge';
 import { useUnreadConversationCount, useAssignedConversationCount } from '@/features/messages/api/queries';
+import { ConfiguredViewCount, ViewCount } from "./configured-view-count";
 import { AdminDialogShell } from "@/shared/components/dialog-shell";
 
 function AdminViewDialog({
@@ -39,26 +41,32 @@ function AdminViewDialog({
   );
 }
 
-function QueueCount({ queue }: { queue: ReconciliationViewKey }) {
+function QueueCount({ queue, name }: { queue: ReconciliationViewKey; name: string }) {
   const counts = useReconciliationCounts(queue === 'uninvoiced' ? [queue, 'void-invoices'] : [queue]);
-  return counts[queue] === undefined ? null : <ReconciliationCountBadge className="ml-1.5" queues={[queue]} counts={counts} />;
+  return <ViewCount count={counts[queue]} name={name} />;
 }
 
-function MessageViewCount({ mine }: { mine: boolean }) {
+function MessageViewCount({ mine, name }: { mine: boolean; name: string }) {
   const { data: staff } = useCurrentStaff();
   const unread = useUnreadConversationCount();
   const assigned = useAssignedConversationCount(mine ? staff?.id : undefined);
   const count = mine ? assigned.data : unread.data;
-  return count === undefined ? null : (
-    <RedCountBadge count={count} tooltip={mine ? "Assigned conversations" : "Unread conversations"} className="ml-1.5" />
-  );
+  return <ViewCount count={count} name={name} />;
 }
 
-function AdminViewBadge({ view }: { view: SavedView }) {
-  if (view.id === 'builtin:messages:unread') return <MessageViewCount mine={false} />;
-  if (view.id === 'builtin:messages:mine') return <MessageViewCount mine />;
-  const queue = reconciliationViewKey(view.id);
-  return queue ? <QueueCount queue={queue} /> : null;
+export function AdminViewBadge({ view, count }: { view: SavedView; count?: number | null }) {
+  const { data: staff } = useCurrentStaff();
+  if (count !== undefined) return <ViewCount name={view.name} count={count ?? undefined} />;
+  const sourceId = String(view.config.$seed_key?.[0] ?? view.id);
+  const settings = getViewSettings(view.config);
+  const queue = reconciliationViewKey(sourceId);
+  const original = queue && Object.values(operationalViews).find((definition) => definition.slug === queue);
+  if (original && queue && settings && displaySettingsMatch(settings, { ...settings, filters: original.settings.filters })) {
+    return <QueueCount queue={queue} name={view.name} />;
+  }
+  if (sourceId === 'builtin:messages:unread' && settings?.filters.read?.[0] === "unread" && Object.keys(settings.filters).length === 1) return <MessageViewCount mine={false} name={view.name} />;
+  if (sourceId === 'builtin:messages:mine' && settings?.filters.assignee?.[0] === "mine" && Object.keys(settings.filters).length === 1) return <MessageViewCount mine name={view.name} />;
+  return savedViewShowsBadge(view.config) ? <ConfiguredViewCount view={view} staffId={staff?.id} /> : null;
 }
 
 export function AdminToolbarViewsProvider({
@@ -68,31 +76,72 @@ export function AdminToolbarViewsProvider({
 }) {
   const { data: staff } = useCurrentStaff();
   const queryClient = useQueryClient();
+  useEffect(() => {
+    if (staff?.id) return observeSavedViewUpdates(queryClient);
+  }, [queryClient, staff?.id]);
+
+  const userId = useAuthStore((state) => state.user?.id);
+  const { data: persistedViews } = useQuery({
+    queryKey: ["quick-filters", "list"],
+    queryFn: quickFiltersApi.listAll,
+    enabled: Boolean(staff?.id),
+  });
+  const seedViews = useCallback<NonNullable<ToolbarViewsService["seedViews"]>>(
+    async (target, views) => {
+      await queryClient.fetchQuery({
+        queryKey: ["quick-filters", "seeds", target, views.map((view) => view.id)],
+        staleTime: Infinity,
+        queryFn: async () => {
+          const inserted = await quickFiltersApi.seed(target, views.map((view) => {
+            const show = Boolean(reconciliationViewKey(view.id) || view.id === "builtin:messages:unread" || view.id === "builtin:messages:mine");
+            return { ...view, config: { ...view.config, $show_badge: [show] } };
+          }));
+          await refreshSavedViews(queryClient, inserted);
+          return inserted;
+        },
+      });
+    },
+    [queryClient],
+  );
   const save = useCallback<ToolbarViewsService["save"]>(
     async (view) => {
       const { id, ...values } = view;
       const result = id
         ? await quickFiltersApi.update(id, values)
         : await quickFiltersApi.create(values);
-      await queryClient.invalidateQueries({ queryKey: ["quick-filters"] });
+      await refreshSavedViews(queryClient);
       return result;
     },
     [queryClient],
   );
   const remove = useCallback(
-    async (id: string) => {
-      await quickFiltersApi.delete(id);
-      await queryClient.invalidateQueries({ queryKey: ["quick-filters"] });
+    async (id: string, view: SavedView) => {
+      if (view.config.$seed_key) {
+        await quickFiltersApi.update(id, { config: { ...view.config, $seed_removed: [true] } });
+      } else {
+        await quickFiltersApi.delete(id);
+      }
+      await refreshSavedViews(queryClient);
     },
     [queryClient],
   );
   const service = useMemo(
-    () => ({ userId: staff?.id ?? null, save,
+    () => ({ userId: userId ?? null, filterUserId: staff?.id, save,
+      seedViews,
+      persistedViews,
+      protectFirstView: true,
+      configureBadges: true,
+      openInNewPane: (view: SavedView, _settings: unknown, currentHref?: string) => {
+        const url = new URL(currentHref || window.location.href, window.location.origin);
+        url.searchParams.set("viewPreset", view.id);
+        const href = paneHref(`${url.pathname}${url.search}`);
+        if (href && !requestPane("open", href)) window.open(href, "_blank", "noopener");
+      },
       remove,
       Dialog: AdminViewDialog,
       ViewBadge: AdminViewBadge,
     }),
-    [staff?.id, save, remove],
+    [userId, staff?.id, save, remove, seedViews, persistedViews],
   );
   return (
     <ToolbarViewsProvider value={staff?.id ? service : null}>

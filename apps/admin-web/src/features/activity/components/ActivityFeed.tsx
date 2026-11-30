@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { JSONContent } from "@tiptap/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { useActivityHistorySearch } from "../hooks/useActivityHistorySearch";
@@ -16,7 +16,8 @@ import {
   useUpdateNote,
   useSetNoteAlert,
 } from "@/shared/hooks/useNotes";
-import { Button, Skeleton, useToast } from "@altitutor/ui";
+import { useQuickFilters } from "@/features/quick-filters/hooks/useQuickFilters";
+import { Button, Skeleton, savedViewShowsBadge, useToast } from "@altitutor/ui";
 import { cn } from "@/shared/utils";
 
 interface ActivityFeedProps {
@@ -55,13 +56,22 @@ export function ActivityFeed({
   const { toast } = useToast();
   const [filters, setFilters] = useState<ActivityFilters>({});
   const [search, setSearch] = useState("");
-  const activities = useMemo(() => {
+  const { data: savedViews } = useQuickFilters(withToolbar ? "activity-feed" : undefined, undefined, true, withToolbar);
+  const needsTotals = savedViews?.some((view) => savedViewShowsBadge(view.config) && !view.config.$seed_removed?.[0]);
+  useEffect(() => {
+    if (needsTotals && hasNextPage && !isLoading && !isFetchingNextPage && !error) onLoadMore?.();
+  }, [needsTotals, hasNextPage, isLoading, isFetchingNextPage, error, onLoadMore]);
+  const allActivities = useMemo(() => {
     if (!data && !notes) return [];
     return mapActivityEventsToDisplay(
       data ?? { events: [], relatedEntities: {}, total: 0, hasMore: false },
       { chronological, timeBasis, notes },
-    ).filter((item) => !withToolbar || matchesActivityItem(item, filters, search));
-  }, [data, chronological, timeBasis, notes, withToolbar, filters, search]);
+    );
+  }, [data, chronological, timeBasis, notes]);
+  const activities = useMemo(
+    () => withToolbar ? allActivities.filter((item) => matchesActivityItem(item, filters, search)) : allActivities,
+    [allActivities, withToolbar, filters, search],
+  );
 
   const { filtering, searching } = useActivityHistorySearch({
     filters, search, matches: activities.length,
@@ -78,6 +88,8 @@ export function ActivityFeed({
       search={search}
       onSearchChange={setSearch}
       direction={chronological ? "asc" : "desc"}
+      countViewMatches={(settings) => isLoading || error || hasNextPage ? null
+        : allActivities.filter((item) => matchesActivityItem(item, settings.filters, "")).length}
     />
   );
 

@@ -49,6 +49,10 @@ export function IssueStatusField({ form, pill = false }: IssueStatusFieldProps) 
                 getItemLabel={(option) => option.label}
                 getItemId={(option) => option.value}
                 fullWidth={!pill}
+                renderItem={(option) => {
+                  const Icon = getIssueStatusIcon(option.value);
+                  return <><Icon className={cn('size-4', getIssueStatusIconColor(option.value))} /><span>{option.label}</span></>;
+                }}
                 trigger={pill ? (
                   <Button type="button" variant="outline" className="h-8 rounded-full px-3 text-xs">
                     <StatusIcon className={cn('size-3', iconColor)} />

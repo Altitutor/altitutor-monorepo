@@ -3,6 +3,8 @@ import { DialogScope } from "@altitutor/ui";
 import { GoHintsContext, type PaletteModifier } from "@/shared/shortcuts/context";
 import { GoHint } from "@/shared/shortcuts/GoHint";
 
+import { operationalViews } from '@/features/quick-filters/config/operationalViews';
+import { SidebarViewBadges } from '@/features/quick-filters/components/SidebarViewBadges';
 import { AdminToolbarViewsProvider } from '@/features/quick-filters/components/ToolbarViewsService';
 import { AdminShortcuts } from '@/shared/shortcuts/AdminShortcuts';
 import { useUnreadConversationCount } from '@/features/messages/api/queries';
@@ -54,7 +56,7 @@ import { isSettingsRoute } from '@/features/settings/settings-nav';
 import { invalidateCheckInSurfaces } from '@/shared/lib/query-invalidation';
 import { useReconciliationCounts } from '@/features/reconciliation/api/useReconciliationCounts';
 import { ReconciliationCountBadge } from '@/features/reconciliation/components/ReconciliationCountBadge';
-import { reconciliationCountSummary, sidebarReconciliationQueues, type ReconciliationCounts } from '@/features/reconciliation/utils/countSummary';
+import { sidebarReconciliationQueues, type ReconciliationCounts } from '@/features/reconciliation/utils/countSummary';
 import { RedCountBadge } from '@/shared/components/RedCountBadge';
 
 interface SidebarNavProps extends React.HTMLAttributes<HTMLDivElement> {
@@ -195,6 +197,10 @@ function ExpandableNavGroup({
   const goHints = React.useContext(GoHintsContext);
   const Icon = item.icon;
   const queues = sidebarReconciliationQueues[item.href];
+  const legacyRows = queues?.flatMap((queue) => {
+    const view = Object.values(operationalViews).find((entry) => entry.slug === queue);
+    return view ? [{ target: view.entity, name: view.name, count: counts[queue] }] : [];
+  });
 
   if (collapsed) {
     return (
@@ -214,12 +220,12 @@ function ExpandableNavGroup({
               <Icon className="h-6 w-6" />
               <span className="sr-only">{item.title}</span>
               <SidebarSignals href={item.href} label={item.title} collapsed>
-                {queues && <ReconciliationCountBadge queues={queues} counts={counts} className="text-[10px]" />}
+                <SidebarViewBadges href={item.href} label={item.title} compact legacyRows={legacyRows} fallback={queues && <ReconciliationCountBadge queues={queues} counts={counts} className="text-[10px]" />} />
               </SidebarSignals>
             </Link>
           </TooltipTrigger>
           <TooltipContent side="right" sideOffset={10} className="max-w-sm whitespace-pre-line">
-            {queues ? `${item.title}\n${reconciliationCountSummary(queues, counts).tooltip}` : item.title}
+            {item.title}
           </TooltipContent>
         </Tooltip>
       </TooltipProvider>
@@ -243,7 +249,7 @@ function ExpandableNavGroup({
           <Icon className="h-5 w-5 shrink-0" />
           <span className="truncate">{item.title}</span>
           <SidebarSignals href={item.href} label={item.title}>
-            {queues && <ReconciliationCountBadge queues={queues} counts={counts} />}
+            <SidebarViewBadges href={item.href} label={item.title} legacyRows={legacyRows} fallback={queues && <ReconciliationCountBadge queues={queues} counts={counts} />} />
           </SidebarSignals>
         </Link>
         {visibleChildren.length > 0 && <button
@@ -281,7 +287,7 @@ function ExpandableNavGroup({
             >
               <span className="truncate">{child.title}</span>
               <SidebarSignals href={child.href} label={child.title}>
-                {sidebarReconciliationQueues[child.href] && <ReconciliationCountBadge queues={sidebarReconciliationQueues[child.href]} counts={counts} />}
+                <SidebarViewBadges href={child.href} label={child.title} fallback={sidebarReconciliationQueues[child.href] && <ReconciliationCountBadge queues={sidebarReconciliationQueues[child.href]} counts={counts} />} />
               </SidebarSignals>
             </Link>
           ))}
@@ -412,7 +418,7 @@ function AdminNavMenu({
                 </span>
               )}
               <SidebarSignals href={itemHref} label={item.title} collapsed={collapsed}>
-                {count > 0 ? (
+                <SidebarViewBadges href={itemHref} label={item.title} compact={collapsed} fallback={count > 0 ? (
                   <RedCountBadge
                     count={collapsed && count > 99 ? "99+" : count}
                     tooltip={`${count} ${countLabel}`}
@@ -420,7 +426,7 @@ function AdminNavMenu({
                   />
                 ) : sidebarReconciliationQueues[itemHref] ? (
                   <ReconciliationCountBadge queues={sidebarReconciliationQueues[itemHref]} counts={counts} className={collapsed ? "text-[10px]" : undefined} />
-                ) : null}
+                ) : null} />
               </SidebarSignals>
             </Link>
           );
@@ -434,7 +440,7 @@ function AdminNavMenu({
               <Tooltip>
                 <TooltipTrigger asChild>{link}</TooltipTrigger>
                 <TooltipContent side="right" sideOffset={10} className="max-w-sm whitespace-pre-line">
-                  {sidebarReconciliationQueues[itemHref] ? `${item.title}\n${reconciliationCountSummary(sidebarReconciliationQueues[itemHref], counts).tooltip}` : linkLabel}
+                  {linkLabel}
                 </TooltipContent>
               </Tooltip>
             </TooltipProvider>

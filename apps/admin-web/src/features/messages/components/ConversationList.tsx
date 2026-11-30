@@ -25,13 +25,11 @@ import { useMessagingListFilters, type MessagingFilterScope } from '../state/mes
 import { useDataTable } from '@/shared/hooks/useDataTable';
 import { useCurrentStaff } from '@/shared/hooks';
 import { useQuickActions } from '@/shared/contexts/QuickActionsContext';
-import { matchesConversationListQuery } from '../utils/conversationListQuery';
+import { matchesConversationListItem } from '../utils/conversationListQuery';
 import { CONVERSATION_LIST_COLUMNS, conversationListDefaults, conversationListViews } from '../utils/conversationListViews';
 import type { Database } from '@altitutor/shared';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
-  AggregatedConversation,
-  ConversationListItem,
   ConversationMessagePreview,
   ConversationSelection,
 } from '../types';
@@ -96,55 +94,12 @@ export function ConversationList({
       },
     );
   };
-  // Check if aggregated conversation is unread (has unreadCount > 0)
-  const isUnread = (aggregated: AggregatedConversation) => {
-    return aggregated.unreadCount > 0;
-  };
-  
-  // Unreplied means the latest real message is inbound. Tapbacks do not count.
-  const isUnreplied = (item: { latestMessage: { countsAsUnreplied: boolean } | null }) => {
-    return item.latestMessage?.countsAsUnreplied === true;
-  };
-
-  // Check if any conversation for this contact needs follow up (outbound with ? and no inbound after)
-  const isToFollowUp = (aggregated: AggregatedConversation) => {
-    return aggregated.conversations.some((c) => c.needs_follow_up);
-  };
-
-  const filteredItems = useMemo(() => {
-    const items: ConversationListItem[] = data || [];
-    return items.filter((conversation) => {
-      if (selectedOwnedNumberId) {
-        const matchesNumber = conversation.kind === 'group'
-          ? conversation.ownedNumberId === selectedOwnedNumberId
-          : conversation.conversations.some((item) => item.owned_number_id === selectedOwnedNumberId);
-        if (!matchesNumber) return false;
-      }
-      if (conversation.kind === 'group') {
-        return matchesConversationListQuery({
-          names: [conversation.groupName ?? 'Group chat', ...conversation.participantNames],
-          phones: [],
-          unread: conversation.unreadCount > 0,
-          unreplied: isUnreplied(conversation),
-          followUp: false,
-          assignedStaffId: conversation.assignedStaffId,
-          recipientType: null,
-          ownedNumberIds: [conversation.ownedNumberId],
-        }, { search: state.search, filters: state.filters, staffId: currentStaff?.id ?? null });
-      }
-      return matchesConversationListQuery({
-        names: [formatContactName({ contacts: conversation.contact })],
-        phones: [conversation.contact?.phone_e164 ?? ''],
-        unread: isUnread(conversation),
-        unreplied: isUnreplied(conversation),
-        followUp: isToFollowUp(conversation),
-        assignedStaffId: conversation.assignedStaffId,
-        assignedStaffIds: [...new Set([conversation.assignedStaffId, ...conversation.conversations.map(item => item.assigned_staff_id)].filter((id): id is string => Boolean(id)))],
-        recipientType: conversation.contact?.contact_type ?? null,
-        ownedNumberIds: conversation.conversations.map((item) => item.owned_number_id),
-      }, { search: state.search, filters: state.filters, staffId: currentStaff?.id ?? null });
-    });
-  }, [data, selectedOwnedNumberId, state.search, state.filters, currentStaff?.id]);
+  const filteredItems = useMemo(
+    () => (data ?? []).filter((item) => matchesConversationListItem(item, {
+      search: state.search, filters: state.filters, staffId: currentStaff?.id ?? null,
+    }, selectedOwnedNumberId)),
+    [data, selectedOwnedNumberId, state.search, state.filters, currentStaff?.id],
+  );
 
   const handleNewConversation = async (conversationId: string, destinationAddress?: string, senderId?: string) => {
     // Get contactId from conversation
@@ -299,7 +254,7 @@ export function ConversationList({
 
             const title = formatContactName({ contacts: aggregated.contact });
             const isActive = activeSelection?.kind === 'contact' && aggregated.contactId === activeSelection.contactId;
-            const isUnreadConv = isUnread(aggregated);
+            const isUnreadConv = aggregated.unreadCount > 0;
 
             const latestConversation = [...aggregated.conversations].sort((a, b) => (b.last_message_at ?? '').localeCompare(a.last_message_at ?? ''))[0];
             return (

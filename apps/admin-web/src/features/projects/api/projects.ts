@@ -113,7 +113,7 @@ export const projectsApi = {
     return (data ?? []) as Array<Pick<Project, 'id' | 'name' | 'status' | 'target_date' | 'priority'>>;
   },
 
-  list: async (filters?: ProjectFilters): Promise<ProjectWithLead[]> => {
+  list: async (filters?: ProjectFilters, page?: { offset: number; limit: number }): Promise<ProjectWithLead[]> => {
     const supabase = getSupabaseClient() as SupabaseClient<Database>;
     const { status, priority, search, member, lead, ...otherFilters } = filters || {};
 
@@ -189,6 +189,8 @@ export const projectsApi = {
     }
 
     query = query.order('priority', { ascending: true }).order('created_at', { ascending: false });
+    if (page) query = query.order('id').range(page.offset, page.offset + page.limit - 1);
+
 
     const { data, error } = await query;
     if (error) throw error;

@@ -175,7 +175,6 @@ export default function ParentDetailPage(props: { params: Promise<{ id: string }
       {/* Header */}
       <div className={insetAdminPageHeaderClass} data-admin-page-header>
         <PrimaryEntityBreadcrumb label={`${parent.first_name ?? ""} ${parent.last_name ?? ""}`.trim()} />
-        <EntityPropertiesToggle />
         <NoteAlertPills entityType="parent" entityId={parent.id} />
 
         <FormResponseCommands record={{ type: "parent", id: parent.id, title: `${parent.first_name ?? ""} ${parent.last_name ?? ""}`.trim() }} />
@@ -204,6 +203,7 @@ export default function ParentDetailPage(props: { params: Promise<{ id: string }
             setIsDeleteDialogOpen(true);
           }}
         />
+        <EntityPropertiesToggle />
       </div>
 
       {/* Sections */}

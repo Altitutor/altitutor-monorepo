@@ -209,7 +209,8 @@ it("saves a full view, applies it, and edits it by double-click without changing
   expect(
     screen.queryByRole("img", { name: "Custom display settings" }),
   ).not.toBeInTheDocument();
-  await userEvent.dblClick(screen.getByRole("button", { name: "Morning" }));
+  await userEvent.pointer({ keys: "[MouseRight]", target: screen.getByRole("button", { name: "Morning" }) });
+  await userEvent.click(screen.getByRole("menuitem", { name: "Edit view" }));
   const edit = screen.getByRole("dialog", { name: "Edit view" });
   await userEvent.clear(
     within(edit).getByRole("textbox", { name: "View name" }),

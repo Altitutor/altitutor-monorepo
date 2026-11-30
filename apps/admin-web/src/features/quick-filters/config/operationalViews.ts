@@ -15,11 +15,11 @@ export const operationalViews = {
   billingAdjustments: view('billing-adjustments', 'billing-adjustments', 'Billing adjustments', { filters: {}, sortBy: 'date', sortDirection: 'asc', groupBy: null, visibleColumns: ['student', 'session', 'date', 'amount', 'issue'] }),
   uninvoiced: view('billing-charges', 'uninvoiced', 'To invoice', { filters: {}, sortBy: 'date', sortDirection: 'asc', groupBy: null, visibleColumns: ['student', 'session', 'date', 'amount', 'issue'] }),
   voidInvoices: view('billing-charges', 'void-invoices', 'Previously voided', { filters: { reason: ['voided'] }, sortBy: 'date', sortDirection: 'asc', groupBy: null, visibleColumns: ['student', 'session', 'date', 'amount', 'issue'] }),
-  unpaid: view('invoices', 'unpaid', 'Unpaid invoices', {
+  unpaid: view('invoices', 'unpaid', 'Unpaid', {
     filters: { payment: ['unpaid'] }, sortBy: 'invoice_date', sortDirection: 'desc',
     groupBy: null, visibleColumns: invoiceColumns,
   }),
-  voidedInvoices: view('invoices', 'voided', 'Voided invoices', {
+  voidedInvoices: view('invoices', 'voided', 'Voided', {
     filters: { status: ['void'] }, sortBy: 'invoice_date', sortDirection: 'desc',
     groupBy: null, visibleColumns: invoiceColumns,
   }),
@@ -32,7 +32,7 @@ export const operationalViews = {
     sortDirection: 'asc', groupBy: null, visibleColumns: ['student', 'status', 'payment_method'],
   }),
   unlogged: sessionQueue('unlogged', 'Unlogged sessions'),
-  noStaff: view('classes', 'no-staff', 'Classes without staff', {
+  noStaff: view('classes', 'no-staff', 'No staff', {
     layout: 'table', filters: { staffing: ['unassigned'] }, sortBy: 'day_of_week',
     sortDirection: 'asc', groupBy: null, visibleColumns: ['day', 'time', 'subject', 'students', 'staff'],
   }),
@@ -41,7 +41,7 @@ export const operationalViews = {
     sortBy: 'priority', sortDirection: 'asc', groupBy: 'status',
     visibleColumns: ['assignee', 'due_date', 'priority', 'issue', 'project'],
   }),
-  noLead: view('projects', 'no-lead', 'Projects without a lead', {
+  noLead: view('projects', 'no-lead', 'No lead', {
     layout: 'list', filters: { lead: ['unassigned'] }, sortBy: 'priority',
     sortDirection: 'asc', groupBy: 'status', visibleColumns: ['project_lead', 'target_date', 'priority'],
   }),
@@ -52,6 +52,14 @@ export const operationalViews = {
   tutorLogs: view('sessions', 'tutor-logs', 'Tutor logs', {
     layout: 'table', filters: { tutor_log: ['logged'] }, sortBy: 'start_at',
     sortDirection: 'desc', groupBy: null, visibleColumns: ['date', 'time', 'class', 'staff', 'students', 'topics'],
+  }),
+  futureInvoices: view('invoices', 'future', 'Future', {
+    filters: { from: ['$TODAY$'], date__relative: [{ token: '$TODAY$', fromKey: 'from', toKey: 'to', operator: 'on_or_after' }] }, sortBy: 'invoice_date', sortDirection: 'asc',
+    groupBy: null, visibleColumns: invoiceColumns,
+  }),
+  pastInvoices: view('invoices', 'past', 'Past', {
+    filters: { to: ['$YESTERDAY$'], date__relative: [{ token: '$YESTERDAY$', fromKey: 'from', toKey: 'to', operator: 'on_or_before' }] }, sortBy: 'invoice_date', sortDirection: 'desc',
+    groupBy: null, visibleColumns: invoiceColumns,
   }),
   adminMeetings: view('sessions', 'admin-meetings', 'Admin meetings', {
     layout: 'table', filters: { type: ['ADMIN_MEETING'] }, sortBy: 'start_at',
@@ -64,7 +72,7 @@ export const operationalViews = {
 };
 
 export function operationalViewFilters(entity: string): QuickFilter[] {
-  return Object.values(operationalViews).filter((entry) => entry.entity === entity).map((entry) => ({
+  return Object.values(operationalViews).filter((entry) => entry.entity === entity && entry !== operationalViews.tutorLogs).map((entry) => ({
     id: `builtin:${entity}:${entry.slug}`,
     target_entity: entity,
     name: entry.name,

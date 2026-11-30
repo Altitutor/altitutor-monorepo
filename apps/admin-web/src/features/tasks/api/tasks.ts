@@ -61,7 +61,7 @@ export const tasksApi = {
   /**
    * Get all tasks with optional filters
    */
-  list: async (filters?: TaskFilters): Promise<TaskWithAssignee[]> => {
+  list: async (filters?: TaskFilters, page?: { offset: number; limit: number }): Promise<TaskWithAssignee[]> => {
     const supabase = getSupabaseClient() as SupabaseClient<Database>;
     const {
       status,
@@ -154,6 +154,8 @@ export const tasksApi = {
     // Order by priority DESC, then created_at DESC
     query = query.order('priority', { ascending: false, nullsFirst: false });
     query = query.order('created_at', { ascending: false });
+    if (page) query = query.order('id').range(page.offset, page.offset + page.limit - 1);
+
 
     const { data, error } = await query;
     if (error) throw error;

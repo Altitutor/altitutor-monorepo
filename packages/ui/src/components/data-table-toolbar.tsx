@@ -45,7 +45,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "./popover";
 import { ToolbarSelectRow } from "./toolbar-select-row";
 import { SearchableSelectInline } from "./searchable-select-inline";
-export type { ToolbarFilterEditorContext } from "./toolbar-filters";
+export type { ToolbarFilterEditor, ToolbarFilterEditorContext } from "./toolbar-filters";
 import { ToolbarAddFilter, ToolbarFilterPills } from "./toolbar-filters";
 import type { ToolbarConditionFilters } from "./toolbar-filter-pill";
 import {
@@ -80,9 +80,13 @@ export interface DataTableToolbarProps {
   conditionFilters?: ToolbarConditionFilters;
   view?: ToolbarView;
   viewContent?: import("./toolbar-filters").ToolbarFilterEditor;
+  seedScope?: string;
+  includeSavedView?: (view: SavedView) => boolean;
+  defaultViewSettings?: DisplaySettings;
+  countViewMatches?: (settings: DisplaySettings) => number | null;
   allowEmptyColumns?: boolean;
   groupByRequired?: boolean;
-  state: DataTableState & { committedViewHref?: string };
+  state: DataTableState & { committedViewHref?: string; defaultViewSettings?: DisplaySettings };
   onSearchChange: (value: string) => void;
   onFiltersChange: (filters: Record<string, unknown[]>) => void;
   onSortChange: (field: string | null, direction: "asc" | "desc") => void;
@@ -542,8 +546,9 @@ export function DataTableToolbar(props: DataTableToolbarProps) {
   const defaultsRef = React.useRef<DisplaySettings>({
     ...currentSettings,
     filters: {},
+    ...(props.defaultViewSettings ?? state.defaultViewSettings),
     visibleColumns:
-      resolvedDefaultVisibleColumns ?? currentSettings.visibleColumns,
+      resolvedDefaultVisibleColumns ?? props.defaultViewSettings?.visibleColumns ?? state.defaultViewSettings?.visibleColumns ?? currentSettings.visibleColumns,
     ...(conditionFilters ? { conditions: [] } : {}),
   });
   const matchingView = useMatchingView(
@@ -694,7 +699,7 @@ export function DataTableToolbar(props: DataTableToolbarProps) {
             </>
           ) : null}
           {typeof viewContent === "function"
-            ? viewContent({ filters: state.filters, onChange: onFiltersChange })
+            ? viewContent({ layout: view?.value, filters: state.filters, onChange: onFiltersChange })
             : viewContent}
         </div>
       ) : null}
@@ -891,6 +896,9 @@ export function DataTableToolbar(props: DataTableToolbarProps) {
               committedViewHref={state.committedViewHref}
               views={quickFilters}
               target={viewTarget ?? quickFilters[0]?.target_entity}
+              seedScope={props.seedScope}
+              includeSavedView={props.includeSavedView}
+              countViewMatches={props.countViewMatches}
               current={currentSettings}
               defaults={defaultsRef.current}
               onApply={applySavedView}

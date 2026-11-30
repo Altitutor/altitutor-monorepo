@@ -164,8 +164,8 @@ it("saves and applies a date-filtered entity View without exposing virtual toolb
   await userEvent.click(
     await screen.findByRole("button", { name: "Due today" }),
   );
-  await waitFor(() => expect(applied).toHaveBeenCalledTimes(1));
-  expect(getViewSettings(applied.mock.calls[0][0].config)?.filters).toEqual(
+  expect(applied).toHaveBeenCalledTimes(2);
+  expect(getViewSettings(applied.mock.calls[1][0].config)?.filters).toEqual(
     filters,
   );
 });

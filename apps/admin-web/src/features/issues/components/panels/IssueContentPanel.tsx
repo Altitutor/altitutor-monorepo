@@ -30,13 +30,13 @@ export const IssueContentPanel = memo(function IssueContentPanel({ form }: Issue
         <EntitySidebarCard value="properties" title="Properties">
           <div className="space-y-4">
             <PropertyRow label="Status">
-              <IssueStatusField form={form} pill />
+              <IssueStatusField form={form} />
             </PropertyRow>
             <PropertyRow label="Priority">
-              <IssuePriorityField form={form} pill />
+              <IssuePriorityField form={form} />
             </PropertyRow>
             <PropertyRow label="Due date">
-              <IssueDueDateField form={form} pill />
+              <IssueDueDateField form={form} />
             </PropertyRow>
           </div>
         </EntitySidebarCard>

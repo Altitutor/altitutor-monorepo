@@ -74,6 +74,10 @@ export function ProjectPropertiesFields({
                   getItemLabel={(o) => o.label}
                   getItemId={(o) => o.value}
                   fullWidth
+                  renderItem={(option) => {
+                    const Icon = getProjectStatusIcon(option.value);
+                    return <><Icon className={cn('size-4', getProjectStatusIconColor(option.value))} /><span>{option.label}</span></>;
+                  }}
                   trigger={
                     <SearchableSelectFieldTrigger>
                       <StatusIcon className={cn('h-4 w-4', statusIconColor)} />
@@ -107,6 +111,10 @@ export function ProjectPropertiesFields({
                   getItemLabel={(o) => o.label}
                   getItemId={(o) => String(o.value)}
                   fullWidth
+                  renderItem={(option) => {
+                    const Icon = getProjectPriorityIcon(option.value);
+                    return <><Icon className={cn('size-4', getProjectPriorityIconColor(option.value))} /><span>{option.label}</span></>;
+                  }}
                   trigger={
                     <SearchableSelectFieldTrigger>
                       <PriorityIcon className={cn('h-4 w-4', priorityIconColor)} />

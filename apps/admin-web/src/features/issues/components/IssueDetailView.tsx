@@ -198,7 +198,6 @@ export function IssueDetailView({
                   {
                     <>
                       <EditorControls editor={editor} />
-                      <div ref={setSidebarToggleTarget} className="empty:hidden" />
                       <ActionsMenu
                         type="issue"
                         entityId={issueId}
@@ -220,6 +219,7 @@ export function IssueDetailView({
                             setIsSaveDialogOpen(true),
                         }}
                       />
+                      <div ref={setSidebarToggleTarget} className="empty:hidden" />
                     </>
                   }
                 </div>

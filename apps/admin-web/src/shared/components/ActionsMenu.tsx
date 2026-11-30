@@ -496,10 +496,20 @@ export function ActionsMenu(props: ActionsMenuProps) {
     <DropdownMenuItem
       key={action.id}
       disabled={action.disabled}
-      onSelect={action.id === "message" ? undefined : action.action}
-      onClick={action.id === "message" ? (event) => {
-        void messageAction.openMessages(event.shiftKey);
-      } : undefined}
+      onClick={(event) => {
+        if (action.id === "message") {
+          void messageAction.openMessages(event.shiftKey);
+        } else if (event.shiftKey && action.openInNewPane) {
+          action.openInNewPane();
+        } else {
+          action.action();
+        }
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== "Enter" || !event.shiftKey || (!action.openInNewPane && action.id !== "message")) return;
+        event.preventDefault();
+        event.currentTarget.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: true }));
+      }}
       className={action.destructive ? "!text-destructive focus:!text-destructive focus:bg-destructive/10" : undefined}
     >
       <span className="mr-2 flex size-4 shrink-0 items-center justify-center">

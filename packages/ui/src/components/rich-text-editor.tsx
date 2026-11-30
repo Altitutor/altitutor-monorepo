@@ -1473,6 +1473,11 @@ export const RichTextEditor = forwardRef<RichTextEditorRef, RichTextEditorProps>
       }}
     >
       <EditorContent
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape' || event.defaultPrevented || !editor.view.hasFocus()) return;
+          event.preventDefault();
+          editor.view.dom.blur();
+        }}
         editor={editor}
         className={cn(autoHeight ? 'h-auto overflow-visible' : 'min-h-0 flex-1 overflow-visible')}
       />

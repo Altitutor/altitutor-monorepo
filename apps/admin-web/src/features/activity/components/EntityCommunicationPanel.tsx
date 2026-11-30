@@ -1,6 +1,8 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Button, savedViewShowsBadge } from "@altitutor/ui";
+import { useQuickFilters } from "@/features/quick-filters/hooks/useQuickFilters";
 import { useQueryClient } from "@tanstack/react-query";
 import { ComposerRecipientSelector } from "@/features/messages/components/ComposerRecipientSelector";
 import { cn } from "@/shared/utils";
@@ -50,6 +52,7 @@ import {
   communicationContactDetail,
   communicationFilterOptions,
   contactSourceId,
+  childActivitySourceId,
   defaultRecipientId,
   groupConversationSourceId,
   sourcesAfterRecipientChange,
@@ -73,6 +76,12 @@ interface EntityCommunicationPanelProps {
   onSearchTermChange?: (value: string) => void;
   onExitSearch?: () => void;
   renderHeader?: (filterControl: ReactNode) => ReactNode;
+}
+
+const noSources = "__none__";
+
+function selectedSources(filters: ActivityFilters, defaults: string[]) {
+  return filters.sources?.map(String).filter((source) => source !== noSources) ?? defaults;
 }
 
 function emailAddress(value: string) {
@@ -123,7 +132,6 @@ function EntityCommunicationContent({
   const [direction, setDirection] = useState<"asc" | "desc">("asc");
   const [filters, setFilters] = useState<ActivityFilters>(initialContactId ? messageActivityFilters : {});
   const [feedSearch, setFeedSearch] = useState("");
-  const [sourceOverride, setSourceOverride] = useState<string[] | null>(null);
   const [destination, setDestination] = useState<string | null>(null);
   const context = useEntityCommunicationContext(entityType, entityId, enabled);
   const contacts = useMemo(
@@ -138,51 +146,54 @@ function EntityCommunicationContent({
   const directSources = initialContactId
     ? messageConversationSources(initialContactId)
     : contacts.filter((contact) => contact.kind === entityType).map((contact) => contactSourceId(contact.id));
-  const defaultSources = messageOnly
-    ? directSources
-    : [
-        ACTIVITY_SOURCE_ID,
-        EMAIL_SOURCE_ID,
-        ...contacts.map((contact) => contactSourceId(contact.id)),
-        ...conversations.filter((conversation) => conversation.is_group_chat)
-          .map((conversation) => groupConversationSourceId(conversation.id)),
-      ];
+  const allDirectSources = [
+    ACTIVITY_SOURCE_ID,
+    EMAIL_SOURCE_ID,
+    ...contacts.map((contact) => contactSourceId(contact.id)),
+    ...conversations.filter((conversation) => conversation.is_group_chat)
+      .map((conversation) => groupConversationSourceId(conversation.id)),
+  ];
+  const defaultSources = messageOnly ? directSources : allDirectSources;
+  const { data: activityViews } = useQuickFilters("communication-activity-feed", undefined, true, !hideHistoryToolbar);
+  const needsTotals = !hideHistoryToolbar && activityViews?.some((view) => savedViewShowsBadge(view.config) && !view.config.$seed_removed?.[0]);
+  const allChildSources = (context.data?.children ?? []).map((child) => childActivitySourceId(child.id));
   const allowType = (prefix: string) =>
     !filters.type?.length || filters.type.some((value) => typeof value === "string" && value.startsWith(prefix));
-  const sources = sourceOverride ?? defaultSources;
+  const sources = selectedSources(filters, defaultSources);
   const emailOnly = recordActivity && Boolean(filters.type?.length) &&
     filters.type?.every((value) => typeof value === "string" && value.startsWith("email:"));
   const emailRecipient = contacts.find((person) => person.kind === entityType && person.isCurrent && person.email)?.email ?? undefined;
-  const messageConversations = conversations.filter((conversation) =>
-    sources.includes(conversation.is_group_chat
-      ? groupConversationSourceId(conversation.id)
-      : contactSourceId(conversation.contact_id ?? "")),
-  );
-  const showMessages = allowType("message:") && messageConversations.length > 0;
+  const conversationSourceId = (conversation: (typeof conversations)[number]) =>
+    conversation.is_group_chat ? groupConversationSourceId(conversation.id) : contactSourceId(conversation.contact_id ?? "");
+  const messageConversations = conversations.filter((conversation) => needsTotals || sources.includes(conversationSourceId(conversation)));
+  const showMessages = allowType("message:") && messageConversations.some((conversation) => sources.includes(conversationSourceId(conversation)));
   const showEmails = sources.includes(EMAIL_SOURCE_ID) && allowType("email:");
-  const messages = useEntityCommunicationMessages(messageConversations, enabled && showMessages);
-  const emails = useEntityEmails(entityType, entityId, enabled && showEmails);
+  const loadMessages = showMessages || Boolean(needsTotals && messageConversations.length);
+  const loadEmails = showEmails || Boolean(needsTotals);
+  const messages = useEntityCommunicationMessages(messageConversations, enabled && loadMessages);
+  const emails = useEntityEmails(entityType, entityId, enabled && loadEmails);
   const showActivity = hasActivitySource(sources);
   const wantsActivity = !filters.type?.length || filters.type.some((value) =>
     typeof value === "string" && !value.startsWith("message:") && !value.startsWith("email:"),
   );
   const showOwnActivity = wantsActivity && sources.includes(ACTIVITY_SOURCE_ID);
+  const loadOwnActivity = showOwnActivity || Boolean(needsTotals);
   const childrenActivity = useChildrenActivity(
     context.data?.children ?? [],
-    wantsActivity ? sources : [],
+    needsTotals ? allChildSources : wantsActivity ? sources : [],
     enabled,
   );
   const studentActivity = useStudentActivity(
     entityType === "student" ? entityId : null,
-    enabled && showOwnActivity,
+    enabled && loadOwnActivity,
   );
   const staffActivity = useStaffActivity(
     entityType === "staff" ? entityId : null,
-    enabled && showOwnActivity,
+    enabled && loadOwnActivity,
   );
   const parentActivity = useParentActivity(
     entityType === "parent" ? entityId : null,
-    enabled && showOwnActivity,
+    enabled && loadOwnActivity,
   );
   const activity =
     entityType === "student"
@@ -261,16 +272,17 @@ function EntityCommunicationContent({
     if (!conversation) return null;
     const person = contacts.find((item) => item.id === conversation.contact_id);
     return {
+      id: conversationSourceId(conversation),
       category: `message:${conversation.is_group_chat ? "group" : person?.kind ?? entityType}`,
       label: person?.label ?? conversation.group_chat_name ?? "",
     };
   }
 
-  const visible = (
-    messages.data?.pages.flatMap((page) => page.items) ?? []
-  ).filter((message) => {
+  const messageItems = messages.data?.pages.flatMap((page) => page.items) ?? [];
+  const emailItems = emails.data?.pages.flatMap((page) => page.items) ?? [];
+  const visible = messageItems.filter((message) => {
     const source = sourceFor(message.conversation_id);
-    return source && matchesActivityFilters(
+    return source && sources.includes(source.id) && matchesActivityFilters(
       filters, feedSearch, source.category, message.created_at ?? "",
       `${source.label} ${message.body}`,
     );
@@ -297,21 +309,24 @@ function EntityCommunicationContent({
 
   const seenEvents = new Set(ownEntries.map((entry) => entry.id));
   const entries: ThreadFeedEntry[] = [...ownEntries];
+  function emailMatches(email: (typeof emailItems)[number], criteria: ActivityFilters, search: string) {
+    const participants = [email.sender, ...email.to, ...email.cc, ...email.bcc];
+    const addresses = new Set(participants.map(emailAddress));
+    const categories = new Set(
+      contacts
+        .filter((contact) => contact.email && addresses.has(emailAddress(contact.email)))
+        .map((contact) => contact.kind),
+    );
+    if (!categories.size) categories.add(entityType);
+    const at = email.sentAt ?? email.receivedAt ?? "";
+    const text = [email.subject, email.bodyText, email.senderName, ...participants].join(" ");
+    return [...categories].some((category) => matchesActivityFilters(criteria, search, `email:${category}`, at, text));
+  }
+
   if (showEmails) {
-    for (const email of emails.data?.pages.flatMap((page) => page.items) ?? []) {
-      const participants = [email.sender, ...email.to, ...email.cc, ...email.bcc];
-      const addresses = new Set(participants.map(emailAddress));
-      const categories = new Set(
-        contacts
-          .filter((contact) => contact.email && addresses.has(emailAddress(contact.email)))
-          .map((contact) => contact.kind),
-      );
-      if (!categories.size) categories.add(entityType);
+    for (const email of emailItems) {
+      if (!emailMatches(email, filters, feedSearch)) continue;
       const at = email.sentAt ?? email.receivedAt ?? "";
-      const text = [email.subject, email.bodyText, email.senderName, ...participants].join(" ");
-      if (![...categories].some((category) =>
-        matchesActivityFilters(filters, feedSearch, `email:${category}`, at, text),
-      )) continue;
       entries.push({
         id: `email:${email.id}`,
         at,
@@ -320,6 +335,7 @@ function EntityCommunicationContent({
     }
   }
   for (const { child, data } of childrenActivity.feeds) {
+    if (!wantsActivity || !sources.includes(childActivitySourceId(child.id))) continue;
     for (const event of data.events) {
       const id = `event:${event.id}`;
       if (seenEvents.has(id)) continue;
@@ -364,18 +380,63 @@ function EntityCommunicationContent({
     childrenActivity.error?.message ||
     "";
 
+  const selectedChildHasMore = wantsActivity && childrenActivity.feeds.some(({ child, data }) =>
+    sources.includes(childActivitySourceId(child.id)) && data.hasMore);
   const hasMore = Boolean(
     (showEmails && emails.hasNextPage) ||
     (showMessages && messages.hasNextPage) ||
     (showOwnActivity && activity.hasNextPage) ||
-    childrenActivity.hasMore
+    selectedChildHasMore
   );
   const loadMore = () => {
     if (showEmails && emails.hasNextPage) void emails.fetchNextPage();
     if (showMessages && messages.hasNextPage) void messages.fetchNextPage();
     if (showOwnActivity && activity.hasNextPage) activity.fetchNextPage();
-    if (childrenActivity.hasMore) childrenActivity.loadMore();
+    if (selectedChildHasMore) childrenActivity.loadMore();
   };
+
+  const totalsError = context.error || (loadMessages && messages.error) || (loadEmails && emails.error)
+    || (loadOwnActivity && activity.error) || childrenActivity.error;
+  const totalsPending = context.isLoading || (loadMessages && messages.isLoading) || (loadEmails && emails.isLoading)
+    || (loadOwnActivity && activity.isLoading) || childrenActivity.isLoading
+    || messages.isFetchingNextPage || emails.isFetchingNextPage || activity.isFetchingNextPage;
+  const totalsHaveMore = (loadMessages && messages.hasNextPage) || (loadEmails && emails.hasNextPage)
+    || (loadOwnActivity && activity.hasNextPage) || childrenActivity.hasMore;
+  useEffect(() => {
+    if (!enabled || !needsTotals || totalsPending || totalsError) return;
+    if (loadMessages && messages.hasNextPage) void messages.fetchNextPage();
+    if (loadEmails && emails.hasNextPage) void emails.fetchNextPage();
+    if (loadOwnActivity && activity.hasNextPage) activity.fetchNextPage();
+    if (childrenActivity.hasMore) childrenActivity.loadMore();
+  }, [enabled, needsTotals, totalsPending, totalsError, loadMessages, loadEmails, loadOwnActivity, messages, emails, activity, childrenActivity]);
+
+  function countViewMatches(criteria: ActivityFilters, timeBasis: CommunicationTimeSort) {
+    if (!needsTotals || totalsPending || totalsHaveMore || totalsError) return null;
+    const matchingSources = selectedSources(criteria, criteria.scope?.includes("direct") ? directSources : allDirectSources);
+    const matches = new Set<string>();
+    for (const message of messageItems) {
+      const source = sourceFor(message.conversation_id);
+      if (source && matchingSources.includes(source.id) &&
+        matchesActivityFilters(criteria, "", source.category, message.created_at ?? "", "")) {
+        matches.add(`message:${message.id}`);
+      }
+    }
+    if (matchingSources.includes(EMAIL_SOURCE_ID)) {
+      for (const email of emailItems) {
+        if (emailMatches(email, criteria, "")) matches.add(`email:${email.id}`);
+      }
+    }
+    const eventFeeds = [
+      ...(matchingSources.includes(ACTIVITY_SOURCE_ID) && activity.data ? [activity.data] : []),
+      ...childrenActivity.feeds.filter(({ child }) => matchingSources.includes(childActivitySourceId(child.id))).map(({ data }) => data),
+    ];
+    for (const feed of eventFeeds) {
+      for (const item of mapActivityEventsToDisplay(feed, { timeBasis })) {
+        if (matchesActivityItem(item, criteria, "")) matches.add(`activity:${item.id}`);
+      }
+    }
+    return matches.size;
+  }
   const { filtering, searching } = useActivityHistorySearch({
     filters, search: feedSearch, matches: visible.length + entries.length,
     cursor: [
@@ -400,12 +461,10 @@ function EntityCommunicationContent({
   function selectRecipient(id: string) {
     setDestination(id);
     setPreferredSenderId(null);
-    setSourceOverride((current) =>
-      sourcesAfterRecipientChange(
-        current ?? defaultSources,
-        recipientSourceId(id),
-      ),
-    );
+    setFilters((current) => ({
+      ...current,
+      sources: sourcesAfterRecipientChange(selectedSources(current, defaultSources), recipientSourceId(id)),
+    }));
   }
 
   const modeControl = showActivity ? (
@@ -414,26 +473,27 @@ function EntityCommunicationContent({
       : <ComposeModeControl value={mode === "form" ? "message" : mode} onValueChange={setMode} />
   ) : undefined;
 
-  const filterControl = (
-    <CommunicationSourceFilter
-      options={filterOptions}
-      sources={sources}
-      onToggle={(optionId, checked) => {
-        if (checked && messageOnly) setFilters(({ from, to }) => ({
-          ...(from ? { from } : {}),
-          ...(to ? { to } : {}),
-        }));
-        setSourceOverride((current) => {
-          const base = current ?? sources;
-          return checked
-            ? base.includes(optionId)
-              ? base
-              : [...base, optionId]
-            : base.filter((item) => item !== optionId);
-        });
-      }}
-    />
-  );
+  function withSource(
+    current: ActivityFilters,
+    currentSources: string[],
+    optionId: string,
+    checked: boolean,
+  ) {
+    const next = { ...current };
+    if (checked && current.scope?.includes("direct")) {
+      delete next.type;
+      delete next.scope;
+    }
+    const nextSources = checked
+      ? [...new Set([...currentSources, optionId])]
+      : currentSources.filter((id) => id !== optionId);
+    next.sources = nextSources.length ? nextSources : [noSources];
+    return next;
+  }
+  const toggleSource = (optionId: string, checked: boolean) => {
+    setFilters((current) => withSource(current, selectedSources(current, sources), optionId, checked));
+  };
+  const filterControl = <CommunicationSourceFilter options={filterOptions} sources={sources} onToggle={toggleSource} />;
 
   const recipientSelection = {
     options: recipients,
@@ -471,10 +531,7 @@ function EntityCommunicationContent({
             setFilters(next);
           }
         }}
-        onViewApply={(next) => {
-          setFilters(next);
-          setSourceOverride(null);
-        }}
+        onViewApply={setFilters}
         search={feedSearch}
         onSearchChange={setFeedSearch}
         kind="communication"
@@ -484,10 +541,29 @@ function EntityCommunicationContent({
           setDirection(order);
         }}
         direction={direction}
-        displayContent={recordActivity ? (
-          <div className="flex items-center justify-between gap-2 px-4 py-2">
-            <span className="text-sm">Activity sources</span>
-            {filterControl}
+        countViewMatches={(settings) => countViewMatches(settings.filters, settings.sortBy === "effective" ? "effective" : "logged")}
+        displayContent={recordActivity ? ({ filters: draft, onChange }) => (
+          <div className="space-y-2 pt-2">
+            <p className="text-sm text-muted-foreground">Activity sources</p>
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Activity sources">
+              {filterOptions.map(({ id, label }) => {
+                const draftSources = selectedSources(draft, draft.scope?.includes("direct") ? directSources : allDirectSources);
+                const selected = draftSources.includes(id);
+                return (
+                  <Button
+                    key={id}
+                    size="sm"
+                    type="button"
+                    variant={selected ? "secondary" : "outline"}
+                    className="h-7 rounded-full px-2.5 text-xs"
+                    aria-pressed={selected}
+                    onClick={() => onChange(withSource(draft, draftSources, id, !selected))}
+                  >
+                    {label}
+                  </Button>
+                );
+              })}
+            </div>
           </div>
         ) : undefined}
       />}

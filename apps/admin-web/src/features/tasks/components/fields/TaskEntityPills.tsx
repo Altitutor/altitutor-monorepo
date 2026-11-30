@@ -1,8 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { SearchableSelect } from '@altitutor/ui';
-import { User, Gauge, Link2, FolderKanban } from 'lucide-react';
+import { Button, SearchableSelect } from '@altitutor/ui';
+import { ArrowRight, User, Gauge, Link2, FolderKanban } from 'lucide-react';
 import { cn } from '@/shared/utils';
 import { useEntityNavigation } from '@/shared/contexts/EntityNavigation';
 import {
@@ -259,54 +259,72 @@ export function TaskProjectEntityPill({
   );
 }
 
+type TaskLink = (IssueLike | ProjectLike) & { type: 'issue' | 'project' };
+
 export function TaskLinkEntityPill({
   issue,
   project,
+  issues,
+  projects,
+  onChange,
   collapsed,
 }: {
-  issue?: { id: string; name: string | null } | null;
-  project?: { id: string; name: string | null } | null;
+  issue?: IssueLike | null;
+  project?: ProjectLike | null;
+  issues: IssueLike[];
+  projects: ProjectLike[];
+  onChange: (link: TaskLink | null) => void;
   collapsed?: boolean;
 }) {
   const { openIssue, openProject } = useEntityNavigation();
-
-  const activeLink = project
-    ? { type: 'project' as const, id: project.id, name: project.name }
-    : issue
-      ? { type: 'issue' as const, id: issue.id, name: issue.name }
-      : null;
-
-  if (!activeLink) return null;
-
-  const label = activeLink.name || `Untitled ${activeLink.type}`;
-
+  const [open, setOpen] = useState(false);
+  const activeLink: TaskLink | null = project
+    ? { ...project, type: 'project' }
+    : issue ? { ...issue, type: 'issue' } : null;
+  const label = activeLink ? activeLink.name || `Untitled ${activeLink.type}` : 'Link issue or project';
+  const Icon = activeLink?.type === 'project' ? FolderKanban : Link2;
   return (
-    <button
-          data-button-variant="outline"
-      type="button"
-      className={cn(
-        pillTriggerClass,
-        collapsed ? 'px-2 w-auto' : 'px-3 text-xs'
-      )}
-      title={label}
-      aria-label={label}
-      onClick={(e) => {
-        e.stopPropagation();
-        if (activeLink.type === 'project') {
-          openProject(activeLink.id);
-        } else {
-          openIssue(activeLink.id);
+    <div className="flex min-w-0 items-center gap-1" onClick={(event) => event.stopPropagation()}>
+      <SearchableSelect<TaskLink>
+        items={[]}
+        open={open}
+        onOpenChange={setOpen}
+        groups={open ? [
+          { label: 'Issues', items: issues.map((item) => ({ ...item, type: 'issue' })) },
+          { label: 'Projects', items: projects.map((item) => ({ ...item, type: 'project' })) },
+        ] : []}
+        value={activeLink}
+        onValueChange={onChange}
+        getItemId={(item) => `${item.type}:${item.id}`}
+        getItemLabel={(item) => item.name || `Untitled ${item.type}`}
+        allowClear
+        clearLabel="No link"
+        searchPlaceholder="Search issues and projects"
+        trigger={
+          <button
+            data-button-variant="outline"
+            type="button"
+            className={cn(pillTriggerClass, collapsed ? 'px-2' : 'min-w-0 px-3 text-xs')}
+            title={label}
+            aria-label={label}
+          >
+            <Icon className={cn('size-3 shrink-0', !activeLink && emptyPillContentClass)} />
+            {!collapsed && <span className="max-w-[150px] truncate">{label}</span>}
+          </button>
         }
-      }}
-    >
-      {activeLink.type === 'project' ? (
-        <FolderKanban className="h-3 w-3 text-foreground flex-shrink-0" />
-      ) : (
-        <Link2 className="h-3 w-3 text-foreground flex-shrink-0" />
+      />
+      {activeLink && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="size-7 shrink-0 rounded-full"
+          aria-label={`Go to ${activeLink.type} ${label}`}
+          onClick={() => (activeLink.type === 'project' ? openProject : openIssue)(activeLink.id)}
+        >
+          <ArrowRight className="size-3.5" />
+        </Button>
       )}
-      {!collapsed && (
-        <span className="truncate max-w-[150px]">{label}</span>
-      )}
-    </button>
+    </div>
   );
 }

@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { executeEmailCommand } from "../client";
+import { executeEmailCommand, findAdjacentMailboxThread } from "../client";
 const originalFetch = global.fetch;
 afterEach(() => {
   global.fetch = originalFetch;
@@ -59,4 +59,28 @@ it("retains confirmed Undo receipts when a later conversation batch fails", asyn
     undoIds: ["fa250000-0000-4000-8000-000000000099"],
   });
   expect(requests).toBe(2);
+});
+
+it("finds the first following conversation in the same folder across a page boundary", async () => {
+  const makeThread = (id: string, draft = false) => ({
+    id, messageIds: [id], subject: id, preview: "", sender: "", senderName: null,
+    at: null, read: true, draft, assignedStaffId: null,
+  });
+  const requests: URLSearchParams[] = [];
+  global.fetch = jest.fn(async (input) => {
+    const params = new URL(String(input), "http://localhost").searchParams;
+    requests.push(params);
+    const firstPage = params.get("offset") === "0";
+    return Response.json({
+      mailboxAddress: "test@example.com", mailboxEnvironment: "development",
+      configured: true, staff: [], currentStaffId: "staff", folders: [], signature: "",
+      templates: [], sync: [],
+      threads: firstPage ? [makeThread("older"), makeThread("remove")] : [makeThread("draft", true), makeThread("next")],
+      hasMore: firstPage,
+    });
+  });
+  await expect(findAdjacentMailboxThread({ folder: "sentitems" }, "remove")).resolves.toMatchObject({ id: "next" });
+  expect(requests.map((params) => [params.get("folder"), params.get("offset")])).toEqual([
+    ["sentitems", "0"], ["sentitems", "50"],
+  ]);
 });

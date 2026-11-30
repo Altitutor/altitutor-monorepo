@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import type { DisplaySettings, SavedView } from "@altitutor/shared";
 import { KeyboardCollection, type CollectionKeyboardAction } from "./collection-keyboard";
 import { EntityList, EntityListStatusBubble, type EntityListProps } from "./entity-list";
 import { EntityToolbar } from "./entity-toolbar";
@@ -8,6 +9,9 @@ import { KanbanBoard, type KanbanColumnDef } from "./kanban-board";
 
 export interface EntityCollectionProps<TItem> extends EntityListProps<TItem> {
   committedViewHref?: string;
+  defaultViewSettings?: DisplaySettings;
+  seedScope?: string;
+  includeSavedView?: (view: SavedView) => boolean;
   keyboardActions?: CollectionKeyboardAction<TItem>[];
   layout?: "list" | "board";
   board?: {
@@ -22,6 +26,9 @@ export function EntityCollection<TItem>({
   layout = "list",
   board,
   committedViewHref,
+  defaultViewSettings,
+  seedScope,
+  includeSavedView,
   ...props
 }: EntityCollectionProps<TItem>) {
   const [internalCollapsedGroupKeys, setInternalCollapsedGroupKeys] =
@@ -83,6 +90,12 @@ export function EntityCollection<TItem>({
           <EntityToolbar
             viewTarget={props.viewTarget}
             committedViewHref={committedViewHref}
+            seedScope={seedScope}
+            includeSavedView={includeSavedView}
+            defaultViewSettings={defaultViewSettings ? {
+              ...defaultViewSettings,
+              visibleColumns: internalColumns,
+            } : undefined}
             statusColumn={props.statusColumn}
             rightPills={props.rightPills}
             filters={filters}

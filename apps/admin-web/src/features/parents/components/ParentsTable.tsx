@@ -326,7 +326,7 @@ export function ParentsTable({ onRefresh: _onRefresh }: ParentsTableProps = {}) 
                     {state.visibleColumns.includes('students') && (
                       <TableCell>
                         {students.length > 0 ? (
-                          <div className="flex flex-col gap-1">
+                          <div className="flex flex-col items-start gap-1">
                             {students.map((student: Tables<'students'>) => (
                               <EntityActionChip
                                 key={student.id}

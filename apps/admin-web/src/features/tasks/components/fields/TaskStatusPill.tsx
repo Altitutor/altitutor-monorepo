@@ -1,6 +1,6 @@
 'use client';
 
-import { Button, FormControl, FormField, FormItem, SearchableSelect } from '@altitutor/ui';
+import { Button, FormControl, FormField, FormItem, SearchableSelect, SearchableSelectFieldTrigger } from '@altitutor/ui';
 import { cn } from '@/shared/utils/index';
 import { UseFormReturn } from 'react-hook-form';
 import {
@@ -14,11 +14,12 @@ import type { TaskFormData, TaskStatus } from '../../types';
 interface TaskStatusPillProps {
   form: UseFormReturn<TaskFormData>;
   taskStatus?: TaskStatus;
+  pill?: boolean;
 }
 
 type StatusOption = (typeof TASK_STATUS_OPTIONS)[number];
 
-export function TaskStatusPill({ form, taskStatus }: TaskStatusPillProps) {
+export function TaskStatusPill({ form, taskStatus, pill = true }: TaskStatusPillProps) {
   return (
     <FormField
       control={form.control}
@@ -43,7 +44,12 @@ export function TaskStatusPill({ form, taskStatus }: TaskStatusPillProps) {
                 }}
                 getItemLabel={(opt) => opt.label}
                 getItemId={(opt) => opt.value}
-                trigger={
+                fullWidth={!pill}
+                renderItem={(option) => {
+                  const Icon = getStatusIcon(option.value);
+                  return <><Icon className={cn('size-4', getStatusIconColor(option.value))} /><span>{option.label}</span></>;
+                }}
+                trigger={pill ? (
                   <Button
                     type="button"
                     variant="outline"
@@ -52,7 +58,12 @@ export function TaskStatusPill({ form, taskStatus }: TaskStatusPillProps) {
                     <StatusIcon className={cn('h-3 w-3', iconColor)} />
                     <span>{displayValue}</span>
                   </Button>
-                }
+                ) : (
+                  <SearchableSelectFieldTrigger>
+                    <StatusIcon className={cn('size-4', iconColor)} />
+                    <span>{displayValue}</span>
+                  </SearchableSelectFieldTrigger>
+                )}
               />
             </FormControl>
           </FormItem>

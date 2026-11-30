@@ -23,7 +23,9 @@ test("saved views use the expandable admin dialog and can be deleted persistentl
   await dialog.getByRole("button", { name: "Save view", exact: true }).click();
   await expect(dialog).toBeHidden();
   const views = page.getByLabel("Views", { exact: true });
-  await views.getByRole("button", { name, exact: true }).dblclick();
+  const savedView = views.getByRole("button", { name, exact: true });
+  await savedView.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Edit view", exact: true }).click();
   dialog = page.getByRole("dialog", { name: "Edit view", exact: true });
   await expect(
     dialog.getByRole("button", { name: "Full screen", exact: true }),
@@ -34,9 +36,11 @@ test("saved views use the expandable admin dialog and can be deleted persistentl
   await expect(
     dialog.getByRole("button", { name: "Exit full screen", exact: true }),
   ).toBeVisible();
-  await dialog
-    .getByRole("button", { name: "Delete view", exact: true })
-    .click();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await savedView.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Delete view", exact: true }).click();
+  dialog = page.getByRole("dialog", { name: "Delete view", exact: true });
+  await dialog.getByRole("button", { name: "Delete view", exact: true }).click();
   await expect(dialog).toBeHidden();
   await expect(views.getByRole("button", { name, exact: true })).toHaveCount(0);
   const persisted = page.waitForResponse(
@@ -386,6 +390,9 @@ test("Email opens in the reading pane and restores the list when going back", as
   await page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button", { name: "Email", exact: true }).click();
   await expect(folder).toBeVisible();
   await expect(view).toHaveAttribute("aria-pressed", "true");
+
+  await page.goto("/email", { waitUntil: "domcontentloaded" });
+  await expect(inbox.getByRole("button", { name: "All", exact: true })).toHaveAttribute("aria-pressed", "true");
 });
 
 test("Student record offers contextual task creation without duplicate palette commands", async ({

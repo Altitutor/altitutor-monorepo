@@ -94,7 +94,7 @@ export function NotificationTray({
 
 interface NotificationRowProps {
   title: string | null;
-  body?: string | null;
+  body?: ReactNode;
   showFullBody?: boolean;
   timestamp: string;
   unread: boolean;

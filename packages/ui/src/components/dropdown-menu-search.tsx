@@ -247,13 +247,17 @@ export function MenuSearchContent({
     const animation = node.animate([{opacity: reduced ? 0.98 : 0.9},{opacity:1}], {duration: reduced ? 100 : 150, easing:'cubic-bezier(0.23, 1, 0.32, 1)'});
     return () => animation.cancel();
   }, [searching]);
-  const select = (entry: Entry) => {
+  const select = (entry: Entry, openInNewPane = false) => {
     if (entry.disabled || !entry.node.isConnected) return;
     if (entry.submenu) {
       pendingSubmenu.current = entry.node;
       setQuery("");
       setSearchOpen(false);
-    } else entry.node.click();
+    } else if (openInNewPane) {
+      entry.node.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: true }));
+    } else {
+      entry.node.click();
+    }
   };
   React.useLayoutEffect(() => {
     if (!searching && pendingSubmenu.current) {
@@ -292,7 +296,7 @@ export function MenuSearchContent({
         if (event.key === "Enter") {
           event.preventDefault();
           const entry = results[activeIndex];
-          if (entry) select(entry);
+          if (entry) select(entry, event.shiftKey);
         }
         if (event.key === "Escape") {
           event.preventDefault();

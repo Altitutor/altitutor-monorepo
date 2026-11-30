@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { usePaneNavigation } from './usePaneNavigation';
-import { DataTableState, QuickFilter, resolveQuickFilterPlaceholders, getViewSettings, readViewSettings, isFilterMetadata } from '@altitutor/shared';
+import { DataTableState, QuickFilter, resolveQuickFilterPlaceholders, getViewSettings, readViewSettings, isFilterMetadata, type DisplaySettings } from '@altitutor/shared';
 
 // Helper for deep equality check that handles key ordering
 function isEqual(a: unknown, b: unknown): boolean {
@@ -20,7 +20,7 @@ function isEqual(a: unknown, b: unknown): boolean {
   return true;
 }
 
-const MANAGED_PARAM_KEYS = ['search', 'sort', 'order', 'group', 'page', 'pageSize', 'columns', 'view'];
+const MANAGED_PARAM_KEYS = ['search', 'sort', 'order', 'group', 'page', 'pageSize', 'columns', 'view', 'viewPreset'];
 
 function mergeTableState(prev: DataTableState, updates: Partial<DataTableState>): DataTableState {
   const next: DataTableState = { ...prev, ...updates };
@@ -122,7 +122,7 @@ export function useDataTable({
   const hasSyncedInitialDefaults = useRef(false);
   const pendingUrlUpdateRef = useRef(false);
   const isManagedKey = useCallback((key: string) => {
-    if (key === 'view') return false;
+    if (key === 'view' || key === 'viewPreset') return false;
     return MANAGED_PARAM_KEYS.includes(key) || (filterKeys ? (filterKeys.includes(key) || isFilterMetadata(key)) : !MANAGED_PARAM_KEYS.includes(key));
   }, [filterKeys]);
 
@@ -148,7 +148,7 @@ export function useDataTable({
         });
       }
     });
-    return filters;
+    return resolveQuickFilterPlaceholders(filters);
   }, [searchParams, skipUrlSync, filterKeys]);
 
   // Helper to get initial state from URL or defaults
@@ -250,7 +250,7 @@ export function useDataTable({
     }
 
     hasSyncedInitialDefaults.current = true;
-    commitTableUrl(getInitialState());
+    if (!searchParams.has('viewPreset')) commitTableUrl(getInitialState());
   }, [commitTableUrl, getInitialState, isManagedKey, searchParams, skipUrlSync]);
 
   // Update state helper
@@ -356,9 +356,16 @@ export function useDataTable({
       ? buildTableHref(pathname, new URLSearchParams(searchParams.toString()))
       : '';
   }, [getInitialState, pathname, searchParams, skipUrlSync, state]);
-  const stateWithDestination = useMemo<DataTableState & { committedViewHref?: string }>(
-    () => committedViewHref === undefined ? state : { ...state, committedViewHref },
-    [committedViewHref, state],
+  const defaultViewSettings = useMemo<DisplaySettings>(() => ({
+    filters: defaultFilters,
+    sortBy: defaultSort.field,
+    sortDirection: defaultSort.direction,
+    groupBy: defaultGroupBy,
+    visibleColumns: defaultVisibleColumns,
+  }), [defaultFilters, defaultGroupBy, defaultSort.field, defaultSort.direction, defaultVisibleColumns]);
+  const stateWithDestination = useMemo(
+    () => ({ ...state, committedViewHref, defaultViewSettings }),
+    [committedViewHref, defaultViewSettings, state],
   );
 
   return {

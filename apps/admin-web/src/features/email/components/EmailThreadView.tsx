@@ -45,6 +45,8 @@ import { EmailComposer, type EmailDraftCloseOutcome, type RegisterDraftClose } f
 import { EmailIconButton } from "./EmailIconButton";
 import { EmailBody } from "./EmailBodyEditor";
 import { EmailActions } from "./EmailActions";
+import { findAdjacentMailboxThread } from "../api/client";
+import { withPaneCloseGate } from "@/shared/components/pane-workspace/pane-routing";
 import { useAccessoryPanelActions } from "@/shared/contexts/AccessoryPanelContext";
 import { useAccessoryTitle } from "@/shared/hooks/useAccessoryTitle";
 import { AdminDialogShell } from "@/shared/components/dialog-shell";
@@ -111,12 +113,14 @@ export function EmailThreadView({
   threadId,
   registerInlineClose,
   onBack,
+  prepareDelete,
   headerTarget,
   folderItem,
 }: {
   threadId: string;
   registerInlineClose?: (gate: ((next?: () => void) => void) | null) => void;
   onBack?: () => void;
+  prepareDelete?: () => Promise<() => void> | (() => void);
   headerTarget?: HTMLElement | null;
   folderItem?: BreadcrumbItem;
 }) {
@@ -135,7 +139,8 @@ export function EmailThreadView({
     creating ? "" : threadId,
     scope?.active ?? true,
   );
-  const mailbox = useMailbox();
+  const originFolder = searchParams.get("folder") ?? undefined;
+  const mailbox = useMailbox({ folder: originFolder });
   const command = useEmailCommand();
   const person = useEmailConversationContact(thread.data);
   const meetings = useConversationMeetingActions(person.data);
@@ -533,15 +538,18 @@ export function EmailThreadView({
     },
   ]);
   const folders = mailbox.data?.folders ?? [];
-  const originFolder = searchParams.get("folder") ?? undefined;
   const folder = originFolder ?? latest?.folderId ?? undefined;
-  const openFolder = (id?: string) => router.push(id === undefined
-    ? "/email"
-    : `/email?${new URLSearchParams({ folder: id })}`);
+  const openFolder = (id?: string, returningToList = false) => {
+    const params = new URLSearchParams();
+    if (id !== undefined) params.set("folder", id);
+    // Returning from a thread restores the session list instead of applying a fresh page default.
+    if (returningToList) params.set("restoreView", "1");
+    router.push(params.size ? `/email?${params}` : "/email");
+  };
   const breadcrumbs = (
     <Breadcrumb
       items={[
-        { label: "Email", onClick: onBack ?? (() => openFolder(originFolder)) },
+        { label: "Email", onClick: onBack ?? (() => openFolder(originFolder, true)) },
         folderItem ?? {
           label: mailFolderLabel(folders, folder),
           control: <MailFolders folders={folders} selected={folder} onSelect={openFolder} />,
@@ -770,6 +778,20 @@ export function EmailThreadView({
               mailbox={mailbox.data}
               hovered={toolbarHovered && !hoveredCard}
               captureWhenIdle
+              prepareDelete={prepareDelete ?? (async () => {
+                const next = await findAdjacentMailboxThread({ folder }, threadId);
+                return () => withPaneCloseGate(() => {
+                  if (next) {
+                    const query = folder ? new URLSearchParams({ folder }).toString() : "";
+                    if (scope) scope.navigate({ kind: "email", id: next.id, title: next.subject, query });
+                    else router.replace(`/email/${encodeURIComponent(next.id)}${query ? `?${query}` : ""}`);
+                  } else if (closeConversation) {
+                    closeConversation();
+                  } else {
+                    openFolder(folder);
+                  }
+                });
+              })}
               onReply={canReply ? () => start("reply") : undefined}
               onReplyAll={canReply ? () => start("replyAll") : undefined}
               onForward={canReply ? () => start("forward") : undefined}
