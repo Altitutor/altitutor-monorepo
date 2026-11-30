@@ -539,13 +539,17 @@ export function EmailThreadView({
   ]);
   const folders = mailbox.data?.folders ?? [];
   const folder = originFolder ?? latest?.folderId ?? undefined;
-  const openFolder = (id?: string) => router.push(id === undefined
-    ? "/email"
-    : `/email?${new URLSearchParams({ folder: id })}`);
+  const openFolder = (id?: string, returningToList = false) => {
+    const params = new URLSearchParams();
+    if (id !== undefined) params.set("folder", id);
+    // Returning from a thread restores the session list instead of applying a fresh page default.
+    if (returningToList) params.set("restoreView", "1");
+    router.push(params.size ? `/email?${params}` : "/email");
+  };
   const breadcrumbs = (
     <Breadcrumb
       items={[
-        { label: "Email", onClick: onBack ?? (() => openFolder(originFolder)) },
+        { label: "Email", onClick: onBack ?? (() => openFolder(originFolder, true)) },
         folderItem ?? {
           label: mailFolderLabel(folders, folder),
           control: <MailFolders folders={folders} selected={folder} onSelect={openFolder} />,

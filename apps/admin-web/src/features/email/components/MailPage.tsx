@@ -355,6 +355,7 @@ export function MailPage() {
           <DataTableToolbar
             viewTarget="email"
             hideViews={!ready}
+            defaultViewSettings={defaults}
             state={{
               search,
               ...settings,

@@ -354,7 +354,8 @@ test('conversation composer collapses controls to tooltip-equipped icons before 
   }
 });
 
-test('date and priority pills share their surface in board and detail views', async ({ page }) => {
+test('task pills share a surface on cards and the editor follows the properties breakpoint', async ({ page }) => {
+  await page.setViewportSize({ width: 1536, height: 900 });
   await signIn(page);
   await page.goto('/tasks?search=Board%20drag%20check%20001');
   const card = page.getByRole('region', { name: 'Backlog column', exact: true }).getByRole('button', { name: /^Board drag check 001 / });
@@ -368,12 +369,23 @@ test('date and priority pills share their surface in board and detail views', as
   await card.getByText('Board drag check 001', { exact: true }).click();
   const detail = page.locator('[data-admin-main]');
   await expect(detail.getByRole('navigation', { name: 'Breadcrumb', exact: true })).toContainText('Board drag check 001');
-  const dueDate = detail.getByRole('button', { name: 'Date', exact: true }).first();
-  if (!(await dueDate.isVisible())) {
-    await detail.getByRole('button', { name: 'Right sidebar', exact: true }).click();
-  }
+  const properties = detail.getByRole('complementary', { name: 'Properties', exact: true });
+  const toggle = detail.getByRole('button', { name: 'Right sidebar', exact: true });
+  const inlineDate = detail.getByRole('button', { name: 'Date', exact: true });
+  const dueDate = properties.getByRole('button', { name: 'Select date', exact: true });
+  const priority = properties.getByRole('button', { name: 'Urgent', exact: true });
+
   await expect(dueDate).toBeVisible();
-  await expect(detail.getByRole('button', { name: 'Urgent', exact: true }).first()).toBeVisible();
+  await expect(priority).toBeVisible();
+  await expect(toggle).toHaveCount(0);
+  await expect(inlineDate).toHaveCount(0);
+
+  await page.setViewportSize({ width: 800, height: 900 });
+  await expect(inlineDate).toBeVisible();
+  await expect(properties).toHaveCount(0);
+  await toggle.click();
+  await expect(dueDate).toBeVisible();
+  await expect(priority).toBeVisible();
 });
 
 test('Messages breadcrumb returns to the conversation list in the same pane', async ({ page }) => {

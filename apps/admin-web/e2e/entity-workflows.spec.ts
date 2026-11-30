@@ -390,6 +390,9 @@ test("Email opens in the reading pane and restores the list when going back", as
   await page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button", { name: "Email", exact: true }).click();
   await expect(folder).toBeVisible();
   await expect(view).toHaveAttribute("aria-pressed", "true");
+
+  await page.goto("/email", { waitUntil: "domcontentloaded" });
+  await expect(inbox.getByRole("button", { name: "All", exact: true })).toHaveAttribute("aria-pressed", "true");
 });
 
 test("Student record offers contextual task creation without duplicate palette commands", async ({
