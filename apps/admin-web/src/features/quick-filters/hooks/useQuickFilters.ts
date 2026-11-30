@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { quickFiltersApi } from "../api/quick-filters";
 import { useMemo } from "react";
 import { operationalViewFilters } from "../config/operationalViews";
@@ -13,6 +13,23 @@ const quickFiltersKeys = {
   lists: () => [...quickFiltersKeys.all, "list"] as const,
   list: (entity: string) => [...quickFiltersKeys.lists(), entity] as const,
 };
+
+const updatesChannelName = "altitutor-admin-saved-views";
+
+export async function refreshSavedViews(queryClient: QueryClient, notifyPeers = true) {
+  await queryClient.invalidateQueries({ queryKey: quickFiltersKeys.lists() });
+  if (!notifyPeers || typeof BroadcastChannel === "undefined") return;
+  const channel = new BroadcastChannel(updatesChannelName);
+  channel.postMessage("refresh");
+  channel.close();
+}
+
+export function observeSavedViewUpdates(queryClient: QueryClient) {
+  if (typeof BroadcastChannel === "undefined") return;
+  const channel = new BroadcastChannel(updatesChannelName);
+  channel.onmessage = () => { void refreshSavedViews(queryClient, false); };
+  return () => channel.close();
+}
 
 export function useQuickFilters(
   entity?: string,
@@ -48,9 +65,7 @@ export function useCreateQuickFilter() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: quickFiltersApi.create,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: quickFiltersKeys.all });
-    },
+    onSuccess: () => refreshSavedViews(queryClient),
   });
 }
 
@@ -64,9 +79,7 @@ export function useUpdateQuickFilter() {
       id: string;
       updates: Partial<QuickFilter>;
     }) => quickFiltersApi.update(id, updates),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: quickFiltersKeys.all });
-    },
+    onSuccess: () => refreshSavedViews(queryClient),
   });
 }
 
@@ -74,8 +87,6 @@ export function useDeleteQuickFilter() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: quickFiltersApi.delete,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: quickFiltersKeys.all });
-    },
+    onSuccess: () => refreshSavedViews(queryClient),
   });
 }

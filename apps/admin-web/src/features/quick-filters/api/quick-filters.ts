@@ -30,7 +30,7 @@ export const quickFiltersApi = {
     const existing = await quickFiltersApi.list(target);
     const stored = new Set(existing.map((view) => view.config.$seed_key?.[0]));
     const missing = starterViews.filter((view) => !stored.has(view.id));
-    if (!missing.length) return existing;
+    if (!missing.length) return false;
     const rows = await Promise.all(missing.map(async (view) => ({
       id: await starterId(`altitutor:admin-view:${target}:${view.id}`),
       name: view.name,
@@ -40,9 +40,12 @@ export const quickFiltersApi = {
     })));
     const supabase = getSupabaseClient() as SupabaseClient<Database>;
     // Another tab or admin may seed the same preset concurrently. Keep the existing configuration.
-    const { error } = await supabase.from("quick_filters").upsert(rows as TablesInsert<"quick_filters">[], { onConflict: "id", ignoreDuplicates: true });
+    const { data, error } = await supabase
+      .from("quick_filters")
+      .upsert(rows as TablesInsert<"quick_filters">[], { onConflict: "id", ignoreDuplicates: true })
+      .select("id");
     if (error) throw error;
-    return quickFiltersApi.list(target);
+    return Boolean(data?.length);
   },
   list: (target: string) => readSavedViewRows(target),
   listAll: () => readSavedViewRows(),

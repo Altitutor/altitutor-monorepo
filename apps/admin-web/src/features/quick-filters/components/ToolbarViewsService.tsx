@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ToolbarViewsProvider, type ToolbarViewsService,
   type ToolbarViewDialogProps, savedViewShowsBadge,
@@ -10,6 +10,7 @@ import { operationalViews, reconciliationViewKey, type ReconciliationViewKey } f
 import { requestPane, paneHref } from "@/shared/components/pane-workspace/pane-routing";
 import { useAuthStore } from "@/shared/lib/supabase/auth";
 import { useCurrentStaff } from "@/shared/hooks";
+import { observeSavedViewUpdates, refreshSavedViews } from "../hooks/useQuickFilters";
 import { quickFiltersApi } from "../api/quick-filters";
 import { useUnreadConversationCount, useAssignedConversationCount } from '@/features/messages/api/queries';
 import { ConfiguredViewCount, ViewCount } from "./configured-view-count";
@@ -75,21 +76,9 @@ export function AdminToolbarViewsProvider({
 }) {
   const { data: staff } = useCurrentStaff();
   const queryClient = useQueryClient();
-  const updatesChannel = useRef<BroadcastChannel | null>(null);
   useEffect(() => {
-    if (!staff?.id || typeof BroadcastChannel === "undefined") return;
-    const channel = new BroadcastChannel("altitutor-admin-saved-views");
-    updatesChannel.current = channel;
-    channel.onmessage = () => { void queryClient.invalidateQueries({ queryKey: ["quick-filters", "list"] }); };
-    return () => {
-      updatesChannel.current = null;
-      channel.close();
-    };
+    if (staff?.id) return observeSavedViewUpdates(queryClient);
   }, [queryClient, staff?.id]);
-  const refreshViews = useCallback(async () => {
-    await queryClient.invalidateQueries({ queryKey: ["quick-filters", "list"] });
-    updatesChannel.current?.postMessage("refresh");
-  }, [queryClient]);
 
   const userId = useAuthStore((state) => state.user?.id);
   const { data: persistedViews } = useQuery({
@@ -103,12 +92,12 @@ export function AdminToolbarViewsProvider({
         queryKey: ["quick-filters", "seeds", target, views.map((view) => view.id)],
         staleTime: Infinity,
         queryFn: async () => {
-          const rows = await quickFiltersApi.seed(target, views.map((view) => {
+          const inserted = await quickFiltersApi.seed(target, views.map((view) => {
             const show = Boolean(reconciliationViewKey(view.id) || view.id === "builtin:messages:unread" || view.id === "builtin:messages:mine");
             return { ...view, config: { ...view.config, $show_badge: [show] } };
           }));
-          await queryClient.invalidateQueries({ queryKey: ["quick-filters", "list"] });
-          return rows.length;
+          await refreshSavedViews(queryClient, inserted);
+          return inserted;
         },
       });
     },
@@ -120,10 +109,10 @@ export function AdminToolbarViewsProvider({
       const result = id
         ? await quickFiltersApi.update(id, values)
         : await quickFiltersApi.create(values);
-      await refreshViews();
+      await refreshSavedViews(queryClient);
       return result;
     },
-    [refreshViews],
+    [queryClient],
   );
   const remove = useCallback(
     async (id: string, view: SavedView) => {
@@ -132,9 +121,9 @@ export function AdminToolbarViewsProvider({
       } else {
         await quickFiltersApi.delete(id);
       }
-      await refreshViews();
+      await refreshSavedViews(queryClient);
     },
-    [refreshViews],
+    [queryClient],
   );
   const service = useMemo(
     () => ({ userId: userId ?? null, filterUserId: staff?.id, save,
