@@ -5144,6 +5144,7 @@ export type Database = {
         Row: {
           attempts: number
           available_at: string
+          claim_generation: number
           claimed_at: string | null
           claimed_by: string | null
           command_type: string
@@ -5152,6 +5153,7 @@ export type Database = {
           created_at: string
           destructive: boolean
           error: string | null
+          execution_started_at: string | null
           id: string
           idempotency_key: string
           max_attempts: number
@@ -5166,6 +5168,7 @@ export type Database = {
         Insert: {
           attempts?: number
           available_at?: string
+          claim_generation?: number
           claimed_at?: string | null
           claimed_by?: string | null
           command_type: string
@@ -5174,6 +5177,7 @@ export type Database = {
           created_at?: string
           destructive?: boolean
           error?: string | null
+          execution_started_at?: string | null
           id?: string
           idempotency_key: string
           max_attempts?: number
@@ -5188,6 +5192,7 @@ export type Database = {
         Update: {
           attempts?: number
           available_at?: string
+          claim_generation?: number
           claimed_at?: string | null
           claimed_by?: string | null
           command_type?: string
@@ -5196,6 +5201,7 @@ export type Database = {
           created_at?: string
           destructive?: boolean
           error?: string | null
+          execution_started_at?: string | null
           id?: string
           idempotency_key?: string
           max_attempts?: number
@@ -47574,6 +47580,7 @@ export type Database = {
         Returns: {
           attempts: number
           available_at: string
+          claim_generation: number
           claimed_at: string | null
           claimed_by: string | null
           command_type: string
@@ -47582,6 +47589,7 @@ export type Database = {
           created_at: string
           destructive: boolean
           error: string | null
+          execution_started_at: string | null
           id: string
           idempotency_key: string
           max_attempts: number
@@ -48180,6 +48188,7 @@ export type Database = {
         Returns: {
           attempts: number
           available_at: string
+          claim_generation: number
           claimed_at: string | null
           claimed_by: string | null
           command_type: string
@@ -48188,6 +48197,7 @@ export type Database = {
           created_at: string
           destructive: boolean
           error: string | null
+          execution_started_at: string | null
           id: string
           idempotency_key: string
           max_attempts: number
@@ -48264,6 +48274,7 @@ export type Database = {
         Returns: {
           attempts: number
           available_at: string
+          claim_generation: number
           claimed_at: string | null
           claimed_by: string | null
           command_type: string
@@ -48272,6 +48283,7 @@ export type Database = {
           created_at: string
           destructive: boolean
           error: string | null
+          execution_started_at: string | null
           id: string
           idempotency_key: string
           max_attempts: number
@@ -49356,6 +49368,14 @@ export type Database = {
         Args: { p_student_id: string }
         Returns: undefined
       }
+      renew_imessage_command_claim: {
+        Args: {
+          p_claim_generation: number
+          p_command_id: string
+          p_connector_id: string
+        }
+        Returns: Json
+      }
       replace_scheduled_class_enrolment: {
         Args: {
           p_enrolled_at: string
@@ -49402,6 +49422,17 @@ export type Database = {
           p_tasks: Json
         }
         Returns: string
+      }
+      report_imessage_command: {
+        Args: {
+          p_claim_generation?: number
+          p_command_id: string
+          p_connector_id: string
+          p_error?: string
+          p_result?: Json
+          p_status: string
+        }
+        Returns: Json
       }
       require_scheduled_class_enrolment: {
         Args: { p_class_id: string; p_student_id: string }

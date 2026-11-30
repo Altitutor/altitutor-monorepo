@@ -69,9 +69,16 @@ processing error or no completion timestamp retain their original body.
 
 `POST imessage-connector` uses `Authorization: Bearer <CONNECTOR_SECRET>`.
 
-- `{"action":"claim","connectorId":"...","limit":10}` returns `commands`.
-- `{"action":"complete","connectorId":"...","commandId":"...","outcome":"succeeded|failed|ambiguous","result":{},"error":null}`
-  completes or safely requeues a command.
+- `{"action":"claim","connectorId":"...","limit":1}` returns `commands`. Each command may include
+  `claimGeneration`. The Bridge claims one command at a time. Older Bridges may still send `limit: 10`.
+- `{"action":"complete","connectorId":"...","commandId":"...","claimGeneration":1,"outcome":"succeeded|failed|ambiguous","result":{},"error":null}`
+  returns `disposition` of `accepted`, `already_equivalent`, `unresolved`, or `conflicting`.
+  The same outcome is idempotent. A lease-expired ambiguous send is reconciled only when the
+  original connector submits `succeeded` with a provider `guid`. A different outcome, a newer
+  claim generation, or a cancellation is not overwritten.
+- `{"action":"renew","connectorId":"...","commandId":"...","claimGeneration":1}` extends that
+  one active lease. It does not run from the heartbeat and cannot extend past 30 minutes from
+  `execution_started_at`.
 - `{"action":"heartbeat","connectorId":"...","status":{"bluebubblesConnected":true,"privateApiConnected":true,"webhookRegistered":true,"outbox":{...},...}}`
   derives health and stores only sanitized capabilities, booleans, counts, and timestamps.
 - `{"action":"realtime_session","connectorId":"..."}` returns a short-lived Auth access token,
@@ -113,3 +120,18 @@ Deploy in this order so the existing message path is not interrupted:
 
 Do not enable the Mac connector before the migration and functions are live. Do not expose the
 bridge or BlueBubbles ports publicly.
+
+## Command recovery rollout (DEV-517)
+
+Ship the cloud migration and `imessage-connector` through the normal reviewed develop path before
+or with the Bridge build. The Bridge pull request targets `main` and waits for an explicit merge.
+
+- Old Bridge, new cloud: `complete` still applies a command that Bridge currently owns.
+  `claimGeneration` is omitted, so the current generation is accepted. Extra response fields are ignored.
+- New Bridge, old cloud: HTTP 200 without `disposition` is treated as acknowledgement. `renew`
+  failing as an unknown action disables renewal and leaves the five-minute lease in place.
+- New Bridge, new cloud: reports are replayed from the local journal before new claims. Conflicting
+  or unresolved dispositions stay pending and are visible in heartbeat metrics.
+- Rollback: redeploy the previous function and keep the new columns. Do not delete
+  `claim_generation` while a new Bridge may still send it. A production Mac update remains a
+  separate operator rollout.
