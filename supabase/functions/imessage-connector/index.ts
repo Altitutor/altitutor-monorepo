@@ -13,7 +13,26 @@ import {
 } from "../_shared/imessage-connector.ts";
 import { issueConnectorRealtimeSession } from "../_shared/imessage-connector-realtime.ts";
 
-type ConnectorAction = "claim" | "complete" | "heartbeat" | "realtime_session";
+type ConnectorAction =
+  | "claim"
+  | "complete"
+  | "renew"
+  | "heartbeat"
+  | "realtime_session";
+
+function optionalGeneration(value: unknown): number | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
+    throw new Error("claimGeneration must be a non-negative integer");
+  }
+  return value;
+}
+
+function safeLabel(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return /^[A-Za-z0-9._:-]{1,100}$/.test(trimmed) ? trimmed : null;
+}
 
 function json(body: unknown, status = 200): Response {
   return Response.json(body, { status });
@@ -23,13 +42,14 @@ function connectorAction(value: unknown): ConnectorAction {
   if (
     value === "claim" ||
     value === "complete" ||
+    value === "renew" ||
     value === "heartbeat" ||
     value === "realtime_session"
   ) {
     return value;
   }
   throw new Error(
-    "action must be claim, complete, heartbeat, or realtime_session",
+    "action must be claim, complete, renew, heartbeat, or realtime_session",
   );
 }
 
@@ -83,23 +103,48 @@ serveWithSentry("imessage-connector", async (request: Request, sentry) => {
           }, 400);
         }
         const result = normalizeCompletionResult(body.result);
+        const claimGeneration = optionalGeneration(body.claimGeneration);
         const { data, error } = await supabase.rpc(
-          "complete_imessage_command",
+          "report_imessage_command",
           {
             p_command_id: commandId,
             p_connector_id: connectorId,
             p_status: outcome,
             p_result: result,
             p_error: firstString(body.error),
+            p_claim_generation: claimGeneration,
           },
         );
         if (error) throw error;
-        const commandValue = Array.isArray(data) ? data[0] : data;
-        const command = isRecord(commandValue) ? commandValue : {};
+        const report = isRecord(data) ? data : {};
         return json({
-          commandId: firstString(command.id) ?? commandId,
-          status: firstString(command.status) ?? outcome,
-          command: data,
+          disposition: firstString(report.disposition) ?? "unresolved",
+          commandId: firstString(report.commandId) ?? commandId,
+          status: firstString(report.status) ?? outcome,
+          command: report.command ?? null,
+        });
+      }
+      case "renew": {
+        const commandId = firstString(body.commandId);
+        const claimGeneration = optionalGeneration(body.claimGeneration);
+        if (!commandId || claimGeneration == null) {
+          return json({
+            error: "commandId and claimGeneration required",
+          }, 400);
+        }
+        const { data, error } = await supabase.rpc(
+          "renew_imessage_command_claim",
+          {
+            p_command_id: commandId,
+            p_connector_id: connectorId,
+            p_claim_generation: claimGeneration,
+          },
+        );
+        if (error) throw error;
+        const renewal = isRecord(data) ? data : {};
+        return json({
+          disposition: firstString(renewal.disposition) ?? "unresolved",
+          commandId,
         });
       }
       case "heartbeat": {
@@ -109,11 +154,11 @@ serveWithSentry("imessage-connector", async (request: Request, sentry) => {
           {
             p_connector_id: connectorId,
             p_status: heartbeat.status,
-            p_app_version: null,
+            p_app_version: safeLabel(body.build),
             p_host_label: null,
             p_capabilities: heartbeat.capabilities,
             p_metrics: heartbeat.metrics,
-            p_last_error_code: null,
+            p_last_error_code: safeLabel(body.deliveryErrorCode),
           },
         );
         if (error) throw error;
