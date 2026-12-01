@@ -596,7 +596,7 @@ export function DataTableToolbar(props: DataTableToolbarProps) {
               aria-pressed={view.value === option.value}
               onClick={() => view.onChange(option.value)}
             >
-              {option.value === "board" ? (
+              {option.value === "board" || option.value === "grid" ? (
                 <LayoutGrid className="mr-2 h-4 w-4" />
               ) : (
                 <List className="mr-2 h-4 w-4" />

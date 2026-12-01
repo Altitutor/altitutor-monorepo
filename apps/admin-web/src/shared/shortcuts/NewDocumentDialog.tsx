@@ -12,9 +12,11 @@ import { useCreateNote } from "@/features/notes/hooks/useNoteMutations";
 import { usePaneNavigation } from "@/shared/hooks/usePaneNavigation";
 export function NewDocumentDialog({
   open,
+  folderId = null,
   onClose,
 }: {
   open: boolean;
+  folderId?: string | null;
   onClose: () => void;
 }) {
   const [title, setTitle] = useState("");
@@ -42,7 +44,7 @@ export function NewDocumentDialog({
               const note = await create.mutateAsync({
                 title: title.trim(),
                 content: "",
-                folder_id: null,
+                folder_id: folderId,
               });
               router.push(`/documents/${note.id}`);
               setTitle("");

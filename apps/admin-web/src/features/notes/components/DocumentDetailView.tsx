@@ -201,6 +201,9 @@ export function DocumentDetailView({
                     folders={folders ?? []}
                     editable={editor.editable}
                     editor={instance}
+                    noteId={noteId}
+                    revision={Number(editor.session.record.admin_revision)}
+                    canPublishSkill={editor.editable && !editor.dirty && !editor.saving && !editor.conflicts.length}
                   />
                 }
               />

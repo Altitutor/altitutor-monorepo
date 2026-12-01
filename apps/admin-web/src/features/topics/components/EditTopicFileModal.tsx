@@ -152,7 +152,7 @@ export function EditTopicFileModal({
         onDeleted();
       }
     } catch (error) {
-      console.error('Failed to delete file:', error);
+      console.error('Failed to remove file from Topic:', error);
       // Error toast is handled by the mutation
     }
   };
@@ -176,7 +176,7 @@ export function EditTopicFileModal({
               ) : (
                 <Trash2 className="h-4 w-4 mr-2" />
               )}
-              Delete
+              Remove from topic
             </Button>
             <div className="flex gap-2">
               <Button variant="outline" onClick={onClose} disabled={isSubmitting || deleteTopicFile.isPending}>
@@ -279,10 +279,9 @@ export function EditTopicFileModal({
       <AlertDialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Are you absolutely sure?</AlertDialogTitle>
+            <AlertDialogTitle>Remove this resource from the topic?</AlertDialogTitle>
             <AlertDialogDescription>
-              This will permanently delete the file record, topic file link, and the file from storage.
-              This action cannot be undone.
+              This removes the teaching link for this topic. The file remains available in Files.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -293,7 +292,7 @@ export function EditTopicFileModal({
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
               {deleteTopicFile.isPending && <Loader2 className="h-4 w-4 animate-spin mr-2" />}
-              Delete
+              Remove from topic
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

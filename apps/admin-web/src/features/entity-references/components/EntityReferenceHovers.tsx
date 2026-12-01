@@ -29,7 +29,7 @@ export function EntityReferencePreview({ type, id, fallbackTitle, embedded = fal
     retry: false,
   });
   const label =
-    type === "note"
+    type === "workspace-file" ? "File" : type === "note"
       ? "Document"
       : type === "adminShift" || type === "admin-shift"
         ? "Admin shift"

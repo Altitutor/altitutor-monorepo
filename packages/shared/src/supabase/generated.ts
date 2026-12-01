@@ -905,6 +905,13 @@ export type Database = {
             foreignKeyName: "answer_option_files_file_id_fkey"
             columns: ["file_id"]
             isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "answer_option_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
             referencedRelation: "vmarketing_staff_profiles"
             referencedColumns: ["profile_image_file_id"]
           },
@@ -4377,6 +4384,13 @@ export type Database = {
             columns: ["image_file_id"]
             isOneToOne: false
             referencedRelation: "files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "flashcards_image_file_id_fkey"
+            columns: ["image_file_id"]
+            isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
             referencedColumns: ["id"]
           },
           {
@@ -9497,6 +9511,13 @@ export type Database = {
             foreignKeyName: "print_jobs_file_id_fkey"
             columns: ["file_id"]
             isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "print_jobs_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
             referencedRelation: "vmarketing_staff_profiles"
             referencedColumns: ["profile_image_file_id"]
           },
@@ -10843,6 +10864,13 @@ export type Database = {
             foreignKeyName: "question_stems_files_file_id_fkey"
             columns: ["file_id"]
             isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "question_stems_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
             referencedRelation: "vmarketing_staff_profiles"
             referencedColumns: ["profile_image_file_id"]
           },
@@ -11305,6 +11333,13 @@ export type Database = {
             columns: ["file_id"]
             isOneToOne: false
             referencedRelation: "files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "questions_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
             referencedColumns: ["id"]
           },
           {
@@ -12235,6 +12270,13 @@ export type Database = {
             columns: ["file_id"]
             isOneToOne: false
             referencedRelation: "files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sessions_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
             referencedColumns: ["id"]
           },
           {
@@ -13314,6 +13356,13 @@ export type Database = {
             foreignKeyName: "staff_profile_image_file_id_fkey"
             columns: ["profile_image_file_id"]
             isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "staff_profile_image_file_id_fkey"
+            columns: ["profile_image_file_id"]
+            isOneToOne: false
             referencedRelation: "vmarketing_staff_profiles"
             referencedColumns: ["profile_image_file_id"]
           },
@@ -13405,6 +13454,13 @@ export type Database = {
             columns: ["file_id"]
             isOneToOne: false
             referencedRelation: "files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "staff_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
             referencedColumns: ["id"]
           },
           {
@@ -14440,6 +14496,13 @@ export type Database = {
             columns: ["file_id"]
             isOneToOne: false
             referencedRelation: "files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "student_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
             referencedColumns: ["id"]
           },
           {
@@ -17945,6 +18008,13 @@ export type Database = {
             foreignKeyName: "subjects_files_file_id_fkey"
             columns: ["file_id"]
             isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "subjects_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
             referencedRelation: "vmarketing_staff_profiles"
             referencedColumns: ["profile_image_file_id"]
           },
@@ -18394,6 +18464,13 @@ export type Database = {
             columns: ["file_id"]
             isOneToOne: false
             referencedRelation: "files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "teaching_documents_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
             referencedColumns: ["id"]
           },
           {
@@ -19183,6 +19260,13 @@ export type Database = {
             columns: ["file_id"]
             isOneToOne: false
             referencedRelation: "files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "topics_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
             referencedColumns: ["id"]
           },
           {
@@ -23373,6 +23457,13 @@ export type Database = {
             columns: ["file_id"]
             isOneToOne: false
             referencedRelation: "files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_learning_module_blocks_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
             referencedColumns: ["id"]
           },
           {
@@ -28611,6 +28702,270 @@ export type Database = {
         }
         Relationships: []
       }
+      workspace_file_topics: {
+        Row: {
+          file_id: string
+          topic_id: string
+        }
+        Insert: {
+          file_id: string
+          topic_id: string
+        }
+        Update: {
+          file_id?: string
+          topic_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "workspace_file_topics_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_file_topics_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_file_topics_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vmarketing_staff_profiles"
+            referencedColumns: ["profile_image_file_id"]
+          },
+          {
+            foreignKeyName: "workspace_file_topics_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_subject_images"
+            referencedColumns: ["file_id"]
+          },
+          {
+            foreignKeyName: "workspace_file_topics_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_file_topics_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_subject_images"
+            referencedColumns: ["file_id"]
+          },
+          {
+            foreignKeyName: "workspace_file_topics_topic_id_fkey"
+            columns: ["topic_id"]
+            isOneToOne: false
+            referencedRelation: "topics"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_file_topics_topic_id_fkey"
+            columns: ["topic_id"]
+            isOneToOne: false
+            referencedRelation: "vstaff_flashcard_topics"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_file_topics_topic_id_fkey"
+            columns: ["topic_id"]
+            isOneToOne: false
+            referencedRelation: "vstaff_flashcard_topics"
+            referencedColumns: ["topic_id"]
+          },
+          {
+            foreignKeyName: "workspace_file_topics_topic_id_fkey"
+            columns: ["topic_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_flashcard_topics"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_file_topics_topic_id_fkey"
+            columns: ["topic_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_flashcard_topics"
+            referencedColumns: ["topic_id"]
+          },
+          {
+            foreignKeyName: "workspace_file_topics_topic_id_fkey"
+            columns: ["topic_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_topics"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_file_topics_topic_id_fkey"
+            columns: ["topic_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_topics"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      workspace_files: {
+        Row: {
+          file_id: string
+          folder_id: string | null
+          managed_upload: boolean
+          ready_at: string | null
+        }
+        Insert: {
+          file_id: string
+          folder_id?: string | null
+          managed_upload?: boolean
+          ready_at?: string | null
+        }
+        Update: {
+          file_id?: string
+          folder_id?: string | null
+          managed_upload?: boolean
+          ready_at?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "workspace_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: true
+            referencedRelation: "files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: true
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: true
+            referencedRelation: "vmarketing_staff_profiles"
+            referencedColumns: ["profile_image_file_id"]
+          },
+          {
+            foreignKeyName: "workspace_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_subject_images"
+            referencedColumns: ["file_id"]
+          },
+          {
+            foreignKeyName: "workspace_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: true
+            referencedRelation: "vtutor_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: true
+            referencedRelation: "vtutor_subject_images"
+            referencedColumns: ["file_id"]
+          },
+          {
+            foreignKeyName: "workspace_files_folder_id_fkey"
+            columns: ["folder_id"]
+            isOneToOne: false
+            referencedRelation: "notes_folders"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_files_folder_id_fkey"
+            columns: ["folder_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_documentation_folders"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      workspace_skill_revisions: {
+        Row: {
+          approved_at: string
+          approved_by: string
+          content: Json
+          description: string
+          document_id: string
+          document_revision: number
+          id: string
+          revoked_at: string | null
+          title: string
+        }
+        Insert: {
+          approved_at?: string
+          approved_by: string
+          content: Json
+          description: string
+          document_id: string
+          document_revision: number
+          id: string
+          revoked_at?: string | null
+          title: string
+        }
+        Update: {
+          approved_at?: string
+          approved_by?: string
+          content?: Json
+          description?: string
+          document_id?: string
+          document_revision?: number
+          id?: string
+          revoked_at?: string | null
+          title?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "workspace_skill_revisions_approved_by_fkey"
+            columns: ["approved_by"]
+            isOneToOne: false
+            referencedRelation: "staff"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_skill_revisions_approved_by_fkey"
+            columns: ["approved_by"]
+            isOneToOne: false
+            referencedRelation: "vmarketing_staff_profiles"
+            referencedColumns: ["staff_id"]
+          },
+          {
+            foreignKeyName: "workspace_skill_revisions_approved_by_fkey"
+            columns: ["approved_by"]
+            isOneToOne: false
+            referencedRelation: "vtutor_pay_tier_profile"
+            referencedColumns: ["staff_id"]
+          },
+          {
+            foreignKeyName: "workspace_skill_revisions_approved_by_fkey"
+            columns: ["approved_by"]
+            isOneToOne: false
+            referencedRelation: "vtutor_profile"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_skill_revisions_document_id_fkey"
+            columns: ["document_id"]
+            isOneToOne: false
+            referencedRelation: "notes_documents"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_skill_revisions_document_id_fkey"
+            columns: ["document_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_documentation_documents"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Views: {
       ucat_public_question_counts_cache: {
@@ -29764,6 +30119,56 @@ export type Database = {
           },
         ]
       }
+      vadmin_workspace_files: {
+        Row: {
+          bucket: string | null
+          created_at: string | null
+          deleted_at: string | null
+          external_url: string | null
+          filename: string | null
+          folder_id: string | null
+          id: string | null
+          managed_upload: boolean | null
+          mimetype: string | null
+          size_bytes: number | null
+          storage_path: string | null
+          storage_provider: string | null
+          teaching_resource: boolean | null
+          updated_at: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "workspace_files_folder_id_fkey"
+            columns: ["folder_id"]
+            isOneToOne: false
+            referencedRelation: "notes_folders"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_files_folder_id_fkey"
+            columns: ["folder_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_documentation_folders"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      vadmin_workspace_items: {
+        Row: {
+          created_at: string | null
+          deleted_at: string | null
+          folder_id: string | null
+          id: string | null
+          is_agent_skill: boolean | null
+          kind: string | null
+          mimetype: string | null
+          name: string | null
+          search_vector: unknown
+          size_bytes: number | null
+          updated_at: string | null
+        }
+        Relationships: []
+      }
       vinternal_student_billing_customers: {
         Row: {
           is_primary: boolean | null
@@ -30044,6 +30449,13 @@ export type Database = {
             columns: ["image_file_id"]
             isOneToOne: false
             referencedRelation: "files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "flashcards_image_file_id_fkey"
+            columns: ["image_file_id"]
+            isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
             referencedColumns: ["id"]
           },
           {
@@ -30528,6 +30940,13 @@ export type Database = {
             columns: ["image_file_id"]
             isOneToOne: false
             referencedRelation: "files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "flashcards_image_file_id_fkey"
+            columns: ["image_file_id"]
+            isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
             referencedColumns: ["id"]
           },
           {
@@ -32066,6 +32485,13 @@ export type Database = {
             foreignKeyName: "sessions_files_file_id_fkey"
             columns: ["file_id"]
             isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sessions_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
             referencedRelation: "vmarketing_staff_profiles"
             referencedColumns: ["profile_image_file_id"]
           },
@@ -32845,6 +33271,13 @@ export type Database = {
             columns: ["file_id"]
             isOneToOne: false
             referencedRelation: "files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "topics_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
             referencedColumns: ["id"]
           },
           {
@@ -33723,6 +34156,13 @@ export type Database = {
             columns: ["file_id"]
             isOneToOne: false
             referencedRelation: "files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_learning_module_blocks_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
             referencedColumns: ["id"]
           },
           {
@@ -39437,6 +39877,13 @@ export type Database = {
             foreignKeyName: "print_jobs_file_id_fkey"
             columns: ["file_id"]
             isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "print_jobs_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
             referencedRelation: "vmarketing_staff_profiles"
             referencedColumns: ["profile_image_file_id"]
           },
@@ -39522,6 +39969,13 @@ export type Database = {
             columns: ["profile_image_file_id"]
             isOneToOne: false
             referencedRelation: "files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "staff_profile_image_file_id_fkey"
+            columns: ["profile_image_file_id"]
+            isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
             referencedColumns: ["id"]
           },
           {
@@ -39772,6 +40226,13 @@ export type Database = {
             columns: ["file_id"]
             isOneToOne: false
             referencedRelation: "files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sessions_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
             referencedColumns: ["id"]
           },
           {
@@ -40888,6 +41349,13 @@ export type Database = {
             foreignKeyName: "teaching_documents_file_id_fkey"
             columns: ["file_id"]
             isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "teaching_documents_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
             referencedRelation: "vmarketing_staff_profiles"
             referencedColumns: ["profile_image_file_id"]
           },
@@ -41369,6 +41837,13 @@ export type Database = {
             columns: ["file_id"]
             isOneToOne: false
             referencedRelation: "files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "topics_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
             referencedColumns: ["id"]
           },
           {
@@ -42968,6 +43443,13 @@ export type Database = {
             columns: ["file_id"]
             isOneToOne: false
             referencedRelation: "files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_learning_module_blocks_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
             referencedColumns: ["id"]
           },
           {
@@ -48488,6 +48970,10 @@ export type Database = {
         Args: { p_artifact_id: string }
         Returns: undefined
       }
+      finish_workspace_file: {
+        Args: { p_id: string; p_staff_id: string }
+        Returns: undefined
+      }
       flashcard_optimizer_candidates: {
         Args: { p_now?: string }
         Returns: {
@@ -49336,6 +49822,17 @@ export type Database = {
         }
         Returns: string
       }
+      publish_workspace_skill: {
+        Args: {
+          p_description: string
+          p_document_id: string
+          p_expected_revision: number
+          p_expected_skill_id?: string
+          p_id: string
+          p_staff_id: string
+        }
+        Returns: undefined
+      }
       purge_expired_admin_shift_session_tombstones: {
         Args: never
         Returns: number
@@ -49649,6 +50146,17 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      reserve_workspace_file: {
+        Args: {
+          p_folder_id?: string
+          p_id: string
+          p_mime: string
+          p_name: string
+          p_size: number
+          p_staff_id: string
+        }
+        Returns: undefined
+      }
       resolve_merged_student_id: {
         Args: { p_student_id: string }
         Returns: string
@@ -49688,6 +50196,10 @@ export type Database = {
       retire_student: { Args: { p_student_id: string }; Returns: Json }
       retire_student_identity: {
         Args: { p_staff_id: string; p_student_id: string }
+        Returns: undefined
+      }
+      revoke_workspace_skill: {
+        Args: { p_document_id: string; p_id: string }
         Returns: undefined
       }
       rollover_due_ucat_study_plan_tasks: {
@@ -49983,6 +50495,10 @@ export type Database = {
           p_wording: string
           p_wording_version: string
         }
+        Returns: undefined
+      }
+      set_workspace_file_trash: {
+        Args: { p_id: string; p_trash: boolean }
         Returns: undefined
       }
       staff_full_name_lower: {
