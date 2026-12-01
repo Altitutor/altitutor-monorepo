@@ -140,7 +140,7 @@ describe('SessionDetailsTab', () => {
     });
 
     expect(screen.getByText('Subject')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Mathematics' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Subject' })).toHaveTextContent('Mathematics');
     expect(screen.queryByText('Class')).not.toBeInTheDocument();
 
     const form = container.querySelector('#session-edit-form');

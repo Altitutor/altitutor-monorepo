@@ -50,6 +50,9 @@ let mockAdminShiftId: string | null = null;
 let mockHasTutorLog = false;
 let mockDetailsProps: ComponentProps<typeof SessionDetailsTab>;
 
+jest.mock("@/shared/contexts/QuickActionsContext", () => ({
+  useQuickActions: () => ({ openEditSession: jest.fn() }),
+}));
 jest.mock("next/navigation", () => ({ useRouter: () => ({ push: mockPush }) }));
 jest.mock("@altitutor/ui", () => ({
   Button: ({

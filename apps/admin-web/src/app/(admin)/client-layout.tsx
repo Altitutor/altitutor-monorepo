@@ -31,6 +31,8 @@ import { SidebarPreferencesDialog } from '@/features/sidebar/SidebarPreferencesD
 import { defaultSidebarPreferences, orderSidebarEntries, setSidebarVisibility, sidebarChildKey, sidebarEntries, sidebarPreferencesSchema, type SidebarPreferences } from '@/features/sidebar/preferences';
 import { cn, navLinkActiveStyles, navLinkInactiveStyles } from '@/shared/utils/index';
 import { ScrollArea } from '@altitutor/ui';
+import { EditSessionDialog } from "@/features/sessions/components/EditSessionDialog";
+import { PersonEmailDialog } from "@/features/email/components/PersonEmailDialog";
 import { QuickActionsProvider, useQuickActions } from '@/shared/contexts/QuickActionsContext';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useToast } from '@altitutor/ui';
@@ -589,6 +591,10 @@ function QuickActionDialogs({ onlyWhenOpen = false }: { onlyWhenOpen?: boolean }
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const {
+    editSessionId,
+    closeEditSession,
+    emailRecipient,
+    closePersonEmail,
     bookingSessionType,
     isBookingModalOpen,
     bookingPrefill,
@@ -620,11 +626,13 @@ function QuickActionDialogs({ onlyWhenOpen = false }: { onlyWhenOpen?: boolean }
   if (!currentStaff?.id || (onlyWhenOpen && ![
     isTutorLogModalOpen, isLogAbsenceDialogOpen, isLogStaffAbsenceDialogOpen,
     isAnnouncementsModalOpen, isBookingModalOpen, isCreateTaskDialogOpen,
-    isCreateIssueDialogOpen, isCreateProjectDialogOpen, isCheckInModalOpen,
+    isCreateIssueDialogOpen, isCreateProjectDialogOpen, isCheckInModalOpen, editSessionId, emailRecipient,
   ].some(Boolean))) return null;
 
   return (
     <>
+      {editSessionId && <EditSessionDialog key={editSessionId} id={editSessionId} onClose={closeEditSession} />}
+      {emailRecipient && <PersonEmailDialog key={emailRecipient} recipient={emailRecipient} onClose={closePersonEmail} />}
       <LogSessionModal
         isOpen={isTutorLogModalOpen}
         onClose={closeTutorLogModal}
