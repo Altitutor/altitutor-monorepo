@@ -53,6 +53,7 @@ interface BaseActionsMenuProps {
 
 interface StudentActionsMenuProps extends BaseActionsMenuProps {
   type: "student";
+  emailRecipient?: string | null;
   onEditDetails: () => void;
   onPasswordResetOrRegistration?: () => void;
   passwordResetLabel?: string;
@@ -72,6 +73,7 @@ interface StudentActionsMenuProps extends BaseActionsMenuProps {
 
 interface StaffActionsMenuProps extends BaseActionsMenuProps {
   type: "staff";
+  emailRecipient?: string | null;
   onEditDetails: () => void;
   onPasswordResetOrRegistration?: () => void;
   passwordResetLabel?: string;
@@ -126,6 +128,7 @@ interface AdminShiftActionsMenuProps extends BaseActionsMenuProps {
 
 interface ParentActionsMenuProps extends BaseActionsMenuProps {
   type: "parent";
+  emailRecipient?: string | null;
   students?: ReadonlyArray<{ id: string; name: string }>;
   onEditDetails?: () => void;
   onDelete?: () => void;
@@ -346,6 +349,7 @@ export function ActionsMenu(props: ActionsMenuProps) {
   ) : null;
 
   const canAddRelatedWork = reference && !["task", "project", "issue"].includes(props.type);
+  const emailRecipient = "emailRecipient" in props ? props.emailRecipient?.trim() : undefined;
   const commonActions = recordMenuActions(props, {
     messageStudents: () => { void openBulkMembers('student'); },
     messageStaff: () => { void openBulkMembers('staff'); },
@@ -361,6 +365,7 @@ export function ActionsMenu(props: ActionsMenuProps) {
         }
       : undefined,
     messageDisabled: messageAction.isOpening,
+    email: emailRecipient ? () => quickActions.openPersonEmail(emailRecipient) : undefined,
     addIssue: canAddRelatedWork
       ? () => quickActions.openCreateIssueDialog(reference)
       : undefined,

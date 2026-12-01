@@ -347,6 +347,7 @@ export function ParentsTable({ onRefresh: _onRefresh }: ParentsTableProps = {}) 
                       <ActionsMenu
                         menuOnly
                         type="parent"
+                        emailRecipient={parent.email}
                         students={students.map((student) => ({ id: student.id, name: `${student.first_name ?? ""} ${student.last_name ?? ""}`.trim() }))}
                         entityId={parent.id}
                         copyTagDisplayText={`${parent.first_name || ''} ${parent.last_name || ''}`.trim()}

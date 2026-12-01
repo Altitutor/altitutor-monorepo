@@ -80,6 +80,7 @@ export interface SmartDatePickerPillProps {
 }
 
 export interface SmartDatePickerFieldProps {
+  id?: string;
   value: string | null | undefined;
   onChange: (value: string | null) => void;
   onBlur?: () => void;
@@ -450,6 +451,7 @@ export function SmartDatePickerPill({
 }
 
 export function SmartDatePickerField({
+  id,
   value,
   onChange,
   onBlur,
@@ -496,6 +498,7 @@ export function SmartDatePickerField({
       inputPlaceholder={inputPlaceholder}
     >
       <button
+        id={id}
         type="button"
         disabled={disabled}
         className={cn(

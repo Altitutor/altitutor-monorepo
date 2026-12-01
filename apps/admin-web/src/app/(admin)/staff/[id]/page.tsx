@@ -229,6 +229,7 @@ export default function StaffDetailPage(props: { params: Promise<{ id: string }>
         <FormResponseCommands record={{ type: "staff", id: staffMember.id, title: `${staffMember.first_name ?? ""} ${staffMember.last_name ?? ""}`.trim() }} />
         <ActionsMenu
           type="staff"
+          emailRecipient={staffMember.email}
           entityId={staffMember.id}
           copyTagDisplayText={`${staffMember.first_name || ''} ${staffMember.last_name || ''}`.trim()}
           {...staffActions}

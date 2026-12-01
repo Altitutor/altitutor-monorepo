@@ -39,6 +39,7 @@ type CommonActions = {
   copy?: () => void;
   message?: () => void;
   messageDisabled?: boolean;
+  email?: () => void;
   messageStudents?: () => void;
   messageStaff?: () => void;
   bulkMessageDisabled?: boolean;
@@ -77,6 +78,7 @@ export function recordMenuActions(
   add("message", "Message", MessageSquare, common.message, {
     disabled: common.messageDisabled,
   });
+  add("email", "Email", Mail, common.email);
   if (props.type === "class" || props.type === "session") {
     add(
       "message-students",
