@@ -17,6 +17,8 @@ import { RichTextTemplateRecordActions } from '@/features/rich-text-templates/co
 beforeAll(() => {
   global.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
   Element.prototype.scrollIntoView = jest.fn();
+  Range.prototype.getClientRects ??= () => document.body.getClientRects();
+  Range.prototype.getBoundingClientRect ??= () => document.body.getBoundingClientRect();
 });
 jest.mock("next/navigation", () => ({
   usePathname: () => window.location.pathname,

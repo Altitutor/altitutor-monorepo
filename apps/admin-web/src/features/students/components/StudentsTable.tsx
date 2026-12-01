@@ -129,6 +129,7 @@ function StudentRowActions({
     <ActionsMenu
       menuOnly
       type="student"
+      emailRecipient={student.email}
       entityId={student.id}
       copyTagDisplayText={`${student.first_name || ''} ${student.last_name || ''}`.trim()}
       {...studentActions}

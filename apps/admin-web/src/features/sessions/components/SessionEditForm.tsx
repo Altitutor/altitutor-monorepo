@@ -154,10 +154,11 @@ export function SessionEditForm({
             name="date"
             render={({ field }) => (
               <SmartDatePickerField
+                id={`${formId}-date`}
                 value={field.value}
                 onChange={(value) => field.onChange(value ?? '')}
                 onBlur={field.onBlur}
-                className={isUpdating ? 'pointer-events-none opacity-50' : undefined}
+                disabled={isUpdating}
               />
             )}
           />
@@ -268,6 +269,11 @@ export function SessionEditForm({
                         subjectId={formSubjectId ?? null}
                         placeholder="Select class"
                         disabled={isUpdating}
+                        trigger={
+                          <SearchableSelectFieldTrigger id={`${formId}-class`} disabled={isUpdating}>
+                            {displayClass?.long_name?.trim() ?? displayClass?.short_name ?? displayClass?.id ?? 'Select class'}
+                          </SearchableSelectFieldTrigger>
+                        }
                       />
                     )}
                   />
