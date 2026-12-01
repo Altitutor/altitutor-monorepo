@@ -123,7 +123,7 @@ export function WorkspaceEditorPrototype({ editor, variant }: { editor: Editor; 
   function spreadsheetGrid() {
     return (
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[35rem] table-fixed text-sm">
+        <table className="w-full min-w-[29rem] table-fixed text-sm">
           <thead className="bg-muted/50 text-xs text-muted-foreground">
             <tr><th aria-label="Row" className="w-11 border-b border-r" />
               {['A', 'B', 'C', 'D', 'E'].map(column => <th key={column} scope="col" className="border-b border-r py-2 font-medium">{column}</th>)}
@@ -177,8 +177,6 @@ export function WorkspaceEditorPrototype({ editor, variant }: { editor: Editor; 
     <main className="flex min-h-full flex-col bg-background">
       <header className={adminPageHeaderClass}>
         <div className="flex min-w-0 items-center gap-3 text-sm">
-          <Link href="/files" className="text-muted-foreground hover:text-foreground">Files</Link>
-          <ChevronRight className="size-3 shrink-0 text-muted-foreground" />
           <Icon className="size-4 shrink-0 text-muted-foreground" />
           <h1 className="truncate font-semibold">{title}</h1>
         </div>
@@ -222,11 +220,11 @@ export function WorkspaceEditorPrototype({ editor, variant }: { editor: Editor; 
         </aside>}
       </div>
       <nav aria-label="Prototype options" className="fixed bottom-5 left-1/2 z-50 flex -translate-x-1/2 items-center gap-1 rounded-full border bg-foreground px-2 py-1.5 text-background shadow-lg">
-        <Button type="button" aria-label="Previous design" size="icon" variant="ghost" className="size-7" onClick={changeVariant}>
+        <Button type="button" aria-label="Previous design" size="icon" variant="ghost" className="size-7 text-background hover:bg-background/10 hover:text-background" onClick={changeVariant}>
           <ArrowLeft className="size-4" />
         </Button>
         <span className="whitespace-nowrap px-2 text-xs font-medium">{sidebar ? 'Context sidebars' : 'Table first'}</span>
-        <Button type="button" aria-label="Next design" size="icon" variant="ghost" className="size-7" onClick={changeVariant}>
+        <Button type="button" aria-label="Next design" size="icon" variant="ghost" className="size-7 text-background hover:bg-background/10 hover:text-background" onClick={changeVariant}>
           <ArrowRight className="size-4" />
         </Button>
         <span className="ml-1 border-l border-background/30 px-2">
