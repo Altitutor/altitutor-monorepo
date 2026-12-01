@@ -40,9 +40,8 @@ export function filterAndSortPages(pages: CommandPalettePage[], query: string): 
 export function filterItemsByType(
   items: CommandPaletteItem[],
   filterTypes: FilterType[],
-  allFilterTypes: FilterType[],
 ): CommandPaletteItem[] {
-  if (filterTypes.length === 0 || filterTypes.length >= allFilterTypes.length) {
+  if (filterTypes.length === 0) {
     return items;
   }
 
