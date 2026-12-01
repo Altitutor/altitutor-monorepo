@@ -51,7 +51,7 @@ export async function GET(request: NextRequest) {
 
     const { data: student, error: studentError } = await supabaseAdmin
       .from('students')
-      .select('id, first_name, last_name, email, phone, school, curriculum, year_level, status, user_id')
+      .select('id, first_name, last_name, email, phone, school, curriculum, year_level, status, user_id, registration_contact_details')
       .eq('id', studentId)
       .maybeSingle();
 
@@ -122,6 +122,7 @@ export async function GET(request: NextRequest) {
       })
       .filter((s): s is NonNullable<typeof s> => s !== null) || [];
 
+    const intake = student.registration_contact_details as {student_phone?: string; parents?: Array<{id: string; phone: string}>} | null;
     return NextResponse.json({
       valid: true,
       alreadyRegistered: false,
@@ -132,7 +133,7 @@ export async function GET(request: NextRequest) {
         first_name: student.first_name,
         last_name: student.last_name,
         email: student.email || '',
-        phone: student.phone || '',
+        phone: intake?.student_phone || student.phone || '',
         school: student.school || '',
         curriculum: student.curriculum || '',
         year_level: student.year_level || null,
@@ -144,7 +145,7 @@ export async function GET(request: NextRequest) {
             first_name: String(p.first_name),
             last_name: String(p.last_name),
             email: 'email' in p ? String(p.email || '') : '',
-            phone: 'phone' in p ? String(p.phone || '') : '',
+            phone: intake?.parents?.find(parent => parent.id === String(p.id))?.phone || ('phone' in p ? String(p.phone || '') : ''),
           };
         }
         return { id: '', first_name: '', last_name: '', email: '', phone: '' };

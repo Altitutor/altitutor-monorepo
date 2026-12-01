@@ -23,6 +23,7 @@ interface StudentParentsEditorProps {
   value: StudentParentDraft[];
   onChange: (value: StudentParentDraft[]) => void;
   disabled?: boolean;
+  errors?: Array<{email?: string; phone?: string}>;
   showSkip?: boolean;
   skipped?: boolean;
   onSkippedChange?: (skipped: boolean) => void;
@@ -32,6 +33,7 @@ export function StudentParentsEditor({
   value,
   onChange,
   disabled = false,
+  errors,
   showSkip = false,
   skipped = false,
   onSkippedChange,
@@ -157,10 +159,13 @@ export function StudentParentsEditor({
                               onChange={(e) => handleUpdate(index, { email: e.target.value })}
                               disabled={disabled}
                             />
+                            {errors?.[index]?.email && <p role="alert" className="text-sm text-destructive">{errors[index].email}</p>}
                           </div>
                           <div className="space-y-2">
                             <Label htmlFor={`student-parent-${index}-phone`}>Phone</Label>
                             <PhoneInput
+                              id={`student-parent-${index}-phone`}
+                              error={errors?.[index]?.phone}
                               value={draft.phone || ''}
                               onChange={(phone) => handleUpdate(index, { phone: phone || null })}
                               disabled={disabled}

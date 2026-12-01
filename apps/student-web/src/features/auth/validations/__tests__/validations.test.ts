@@ -8,6 +8,9 @@ import {
 } from '../index';
 
 describe('loginSchema', () => {
+  it('rejects fewer than six characters at login entry', () => {
+    expect(loginSchema.safeParse({email: 'test@example.com', password: 'short'}).success).toBe(false);
+  });
   it('should validate valid login data', () => {
     expect(() =>
       loginSchema.parse({ email: 'test@example.com', password: 'password123' })
@@ -97,44 +100,28 @@ describe('resetPasswordSchema', () => {
     ).toThrow();
   });
 
-  it('should reject password without uppercase', () => {
-    expect(() =>
-      resetPasswordSchema.parse({
-        password: 'password123',
-        confirmPassword: 'password123',
-      })
-    ).toThrow();
+  it.each(['simple', 'ABCDEF', '123456'])('accepts the same six-character policy for reset: %s', (password) => {
+    expect(resetPasswordSchema.safeParse({password, confirmPassword: password}).success).toBe(true);
+  });
+  it('rejects fewer than six characters on reset', () => {
+    expect(resetPasswordSchema.safeParse({password: 'short', confirmPassword: 'short'}).success).toBe(false);
   });
 
-  it('should reject password without lowercase', () => {
-    expect(() =>
-      resetPasswordSchema.parse({
-        password: 'PASSWORD123',
-        confirmPassword: 'PASSWORD123',
-      })
-    ).toThrow();
-  });
-
-  it('should reject password without number', () => {
-    expect(() =>
-      resetPasswordSchema.parse({
-        password: 'PasswordOnly',
-        confirmPassword: 'PasswordOnly',
-      })
-    ).toThrow();
-  });
-
-  it('should reject password shorter than 8 characters', () => {
-    expect(() =>
-      resetPasswordSchema.parse({
-        password: 'Pass1',
-        confirmPassword: 'Pass1',
-      })
-    ).toThrow();
-  });
 });
 
 describe('registrationSchema', () => {
+  it('rejects a malformed phone at the student entry schema', () => {
+    const result = registrationSchema.safeParse({ ...validRegistrationData,
+      student: { ...validRegistrationData.student, phone: 'not-a-phone' } });
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error.issues.some(issue => issue.path.join('.') === 'student.phone')).toBe(true);
+  });
+  it('normalizes Australian local numbers consistently', () => {
+    const result = registrationSchema.parse({ ...validRegistrationData,
+      student: { ...validRegistrationData.student, phone: '0412 345 678' } });
+    expect(result.student.phone).toBe('+61412345678');
+  });
+
   const validSubjectId = '550e8400-e29b-41d4-a716-446655440000';
 
   const validRegistrationData = {

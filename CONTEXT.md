@@ -2,6 +2,11 @@
 
 ## Student relationships
 
+- **Contact submission** — The contact details a person supplies during booking or In-person registration. Family members may share these details; a match suggests review and does not establish identity or change who can access an existing record.
+
+- **Login email** — The email address used to sign into a person's Altitutor account. It may differ from their family's contact email; one Student login does not represent multiple children.
+
+
 - **Student merge** — An administrator-confirmed consolidation of records that represent the same person into one retained Student, preserving their history and explicitly resolving conflicting details. Matching names or contact details suggest review but do not establish that two records represent the same person.
   _Avoid_: Automatic deduplication, deleting a duplicate
 

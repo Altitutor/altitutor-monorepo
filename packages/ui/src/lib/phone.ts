@@ -1,17 +1,11 @@
-import { isValidPhoneNumber, parsePhoneNumber } from 'libphonenumber-js';
+import { getCountries, getCountryCallingCode, parsePhoneNumberFromString } from 'libphonenumber-js';
 
 /** True when the value is empty or only a bare country calling code (e.g. "+61"). */
 export function isPhoneCountryCodeOnly(value: string | undefined): boolean {
   const trimmed = value?.trim();
   if (!trimmed) return true;
 
-  try {
-    const parsed = parsePhoneNumber(trimmed);
-    if (!parsed) return true;
-    return parsed.nationalNumber.length === 0;
-  } catch {
-    return true;
-  }
+  return /^\+\d{1,3}$/.test(trimmed) && getCountries().some(country => '+' + getCountryCallingCode(country) === trimmed);
 }
 
 export interface PhoneValidationResult {
@@ -31,19 +25,9 @@ export function validateOptionalPhoneE164(
     return { phone: null };
   }
 
-  if (!isValidPhoneNumber(trimmed)) {
-    return {
-      phone: null,
-      error: 'Enter a valid phone number, or leave the field blank.',
-    };
-  }
-
-  const parsed = parsePhoneNumber(trimmed);
-  if (!parsed) {
-    return {
-      phone: null,
-      error: 'Enter a valid phone number, or leave the field blank.',
-    };
+  const parsed = parsePhoneNumberFromString(trimmed, 'AU');
+  if (!parsed?.isValid()) {
+    return { phone: null, error: 'Enter a valid phone number, including its country code.' };
   }
 
   return { phone: parsed.format('E.164') };

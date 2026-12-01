@@ -1,3 +1,4 @@
+import { optionalPhoneSchema } from '@/features/auth/validations/phone';
 import { captureApiError } from '@/lib/sentry/capture-api-error';
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSupabaseAdmin } from '@/shared/lib/supabase/server';
@@ -50,6 +51,12 @@ function checkRateLimit(ip: string, email: string): { allowed: boolean; error?: 
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
+    for (const field of ['student_phone', 'parent_phone']) {
+      if (body.skip_parent_details && field === 'parent_phone') continue;
+      const phone = optionalPhoneSchema.safeParse(body[field] || '');
+      if (!phone.success) return NextResponse.json({error: 'Enter a valid phone number', field}, {status: 400});
+      body[field] = phone.data;
+    }
     const ip = request.headers.get('x-forwarded-for')?.split(',')[0] || 
                request.headers.get('x-real-ip') || 
                'unknown';

@@ -161,7 +161,7 @@ export function ResetPasswordForm() {
                 </FormControl>
                 <FormMessage />
                 <p className="text-xs text-muted-foreground">
-                  Password must be at least 8 characters with uppercase, lowercase, and a number
+                  Password must be at least 6 characters
                 </p>
               </FormItem>
             )}

@@ -5,6 +5,7 @@ import type { Database } from "@altitutor/shared";
 import { createClient } from "@supabase/supabase-js";
 import { NextRequest } from "next/server";
 import { POST } from "./route";
+import { POST as checkDetails } from "../check-details/route";
 
 // Ordinary unit runs skip these contracts. The guarded runner supplies local keys.
 const ownedDatabase =
@@ -53,12 +54,13 @@ async function registrationFixture(sharedEmail = true) {
     });
   expect(paymentError).toBeNull();
 
-  function complete(includePassword = true) {
+  function complete(includePassword = true, loginEmail = email) {
     return POST(
       new NextRequest("http://localhost/api/register/complete", {
         method: "POST",
         body: JSON.stringify({
           token,
+          login_email: loginEmail,
           student: {
             first_name: "Registered",
             last_name: "Student",
@@ -151,6 +153,31 @@ async function registrationFixture(sharedEmail = true) {
         expect(data.user?.id).toBe(intended?.user_id);
       },
     );
+
+    it('checks an occupied family email before payment and registers with a separate login email', async () => {
+      const fixture = await registrationFixture(true);
+      const { data: existing, error } = await fixture.admin.auth.admin.createUser({
+        email: fixture.email, password, email_confirm: true,
+        user_metadata: {registration_student_id: 'defer-untrusted-email-matching'},
+      });
+      expect(error).toBeNull();
+      const blocked = await checkDetails(new NextRequest('http://localhost/api/register/check-details', {
+        method: 'POST', body: JSON.stringify({token: fixture.token, login_email: fixture.email}),
+      }));
+      expect(await blocked.json()).toEqual({available: false});
+      const loginEmail = `login-${randomUUID()}@example.test`;
+      const response = await fixture.complete(true, loginEmail);
+      expect({status: response.status, result: await response.json()}).toMatchObject({status: 200, result: {success: true}});
+      const intended = await fixture.readStudent();
+      const loginClient = createClient<Database>(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {auth: {persistSession: false, autoRefreshToken: false}});
+      const login = await loginClient.auth.signInWithPassword({email: loginEmail, password});
+      expect(login.error).toBeNull();
+      expect(login.data.user?.id).toBe(intended?.user_id);
+      expect(intended?.user_id).not.toBe(existing.user?.id);
+      const {data: contact} = await fixture.admin.from('students').select('email').eq('id',fixture.intendedId).single();
+      expect(contact?.email).toBe(fixture.email);
+      expect(await fixture.readStudent(fixture.unrelatedId)).toMatchObject({user_id: null, status: 'TRIAL'});
+    });
 
     it.each([false, true])("retains an existing UCAT login and relationship (passwordless: %s)", async (passwordless) => {
       const fixture = await registrationFixture(false);
@@ -433,7 +460,7 @@ async function registrationFixture(sharedEmail = true) {
       expect({
         status: response.status,
         body: await response.json(),
-      }).toMatchObject({ status: 409, body: { code: "account_exists" } });
+      }).toMatchObject({ status: 409, body: { code: "login_email_unavailable" } });
       expect(await fixture.readStudent()).toMatchObject({
         user_id: null,
         status: "TRIAL",

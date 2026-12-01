@@ -78,6 +78,11 @@ export function RegistrationStep5Confirm({
             <div className="text-muted-foreground">Email:</div>
             <div>{formData.student.email}</div>
             
+            {formData.login_email && formData.login_email !== formData.student.email && <>
+              <div className="text-muted-foreground">Login email:</div>
+              <div>{formData.login_email}</div>
+            </>}
+
             <div className="text-muted-foreground">Phone:</div>
             <div>{formData.student.phone}</div>
             

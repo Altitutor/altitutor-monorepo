@@ -122,7 +122,6 @@ export function RegistrationStep2ParentDetails({
                         error={form.formState.errors.parents?.[index]?.phone?.message}
                       />
                     </FormControl>
-                    <FormMessage />
                   </FormItem>
                 )}
               />

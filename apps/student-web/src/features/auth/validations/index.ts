@@ -1,8 +1,9 @@
 import { z } from 'zod';
+import { requiredPhoneSchema } from './phone';
 
 export const loginSchema = z.object({
   email: z.string().email('Please enter a valid email address'),
-  password: z.string().min(1, 'Please enter your password'),
+  password: z.string().min(6, 'Password must be at least 6 characters'),
 });
 
 export const forgotPasswordSchema = z.object({
@@ -22,12 +23,7 @@ export const acceptInviteSchema = z
 
 export const resetPasswordSchema = z
   .object({
-    password: z
-      .string()
-      .min(8, 'Password must be at least 8 characters')
-      .regex(/[A-Z]/, 'Password must contain at least one uppercase letter')
-      .regex(/[a-z]/, 'Password must contain at least one lowercase letter')
-      .regex(/[0-9]/, 'Password must contain at least one number'),
+    password: z.string().min(6, 'Password must be at least 6 characters'),
     confirmPassword: z.string(),
   })
   .refine((data) => data.password === data.confirmPassword, {
@@ -37,11 +33,12 @@ export const resetPasswordSchema = z
 
 export const registrationSchema = z
   .object({
+    login_email: z.string().trim().email('Enter a valid login email').optional(),
     student: z.object({
       first_name: z.string().min(1, 'First name is required'),
       last_name: z.string().min(1, 'Last name is required'),
       email: z.string().email('Invalid email address'),
-      phone: z.string().min(1, 'Phone number is required'),
+      phone: requiredPhoneSchema,
       school: z.string().optional(),
       curriculum: z.enum(['SACE', 'IB', 'PRESACE', 'PRIMARY']).optional(),
       year_level: z.coerce.number<number>().int().min(0).max(13).optional(),
@@ -54,7 +51,7 @@ export const registrationSchema = z
           first_name: z.string().min(1, 'First name is required'),
           last_name: z.string().min(1, 'Last name is required'),
           email: z.string().email('Invalid email address'),
-          phone: z.string().min(1, 'Phone number is required'),
+          phone: requiredPhoneSchema,
         })
       )
       .min(1, 'At least one parent is required'),
@@ -80,9 +77,8 @@ export const registrationSchema = z
   })
   .refine(
     (data) => {
-      if (data.confirmPassword === undefined || data.confirmPassword === '') {
-        return true;
-      }
+      if (!data.password) return true;
+      if (!data.confirmPassword) return false;
       return data.password === data.confirmPassword;
     },
     {

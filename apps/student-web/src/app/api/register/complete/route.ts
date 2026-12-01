@@ -1,3 +1,5 @@
+import { z } from 'zod';
+import { optionalPhoneSchema } from '@/features/auth/validations/phone';
 import { captureApiError } from "@/lib/sentry/capture-api-error";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
@@ -39,6 +41,17 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const { token, student, parents, subject_ids, password, confirmPassword } =
       body;
+
+    const loginEmailResult = z.string().trim().email().safeParse(body.login_email || student?.email);
+    if (!loginEmailResult.success) return NextResponse.json({error: 'Enter a valid login email', code: 'login_email_unavailable'}, {status: 400});
+    const loginEmail = loginEmailResult.data;
+    for (const entry of [student, ...(Array.isArray(parents) ? parents : [])]) {
+      if (entry?.phone) {
+        const phone = optionalPhoneSchema.safeParse(entry.phone);
+        if (!phone.success) return NextResponse.json({error: 'Enter a valid phone number', code: 'invalid_phone'}, {status: 400});
+        entry.phone = phone.data;
+      }
+    }
 
     // Validate required fields
     const missingFields: string[] = [];
@@ -217,6 +230,12 @@ export async function POST(request: NextRequest) {
         },
         { status: 400 },
       );
+    }
+
+    if (!skipPassword) {
+      const {data: available, error: eligibilityError} = await supabaseAdmin.rpc('check_registration_login_email', {p_student_id: studentCheck.id, p_email: loginEmail});
+      if (eligibilityError) throw eligibilityError;
+      if (!available) return NextResponse.json({error: 'Use a different login email. You can keep your family contact email.', code: 'login_email_unavailable'}, {status: 409});
     }
 
     // Verify payment method exists before completing registration
@@ -400,7 +419,7 @@ export async function POST(request: NextRequest) {
     // Create auth user and link it to the student (normal flow)
     const { data: authData, error: createAuthError } =
       await supabaseAdmin.auth.admin.createUser({
-        email: student.email,
+        email: loginEmail,
         password: password!,
         email_confirm: true, // Auto-confirm email (Option A - confirm on link click)
         user_metadata: {
@@ -411,6 +430,7 @@ export async function POST(request: NextRequest) {
         },
         // Only this server may select the Student, after validating their link.
         app_metadata: {
+          registration_contact_email: student.email,
           registration_student_id: studentId,
         },
       });
@@ -426,8 +446,7 @@ export async function POST(request: NextRequest) {
         return NextResponse.json(
           {
             error: "An account with this email already exists",
-            code: "account_exists",
-            alreadyRegistered: true,
+            code: "login_email_unavailable",
           },
           { status: 409 },
         );
