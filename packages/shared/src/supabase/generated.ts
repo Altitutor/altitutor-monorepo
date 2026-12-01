@@ -519,6 +519,7 @@ export type Database = {
           kind: string
           promised_at: string | null
           promised_class: string | null
+          promised_day: string | null
           recipient_hash: string | null
           scope_hash: string
           sender_id: string | null
@@ -532,6 +533,7 @@ export type Database = {
           kind: string
           promised_at?: string | null
           promised_class?: string | null
+          promised_day?: string | null
           recipient_hash?: string | null
           scope_hash: string
           sender_id?: string | null
@@ -545,6 +547,7 @@ export type Database = {
           kind?: string
           promised_at?: string | null
           promised_class?: string | null
+          promised_day?: string | null
           recipient_hash?: string | null
           scope_hash?: string
           sender_id?: string | null

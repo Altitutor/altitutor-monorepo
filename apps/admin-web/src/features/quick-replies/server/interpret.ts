@@ -1,21 +1,20 @@
 import "server-only";
 import { createOpenAI } from "@ai-sdk/openai";
 import { generateText, Output } from "ai";
-import { interpretationSchema, type Interpretation } from "../suggestions";
+import { adelaideCalendarDate, interpretationSchema, type Interpretation } from "../suggestions";
 import type { loadQuickReplyContext } from "./context";
 
 type Context = NonNullable<Awaited<ReturnType<typeof loadQuickReplyContext>>>;
 const noInterpretation: Interpretation = { reply: null, action: null, followThrough: [] };
-const localDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "Australia/Adelaide", year: "numeric", month: "2-digit", day: "2-digit" });
 const absent = /\b(can(?:not|'t|’t) (?:make|attend)|won(?:'t|’t) (?:make|attend)|will be absent|miss(?:ing)? (?:the |my )?(?:class|session)|make[- ]up (?:class|session))\b/i;
 const enquiry = /\b(trial (?:session|class)|interested in (?:tutoring|lessons)|looking for (?:a tutor|tutoring))\b/i;
 
 function unambiguousAbsence(context: Context, message: Context["messages"][number], text: string) {
   if (context.students.length !== 1) return null;
-  const today = localDay.format(new Date(message.at));
+  const today = adelaideCalendarDate.format(new Date(message.at));
   const tomorrow = new Date(Date.parse(`${today}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
   const day = /\btomorrow\b/i.test(text) ? tomorrow : /\btoday\b/i.test(text) ? today : null;
-  const sessions = day ? context.sessions.filter((session) => localDay.format(new Date(session.startsAt)) === day) : [];
+  const sessions = day ? context.sessions.filter((session) => adelaideCalendarDate.format(new Date(session.startsAt)) === day) : [];
   return sessions.length === 1 ? sessions[0] : null;
 }
 
@@ -34,6 +33,7 @@ function fallback(context: Context, draft: string): Interpretation {
         sessionId: match.id,
         kind: generalPromise[1].toLowerCase().startsWith("log") ? "absence" : "replacement",
         promisedAt: null,
+        promisedDay: null,
         promisedClass: null,
       }],
     } : (context.parentEmailThreadId && absent.test(latest.text)
@@ -62,7 +62,7 @@ const instructions = [
   "If a staff draft is present, use it with the sender's latest request to interpret the next action. In that case return no reply.",
   "Apply the supplied staff procedures. Keep each reply consistent with the proposed action. Leave tutoring details out unless they are relevant to the sender.",
   "Only copy student and original session IDs from the supplied records. A session ID must belong to the selected student. If several children or sessions could match, leave the IDs null and use absence to request clarification. Use Adelaide local time relative to the message timestamp.",
-  "For follow-through only, interpret the most recent outgoing messages for a real promise to record an absence or book its replacement. Ignore completed confirmations, offers, general acknowledgements, or a promise cancelled or superseded by later correspondence. Use an ID from allowedOutboundIds for the specific promise, then include the original session ID and student ID. Set promisedAt only for an exact unambiguous replacement date and time, with ISO offset. Use promisedClass only for a clearly named class label copied from the outbound message. Exclude other promises or unresolved original sessions. Use an empty array when there are no verified candidates.",
+  "For follow-through only, interpret the most recent outgoing messages for a real promise to record an absence or book its replacement. Ignore completed confirmations, offers, general acknowledgements, or a promise cancelled or superseded by later correspondence. Use an ID from allowedOutboundIds for the specific promise, then include the original session ID and student ID. Set promisedAt only for an exact unambiguous replacement date and time, with ISO offset. Use promisedDay (YYYY-MM-DD in Adelaide) for an explicit replacement day with an unconfirmed time. Use promisedClass only for a clearly named class label copied from the outbound message. Exclude other promises or unresolved original sessions. Use an empty array when there are no verified candidates.",
 ].join("\n");
 
 function disambiguateStudent(context: Context, draft: string, result: Interpretation): Interpretation {

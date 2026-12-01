@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path to public, extensions;
-select plan(14);
+select plan(16);
 
 select ok(not has_function_privilege('authenticated', 'public.reserve_admin_quick_reply(text,text)', 'EXECUTE'),
   'portal clients cannot reserve billable model calls via PostgREST');
@@ -78,6 +78,30 @@ select is((select count(*)::integer from public.admin_quick_reply_follow_through
 select ok((select closed_at is null from public.admin_quick_reply_follow_through
   where scope_hash = repeat('d', 64) and source_id = 'correction'),
   'the corrected promise is the active commitment');
+
+do $date_only$
+declare
+  student_id uuid := gen_random_uuid();
+  session_id uuid := gen_random_uuid();
+  base jsonb := jsonb_build_object('scope_hash', repeat('e', 64), 'kind', 'replacement',
+    'student_id', student_id, 'session_id', session_id);
+begin
+  perform record_admin_reply_promise(base || jsonb_build_object(
+    'source_id', 'initial-time', 'source_at', now() - interval '2 days', 'promised_at', now() + interval '1 day'));
+  perform record_admin_reply_promise(base || jsonb_build_object(
+    'source_id', 'date-only', 'source_at', now() - interval '1 day', 'promised_day', current_date + 5));
+  update public.admin_quick_reply_follow_through set closed_at = now()
+    where scope_hash = repeat('e', 64) and source_id = 'date-only';
+  perform record_admin_reply_promise(base || jsonb_build_object(
+    'source_id', 'stale-unseen', 'source_at', now() - interval '36 hours', 'promised_at', now() + interval '4 days'));
+end;
+$date_only$;
+select ok((select promised_at is null and promised_day = current_date + 5
+  from public.admin_quick_reply_follow_through where scope_hash = repeat('e', 64) and source_id = 'date-only'),
+  'date-only corrections remove the superseded exact time');
+select is((select count(*)::integer from public.admin_quick_reply_follow_through
+  where scope_hash = repeat('e', 64) and closed_at is null), 0,
+  'stale evidence cannot reopen a fulfilled correction');
 
 reset role;
 select * from finish();

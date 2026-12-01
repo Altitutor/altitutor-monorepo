@@ -18,6 +18,7 @@ export const interpretationSchema = z.object({
     sessionId: z.string(),
     kind: z.enum(["absence", "replacement"]),
     promisedAt: z.iso.datetime({ offset: true }).nullable(),
+    promisedDay: z.iso.date().nullable(),
     promisedClass: z.string().nullable(),
   })),
 });
@@ -75,6 +76,9 @@ export type QuickSuggestions = {
 };
 
 export const emptySuggestions: QuickSuggestions = { reply: null, action: null, followThrough: [] };
+export const adelaideCalendarDate = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "Australia/Adelaide", year: "numeric", month: "2-digit", day: "2-digit",
+});
 const localTime = new Intl.DateTimeFormat("en-AU", {
   timeZone: "Australia/Adelaide",
   weekday: "long",
@@ -113,6 +117,7 @@ export function reviewFollowThrough(context: Context, promise: Interpretation["f
   const promisedClass = promise.promisedClass ? normalizedEvidence(promise.promisedClass) : "";
   const recordedClasses = session.replacementLabels?.map(normalizedEvidence) ?? [];
   if ((promise.promisedAt && minutes(promise.promisedAt) !== minutes(session.replacementAt)) ||
+    (promise.promisedDay && promise.promisedDay !== adelaideCalendarDate.format(new Date(session.replacementAt))) ||
     (promisedClass && !recordedClasses.includes(promisedClass)) ||
     (session.replacementSubject && normalizedEvidence(session.replacementSubject) !== normalizedEvidence(session.subject))) {
     return { ...pending, state: "mismatch" };

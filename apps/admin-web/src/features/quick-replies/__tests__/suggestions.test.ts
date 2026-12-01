@@ -19,7 +19,7 @@ const interpretation: Interpretation = {
   action: { kind: "absence", studentId: "student", sessionId: "original" },
   followThrough: [{
     sourceId: "promise", studentId: "student", sessionId: "original",
-    kind: "replacement", promisedAt: "2026-12-05T00:00:00+10:30", promisedClass: null,
+    kind: "replacement", promisedAt: "2026-12-05T00:00:00+10:30", promisedDay: null, promisedClass: null,
   }],
 };
 
@@ -62,6 +62,17 @@ describe("quick-reply review", () => {
       followThrough: [{ ...interpretation.followThrough[0], promisedClass: "Methods 1" }],
     });
     expect(checked.followThrough).toMatchObject([{ state: "mismatch", reply: null }]);
+  });
+
+  it("checks a promised day without carrying forward an earlier precise time", () => {
+    const check = (replacementAt: string) => reviewSuggestions({
+      ...base, sessions: [{ ...base.sessions[0], replacementAt, absenceRecorded: true }],
+    }, {
+      ...interpretation,
+      followThrough: [{ ...interpretation.followThrough[0], promisedAt: null, promisedDay: "2026-12-05" }],
+    }).followThrough[0]?.state;
+    expect(check("2026-12-05T01:00:00Z")).toBe("confirm");
+    expect(check("2026-12-06T01:00:00Z")).toBe("mismatch");
   });
 
   it("offers the explicit Mail link workflow before using a parent's child records", () => {
