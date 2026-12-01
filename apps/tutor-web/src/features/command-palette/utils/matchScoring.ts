@@ -1,6 +1,7 @@
 import type { CommandPalettePage } from '../config/commandPalette.config';
 import type { TutorCommandPaletteEntityResult } from '../types';
 import { getEntityDisplayText } from './entityFormatters';
+import { frameLabel } from '../model';
 
 type MatchScoringItem =
   | { type: 'page'; item: CommandPalettePage }
@@ -20,6 +21,7 @@ function scorePage(page: CommandPalettePage, query: string): number {
 function scoreEntity(result: TutorCommandPaletteEntityResult, query: string): number {
   const queryLower = query.toLowerCase().trim();
   const { title, subtitle } = getEntityDisplayText(result);
+  const context = result.parents.map(frameLabel).join(' ').toLowerCase();
   const titleLower = title.toLowerCase();
   const subtitleLower = subtitle?.toLowerCase() || '';
   const combinedLower = `${titleLower} ${subtitleLower}`.trim();
@@ -30,7 +32,7 @@ function scoreEntity(result: TutorCommandPaletteEntityResult, query: string): nu
   if (combinedLower === queryLower) return 700;
   if (combinedLower.startsWith(queryLower)) return 600;
   if (combinedLower.includes(queryLower)) return 500;
-  if (subtitleLower.includes(queryLower)) return 300;
+  if (subtitleLower.includes(queryLower) || context.includes(queryLower)) return 300;
   return 0;
 }
 
