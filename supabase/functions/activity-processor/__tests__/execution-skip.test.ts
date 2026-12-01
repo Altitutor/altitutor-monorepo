@@ -2,7 +2,7 @@ import { assertEquals, assertRejects } from "jsr:@std/assert";
 import type { SupabaseClient } from "jsr:@supabase/supabase-js@2";
 import { processExecution } from "../execution.ts";
 
-function fixture() {
+function fixture(eventName = "session.student_added", payload = {}) {
   const execution = {
     id: "execution",
     rule_id: "rule",
@@ -122,10 +122,10 @@ function fixture() {
           } else if (table === "domain_events") {
             data = {
               id: "event",
-              event_name: "session.student_added",
+              event_name: eventName,
               subject_type: "session",
               subject_id: "session",
-              payload: {},
+              payload,
             };
           } else if (table === "domain_event_entities") {
             data = [{
@@ -267,4 +267,19 @@ Deno.test("an opted-out single recipient is skipped and never invoked", async ()
   });
   assertEquals(state.skips.length, 1);
   assertEquals(state.sends, 0);
+});
+
+Deno.test("a schedule edit text opt-out leaves the other automation actions enabled", async () => {
+  const { state, client } = fixture("session.schedule_updated", {
+    send_automated_texts: false,
+  });
+  state.laterFails = false;
+  state.lookupError = true;
+  assertEquals(await processExecution(client, "execution"), {
+    executionId: "execution",
+    status: "COMPLETED",
+  });
+  assertEquals(state.contactReads, 0);
+  assertEquals(state.sends, 0);
+  assertEquals(state.laterCalls, 1);
 });

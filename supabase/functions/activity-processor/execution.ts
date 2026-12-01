@@ -3,6 +3,7 @@ import { executeCreateNotification } from "./actions/create-notification.ts";
 import { executeCreateTask } from "./actions/create-task.ts";
 import { executeSendMessage } from "./actions/send-message.ts";
 import {
+  asRecord,
   ENTITY_TABLES,
   lifecycleEventToAutomationContext,
   type RecordData,
@@ -153,6 +154,8 @@ export async function processExecution(
     for (const action of actions || []) {
       switch (action.action_type) {
         case "SEND_MESSAGE":
+          if (activityEvent.event_name === "session.schedule_updated" &&
+            asRecord(activityEvent.metadata).send_automated_texts === false) break;
           await executeSendMessage(
             supabase,
             action,

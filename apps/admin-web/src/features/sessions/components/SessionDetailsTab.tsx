@@ -4,15 +4,11 @@ import { SubjectChip } from '@/shared/components/SubjectChip';
 import { EntityActionChip as EntityChip } from '@/shared/components/EntityActionChip';
 
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AccountClassBadge, Badge,  Separator, Button, Label, SearchableSelect, SearchableSelectFieldTrigger, SmartDatePickerField, TimePicker, DurationPicker, addMinutesToTime, durationMinutesBetween, shiftStartKeepingDuration } from '@altitutor/ui';
+import type { ReactNode } from 'react';
+import { AccountClassBadge, Badge, Separator, Button } from '@altitutor/ui';
 import { MoreVertical, MessageSquare, AlertTriangle, RotateCcw, Trash2, Pencil } from 'lucide-react';
-import { Controller, useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import * as z from 'zod';
 import { formatSessionLongDate } from '../utils/session-helpers';
 import { formatSessionTimeRangeForDisplay, type SessionTimeInput } from '@altitutor/shared';
-import { Supabase } from '@altitutor/shared';
 import { AbsenceTreatmentCell } from './AbsenceTreatmentCell';
 import type { ProcessedStudentData } from '../utils/sessionDataProcessing';
 import { AttendanceCell } from './AttendanceCell';
@@ -34,18 +30,9 @@ import {
 import type { Tables } from '@altitutor/shared';
 import { formatCheckInStaffRole } from '@altitutor/shared/pay-tiers';
 import type { SessionDetailsSession, SessionDetailsTutorLog } from '../types';
-import { SubjectSelectPopover } from '@/features/subjects/components/SubjectSelectPopover';
-import { ClassSelectPopover } from '@/features/classes/components/ClassSelectPopover';
-import type { MinimalClass } from '@/features/classes/api/classes';
 import { MeetingEntitySearchAdd } from './MeetingEntitySearchAdd';
-import { PropertyForm } from '@/shared/components/PropertyForm';
 
-const SESSION_TYPES = Supabase.Constants.public.Enums.session_type;
-
-const SESSION_TYPE_ITEMS: { id: string; label: string }[] = SESSION_TYPES.map((t) => ({
-  id: t,
-  label: formatSessionType(t),
-}));
+import { SessionEditForm, type SessionEditFormData } from './SessionEditForm';
 
 function getParentLogAttendanceStatus(
   tutorLog: SessionDetailsTutorLog | null,
@@ -55,45 +42,6 @@ function getParentLogAttendanceStatus(
   const row = tutorLog.parentAttendance.find((p) => p.parent_id === parentId);
   if (!row) return 'not-logged';
   return row.attended ? 'attended' : 'did-not-attend';
-}
-
-const sessionEditSchema = z
-  .object({
-    type: z.enum([...SESSION_TYPES] as [string, ...string[]]),
-    date: z.string().min(1, 'Date is required'),
-    startTime: z.string().min(1, 'Start time is required'),
-    endTime: z.string().min(1, 'Duration is required'),
-    subjectId: z.string().optional().nullable(),
-    classId: z.string().optional().nullable(),
-  })
-  .refine((data) => data.endTime > data.startTime, {
-    message: 'Duration must finish after the start time',
-    path: ['endTime'],
-  })
-  .refine((data) => data.type !== 'DRAFTING' || Boolean(data.subjectId), {
-    message: 'Subject is required for drafting sessions',
-    path: ['subjectId'],
-  });
-
-export type SessionEditFormData = z.infer<typeof sessionEditSchema>;
-
-/** Extract date (YYYY-MM-DD) from ISO string */
-function toLocalDateString(iso: string | null | undefined): string {
-  if (!iso) return '';
-  const d = new Date(iso);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-
-/** Extract time (HH:mm) from ISO string */
-function toLocalTimeString(iso: string | null | undefined): string {
-  if (!iso) return '';
-  const d = new Date(iso);
-  const h = String(d.getHours()).padStart(2, '0');
-  const min = String(d.getMinutes()).padStart(2, '0');
-  return `${h}:${min}`;
 }
 
 type SessionDetailsTabProps = {
@@ -219,99 +167,6 @@ export function SessionDetailsTab({
   const subject = session?.subject ?? session?.class?.subject;
   const classData = session?.class;
 
-  const [selectedSubject, setSelectedSubject] = useState<Tables<'subjects'> | null>(null);
-  const [selectedClass, setSelectedClass] = useState<MinimalClass | null>(null);
-
-  const defaultValues = useMemo((): SessionEditFormData => {
-    if (isEditing && session) {
-      return {
-        type: (session.type ?? 'CLASS') as SessionEditFormData['type'],
-        date: toLocalDateString(session.start_at ?? null),
-        startTime: toLocalTimeString(session.start_at ?? null),
-        endTime: toLocalTimeString(session.end_at ?? null),
-        subjectId: session.subject?.id ?? session.class?.subject?.id ?? session.subject_id ?? null,
-        classId: session.class_id ?? null,
-      };
-    }
-    return {
-      type: 'CLASS',
-      date: '',
-      startTime: '',
-      endTime: '',
-      subjectId: null,
-      classId: null,
-    };
-  }, [isEditing, session]);
-
-  const form = useForm<SessionEditFormData>({
-    resolver: zodResolver(sessionEditSchema),
-    defaultValues,
-  });
-  const formType = form.watch('type');
-  const hasResetRef = useRef(false);
-
-  const formSubjectId = form.watch('subjectId');
-  const formClassId = form.watch('classId');
-  const displaySubject =
-    selectedSubject ??
-    (formSubjectId && session?.subject?.id === formSubjectId
-      ? (session.subject as Tables<'subjects'>)
-      : formSubjectId && session?.class?.subject?.id === formSubjectId
-        ? (session.class?.subject as Tables<'subjects'>)
-        : null);
-  const displayClass =
-    selectedClass ?? (formClassId && session?.class?.id === formClassId ? (session?.class as MinimalClass) : null);
-
-  useEffect(() => {
-    if (formType !== 'CLASS' && formType !== 'DRAFTING') {
-      form.setValue('subjectId', null, { shouldValidate: false });
-      setSelectedSubject(null);
-    }
-    if (formType !== 'CLASS') {
-      form.setValue('classId', null, { shouldValidate: false });
-      setSelectedClass(null);
-    }
-  }, [formType, form]);
-
-  useEffect(() => {
-    if (isEditing && session && !hasResetRef.current) {
-      const type = (session.type ?? 'CLASS') as SessionEditFormData['type'];
-      const subjectId = session.subject?.id ?? session.class?.subject?.id ?? session.subject_id ?? null;
-      const classId = session.class_id ?? null;
-      const subjectForReset = session.subject ?? session.class?.subject ?? null;
-      const classForReset = session.class as MinimalClass | null;
-      form.reset(
-        {
-          type,
-          date: toLocalDateString(session.start_at ?? null),
-          startTime: toLocalTimeString(session.start_at ?? null),
-          endTime: toLocalTimeString(session.end_at ?? null),
-          subjectId,
-          classId,
-        },
-        { keepDefaultValues: false },
-      );
-      setSelectedSubject(subjectForReset as Tables<'subjects'> | null);
-      setSelectedClass(classForReset);
-      hasResetRef.current = true;
-    } else if (!isEditing) {
-      hasResetRef.current = false;
-    }
-    // session refs above are sufficient; including full session would reset form on every session field change
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    isEditing,
-    session?.id,
-    session?.start_at,
-    session?.end_at,
-    session?.type,
-    session?.subject_id,
-    session?.class_id,
-    session?.subject?.id,
-    session?.class?.subject?.id,
-    form,
-  ]);
-
   if (!session) return null;
 
   return (
@@ -328,169 +183,12 @@ export function SessionDetailsTab({
           )}
         </div>
         {isEditing ? (
-          <form
-            id="session-edit-form"
-            onSubmit={form.handleSubmit(async (data) => {
-              if (!onSubmit) return;
-              await onSubmit(data);
-            })}
-            className="space-y-4"
-          >
-            <PropertyForm className="items-center">
-              <Label htmlFor="session-type">Type</Label>
-              <div>
-                <Controller
-                  control={form.control}
-                  name="type"
-                  render={({ field }) => (
-                    <SearchableSelect<{ id: string; label: string }>
-                      items={SESSION_TYPE_ITEMS}
-                      value={SESSION_TYPE_ITEMS.find((t) => t.id === field.value) ?? null}
-                      onValueChange={(v) => v && field.onChange(v.id)}
-                      getItemId={(item) => item.id}
-                      getItemLabel={(item) => item.label}
-                      placeholder="Session type"
-                      disabled={isUpdating}
-                      trigger={
-                        <SearchableSelectFieldTrigger id="session-type">
-                          {SESSION_TYPE_ITEMS.find((t) => t.id === field.value)?.label ?? 'Session type'}
-                        </SearchableSelectFieldTrigger>
-                      }
-                    />
-                  )}
-                />
-              </div>
-              <Label htmlFor="session-date">Date</Label>
-              <div>
-                <Controller
-                  control={form.control}
-                  name="date"
-                  render={({ field }) => (
-                    <SmartDatePickerField
-                      value={field.value}
-                      onChange={(value) => field.onChange(value ?? '')}
-                      onBlur={field.onBlur}
-                      className={isUpdating ? 'pointer-events-none opacity-50' : undefined}
-                    />
-                  )}
-                />
-                {form.formState.errors.date && (
-                  <p className="text-sm text-destructive mt-0.5">{form.formState.errors.date.message}</p>
-                )}
-              </div>
-              <Label htmlFor="session-start-time">Start time</Label>
-              <div>
-                <Controller
-                  control={form.control}
-                  name="startTime"
-                  render={({ field }) => (
-                    <TimePicker
-                      id="session-start-time"
-                      aria-label="Start time"
-                      value={field.value}
-                      onChange={(nextStart) => {
-                        const next = shiftStartKeepingDuration(field.value, form.getValues('endTime'), nextStart);
-                        if (!next) {
-                          form.setError('endTime', { message: 'Duration must finish on the same day' });
-                          return;
-                        }
-                        form.clearErrors('endTime');
-                        field.onChange(next.startTime);
-                        form.setValue('endTime', next.endTime, { shouldValidate: true });
-                      }}
-                      disabled={isUpdating}
-                    />
-                  )}
-                />
-                {form.formState.errors.startTime && (
-                  <p className="text-sm text-destructive mt-0.5">{form.formState.errors.startTime.message}</p>
-                )}
-              </div>
-              <Label htmlFor="session-duration">Duration</Label>
-              <div>
-                <Controller
-                  control={form.control}
-                  name="endTime"
-                  render={({ field }) => (
-                    <DurationPicker
-                      id="session-duration"
-                      aria-label="Duration"
-                      value={durationMinutesBetween(form.watch('startTime'), field.value)}
-                      onChange={(minutes) => {
-                        const endTime = addMinutesToTime(form.getValues('startTime'), minutes);
-                        if (!endTime) {
-                          form.setError('endTime', { message: 'Duration must finish on the same day' });
-                          return;
-                        }
-                        form.clearErrors('endTime');
-                        field.onChange(endTime);
-                      }}
-                      disabled={isUpdating}
-                    />
-                  )}
-                />
-                {form.formState.errors.endTime && (
-                  <p className="text-sm text-destructive mt-0.5">{form.formState.errors.endTime.message}</p>
-                )}
-              </div>
-              {(formType === 'CLASS' || formType === 'DRAFTING') && (
-                <>
-                  <Label htmlFor="session-subject">Subject</Label>
-                  <div>
-                    <Controller
-                      control={form.control}
-                      name="subjectId"
-                      render={({ field }) => (
-                        <SubjectSelectPopover
-                          selectedSubject={displaySubject}
-                          onSelectSubject={(s) => {
-                            setSelectedSubject(s);
-                            field.onChange(s?.id ?? null);
-                            setSelectedClass(null);
-                            form.setValue('classId', null, {
-                              shouldValidate: false,
-                            });
-                          }}
-                          placeholder="Select subject"
-                          trigger={
-                            <SearchableSelectFieldTrigger disabled={isUpdating}>
-                              {displaySubject?.long_name ?? 'Select subject'}
-                            </SearchableSelectFieldTrigger>
-                          }
-                        />
-                      )}
-                    />
-                    {form.formState.errors.subjectId && (
-                      <p className="text-sm text-destructive mt-0.5">{form.formState.errors.subjectId.message}</p>
-                    )}
-                  </div>
-                  {formType === 'CLASS' && (
-                    <>
-                      <Label htmlFor="session-class">Class</Label>
-                      <div>
-                        <Controller
-                          control={form.control}
-                          name="classId"
-                          render={({ field }) => (
-                            <ClassSelectPopover
-                              selectedClass={displayClass}
-                              onSelectClass={(c) => {
-                                setSelectedClass(c);
-                                field.onChange(c?.id ?? null);
-                              }}
-                              subjectId={formSubjectId ?? null}
-                              placeholder="Select class"
-                              disabled={isUpdating}
-                            />
-                          )}
-                        />
-                      </div>
-                    </>
-                  )}
-                </>
-              )}
-            </PropertyForm>
-          </form>
+          <SessionEditForm
+            session={session}
+            formId="session-edit-form"
+            onSubmit={onSubmit}
+            isUpdating={isUpdating}
+          />
         ) : (
           <SessionInfoGrid
             day={dayNavigation ?? (session.start_at ? formatSessionLongDate(session.start_at) : '—')}

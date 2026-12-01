@@ -44,7 +44,7 @@ export async function referenceDetails(
       const row = await read(
         db
           .from("students")
-          .select("first_name,last_name,status,year_level,user_id,deleted_at")
+          .select("first_name,last_name,status,year_level,user_id,deleted_at,email")
           .eq("id", id)
           .maybeSingle(),
       );
@@ -59,7 +59,7 @@ export async function referenceDetails(
       return {
         title: person(row),
         status: row.status,
-        actionState: { deleted: Boolean(row.deleted_at), accountLabel: studentAccountAction(row).label, accountAvailable: !row.deleted_at && (studentAccountAction(row).type !== "details" || row.status === null) },
+        actionState: { personEmail: row.email, deleted: Boolean(row.deleted_at), accountLabel: studentAccountAction(row).label, accountAvailable: !row.deleted_at && (studentAccountAction(row).type !== "details" || row.status === null) },
         fields: [
           field("Year level", row.year_level),
           field(
@@ -73,7 +73,7 @@ export async function referenceDetails(
       const row = await read(
         db
           .from("parents")
-          .select("first_name,last_name")
+          .select("first_name,last_name,email")
           .eq("id", id)
           .maybeSingle(),
       );
@@ -91,13 +91,14 @@ export async function referenceDetails(
         title: person(row),
         fields: [field("Students", list(linkedStudents.map(({ name }) => name)))],
         linkedStudents,
+        actionState: { personEmail: row.email },
       };
     }
     case "staff": {
       const row = await read(
         db
           .from("staff")
-          .select("first_name,last_name,status,role,user_id")
+          .select("first_name,last_name,status,role,user_id,email")
           .eq("id", id)
           .maybeSingle(),
       );
@@ -112,7 +113,7 @@ export async function referenceDetails(
       return {
         title: person(row),
         status: row.status,
-        actionState: { accountLabel: row.user_id ? "Send password reset" : "Send invite", accountAvailable: true },
+        actionState: { personEmail: row.email, accountLabel: row.user_id ? "Send password reset" : "Send invite", accountAvailable: true },
         fields: [
           field("Role", row.role),
           field(
