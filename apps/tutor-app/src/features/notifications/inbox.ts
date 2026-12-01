@@ -20,6 +20,7 @@ export function useTutorInbox() {
   return useQuery({
     queryKey: inboxQueryKey(session?.user.id),
     enabled: Boolean(session),
+    refetchInterval: 60_000,
     queryFn: async ({ signal }) => {
       const { data, error } = await visibleInbox().abortSignal(signal)
         .order('created_at', { ascending: false }).limit(50);

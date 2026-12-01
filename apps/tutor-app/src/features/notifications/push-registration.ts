@@ -165,12 +165,17 @@ export function usePushRegistration(userId: string | undefined) {
   }, [userId]);
 }
 
-export function usePushNavigation() {
+export function usePushNavigation(userId: string | undefined, refreshInbox: () => void) {
   const router = useRouter();
   useEffect(() => {
-    if (!pushAvailable) return;
+    if (!userId) return;
+    const state = AppState.addEventListener('change', (value) => {
+      if (value === 'active') refreshInbox();
+    });
+    if (!pushAvailable) return () => state.remove();
     let active = true;
     let subscription: { remove: () => void } | undefined;
+    let receipt: { remove: () => void } | undefined;
     void notificationModule().then((module) => {
       if (!active) return;
       let lastHandled: string | undefined;
@@ -178,6 +183,7 @@ export function usePushNavigation() {
         const { request } = response.notification;
         if (lastHandled === request.identifier) return;
         lastHandled = request.identifier;
+        refreshInbox();
         const notificationId = notificationFromPush(request.content.data);
         if (notificationId) router.push({ pathname: '/notifications', params: { notificationId } });
         void module.clearLastNotificationResponseAsync().catch(() => undefined);
@@ -185,10 +191,13 @@ export function usePushNavigation() {
       const initial = module.getLastNotificationResponse();
       if (initial) open(initial);
       subscription = module.addNotificationResponseReceivedListener(open);
+      receipt = module.addNotificationReceivedListener(refreshInbox);
     }).catch(() => undefined);
     return () => {
       active = false;
       subscription?.remove();
+      receipt?.remove();
+      state.remove();
     };
-  }, [router]);
+  }, [refreshInbox, router, userId]);
 }

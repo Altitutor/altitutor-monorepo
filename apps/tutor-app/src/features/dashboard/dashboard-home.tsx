@@ -1,24 +1,31 @@
 import { useQuery } from '@tanstack/react-query';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Text, View } from 'react-native';
 
 import { Card, EmptyBlock, ErrorBlock, LoadingBlock, SectionTitle, TappableRow, TutorScreen } from '@/components/tutor-ui';
 import { getDayUpdates, listCalendarSessions } from '@/features/classes/api';
-import { ControlRow, OperationButton } from '@/features/classes/operation-controls';
 import { operationsKey, useUnloggedSessions } from '@/features/classes/queries';
 import { SessionRows } from '@/features/classes/session-list';
-import { adelaideDayRange, sessionDate } from '@/features/classes/session-model';
+import { adelaideDateKey, adelaideDayRange } from '@/features/classes/session-model';
+import { useTheme } from '@/hooks/use-theme';
+import { withHaptic } from '@/lib/haptics';
 import { useAuth } from '@/providers/auth-provider';
+
+import { DashboardDatePicker } from './dashboard-date-picker';
 
 export function DashboardHome() {
   const router = useRouter();
-  const [date, setDate] = useState(() => new Date());
+  const theme = useTheme();
+  const [currentDate, setCurrentDate] = useState(() => new Date());
+  const [selectedDate, setSelectedDate] = useState<Date | null>(null);
+  const date = selectedDate ?? currentDate;
+  const isToday = adelaideDateKey(date) === adelaideDateKey(currentDate);
   const range = adelaideDayRange(date);
   useFocusEffect(useCallback(() => {
-    setDate(new Date());
+    setCurrentDate(new Date());
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') setDate(new Date());
+      if (state === 'active') setCurrentDate(new Date());
     });
     return () => subscription.remove();
   }, []));
@@ -34,7 +41,7 @@ export function DashboardHome() {
   const unlogged = useUnloggedSessions();
 
   function refresh() {
-    setDate(new Date());
+    setCurrentDate(new Date());
     void sessions.refetch();
     void updates.refetch();
     if (unlogged.isEnabled) void unlogged.refetch();
@@ -43,40 +50,47 @@ export function DashboardHome() {
   return (
     <TutorScreen
       title="Home"
-      subtitle={`Hi, ${profile?.first_name?.trim() || 'Tutor'}. ${sessionDate(date)}`}
+      largeTitle={false}
       refreshing={sessions.isRefetching || updates.isRefetching || unlogged.isRefetching}
       onRefresh={refresh}>
-      <SectionTitle>Today’s sessions</SectionTitle>
-      {sessions.isPending ? <LoadingBlock label="Loading today’s sessions…" /> : null}
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        <Text accessibilityRole="header" style={{ flex: 1, color: theme.text, fontSize: 29, fontWeight: '700' }}>
+          Hi, {profile?.first_name?.trim() || 'Tutor'}
+        </Text>
+        <DashboardDatePicker date={date} onChange={(value) => {
+          setSelectedDate(adelaideDateKey(value) === adelaideDateKey(currentDate) ? null : value);
+        }} />
+      </View>
+      <SectionTitle>{isToday ? 'Today’s sessions' : 'Sessions'}</SectionTitle>
+      {sessions.isPending ? <LoadingBlock label="Loading sessions…" /> : null}
       {sessions.isError ? <ErrorBlock message={sessions.error.message} /> : null}
       {sessions.data?.length ? <SessionRows sessions={sessions.data} /> : null}
-      {sessions.data?.length === 0 ? <EmptyBlock>You have no sessions today.</EmptyBlock> : null}
-      <ControlRow>
-        <OperationButton label="Open timetable" onPress={() => router.push('/classes')} />
-      </ControlRow>
+      {sessions.data?.length === 0 ? (
+        <EmptyBlock>{isToday ? 'You have no sessions today.' : 'You have no sessions on this date.'}</EmptyBlock>
+      ) : null}
 
       <SectionTitle>Updates</SectionTitle>
-      {updates.isPending ? <LoadingBlock label="Checking today’s updates…" /> : null}
+      {updates.isPending ? <LoadingBlock label="Checking for updates…" /> : null}
       {updates.isError ? <ErrorBlock message={updates.error.message} /> : null}
       {updates.data?.length ? (
         <Card divided>
           {updates.data.map((update) => (
-            <TappableRow key={update.id} title={update.label} detail={update.detail} onPress={() => router.push({
+            <TappableRow key={update.id} title={update.label} detail={update.detail} onPress={withHaptic(() => router.push({
               pathname: '/session/[sessionId]',
               params: { sessionId: update.sessionId },
-            })} />
+            }))} />
           ))}
         </Card>
       ) : null}
-      {updates.data?.length === 0 ? <EmptyBlock>No changes for today.</EmptyBlock> : null}
-
-      {unlogged.isError ? <ErrorBlock message={unlogged.error.message} /> : null}
-      {unlogged.data?.length ? (
-        <>
-          <SectionTitle>Unlogged sessions</SectionTitle>
-          <SessionRows sessions={unlogged.data} log />
-        </>
+      {updates.data?.length === 0 ? (
+        <EmptyBlock>{isToday ? 'No changes for today.' : 'No changes for this date.'}</EmptyBlock>
       ) : null}
+
+      <SectionTitle>Unlogged sessions</SectionTitle>
+      {unlogged.isEnabled && unlogged.isPending ? <LoadingBlock label="Checking for unlogged sessions…" /> : null}
+      {unlogged.isError ? <ErrorBlock message={unlogged.error.message} /> : null}
+      {unlogged.data?.length ? <SessionRows sessions={unlogged.data} log /> : null}
+      {unlogged.data?.length === 0 ? <EmptyBlock>You’re up to date.</EmptyBlock> : null}
     </TutorScreen>
   );
 }

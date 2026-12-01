@@ -13,11 +13,17 @@ function getTutorBaseUrl(request: NextRequest): string {
 
 /** Provision (or return) the authenticated tutor's private calendar URL. */
 export async function POST(request: NextRequest) {
+  const authorization = request.headers.get("authorization");
+  const accessToken = authorization?.match(/^Bearer ([^\s]+)$/i)?.[1];
+  if (authorization && !accessToken) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
   const userClient = await createUserClient(request);
   const {
     data: { user },
     error: userError,
-  } = await userClient.auth.getUser();
+  } = await userClient.auth.getUser(accessToken);
 
   if (userError || !user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });

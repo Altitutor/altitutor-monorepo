@@ -85,3 +85,25 @@ export async function getResourceFileUrl(file: TutorResourceFile) {
   if (error) throw new Error(error.message);
   return data.signedUrl;
 }
+
+export async function getResourceTopicFileCounts(topicIds: string[]): Promise<[string, number][]> {
+  const counts = new Map<string, number>();
+  const batchSize = 100;
+  const pageSize = 200;
+  for (let start = 0; start < topicIds.length; start += batchSize) {
+    const batch = topicIds.slice(start, start + batchSize);
+    for (let offset = 0; ; offset += pageSize) {
+      const { data, error } = await supabase.from('vtutor_topics_files')
+        .select('topic_id')
+        .in('topic_id', batch)
+        .order('id')
+        .range(offset, offset + pageSize - 1);
+      if (error) throw new Error(error.message);
+      for (const row of data) {
+        if (row.topic_id) counts.set(row.topic_id, (counts.get(row.topic_id) ?? 0) + 1);
+      }
+      if (data.length < pageSize) break;
+    }
+  }
+  return [...counts];
+}

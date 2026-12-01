@@ -13,6 +13,20 @@ function git(...args) {
 const changed = new Set(git("diff", "--name-only", base, "HEAD").split("\n"));
 let failed = false;
 
+function nativeManifest(manifest) {
+  // The calendar package ships only TypeScript. Its Expo peers are already in
+  // both app runtimes and remain covered as direct dependencies below.
+  const calendar = "@altitutor/native-calendar";
+  if (manifest.dependencies?.[calendar] === "workspace:*") {
+    delete manifest.dependencies[calendar];
+    if (manifest.dependenciesMeta) {
+      delete manifest.dependenciesMeta[calendar];
+      if (!Object.keys(manifest.dependenciesMeta).length) delete manifest.dependenciesMeta;
+    }
+  }
+  return manifest;
+}
+
 for (const app of apps) {
   const root = `apps/${app}/`;
   const nativeChanged = [...changed].some((path) => {
@@ -26,7 +40,12 @@ for (const app of apps) {
       delete current.submit;
       return !isDeepStrictEqual(previous, current);
     }
-    return ["app.json", "package.json", "google-services.json",
+    if (file === "package.json") {
+      const previous = nativeManifest(JSON.parse(git("show", `${base}:${path}`)));
+      const current = nativeManifest(JSON.parse(readFileSync(path, "utf8")));
+      return !isDeepStrictEqual(previous, current);
+    }
+    return ["app.json", "google-services.json",
       "assets/expo.icon", "assets/images/icon.png",
       "assets/images/splash-icon.png", "assets/images/android-icon-foreground.png",
       "assets/images/android-icon-background.png", "assets/images/android-icon-monochrome.png"].includes(file)

@@ -1,0 +1,33 @@
+{
+  "name": "@altitutor/native-calendar",
+  "version": "0.0.0",
+  "private": true,
+  "exports": {
+    ".": "./src/index.ts",
+    "./model": "./src/calendar-model.ts"
+  },
+  "sideEffects": false,
+  "devDependencies": {
+    "@types/react": "19.2.15"
+  },
+  "peerDependencies": {
+    "expo-glass-effect": "~57.0.4",
+    "expo-haptics": "~57.0.3",
+    "react": "19.2.3",
+    "react-native": "0.86.3",
+    "react-native-gesture-handler": "~2.32.0",
+    "react-native-reanimated": "4.5.1",
+    "react-native-safe-area-context": "~5.7.0",
+    "react-native-worklets": "0.10.1"
+  },
+  "peerDependenciesMeta": {
+    "expo-glass-effect": { "optional": true },
+    "expo-haptics": { "optional": true },
+    "react": { "optional": true },
+    "react-native": { "optional": true },
+    "react-native-gesture-handler": { "optional": true },
+    "react-native-reanimated": { "optional": true },
+    "react-native-safe-area-context": { "optional": true },
+    "react-native-worklets": { "optional": true }
+  }
+}

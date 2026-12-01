@@ -366,3 +366,66 @@ export async function searchTutorEntities(
 
   return results;
 }
+
+export type TutorSearchPathTopic = Pick<TutorTopicRow, 'subject_id' | 'parent_id' | 'code' | 'name'>;
+export type TutorSearchTopic = Pick<TutorTopicRow, 'id' | 'code' | 'name'>;
+
+export function getTutorTopicAncestors(
+  topics: ReadonlyMap<string, TutorSearchPathTopic>,
+  subjectId: string,
+  parentId: string | null,
+  excludedTopicId?: string,
+): TutorSearchTopic[] {
+  const parents: TutorSearchTopic[] = [];
+  const visited = new Set(excludedTopicId ? [excludedTopicId] : []);
+  let id = parentId;
+  while (id && !visited.has(id)) {
+    visited.add(id);
+    const topic = topics.get(id);
+    if (topic?.subject_id !== subjectId || !topic.code) break;
+    parents.push({ id, code: topic.code, name: topic.name });
+    id = topic.parent_id;
+  }
+  return parents.reverse();
+}
+
+export function getTutorSearchTopicPath(entity: TutorSearchEntity, topics: ReadonlyMap<string, TutorSearchPathTopic>): TutorSearchTopic[] {
+  if (entity.type === 'class' || entity.type === 'subject') return [];
+  if (entity.type === 'topic') return getTutorTopicAncestors(topics, entity.data.subject.id, entity.data.parent_id, entity.id);
+  const parents = getTutorTopicAncestors(topics, entity.data.subject.id, entity.data.topic.id);
+  // A file still carries its own topic if the path lookup no longer sees it.
+  return parents.length ? parents : [entity.data.topic];
+}
+
+export async function getTutorSearchPathTopics(
+  supabase: SupabaseClient<Database>,
+  entities: TutorSearchEntity[],
+  signal?: AbortSignal,
+): Promise<Map<string, TutorSearchPathTopic>> {
+  const topics = new Map<string, TutorSearchPathTopic>();
+  const requested = new Set<string>();
+  let ids = entities.flatMap((entity) => {
+    if (entity.type === 'topic') {
+      topics.set(entity.id, entity.data);
+      return entity.data.parent_id ? [entity.data.parent_id] : [];
+    }
+    return entity.type === 'file' || entity.type === 'flashcards' ? [entity.data.topic.id] : [];
+  });
+
+  while (ids.length > 0) {
+    const missingIds = [...new Set(ids)].filter((id) => !topics.has(id) && !requested.has(id));
+    if (!missingIds.length) break;
+    for (const id of missingIds) requested.add(id);
+
+    const request = supabase.from('vtutor_topics').select('id, subject_id, parent_id, code, name').in('id', missingIds);
+    const { data, error } = await (signal ? request.abortSignal(signal) : request);
+    if (error) throw error;
+
+    ids = [];
+    for (const topic of data ?? []) {
+      if (topic.id) topics.set(topic.id, topic);
+      if (topic.parent_id) ids.push(topic.parent_id);
+    }
+  }
+  return topics;
+}

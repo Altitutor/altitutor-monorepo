@@ -3,7 +3,7 @@ import { Gesture } from 'react-native-gesture-handler';
 import { cancelAnimation, clamp, ReduceMotion, useAnimatedStyle, useSharedValue, withSpring, type SharedValue } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
-import { haptic } from '@/lib/haptics';
+import { haptic } from './calendar-haptics';
 
 import { calendarSwipeDirection } from './calendar-model';
 

@@ -197,7 +197,8 @@ export function documentHtml(content: Json, colors: DocumentColors, images: Read
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: http:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
 <style>
-  body { margin: 0; padding: 12px 20px 40px; font: -apple-system-body; font-family: system-ui, sans-serif; line-height: 1.6; overflow-wrap: anywhere; color: ${colors.text}; background: ${colors.background}; }
+  body { margin: 0; padding: 10px 20px 40px; font: -apple-system-body; font-family: system-ui, sans-serif; line-height: 1.6; overflow-wrap: anywhere; color: ${colors.text}; background: ${colors.background}; }
+  main { max-width: 800px; margin-inline: auto; }
   a { color: ${colors.link}; } h1,h2,h3,h4,h5,h6 { line-height: 1.25; }
   p,ul,ol,pre,blockquote { margin-block: 0 1em; }
   details { margin-block: 1em; border: 1px solid ${colors.border}; padding: 0.5em; border-radius: 8px; }

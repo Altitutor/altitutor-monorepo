@@ -1,37 +1,27 @@
-import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
+import { INTERVIEWS_CALENDAR_ID, MEETINGS_CALENDAR_ID, ScheduleCalendar, sessionCalendarId, useCalendarFilters, type CalendarJump } from '@altitutor/native-calendar';
+import {
+  addAdelaideDays, adelaideMinutes, calendarViewOptions, parseCalendarDate,
+  startOfAdelaideWeek, type CalendarItem, type CalendarMode,
+} from '@altitutor/native-calendar/model';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { View } from 'react-native';
 
+import { ChoiceMenu } from '@/components/choice-menu';
 import { HeaderActions } from '@/components/header-actions';
 import { ErrorBlock } from '@/components/student-ui';
-import { DayBoard, type CalendarJump } from '@/features/classes/calendar-day-board';
-import { INTERVIEWS_CALENDAR_ID, MEETINGS_CALENDAR_ID, sessionCalendarId, useCalendarFilters } from '@/features/classes/calendar-filters';
-import { addAdelaideDays, adelaideMinutes, parseCalendarDate, sessionIsCancelled, startOfAdelaideWeek, type CalendarItem, type CalendarSpan } from '@/features/classes/calendar-model';
-import { SessionList, WeekStrip } from '@/features/classes/class-calendar';
+import { sessionIsCancelled } from '@/features/classes/calendar-model';
 import { startOfAdelaideDay } from '@/features/dashboard/timetable';
 import { useCalendarInterviews } from '@/features/sessions/interview-calendar';
 import { sessionDisplayTitle } from '@/features/sessions/session-display';
 import { useCalendarSessions, useSessionDetail } from '@/hooks/use-student-data';
 import { useTheme } from '@/hooks/use-theme';
-import { withHaptic } from '@/lib/haptics';
 
-type CalendarMode = CalendarSpan | 'list';
-
-const modes: { id: CalendarMode; label: string }[] = [
-  { id: 1, label: '1 day' },
-  { id: 3, label: '3 days' },
-  { id: 7, label: 'Week' },
-  { id: 'list', label: 'List' },
-];
-const monthLabel = new Intl.DateTimeFormat('en-AU', { timeZone: 'Australia/Adelaide', month: 'long', year: 'numeric' });
 const DEFAULT_MINUTE = 9 * 60;
 
 export default function ClassesScreen() {
   const router = useRouter();
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
   const { date, sessionId, notificationKey, cancelled } = useLocalSearchParams<{ date?: string; sessionId?: string; notificationKey?: string; cancelled?: string }>();
   const { hidden, reveal } = useCalendarFilters();
   const [mode, setMode] = useState<CalendarMode>(1);
@@ -66,7 +56,7 @@ export default function ClassesScreen() {
         end: session.end_at,
         color: meeting ? theme.success : session.subject_color,
         cancelled: sessionIsCancelled(session),
-        classId: session.class_id,
+        cancelledLabel: 'Absent',
         kind: meeting ? 'meeting' : 'session',
       }];
     });
@@ -121,10 +111,9 @@ export default function ClassesScreen() {
 
   const loading = sessions.isPending && !sessions.data;
   const error = sessions.error ?? interviews.error;
-  const page = mode === 7 ? 7 : 1;
   return (
     <View style={{ flex: 1, backgroundColor: theme.background }}>
-      <HeaderActions viewMenu={modes.map((item) => ({
+      <HeaderActions viewMenu={calendarViewOptions.map((item) => ({
         label: item.label,
         selected: item.id === mode,
         onPress: () => {
@@ -134,65 +123,23 @@ export default function ClassesScreen() {
         },
       }))} />
       {error ? <ErrorBlock message={error.message} /> : null}
-      {mode === 'list' ? (
-        <SessionList
-          anchor={anchor}
-          jumpKey={jump.key}
-          items={items}
-          loading={loading}
-          onOpen={openEvent}
-          loadingRange={sessions.isFetching}
-          onLoadEarlier={() => setAgendaWindow((window) => ({ ...window, earlier: window.earlier + 28 }))}
-          onLoadLater={() => setAgendaWindow((window) => ({ ...window, later: window.later + 28 }))}
-        />
-      ) : (
-        <>
-          <View style={styles.dayNavigation}>
-            <Text accessibilityRole="header" style={{ color: theme.text, fontSize: 17, fontWeight: '700', flex: 1 }}>
-              {monthLabel.format(anchor)}
-            </Text>
-            <Pressable accessibilityRole="button" accessibilityLabel={mode === 7 ? 'Previous week' : 'Previous day'} onPress={withHaptic(() => shift(-page))} style={styles.arrow}>
-              <Text style={{ color: theme.primary, fontSize: 24 }}>‹</Text>
-            </Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel={mode === 7 ? 'Next week' : 'Next day'} onPress={withHaptic(() => shift(page))} style={styles.arrow}>
-              <Text style={{ color: theme.primary, fontSize: 24 }}>›</Text>
-            </Pressable>
-          </View>
-          {mode === 7 ? null : <WeekStrip anchor={anchor} span={mode} onSelect={setAnchor} />}
-          <DayBoard anchor={anchor} span={mode} items={items} jump={jump} loading={loading} onOpen={openEvent} onShift={shift} />
-        </>
-      )}
-      <View pointerEvents="box-none" style={[styles.footer, { bottom: Math.max(12, insets.bottom + 8) }]}>
-        <FloatingAction label="Today" onPress={showToday} />
-        <FloatingAction
-          label="Classes"
-          onPress={() => router.push({ pathname: '/(tabs)/classes/calendar-filters', params: { interviews: String(interviews.hasInterviews) } })}
-        />
-      </View>
+      <ScheduleCalendar
+        theme={theme}
+        anchor={anchor}
+        mode={mode}
+        items={items}
+        jump={jump}
+        loading={loading}
+        loadingRange={sessions.isFetching}
+        choiceMenu={ChoiceMenu}
+        onOpen={openEvent}
+        onShift={shift}
+        onSelectDay={setAnchor}
+        onLoadEarlier={() => setAgendaWindow((window) => ({ ...window, earlier: window.earlier + 28 }))}
+        onLoadLater={() => setAgendaWindow((window) => ({ ...window, later: window.later + 28 }))}
+        onToday={showToday}
+        onFilters={() => router.push({ pathname: '/(tabs)/classes/calendar-filters', params: { interviews: String(interviews.hasInterviews) } })}
+      />
     </View>
   );
 }
-
-function FloatingAction({ label, onPress }: { label: string; onPress: () => void }) {
-  const theme = useTheme();
-  const button = (
-    <Pressable
-      accessibilityRole="button"
-      onPress={withHaptic(onPress)}
-      style={({ pressed }) => [styles.floatingButton, { opacity: pressed ? 0.7 : 1 }]}>
-      <Text style={{ color: theme.primary, fontSize: 15, fontWeight: '700' }}>{label}</Text>
-    </Pressable>
-  );
-  if (process.env.EXPO_OS === 'ios' && isLiquidGlassAvailable()) {
-    return <GlassView isInteractive style={styles.glass}>{button}</GlassView>;
-  }
-  return <View style={[styles.glass, { backgroundColor: theme.backgroundElement, borderColor: theme.border, borderWidth: StyleSheet.hairlineWidth }]}>{button}</View>;
-}
-
-const styles = StyleSheet.create({
-  dayNavigation: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16 },
-  arrow: { minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center' },
-  footer: { position: 'absolute', left: 16, right: 16, flexDirection: 'row', justifyContent: 'space-between' },
-  glass: { borderRadius: 24 },
-  floatingButton: { minHeight: 46, minWidth: 64, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 15 },
-});
