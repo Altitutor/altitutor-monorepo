@@ -116,7 +116,19 @@ for (const fixture of scenarios) {
       status_transitions: { finalized_at: 1792752000, paid_at: 1792752000 },
     };
     const supabase = {
+      rpc: (name: string) => {
+        if (name !== "reserve_invoice_sessions") throw new Error(`Unexpected RPC ${name}`);
+        return Promise.resolve({ data: true, error: null });
+      },
       from(table: string) {
+        if (table === "invoice_session_reservations") {
+          return {
+            update: () => ({ eq: () => ({
+              select: () => Promise.resolve({ data: [{ sessions_students_id: "fixture" }], error: null }),
+            }) }),
+            delete: () => ({ eq: () => Promise.resolve({ error: null }) }),
+          };
+        }
         if (table === "staff") {
           const q = {
             select: () => q,

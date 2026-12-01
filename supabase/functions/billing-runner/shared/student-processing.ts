@@ -145,6 +145,21 @@ export async function processStudentInvoicing(
     billingAdjustment,
   } = deps;
 
+  let reservationId: string | undefined;
+  let reservedStripeInvoiceId: string | undefined;
+  let reservationCanRelease = false;
+  let reservedSessionCount = 0;
+
+  async function recordStripeInvoice(invoiceId: string) {
+    reservedStripeInvoiceId = invoiceId;
+    if (!reservationId) return;
+    const { data, error } = await supabase.from('invoice_session_reservations')
+      .update({ stripe_invoice_id: invoiceId }).eq('operation_id', reservationId)
+      .select('sessions_students_id');
+    if (error) throw error;
+    if (data.length !== reservedSessionCount) throw new Error('Invoice lost its Student Session reservation');
+  }
+
   try {
     let billing = billingByStudent[studentId];
     const defaultPM = billing?.payment_methods?.[0];
@@ -345,6 +360,21 @@ export async function processStudentInvoicing(
     const stripeInvoiceCreateNonce = billingAdjustment?.id ??
       (hasPriorInvoiceLines ? `${timestamp}_${crypto.randomUUID()}` : undefined);
 
+    if (sessionsStudentsIds.length > 0) {
+      const operationId = crypto.randomUUID();
+      const { data: reserved, error } = await supabase.rpc('reserve_invoice_sessions', {
+        p_operation_id: operationId,
+        p_student_id: studentId,
+        p_sessions: sessionsStudentsIds,
+        p_origin: 'session_runner',
+        p_adjustment_id: billingAdjustment?.id ?? null,
+      });
+      if (error) throw error;
+      if (!reserved) return { invoiceId: null, error: 'Student Session is already invoiced or reserved' };
+      reservationId = operationId;
+      reservedSessionCount = sessionsStudentsIds.length;
+    }
+
     if (!shouldAutoBill) {
       // Create invoice with send_invoice collection method (no auto-charge)
       try {
@@ -361,6 +391,8 @@ export async function processStudentInvoicing(
           stripeInvoiceCreateNonce,
           studentEmailById[studentId] || parentEmailsByStudent[studentId]?.[0],
         );
+
+        await recordStripeInvoice(draftInvoice.id);
 
         let stripeInvoiceItems: Array<
           InvoiceItemRow & { stripe_invoice_item_id: string }
@@ -461,6 +493,7 @@ export async function processStudentInvoicing(
             dbInvoice.id,
             stripeInvoiceItems,
           );
+          reservationCanRelease = true;
         } catch (itemsErr: unknown) {
           console.error(
             `${LOG_PREFIX} Failed to save invoice items for invoice ${dbInvoice.id}:`,
@@ -568,6 +601,8 @@ export async function processStudentInvoicing(
           sessionsStudentsIds,
           stripeInvoiceCreateNonce,
         );
+
+        await recordStripeInvoice(draftInvoice.id);
 
         let stripeInvoiceItems: Array<
           InvoiceItemRow & { stripe_invoice_item_id: string }
@@ -677,6 +712,7 @@ export async function processStudentInvoicing(
             dbInvoice.id,
             stripeInvoiceItems,
           );
+          reservationCanRelease = true;
         } catch (itemsErr: unknown) {
           console.error(
             `${LOG_PREFIX} Failed to save invoice items for invoice ${dbInvoice.id}:`,
@@ -732,5 +768,33 @@ export async function processStudentInvoicing(
         studentId,
       }),
     };
+  } finally {
+    if (reservationId) {
+      try {
+        // Both Stripe draft creation paths have automatic advancement disabled.
+        // A failed creation that never returned an ID cannot be collected by this worker.
+        let canRelease = reservationCanRelease || !reservedStripeInvoiceId;
+        if (!canRelease && reservedStripeInvoiceId) {
+          try {
+            const providerInvoice = await stripe.invoices.retrieve(reservedStripeInvoiceId);
+            canRelease = providerInvoice.status === 'void';
+          } catch (error) {
+            canRelease = error instanceof Stripe.errors.StripeInvalidRequestError && error.code === 'resource_missing';
+            if (!canRelease) throw error;
+          }
+        }
+        if (canRelease) {
+          const { error } = await supabase.from('invoice_session_reservations').delete().eq('operation_id', reservationId);
+          if (error) throw error;
+        } else {
+          console.error(`${LOG_PREFIX} Invoice reservation requires reconciliation`, {
+            reservationId,
+            stripeInvoiceId: reservedStripeInvoiceId,
+          });
+        }
+      } catch (error) {
+        console.error(`${LOG_PREFIX} Failed to settle invoice reservation`, { reservationId, error });
+      }
+    }
   }
 }

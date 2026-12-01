@@ -20,6 +20,7 @@ export type OperationalMailInput = {
   serviceKey: string;
   getAccessToken: () => Promise<string>;
   to: string[];
+  cc?: readonly string[];
   email: RenderedEmail;
   idempotencyKey: string;
   links: OperationalMailLink[];
@@ -66,7 +67,7 @@ export async function deliverOperationalMailboxEmail(
 ): Promise<{ providerMessageId: string; state: "submitted" | "sent" }> {
   const fetchImpl = input.fetchImpl ?? fetch;
   let phaseHttpStatus: number | null = null;
-  assertMailboxRecipients(input.mailbox, { to: input.to });
+  assertMailboxRecipients(input.mailbox, { to: input.to, cc: input.cc });
   if (
     !["admin@altitutor.com", input.mailbox.address].includes(
       input.email.replyTo.toLowerCase(),
@@ -110,6 +111,7 @@ export async function deliverOperationalMailboxEmail(
     p_mailbox_address: input.mailbox.address,
     p_payload: {
       to: input.to,
+      ...(input.cc?.length ? { cc: input.cc } : {}),
       email,
       ...(input.attachments ? { attachments: input.attachments } : {}),
     },
@@ -209,6 +211,9 @@ export async function deliverOperationalMailboxEmail(
           toRecipients: input.to.map((address) => ({
             emailAddress: { address },
           })),
+          ...(input.cc?.length
+            ? { ccRecipients: input.cc.map((address) => ({ emailAddress: { address } })) }
+            : {}),
           singleValueExtendedProperties: [
             { id: OPERATIONAL_MAIL_PROPERTY, value: operation.id },
           ],

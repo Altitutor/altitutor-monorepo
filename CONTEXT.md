@@ -411,6 +411,9 @@
 
 - **Billing adjustment** — A pending or completed financial operation needed to align an Invoice with a Session billing obligation.
 
+- **Manual invoice** — An Invoice that AdminStaff prepare for a Student. It can include a linked Session charge at a staff-confirmed amount and custom items for other charges.
+  _Avoid_: Billing runner invoice, Stripe Dashboard import
+
 ## Public web surfaces
 
 - **Marketing site** — The public, search-indexable website served from `altitutor.com`. It presents Altitutor's courses, resources, company information, and acquisition pages; it does not own authenticated learning, booking, checkout, or account workflows.
