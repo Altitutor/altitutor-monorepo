@@ -21,6 +21,7 @@ begin
   return new;
 end;
 $$;
+revoke all on function private.bump_admin_quick_reply_settings_revision() from public, anon, authenticated;
 
 create trigger admin_quick_reply_settings_revision
 before update on public.admin_quick_reply_settings
