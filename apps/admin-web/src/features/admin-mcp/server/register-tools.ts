@@ -138,7 +138,7 @@ export function defineAdminTools(register: RegisterAdminTool) {
     "describe_admin_dataset",
     {
       description:
-        "Read field types, null semantics, relationships and limitations before composing SQL. Use admin_reporting.<name>.",
+        "Read field types, null semantics, relationships and limitations before composing SQL. Use admin_reporting.<name> and reference the fields listed for it.",
       inputSchema: z.object({ dataset: z.string() }),
       annotations: readAnnotations,
     },
@@ -149,7 +149,7 @@ export function defineAdminTools(register: RegisterAdminTool) {
     "query_admin_reporting",
     {
       description:
-        "Run one read-only PostgreSQL SELECT or WITH query over approved admin_reporting datasets. Supports new joins/cohorts/aggregations/window functions. No arbitrary functions, schema changes or writes. Check truncated before reporting totals; aggregate in SQL. Cross-system data requires separate connectors.",
+        "Run one read-only PostgreSQL SELECT or WITH query over approved admin_reporting datasets. Use describe_admin_dataset to verify column names and whether that view exposes deleted_at. Supports new joins/cohorts/aggregations/window functions. No arbitrary functions, schema changes or writes. Check truncated before reporting totals; aggregate in SQL. Cross-system data requires separate connectors.",
       inputSchema: z.object({
         sql: z.string().min(1).max(32000),
         rowLimit: z.number().int().min(1).max(1000).default(200),
