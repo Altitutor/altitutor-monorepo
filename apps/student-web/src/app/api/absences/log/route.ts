@@ -2,7 +2,7 @@ import { captureApiError } from '@/lib/sentry/capture-api-error';
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import type { Database, Json } from '@altitutor/shared';
-import { createStudentRequestClient, getStudentRequestToken } from '@/shared/lib/supabase/request-client';
+import { authenticateStudentRequest } from '@/shared/lib/supabase/request-client';
 
 export async function POST(request: Request) {
   try {
@@ -14,18 +14,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'operations array is required' }, { status: 400 });
     }
 
-    // Get authenticated user's supabase client
-    const token = getStudentRequestToken(request);
-    if (request.headers.has('authorization') && !token) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-    const userClient = await createStudentRequestClient(request);
-    if (token) {
-      const { data: { user }, error: authError } = await userClient.auth.getUser(token);
-      if (authError || !user || user.is_anonymous) {
-        return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-      }
-    }
+    const userClient = await authenticateStudentRequest(request);
+    if (!userClient) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
     // Verify user is a student
     const { data: isStudent, error: studentCheckError } = await userClient.rpc('is_student');

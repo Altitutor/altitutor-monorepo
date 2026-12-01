@@ -1,4 +1,5 @@
 import type { StudentPushCategory, StudentReminderMinutes } from '@altitutor/shared';
+import { useQueryClient } from '@tanstack/react-query';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import * as Notifications from 'expo-notifications';
@@ -6,6 +7,7 @@ import { useEffect } from 'react';
 import { AppState, Platform } from 'react-native';
 
 import { openNotificationDestination } from '@/features/notifications/open-destination';
+import { notificationKey } from '@/hooks/use-student-data';
 import { supabase } from '@/lib/supabase';
 import { studentWebUrl } from '@/lib/student-web';
 
@@ -127,12 +129,17 @@ export function usePushRegistration(userId: string | undefined) {
 }
 
 export function useNotificationNavigation(authenticated: boolean) {
+  const queryClient = useQueryClient();
   useEffect(() => {
-    if (!authenticated || Platform.OS === 'web') return;
+    if (!authenticated) return;
+    const refreshInbox = () => { void queryClient.invalidateQueries({ queryKey: notificationKey }); };
+    const foreground = AppState.addEventListener('change', (state) => { if (state === 'active') refreshInbox(); });
+    if (Platform.OS === 'web') return () => foreground.remove();
+    const receipt = Notifications.addNotificationReceivedListener(refreshInbox);
     function redirect(notification: Notifications.Notification) {
-      const { actionUrl, destination, type, sessionId, startAt } = notification.request.content.data ?? {};
+      const { actionUrl, destination, type, sessionId, startAt, cancelled } = notification.request.content.data ?? {};
       void openNotificationDestination(
-        { actionUrl, destination, type, sessionId, startAt },
+        { actionUrl, destination, type, sessionId, startAt, cancelled },
         notification.request.identifier,
       );
     }
@@ -141,9 +148,15 @@ export function useNotificationNavigation(authenticated: boolean) {
       redirect(initial.notification);
       void Notifications.clearLastNotificationResponseAsync();
     }
-    const subscription = Notifications.addNotificationResponseReceivedListener(
-      (response) => redirect(response.notification),
-    );
-    return () => subscription.remove();
-  }, [authenticated]);
+    const subscription = Notifications.addNotificationResponseReceivedListener((response) => {
+      redirect(response.notification);
+      refreshInbox();
+      void Notifications.clearLastNotificationResponseAsync();
+    });
+    return () => {
+      foreground.remove();
+      receipt.remove();
+      subscription.remove();
+    };
+  }, [authenticated, queryClient]);
 }

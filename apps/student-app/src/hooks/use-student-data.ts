@@ -93,10 +93,10 @@ export function useProfile() {
   return useQuery({ queryKey: studentKeys.profile, queryFn: studentApi.getProfile });
 }
 
-const notificationKey = ['student', 'notifications'] as const;
+export const notificationKey = ['student', 'notifications'] as const;
 
 export function useNotifications() {
-  return useQuery({ queryKey: notificationKey, queryFn: studentApi.listNotifications });
+  return useQuery({ queryKey: notificationKey, queryFn: studentApi.listNotifications, refetchInterval: 60_000 });
 }
 
 export function useUpdateNotifications() {

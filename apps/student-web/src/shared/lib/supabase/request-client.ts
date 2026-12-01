@@ -24,3 +24,11 @@ export async function createStudentRequestClient(request: Request): Promise<Supa
     }),
   );
 }
+
+export async function authenticateStudentRequest(request: Request): Promise<SupabaseClient<Database> | null> {
+  const token = getStudentRequestToken(request);
+  if (request.headers.has('authorization') && !token) return null;
+  const client = await createStudentRequestClient(request);
+  const { data: { user }, error } = await client.auth.getUser(token);
+  return error || !user || user.is_anonymous ? null : client;
+}

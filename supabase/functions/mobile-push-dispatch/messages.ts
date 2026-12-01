@@ -37,15 +37,17 @@ function contentFor(delivery: PushRecipient) {
         return { title: "Payment needs attention", body: "Open Altitutor to view an update.", data: { destination: "billing" } };
       }
       const metadata = delivery.content?.metadata;
+      const isAbsence = delivery.category === "sessions";
       const context = metadata && typeof metadata === "object" && !Array.isArray(metadata)
         ? metadata as Record<string, unknown> : {};
       return {
-        title: delivery.content?.title ?? "Session update",
-        body: delivery.content?.body ?? "A schedule update is available.",
+        title: isAbsence ? "Session update" : delivery.content?.title ?? "Session update",
+        body: isAbsence ? "A session update is available." : delivery.content?.body ?? "A schedule update is available.",
         data: {
           destination: "classes",
           ...(delivery.notification_type ? { type: delivery.notification_type } : {}),
           ...(typeof context.sessionId === "string" ? { sessionId: context.sessionId } : {}),
+          ...(context.cancelled === true ? { cancelled: true } : {}),
           ...(typeof context.startAt === "string" ? { startAt: context.startAt } : {}),
         },
       };

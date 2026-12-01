@@ -18,12 +18,13 @@ function attendanceLabel(plannedAbsence: boolean | null, markedAbsent: boolean |
 
 export default function SessionModalScreen() {
   const router = useRouter();
-  const { sessionId } = useLocalSearchParams<{ sessionId: string }>();
+  const { sessionId, cancelledAt } = useLocalSearchParams<{ sessionId: string; cancelledAt?: string }>();
   const session = useSessionDetail(sessionId);
   const attendance = useSessionAttendance(sessionId);
   const profile = useProfile();
   const detail = session.data;
-  const subject = detail ? sessionDisplayTitle(detail) : 'Session';
+  const cancellationDate = cancelledAt && Number.isFinite(Date.parse(cancelledAt)) ? cancelledAt : undefined;
+  const subject = detail ? sessionDisplayTitle(detail) : cancellationDate ? 'Session cancelled' : 'Session';
 
   return (
     <>
@@ -31,7 +32,7 @@ export default function SessionModalScreen() {
       <StudentScreen title={subject} largeTitle={false}>
         {session.isPending ? <LoadingBlock label="Loading session..." /> : null}
         {session.isError ? <ErrorBlock message={session.error.message} /> : null}
-        {session.isSuccess && !detail ? <EmptyBlock>Session not found.</EmptyBlock> : null}
+        {session.isSuccess && !detail ? <EmptyBlock>{cancellationDate ? `This session was cancelled. It was scheduled for ${formatAdelaideSessionDate(cancellationDate)} at ${formatAdelaideSessionTime(cancellationDate, null)}.` : 'Session not found.'}</EmptyBlock> : null}
         {detail ? (
           <>
             <Card>

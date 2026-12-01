@@ -31,12 +31,23 @@ export default function SettingsScreen() {
       if (!response.ok || !result.subscriptionUrl) throw new Error('Could not create a calendar subscription.');
       const calendarUrl = new URL(result.subscriptionUrl);
       const webcalUrl = result.subscriptionUrl.replace(/^https?:\/\//u, 'webcal://');
-      if (Platform.OS === 'android' && !(await Linking.canOpenURL(webcalUrl))) {
+      try {
+        await Linking.openURL(webcalUrl);
+      } catch (error) {
+        if (Platform.OS !== 'android') throw error;
         const googleCalendar = new URL('https://calendar.google.com/calendar/r');
         googleCalendar.searchParams.set('cid', calendarUrl.toString());
-        await Linking.openURL(googleCalendar.toString());
-      } else {
-        await Linking.openURL(webcalUrl);
+        Alert.alert('Subscribe to your calendar', 'Your default calendar app did not open the subscription. Open Google Calendar instead?', [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Open Google Calendar',
+            onPress: () => {
+              void Linking.openURL(googleCalendar.toString()).catch(() => {
+                Alert.alert('Unable to open Google Calendar', 'Please try again.');
+              });
+            },
+          },
+        ]);
       }
     } catch {
       Alert.alert('Unable to add schedule', 'Check that a calendar app is available and try again.');

@@ -1,7 +1,7 @@
 import { studentNotificationAction } from '@altitutor/shared';
 
 type NotificationDestination =
-  | { name: 'calendar'; sessionId?: string; date?: string }
+  | { name: 'calendar'; sessionId?: string; date?: string; cancelled?: true }
   | { name: 'billing' }
   | { name: 'profile' }
   | { name: 'resources' }
@@ -23,6 +23,7 @@ export function notificationDestination(input: {
   destination?: unknown;
   sessionId?: unknown;
   startAt?: unknown;
+  cancelled?: unknown;
 }): NotificationDestination | null {
   const path = pathOf(studentNotificationAction(input));
   const pathname = path?.pathname;
@@ -42,6 +43,7 @@ export function notificationDestination(input: {
       name: 'calendar',
       sessionId: typeof sessionId === 'string' && uuid.test(sessionId) ? sessionId : undefined,
       date: typeof startAt === 'string' && Number.isFinite(Date.parse(startAt)) ? startAt : undefined,
+      ...(input.cancelled === true || metadata.cancelled === true ? { cancelled: true as const } : {}),
     };
   }
   return input.destination === 'inbox' ? { name: 'inbox' } : null;

@@ -1,4 +1,4 @@
-import type { Database, ResourceFile, SharedLessonDocument } from '@altitutor/shared';
+import type { Database, ResourceFile, SharedLessonDocument, StudentNotificationRow } from '@altitutor/shared';
 import { mapTopicFile } from '@altitutor/shared';
 
 import { studentWebUrl } from '@/lib/student-web';
@@ -23,16 +23,7 @@ export type StudentSessionDetail = Database['public']['Views']['vstudent_operati
 export type ResourceSubject = Database['public']['Views']['vstudent_online_subjects']['Row'];
 export type ResourceTopic = Database['public']['Views']['vstudent_topics']['Row'];
 
-export type StudentNotification = {
-  id: string;
-  title: string | null;
-  body: string | null;
-  created_at: string | null;
-  read_at: string | null;
-  action_url: string | null;
-  notification_type: string | null;
-  metadata: Database['public']['Views']['vstudent_notifications']['Row']['metadata'];
-};
+export type StudentNotification = StudentNotificationRow & { id: string };
 
 export type NotificationPatch = {
   notificationIds?: string[];

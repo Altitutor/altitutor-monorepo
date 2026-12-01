@@ -9,7 +9,7 @@ ALTER TABLE public.mobile_push_preferences
   ),
   ADD CONSTRAINT mobile_push_preferences_recipient_category_check CHECK (
     (student_id IS NOT NULL AND staff_id IS NULL AND (
-      (app_scope = 'student_web' AND category IN ('sessions', 'session_reminders', 'classes', 'payments'))
+      (app_scope = 'student_web' AND category IN ('sessions', 'session_changes', 'session_reminders', 'classes', 'payments'))
       OR (app_scope = 'ucat_web' AND category IN
         ('payments', 'referrals', 'quota_grants', 'quota_limits', 'new_content'))
     ))
@@ -17,14 +17,21 @@ ALTER TABLE public.mobile_push_preferences
       AND app_scope = 'staff_web' AND category = 'tutor_updates')
   );
 
+-- Keep the existing student schedule opt-out when adding the separate switch.
+INSERT INTO public.mobile_push_preferences (student_id, app_scope, category, enabled)
+SELECT student_id, app_scope, 'session_changes', false
+FROM public.mobile_push_preferences
+WHERE app_scope = 'student_web' AND category = 'sessions' AND NOT enabled
+ON CONFLICT (student_id, app_scope, category) DO NOTHING;
+
 CREATE OR REPLACE FUNCTION public.mobile_push_category(p_scope text, p_type text)
 RETURNS text
 LANGUAGE sql IMMUTABLE
 SET search_path = ''
 AS $$
   SELECT CASE
-    WHEN p_scope = 'student_web' AND p_type IN ('STUDENT_ABSENCE_LOGGED', 'STUDENT_SESSION_CHANGED')
-      THEN 'sessions'
+    WHEN p_scope = 'student_web' AND p_type = 'STUDENT_ABSENCE_LOGGED' THEN 'sessions'
+    WHEN p_scope = 'student_web' AND p_type = 'STUDENT_SESSION_CHANGED' THEN 'session_changes'
     WHEN p_scope = 'student_web' AND p_type = 'STUDENT_SESSION_REMINDER' THEN 'session_reminders'
     WHEN p_scope = 'student_web' AND p_type = 'STUDENT_CLASS_CHANGED' THEN 'classes'
     WHEN p_scope = 'student_web' AND p_type = 'INVOICE_OVERDUE'
@@ -249,6 +256,33 @@ AFTER UPDATE OF schedule_rows, schedule_timezone, schedule_anchor_date, schedule
   session_start_date, session_end_date, room, status ON public.classes
 FOR EACH ROW EXECUTE FUNCTION private.notify_student_class_schedule_change();
 
+CREATE FUNCTION private.requeue_reopened_student_reminder()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''
+AS $$
+BEGIN
+  INSERT INTO public.mobile_push_deliveries (notification_id, device_id, category)
+  SELECT NEW.id, device.id, 'session_reminders'
+  FROM public.mobile_push_devices device
+  LEFT JOIN public.mobile_push_preferences preference ON preference.student_id = device.student_id
+    AND preference.app_scope = device.app_scope AND preference.category = 'session_reminders'
+  WHERE device.student_id = NEW.student_id AND device.app_scope = 'student_web'
+    AND COALESCE(preference.enabled, true)
+  ON CONFLICT (notification_id, device_id) DO UPDATE
+  SET status = 'pending', attempts = 0, next_attempt_at = now(),
+    lease_expires_at = NULL, last_error = NULL, updated_at = now()
+  WHERE mobile_push_deliveries.status = 'skipped';
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER requeue_reopened_student_reminder
+AFTER UPDATE OF resolved_at ON public.notifications
+FOR EACH ROW WHEN (
+  OLD.resolved_at IS NOT NULL AND NEW.resolved_at IS NULL AND NEW.dismissed_at IS NULL
+  AND NEW.app_scope = 'student_web' AND NEW.notification_type = 'STUDENT_SESSION_REMINDER'
+)
+EXECUTE FUNCTION private.requeue_reopened_student_reminder();
+
 CREATE FUNCTION private.queue_student_session_reminders(p_now timestamptz DEFAULT now())
 RETURNS integer LANGUAGE sql SECURITY DEFINER SET search_path = ''
 AS $$
@@ -270,7 +304,9 @@ AS $$
       AND NOT assignment.planned_absence AND NOT assignment.is_rescheduled AND NOT assignment.is_credited
       AND session.start_at - make_interval(mins => COALESCE(preference.reminder_minutes, 60))
         BETWEEN p_now - interval '10 minutes' AND p_now
-    ON CONFLICT (dedupe_key) DO NOTHING
+    ON CONFLICT (dedupe_key) DO UPDATE
+    SET resolved_at = NULL, title = excluded.title, body = excluded.body, metadata = excluded.metadata
+    WHERE notifications.resolved_at IS NOT NULL AND notifications.dismissed_at IS NULL
     RETURNING 1
   )
   SELECT count(*)::integer FROM inserted
@@ -280,7 +316,7 @@ REVOKE EXECUTE ON FUNCTION private.student_schedule_label(public.sessions), priv
   private.student_absence_notification_context(uuid), private.attach_student_absence_notification_context(),
   private.notify_student_session_change(), private.invalidate_unassigned_student_reminders(),
   private.notify_student_class_enrolment_change(), private.notify_student_class_schedule_change(),
-  private.queue_student_session_reminders(timestamptz)
+  private.requeue_reopened_student_reminder(), private.queue_student_session_reminders(timestamptz)
 FROM PUBLIC, anon, authenticated;
 
 DO $$

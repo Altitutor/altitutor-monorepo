@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createStudentRequestClient, getStudentRequestToken } from "@/shared/lib/supabase/request-client";
+import { authenticateStudentRequest } from "@/shared/lib/supabase/request-client";
 import { getServerSupabaseAdmin } from "@/shared/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
@@ -12,15 +12,8 @@ function getStudentBaseUrl(request: NextRequest): string {
 
 /** Provision (or return) the authenticated student's private calendar URL. */
 export async function POST(request: NextRequest) {
-  const userClient = await createStudentRequestClient(request);
-  const {
-    data: { user },
-    error: userError,
-  } = await userClient.auth.getUser(getStudentRequestToken(request));
-
-  if (userError || !user) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const userClient = await authenticateStudentRequest(request);
+  if (!userClient) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const [
     { data: isStudent, error: studentCheckError },

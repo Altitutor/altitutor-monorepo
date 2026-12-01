@@ -1,3 +1,8 @@
+import type { Database } from "../supabase/generated";
+
+export type StudentNotificationRow = Pick<Database['public']['Views']['vstudent_notifications']['Row'],
+  'id' | 'title' | 'body' | 'created_at' | 'read_at' | 'action_url' | 'notification_type' | 'metadata'>;
+
 export const studentNotificationTypes = {
   absence: 'STUDENT_ABSENCE_LOGGED',
   sessionChanged: 'STUDENT_SESSION_CHANGED',

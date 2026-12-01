@@ -32,12 +32,12 @@ export default function ClassesScreen() {
   const router = useRouter();
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const { date, sessionId, notificationKey } = useLocalSearchParams<{ date?: string; sessionId?: string; notificationKey?: string }>();
+  const { date, sessionId, notificationKey, cancelled } = useLocalSearchParams<{ date?: string; sessionId?: string; notificationKey?: string; cancelled?: string }>();
   const { hidden, reveal } = useCalendarFilters();
   const [mode, setMode] = useState<CalendarMode>(1);
   const [anchor, setAnchor] = useState(() => parseCalendarDate(date) ?? new Date());
   const [jump, setJump] = useState<CalendarJump>({ key: 0, minute: DEFAULT_MINUTE });
-  const [sessionToOpen, setSessionToOpen] = useState<string | null>(null);
+  const [sessionToOpen, setSessionToOpen] = useState<{ id: string; cancelledAt?: string } | null>(null);
   const lastLink = useRef<string | null>(null);
   const linkedSession = useSessionDetail(sessionId ?? '');
   const weekStart = startOfAdelaideWeek(anchor).toISOString();
@@ -91,18 +91,18 @@ export default function ClassesScreen() {
     const day = start ?? parseCalendarDate(date);
     if (day) moveTo(day, start ? adelaideMinutes(start) : DEFAULT_MINUTE);
     if (linkedSession.data) reveal(sessionCalendarId(linkedSession.data));
-    if (sessionId) setSessionToOpen(sessionId);
-  }, [date, linkedSession.data, linkedSession.isPending, moveTo, notificationKey, reveal, sessionId]);
+    if (sessionId) setSessionToOpen({ id: sessionId, cancelledAt: cancelled === 'true' ? date : undefined });
+  }, [cancelled, date, linkedSession.data, linkedSession.isPending, moveTo, notificationKey, reveal, sessionId]);
 
-  const openSession = useCallback((id: string) => {
-    router.push({ pathname: '/session/[sessionId]', params: { sessionId: id } });
+  const openSession = useCallback((id: string, cancelledAt?: string) => {
+    router.push({ pathname: '/session/[sessionId]', params: { sessionId: id, cancelledAt } });
   }, [router]);
 
   useFocusEffect(useCallback(() => {
     if (!sessionToOpen) return;
     const frame = requestAnimationFrame(() => {
       setSessionToOpen(null);
-      openSession(sessionToOpen);
+      openSession(sessionToOpen.id, sessionToOpen.cancelledAt);
     });
     return () => cancelAnimationFrame(frame);
   }, [openSession, sessionToOpen]));

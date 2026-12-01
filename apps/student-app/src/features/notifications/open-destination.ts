@@ -25,7 +25,7 @@ export async function openNotificationDestination(
   if (router.canDismiss()) router.dismissAll();
   switch (target.name) {
     case 'calendar':
-      router.navigate({ pathname: '/(tabs)/classes', params: { sessionId: target.sessionId, date: target.date, notificationKey } });
+      router.navigate({ pathname: '/(tabs)/classes', params: { sessionId: target.sessionId, date: target.date, cancelled: target.cancelled ? 'true' : undefined, notificationKey } });
       break;
     case 'billing':
       router.navigate('/(tabs)/billing');

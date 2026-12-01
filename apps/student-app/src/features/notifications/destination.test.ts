@@ -21,3 +21,10 @@ test('interviews retain their web path and billing opens in the app', () => {
   assert.deepEqual(notificationDestination({ actionUrl: '/billing' }), { name: 'billing' });
   assert.equal(notificationDestination({ actionUrl: '//example.com/interviews/rounds/round' }), null);
 });
+
+test('a cancelled session retains its calendar date and cancellation state', () => {
+  assert.deepEqual(notificationDestination({
+    type: 'STUDENT_SESSION_CHANGED',
+    metadata: { sessionId, startAt, cancelled: true },
+  }), { name: 'calendar', sessionId, date: startAt, cancelled: true });
+});
