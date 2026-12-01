@@ -20,7 +20,7 @@ export function TutorLogsScreen() {
       <SectionTitle>Unlogged sessions</SectionTitle>
       {unlogged.isError ? <ErrorBlock message={unlogged.error.message} /> : null}
       {unlogged.fetchStatus === 'fetching' && unlogged.isPending ? <LoadingBlock label="Checking for unlogged sessions…" /> : null}
-      {unlogged.data?.length ? <SessionRows sessions={unlogged.data} log /> : null}
+      {unlogged.data?.length ? <SessionRows sessions={unlogged.data} log fromTutorLogs /> : null}
       {unlogged.data?.length === 0 ? <EmptyBlock>All caught up.</EmptyBlock> : null}
       <PastSessionsHistory />
     </TutorScreen>

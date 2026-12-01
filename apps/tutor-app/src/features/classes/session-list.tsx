@@ -5,7 +5,11 @@ import { Card, TappableRow } from '@/components/tutor-ui';
 import type { TutorSession } from './api';
 import { sessionDate, sessionIsCancelled, sessionTime, sessionTitle } from './session-model';
 
-export function SessionRows({ sessions, log = false }: { sessions: TutorSession[]; log?: boolean }) {
+export function SessionRows({ sessions, log = false, fromTutorLogs = false }: {
+  sessions: TutorSession[];
+  log?: boolean;
+  fromTutorLogs?: boolean;
+}) {
   const router = useRouter();
   return (
     <Card divided>
@@ -25,7 +29,7 @@ export function SessionRows({ sessions, log = false }: { sessions: TutorSession[
             accent={session.subject_color}
             onPress={() => router.push({
               pathname: log ? '/log-session/[sessionId]' : '/session/[sessionId]',
-              params: { sessionId },
+              params: fromTutorLogs ? { sessionId, source: 'tutor-logs' } : { sessionId },
             })}
           />
         );
