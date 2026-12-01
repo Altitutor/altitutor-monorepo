@@ -1,14 +1,15 @@
 import { getSupabaseClient } from '@/shared/lib/supabase/client';
 import { z } from 'zod';
 
+// PostgreSQL UUIDs include older IDs without an RFC version or variant.
 const previewSchema = z.array(z.object({
-  studentId: z.uuid(),
+  studentId: z.guid(),
   studentName: z.string(),
   yearLevel: z.number().nullable(),
-  sourceSubjectId: z.uuid().nullable(),
+  sourceSubjectId: z.guid().nullable(),
   sourceSubjectName: z.string().nullable(),
-  nextSubjects: z.array(z.object({ id: z.uuid(), name: z.string() })),
-  appliedSubjectId: z.uuid().nullable(),
+  nextSubjects: z.array(z.object({ id: z.guid(), name: z.string() })),
+  appliedSubjectId: z.guid().nullable(),
   appliedSubjectName: z.string().nullable(),
 }));
 
@@ -24,7 +25,9 @@ export type SubjectRolloverChoice = {
 export async function previewSubjectRollover(sourceYear: number) {
   const { data, error } = await getSupabaseClient().rpc('preview_subject_rollover', { p_source_year: sourceYear });
   if (error) throw new Error(error.message);
-  return previewSchema.parse(data);
+  const preview = previewSchema.safeParse(data);
+  if (!preview.success) throw new Error('The rollover preview returned unexpected data.');
+  return preview.data;
 }
 
 export async function applySubjectRollover(sourceYear: number, choices: SubjectRolloverChoice[]) {
