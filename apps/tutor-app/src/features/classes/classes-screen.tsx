@@ -1,4 +1,4 @@
-import { MEETINGS_CALENDAR_ID, ScheduleCalendar, sessionCalendarId, useCalendarFilters, type CalendarJump } from '@altitutor/native-calendar';
+import { INTERVIEWS_CALENDAR_ID, MEETINGS_CALENDAR_ID, ScheduleCalendar, sessionCalendarId, useCalendarFilters, type CalendarJump } from '@altitutor/native-calendar';
 import {
   addAdelaideDays, adelaideMinutes, calendarViewOptions, startOfAdelaideWeek, type CalendarItem, type CalendarMode,
 } from '@altitutor/native-calendar/model';
@@ -13,6 +13,7 @@ import { useTheme } from '@/hooks/use-theme';
 
 import { useTutorCalendarSessions } from './queries';
 import { adelaideDayRange, sessionIsCancelled, sessionTitle } from './session-model';
+import { asInterviewCalendarItem, useTutorInterviewRounds } from './tutor-interview-calendar';
 
 const DEFAULT_MINUTE = 9 * 60;
 
@@ -32,7 +33,8 @@ export function ClassesScreen() {
     63 + earlierDays + laterDays,
   ), [earlierDays, laterDays, weekStart]);
   const sessions = useTutorCalendarSessions(range);
-  const items = useMemo(() => (sessions.data ?? []).flatMap((session): CalendarItem[] => {
+  const rounds = useTutorInterviewRounds();
+  const sessionItems = useMemo(() => (sessions.data ?? []).flatMap((session): CalendarItem[] => {
     if (!session.session_id || !session.start_at) return [];
     const calendarId = sessionCalendarId(session);
     if (hidden.has(calendarId)) return [];
@@ -47,6 +49,16 @@ export function ClassesScreen() {
       kind: isMeeting ? 'meeting' : 'session',
     }];
   }), [hidden, sessions.data, theme.success]);
+
+  const interviewItems = useMemo(() => {
+    if (hidden.has(INTERVIEWS_CALENDAR_ID)) return [];
+    const from = Date.parse(range.from);
+    const to = Date.parse(range.to);
+    return (rounds.data ?? []).flatMap((round) => {
+      const item = asInterviewCalendarItem(round);
+      return item?.end && Date.parse(item.start) < to && Date.parse(item.end) > from ? [item] : [];
+    });
+  }, [hidden, range, rounds.data]);
 
   const shift = useCallback((days: number) => setAnchor((current) => addAdelaideDays(current, days)), []);
   const showToday = () => {
@@ -68,16 +80,23 @@ export function ClassesScreen() {
         },
       }))} />
       {sessions.isError ? <ErrorBlock message={sessions.error.message} /> : null}
+      {rounds.isError ? <ErrorBlock message={rounds.error.message} /> : null}
       <ScheduleCalendar
         theme={theme}
         anchor={anchor}
         mode={mode}
-        items={items}
+        items={[...sessionItems, ...interviewItems]}
         jump={jump}
-        loading={sessions.isPending}
+        loading={sessions.isPending || rounds.isLoading}
         loadingRange={sessions.isFetching}
         choiceMenu={ChoiceMenu}
-        onOpen={(item) => router.push({ pathname: '/session/[sessionId]', params: { sessionId: item.id } })}
+        onOpen={(item) => {
+          if (item.kind === 'interview') {
+            router.push({ pathname: '/interview/[interviewId]', params: { interviewId: item.id } });
+            return;
+          }
+          router.push({ pathname: '/session/[sessionId]', params: { sessionId: item.id } });
+        }}
         onShift={shift}
         onSelectDay={setAnchor}
         onLoadEarlier={() => setAgendaWindow((window) => ({ ...window, earlier: window.earlier + 28 }))}

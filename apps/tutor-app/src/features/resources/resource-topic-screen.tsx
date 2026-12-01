@@ -67,7 +67,7 @@ export default function ResourceTopicScreen() {
           })} />
         ) : null}
       </TutorScreen>
-      {subjectId ? (
+      {subjectId && index >= 0 ? (
         <ResourceToolbar
           previous={() => previous && openTopic(previous)}
           next={() => next && openTopic(next)}

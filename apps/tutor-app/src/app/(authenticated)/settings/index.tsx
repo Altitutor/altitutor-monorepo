@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
-import { Alert, Linking, Platform, Share } from 'react-native';
+import { Alert, Linking, Share } from 'react-native';
 
 import { NativeAction } from '@/components/native-action';
 import { Card, ErrorBlock, TappableRow, TutorScreen } from '@/components/tutor-ui';
@@ -28,11 +28,11 @@ export default function SettingsScreen() {
       try {
         await Linking.openURL(webcalUrl);
       } catch (failure) {
-        if (Platform.OS === 'ios') {
+        if (process.env.EXPO_OS === 'ios') {
           await Share.share({ url: subscriptionUrl });
           return;
         }
-        if (Platform.OS !== 'android') throw failure;
+        if (process.env.EXPO_OS !== 'android') throw failure;
         const googleCalendar = new URL('https://calendar.google.com/calendar/r');
         googleCalendar.searchParams.set('cid', calendarUrl.toString());
         Alert.alert('Subscribe to your calendar', 'Your default calendar app did not open the subscription. Open Google Calendar instead?', [
@@ -63,7 +63,7 @@ export default function SettingsScreen() {
   }
 
   function confirmSignOut() {
-    if (Platform.OS === 'web') {
+    if (process.env.EXPO_OS === 'web') {
       runSignOut();
       return;
     }

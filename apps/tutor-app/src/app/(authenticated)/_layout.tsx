@@ -32,6 +32,7 @@ export default function AuthenticatedLayout() {
       <Stack screenOptions={{ ...options, headerLargeTitleEnabled: false }}>
         <Stack.Screen name="(tabs)" options={{ headerShown: false, title: 'Tutor' }} />
         <Stack.Screen name="session/[sessionId]" options={{ title: 'Session' }} />
+        <Stack.Screen name="interview/[interviewId]" options={{ ...sheet, title: 'Interview' }} />
         <Stack.Screen name="class/[classId]" options={{ title: 'Class' }} />
         <Stack.Screen name="log-session/[sessionId]" options={{ title: 'Log session' }} />
         <Stack.Screen name="documentation-document/[documentId]" options={{ title: 'Document' }} />

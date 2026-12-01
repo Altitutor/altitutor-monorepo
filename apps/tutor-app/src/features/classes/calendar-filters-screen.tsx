@@ -1,6 +1,7 @@
 import {
-  CalendarFilterList, MEETINGS_CALENDAR_ID, sessionCalendarId, useCalendarFilters, type CalendarFilterGroup,
+  CalendarFilterList, INTERVIEWS_CALENDAR_ID, MEETINGS_CALENDAR_ID, sessionCalendarId, useCalendarFilters, type CalendarFilterGroup,
 } from '@altitutor/native-calendar';
+import { INTERVIEWS_CALENDAR_COLOR } from '@altitutor/native-calendar/model';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { Pressable, ScrollView, Text } from 'react-native';
 
@@ -10,6 +11,7 @@ import { withHaptic } from '@/lib/haptics';
 
 import { useTutorCalendarSessions, useTutorClasses } from './queries';
 import { sessionTitle } from './session-model';
+import { useTutorInterviewRounds } from './tutor-interview-calendar';
 
 export function CalendarFiltersScreen() {
   const { from, to } = useLocalSearchParams<{ from?: string; to?: string }>();
@@ -18,6 +20,7 @@ export function CalendarFiltersScreen() {
   const { hidden, toggle } = useCalendarFilters();
   const classes = useTutorClasses();
   const sessions = useTutorCalendarSessions(from && to ? { from, to } : null);
+  const interviews = useTutorInterviewRounds();
   const groups = new Map<string, CalendarFilterGroup>();
   const included = new Set<string>();
 
@@ -43,6 +46,9 @@ export function CalendarFiltersScreen() {
 
   const other = groups.get('other') ?? { id: 'other', title: 'Other', rows: [] };
   other.rows.push({ id: MEETINGS_CALENDAR_ID, label: 'Meetings', color: theme.success });
+  if (interviews.data?.some(({ scheduledAt }) => scheduledAt)) {
+    other.rows.push({ id: INTERVIEWS_CALENDAR_ID, label: 'Interviews', color: INTERVIEWS_CALENDAR_COLOR });
+  }
   groups.delete('other');
   groups.set('other', other);
 

@@ -1,6 +1,6 @@
 import { DateTimePicker } from '@expo/ui/community/datetime-picker';
 import { useState } from 'react';
-import { Platform, Pressable, Text, useWindowDimensions } from 'react-native';
+import { Pressable, Text, useWindowDimensions } from 'react-native';
 
 import { adelaideDateKey } from '@/features/classes/session-model';
 import { useTheme } from '@/hooks/use-theme';
@@ -22,20 +22,20 @@ export function DashboardDatePicker({ date, onChange }: { date: Date; onChange: 
     setAndroidOpen(false);
     haptic();
     // Android's Material date dialog returns midnight UTC for the selected calendar day.
-    const selected = Platform.OS === 'android'
+    const selected = process.env.EXPO_OS === 'android'
       ? Date.UTC(value.getUTCFullYear(), value.getUTCMonth(), value.getUTCDate(), 2)
       : Date.UTC(value.getFullYear(), value.getMonth(), value.getDate(), 2);
     onChange(new Date(selected));
   }
 
   const picker = (
-    <DateTimePicker mode="date" display={Platform.OS === 'ios' ? 'compact' : 'default'}
+    <DateTimePicker mode="date" display={process.env.EXPO_OS === 'ios' ? 'compact' : 'default'}
       value={new Date(year, month - 1, day, 12)} accentColor={theme.primary} locale="en_AU"
       onValueChange={(_event, value) => selectDate(value)} onDismiss={() => setAndroidOpen(false)}
-      style={Platform.OS === 'ios' ? { width: 148 * Math.min(1.3, fontScale), minHeight: 44 } : undefined}
+      style={process.env.EXPO_OS === 'ios' ? { width: 148 * Math.min(1.3, fontScale), minHeight: 44 } : undefined}
       testID="dashboard-date-picker" />
   );
-  if (Platform.OS !== 'android') return picker;
+  if (process.env.EXPO_OS !== 'android') return picker;
 
   return (
     <>

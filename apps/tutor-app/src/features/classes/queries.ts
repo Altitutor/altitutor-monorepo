@@ -2,7 +2,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 
 import { useAuth } from '@/providers/auth-provider';
 
-import { getSession, listCalendarSessions, listClasses, listUnloggedSessions, type DateRange } from './api';
+import { getSession, listClasses, listOverlappingCalendarSessions, listUnloggedSessions, type DateRange } from './api';
 
 export const operationsKey = ['tutor', 'operations'] as const;
 export const sessionKey = (sessionId: string) => [...operationsKey, 'session', sessionId] as const;
@@ -15,8 +15,8 @@ export function useTutorClasses() {
 
 export function useTutorCalendarSessions(range: DateRange | null) {
   return useQuery({
-    queryKey: [...operationsKey, 'sessions', range],
-    queryFn: () => range ? listCalendarSessions(range) : [],
+    queryKey: [...operationsKey, 'calendar-sessions', range],
+    queryFn: ({ signal }) => range ? listOverlappingCalendarSessions(range, signal) : [],
     enabled: range !== null,
     placeholderData: keepPreviousData,
   });

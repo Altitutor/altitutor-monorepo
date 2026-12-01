@@ -2,13 +2,13 @@ import type { StudentInterviewRoundSummary } from '@altitutor/shared';
 import { useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 
-import type { CalendarItem } from '@altitutor/native-calendar/model';
+import { INTERVIEWS_CALENDAR_COLOR as interviewCalendarColor, type CalendarItem } from '@altitutor/native-calendar/model';
 import { supabase } from '@/lib/supabase';
 
 const interviewRoundsKey = ['student', 'interview-summary'] as const;
 const pageSize = 100;
 
-export const interviewCalendarColor = '#8258AD';
+export { interviewCalendarColor };
 
 async function listRoundSummaries(signal: AbortSignal): Promise<StudentInterviewRoundSummary[]> {
   const rounds: StudentInterviewRoundSummary[] = [];

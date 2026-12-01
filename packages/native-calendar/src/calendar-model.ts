@@ -20,6 +20,7 @@ export type CalendarItem = {
 
 export const MEETINGS_CALENDAR_ID = 'meetings';
 export const INTERVIEWS_CALENDAR_ID = 'interviews';
+export const INTERVIEWS_CALENDAR_COLOR = '#8258AD';
 
 export function sessionCalendarId(session: { session_type?: string | null; class_id: string | null }) {
   if (session.class_id && (!session.session_type || ['CLASS', 'DRAFTING', 'EXAM_COURSE'].includes(session.session_type))) {
