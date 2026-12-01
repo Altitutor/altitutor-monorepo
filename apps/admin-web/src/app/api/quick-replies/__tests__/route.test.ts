@@ -44,7 +44,7 @@ beforeEach(() => {
   jest.mocked(interpretThread).mockResolvedValue({
     action: { kind: "enquiry", studentId: null, sessionId: null },
     reply: "We’d be happy to organise a trial.",
-    followThrough: null,
+    followThrough: [],
   });
 });
 

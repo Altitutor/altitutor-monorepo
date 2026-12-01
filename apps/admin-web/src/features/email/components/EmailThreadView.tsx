@@ -739,12 +739,14 @@ export function EmailThreadView({
                 </div>
               </article>
             );
-            const followThrough = quickSuggestions.followThrough.find(({ sourceId }) => sourceId === message.id);
+            const followThrough = quickSuggestions.followThrough.filter(({ sourceId }) => sourceId === message.id);
             return {
               id: message.id,
               at: message.sentAt ?? message.receivedAt ?? "",
-              content: followThrough ? (
-                <>{content}<div className="mx-4 mb-4"><QuickReplyFollowThrough followThrough={followThrough} /></div></>
+              content: followThrough.length ? (
+                <>{content}<div className="mx-4 mb-4">{followThrough.map((item) => (
+                  <QuickReplyFollowThrough key={item.id} followThrough={item} />
+                ))}</div></>
               ) : content,
             };
           })
@@ -862,7 +864,7 @@ export function EmailThreadView({
         {showMessages && !messageSearch.trim() && quickSuggestions.followThrough
           .filter(({ sourceId }) => !entries.some(({ id }) => id === sourceId))
           .map((item) => (
-            <div key={item.sourceId} className="mx-4 mb-4"><QuickReplyFollowThrough followThrough={item} earlier /></div>
+            <div key={item.id} className="mx-4 mb-4"><QuickReplyFollowThrough followThrough={item} earlier /></div>
           ))}
         {activity.loading && (
           <p className="p-3 text-xs text-muted-foreground">Loading Activity…</p>

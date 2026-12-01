@@ -1055,7 +1055,7 @@ export function MessageThread({
 
             // TypeScript now knows item.type === 'message'
             const m = item as Extract<typeof item, { type: "message" }>;
-            const followThrough = quickReplyFollowThrough?.find(({ sourceId }) => sourceId === m.id);
+            const followThrough = quickReplyFollowThrough?.filter(({ sourceId }) => sourceId === m.id);
             const messageAt = messageTimelineAt(m);
             if (!messageAt) return null;
 
@@ -1381,14 +1381,14 @@ export function MessageThread({
                     </div>
                   </div>
                 </div>
-                {followThrough && <QuickReplyFollowThrough followThrough={followThrough} />}
+                {followThrough?.map((item) => <QuickReplyFollowThrough key={item.id} followThrough={item} />)}
               </div>
             );
           })
         )}
         {!isSearching && quickReplyFollowThrough
           ?.filter(({ sourceId }) => !renderedMessages.some((item) => item.type === "message" && item.id === sourceId))
-          .map((item) => <QuickReplyFollowThrough key={item.sourceId} followThrough={item} earlier />)}
+          .map((item) => <QuickReplyFollowThrough key={item.id} followThrough={item} earlier />)}
         {newestFirst && loadOlderButton}
       </div>
 

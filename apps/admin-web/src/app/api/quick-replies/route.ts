@@ -45,7 +45,7 @@ export async function POST(request: Request) {
     const suggestions = reviewSuggestions(context, interpretation);
     const awaitingReply = context.messages.at(-1)?.direction === "inbound";
     if (draft || !includeReply || !awaitingReply) suggestions.reply = null;
-    if (!draft && !awaitingReply) suggestions.action = null;
+    if (!draft && !awaitingReply && suggestions.action?.kind !== "link-student") suggestions.action = null;
     suggestions.followThrough = !draft ? await reconcileFollowThrough(db, scope, context, interpretation.followThrough) : [];
     return NextResponse.json(suggestions, { headers });
   } catch {

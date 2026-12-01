@@ -12,14 +12,14 @@ export const interpretationSchema = z.object({
     studentId: z.string().nullable(),
     sessionId: z.string().nullable(),
   }).nullable(),
-  followThrough: z.object({
+  followThrough: z.array(z.object({
     sourceId: z.string(),
     studentId: z.string(),
     sessionId: z.string(),
     kind: z.enum(["absence", "replacement"]),
     promisedAt: z.iso.datetime({ offset: true }).nullable(),
     promisedClass: z.string().nullable(),
-  }).nullable(),
+  })),
 });
 export type Interpretation = z.infer<typeof interpretationSchema>;
 
@@ -62,6 +62,7 @@ export type SuggestedAction =
   | { kind: "link-student"; threadId: string }
   | { kind: "follow-up"; source: Source };
 export type FollowThrough = {
+  id: string;
   sourceId: string;
   state: "open" | "mismatch" | "confirm";
   action: AbsenceAction;
@@ -94,14 +95,17 @@ function absenceAction(session: Session): AbsenceAction {
   return { kind: "absence", studentId: session.studentId, sessionId: session.id };
 }
 
-export function reviewFollowThrough(context: Context, promise: Interpretation["followThrough"]): FollowThrough | null {
+export function reviewFollowThrough(context: Context, promise: Interpretation["followThrough"][number] | undefined): FollowThrough | null {
   if (!promise || (promise.sourceId !== context.outboundId &&
     !context.recentOutboundIds?.includes(promise.sourceId))) return null;
   const session = matchSession(context, promise.studentId, promise.sessionId);
   if (!session) return null;
 
   const action = absenceAction(session);
-  const pending = { sourceId: promise.sourceId, action, reply: null };
+  const pending = {
+    id: `${promise.sourceId}:${promise.studentId}:${promise.sessionId}:${promise.kind}`,
+    sourceId: promise.sourceId, action, reply: null,
+  };
   if (promise.kind === "absence") {
     return session.absenceRecorded ? null : { ...pending, state: "open" };
   }
@@ -148,7 +152,10 @@ function reviewAction(context: Context, candidate: Interpretation["action"]): Su
 
 export function reviewSuggestions(context: Context, interpretation: Interpretation): QuickSuggestions {
   const action = reviewAction(context, interpretation.action);
-  const followThrough = reviewFollowThrough(context, interpretation.followThrough);
+  const followThrough = interpretation.followThrough.flatMap((promise) => {
+    const reviewed = reviewFollowThrough(context, promise);
+    return reviewed ? [reviewed] : [];
+  });
   let reply = interpretation.reply?.trim().slice(0, 1600) || null;
   if (interpretation.action && !action) reply = null;
   if (action?.kind === "absence" || action?.kind === "link-student") {
@@ -157,5 +164,5 @@ export function reviewSuggestions(context: Context, interpretation: Interpretati
   if (action?.kind === "clarify" && interpretation.action?.kind === "absence") {
     reply = "Could you confirm the student's name and which class or session they’ll miss?";
   }
-  return { action, reply, followThrough: followThrough ? [followThrough] : [] };
+  return { action, reply, followThrough };
 }

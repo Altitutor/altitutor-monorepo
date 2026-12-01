@@ -49355,6 +49355,10 @@ export type Database = {
         }
         Returns: string
       }
+      record_admin_reply_promise: {
+        Args: { p_promise: Json }
+        Returns: undefined
+      }
       record_automation_message_skip:
         | {
             Args: { p_action_id: string; p_execution_id: string }

@@ -49,7 +49,7 @@ it("resolves tomorrow as an Adelaide calendar date across daylight-saving rollov
 
 it("uses one bounded structured call and leaves recipient addresses out of the model input", async () => {
   process.env.ADMIN_QUICK_REPLIES_OPENAI_API_KEY = "fixture-value";
-  const output = { reply: null, action: null, followThrough: null };
+  const output = { reply: null, action: null, followThrough: [] };
   jest.mocked(generateText).mockResolvedValue({ output } as Awaited<ReturnType<typeof generateText>>);
   const result = await interpretThread({
     ...context,
@@ -71,7 +71,7 @@ it("uses one bounded structured call and leaves recipient addresses out of the m
 it("leaves an unqualified model-selected sibling unresolved", async () => {
   process.env.ADMIN_QUICK_REPLIES_OPENAI_API_KEY = "fixture-value";
   const output = {
-    reply: null, action: { kind: "absence", studentId: student.id, sessionId: "monday" }, followThrough: null,
+    reply: null, action: { kind: "absence", studentId: student.id, sessionId: "monday" }, followThrough: [],
   };
   jest.mocked(generateText).mockResolvedValue({ output } as Awaited<ReturnType<typeof generateText>>);
   const result = await interpretThread({

@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path to public, extensions;
-select plan(10);
+select plan(14);
 
 select ok(not has_function_privilege('authenticated', 'public.reserve_admin_quick_reply(text,text)', 'EXECUTE'),
   'portal clients cannot reserve billable model calls via PostgREST');
@@ -45,6 +45,39 @@ insert into public.admin_quick_reply_follow_through
 values (repeat('b', 64), 'second-fixture-promise', now(), gen_random_uuid(), gen_random_uuid(), 'replacement');
 select is((select count(*)::integer from public.admin_quick_reply_follow_through where scope_hash = repeat('b', 64) and closed_at is null),
   2, 'separate unresolved promises can coexist in the same thread');
+
+select ok(not has_function_privilege('authenticated', 'public.record_admin_reply_promise(jsonb)', 'EXECUTE'),
+  'ordinary authenticated clients cannot record or supersede a promise');
+do $promises$
+declare
+  student_id uuid := gen_random_uuid();
+  first_session uuid := gen_random_uuid();
+  second_session uuid := gen_random_uuid();
+  base jsonb := jsonb_build_object('scope_hash', repeat('d', 64), 'kind', 'replacement', 'student_id', student_id);
+begin
+  perform record_admin_reply_promise(base || jsonb_build_object(
+    'session_id', first_session, 'source_id', 'shared-source', 'source_at', now() - interval '2 days',
+    'promised_at', now() + interval '1 day'));
+  perform record_admin_reply_promise(base || jsonb_build_object(
+    'session_id', second_session, 'source_id', 'shared-source', 'source_at', now() - interval '2 days',
+    'promised_at', now() + interval '1 day'));
+  perform record_admin_reply_promise(base || jsonb_build_object(
+    'session_id', first_session, 'source_id', 'correction', 'source_at', now() - interval '1 day',
+    'promised_at', now() + interval '2 days'));
+  perform record_admin_reply_promise(base || jsonb_build_object(
+    'session_id', first_session, 'source_id', 'stale-message', 'source_at', now() - interval '3 days',
+    'promised_at', now() + interval '3 days'));
+end;
+$promises$;
+select is((select count(*)::integer from public.admin_quick_reply_follow_through
+  where scope_hash = repeat('d', 64) and source_id = 'shared-source'), 2,
+  'one outbound message can retain two session commitments');
+select is((select count(*)::integer from public.admin_quick_reply_follow_through
+  where scope_hash = repeat('d', 64) and closed_at is null), 2,
+  'a correction supersedes only its own session and a stale message adds no new commitment');
+select ok((select closed_at is null from public.admin_quick_reply_follow_through
+  where scope_hash = repeat('d', 64) and source_id = 'correction'),
+  'the corrected promise is the active commitment');
 
 reset role;
 select * from finish();

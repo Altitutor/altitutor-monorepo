@@ -17,10 +17,10 @@ const base = {
 const interpretation: Interpretation = {
   reply: "I'll check whether a make-up class is available.",
   action: { kind: "absence", studentId: "student", sessionId: "original" },
-  followThrough: {
+  followThrough: [{
     sourceId: "promise", studentId: "student", sessionId: "original",
     kind: "replacement", promisedAt: "2026-12-05T00:00:00+10:30", promisedClass: null,
-  },
+  }],
 };
 
 describe("quick-reply review", () => {
@@ -59,7 +59,7 @@ describe("quick-reply review", () => {
       }],
     }, {
       ...interpretation,
-      followThrough: { ...interpretation.followThrough!, promisedClass: "Methods 1" },
+      followThrough: [{ ...interpretation.followThrough[0], promisedClass: "Methods 1" }],
     });
     expect(checked.followThrough).toMatchObject([{ state: "mismatch", reply: null }]);
   });
@@ -74,7 +74,7 @@ describe("quick-reply review", () => {
     expect(reviewSuggestions({
       ...base, enquiry: { eligible: true, journeyId: "journey", trialBooked: false },
     }, {
-      reply: null, action: { kind: "enquiry", studentId: null, sessionId: null }, followThrough: null,
+      reply: null, action: { kind: "enquiry", studentId: null, sessionId: null }, followThrough: [],
     }).action).toEqual({ kind: "existing-enquiry", journeyId: "journey" });
   });
 });
