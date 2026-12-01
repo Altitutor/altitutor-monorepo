@@ -4,7 +4,7 @@ import { startTransition, useActionState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button, Label, Switch } from "@altitutor/ui";
 import { quickReplyModelSchema, quickReplyModels, quickReplySettingsKey, type QuickReplyModel, type QuickReplySettings } from "../settings";
-import { saveQuickReplySettings } from "../server/actions";
+import { saveQuickReplySettings, type QuickReplySettingsSaveState } from "../server/actions";
 
 function ModelSelect({ name, label, model }: {
   name: string;
@@ -29,11 +29,11 @@ export function QuickReplySettingsForm({ settings, aiAvailable }: {
   aiAvailable: boolean;
 }) {
   const queryClient = useQueryClient();
-  const [message, action, pending] = useActionState(async (previous: string, form: FormData) => {
+  const [{ message }, action, pending] = useActionState<QuickReplySettingsSaveState, FormData>(async (previous, form) => {
     const result = await saveQuickReplySettings(previous, form);
     await queryClient.invalidateQueries({ queryKey: quickReplySettingsKey });
     return result;
-  }, "");
+  }, { revision: settings.revision, message: "" });
 
   return (
     <form

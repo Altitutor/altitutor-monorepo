@@ -18,6 +18,7 @@ jest.mock("@/features/quick-replies/server/follow-through", () => ({ reconcileFo
 const target = { kind: "email", id: "fictional-thread" };
 const messagesTarget = { kind: "contact", id: "10000000-0000-4000-8000-000000000011" };
 const settings = {
+  revision: "10000000-0000-4000-8000-000000000012",
   enabled: true,
   default_model: "gpt-6-luna",
   mail_enabled: true,
@@ -110,13 +111,14 @@ it("keeps Messages live with its selected model when Mail alone is disabled", as
   jest.mocked(getQuickReplySettings).mockResolvedValue({ ...settings, mail_enabled: false });
   const configuration = await GET();
   await expect(configuration.json()).resolves.toEqual({
+    revision: settings.revision,
     mail: { enabled: false, model: "gpt-6-luna" },
     messages: { enabled: true, model: "gpt-6.1-terra" },
   });
   const disabled = await POST(request({ target, includeReply: true }));
   await expect(disabled.json()).resolves.toMatchObject({ reply: null, action: null });
   jest.mocked(interpretThread).mockResolvedValue({
-    action: null, reply: "Thanks for reaching out!\n\nHow can we help?", followThrough: [],
+    action: null, reply: "Hi Sam,\n\nThanks for reaching out!\n\nHow can we help?\n\nKind regards,\nThe staff team", followThrough: [],
   });
   const enabled = await POST(request({ target: messagesTarget, includeReply: true }));
   await expect(enabled.json()).resolves.toMatchObject({ reply: "Thanks for reaching out! How can we help?" });
@@ -129,4 +131,21 @@ it("fails closed if quick reply settings cannot be read", async () => {
   expect((await GET()).status).toBe(503);
   expect((await POST(request({ target, includeReply: true }))).status).toBe(503);
   expect(loadQuickReplyContext).not.toHaveBeenCalled();
+});
+
+it("requires an open composer to refresh stale settings before reading correspondence", async () => {
+  const staleRevision = "10000000-0000-4000-8000-000000000013";
+  const response = await POST(request({ target, includeReply: true, settingsRevision: staleRevision }));
+  expect(response.status).toBe(409);
+  expect(loadQuickReplyContext).not.toHaveBeenCalled();
+  expect(interpretThread).not.toHaveBeenCalled();
+});
+
+it("formats even a model email with its own headers and closing as an editable body", async () => {
+  jest.mocked(interpretThread).mockResolvedValue({
+    action: null, followThrough: [],
+    reply: "Subject: Trial lessons\nHi Sam,\n\nThanks for getting in touch.\n\nWhich year level?\n\nKind regards,\nThe staff team",
+  });
+  const response = await POST(request({ target, includeReply: true }));
+  await expect(response.json()).resolves.toMatchObject({ reply: "Hi,\n\nThanks for getting in touch.\n\nWhich year level?" });
 });

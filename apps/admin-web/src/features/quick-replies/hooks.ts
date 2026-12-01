@@ -15,13 +15,20 @@ function targetKey(target: ThreadTarget | null) {
   return target ? [target.kind, target.id, "senderId" in target ? target.senderId ?? "" : ""] : [];
 }
 
-async function load(target: ThreadTarget, includeReply: boolean, draft: string, signal: AbortSignal): Promise<QuickSuggestions> {
+async function load(
+  target: ThreadTarget,
+  settingsRevision: string,
+  includeReply: boolean,
+  draft: string,
+  signal: AbortSignal,
+) {
   const response = await fetch("/api/quick-replies", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ target, includeReply, draft }),
+    body: JSON.stringify({ target, settingsRevision, includeReply, draft }),
     signal,
   });
+  if (response.status === 409) return null;
   if (!response.ok) return emptySuggestions;
   const result: QuickSuggestions = await response.json();
   return { ...result, followThrough: Array.isArray(result.followThrough) ? result.followThrough : [] };
@@ -40,12 +47,23 @@ function useQuickReplyChannel(target: ThreadTarget | null) {
     refetchInterval: 30_000,
     retry: false,
   });
-  return target && !query.isError ? query.data?.[quickReplyChannel(target)] : undefined;
+  if (!target || !query.data || query.isError) return undefined;
+  return { ...query.data[quickReplyChannel(target)], revision: query.data.revision };
+}
+
+function useLoadQuickReplies() {
+  const queryClient = useQueryClient();
+  return async (...args: Parameters<typeof load>) => {
+    const suggestions = await load(...args);
+    if (suggestions === null) void queryClient.invalidateQueries({ queryKey: quickReplySettingsKey });
+    return suggestions ?? emptySuggestions;
+  };
 }
 
 export function useQuickReplies(thread: QuickReplyThread | null) {
   const target = thread?.target ?? null;
   const settings = useQuickReplyChannel(target);
+  const loadSuggestions = useLoadQuickReplies();
   const revision = thread?.revision;
   const [eligible, setEligible] = useState<string | null>(null);
   const identity = JSON.stringify(targetKey(target));
@@ -53,9 +71,9 @@ export function useQuickReplies(thread: QuickReplyThread | null) {
   if (!thread && eligible) setEligible(null);
   const includeReply = Boolean(thread?.unread || eligible === identity);
   const query = useQuery({
-    queryKey: ["quick-replies", ...targetKey(target), revision, includeReply, settings?.model],
+    queryKey: ["quick-replies", ...targetKey(target), revision, includeReply, settings?.revision],
     enabled: Boolean(settings?.enabled && target && revision),
-    queryFn: ({ signal }) => target ? load(target, includeReply, "", signal) : emptySuggestions,
+    queryFn: ({ signal }) => target && settings ? loadSuggestions(target, settings.revision, includeReply, "", signal) : emptySuggestions,
     staleTime: 25_000,
     retry: false,
   });
@@ -65,6 +83,7 @@ export function useQuickReplies(thread: QuickReplyThread | null) {
 export function useQuickReplyDraft(thread: QuickReplyThread | null | undefined, currentDraft: string) {
   const target = thread?.target ?? null;
   const settings = useQuickReplyChannel(target);
+  const loadSuggestions = useLoadQuickReplies();
   const draft = currentDraft.trim().slice(0, 1800);
   const [settled, setSettled] = useState("");
   useEffect(() => {
@@ -73,8 +92,8 @@ export function useQuickReplyDraft(thread: QuickReplyThread | null | undefined, 
     return () => window.clearTimeout(timeout);
   }, [draft, settings?.enabled, thread?.revision]);
   const query = useQuery({
-    queryKey: ["quick-reply-draft", ...targetKey(target), thread?.revision, settled, settings?.model],
-    queryFn: ({ signal }) => target ? load(target, false, settled, signal) : emptySuggestions,
+    queryKey: ["quick-reply-draft", ...targetKey(target), thread?.revision, settled, settings?.revision],
+    queryFn: ({ signal }) => target && settings ? loadSuggestions(target, settings.revision, false, settled, signal) : emptySuggestions,
     enabled: Boolean(settings?.enabled && target && settled && settled === draft && thread?.revision),
     retry: false,
     staleTime: 60_000,

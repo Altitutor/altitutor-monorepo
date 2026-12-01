@@ -18,6 +18,7 @@ const inputSchema = z.object({
     z.object({ kind: z.literal("contact"), id: z.guid(), senderId: z.guid().optional() }),
     z.object({ kind: z.literal("conversation"), id: z.guid(), senderId: z.guid().optional() }),
   ]),
+  settingsRevision: z.uuid().optional(),
   includeReply: z.boolean().default(false),
   draft: z.string().trim().max(1800).default(""),
 });
@@ -49,10 +50,14 @@ export async function POST(request: Request) {
   }
   const parsed = inputSchema.safeParse(payload);
   if (!parsed.success) return NextResponse.json({ error: "Invalid thread or draft." }, { status: 400, headers });
-  const { target, includeReply, draft } = parsed.data;
+  const { target, settingsRevision, includeReply, draft } = parsed.data;
   try {
     const channel = quickReplyChannel(target);
-    const { enabled, model } = effectiveQuickReplySettings(await getQuickReplySettings(db))[channel];
+    const configuration = effectiveQuickReplySettings(await getQuickReplySettings(db));
+    if (settingsRevision && configuration.revision !== settingsRevision) {
+      return NextResponse.json({ error: "Quick reply settings changed." }, { status: 409, headers });
+    }
+    const { enabled, model } = configuration[channel];
     if (!enabled) return NextResponse.json(emptySuggestions, { headers });
     const context = await loadQuickReplyContext(db, target);
     if (!context) return NextResponse.json(emptySuggestions, { headers });

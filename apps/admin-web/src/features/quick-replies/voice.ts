@@ -18,8 +18,14 @@ export function quickReplyVoice(channel: QuickReplyChannel) {
   ].join("\n");
 }
 
+const subjectLine = /^subject:[^\n]*\n+/i;
+const standaloneGreeting = /^(?:(?:hi|hello|hey|dear)(?:[ \t]+[\p{L}\p{M}.'’\-]+){0,4}[,!]|hi|hello|hey)[ \t]*(?:\n+|$)/iu;
+const emailSignature = /\n+(?:kind regards|best regards|warm regards|regards|best wishes|sincerely|cheers|thanks|thank you),[ \t]*(?:\n[^\n]+){0,2}$/i;
+
 export function formatQuickReply(channel: QuickReplyChannel, draft: string) {
-  const body = draft.trim().slice(0, 1600).trimEnd();
+  const body = draft.replace(/\r\n/g, "\n").trim()
+    .replace(subjectLine, "").replace(standaloneGreeting, "").replace(emailSignature, "")
+    .trim().slice(0, 1600).trimEnd();
   if (!body) return null;
   if (channel === "messages") return body.replace(/\s*\n\s*/g, " ");
   return `Hi,\n\n${body}`;

@@ -17,7 +17,8 @@ export const quickReplySettingsSchema = z.object({
   messages_enabled: z.boolean(),
   messages_model: quickReplyModelSchema.nullable(),
 });
-export type QuickReplySettings = z.infer<typeof quickReplySettingsSchema>;
+export const quickReplySettingsSnapshotSchema = quickReplySettingsSchema.extend({ revision: z.uuid() });
+export type QuickReplySettings = z.infer<typeof quickReplySettingsSnapshotSchema>;
 
 export type QuickReplyChannel = "mail" | "messages";
 export const quickReplySettingsKey = ["quick-reply-settings"] as const;
@@ -29,6 +30,7 @@ export function quickReplyChannel(target: ThreadTarget): QuickReplyChannel {
 
 export function effectiveQuickReplySettings(settings: QuickReplySettings) {
   return {
+    revision: settings.revision,
     mail: {
       enabled: settings.enabled && settings.mail_enabled,
       model: settings.mail_model ?? settings.default_model,

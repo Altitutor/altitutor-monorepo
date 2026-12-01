@@ -594,6 +594,7 @@ export type Database = {
           mail_model: string | null
           messages_enabled: boolean
           messages_model: string | null
+          revision: string
         }
         Insert: {
           default_model?: string
@@ -603,6 +604,7 @@ export type Database = {
           mail_model?: string | null
           messages_enabled?: boolean
           messages_model?: string | null
+          revision?: string
         }
         Update: {
           default_model?: string
@@ -612,6 +614,7 @@ export type Database = {
           mail_model?: string | null
           messages_enabled?: boolean
           messages_model?: string | null
+          revision?: string
         }
         Relationships: []
       }
