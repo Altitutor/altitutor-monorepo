@@ -39,7 +39,7 @@ async function saveStripeInvoiceReference(db: BillingClient, operation: InvoiceO
     throw new Error('Stripe invoice does not belong to this billing operation');
   }
   const { error } = await db.from('manual_invoice_operations')
-    .update({ stripe_invoice_id: stripeInvoice.id }).eq('id', operation.id)
+    .update({ stripe_invoice_id: stripeInvoice.id }).eq('id', operation.id).is('cancelled_at', null)
     .or(`stripe_invoice_id.is.null,stripe_invoice_id.eq.${stripeInvoice.id}`)
     .select('id').single();
   if (error) throw error;
@@ -242,6 +242,11 @@ export async function issueManualInvoice(
   } else {
     emailWarning = 'The invoice email needs review because its Stripe links or payment status are unavailable.';
   }
+
+  const { error: finishError } = await db.from('manual_invoice_operations')
+    .update({ post_issue_finished_at: new Date().toISOString() })
+    .eq('id', operation.id).is('post_issue_finished_at', null);
+  if (finishError) throw finishError;
 
   return {
     invoiceId,

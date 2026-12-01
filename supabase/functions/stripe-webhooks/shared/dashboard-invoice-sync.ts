@@ -31,7 +31,7 @@ export async function syncStripeDashboardInvoice(
 
   if (dryRun) {
     const { data, error } = await supabase
-      .from("vinternal_student_billing_customers")
+      .from("vinternal_stripe_invoice_owners")
       .select("student_id")
       .eq("stripe_customer_id", customerId)
       .maybeSingle();

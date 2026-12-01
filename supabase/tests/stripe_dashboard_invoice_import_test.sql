@@ -1,6 +1,6 @@
 BEGIN;
 
-SELECT plan(15);
+SELECT plan(20);
 
 INSERT INTO public.students_billing (student_id, stripe_customer_id)
 VALUES ('10000000-0000-0000-0000-000000000001', 'cus_dev469_dashboard')
@@ -65,6 +65,29 @@ SELECT ok(public.link_student_historical_stripe_customer(
 SELECT is((SELECT stripe_customer_id FROM public.students_billing
   WHERE student_id = '10000000-0000-0000-0000-000000000001'), 'cus_dev469_remapped',
   'historical ownership leaves the primary Stripe customer intact');
+
+SELECT throws_ok($$INSERT INTO public.student_billing_customer_history (stripe_customer_id, student_id, billing_snapshot)
+  VALUES ('cus_dev469_remapped', '10000000-0000-0000-0000-000000000002', '{}')$$,
+  '23505', 'This Stripe customer already belongs to another student', 'a primary owner cannot overlap another historical owner');
+SELECT throws_ok($$INSERT INTO public.students_billing (stripe_customer_id, student_id)
+  VALUES ('cus_dev469_dashboard', '10000000-0000-0000-0000-000000000002')$$,
+  '23505', 'This Stripe customer already belongs to another student', 'a historical owner cannot overlap another primary owner');
+SELECT is((SELECT count(*)::integer FROM public.vstudent_invoices WHERE stripe_invoice_id = 'in_dev469_dashboard'),
+  1, 'a verified historical link restores student visibility without changing the invoice');
+
+-- Simulate a legacy overlap created before the ownership triggers existed.
+ALTER TABLE public.student_billing_customer_history DISABLE TRIGGER stripe_billing_history_owner;
+ALTER TABLE public.students_billing DISABLE TRIGGER stripe_billing_primary_owner;
+UPDATE public.student_billing_customer_history SET student_id = '10000000-0000-0000-0000-000000000002'
+WHERE stripe_customer_id = 'cus_dev469_dashboard';
+UPDATE public.students_billing SET stripe_customer_id = 'cus_dev469_dashboard'
+WHERE student_id = '10000000-0000-0000-0000-000000000001';
+ALTER TABLE public.student_billing_customer_history ENABLE TRIGGER stripe_billing_history_owner;
+ALTER TABLE public.students_billing ENABLE TRIGGER stripe_billing_primary_owner;
+SELECT is((SELECT count(*)::integer FROM public.vstudent_invoices WHERE stripe_invoice_id = 'in_dev469_dashboard'),
+  0, 'older conflicting ownership is hidden even when the old student owns the primary mapping');
+SELECT is(pg_temp.observe_invoice('paid'), 'conflicting_student',
+  'a historical overlap enters staff review');
 
 SELECT * FROM finish();
 ROLLBACK;

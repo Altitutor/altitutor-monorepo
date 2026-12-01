@@ -1,6 +1,6 @@
 BEGIN;
 
-SELECT plan(16);
+SELECT plan(19);
 
 SELECT set_config('app.class_schedule_apply', 'true', true);
 INSERT INTO public.sessions (id, class_id, subject_id, type, start_at, end_at, status, billing_type)
@@ -47,14 +47,12 @@ SELECT throws_ok($$SELECT pg_temp.begin_invoice('{"lines":[{}]}')$$, 'P0001',
 SELECT is(public.reserve_invoice_sessions(
   'fd469000-0000-4000-8000-000000000001', '10000000-0000-0000-0000-000000000001',
   ARRAY['fb469000-0000-4000-8000-000000000001']::uuid[], 'session_runner'
-), '{}'::uuid[], 'runner cannot start Stripe issuance while a manual operation holds the session');
+), false, 'runner cannot start Stripe issuance while a manual operation holds the session');
 
 SELECT is(public.reserve_invoice_sessions(
   'fd469000-0000-4000-8000-000000000002', '10000000-0000-0000-0000-000000000001',
-  ARRAY['fb469000-0000-4000-8000-000000000001','fb469000-0000-4000-8000-000000000002']::uuid[],
-  'session_runner', NULL, true
-), ARRAY['fb469000-0000-4000-8000-000000000002']::uuid[],
-  'nightly runner still invoices an eligible sibling when the other session is reserved');
+  ARRAY['fb469000-0000-4000-8000-000000000002']::uuid[], 'session_runner'
+), true, 'runner can reserve another eligible session while the first reservation is held');
 
 UPDATE public.invoice_session_reservations SET stripe_invoice_id = 'in_dev469_runner'
 WHERE operation_id = 'fd469000-0000-4000-8000-000000000002';
@@ -96,6 +94,15 @@ SELECT ok(EXISTS (
 ), 'runner sees a manual invoice as already billed');
 SELECT ok(NOT has_function_privilege('authenticated', 'public.begin_manual_invoice(uuid,uuid,uuid,text,jsonb,uuid[])', 'execute'),
   'portal users cannot reserve or issue invoices');
+
+SELECT is(public.reserve_invoice_sessions(
+  'fd469000-0000-4000-8000-000000000003', '10000000-0000-0000-0000-000000000001',
+  ARRAY['fb469000-0000-4000-8000-000000000002']::uuid[], 'session_runner'
+), true, 'a released Student Session can be picked up by another run');
+SELECT is(public.settle_expired_unbound_invoice_claims(), 0, 'a recent unbound claim stays reserved');
+UPDATE public.invoice_session_reservations SET created_at = now() - interval '24 hours'
+WHERE operation_id = 'fd469000-0000-4000-8000-000000000003';
+SELECT is(public.settle_expired_unbound_invoice_claims(), 1, 'an expired unbound claim is fenced and released');
 
 SELECT * FROM finish();
 ROLLBACK;

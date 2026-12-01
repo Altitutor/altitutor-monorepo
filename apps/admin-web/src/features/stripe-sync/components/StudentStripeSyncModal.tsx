@@ -379,7 +379,7 @@ export function StudentStripeSyncModal({
                                     size="sm"
                                     onClick={() => handleSyncWithClose(customer.id)}
                                     disabled={isSyncing || Boolean(linkedToStudent)}
-                                    variant={linkedToStudent ? 'outline' : 'default'}
+                                    variant={linkedToStudent || linkedCustomerId ? 'outline' : 'default'}
                                     className={linkedToStudent ? 'opacity-50 cursor-not-allowed' : ''}
                                   >
                                     {isSyncing ? (
@@ -388,11 +388,11 @@ export function StudentStripeSyncModal({
                                         Syncing...
                                       </>
                                     ) : (
-                                      'Link'
+                                      linkedCustomerId ? 'Replace primary customer' : 'Link'
                                     )}
                                   </Button>
                                   {linkedCustomerId && !linkedToStudent && (
-                                    <Button size="sm" variant="outline" disabled={isSyncing}
+                                    <Button size="sm" disabled={isSyncing}
                                       onClick={() => handleSyncWithClose(customer.id, true)}>
                                       Link for invoice history
                                     </Button>

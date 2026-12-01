@@ -7,6 +7,19 @@ export async function cancelUnpublishedManualInvoice(supabase: SupabaseClient, s
   if (error) throw error;
 }
 
+export async function bindManualInvoiceReference(supabase: SupabaseClient, invoice: Stripe.Invoice) {
+  const operationId = invoice.metadata?.manual_operation_id;
+  const customerId = typeof invoice.customer === "string" ? invoice.customer : invoice.customer?.id;
+  if (invoice.metadata?.type !== "admin_manual_invoice" || !operationId ||
+    !/^[a-f0-9-]{36}$/i.test(operationId) || !customerId) return;
+
+  const { error } = await supabase.from("manual_invoice_operations")
+    .update({ stripe_invoice_id: invoice.id })
+    .eq("id", operationId).eq("stripe_customer_id", customerId)
+    .is("stripe_invoice_id", null).is("cancelled_at", null);
+  if (error) throw error;
+}
+
 /** Recover a finalized manual invoice when Stripe succeeded before the admin request could persist it. */
 export async function recoverManualInvoice(
   supabase: SupabaseClient,

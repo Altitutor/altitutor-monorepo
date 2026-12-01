@@ -1,6 +1,7 @@
 import type { SupabaseClient } from 'jsr:@supabase/supabase-js@2';
 import Stripe from 'npm:stripe@16.6.0';
 import {
+  bindManualInvoiceReference,
   cancelUnpublishedManualInvoice,
   recoverManualInvoice,
 } from '../../stripe-webhooks/shared/manual-invoice-recovery.ts';
@@ -19,13 +20,16 @@ export async function reconcileInvoiceReservations(
     reconciled: [], errors: [], skipped: [], warnings: [],
     date_range: { start: '', end: cutoff },
   };
+  const { error: expiredRunnerError } = await supabase.rpc('settle_expired_unbound_invoice_claims');
+  if (expiredRunnerError) throw expiredRunnerError;
+
   const { data: reservations, error } = await supabase.from('invoice_session_reservations')
     .select('operation_id, stripe_invoice_id, origin')
     .lt('created_at', cutoff);
   if (error) throw error;
 
   const { data: operations, error: operationError } = await supabase.from('manual_invoice_operations')
-    .select('id, stripe_invoice_id')
+    .select('id, stripe_customer_id, stripe_invoice_id, created_at')
     .is('invoice_id', null).is('cancelled_at', null).lt('created_at', cutoff);
   if (operationError) throw operationError;
 
@@ -38,8 +42,31 @@ export async function reconcileInvoiceReservations(
 
   const knownManualInvoices = new Set<string>();
   for (const operation of operations) {
-    if (operation.stripe_invoice_id) knownManualInvoices.add(operation.stripe_invoice_id);
-    else result.warnings.push(`Manual operation ${operation.id} has no confirmed Stripe reference`);
+    if (operation.stripe_invoice_id) {
+      knownManualInvoices.add(operation.stripe_invoice_id);
+      continue;
+    }
+    try {
+      const possible = await stripe.invoices.list({
+        customer: operation.stripe_customer_id,
+        created: { gte: Math.floor(Date.parse(operation.created_at) / 1000) },
+        limit: 100,
+      });
+      const matches = possible.data.filter((invoice) =>
+        invoice.metadata?.type === 'admin_manual_invoice' && invoice.metadata?.manual_operation_id === operation.id);
+      if (matches.length === 1 && !possible.has_more) {
+        await bindManualInvoiceReference(supabase, matches[0]);
+        knownManualInvoices.add(matches[0].id);
+      } else if (matches.length === 0 && !possible.has_more && now.valueOf() - Date.parse(operation.created_at) > 23 * 60 * 60 * 1000) {
+        const { error } = await supabase.rpc('settle_expired_unbound_invoice_claims', { p_manual_operation_id: operation.id });
+        if (error) throw error;
+        result.reconciled.push(operation.id);
+      } else {
+        result.warnings.push(`Manual operation ${operation.id} has no uniquely confirmed Stripe invoice`);
+      }
+    } catch (error) {
+      result.errors.push(`Manual operation ${operation.id}: ${getErrorMessage(error)}`);
+    }
   }
 
   for (const invoiceId of new Set([...knownRunnerInvoices, ...knownManualInvoices])) {

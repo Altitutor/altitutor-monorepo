@@ -17,6 +17,19 @@ CREATE POLICY "Active admin staff can review Dashboard invoice ownership"
   ON public.stripe_dashboard_invoice_ownership FOR SELECT TO authenticated
   USING ((SELECT public.is_adminstaff_active()));
 
+-- Existing installations may already contain conflicting historical and primary links.
+CREATE VIEW public.vinternal_stripe_invoice_owners WITH (security_invoker = true) AS
+SELECT mapping.stripe_customer_id, mapping.student_id
+FROM public.vinternal_student_billing_customers mapping
+WHERE NOT EXISTS (
+  SELECT 1 FROM public.student_billing_customer_history history
+  WHERE history.stripe_customer_id = mapping.stripe_customer_id
+    AND public.resolve_merged_student_id(history.student_id) IS DISTINCT FROM public.resolve_merged_student_id(mapping.student_id)
+);
+
+REVOKE ALL ON public.vinternal_stripe_invoice_owners FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.vinternal_stripe_invoice_owners TO service_role;
+
 -- Observe finalized Stripe Dashboard invoices through the verified customer map.
 -- Persist the invoice and lines together so a portal never sees a partial import.
 CREATE FUNCTION public.sync_stripe_dashboard_invoice(
@@ -55,11 +68,15 @@ BEGIN
   END IF;
 
   SELECT mapping.student_id INTO v_student_id
-  FROM public.vinternal_student_billing_customers mapping
+  FROM public.vinternal_stripe_invoice_owners mapping
   JOIN public.students student ON student.id = mapping.student_id AND student.deleted_at IS NULL
   WHERE mapping.stripe_customer_id = p_customer_id;
 
   v_review_reason := CASE
+    WHEN v_student_id IS NULL AND EXISTS (
+      SELECT 1 FROM public.vinternal_student_billing_customers mapping
+      WHERE mapping.stripe_customer_id = p_customer_id
+    ) THEN 'conflicting_student'
     WHEN v_student_id IS NULL THEN 'unmapped_customer'
     WHEN v_existing.id IS NOT NULL AND v_existing.student_id <> v_student_id THEN 'conflicting_student'
   END;
@@ -248,6 +265,7 @@ CREATE TABLE public.manual_invoice_operations (
   stripe_invoice_id text UNIQUE,
   invoice_id uuid UNIQUE REFERENCES public.invoices(id) ON DELETE RESTRICT,
   cancelled_at timestamptz,
+  post_issue_finished_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
@@ -261,65 +279,65 @@ CREATE FUNCTION public.reserve_invoice_sessions(
   p_student_id uuid,
   p_sessions uuid[],
   p_origin public.invoice_billing_source,
-  p_adjustment_id uuid DEFAULT NULL,
-  p_allow_partial boolean DEFAULT false
-) RETURNS uuid[]
+  p_adjustment_id uuid DEFAULT NULL
+) RETURNS boolean
 LANGUAGE plpgsql
 SECURITY INVOKER
 SET search_path = ''
 AS $$
 DECLARE
-  v_eligible uuid[];
+  v_locked integer;
 BEGIN
   PERFORM assignment.id
   FROM public.sessions_students assignment
   WHERE assignment.id = ANY(p_sessions) AND assignment.student_id = p_student_id
   ORDER BY assignment.id
   FOR UPDATE;
+  GET DIAGNOSTICS v_locked = ROW_COUNT;
 
-  SELECT COALESCE(array_agg(assignment.id ORDER BY assignment.id), '{}'::uuid[]) INTO v_eligible
-  FROM public.sessions_students assignment
-  WHERE assignment.id = ANY(p_sessions) AND assignment.student_id = p_student_id
-    AND public.session_student_is_chargeable(assignment.id)
-    AND NOT EXISTS (
-      SELECT 1 FROM public.invoice_session_reservations reservation
-      WHERE reservation.sessions_students_id = assignment.id
-        AND (reservation.operation_id <> p_operation_id OR reservation.origin <> p_origin)
-    ) AND NOT EXISTS (
-      SELECT 1 FROM public.session_billing_adjustments adjustment
-      WHERE adjustment.sessions_students_id = assignment.id
-        AND adjustment.id IS DISTINCT FROM p_adjustment_id
-        AND adjustment.status IN ('pending', 'processing', 'retryable', 'failed')
-    ) AND (
-      EXISTS (
-        SELECT 1 FROM public.session_billing_adjustments adjustment
-        WHERE adjustment.id = p_adjustment_id AND adjustment.kind = 'restoration_charge'
-          AND adjustment.status = 'processing' AND adjustment.sessions_students_id = assignment.id
-      ) OR NOT EXISTS (
-        SELECT 1 FROM public.invoice_items line
-        WHERE line.sessions_students_id = assignment.id
-          AND line.line_kind = 'session_charge' AND line.deleted_at IS NULL
-          AND line.is_fee = false AND line.is_subsidy = false
-      )
-    );
+  IF p_sessions IS NULL OR v_locked <> cardinality(p_sessions) THEN
+    RETURN false;
+  END IF;
 
-  IF p_sessions IS NULL OR (
-    (NOT p_allow_partial OR p_origin <> 'session_runner' OR p_adjustment_id IS NOT NULL)
-    AND cardinality(v_eligible) <> cardinality(p_sessions)
+  IF EXISTS (
+    SELECT 1 FROM public.invoice_session_reservations reservation
+    WHERE reservation.sessions_students_id = ANY(p_sessions)
+      AND (reservation.operation_id <> p_operation_id OR reservation.origin <> p_origin)
+  ) OR EXISTS (
+    SELECT 1 FROM unnest(p_sessions) AS session(id)
+    WHERE NOT public.session_student_is_chargeable(session.id)
+  ) OR EXISTS (
+    SELECT 1 FROM public.session_billing_adjustments adjustment
+    WHERE adjustment.sessions_students_id = ANY(p_sessions)
+      AND adjustment.id IS DISTINCT FROM p_adjustment_id
+      AND adjustment.status IN ('pending', 'processing', 'retryable', 'failed')
   ) THEN
-    RETURN '{}'::uuid[];
+    RETURN false;
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM public.session_billing_adjustments adjustment
+    WHERE adjustment.id = p_adjustment_id AND adjustment.kind = 'restoration_charge'
+      AND adjustment.status = 'processing' AND adjustment.sessions_students_id = ANY(p_sessions)
+  ) AND EXISTS (
+    SELECT 1 FROM public.invoice_items line
+    WHERE line.sessions_students_id = ANY(p_sessions)
+      AND line.line_kind = 'session_charge' AND line.deleted_at IS NULL
+      AND line.is_fee = false AND line.is_subsidy = false
+  ) THEN
+    RETURN false;
   END IF;
 
   INSERT INTO public.invoice_session_reservations(sessions_students_id, operation_id, origin)
-  SELECT session.id, p_operation_id, p_origin FROM unnest(v_eligible) AS session(id)
+  SELECT session.id, p_operation_id, p_origin FROM unnest(p_sessions) AS session(id)
   ON CONFLICT (sessions_students_id) DO NOTHING;
-  RETURN v_eligible;
+  RETURN true;
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.reserve_invoice_sessions(uuid, uuid, uuid[], public.invoice_billing_source, uuid, boolean)
+REVOKE ALL ON FUNCTION public.reserve_invoice_sessions(uuid, uuid, uuid[], public.invoice_billing_source, uuid)
   FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.reserve_invoice_sessions(uuid, uuid, uuid[], public.invoice_billing_source, uuid, boolean)
+GRANT EXECUTE ON FUNCTION public.reserve_invoice_sessions(uuid, uuid, uuid[], public.invoice_billing_source, uuid)
   TO service_role;
 
 -- A manually issued session charge satisfies the same billing obligation as a runner charge.
@@ -369,9 +387,7 @@ BEGIN
   RETURNING * INTO v_operation;
 
   IF FOUND THEN
-    IF p_sessions IS NULL OR cardinality(
-      public.reserve_invoice_sessions(p_id, p_student_id, p_sessions, 'admin_manual')
-    ) <> cardinality(p_sessions) THEN
+    IF NOT public.reserve_invoice_sessions(p_id, p_student_id, p_sessions, 'admin_manual') THEN
       RAISE EXCEPTION 'A selected Student Session is no longer available to invoice' USING ERRCODE = 'P0001';
     END IF;
   ELSE
@@ -588,7 +604,7 @@ WHERE i.student_id = (SELECT public.current_student_id())
   AND i.deleted_at IS NULL
   AND (i.billing_source <> 'stripe_dashboard' OR EXISTS (
     SELECT 1 FROM public.stripe_dashboard_invoice_ownership owner
-    JOIN public.vinternal_student_billing_customers mapping
+    JOIN public.vinternal_stripe_invoice_owners mapping
       ON mapping.stripe_customer_id = owner.stripe_customer_id
     WHERE owner.stripe_invoice_id = i.stripe_invoice_id
       AND owner.review_reason IS NULL AND mapping.student_id = i.student_id
@@ -641,7 +657,7 @@ WHERE i.student_id = (SELECT public.current_student_id())
   AND i.deleted_at IS NULL
   AND (i.billing_source <> 'stripe_dashboard' OR EXISTS (
     SELECT 1 FROM public.stripe_dashboard_invoice_ownership owner
-    JOIN public.vinternal_student_billing_customers mapping
+    JOIN public.vinternal_stripe_invoice_owners mapping
       ON mapping.stripe_customer_id = owner.stripe_customer_id
     WHERE owner.stripe_invoice_id = i.stripe_invoice_id
       AND owner.review_reason IS NULL AND mapping.student_id = i.student_id
@@ -698,12 +714,96 @@ SET search_path = ''
 AS $$
   SELECT owner.stripe_invoice_id
   FROM public.stripe_dashboard_invoice_ownership owner
-  JOIN public.vinternal_student_billing_customers mapping ON mapping.stripe_customer_id = owner.stripe_customer_id
+  JOIN public.vinternal_stripe_invoice_owners mapping ON mapping.stripe_customer_id = owner.stripe_customer_id
   JOIN public.students student ON student.id = mapping.student_id AND student.deleted_at IS NULL
-  WHERE owner.review_reason = 'unmapped_customer'
+  LEFT JOIN public.invoices invoice
+    ON invoice.stripe_invoice_id = owner.stripe_invoice_id AND invoice.deleted_at IS NULL
+  WHERE owner.review_reason IS NOT NULL
+    AND (invoice.id IS NULL OR invoice.student_id = mapping.student_id)
   ORDER BY owner.observed_at, owner.stripe_invoice_id
   LIMIT 50;
 $$;
 
 REVOKE ALL ON FUNCTION public.get_mapped_dashboard_invoice_reviews() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.get_mapped_dashboard_invoice_reviews() TO service_role;
+
+-- All primary and historical writers, including checkout, share the customer lock.
+CREATE FUNCTION public.guard_stripe_billing_customer_owner()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
+  IF NEW.stripe_customer_id IS NULL THEN RETURN NEW; END IF;
+  PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(NEW.stripe_customer_id, 470));
+
+  IF EXISTS (
+    SELECT 1 FROM public.students_billing billing
+    WHERE TG_TABLE_NAME = 'student_billing_customer_history'
+      AND billing.stripe_customer_id = NEW.stripe_customer_id
+      AND public.resolve_merged_student_id(billing.student_id) IS DISTINCT FROM public.resolve_merged_student_id(NEW.student_id)
+  ) OR EXISTS (
+    SELECT 1 FROM public.student_billing_customer_history history
+    WHERE TG_TABLE_NAME = 'students_billing'
+      AND history.stripe_customer_id = NEW.stripe_customer_id
+      AND public.resolve_merged_student_id(history.student_id) IS DISTINCT FROM public.resolve_merged_student_id(NEW.student_id)
+  ) THEN
+    RAISE EXCEPTION 'This Stripe customer already belongs to another student' USING ERRCODE = '23505';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.guard_stripe_billing_customer_owner() FROM PUBLIC, anon, authenticated;
+CREATE TRIGGER stripe_billing_primary_owner
+  BEFORE INSERT OR UPDATE OF stripe_customer_id, student_id ON public.students_billing
+  FOR EACH ROW EXECUTE FUNCTION public.guard_stripe_billing_customer_owner();
+CREATE TRIGGER stripe_billing_history_owner
+  BEFORE INSERT OR UPDATE OF stripe_customer_id, student_id ON public.student_billing_customer_history
+  FOR EACH ROW EXECUTE FUNCTION public.guard_stripe_billing_customer_owner();
+
+CREATE VIEW public.vadmin_manual_invoice_review
+WITH (security_invoker = false, security_barrier = true)
+AS
+SELECT operation.id, operation.student_id, operation.stripe_invoice_id, operation.created_at, operation.invoice_id
+FROM public.manual_invoice_operations operation
+WHERE (SELECT public.is_adminstaff_active())
+  AND operation.post_issue_finished_at IS NULL AND operation.cancelled_at IS NULL
+  AND operation.created_at < now() - interval '15 minutes';
+
+REVOKE ALL ON public.vadmin_manual_invoice_review FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.vadmin_manual_invoice_review TO authenticated;
+
+-- An operation without a saved Stripe reference cannot attach lines or finalize.
+-- Fence late workers before releasing stale claims.
+CREATE FUNCTION public.settle_expired_unbound_invoice_claims(p_manual_operation_id uuid DEFAULT NULL)
+RETURNS integer
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = ''
+AS $$
+DECLARE
+  v_released integer;
+  v_id uuid;
+BEGIN
+  IF p_manual_operation_id IS NULL THEN
+    DELETE FROM public.invoice_session_reservations
+    WHERE origin = 'session_runner' AND stripe_invoice_id IS NULL
+      AND created_at < now() - interval '23 hours';
+  ELSE
+    UPDATE public.manual_invoice_operations SET cancelled_at = statement_timestamp()
+    WHERE id = p_manual_operation_id AND stripe_invoice_id IS NULL AND invoice_id IS NULL AND cancelled_at IS NULL
+      AND created_at < now() - interval '23 hours'
+    RETURNING id INTO v_id;
+    IF v_id IS NULL THEN RETURN 0; END IF;
+
+    DELETE FROM public.invoice_session_reservations WHERE operation_id = v_id AND origin = 'admin_manual';
+  END IF;
+  GET DIAGNOSTICS v_released = ROW_COUNT;
+  RETURN v_released;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.settle_expired_unbound_invoice_claims(uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.settle_expired_unbound_invoice_claims(uuid) TO service_role;

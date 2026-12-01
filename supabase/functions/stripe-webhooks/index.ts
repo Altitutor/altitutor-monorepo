@@ -3,7 +3,7 @@ import { releaseExpiredReferralCheckout } from "./shared/ucat-referral-checkout-
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { retrievePaidInvoiceWithLines } from "./shared/invoice-retrieval.ts";
 import { isStripeDashboardInvoice, syncStripeDashboardInvoice } from "./shared/dashboard-invoice-sync.ts";
-import { cancelUnpublishedManualInvoice, recoverManualInvoice } from "./shared/manual-invoice-recovery.ts";
+import { bindManualInvoiceReference, cancelUnpublishedManualInvoice, recoverManualInvoice } from "./shared/manual-invoice-recovery.ts";
 import { serveWithSentry } from "../_shared/sentry.ts";
 import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
 import Stripe from "npm:stripe@16.6.0";
@@ -750,6 +750,7 @@ serveWithSentry("stripe-webhooks", async (req: Request, sentry) => {
 
       case "invoice.created": {
         const invoice = event.data.object as Stripe.Invoice;
+        await bindManualInvoiceReference(supabase, invoice);
         const referralRewardApplied = await applyQueuedReferralRewardToInvoice({
           supabase,
           stripe,
