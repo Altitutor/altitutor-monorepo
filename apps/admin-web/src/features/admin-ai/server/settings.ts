@@ -46,15 +46,9 @@ export async function getChatProfiles(client: AdminClient) {
 
 type ChatProvider = Awaited<ReturnType<typeof getChatProfiles>>[number]['provider'];
 
-export function isCodexChatEnabled() {
-  // Device OAuth uses the private Codex transport, scoped to the owned local preview.
-  return process.env.NODE_ENV === 'development' &&
-    Boolean(process.env.ALTITUTOR_WORKTREE_DEV_MANIFEST && process.env.UCAT_CODEX_OAUTH_ENCRYPTION_KEY);
-}
-
 export function getChatProviderKind(provider: ChatProvider) {
   const baseUrl = provider.base_url.replace(/\/+$/, '');
-  if (isCodexChatEnabled() && provider.provider_kind === 'codex_oauth' && baseUrl === CODEX_BASE_URL) {
+  if (provider.provider_kind === 'codex_oauth' && baseUrl === CODEX_BASE_URL) {
     return 'codex';
   }
   if (provider.provider_kind !== 'chat_completions') return null;
