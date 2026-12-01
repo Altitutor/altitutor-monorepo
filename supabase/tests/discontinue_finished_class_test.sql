@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(8);
+SELECT plan(9);
 
 INSERT INTO public.students (id, first_name, last_name, status) VALUES
   ('f5290000-0000-4000-8000-000000000011', 'Alex', 'Class Closeout', 'ACTIVE'),
@@ -71,6 +71,13 @@ SELECT throws_ok(
       '00000000-0000-0000-0000-000000000001')$$,
   'P0001', 'Student must be active to enrol in a class',
   'the ordinary enrolment operation rejects new commitments for a discontinued relationship'
+);
+
+SELECT throws_ok(
+  $$SELECT public.create_booking_session('CHECK_IN', 'f5290000-0000-4000-8000-000000000011',
+      now() + interval '2 days', now() + interval '2 days 1 hour')$$,
+  'P0001', 'Discontinued students cannot book sessions',
+  'the ordinary booking operation rejects future sessions for a discontinued relationship'
 );
 
 RESET ROLE;
