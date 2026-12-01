@@ -557,10 +557,30 @@ export const sessionsApi = {
   /**
    * Update a session
    */
-  updateSession: async (id: string, data: TablesUpdate<'sessions'>): Promise<Tables<'sessions'>> => {
-    // Ensure the user is an admin first
-    
-    const { data: updated, error } = await (getSupabaseClient() as SupabaseClient<Database>).from('sessions').update(data).eq('id', id).select().single();
+  updateSession: async (
+    id: string,
+    data: TablesUpdate<'sessions'>,
+    sendAutomatedTexts = true,
+  ): Promise<Tables<'sessions'>> => {
+    const client = getSupabaseClient() as SupabaseClient<Database>;
+    const { type, start_at, end_at, subject_id, class_id } = data;
+    let result;
+    if (sendAutomatedTexts) {
+      result = await client.from('sessions').update(data).eq('id', id).select().single();
+    } else {
+      if (!type || !start_at || !end_at || subject_id === undefined || class_id === undefined) {
+        throw new Error('Complete session details are required when turning off texts.');
+      }
+      result = await client.rpc('edit_session_without_automated_texts', {
+        p_session_id: id,
+        p_type: type,
+        p_start_at: start_at,
+        p_end_at: end_at,
+        p_subject_id: subject_id ?? undefined,
+        p_class_id: class_id ?? undefined,
+      });
+    }
+    const { data: updated, error } = result;
     if (error) {
       if (error.code === '23505' && error.message.includes('uq_sessions_class_start_end')) {
         throw new Error('This class already has an active session at that start and end.');

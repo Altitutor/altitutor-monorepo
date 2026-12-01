@@ -22,7 +22,10 @@ export function ownedPdfDatabase(prefix: 'ADMIN' | 'STUDENT' | 'TUTOR', baseURL:
   });
 }
 
-export function resourcePdfTest(prefix: 'STUDENT' | 'TUTOR') {
+export function resourcePdfTest(
+  prefix: 'STUDENT' | 'TUTOR',
+  topicId = '30000000-0000-0000-0000-000000000001',
+) {
   return base.extend<{ resourcePdf: { href: string; filename: string; storagePath: string } }>({
     resourcePdf: async ({ baseURL, page }, provideResource) => {
       const database = ownedPdfDatabase(prefix, baseURL);
@@ -30,7 +33,6 @@ export function resourcePdfTest(prefix: 'STUDENT' | 'TUTOR') {
       const filename = `resource-${id}.pdf`;
       const code = `PDF-${id.slice(0, 8)}`;
       const bytes = readFileSync(path.resolve(__dirname, 'fixtures/two-page-resource.pdf'));
-      const topicId = '30000000-0000-0000-0000-000000000001';
       const { data: topic } = await database.from('topics').select('code, subject_id')
         .eq('id', topicId).single().throwOnError();
       if (!topic) throw new Error('Seeded resource topic missing');

@@ -18,7 +18,7 @@ import {
   Button,
   useToast,
 } from "@altitutor/ui";
-import type { Tables, TablesUpdate } from "@altitutor/shared";
+import type { Tables } from "@altitutor/shared";
 import { defaultCheckInSessionsStaffType } from "@altitutor/shared/pay-tiers";
 import { formatSessionTimeRangeForDisplay } from "@altitutor/shared";
 import { ArrowLeft, ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
@@ -47,8 +47,8 @@ import { LogAbsenceDialog } from "@/features/sessions/components/absences/LogAbs
 import { LogStaffAbsenceDialog } from "@/features/sessions/components/absences/LogStaffAbsenceDialog";
 import {
   SessionDetailsTab,
-  type SessionEditFormData,
 } from "@/features/sessions/components/SessionDetailsTab";
+import { sessionEditUpdate, type SessionEditFormData } from "@/features/sessions/components/SessionEditForm";
 import { SendBookingConfirmationDialog } from "@/features/sessions/components/SendBookingConfirmationDialog";
 import {
   useSessionData,
@@ -72,6 +72,7 @@ import {
   processSessionStaff,
 } from "@/features/sessions/utils";
 import { AdminLoadingSkeleton } from "@/shared/components";
+import { useQuickActions } from "@/shared/contexts/QuickActionsContext";
 import { useEntityNavigation } from "@/shared/contexts/EntityNavigation";
 
 import { SessionFiles } from "@/features/sessions/components/SessionFiles";
@@ -111,6 +112,7 @@ function SessionDetailView({ id }: { id: string }) {
   const openWindow = useChatStore((s) => s.openWindow);
   const { data: currentStaff } = useCurrentStaff();
   const entityModals = useEntityNavigation();
+  const { openEditSession } = useQuickActions();
 
   // Business logic hooks
   const sessionData = useSessionData({
@@ -151,19 +153,7 @@ function SessionDetailView({ id }: { id: string }) {
   const handleSessionUpdate = async (data: SessionEditFormData) => {
     if (!id) return;
     try {
-      const startAtLocal = `${data.date}T${data.startTime}`;
-      const endAtLocal = `${data.date}T${data.endTime}`;
-      const update: TablesUpdate<"sessions"> = {
-        type: data.type as TablesUpdate<"sessions">["type"],
-        start_at: new Date(startAtLocal).toISOString(),
-        end_at: new Date(endAtLocal).toISOString(),
-        subject_id:
-          data.type === "CLASS" || data.type === "DRAFTING"
-            ? (data.subjectId ?? null)
-            : null,
-        class_id: data.type === "CLASS" ? (data.classId ?? null) : null,
-      };
-      await updateSessionMutation.mutateAsync({ id: id, data: update });
+      await updateSessionMutation.mutateAsync({ id, data: sessionEditUpdate(data) });
       await sessionData.refresh();
       setIsEditing(false);
       setPendingSaveData(null);
@@ -427,7 +417,7 @@ function SessionDetailView({ id }: { id: string }) {
         <FormResponseCommands record={{ type: "session", id: session.id, title: sessionTitle }} />
         <ActionsMenu
           type="session"
-          onEditDetails={() => setIsEditing(true)}
+          onEditDetails={() => openEditSession(id)}
           entityId={session.id}
           copyTagDisplayText={sessionTitle || session.id}
           {...sessionActions}

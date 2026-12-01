@@ -129,8 +129,11 @@ export function useUpdateSession() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ id, data }: { id: string; data: TablesUpdate<'sessions'> }) =>
-      sessionsApi.updateSession(id, data),
+    mutationFn: ({ id, data, sendAutomatedTexts }: {
+      id: string;
+      data: TablesUpdate<'sessions'>;
+      sendAutomatedTexts?: boolean;
+    }) => sessionsApi.updateSession(id, data, sendAutomatedTexts),
     onSuccess: (updatedSession, { id }) => {
       // Update the session in all relevant caches
       queryClient.setQueryData(sessionsKeys.detail(id), (old: { session: Tables<'sessions'> } | undefined) => {
@@ -153,6 +156,7 @@ export function useUpdateSession() {
       // Invalidate related queries
       queryClient.invalidateQueries({ queryKey: sessionsKeys.all });
       void queryClient.invalidateQueries({ queryKey: reconciliationKeys.sessionQueues() });
+      void queryClient.invalidateQueries({ queryKey: ['entity-reference', 'session', id] });
     },
   });
 }

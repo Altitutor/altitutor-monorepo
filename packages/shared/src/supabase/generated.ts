@@ -47938,6 +47938,48 @@ export type Database = {
         }
         Returns: Json
       }
+      edit_session_without_automated_texts: {
+        Args: {
+          p_class_id?: string
+          p_end_at: string
+          p_session_id: string
+          p_start_at: string
+          p_subject_id?: string
+          p_type: Database["public"]["Enums"]["session_type"]
+        }
+        Returns: {
+          admin_shift_id: string | null
+          billing_type: Database["public"]["Enums"]["billing_type"] | null
+          booking_public_token: string | null
+          calendar_tombstone_until: string | null
+          class_id: string | null
+          created_at: string | null
+          deleted_at: string | null
+          deleted_by: string | null
+          end_at: string | null
+          id: string
+          is_schedule_exception: boolean
+          long_name: string | null
+          original_end_at: string | null
+          original_start_at: string | null
+          room: string | null
+          schedule_origin: string
+          schedule_revision_id: string | null
+          schedule_slot_id: string | null
+          short_name: string | null
+          start_at: string | null
+          status: string
+          subject_id: string | null
+          type: Database["public"]["Enums"]["session_type"]
+          updated_at: string | null
+        }
+        SetofOptions: {
+          from: "*"
+          to: "sessions"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
       email_apply_sync_page: {
         Args: {
           p_complete: boolean

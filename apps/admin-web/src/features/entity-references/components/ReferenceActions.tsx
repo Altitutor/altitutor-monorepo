@@ -175,6 +175,8 @@ export function ReferenceActions({
     } else launch?.(normalizedType, id, actionId);
   };
   const props = details ? actionProps(type, details, run) : null;
+  if (props?.type === "session") props.onEditDetails = () => quickActions.openEditSession(id);
+  const emailRecipient = personType ? details?.actionState?.personEmail?.trim() : undefined;
   const open: RecordMenuAction = {
     id: "open",
     title: `Open ${type === "note" ? "document" : type === "adminShift" ? "admin shift" : type === "tutorLog" ? "tutor log" : type.replaceAll("-", " ")}`,
@@ -199,6 +201,7 @@ export function ReferenceActions({
               }
             : undefined,
           messageDisabled: messages.isOpening,
+          email: emailRecipient ? () => quickActions.openPersonEmail(emailRecipient) : undefined,
           addTask: !["task", "project", "issue"].includes(type)
             ? () => quickActions.openCreateTaskDialog(reference)
             : undefined,
