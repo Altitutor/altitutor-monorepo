@@ -4,6 +4,8 @@ import { ActivityFeedToolbar, messageActivityFilters } from "@/features/activity
 import { useActivityHistorySearch } from "@/features/activity/hooks/useActivityHistorySearch";
 import { matchesActivityFilters, type ActivityFilters } from "@/features/activity/lib/activityFeedFilters";
 import { type ReactNode, useEffect, useRef, useMemo, useState, useLayoutEffect, useId } from 'react';
+import { QuickReplyFollowThrough } from "@/features/quick-replies/components/QuickReplyControls";
+import type { FollowThrough } from "@/features/quick-replies/suggestions";
 import { type ThreadMessage, threadMessageHistoryAt, useMessages, useMessagesForContact, useContactHeader, useAvailableSenders } from '../api/queries';
 import { getSupabaseClient } from '@/shared/lib/supabase/client';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -109,6 +111,7 @@ interface Props {
   onSearchTermChange?: (term: string) => void;
   onExitSearch?: () => void;
   hideAddIssueHover?: boolean;
+  quickReplyFollowThrough?: FollowThrough[];
   onResentViaSms?: (smsOwnedNumberId: string) => void;
 }
 
@@ -475,6 +478,7 @@ export function MessageThread({
   onExitSearch,
   hideAddIssueHover = false,
   onResentViaSms,
+  quickReplyFollowThrough,
 }: Props) {
   const contactMessages = useMessagesForContact(
     contactId ?? null,
@@ -1051,6 +1055,7 @@ export function MessageThread({
 
             // TypeScript now knows item.type === 'message'
             const m = item as Extract<typeof item, { type: "message" }>;
+            const followThrough = quickReplyFollowThrough?.filter(({ sourceId }) => sourceId === m.id);
             const messageAt = messageTimelineAt(m);
             if (!messageAt) return null;
 
@@ -1376,10 +1381,14 @@ export function MessageThread({
                     </div>
                   </div>
                 </div>
+                {followThrough?.map((item) => <QuickReplyFollowThrough key={item.id} followThrough={item} />)}
               </div>
             );
           })
         )}
+        {!isSearching && quickReplyFollowThrough
+          ?.filter(({ sourceId }) => !renderedMessages.some((item) => item.type === "message" && item.id === sourceId))
+          .map((item) => <QuickReplyFollowThrough key={item.id} followThrough={item} earlier />)}
         {newestFirst && loadOlderButton}
       </div>
 

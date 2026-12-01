@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Button, savedViewShowsBadge } from "@altitutor/ui";
 import { useQuickFilters } from "@/features/quick-filters/hooks/useQuickFilters";
 import { useQueryClient } from "@tanstack/react-query";
+import { useQuickReplies, type QuickReplyThread } from "@/features/quick-replies/hooks";
 import { ComposerRecipientSelector } from "@/features/messages/components/ComposerRecipientSelector";
 import { cn } from "@/shared/utils";
 import { useActivityHistorySearch } from "../hooks/useActivityHistorySearch";
@@ -66,6 +67,8 @@ interface EntityCommunicationPanelProps {
   enabled?: boolean;
   allowForm?: boolean;
   recordActivity?: boolean;
+  quickReplies?: boolean;
+  quickReplyUnread?: boolean;
   hideHistoryToolbar?: boolean;
   className?: string;
   initialContactId?: string;
@@ -112,6 +115,8 @@ function EntityCommunicationContent({
   enabled = true,
   allowForm = false,
   recordActivity = false,
+  quickReplies = false,
+  quickReplyUnread = false,
   hideHistoryToolbar = false,
   className,
   initialContactId,
@@ -279,6 +284,20 @@ function EntityCommunicationContent({
   }
 
   const messageItems = messages.data?.pages.flatMap((page) => page.items) ?? [];
+  const candidateMessages = quickReplies && !viewingHistory
+    ? messageItems.filter((item) => !item.is_reaction && (
+      group ? item.conversation_id === group.id : sourceFor(item.conversation_id)?.id === contactSourceId(contact?.id ?? "")
+    ))
+    : [];
+  const latestMessage = candidateMessages.reduce<(typeof candidateMessages)[number] | undefined>(
+    (latest, item) => !latest || (latest.created_at ?? "") < (item.created_at ?? "") ? item : latest, undefined,
+  );
+  const quickReplyThread: QuickReplyThread | null = latestMessage && (group || contact) && mode === "message" ? {
+    target: group ? { kind: "conversation", id: group.id } : { kind: "contact", id: contact!.id },
+    revision: `${latestMessage.id}:${latestMessage.updated_at ?? ""}`,
+    unread: (quickReplyUnread && contact?.id === initialContactId) || candidateMessages.some((item) => item.direction === "INBOUND" && !item.read_at),
+  } : null;
+  const quickSuggestions = useQuickReplies(quickReplyThread);
   const emailItems = emails.data?.pages.flatMap((page) => page.items) ?? [];
   const visible = messageItems.filter((message) => {
     const source = sourceFor(message.conversation_id);
@@ -583,6 +602,7 @@ function EntityCommunicationContent({
         </div>
       ) : (
         <MessageThread
+          quickReplyFollowThrough={quickSuggestions.followThrough}
           isSearching={isSearching}
           searchTerm={searchTerm}
           onSearchTermChange={onSearchTermChange}
@@ -656,6 +676,8 @@ function EntityCommunicationContent({
       ) : selected && (contact || group) ? (
         <Composer
           key={selected}
+          quickReplyThread={quickReplyThread}
+          quickSuggestions={quickSuggestions}
           contactId={contact?.id ?? null}
           conversationId={group?.id}
           groupChatId={group?.group_chat_id}

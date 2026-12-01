@@ -513,6 +513,111 @@ export type Database = {
         }
         Relationships: []
       }
+      admin_quick_reply_follow_through: {
+        Row: {
+          closed_at: string | null
+          kind: string
+          promised_at: string | null
+          promised_class: string | null
+          promised_day: string | null
+          recipient_hash: string | null
+          scope_hash: string
+          sender_id: string | null
+          session_id: string
+          source_at: string
+          source_id: string
+          student_id: string
+        }
+        Insert: {
+          closed_at?: string | null
+          kind: string
+          promised_at?: string | null
+          promised_class?: string | null
+          promised_day?: string | null
+          recipient_hash?: string | null
+          scope_hash: string
+          sender_id?: string | null
+          session_id: string
+          source_at: string
+          source_id: string
+          student_id: string
+        }
+        Update: {
+          closed_at?: string | null
+          kind?: string
+          promised_at?: string | null
+          promised_class?: string | null
+          promised_day?: string | null
+          recipient_hash?: string | null
+          scope_hash?: string
+          sender_id?: string | null
+          session_id?: string
+          source_at?: string
+          source_id?: string
+          student_id?: string
+        }
+        Relationships: []
+      }
+      admin_quick_reply_generations: {
+        Row: {
+          finished_at: string | null
+          id: string
+          input_hash: string
+          outcome: Json | null
+          scope_hash: string
+          started_at: string
+        }
+        Insert: {
+          finished_at?: string | null
+          id?: string
+          input_hash: string
+          outcome?: Json | null
+          scope_hash: string
+          started_at?: string
+        }
+        Update: {
+          finished_at?: string | null
+          id?: string
+          input_hash?: string
+          outcome?: Json | null
+          scope_hash?: string
+          started_at?: string
+        }
+        Relationships: []
+      }
+      admin_quick_reply_settings: {
+        Row: {
+          default_model: string
+          enabled: boolean
+          id: boolean
+          mail_enabled: boolean
+          mail_model: string | null
+          messages_enabled: boolean
+          messages_model: string | null
+          revision: string
+        }
+        Insert: {
+          default_model?: string
+          enabled?: boolean
+          id?: boolean
+          mail_enabled?: boolean
+          mail_model?: string | null
+          messages_enabled?: boolean
+          messages_model?: string | null
+          revision?: string
+        }
+        Update: {
+          default_model?: string
+          enabled?: boolean
+          id?: boolean
+          mail_enabled?: boolean
+          mail_model?: string | null
+          messages_enabled?: boolean
+          messages_model?: string | null
+          revision?: string
+        }
+        Relationships: []
+      }
       admin_shift_schedule_revisions: {
         Row: {
           admin_shift_id: string
@@ -49292,6 +49397,10 @@ export type Database = {
         }
         Returns: string
       }
+      record_admin_reply_promise: {
+        Args: { p_promise: Json }
+        Returns: undefined
+      }
       record_automation_message_skip:
         | {
             Args: { p_action_id: string; p_execution_id: string }
@@ -49514,6 +49623,10 @@ export type Database = {
           p_subject_id?: string
         }
         Returns: string
+      }
+      reserve_admin_quick_reply: {
+        Args: { p_input_hash: string; p_scope_hash: string }
+        Returns: Json
       }
       reserve_ucat_checkout: {
         Args: {

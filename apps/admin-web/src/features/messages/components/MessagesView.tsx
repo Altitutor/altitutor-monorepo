@@ -1,4 +1,5 @@
 'use client';
+import { useQuickReplies, type QuickReplyThread } from "@/features/quick-replies/hooks";
 import { Mail, MailOpen, UserRound } from 'lucide-react';
 import { useRegisterRecordActions } from '@/features/command-palette/RecordActionsContext';
 import { useAccessoryTitle } from '@/shared/hooks/useAccessoryTitle';
@@ -190,6 +191,23 @@ export function MessagesView() {
     },
   });
   const activeGroup = listedGroup ?? groupDetails;
+  const linkedEntity = linkedConversationEntity(activeContact);
+  const latestForSuggestion = activeGroupId ? listedGroup?.latestMessage : activeAggregated?.latestMessage;
+  const quickReplyThread: QuickReplyThread | null = latestForSuggestion && (activeGroupId || activeContactId)
+    ? {
+        target: {
+          kind: activeGroupId ? "conversation" : "contact",
+          id: (activeGroupId ?? activeContactId)!,
+          senderId: selectedOwnedNumberId ?? undefined,
+        },
+        revision: latestForSuggestion.id,
+        unread: ((activeGroupId ? listedGroup : activeAggregated)?.unreadCount ?? 0) > 0,
+      }
+    : null;
+  const quickSuggestions = useQuickReplies(
+    (linkedEntity && activeContactId && !targetMessageId) || tabScope?.active === false
+      ? null : quickReplyThread,
+  );
   const conversationTitle = activeGroup
     ? activeGroup.groupName || "Group chat"
     : activeContact
@@ -277,8 +295,6 @@ export function MessagesView() {
     }
     router.push(params.size ? `/messages?${params}` : "/messages");
   };
-
-  const linkedEntity = linkedConversationEntity(activeContact);
 
   const handleTitleClick = () => {
     if (!linkedEntity) return;
@@ -419,6 +435,8 @@ export function MessagesView() {
                     : undefined
                 }
                 hideHistoryToolbar
+                quickReplies={tabScope?.active !== false}
+                quickReplyUnread={isActiveUnread}
                 renderHeader={(filter) => showConversation && filterTarget
                   ? createPortal(filter, filterTarget)
                   : null
@@ -431,6 +449,7 @@ export function MessagesView() {
             ) : activeContactId || activeGroup ? (
               <>
                 <MessageThread
+                  quickReplyFollowThrough={quickSuggestions.followThrough}
                   activityMessageType={tabScope ? (activeGroup ? "group" : linkedEntity?.type ?? "other") : undefined}
                   referenceFocus={searchParams.get("focus")}
                   targetMessageId={targetMessageId}
@@ -467,6 +486,8 @@ export function MessagesView() {
                   }
                   preferredSenderId={composerSenderId}
                   onTyping={isSearching ? () => setIsSearching(false) : undefined}
+                  quickReplyThread={quickReplyThread}
+                  quickSuggestions={quickSuggestions}
                   draftKey={draftKey}
                 />
               </>
