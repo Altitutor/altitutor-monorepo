@@ -12,7 +12,10 @@ export function DocumentReader({ html, background }: { html: string; background:
       cacheEnabled={false}
       setSupportMultipleWindows={false}
       originWhitelist={['*']}
-      style={{ backgroundColor: background }}
+      style={{ flex: 1, backgroundColor: background }}
+      automaticallyAdjustContentInsets={false}
+      contentInsetAdjustmentBehavior="automatic"
+      decelerationRate="normal"
       onShouldStartLoadWithRequest={(request) => {
         if (request.url === 'about:blank') return true;
         const target = documentLink(request.url);

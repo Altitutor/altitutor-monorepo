@@ -1,25 +1,37 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { adelaideDateKey } from '@/features/dashboard/timetable';
-
 import {
   addAdelaideDays,
+  adelaideDateKey,
   adelaideWeek,
   calendarItemMinutes,
   calendarSwipeDirection,
   calendarWeekStripDays,
   parseCalendarDate,
   layoutDayEvents,
-  sessionIsCancelled,
+  MEETINGS_CALENDAR_ID,
+  sessionCalendarId,
   visibleCalendarDays,
-} from './calendar-model';
+} from '@altitutor/native-calendar/model';
+
+import { sessionIsCancelled } from './calendar-model';
 
 test('a cancelled session is one the student will miss or missed', () => {
   assert.equal(sessionIsCancelled({ planned_absence: true, tutor_log_marked_absent: null }), true);
   assert.equal(sessionIsCancelled({ planned_absence: false, tutor_log_marked_absent: true }), true);
   assert.equal(sessionIsCancelled({ planned_absence: false, tutor_log_marked_absent: false }), false);
   assert.equal(sessionIsCancelled({ planned_absence: null, tutor_log_marked_absent: null }), false);
+});
+
+test('class calendars remain separate from meeting calendar rows', () => {
+  for (const session_type of ['CLASS', 'DRAFTING', 'EXAM_COURSE']) {
+    assert.equal(sessionCalendarId({ class_id: 'class-1', session_type }), 'class-1');
+  }
+  for (const session_type of ['TRIAL_SESSION', 'CHECK_IN', 'HOMEWORK_HELP', 'SUBSIDY_INTERVIEW']) {
+    assert.equal(sessionCalendarId({ class_id: 'class-1', session_type }), MEETINGS_CALENDAR_ID);
+  }
+  assert.equal(sessionCalendarId({ class_id: null, session_type: 'CHECK_IN' }), MEETINGS_CALENDAR_ID);
 });
 
 test('weeks start on Monday and day spans stay in Adelaide dates', () => {

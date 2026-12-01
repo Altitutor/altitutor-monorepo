@@ -3,11 +3,11 @@ import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, typ
 import { GestureDetector } from 'react-native-gesture-handler';
 import Animated from 'react-native-reanimated';
 
-import { adelaideDateKey } from '@/features/dashboard/timetable';
-import { useTheme } from '@/hooks/use-theme';
-import { withHaptic } from '@/lib/haptics';
+import { useCalendarTheme } from './calendar-theme';
+import { withHaptic } from './calendar-haptics';
 
 import {
+  adelaideDateKey,
   addAdelaideDays,
   calendarDayNumber,
   calendarTimeRange,
@@ -31,7 +31,7 @@ export function WeekStrip({ anchor, span, onSelect }: {
   span: 1 | 3;
   onSelect: (date: Date) => void;
 }) {
-  const theme = useTheme();
+  const theme = useCalendarTheme();
   const { width } = useWindowDimensions();
   const index = calendarDayNumber(anchor);
   const { pan, position } = useCalendarPager(index, 7, width, (days) => onSelect(addAdelaideDays(anchor, days)));
@@ -110,7 +110,7 @@ export function SessionList({ anchor, jumpKey, items, loading, onOpen, loadingRa
   onLoadEarlier: () => void;
   onLoadLater: () => void;
 }) {
-  const theme = useTheme();
+  const theme = useCalendarTheme();
   const scroller = useRef<ScrollView>(null);
   const offsets = useRef(new Map<string, number>());
   const dragStart = useRef<number | null>(null);
@@ -192,7 +192,7 @@ export function SessionList({ anchor, jumpKey, items, loading, onOpen, loadingRa
           <Pressable
             key={item.id}
             accessibilityRole="button"
-            accessibilityLabel={`${item.title}, ${calendarTimeRange(item)}${item.cancelled ? ', absent' : ''}`}
+            accessibilityLabel={`${item.title}, ${calendarTimeRange(item)}${item.cancelled ? `, ${item.cancelledLabel ?? 'Cancelled'}` : ''}`}
             onPress={withHaptic(() => onOpen(item))}
             style={[styles.agendaEvent, item.cancelled && { opacity: 0.55 }]}>
             <View style={[styles.agendaDot, { backgroundColor: past ? theme.textSecondary : item.color ?? theme.accent }]} />
@@ -232,7 +232,7 @@ export function SessionList({ anchor, jumpKey, items, loading, onOpen, loadingRa
 }
 
 function RangeButton({ label, onPress, disabled }: { label: string; onPress: () => void; disabled: boolean }) {
-  const theme = useTheme();
+  const theme = useCalendarTheme();
   return (
     <Pressable accessibilityRole="button" disabled={disabled} onPress={withHaptic(onPress)} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 18 }}>
       <Text style={{ color: theme.primary, fontWeight: '600' }}>{label}</Text>
@@ -241,7 +241,7 @@ function RangeButton({ label, onPress, disabled }: { label: string; onPress: () 
 }
 
 function AgendaSkeleton() {
-  const theme = useTheme();
+  const theme = useCalendarTheme();
   return (
     <View accessibilityRole="progressbar" accessibilityLabel="Loading calendar" accessible style={{ flex: 1, gap: 24, padding: 18 }}>
       {[0, 1, 2].map((row) => (

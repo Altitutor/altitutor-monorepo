@@ -1,6 +1,6 @@
 import { Stack } from 'expo-router';
 
-import { CalendarFiltersProvider } from '@/features/classes/calendar-filters';
+import { CalendarFiltersProvider } from '@altitutor/native-calendar';
 import { useNativeStackOptions } from '@/hooks/use-native-stack-options';
 
 export default function ClassesLayout() {

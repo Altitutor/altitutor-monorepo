@@ -2,7 +2,7 @@ import type { StudentInterviewRoundSummary } from '@altitutor/shared';
 import { useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 
-import type { CalendarItem } from '@/features/classes/calendar-model';
+import type { CalendarItem } from '@altitutor/native-calendar/model';
 import { supabase } from '@/lib/supabase';
 
 const interviewRoundsKey = ['student', 'interview-summary'] as const;
@@ -61,7 +61,6 @@ export function useCalendarInterviews(fromIso: string, toIso: string) {
         ...time,
         color: interviewCalendarColor,
         cancelled: false,
-        classId: null,
       }];
     });
   }, [fromIso, toIso, query.data]);

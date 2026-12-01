@@ -6,9 +6,6 @@ type CalendarFilters = {
   reveal: (id: string) => void;
 };
 
-export const MEETINGS_CALENDAR_ID = 'meetings';
-export const INTERVIEWS_CALENDAR_ID = 'interviews';
-
 const CalendarFiltersContext = createContext<CalendarFilters | null>(null);
 
 export function CalendarFiltersProvider({ children }: { children: ReactNode }) {
@@ -38,11 +35,4 @@ export function useCalendarFilters() {
   const filters = use(CalendarFiltersContext);
   if (!filters) throw new Error('Calendar filters require the calendar layout.');
   return filters;
-}
-
-export function sessionCalendarId(session: { session_type?: string | null; class_id: string | null }) {
-  if (session.class_id && (!session.session_type || ['CLASS', 'DRAFTING', 'EXAM_COURSE'].includes(session.session_type))) {
-    return session.class_id;
-  }
-  return MEETINGS_CALENDAR_ID;
 }

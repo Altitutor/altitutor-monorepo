@@ -1,90 +1,84 @@
-import {
-  canPrintToOffice,
-  formatResourceFileLabel,
-  formatResourceTypeLabel,
-  groupFilesByType,
-  pairFilesWithSolutions,
-  type TutorResourceFile,
-} from '@altitutor/shared';
+import { buildTopicTree, flattenTopicsDfs } from '@altitutor/shared';
 import { useQuery } from '@tanstack/react-query';
-import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import { Pressable, Text, View } from 'react-native';
+import { useLocalSearchParams, useNavigation, useRoute, useRouter } from 'expo-router';
+import { useCallback, useEffect, useMemo } from 'react';
+import { Text } from 'react-native';
 
-import { Card, EmptyBlock, ErrorBlock, LoadingBlock, SectionTitle, TutorScreen } from '@/components/tutor-ui';
-import { getOfficePrintAccess } from '@/features/resources/office-print-api';
-import { getResourceTopic, getTopicFiles } from '@/features/resources/resources-api';
+import { EmptyBlock, ErrorBlock, LoadingBlock, TutorScreen } from '@/components/tutor-ui';
 import { useTheme } from '@/hooks/use-theme';
 
+import { ResourceFileGrid } from './resource-file-grid';
+import { useResourceTopicFiles, useResourceTopics } from './resource-hooks';
+import { setRouteParams, useTopicNavigation } from './resource-navigation';
+import { ResourceToolbar } from './resource-toolbar';
+import { getResourceTopic } from './resources-api';
+import { topicBreadcrumb } from './topic-path';
+
 export default function ResourceTopicScreen() {
-  const { topicId } = useLocalSearchParams<{ topicId: string }>();
+  const router = useRouter();
+  const navigation = useNavigation();
+  const route = useRoute();
+  const navigationRef = useTopicNavigation();
+  const theme = useTheme();
+  const { topicId, subjectId: subjectParam, title: titleParam } = useLocalSearchParams<{ topicId: string; subjectId?: string; title?: string }>();
   const topic = useQuery({ queryKey: ['tutor-resource-topic', topicId], queryFn: () => getResourceTopic(topicId) });
-  const files = useQuery({ queryKey: ['tutor-topic-files', topicId], queryFn: () => getTopicFiles(topicId) });
-  const title = topic.data?.name || topic.data?.code || 'Topic';
-  const access = useQuery({
-    queryKey: ['tutor-office-print-access'],
-    queryFn: getOfficePrintAccess,
-    enabled: files.data?.some(canPrintToOffice) ?? false,
-    staleTime: 60_000,
-  });
-  const officePrintEnabled = access.isSuccess && access.data !== 'off';
+  const subjectId = topic.data?.subject_id ?? subjectParam;
+  const files = useResourceTopicFiles(topicId);
+  const topics = useResourceTopics(subjectId);
+  const tree = useMemo(() => buildTopicTree(topics.data ?? []), [topics.data]);
+  const ordered = useMemo(() => flattenTopicsDfs(tree), [tree]);
+  const index = ordered.findIndex((entry) => entry.id === topicId);
+  const previous = index > 0 ? ordered[index - 1] : null;
+  const next = index >= 0 ? ordered[index + 1] : null;
+  const breadcrumb = useMemo(() => topicBreadcrumb(tree, topicId), [tree, topicId]);
+  const title = topic.data?.name || topic.data?.code || titleParam || 'Topic';
+  const error = topic.error ?? files.error ?? topics.error;
+
+  const openTopic = useCallback((entry: { id: string; name: string }) => {
+    if (!subjectId) return;
+    setRouteParams(navigation, route.key, { topicId: entry.id, title: entry.name, subjectId });
+  }, [navigation, route.key, subjectId]);
+
+  useEffect(() => {
+    if (!subjectId) return;
+    const current = { subjectId, topicId, tree, jump: openTopic };
+    navigationRef.current = current;
+    return () => {
+      if (navigationRef.current === current) navigationRef.current = null;
+    };
+  }, [navigationRef, openTopic, subjectId, topicId, tree]);
 
   return (
     <>
-      <Stack.Screen options={{ title, headerLargeTitleEnabled: false }} />
       <TutorScreen title={title} largeTitle={false}>
         {topic.isPending || files.isPending ? <LoadingBlock label="Loading files…" /> : null}
-        {topic.isError || files.isError ? <ErrorBlock message={(topic.error ?? files.error)?.message ?? 'Could not load files.'} /> : null}
+        {error ? <ErrorBlock message={error.message} /> : null}
         {topic.data === null ? <EmptyBlock>This topic is unavailable.</EmptyBlock> : null}
-        {topic.data && files.data?.length === 0 ? <EmptyBlock>No files are available for this topic.</EmptyBlock> : null}
-        {Object.entries(groupFilesByType(files.data ?? [])).map(([type, typeFiles]) => (
-          <View key={type} style={{ gap: 8 }}>
-            <SectionTitle>{formatResourceTypeLabel(type)}</SectionTitle>
-            {pairFilesWithSolutions(typeFiles).map(({ primary, solution }) => (
-              <Card key={primary.id} divided={Boolean(solution)}>
-                <FileRow file={primary} officePrintEnabled={officePrintEnabled} />
-                {solution ? <FileRow file={solution} officePrintEnabled={officePrintEnabled} /> : null}
-              </Card>
-            ))}
-          </View>
-        ))}
+        {breadcrumb.length > 1 ? (
+          <Text selectable style={{ color: theme.textSecondary, fontSize: 14, lineHeight: 20 }}>
+            {breadcrumb.map((entry) => entry.name === entry.code ? entry.name : [entry.code, entry.name].filter(Boolean).join(' ')).join('  ›  ')}
+          </Text>
+        ) : null}
+        {topic.data && files.data?.length === 0 ? <EmptyBlock>No resources available.</EmptyBlock> : null}
+        {files.data ? (
+          <ResourceFileGrid files={files.data} onOpen={(file) => router.push({
+            pathname: '/resource-file/[fileId]',
+            params: { fileId: file.id, topicId, title: file.filename },
+          })} />
+        ) : null}
       </TutorScreen>
-    </>
-  );
-}
-
-function FileRow({ file, officePrintEnabled }: { file: TutorResourceFile; officePrintEnabled: boolean }) {
-  const router = useRouter();
-  const theme = useTheme();
-  return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-      <Pressable
-        accessibilityRole="button"
-        onPress={() => router.push({ pathname: '/resource-file/[fileId]', params: { fileId: file.id } })}
-        style={({ pressed }) => ({
-          flex: 1,
-          minHeight: 44,
-          justifyContent: 'center',
-          opacity: pressed ? 0.65 : 1,
-        })}
-      >
-        {file.isSolutions ? <Text style={{ color: theme.textSecondary, fontSize: 13 }}>Solution</Text> : null}
-        <Text style={{ color: theme.text, fontSize: 16, fontWeight: '500' }}>{formatResourceFileLabel(file)}</Text>
-      </Pressable>
-      {officePrintEnabled && canPrintToOffice(file) ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Print ${file.filename} to office`}
-          onPress={() => router.push({ pathname: '/office-print/[fileId]', params: { fileId: file.id } })}
-          style={({ pressed }) => ({
-            justifyContent: 'center',
-            minHeight: 44,
-            paddingHorizontal: 8,
-            opacity: pressed ? 0.65 : 1,
-          })}
-        >
-          <Text style={{ color: theme.primary, fontSize: 15, fontWeight: '600' }}>Print</Text>
-        </Pressable>
+      {subjectId ? (
+        <ResourceToolbar
+          previous={() => previous && openTopic(previous)}
+          next={() => next && openTopic(next)}
+          previousDisabled={!previous}
+          nextDisabled={!next}
+          onNavigator={() => router.push('/topic-navigator')}
+          previousLabel="Previous topic"
+          nextLabel="Next topic"
+          navigatorLabel="Topic navigator"
+        />
       ) : null}
-    </View>
+    </>
   );
 }

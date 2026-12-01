@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ComponentType } from 'react';
 import { Pressable, StyleSheet, Text, View, useWindowDimensions, type TextStyle } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -13,12 +13,11 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
-import { ChoiceMenu } from '@/components/choice-menu';
-import { adelaideDateKey } from '@/features/dashboard/timetable';
-import { useTheme } from '@/hooks/use-theme';
-import { withHaptic } from '@/lib/haptics';
+import { useCalendarTheme } from './calendar-theme';
+import { withHaptic } from './calendar-haptics';
 
 import {
+  adelaideDateKey,
   adelaideMinutes,
   addAdelaideDays,
   calendarDayNumber,
@@ -44,6 +43,13 @@ const dayDescription = new Intl.DateTimeFormat('en-AU', { timeZone: 'Australia/A
 
 export type CalendarJump = { key: number; minute: number };
 
+export type CalendarChoiceMenu = ComponentType<{
+  title: string;
+  visible: boolean;
+  onClose: () => void;
+  choices: { id?: string; label: string; selected?: boolean; onPress: () => void }[];
+}>;
+
 export function DayBoard({
   anchor,
   span,
@@ -52,6 +58,7 @@ export function DayBoard({
   loading,
   onOpen,
   onShift,
+  choiceMenu: ChoiceMenu,
 }: {
   anchor: Date;
   span: CalendarSpan;
@@ -60,8 +67,9 @@ export function DayBoard({
   loading: boolean;
   onOpen: (item: CalendarItem) => void;
   onShift: (days: number) => void;
+  choiceMenu: CalendarChoiceMenu;
 }) {
-  const theme = useTheme();
+  const theme = useCalendarTheme();
   const { width } = useWindowDimensions();
   const columnWidth = Math.max(1, (width - TIME_RAIL_WIDTH) / span);
   const step = span === 7 ? 7 : 1;
@@ -223,7 +231,7 @@ export function DayBoard({
 }
 
 function HourLine({ hour, hourHeight }: { hour: number; hourHeight: SharedValue<number> }) {
-  const theme = useTheme();
+  const theme = useCalendarTheme();
   const position = useAnimatedStyle(() => ({
     transform: [{ translateY: GRID_INSET + hour * hourHeight.get() }],
   }));
@@ -242,7 +250,7 @@ function GridSkeleton({ minute, hourHeight, columnWidth }: {
   hourHeight: SharedValue<number>;
   columnWidth: number;
 }) {
-  const theme = useTheme();
+  const theme = useCalendarTheme();
   const startHour = Math.min(21, Math.max(1, Math.floor(minute / 60)));
   const position = useAnimatedStyle(() => ({
     transform: [{ translateY: GRID_INSET + startHour * hourHeight.get() }],
@@ -270,7 +278,7 @@ function DayColumn({ hourHeight, layoutHourHeight, width, items: events, compact
   onOpen: (item: CalendarItem) => void;
   onOpenOverflow: (items: CalendarItem[]) => void;
 }) {
-  const theme = useTheme();
+  const theme = useCalendarTheme();
   const minimumMinutes = MIN_EVENT_HEIGHT * 60 / layoutHourHeight;
   const footprints = events.map(({ id, startMin, endMin }) => ({
     id, startMin, endMin: Math.max(endMin, startMin + minimumMinutes),
@@ -332,7 +340,7 @@ function OverflowEvent({ count, startMin, endMin, hourHeight, onPress }: {
   hourHeight: SharedValue<number>;
   onPress: () => void;
 }) {
-  const theme = useTheme();
+  const theme = useCalendarTheme();
   const position = useAnimatedStyle(() => {
     const hour = hourHeight.get();
     return {
@@ -363,7 +371,7 @@ function GridEvent({ item, startMin, endMin, left, width, hourHeight, compact, o
   compact: boolean;
   onOpen: (item: CalendarItem) => void;
 }) {
-  const theme = useTheme();
+  const theme = useCalendarTheme();
   const position = useAnimatedStyle(() => {
     const hour = hourHeight.get();
     const top = GRID_INSET + startMin * hour / 60;
@@ -383,7 +391,7 @@ function GridEvent({ item, startMin, endMin, left, width, hourHeight, compact, o
     <Animated.View style={[styles.eventPosition, position, { left, width }]}>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`${item.title}, ${calendarTimeRange(item)}${item.cancelled ? ', absent' : ''}`}
+        accessibilityLabel={`${item.title}, ${calendarTimeRange(item)}${item.cancelled ? `, ${item.cancelledLabel ?? 'Cancelled'}` : ''}`}
         onPress={withHaptic(() => onOpen(item))}
         style={[
           styles.event,

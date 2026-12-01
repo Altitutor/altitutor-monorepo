@@ -4,7 +4,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useState } from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
-import { FullScreenLoading } from '@/components/tutor-ui';
+import { BrandSplash } from '@/components/brand-splash';
 import { AuthProvider, useAuth } from '@/providers/auth-provider';
 import { ThemePreferenceProvider, useThemePreference } from '@/providers/theme-preference-provider';
 
@@ -30,7 +30,7 @@ function Navigation() {
   const loading = status === 'loading';
   return (
     <ThemeProvider value={dark ? DarkTheme : DefaultTheme}>
-      {loading ? <FullScreenLoading label="Opening Tutor" /> : (
+      {loading ? <BrandSplash /> : (
         <Stack screenOptions={{ headerShown: false }}>
           <Stack.Protected guard={status === 'allowed'}>
             <Stack.Screen name="(authenticated)" />

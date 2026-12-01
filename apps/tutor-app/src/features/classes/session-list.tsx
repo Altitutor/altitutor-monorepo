@@ -1,10 +1,9 @@
 import { useRouter } from 'expo-router';
-import { View } from 'react-native';
 
-import { Card, EmptyBlock, SectionTitle, TappableRow } from '@/components/tutor-ui';
+import { Card, TappableRow } from '@/components/tutor-ui';
 
 import type { TutorSession } from './api';
-import { adelaideDateKey, sessionDate, sessionIsCancelled, sessionTime, sessionTitle } from './session-model';
+import { sessionDate, sessionIsCancelled, sessionTime, sessionTitle } from './session-model';
 
 export function SessionRows({ sessions, log = false }: { sessions: TutorSession[]; log?: boolean }) {
   const router = useRouter();
@@ -33,21 +32,4 @@ export function SessionRows({ sessions, log = false }: { sessions: TutorSession[
       })}
     </Card>
   );
-}
-
-export function SessionAgenda({ sessions }: { sessions: TutorSession[] }) {
-  const byDay = new Map<string, TutorSession[]>();
-  for (const session of sessions) {
-    if (!session.start_at || !session.session_id) continue;
-    const key = adelaideDateKey(new Date(session.start_at));
-    byDay.set(key, [...(byDay.get(key) ?? []), session]);
-  }
-  if (byDay.size === 0) return <EmptyBlock>No sessions in this period.</EmptyBlock>;
-
-  return [...byDay.entries()].map(([day, rows]) => (
-    <View key={day} style={{ gap: 8 }}>
-      <SectionTitle>{sessionDate(rows[0]!.start_at!)}</SectionTitle>
-      <SessionRows sessions={rows} />
-    </View>
-  ));
 }
