@@ -1,5 +1,7 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { QuickReplySettingsForm } from '@/features/quick-replies/components/QuickReplySettingsForm';
+import { getQuickReplySettings } from '@/features/quick-replies/server/settings';
 import { SettingsPageHeader } from '@/shared/components';
 import { agentReasoningOptions } from '@/features/admin-ai/reasoning';
 import { AiSettingsForm } from '@/features/admin-ai/components/AiSettingsForm';
@@ -9,7 +11,9 @@ import { getAdminAiClient, getChatApiKey, getChatProfiles, getChatProviderKind, 
 export default async function AiSettingsPage() {
   const client = await getAdminAiClient();
   if (!client) notFound();
-  const [settings, profiles] = await Promise.all([getChatSettings(client), getChatProfiles(client)]);
+  const [settings, profiles, quickReplies] = await Promise.all([
+    getChatSettings(client), getChatProfiles(client), getQuickReplySettings(client).catch(() => null),
+  ]);
 
   const connectedCodexProviders = await getConnectedCodexProviders();
 
@@ -31,6 +35,11 @@ export default async function AiSettingsPage() {
         Connect ChatGPT or manage model profiles in{' '}
         <Link className="underline" href="/settings/ai-models">Model providers</Link>.
       </p>
+      {quickReplies ? (
+        <QuickReplySettingsForm settings={quickReplies} aiAvailable={Boolean(process.env.ADMIN_QUICK_REPLIES_OPENAI_API_KEY?.trim())} />
+      ) : (
+        <p className="text-sm text-muted-foreground" role="status">Quick reply settings are temporarily unavailable.</p>
+      )}
     </div>
   );
 }

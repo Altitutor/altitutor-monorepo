@@ -1,12 +1,13 @@
-import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import { Pressable, StyleSheet, Text } from 'react-native';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 
+import { NativeAction } from '@/components/native-action';
 import { Card, EmptyBlock, ErrorBlock, KeyValueRow, LoadingBlock, StudentScreen, Value } from '@/components/student-ui';
-import { sessionDisplayTitle, sessionTypeLabel } from '@/features/sessions/session-display';
+import { canLogSessionAbsence } from '@/features/sessions/absence';
+import { formatAdelaideSessionDate, formatAdelaideSessionTime, sessionDisplayTitle, sessionTypeLabel } from '@/features/sessions/session-display';
 import { SessionLogFiles } from '@/features/sessions/session-log-files';
 import { readSessionPeople, SessionPeopleRow } from '@/features/sessions/session-people';
+import { SessionSheetHeader } from '@/features/sessions/session-sheet-header';
 import { useProfile, useSessionAttendance, useSessionDetail } from '@/hooks/use-student-data';
-import { useTheme } from '@/hooks/use-theme';
 
 function attendanceLabel(plannedAbsence: boolean | null, markedAbsent: boolean | null | undefined) {
   if (markedAbsent === true) return 'Absent';
@@ -17,49 +18,39 @@ function attendanceLabel(plannedAbsence: boolean | null, markedAbsent: boolean |
 
 export default function SessionModalScreen() {
   const router = useRouter();
-  const theme = useTheme();
-  const { sessionId } = useLocalSearchParams<{ sessionId: string }>();
+  const { sessionId, cancelledAt } = useLocalSearchParams<{ sessionId: string; cancelledAt?: string }>();
   const session = useSessionDetail(sessionId);
   const attendance = useSessionAttendance(sessionId);
   const profile = useProfile();
   const detail = session.data;
-  const subject = detail ? sessionDisplayTitle(detail) : 'Session';
+  const cancellationDate = cancelledAt && Number.isFinite(Date.parse(cancelledAt)) ? cancelledAt : undefined;
+  const subject = detail ? sessionDisplayTitle(detail) : cancellationDate ? 'Session cancelled' : 'Session';
 
   return (
     <>
-      <Stack.Screen
-        options={{
-          headerShown: true,
-          title: subject || 'Session',
-          headerLargeTitleEnabled: false,
-          headerTintColor: theme.primary,
-          ...(process.env.EXPO_OS === 'android'
-            ? {
-                headerRight: () => (
-                  <Pressable accessibilityRole="button" onPress={() => router.back()} style={styles.closeAction}>
-                    <Text style={[styles.closeText, { color: theme.primary }]}>Close</Text>
-                  </Pressable>
-                ),
-              }
-            : {}),
-        }}
-      />
-      {process.env.EXPO_OS === 'ios' ? (
-        <Stack.Toolbar placement="right">
-          <Stack.Toolbar.Button accessibilityLabel="Close session" icon="xmark" onPress={() => router.back()} />
-        </Stack.Toolbar>
-      ) : null}
-      <StudentScreen title={subject || 'Session'}>
+      <SessionSheetHeader title={subject} closeLabel="Close session" />
+      <StudentScreen title={subject} largeTitle={false}>
         {session.isPending ? <LoadingBlock label="Loading session..." /> : null}
         {session.isError ? <ErrorBlock message={session.error.message} /> : null}
-        {!session.isPending && !detail ? <EmptyBlock>Session not found.</EmptyBlock> : null}
+        {session.isSuccess && !detail ? <EmptyBlock>{cancellationDate ? `This session was cancelled. It was scheduled for ${formatAdelaideSessionDate(cancellationDate)} at ${formatAdelaideSessionTime(cancellationDate, null)}.` : 'Session not found.'}</EmptyBlock> : null}
         {detail ? (
           <>
             <Card>
-              <KeyValueRow label="When"><Value align="right">{detail.start_at ? new Date(detail.start_at).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Australia/Adelaide' }) : 'Time to be confirmed'}</Value></KeyValueRow>
+              <KeyValueRow label="Date"><Value align="right">{detail.start_at ? formatAdelaideSessionDate(detail.start_at) : 'To be confirmed'}</Value></KeyValueRow>
+              {detail.start_at ? (
+                <KeyValueRow label="Time"><Value align="right">{formatAdelaideSessionTime(detail.start_at, detail.end_at)}</Value></KeyValueRow>
+              ) : null}
               <KeyValueRow label="Room"><Value align="right">{detail.room ?? 'To be confirmed'}</Value></KeyValueRow>
               <KeyValueRow label="Type"><Value align="right">{sessionTypeLabel(detail.session_type)}</Value></KeyValueRow>
               <KeyValueRow label="Attendance"><Value align="right">{attendanceLabel(detail.planned_absence, attendance.data)}</Value></KeyValueRow>
+              {canLogSessionAbsence(detail, attendance.data) ? (
+                <NativeAction
+                  label="Log absence"
+                  onPress={() => router.push({ pathname: '/session-absence/[sessionId]', params: { sessionId } })}
+                  block
+                  secondary
+                />
+              ) : null}
             </Card>
             <Card>
               <SessionPeopleRow label="Tutors" people={readSessionPeople(detail.staff)} currentStudentId={null} />
@@ -72,8 +63,3 @@ export default function SessionModalScreen() {
     </>
   );
 }
-
-const styles = StyleSheet.create({
-  closeAction: { paddingHorizontal: 8, paddingVertical: 8 },
-  closeText: { fontSize: 16, fontWeight: '600' },
-});

@@ -10,6 +10,21 @@ import { supabase } from '@/lib/supabase';
 
 export type FlashcardManageAction = 'forget' | 'suspend' | 'resume' | 'bury' | 'unbury';
 
+export type FlashcardStudyPreferences = {
+  new_cards_per_study_day: number;
+  review_cards_per_study_day: number;
+  timezone: string;
+  pending_timezone: string | null;
+};
+
+export type FlashcardPresetPreference = {
+  id: string;
+  name: string;
+  defaultRetention: number;
+  desiredRetention: number | null;
+  optimizedAt: string | null;
+};
+
 export class FlashcardApiError extends Error {
   constructor(message: string, readonly status: number, readonly code: string | null = null) {
     super(message);
@@ -73,6 +88,22 @@ export const flashcardApi = {
   manage(reviewCardId: string, action: FlashcardManageAction, requestId: string) {
     return flashcardRequest<unknown>(`/api/flashcards/review-cards/${encodeURIComponent(reviewCardId)}/manage`, {
       method: 'POST', body: JSON.stringify({ action, requestId }),
+    });
+  },
+  preferences() {
+    return flashcardRequest<FlashcardStudyPreferences>('/api/flashcards/preferences');
+  },
+  savePreferences(values: { newLimit: number; reviewLimit: number; timezone: string }) {
+    return flashcardRequest<FlashcardStudyPreferences>('/api/flashcards/preferences', {
+      method: 'PUT', body: JSON.stringify(values),
+    });
+  },
+  presets() {
+    return flashcardRequest<FlashcardPresetPreference[]>('/api/flashcards/presets');
+  },
+  savePreset(presetId: string, desiredRetention: number) {
+    return flashcardRequest<boolean>('/api/flashcards/presets', {
+      method: 'PUT', body: JSON.stringify({ presetId, desiredRetention }),
     });
   },
   signedImageUrls(paths: string[]) {

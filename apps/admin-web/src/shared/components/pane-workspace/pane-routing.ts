@@ -38,7 +38,7 @@ const paths: Record<string, string> = {
   session: "sessions", invoice: "invoices", subject: "subjects", topic: "topics",
   "admin-shift": "admin-shifts", adminShift: "admin-shifts",
   issue: "issues", task: "tasks", project: "projects", note: "documents",
-  document: "documents", file: "files",
+  document: "documents", file: "files", "workspace-file": "files/items",
 };
 
 export function paneRecordHref(type: string, id: string) {

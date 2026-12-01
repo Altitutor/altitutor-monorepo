@@ -78,11 +78,18 @@ export type RegisterDraftClose = (
 ) => () => void;
 export type EmailDraftCloseOutcome = "kept" | "removed";
 
+import { useQuickReplyDraft, type QuickReplyThread } from "@/features/quick-replies/hooks";
+import { QuickReplyAction, UseQuickReply, acceptQuickReplyOnTab } from "@/features/quick-replies/components/QuickReplyControls";
+import type { QuickSuggestions } from "@/features/quick-replies/suggestions";
+
 export function EmailComposer({
   draft,
   mailbox,
   signature,
   initialContent,
+  acceptedReply,
+  quickReplyThread,
+  quickSuggestions,
   onClose,
   draftReady: suppliedDraftReady,
   prepareDraft,
@@ -97,6 +104,9 @@ export function EmailComposer({
   mailbox: MailboxData;
   dialogTitle?: string;
   signature?: string;
+  acceptedReply?: string;
+  quickReplyThread?: QuickReplyThread | null;
+  quickSuggestions?: QuickSuggestions;
   initialContent?: { subject: string; bodyText: string; to: string[] };
   onClose: (outcome: EmailDraftCloseOutcome) => void;
   onSubjectChange?: (subject: string) => void;
@@ -124,24 +134,30 @@ export function EmailComposer({
   const [pendingClose, setPendingClose] = useState<((outcome: EmailDraftCloseOutcome) => void) | null>(null);
   const [saveRevision, setSaveRevision] = useState(0);
   const [message, setMessage] = useState(draft);
+  const [editedReply, setEditedReply] = useState(acceptedReply ?? (draft.bodyText || ""));
+  const baseReply = quickSuggestions?.reply ?? quickSuggestions?.followThrough.find((item) => item.reply)?.reply;
+  const draftChanged = Boolean(editedReply.trim()) && editedReply.trim() !== baseReply;
+  const editedSuggestions = useQuickReplyDraft(quickReplyThread, draftChanged ? editedReply : "");
+  const suggestedAction = draftChanged ? editedSuggestions?.action : quickSuggestions?.action;
+  const suggestedReply = quickReplyThread && !editedReply.trim() ? baseReply : null;
   const [content, setContent] = useState<Content>(() => ({
     subject: initialContent?.subject ?? draft.subject,
     bodyText:
       initialContent?.bodyText ??
-      (signature
+      ((acceptedReply ? `${acceptedReply}\n\n` : "") + (signature
         ? `\n\n${signature}${draft.bodyText ? `\n\n${draft.bodyText}` : ""}`
-        : draft.bodyText),
+        : draft.bodyText)),
     bodyHtml: initialContent
       ? textHtml(initialContent.bodyText)
-      : signature
+      : (acceptedReply ? textHtml(acceptedReply) : "") + (signature
         ? `<p><br></p>${signatureHtml(signature)}${draft.bodyHtml ?? textHtml(draft.bodyText)}`
-        : (draft.bodyHtml ?? textHtml(draft.bodyText)),
+        : (draft.bodyHtml ?? textHtml(draft.bodyText))),
     to: (initialContent?.to ?? draft.to).join(", "),
     cc: draft.cc.join(", "),
     bcc: draft.bcc.join(", "),
   }));
   const initialEditorContent = useRef(content);
-  const [dirty, setDirty] = useState(!prepareDraft && Boolean(signature || initialContent));
+  const [dirty, setDirty] = useState(!prepareDraft && Boolean(signature || acceptedReply || initialContent));
   const [status, setStatus] = useState(
     draftReady
       ? "Preparing Microsoft draft… You can keep typing."
@@ -624,6 +640,15 @@ export function EmailComposer({
     setContent((all) => ({ ...all, ...values }));
     setDirty(true);
   }
+  function insertQuickReply() {
+    if (!suggestedReply || blocked || editedReply.trim()) return;
+    setEditedReply(suggestedReply);
+    patch({
+      bodyText: `${suggestedReply}\n\n${content.bodyText}`,
+      bodyHtml: textHtml(suggestedReply) + (content.bodyHtml ?? textHtml(content.bodyText)),
+    });
+    richEditor?.commands.focus("start");
+  }
   const unavailable =
     queuedFiles > 0 ||
     blocked ||
@@ -879,13 +904,33 @@ export function EmailComposer({
           />
         </label>
       </div>
+      {quickReplyThread && suggestedAction && !blocked && (
+        <QuickReplyAction action={suggestedAction} onInsert={suggestedReply ? insertQuickReply : undefined} />
+      )}
       <div className="border-t pt-3">
-        <EmailBodyEditor
-          html={content.bodyHtml ?? textHtml(content.bodyText)}
-          disabled={blocked}
-          onChange={patch}
-          onEditorReady={setRichEditor}
-        />
+        {suggestedReply && !blocked && (
+          <div className="grid gap-1">
+            <p className="whitespace-pre-wrap text-sm text-muted-foreground">{suggestedReply}</p>
+            <UseQuickReply onInsert={insertQuickReply} />
+          </div>
+        )}
+        <div onKeyDownCapture={(event) => {
+          if (!blocked) acceptQuickReplyOnTab(event, suggestedReply, insertQuickReply);
+        }}>
+          <EmailBodyEditor
+            html={content.bodyHtml ?? textHtml(content.bodyText)}
+            disabled={blocked}
+            onChange={(body) => {
+              if (quickReplyThread) {
+                const text = body.bodyText;
+                const boundary = signature ? text.indexOf(signature) : -1;
+                setEditedReply(boundary >= 0 ? text.slice(0, boundary).trim() : text);
+              }
+              patch(body);
+            }}
+            onEditorReady={setRichEditor}
+          />
+        </div>
       </div>
       {creationError && (
         <p role="alert" className="text-xs text-destructive">

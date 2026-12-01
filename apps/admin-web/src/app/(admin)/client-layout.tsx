@@ -600,6 +600,7 @@ function QuickActionDialogs({ onlyWhenOpen = false }: { onlyWhenOpen?: boolean }
     bookingPrefill,
     closeBookingModal,
     taskReference,
+    taskRequiresAssignee,
     issueReference,
     isCreateTaskDialogOpen,
     closeCreateTaskDialog,
@@ -677,6 +678,7 @@ function QuickActionDialogs({ onlyWhenOpen = false }: { onlyWhenOpen?: boolean }
       )}
       <CreateTaskDialog
         reference={taskReference}
+        requireAssignee={taskRequiresAssignee}
         isOpen={isCreateTaskDialogOpen}
         onClose={closeCreateTaskDialog}
       />

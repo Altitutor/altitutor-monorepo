@@ -1,3 +1,4 @@
+import { filesWorkspaceKey } from '@/features/files-workspace/constants';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { topicsFilesApi } from '../api';
 import type { Tables, TablesInsert, TablesUpdate, Enums } from '@altitutor/shared';
@@ -150,17 +151,18 @@ export function useDeleteTopicFile() {
     onSuccess: () => {
       // Invalidate all topic files queries
       queryClient.invalidateQueries({ queryKey: topicsFilesKeys.all });
+      queryClient.invalidateQueries({ queryKey: filesWorkspaceKey });
       
       toast({
         title: 'Success',
-        description: 'Resource file deleted successfully',
+        description: 'Resource removed from topic',
       });
     },
     onError: (error) => {
       console.error('Failed to delete topic file:', error);
       toast({
         title: 'Error',
-        description: 'Failed to delete resource file',
+        description: 'Failed to remove the resource from the topic',
         variant: 'destructive',
       });
     },

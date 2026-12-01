@@ -20,7 +20,7 @@ export function AccessoryBreadcrumb({
       ? scope.tab.owner
       : undefined;
   const family = accessoryFamily(owner?.kind ?? scope.tab.kind);
-  const title = family.charAt(0).toUpperCase() + family.slice(1);
+  const title = family === "documents" ? "Files" : family.charAt(0).toUpperCase() + family.slice(1);
   const label = currentTitle || scope.tab.title;
   return (
     <nav
@@ -31,7 +31,7 @@ export function AccessoryBreadcrumb({
       <button
         type="button"
         className="shrink-0 text-muted-foreground hover:text-foreground"
-        onClick={() => router.push(`/${family}`)}
+        onClick={() => router.push(family === "documents" ? "/files" : `/${family}`)}
       >
         {title}
       </button>

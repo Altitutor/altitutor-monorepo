@@ -14,14 +14,14 @@ export function SessionLogFiles({ sessionID }: { sessionID: string }) {
   const resources = useSessionLogResources(sessionID);
   const router = useRouter();
   const theme = useTheme();
-  if (resources.isPending) return <LoadingBlock label="Loading lesson files…" />;
+  if (resources.isPending) return <LoadingBlock label="Loading resources…" />;
   if (resources.isError) return <ErrorBlock message={resources.error.message} />;
   const { files, documents, hasLog, topics } = resources.data;
   if (!hasLog && !documents.length) return null;
   const grouped = groupSessionFiles(files, topics, documents);
   return (
     <Card>
-      <Text style={{ color: theme.text, fontSize: 16, fontWeight: '700' }}>Files</Text>
+      <Text style={{ color: theme.text, fontSize: 16, fontWeight: '700' }}>Resources</Text>
       {!files.length && !documents.length ? <EmptyBlock>No files were linked to you in this lesson.</EmptyBlock> : null}
       {grouped.groups.map((subject) => (
         <View key={subject.subjectName} style={{ gap: 10 }}>
