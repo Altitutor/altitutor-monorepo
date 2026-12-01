@@ -8,6 +8,7 @@ export type ReconciliationMode =
   | 'amounts-mismatch'      // Detect and report amount discrepancies
   | 'refund-drift'          // Fix refund status drift (using Events API)
   | 'charge-id-backfill'    // Backfill stripe_charge_id for paid invoices missing it
+  | 'dashboard-invoices'  // Preview or import finalized Dashboard invoices
   | 'all';                  // Run all strategies
 
 /**
@@ -16,6 +17,10 @@ export type ReconciliationMode =
 export interface ReconciliationRequest {
   mode?: ReconciliationMode;
   days_back?: number;
+  created_from?: number;
+  created_through?: number;
+  starting_after?: string;
+  dry_run?: boolean;
   only_missing_items?: boolean;
   only_missing_totals?: boolean;
   fix_status_drift?: boolean;  // Whether to fix status drift or just report

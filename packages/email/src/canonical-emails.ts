@@ -177,6 +177,7 @@ export function buildInvoiceNotificationEmail(input: {
   lineItems?: InvoiceEmailLineItem[];
   hostedInvoiceUrl?: string;
   invoicePdfUrl?: string;
+  installments?: { count: number; everyDays: number };
 }): RenderedEmail {
   const invoiceDate = formatEmailDate(input.invoiceDate);
   const dueDate = formatEmailDate(input.dueDate);
@@ -188,6 +189,9 @@ export function buildInvoiceNotificationEmail(input: {
     ? "Your Altitutor invoice has been paid."
     : "Your Altitutor invoice is ready.";
   const ctaLabel = paid ? "View invoice" : "Pay invoice";
+  const installmentDetails = !paid && input.installments
+    ? `This invoice has ${input.installments.count} payments, due every ${input.installments.everyDays} days. Open the invoice to see each amount and due date.`
+    : null;
   const amountLabel = paid ? "Amount paid" : "Amount due";
   const hostedAction = input.hostedInvoiceUrl
     ? renderEmailButton(input.hostedInvoiceUrl, ctaLabel)
@@ -221,6 +225,7 @@ export function buildInvoiceNotificationEmail(input: {
     `Due date: ${dueDate}`,
     ...(lineItemsText ? [lineItemsText] : []),
     `${amountLabel}: ${input.amount}`,
+    ...(installmentDetails ? ["", installmentDetails] : []),
     ...(textActions ? ["", textActions] : []),
   ].join("\n");
 
@@ -242,6 +247,7 @@ export function buildInvoiceNotificationEmail(input: {
         ${lineItemRowsHtml}
         <tr><td class="email-muted" style="padding:14px 20px;color:#52606a;font-size:14px">${amountLabel}</td><td class="email-accent" align="right" style="padding:14px 20px;color:#1a1a1a;font-size:18px;font-weight:700">${escapeEmailHtml(input.amount)}</td></tr>
       </table>
+      ${installmentDetails ? `<p class="email-copy" style="${paragraphStyle}">${escapeEmailHtml(installmentDetails)}</p>` : ""}
       ${hostedAction}
       ${pdfAction}
     `,

@@ -1,0 +1,49 @@
+BEGIN;
+
+SELECT plan(9);
+
+INSERT INTO public.students_billing (student_id, stripe_customer_id)
+VALUES ('10000000-0000-0000-0000-000000000001', 'cus_dev469_dashboard')
+ON CONFLICT (student_id) DO UPDATE SET stripe_customer_id = excluded.stripe_customer_id;
+
+CREATE FUNCTION pg_temp.observe_invoice(p_status text, p_customer text DEFAULT 'cus_dev469_dashboard')
+RETURNS text LANGUAGE sql AS $$
+  SELECT public.sync_stripe_dashboard_invoice(
+    p_customer,
+    jsonb_build_object(
+      'stripe_invoice_id', 'in_dev469_dashboard',
+      'status', p_status,
+      'amount_due_cents', 16000,
+      'amount_paid_cents', CASE WHEN p_status = 'paid' THEN 16000 ELSE 0 END,
+      'currency', 'aud',
+      'finalized_at', '2026-11-24T16:30:00Z',
+      'paid_at', CASE WHEN p_status = 'paid' THEN '2026-11-25T01:00:00Z' END,
+      'collection_method', 'send_invoice'
+    ),
+    '[{"stripe_invoice_item_id":"il_dev469_course","amount_cents":16000,"description":"Interview course"}]'::jsonb
+  );
+$$;
+
+SELECT is(pg_temp.observe_invoice('open', 'cus_dev469_unmapped'), 'unmapped_customer',
+  'unmapped Stripe customer requires review');
+SELECT is(pg_temp.observe_invoice('open'), 'synced', 'finalized invoice imports for the linked student');
+SELECT is(pg_temp.observe_invoice('paid'), 'synced', 'subsequent paid observation updates its state');
+SELECT is(pg_temp.observe_invoice('open'), 'stale_status', 'stale event cannot reopen a paid invoice');
+SELECT is((SELECT count(*)::integer FROM public.invoices WHERE stripe_invoice_id = 'in_dev469_dashboard'), 1,
+  'one invoice is visible across repeated observations');
+SELECT is(
+  (SELECT invoice_date FROM public.invoices WHERE stripe_invoice_id = 'in_dev469_dashboard'),
+  DATE '2026-11-25', 'invoice uses the Adelaide calendar date');
+SELECT ok(
+  EXISTS(SELECT 1 FROM public.invoice_items WHERE stripe_invoice_item_id = 'il_dev469_course' AND sessions_students_id IS NULL),
+  'dashboard line is persisted without claiming a Student Session');
+SELECT is(
+  (SELECT count(*)::integer FROM public.domain_events WHERE subject_id =
+    (SELECT id FROM public.invoices WHERE stripe_invoice_id = 'in_dev469_dashboard')), 0,
+  'import does not replay billing automations for externally issued invoices');
+SELECT ok(
+  NOT has_function_privilege('authenticated', 'public.sync_stripe_dashboard_invoice(text,jsonb,jsonb)', 'execute'),
+  'portal users cannot import invoices');
+
+SELECT * FROM finish();
+ROLLBACK;

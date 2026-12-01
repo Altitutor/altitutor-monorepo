@@ -2,6 +2,8 @@ import { settleFounderCheckout, founderSubscriptionProperties, releaseUcatChecko
 import { releaseExpiredReferralCheckout } from "./shared/ucat-referral-checkout-expiry.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { retrievePaidInvoiceWithLines } from "./shared/invoice-retrieval.ts";
+import { isStripeDashboardInvoice, syncStripeDashboardInvoice } from "./shared/dashboard-invoice-sync.ts";
+import { recoverManualInvoice } from "./shared/manual-invoice-recovery.ts";
 import { serveWithSentry } from "../_shared/sentry.ts";
 import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
 import Stripe from "npm:stripe@16.6.0";
@@ -76,6 +78,7 @@ async function persistInvoiceLifecycle(
     .update(update)
     .eq("stripe_invoice_id", stripeInvoiceId)
     .is("deleted_at", null)
+    .neq("billing_source", "stripe_dashboard")
     .in("status", allowedCurrentStatuses)
     .select("id")
     .maybeSingle();
@@ -786,6 +789,9 @@ serveWithSentry("stripe-webhooks", async (req: Request, sentry) => {
               ),
           });
 
+        await syncStripeDashboardInvoice(supabase, stripe, currentStripeInvoice);
+        await recoverManualInvoice(supabase, currentStripeInvoice);
+
         const subSync = await syncSubscriptionInvoiceFromStripe(
           supabase,
           stripe,
@@ -846,6 +852,9 @@ serveWithSentry("stripe-webhooks", async (req: Request, sentry) => {
               allowedCurrentStatuses,
             ),
         });
+
+        await syncStripeDashboardInvoice(supabase, stripe, fullInvoice);
+        await recoverManualInvoice(supabase, fullInvoice);
 
         let paidSubscriptionContext: {
           dbInvoiceId: string;
@@ -1260,6 +1269,9 @@ serveWithSentry("stripe-webhooks", async (req: Request, sentry) => {
             ),
         });
 
+        await syncStripeDashboardInvoice(supabase, stripe, fullInvoice);
+        await recoverManualInvoice(supabase, fullInvoice);
+
         const updSync = await syncSubscriptionInvoiceFromStripe(
           supabase,
           stripe,
@@ -1285,14 +1297,18 @@ serveWithSentry("stripe-webhooks", async (req: Request, sentry) => {
       }
 
       case "invoice.voided": {
-        const invoice = event.data.object as { id: string };
+        const invoice = event.data.object as Stripe.Invoice;
 
         await requeueReferralReward(supabase, invoice.id);
 
+        if (isStripeDashboardInvoice(invoice)) {
+          await syncStripeDashboardInvoice(supabase, stripe, await retrieveInvoiceWithLines(stripe, invoice.id));
+        }
         await supabase
           .from("invoices")
           .update({ status: "void" })
           .eq("stripe_invoice_id", invoice.id)
+          .neq("billing_source", "stripe_dashboard")
           .is("deleted_at", null);
 
         await supabase
@@ -1303,14 +1319,18 @@ serveWithSentry("stripe-webhooks", async (req: Request, sentry) => {
       }
 
       case "invoice.marked_uncollectible": {
-        const invoice = event.data.object as { id: string };
+        const invoice = event.data.object as Stripe.Invoice;
 
         await requeueReferralReward(supabase, invoice.id);
 
+        if (isStripeDashboardInvoice(invoice)) {
+          await syncStripeDashboardInvoice(supabase, stripe, await retrieveInvoiceWithLines(stripe, invoice.id));
+        }
         await supabase
           .from("invoices")
           .update({ status: "uncollectible" })
           .eq("stripe_invoice_id", invoice.id)
+          .neq("billing_source", "stripe_dashboard")
           .is("deleted_at", null);
 
         await supabase

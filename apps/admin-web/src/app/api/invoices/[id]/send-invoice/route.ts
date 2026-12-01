@@ -5,6 +5,8 @@ import Stripe from 'stripe';
 import { getErrorMessage } from '@/shared/utils';
 import { sendOperationalEmail } from '@/features/email/server/operational';
 import { buildInvoiceNotificationEmail } from '@altitutor/email';
+import { supabaseAdmin } from '@/shared/lib/supabase/server/admin';
+import { manualInvoiceRequest, type ManualInvoiceRequest } from '@/features/billing/manual-invoice';
 import { recordInvoiceOperatorEvent } from '@/features/billing/lib/recordInvoiceOperatorEvent';
 
 export async function POST(request: NextRequest, props: { params: Promise<{ id: string }> }) {
@@ -34,10 +36,10 @@ export async function POST(request: NextRequest, props: { params: Promise<{ id: 
     // Get invoice from database with student_id
     const { data: invoice, error: invoiceError } = await supabase
       .from('invoices')
-      .select('stripe_invoice_id, student_id')
+      .select('stripe_invoice_id, student_id, billing_source')
       .eq('id', invoiceId)
       .is('deleted_at', null)
-      .single<{ stripe_invoice_id: string | null; student_id: string }>();
+      .single<{ stripe_invoice_id: string | null; student_id: string; billing_source: string }>();
 
     if (invoiceError || !invoice) {
       return NextResponse.json({ error: 'Invoice not found' }, { status: 404 });
@@ -121,6 +123,19 @@ export async function POST(request: NextRequest, props: { params: Promise<{ id: 
       );
     }
 
+    let cc: string[] = [];
+    let installments: ManualInvoiceRequest['installments'] = null;
+    if (invoice.billing_source === 'admin_manual') {
+      if (!supabaseAdmin) throw new Error('Invoice email settings are unavailable.');
+      const { data, error } = await supabaseAdmin.from('manual_invoice_operations').select('request')
+        .eq('invoice_id', invoiceId).single();
+      if (error) throw error;
+      const original = manualInvoiceRequest.parse(data.request);
+      installments = original.installments;
+      cc = original.cc.filter((email) =>
+        !recipients.some((recipient) => recipient.trim().toLowerCase() === email));
+    }
+
     // Format invoice details
     const amount = stripeInvoice.total ? (stripeInvoice.total / 100).toFixed(2) : '0.00';
     const currency = stripeInvoice.currency?.toUpperCase() || 'AUD';
@@ -156,25 +171,28 @@ export async function POST(request: NextRequest, props: { params: Promise<{ id: 
       lineItems,
       hostedInvoiceUrl: hostedInvoiceUrl || undefined,
       invoicePdfUrl: invoicePdfUrl || undefined,
+      installments: installments ?? undefined,
     });
 
     // Send emails to all recipients
     const sent: string[] = [];
     const failed: string[] = [];
 
-    for (const recipient of recipients) {
+    const deliveries = cc.length ? [recipients] : recipients.map((recipient) => [recipient]);
+    for (const to of deliveries) {
       try {
         await sendOperationalEmail({
           actorStaffId: staffData.id,
-          idempotencyKey: request.headers.get("idempotency-key") ? `invoice/${invoiceId}/${recipient}/${request.headers.get("idempotency-key")}` : undefined,
+          idempotencyKey: request.headers.get("idempotency-key") ? `invoice/${invoiceId}/${to.join(',')}/${request.headers.get("idempotency-key")}` : undefined,
           links: [{ type: "student", id: invoice.student_id }, { type: "invoice", id: invoiceId }],
-          to: recipient,
+          to,
+          cc,
           email,
         });
-        sent.push(recipient);
+        sent.push(...to, ...cc);
       } catch (err) {
-        console.error(`[api/invoices/send-invoice] Failed to send to ${recipient}:`, err);
-        failed.push(recipient);
+        console.error('[api/invoices/send-invoice] Delivery failed:', err);
+        failed.push(...to, ...cc);
       }
     }
 
