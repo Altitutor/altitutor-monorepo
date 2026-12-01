@@ -47,6 +47,21 @@ function tutorLogFileIds(raw: Database['public']['Views']['vstudent_tutor_log'][
   return ids;
 }
 
+async function fetchCalendarPages<T>(request: (from: number, to: number) => PromiseLike<{
+  data: T[] | null;
+  error: { message: string } | null;
+}>): Promise<T[]> {
+  const pageSize = 200;
+  const rows: T[] = [];
+  for (let start = 0; ; start += pageSize) {
+    const { data, error } = await request(start, start + pageSize - 1);
+    throwIfError(error);
+    if (!data) return rows;
+    rows.push(...data);
+    if (data.length < pageSize) return rows;
+  }
+}
+
 async function lessonDocumentRequest<T>(path: string): Promise<T> {
   const auth = await supabase.auth.getSession();
   if (auth.error) throw auth.error;
@@ -108,15 +123,19 @@ export const studentApi = {
     return { hasLog: Boolean(log.data), files, documents, topics };
   },
 
-  async listCalendarSessions(fromIso: string, toIso: string): Promise<StudentSession[]> {
+  async listCalendarSessions(fromIso: string, toIso: string, signal: AbortSignal): Promise<StudentSession[]> {
     const [base, attendance] = await Promise.all([
-      supabase.from('vstudent_operational_session_base').select('*').gte('start_at', fromIso).lt('start_at', toIso).order('start_at', { ascending: true }),
-      supabase.from('vstudent_operational_sessions').select('session_id, tutor_log_marked_absent').gte('start_at', fromIso).lt('start_at', toIso),
+      fetchCalendarPages((from, to) => supabase.from('vstudent_operational_session_base')
+        .select('*').lt('start_at', toIso)
+        .or(`start_at.gte.${fromIso},end_at.gt.${fromIso}`)
+        .order('start_at').order('session_id').range(from, to).abortSignal(signal)),
+      fetchCalendarPages((from, to) => supabase.from('vstudent_operational_sessions')
+        .select('session_id, tutor_log_marked_absent').lt('start_at', toIso)
+        .or(`start_at.gte.${fromIso},end_at.gt.${fromIso}`)
+        .order('start_at').order('session_id').range(from, to).abortSignal(signal)),
     ]);
-    throwIfError(base.error);
-    throwIfError(attendance.error);
-    const absent = new Map((attendance.data ?? []).flatMap((row) => row.session_id ? [[row.session_id, row.tutor_log_marked_absent] as const] : []));
-    return (base.data ?? []).map((session) => ({
+    const absent = new Map(attendance.flatMap((row) => row.session_id ? [[row.session_id, row.tutor_log_marked_absent] as const] : []));
+    return base.map((session) => ({
       ...session,
       tutor_log_marked_absent: session.session_id ? absent.get(session.session_id) ?? null : null,
     }));

@@ -16,7 +16,7 @@ export const studentKeys = {
 export function useCalendarSessions(fromIso: string, toIso: string) {
   return useQuery({
     queryKey: ['student', 'calendar', fromIso, toIso],
-    queryFn: () => studentApi.listCalendarSessions(fromIso, toIso),
+    queryFn: ({ signal }) => studentApi.listCalendarSessions(fromIso, toIso, signal),
     placeholderData: keepPreviousData,
   });
 }

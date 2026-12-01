@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View, useWindowDimensions, type TextStyle } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -11,12 +11,14 @@ import Animated, {
   useSharedValue,
   type SharedValue,
 } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 
 import { adelaideDateKey } from '@/features/dashboard/timetable';
 import { useTheme } from '@/hooks/use-theme';
 import { withHaptic } from '@/lib/haptics';
 
 import {
+  adelaideMinutes,
   addAdelaideDays,
   calendarDayNumber,
   calendarItemMinutes,
@@ -31,6 +33,7 @@ import { useCalendarPager, useCalendarPageStyle } from './calendar-pager';
 
 const TIME_RAIL_WIDTH = 52;
 const DEFAULT_HOUR_HEIGHT = 72;
+const MIN_EVENT_HEIGHT = 34;
 const GRID_INSET = 10;
 const FOOTER_SPACE = 95;
 const hours = Array.from({ length: 25 }, (_, hour) => hour);
@@ -84,6 +87,7 @@ export function DayBoard({
   const columnsStyle = useCalendarPageStyle(position, index, step, columnWidth * step);
   const scroller = useAnimatedRef<Animated.ScrollView>();
   const hourHeight = useSharedValue(DEFAULT_HOUR_HEIGHT);
+  const [layoutHourHeight, setLayoutHourHeight] = useState(DEFAULT_HOUR_HEIGHT);
   const headerHeight = useSharedValue(0);
   const viewportHeight = useSharedValue(0);
   const scrollY = useSharedValue(0);
@@ -133,9 +137,10 @@ export function DayBoard({
     })
     .onFinalize(() => {
       zoomOffset.set(null);
+      scheduleOnRN(setLayoutHourHeight, hourHeight.get());
     });
   const gesture = Gesture.Simultaneous(pan, pinch);
-  const gridStyle = useAnimatedStyle(() => ({ height: 24 * hourHeight.get() + GRID_INSET * 2 }));
+  const gridStyle = useAnimatedStyle(() => ({ height: 24 * hourHeight.get() + GRID_INSET + MIN_EVENT_HEIGHT }));
 
   return (
     <GestureDetector gesture={gesture}>
@@ -184,6 +189,7 @@ export function DayBoard({
                     <DayColumn
                       key={key}
                       hourHeight={hourHeight}
+                      layoutHourHeight={layoutHourHeight}
                       visible={visible}
                       width={columnWidth}
                       compact={span === 7}
@@ -240,8 +246,9 @@ function GridSkeleton({ minute, hourHeight, columnWidth }: {
   );
 }
 
-function DayColumn({ hourHeight, width, items: events, compact, visible, onOpen }: {
+function DayColumn({ hourHeight, layoutHourHeight, width, items: events, compact, visible, onOpen }: {
   hourHeight: SharedValue<number>;
+  layoutHourHeight: number;
   width: number;
   items: { item: CalendarItem; startMin: number; endMin: number; id: string }[];
   compact: boolean;
@@ -249,7 +256,11 @@ function DayColumn({ hourHeight, width, items: events, compact, visible, onOpen 
   onOpen: (item: CalendarItem) => void;
 }) {
   const theme = useTheme();
-  const positions = new Map(layoutDayEvents(events).map((placement) => [placement.id, placement]));
+  const minimumMinutes = MIN_EVENT_HEIGHT * 60 / layoutHourHeight;
+  const footprints = events.map(({ id, startMin, endMin }) => ({
+    id, startMin, endMin: Math.max(endMin, startMin + minimumMinutes),
+  }));
+  const positions = new Map(layoutDayEvents(footprints).map((placement) => [placement.id, placement]));
   return (
     <View
       accessibilityElementsHidden={!visible}
@@ -293,14 +304,16 @@ function GridEvent({ item, startMin, endMin, left, width, hourHeight, compact, o
     const top = GRID_INSET + startMin * hour / 60;
     return {
       transform: [{ translateY: top }],
-      height: Math.min((1440 - startMin) * hour / 60 + GRID_INSET, Math.max(compact ? 34 : 28, (endMin - startMin) * hour / 60 - 2)),
+      height: Math.max(MIN_EVENT_HEIGHT, (endMin - startMin) * hour / 60 - 2),
     };
   });
   const color = item.color ?? theme.accent;
   const fontSize = compact ? 9 : 11;
   const timeStyle: TextStyle = { color: theme.textSecondary, fontSize, lineHeight: fontSize + 2, fontVariant: ['tabular-nums'] };
-  const ends = item.end ? compact ? shortTime(item.end) : calendarTime(item.end) : null;
-  const starts = compact ? shortTime(item.start) : calendarTime(item.start);
+  const narrow = width < 34;
+  const formatTime = narrow ? numericalTime : compact ? shortTime : calendarTime;
+  const ends = item.end ? formatTime(item.end) : null;
+  const starts = formatTime(item.start);
   return (
     <Animated.View style={[styles.eventPosition, position, { left, width }]}>
       <Pressable
@@ -309,13 +322,13 @@ function GridEvent({ item, startMin, endMin, left, width, hourHeight, compact, o
         onPress={withHaptic(() => onOpen(item))}
         style={[
           styles.event,
-          { backgroundColor: theme.backgroundSelected, borderLeftColor: color, paddingHorizontal: compact ? 2 : 5 },
+          { backgroundColor: theme.backgroundSelected, borderLeftColor: color, paddingHorizontal: narrow ? 0 : compact ? 2 : 5 },
           item.cancelled && styles.cancelled,
         ]}>
         {compact ? (
           <>
-            <Text numberOfLines={1} style={timeStyle}>{starts}</Text>
-            {ends ? <Text numberOfLines={1} style={timeStyle}>{ends}</Text> : null}
+            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.65} style={timeStyle}>{starts}</Text>
+            {ends ? <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.65} style={timeStyle}>{ends}</Text> : null}
           </>
         ) : (
           <Text numberOfLines={2} style={timeStyle}>{ends ? `${starts} – ${ends}` : starts}</Text>
@@ -328,6 +341,11 @@ function GridEvent({ item, startMin, endMin, left, width, hourHeight, compact, o
       </Pressable>
     </Animated.View>
   );
+}
+
+function numericalTime(value: string) {
+  const minutes = adelaideMinutes(new Date(value));
+  return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`;
 }
 
 function shortTime(value: string) {
