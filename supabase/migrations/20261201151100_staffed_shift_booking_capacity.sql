@@ -244,4 +244,3 @@ BEGIN
   EXECUTE definition;
 END;
 $migration$;
-
