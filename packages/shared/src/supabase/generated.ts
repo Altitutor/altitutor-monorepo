@@ -13864,6 +13864,7 @@ export type Database = {
       }
       stripe_webhook_events: {
         Row: {
+          business_completed_at: string | null
           created_at: string
           error_message: string | null
           event_data: Json
@@ -13874,6 +13875,7 @@ export type Database = {
           stripe_event_id: string
         }
         Insert: {
+          business_completed_at?: string | null
           created_at?: string
           error_message?: string | null
           event_data: Json
@@ -13884,6 +13886,7 @@ export type Database = {
           stripe_event_id: string
         }
         Update: {
+          business_completed_at?: string | null
           created_at?: string
           error_message?: string | null
           event_data?: Json
