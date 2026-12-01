@@ -159,18 +159,23 @@ def main():
             print(f"PASS: concurrent {'holds and booking' if round_number == 0 else 'holds'}: two places, two staff, one capacity rejection")
     finally:
         sql(f"""
+          BEGIN;
+          SELECT set_config('request.jwt.claims',
+            '{{"role":"authenticated","sub":"bc212000-0000-4000-8000-000000000001"}}',true);
           DROP TRIGGER IF EXISTS test_delay_shift_booking ON public.sessions_staff;
           DROP FUNCTION IF EXISTS private.test_delay_shift_booking();
           DROP TRIGGER IF EXISTS test_delay_shift_hold ON public.slot_reservations;
           DROP FUNCTION IF EXISTS private.test_delay_shift_hold();
           DELETE FROM public.slot_reservations
             WHERE staff_id IN ('bc212000-0000-4000-8000-000000000011','bc212000-0000-4000-8000-000000000012');
-          DELETE FROM public.sessions WHERE id='bc212000-0000-4000-8000-000000000021'
+          -- Release fixture capacity; the owned stack disposal removes its data.
+          UPDATE public.sessions SET status='INACTIVE' WHERE id='bc212000-0000-4000-8000-000000000021'
             OR id IN (SELECT attendance.session_id FROM public.sessions_students attendance
               JOIN public.students student ON student.id=attendance.student_id WHERE student.email IN ({quoted_emails}));
           UPDATE public.staff SET status='INACTIVE'
             WHERE id IN ('bc212000-0000-4000-8000-000000000011','bc212000-0000-4000-8000-000000000012');
           UPDATE public.booking_settings SET setting_value='{original_buffer}' WHERE setting_key='booking_buffer_minutes';
+          COMMIT;
         """)
 
 

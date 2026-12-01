@@ -1,5 +1,6 @@
 import { settleFounderCheckout, founderSubscriptionProperties, releaseUcatCheckoutHold } from "./shared/ucat-founder-offers.ts";
 import { releaseExpiredReferralCheckout } from "./shared/ucat-referral-checkout-expiry.ts";
+import { markStripeWebhookProcessed } from "./shared/webhook-completion.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { retrievePaidInvoiceWithLines } from "./shared/invoice-retrieval.ts";
 import { serveWithSentry } from "../_shared/sentry.ts";
@@ -436,6 +437,8 @@ serveWithSentry("stripe-webhooks", async (req: Request, sentry) => {
       console.error("[webhook] Failed to log event:", logErr);
       // Continue processing even if logging fails
     }
+
+    const insertedReceipt = !logErr;
 
     switch (event.type) {
       case "setup_intent.succeeded": {
@@ -1284,39 +1287,24 @@ serveWithSentry("stripe-webhooks", async (req: Request, sentry) => {
         return json({ received: true });
       }
 
-      case "invoice.voided": {
-        const invoice = event.data.object as { id: string };
-
-        await requeueReferralReward(supabase, invoice.id);
-
-        await supabase
-          .from("invoices")
-          .update({ status: "void" })
-          .eq("stripe_invoice_id", invoice.id)
-          .is("deleted_at", null);
-
-        await supabase
-          .from("stripe_webhook_events")
-          .update({ processed: true, processed_at: new Date().toISOString() })
-          .eq("stripe_event_id", event.id);
-        return json({ received: true });
-      }
-
+      case "invoice.voided":
       case "invoice.marked_uncollectible": {
         const invoice = event.data.object as { id: string };
 
         await requeueReferralReward(supabase, invoice.id);
 
-        await supabase
+        const { count, error } = await supabase
           .from("invoices")
-          .update({ status: "uncollectible" })
+          .update({
+            status: event.type === "invoice.voided" ? "void" : "uncollectible",
+          }, { count: "exact" })
           .eq("stripe_invoice_id", invoice.id)
           .is("deleted_at", null);
 
-        await supabase
-          .from("stripe_webhook_events")
-          .update({ processed: true, processed_at: new Date().toISOString() })
-          .eq("stripe_event_id", event.id);
+        await markStripeWebhookProcessed(supabase, event.id, {
+          insertedReceipt,
+          businessCompleted: !error && count === 1,
+        });
         return json({ received: true });
       }
 
@@ -1921,6 +1909,7 @@ serveWithSentry("stripe-webhooks", async (req: Request, sentry) => {
           .is("deleted_at", null)
           .maybeSingle();
 
+        let businessCompleted = false;
         if (findErr) {
           console.error(
             "[webhook] Error finding invoice for dispute:",
@@ -1928,7 +1917,7 @@ serveWithSentry("stripe-webhooks", async (req: Request, sentry) => {
           );
         } else if (invoice) {
           // Update invoice with dispute information
-          const { error: updateErr } = await supabase
+          const { count, error: updateErr } = await supabase
             .from("invoices")
             .update({
               status: "disputed",
@@ -1941,7 +1930,7 @@ serveWithSentry("stripe-webhooks", async (req: Request, sentry) => {
                 dispute.created * 1000,
               ).toISOString(),
               dispute_updated_at: new Date().toISOString(),
-            })
+            }, { count: "exact" })
             .eq("id", invoice.id)
             .is("deleted_at", null);
 
@@ -1951,6 +1940,7 @@ serveWithSentry("stripe-webhooks", async (req: Request, sentry) => {
               updateErr,
             );
           } else {
+            businessCompleted = count === 1;
             console.log(
               "[webhook] Dispute created for invoice:",
               invoice.id,
@@ -1965,10 +1955,10 @@ serveWithSentry("stripe-webhooks", async (req: Request, sentry) => {
           );
         }
 
-        await supabase
-          .from("stripe_webhook_events")
-          .update({ processed: true, processed_at: new Date().toISOString() })
-          .eq("stripe_event_id", event.id);
+        await markStripeWebhookProcessed(supabase, event.id, {
+          insertedReceipt,
+          businessCompleted,
+        });
         return json({ received: true });
       }
 
@@ -1990,6 +1980,7 @@ serveWithSentry("stripe-webhooks", async (req: Request, sentry) => {
           .is("deleted_at", null)
           .maybeSingle();
 
+        let businessCompleted = false;
         if (findErr) {
           console.error(
             "[webhook] Error finding invoice for dispute update:",
@@ -1997,20 +1988,21 @@ serveWithSentry("stripe-webhooks", async (req: Request, sentry) => {
           );
         } else if (invoice) {
           // Update dispute details
-          const { error: updateErr } = await supabase
+          const { count, error: updateErr } = await supabase
             .from("invoices")
             .update({
               dispute_status: dispute.status,
               dispute_reason: dispute.reason,
               dispute_amount_cents: dispute.amount,
               dispute_updated_at: new Date().toISOString(),
-            })
+            }, { count: "exact" })
             .eq("id", invoice.id)
             .is("deleted_at", null);
 
           if (updateErr) {
             console.error("[webhook] Error updating dispute:", updateErr);
           } else {
+            businessCompleted = count === 1;
             console.log("[webhook] Dispute updated for invoice:", invoice.id);
           }
         } else {
@@ -2020,10 +2012,10 @@ serveWithSentry("stripe-webhooks", async (req: Request, sentry) => {
           );
         }
 
-        await supabase
-          .from("stripe_webhook_events")
-          .update({ processed: true, processed_at: new Date().toISOString() })
-          .eq("stripe_event_id", event.id);
+        await markStripeWebhookProcessed(supabase, event.id, {
+          insertedReceipt,
+          businessCompleted,
+        });
         return json({ received: true });
       }
 
@@ -2040,6 +2032,7 @@ serveWithSentry("stripe-webhooks", async (req: Request, sentry) => {
           .is("deleted_at", null)
           .maybeSingle();
 
+        let businessCompleted = false;
         if (findErr) {
           console.error(
             "[webhook] Error finding invoice for dispute closure:",
@@ -2071,9 +2064,9 @@ serveWithSentry("stripe-webhooks", async (req: Request, sentry) => {
             );
           }
 
-          const { error: updateErr } = await supabase
+          const { count, error: updateErr } = await supabase
             .from("invoices")
-            .update(updateData)
+            .update(updateData, { count: "exact" })
             .eq("id", invoice.id)
             .is("deleted_at", null);
 
@@ -2083,6 +2076,7 @@ serveWithSentry("stripe-webhooks", async (req: Request, sentry) => {
               updateErr,
             );
           } else {
+            businessCompleted = count === 1;
             console.log(
               "[webhook] Dispute closed for invoice:",
               invoice.id,
@@ -2097,10 +2091,10 @@ serveWithSentry("stripe-webhooks", async (req: Request, sentry) => {
           );
         }
 
-        await supabase
-          .from("stripe_webhook_events")
-          .update({ processed: true, processed_at: new Date().toISOString() })
-          .eq("stripe_event_id", event.id);
+        await markStripeWebhookProcessed(supabase, event.id, {
+          insertedReceipt,
+          businessCompleted,
+        });
         return json({ received: true });
       }
 
@@ -2339,18 +2333,19 @@ serveWithSentry("stripe-webhooks", async (req: Request, sentry) => {
           .is("deleted_at", null)
           .maybeSingle();
 
+        let businessCompleted = false;
         if (findErr) {
           console.error(
             "[webhook] Error finding invoice for refunded charge:",
             findErr,
           );
         } else if (invoice) {
-          const { error: updateErr } = await supabase
+          const { count, error: updateErr } = await supabase
             .from("invoices")
             .update({
               is_refunded: true,
               refunded_at: new Date().toISOString(),
-            })
+            }, { count: "exact" })
             .eq("id", invoice.id)
             .is("deleted_at", null);
 
@@ -2360,6 +2355,7 @@ serveWithSentry("stripe-webhooks", async (req: Request, sentry) => {
               updateErr,
             );
           } else {
+            businessCompleted = count === 1;
             console.log(
               "[webhook] Charge refunded for invoice:",
               invoice.id,
@@ -2375,10 +2371,10 @@ serveWithSentry("stripe-webhooks", async (req: Request, sentry) => {
           );
         }
 
-        await supabase
-          .from("stripe_webhook_events")
-          .update({ processed: true, processed_at: new Date().toISOString() })
-          .eq("stripe_event_id", event.id);
+        await markStripeWebhookProcessed(supabase, event.id, {
+          insertedReceipt,
+          businessCompleted,
+        });
         return json({ received: true });
       }
 

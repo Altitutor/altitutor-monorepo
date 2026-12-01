@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import {
@@ -84,6 +84,7 @@ interface CreateTaskDialogProps {
   onTaskCreated?: () => void;
   defaultStatus?: TaskStatus;
   defaultValues?: Partial<TaskFormData>;
+  requireAssignee?: boolean;
   issue?: { id: string; name: string | null } | null;
   project?: { id: string; name: string | null } | null;
 }
@@ -95,6 +96,7 @@ export function CreateTaskDialog({
   onTaskCreated,
   defaultStatus,
   defaultValues,
+  requireAssignee = false,
   issue,
   project,
 }: CreateTaskDialogProps) {
@@ -134,7 +136,7 @@ export function CreateTaskDialog({
         : (defaultValues?.description ?? null),
       status: defaultStatus || defaultValues?.status || "todo",
       priority: defaultValues?.priority ?? 0,
-      assignedTo: defaultValues?.assignedTo ?? currentStaff?.id ?? null,
+      assignedTo: defaultValues?.assignedTo ?? (requireAssignee ? null : currentStaff?.id ?? null),
       issueId: defaultValues?.issueId || issue?.id || null,
       projectId: defaultValues?.projectId || project?.id || null,
       estimate: defaultValues?.estimate || null,
@@ -142,7 +144,7 @@ export function CreateTaskDialog({
     },
   });
 
-  const draftKey = `task:${referenceKey(reference)}:${defaultValues?.issueId ?? issue?.id ?? ""}:${defaultValues?.projectId ?? project?.id ?? ""}`;
+  const draftKey = `task:${requireAssignee ? "assigned:" : ""}${referenceKey(reference)}:${defaultValues?.issueId ?? issue?.id ?? ""}:${defaultValues?.projectId ?? project?.id ?? ""}`;
   const { readDraft, saveDraft, clearDraft, storageKey } = useCreateDialogDraft(
     form,
     isOpen,
@@ -161,7 +163,7 @@ export function CreateTaskDialog({
     if (isOpen) {
       const draft = readDraft();
       const resolvedAssignedTo =
-        defaultValues?.assignedTo ?? currentStaff?.id ?? null;
+        defaultValues?.assignedTo ?? (requireAssignee ? null : currentStaff?.id ?? null);
 
       form.reset({
         title: defaultValues?.title ?? "",
@@ -192,6 +194,7 @@ export function CreateTaskDialog({
     isOpen,
     defaultStatus,
     defaultValues,
+    requireAssignee,
     reference,
     form,
     issue,
@@ -209,6 +212,7 @@ export function CreateTaskDialog({
 
   const onSubmit = useCallback(
     async (data: TaskFormData): Promise<void> => {
+      if (requireAssignee && !data.assignedTo) return;
       try {
         await createTask.mutateAsync({
           title: data.title,
@@ -234,18 +238,20 @@ export function CreateTaskDialog({
         console.error("Failed to create task:", error);
       }
     },
-    [createTask, currentStaff, form, clearDraft, onClose, onTaskCreated],
+    [createTask, currentStaff, form, clearDraft, onClose, onTaskCreated, requireAssignee],
   );
 
+  const assignedTo = useWatch({ control: form.control, name: "assignedTo" });
+  const submitDisabled = createTask.isPending || (requireAssignee && !assignedTo);
   const handlePrimaryAction = useCallback(() => {
-    if (createTask.isPending) return;
+    if (submitDisabled) return;
     void form.handleSubmit(onSubmit as SubmitHandler<TaskFormData>)();
-  }, [createTask.isPending, form, onSubmit]);
+  }, [submitDisabled, form, onSubmit]);
 
   useDialogHotkeys({
     isOpen,
     onPrimaryAction: handlePrimaryAction,
-    isActionDisabled: createTask.isPending,
+    isActionDisabled: submitDisabled,
   });
 
   return (
@@ -283,7 +289,7 @@ export function CreateTaskDialog({
               <Button
                 type="submit"
                 form="create-task-form"
-                disabled={createTask.isPending}
+                disabled={submitDisabled}
               >
                 {createTask.isPending ? "Creating..." : "Create Task"}
               </Button>
@@ -291,6 +297,7 @@ export function CreateTaskDialog({
           </>
         }
       >
+        {requireAssignee && <p className="mb-2 text-sm text-muted-foreground">Select the communications lead as the assignee.</p>}
         <Form {...form}>
           <form
             id="create-task-form"

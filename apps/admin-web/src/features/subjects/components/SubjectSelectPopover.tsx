@@ -78,6 +78,7 @@ export function SubjectSelectPopover({
       getItemLabel={(s) => s.long_name ?? ''}
       getItemValue={(s) => `${s.long_name ?? ''} ${s.level ?? ''}`.trim()}
       placeholder={placeholder}
+      ariaLabel={placeholder}
       searchPlaceholder="Search subjects..."
       emptyMessage={
         searchQuery ? 'No subjects match your search' : 'No subjects found'

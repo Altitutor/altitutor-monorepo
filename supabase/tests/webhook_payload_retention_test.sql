@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(16);
+SELECT plan(22);
 
 INSERT INTO public.stripe_webhook_events (
   stripe_event_id, event_type, event_data, processed, processed_at, error_message, created_at
@@ -69,6 +69,36 @@ VALUES
   ('dev502-imessage-protected-error', 'new-message', '{"fixture":"protected"}',
     now() - interval '120 days', now() - interval '91 days', 'manual review');
 
+INSERT INTO public.stripe_webhook_events (
+  stripe_event_id, event_type, event_data, processed, processed_at,
+  error_message, created_at, business_completed_at
+)
+VALUES
+  ('dev509-business-old', 'invoice.voided', '{"fixture":"eligible"}',
+    TRUE, now() - interval '92 days', NULL, now() - interval '120 days', now() - interval '92 days'),
+  ('dev509-business-also-old', 'charge.refunded', '{"fixture":"eligible"}',
+    TRUE, now() - interval '91 days', NULL, now() - interval '120 days', now() - interval '91 days'),
+  ('dev509-business-protected-legacy', 'invoice.voided', '{"fixture":"protected"}',
+    TRUE, now() - interval '91 days', NULL, now() - interval '120 days', NULL),
+  ('dev509-business-protected-recent', 'invoice.voided', '{"fixture":"protected"}',
+    TRUE, now() - interval '89 days', NULL, now() - interval '120 days', now() - interval '89 days'),
+  ('dev509-business-protected-boundary', 'invoice.voided', '{"fixture":"protected"}',
+    TRUE, now() - interval '90 days', NULL, now() - interval '120 days', now() - interval '90 days'),
+  ('dev509-business-protected-unprocessed', 'invoice.voided', '{"fixture":"protected"}',
+    FALSE, now() - interval '91 days', NULL, now() - interval '120 days', now() - interval '91 days'),
+  ('dev509-business-protected-error', 'invoice.voided', '{"fixture":"protected"}',
+    TRUE, now() - interval '91 days', 'later failure', now() - interval '120 days', now() - interval '91 days'),
+  ('dev509-business-protected-changed', 'invoice.voided', '{"fixture":"protected"}',
+    TRUE, date_trunc('milliseconds', now() - interval '91 days'), NULL, now() - interval '120 days',
+    date_trunc('milliseconds', now() - interval '91 days') + interval '1 microsecond'),
+  ('dev509-business-protected-missing-processing-time', 'invoice.voided', '{"fixture":"protected"}',
+    TRUE, NULL, NULL, now() - interval '120 days', now() - interval '91 days');
+
+CREATE TEMP TABLE stripe_business_original_metadata ON COMMIT DROP AS
+SELECT to_jsonb(event) - 'event_data' AS snapshot
+FROM public.stripe_webhook_events AS event
+WHERE stripe_event_id = 'dev509-business-old';
+
 CREATE TEMP TABLE stripe_original_metadata ON COMMIT DROP AS
 SELECT to_jsonb(event) - 'event_data' AS snapshot
 FROM public.stripe_webhook_events AS event
@@ -114,6 +144,12 @@ SELECT is(
   (SELECT count(*) FROM public.imessage_events
    WHERE event_key LIKE 'dev502-imessage-%' AND payload = '{}'::jsonb),
   1000::bigint, 'iMessage expiry rewrites at most 1,000 bodies per run'
+);
+
+SELECT is(
+  (SELECT count(*) FROM public.stripe_webhook_events
+   WHERE stripe_event_id LIKE 'dev509-business-%' AND event_data = '{}'::jsonb),
+  0::bigint, 'the existing receipt cohort can fill the shared Stripe batch cap'
 );
 
 SELECT ok(
@@ -185,6 +221,37 @@ SELECT is(
   (SELECT count(*) FROM public.imessage_events
    WHERE event_key LIKE 'dev502-imessage-%' AND payload = '{}'::jsonb),
   1001::bigint, 'the next run expires the remaining iMessage body'
+);
+
+SELECT is(
+  (SELECT count(*) FROM public.stripe_webhook_events
+   WHERE stripe_event_id LIKE 'dev509-business-%' AND event_data = '{}'::jsonb),
+  2::bigint, 'Stripe expires old business receipts with matching clean completion proof'
+);
+
+SELECT is(
+  (SELECT count(*) FROM public.stripe_webhook_events
+   WHERE stripe_event_id LIKE 'dev509-business-protected-%'
+     AND event_data = '{"fixture":"protected"}'::jsonb),
+  7::bigint, 'Stripe keeps absent, recent, boundary, failed or inconsistent proofs'
+);
+
+SELECT is(
+  (SELECT to_jsonb(event) - 'event_data' FROM public.stripe_webhook_events AS event
+   WHERE stripe_event_id = 'dev509-business-old'),
+  (SELECT snapshot FROM stripe_business_original_metadata),
+  'Stripe retains business event identity and all outcome fields after body expiry'
+);
+
+SELECT throws_ok(
+  $sql$ INSERT INTO public.stripe_webhook_events (stripe_event_id, event_type, event_data)
+        VALUES ('dev509-business-old', 'invoice.voided', '{"fixture":"retry"}') $sql$,
+  '23505', NULL, 'a confirmed business event remains deduplicated after body expiry'
+);
+
+SELECT has_index(
+  'public', 'stripe_webhook_events', 'stripe_webhook_events_business_payload_expiry_idx',
+  'confirmed Stripe payload expiry has a dedicated index'
 );
 
 SELECT * FROM finish();
