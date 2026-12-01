@@ -6,7 +6,7 @@ import { interpretThread } from "../interpret";
 
 jest.mock("server-only", () => ({}));
 jest.mock("ai", () => ({ generateText: jest.fn(), Output: { object: (input: object) => input } }));
-jest.mock("@ai-sdk/openai", () => ({ createOpenAI: () => ({ responses: () => "fixture-model" }) }));
+jest.mock("@ai-sdk/openai", () => ({ createOpenAI: () => ({ responses: (model: string) => model }) }));
 
 const student = { id: "student", name: "Alice Reader" };
 const context: Parameters<typeof interpretThread>[0] = {
@@ -30,7 +30,8 @@ const context: Parameters<typeof interpretThread>[0] = {
   meetingOptions: [],
   enquiry: null,
 };
-const direct: Parameters<typeof interpretThread>[2] = (_input, request) => request();
+const settings = { channel: "messages", model: "gpt-6-luna" } as const;
+const direct: Parameters<typeof interpretThread>[3] = (_input, request) => request();
 
 let previous: string | undefined;
 beforeEach(() => { previous = process.env.ADMIN_QUICK_REPLIES_OPENAI_API_KEY; });
@@ -42,7 +43,7 @@ afterEach(() => {
 
 it("resolves tomorrow as an Adelaide calendar date across daylight-saving rollover", async () => {
   delete process.env.ADMIN_QUICK_REPLIES_OPENAI_API_KEY;
-  const result = await interpretThread(context, "", direct);
+  const result = await interpretThread(context, "", settings, direct);
   expect(result.action).toMatchObject({ studentId: student.id, sessionId: "monday" });
   expect(generateText).not.toHaveBeenCalled();
 });
@@ -55,12 +56,12 @@ it("uses one bounded structured call and leaves recipient addresses out of the m
     ...context,
     replyAddress: "family@example.test",
     messages: [{ ...context.messages[0], recipients: ["family@example.test"] }],
-  }, "", direct);
+  }, "", settings, direct);
   expect(result).toEqual(output);
   expect(generateText).toHaveBeenCalledTimes(1);
   const request = jest.mocked(generateText).mock.calls[0][0];
   expect(request).toMatchObject({
-    maxRetries: 0, maxOutputTokens: 500,
+    model: "gpt-6-luna", maxRetries: 0, maxOutputTokens: 500,
     providerOptions: { openai: { store: false, reasoningEffort: "none" } },
   });
   expect(request.tools).toBeUndefined();
@@ -76,6 +77,20 @@ it("leaves an unqualified model-selected sibling unresolved", async () => {
   jest.mocked(generateText).mockResolvedValue({ output } as Awaited<ReturnType<typeof generateText>>);
   const result = await interpretThread({
     ...context, students: [student, { id: "sibling", name: "Bob Reader" }],
-  }, "", direct);
+  }, "", settings, direct);
   expect(result.action).toMatchObject({ kind: "absence", studentId: null, sessionId: null });
+});
+
+it("keys generations by model and channel voice and asks for email paragraphs", async () => {
+  process.env.ADMIN_QUICK_REPLIES_OPENAI_API_KEY = "fixture-value";
+  const output = { reply: null, action: null, followThrough: [] };
+  jest.mocked(generateText).mockResolvedValue({ output } as Awaited<ReturnType<typeof generateText>>);
+  const cache = jest.fn(direct);
+  await interpretThread(context, "", settings, cache);
+  await interpretThread(context, "", { channel: "mail", model: "gpt-6.1-terra" }, cache);
+  const [messageRequest, mailRequest] = jest.mocked(generateText).mock.calls.map(([request]) => request);
+  expect(messageRequest.system).toContain("short, conversational text reply");
+  expect(mailRequest.system).toContain("email body with short paragraphs");
+  expect(mailRequest.model).toBe("gpt-6.1-terra");
+  expect(cache.mock.calls[0][0]).not.toBe(cache.mock.calls[1][0]);
 });

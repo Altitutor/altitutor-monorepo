@@ -30,7 +30,7 @@ function confirms(body: string, review: FollowThrough, session: Session, student
   if (!review.reply || !session.replacementAt ||
     /\b(sent in error|please disregard|ignore (?:my |the )?(?:earlier|previous|draft) message)\b/i.test(body)) return false;
   const lines = body.split("\n").map((line) => line.trim()).filter(Boolean);
-  const primary = lines[0]?.match(/^(?:hi|hello|dear) [^.!?]+[,]?$/i) ? lines[1] : lines[0];
+  const primary = lines[0]?.match(/^(?:hi|hello|dear)(?: [^.!?]+)?[,]?$/i) ? lines[1] : lines[0];
   if (primary && !/^[>"“'‘’]|\?$/.test(primary) && normalizedEvidence(primary) === normalizedEvidence(review.reply)) return true;
 
   const original = normalizedEvidence(adelaideDate.format(new Date(session.startsAt)));

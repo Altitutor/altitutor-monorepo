@@ -1,18 +1,30 @@
 /**
  * @jest-environment node
  */
-import { POST } from "../route";
+import { GET, POST } from "../route";
 import { getAdminAiClient } from "@/features/admin-ai/server/settings";
 import { loadQuickReplyContext } from "@/features/quick-replies/server/context";
+import { getQuickReplySettings } from "@/features/quick-replies/server/settings";
+import { reconcileFollowThrough } from "@/features/quick-replies/server/follow-through";
 import { interpretThread } from "@/features/quick-replies/server/interpret";
 
 jest.mock("@/features/admin-ai/server/settings", () => ({ getAdminAiClient: jest.fn() }));
+jest.mock("@/features/quick-replies/server/settings", () => ({ getQuickReplySettings: jest.fn() }));
 jest.mock("@/features/quick-replies/server/context", () => ({ loadQuickReplyContext: jest.fn() }));
 jest.mock("@/features/quick-replies/server/interpret", () => ({ interpretThread: jest.fn() }));
 jest.mock("@/features/quick-replies/server/generations", () => ({ generateOnce: jest.fn() }));
 jest.mock("@/features/quick-replies/server/follow-through", () => ({ reconcileFollowThrough: jest.fn().mockResolvedValue([]) }));
 
 const target = { kind: "email", id: "fictional-thread" };
+const messagesTarget = { kind: "contact", id: "10000000-0000-4000-8000-000000000011" };
+const settings = {
+  enabled: true,
+  default_model: "gpt-6-luna",
+  mail_enabled: true,
+  mail_model: null,
+  messages_enabled: true,
+  messages_model: "gpt-6.1-terra",
+} as const;
 const context = {
   source: { kind: "email" as const, id: "incoming" },
   outboundId: null,
@@ -40,6 +52,7 @@ function request(input: object) {
 beforeEach(() => {
   jest.clearAllMocks();
   jest.mocked(getAdminAiClient).mockResolvedValue({} as NonNullable<Awaited<ReturnType<typeof getAdminAiClient>>>);
+  jest.mocked(getQuickReplySettings).mockResolvedValue(settings);
   jest.mocked(loadQuickReplyContext).mockResolvedValue(context);
   jest.mocked(interpretThread).mockResolvedValue({
     action: { kind: "enquiry", studentId: null, sessionId: null },
@@ -52,6 +65,8 @@ it("returns neither thread data nor a model call to a caller without AdminStaff 
   jest.mocked(getAdminAiClient).mockResolvedValue(null);
   const response = await POST(request({ target, includeReply: true }));
   expect(response.status).toBe(403);
+  expect((await GET()).status).toBe(403);
+  expect(getQuickReplySettings).not.toHaveBeenCalled();
   expect(loadQuickReplyContext).not.toHaveBeenCalled();
   expect(interpretThread).not.toHaveBeenCalled();
 });
@@ -61,13 +76,13 @@ it("uses the verified message as the source for an action and keeps the response
   expect(response.headers.get("cache-control")).toBe("private, no-store");
   await expect(response.json()).resolves.toMatchObject({
     action: { kind: "enquiry", source: { kind: "email", id: "incoming" } },
-    reply: "We’d be happy to organise a trial.",
+    reply: "Hi,\n\nWe’d be happy to organise a trial.",
   });
 });
 
 it("uses a typed draft for the action without generating a replacement draft or follow-through card", async () => {
   const response = await POST(request({ target, includeReply: true, draft: "I'll book the trial." }));
-  expect(interpretThread).toHaveBeenCalledWith(context, "I'll book the trial.", expect.any(Function));
+  expect(interpretThread).toHaveBeenCalledWith(context, "I'll book the trial.", { channel: "mail", model: "gpt-6-luna" }, expect.any(Function));
   await expect(response.json()).resolves.toMatchObject({ reply: null, followThrough: [] });
 });
 
@@ -78,4 +93,40 @@ it("keeps an action on a read inbound thread while leaving the composer preview 
     action: { kind: "enquiry", source: { kind: "email", id: "incoming" } },
     reply: null,
   });
+});
+
+it("turns off both channels before reading threads or reconciling promises", async () => {
+  jest.mocked(getQuickReplySettings).mockResolvedValue({ ...settings, enabled: false });
+  for (const disabledTarget of [target, messagesTarget]) {
+    const response = await POST(request({ target: disabledTarget, includeReply: true, draft: "A draft" }));
+    await expect(response.json()).resolves.toEqual({ reply: null, action: null, followThrough: [] });
+  }
+  expect(loadQuickReplyContext).not.toHaveBeenCalled();
+  expect(reconcileFollowThrough).not.toHaveBeenCalled();
+  expect(interpretThread).not.toHaveBeenCalled();
+});
+
+it("keeps Messages live with its selected model when Mail alone is disabled", async () => {
+  jest.mocked(getQuickReplySettings).mockResolvedValue({ ...settings, mail_enabled: false });
+  const configuration = await GET();
+  await expect(configuration.json()).resolves.toEqual({
+    mail: { enabled: false, model: "gpt-6-luna" },
+    messages: { enabled: true, model: "gpt-6.1-terra" },
+  });
+  const disabled = await POST(request({ target, includeReply: true }));
+  await expect(disabled.json()).resolves.toMatchObject({ reply: null, action: null });
+  jest.mocked(interpretThread).mockResolvedValue({
+    action: null, reply: "Thanks for reaching out!\n\nHow can we help?", followThrough: [],
+  });
+  const enabled = await POST(request({ target: messagesTarget, includeReply: true }));
+  await expect(enabled.json()).resolves.toMatchObject({ reply: "Thanks for reaching out! How can we help?" });
+  expect(interpretThread).toHaveBeenCalledTimes(1);
+  expect(interpretThread).toHaveBeenCalledWith(context, "", { channel: "messages", model: "gpt-6.1-terra" }, expect.any(Function));
+});
+
+it("fails closed if quick reply settings cannot be read", async () => {
+  jest.mocked(getQuickReplySettings).mockRejectedValue(new Error("unavailable"));
+  expect((await GET()).status).toBe(503);
+  expect((await POST(request({ target, includeReply: true }))).status).toBe(503);
+  expect(loadQuickReplyContext).not.toHaveBeenCalled();
 });

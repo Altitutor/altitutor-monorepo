@@ -164,10 +164,10 @@ export function reviewSuggestions(context: Context, interpretation: Interpretati
   let reply = interpretation.reply?.trim().slice(0, 1600) || null;
   if (interpretation.action && !action) reply = null;
   if (action?.kind === "absence" || action?.kind === "link-student") {
-    reply = "Thanks for letting us know. We'll check the make-up options and get back to you.";
+    reply = "Thanks for letting us know. We’ll check the make-up options and get back to you.";
   }
   if (action?.kind === "clarify" && interpretation.action?.kind === "absence") {
-    reply = "Could you confirm the student's name and which class or session they’ll miss?";
+    reply = "Thanks for letting us know. Could you tell us the student’s name and which class they’ll miss?";
   }
   return { action, reply, followThrough };
 }

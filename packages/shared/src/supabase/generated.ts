@@ -585,6 +585,36 @@ export type Database = {
         }
         Relationships: []
       }
+      admin_quick_reply_settings: {
+        Row: {
+          default_model: string
+          enabled: boolean
+          id: boolean
+          mail_enabled: boolean
+          mail_model: string | null
+          messages_enabled: boolean
+          messages_model: string | null
+        }
+        Insert: {
+          default_model?: string
+          enabled?: boolean
+          id?: boolean
+          mail_enabled?: boolean
+          mail_model?: string | null
+          messages_enabled?: boolean
+          messages_model?: string | null
+        }
+        Update: {
+          default_model?: string
+          enabled?: boolean
+          id?: boolean
+          mail_enabled?: boolean
+          mail_model?: string | null
+          messages_enabled?: boolean
+          messages_model?: string | null
+        }
+        Relationships: []
+      }
       admin_shift_schedule_revisions: {
         Row: {
           admin_shift_id: string

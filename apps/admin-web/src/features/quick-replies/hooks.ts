@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { quickReplyChannel, quickReplySettingsKey, type QuickReplyConfiguration } from "./settings";
 import { emptySuggestions, type QuickSuggestions, type ThreadTarget } from "./suggestions";
 
 export type QuickReplyThread = {
@@ -26,8 +27,25 @@ async function load(target: ThreadTarget, includeReply: boolean, draft: string, 
   return { ...result, followThrough: Array.isArray(result.followThrough) ? result.followThrough : [] };
 }
 
+function useQuickReplyChannel(target: ThreadTarget | null) {
+  const query = useQuery({
+    queryKey: quickReplySettingsKey,
+    enabled: Boolean(target),
+    queryFn: async ({ signal }): Promise<QuickReplyConfiguration> => {
+      const response = await fetch("/api/quick-replies", { signal });
+      if (!response.ok) throw new Error("Quick reply settings are unavailable.");
+      return response.json();
+    },
+    staleTime: 20_000,
+    refetchInterval: 30_000,
+    retry: false,
+  });
+  return target && !query.isError ? query.data?.[quickReplyChannel(target)] : undefined;
+}
+
 export function useQuickReplies(thread: QuickReplyThread | null) {
   const target = thread?.target ?? null;
+  const settings = useQuickReplyChannel(target);
   const revision = thread?.revision;
   const [eligible, setEligible] = useState<string | null>(null);
   const identity = JSON.stringify(targetKey(target));
@@ -35,33 +53,34 @@ export function useQuickReplies(thread: QuickReplyThread | null) {
   if (!thread && eligible) setEligible(null);
   const includeReply = Boolean(thread?.unread || eligible === identity);
   const query = useQuery({
-    queryKey: ["quick-replies", ...targetKey(target), revision, includeReply],
-    enabled: Boolean(target && revision),
+    queryKey: ["quick-replies", ...targetKey(target), revision, includeReply, settings?.model],
+    enabled: Boolean(settings?.enabled && target && revision),
     queryFn: ({ signal }) => target ? load(target, includeReply, "", signal) : emptySuggestions,
     staleTime: 25_000,
     retry: false,
   });
-  return query.data ?? emptySuggestions;
+  return settings?.enabled ? query.data ?? emptySuggestions : emptySuggestions;
 }
 
 export function useQuickReplyDraft(thread: QuickReplyThread | null | undefined, currentDraft: string) {
+  const target = thread?.target ?? null;
+  const settings = useQuickReplyChannel(target);
   const draft = currentDraft.trim().slice(0, 1800);
   const [settled, setSettled] = useState("");
   useEffect(() => {
-    if (!draft || !thread?.revision) return;
+    if (!settings?.enabled || !draft || !thread?.revision) return;
     const timeout = window.setTimeout(() => setSettled(draft), 1100);
     return () => window.clearTimeout(timeout);
-  }, [draft, thread?.revision]);
-  const target = thread?.target ?? null;
+  }, [draft, settings?.enabled, thread?.revision]);
   const query = useQuery({
-    queryKey: ["quick-reply-draft", ...targetKey(target), thread?.revision, settled],
+    queryKey: ["quick-reply-draft", ...targetKey(target), thread?.revision, settled, settings?.model],
     queryFn: ({ signal }) => target ? load(target, false, settled, signal) : emptySuggestions,
-    enabled: Boolean(target && settled && settled === draft && thread?.revision),
+    enabled: Boolean(settings?.enabled && target && settled && settled === draft && thread?.revision),
     retry: false,
     staleTime: 60_000,
     gcTime: 60_000,
   });
-  return draft ? (settled === draft ? query.data : undefined) : undefined;
+  return settings?.enabled && draft && settled === draft ? query.data : undefined;
 }
 
 export function useRefreshQuickReplies() {

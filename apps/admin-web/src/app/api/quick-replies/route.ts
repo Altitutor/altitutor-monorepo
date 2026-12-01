@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getAdminAiClient } from "@/features/admin-ai/server/settings";
+import { effectiveQuickReplySettings, quickReplyChannel } from "@/features/quick-replies/settings";
+import { formatQuickReply } from "@/features/quick-replies/voice";
+import { getQuickReplySettings } from "@/features/quick-replies/server/settings";
 import { emptySuggestions, reviewSuggestions } from "@/features/quick-replies/suggestions";
 import { loadQuickReplyContext } from "@/features/quick-replies/server/context";
 import { reconcileFollowThrough } from "@/features/quick-replies/server/follow-through";
@@ -20,6 +23,16 @@ const inputSchema = z.object({
 });
 const headers = { "Cache-Control": "private, no-store" };
 
+export async function GET() {
+  const db = await getAdminAiClient();
+  if (!db) return NextResponse.json({ error: "Administrator access required." }, { status: 403, headers });
+  try {
+    return NextResponse.json(effectiveQuickReplySettings(await getQuickReplySettings(db)), { headers });
+  } catch {
+    return NextResponse.json({ error: "Quick reply settings are temporarily unavailable." }, { status: 503, headers });
+  }
+}
+
 export async function POST(request: Request) {
   const db = await getAdminAiClient();
   if (!db) return NextResponse.json({ error: "Administrator access required." }, { status: 403, headers });
@@ -38,15 +51,21 @@ export async function POST(request: Request) {
   if (!parsed.success) return NextResponse.json({ error: "Invalid thread or draft." }, { status: 400, headers });
   const { target, includeReply, draft } = parsed.data;
   try {
+    const channel = quickReplyChannel(target);
+    const { enabled, model } = effectiveQuickReplySettings(await getQuickReplySettings(db))[channel];
+    if (!enabled) return NextResponse.json(emptySuggestions, { headers });
     const context = await loadQuickReplyContext(db, target);
     if (!context) return NextResponse.json(emptySuggestions, { headers });
     const scope = JSON.stringify([target.kind, target.id]);
-    const interpretation = await interpretThread(context, draft, (input, generate) => generateOnce(scope, input, generate));
+    const interpretation = await interpretThread(context, draft, { channel, model }, (input, generate) => generateOnce(scope, input, generate));
     const suggestions = reviewSuggestions(context, interpretation);
     const awaitingReply = context.messages.at(-1)?.direction === "inbound";
-    if (draft || !includeReply || !awaitingReply) suggestions.reply = null;
+    suggestions.reply = !draft && includeReply && awaitingReply && suggestions.reply
+      ? formatQuickReply(channel, suggestions.reply) : null;
     if (!draft && !awaitingReply && suggestions.action?.kind !== "link-student") suggestions.action = null;
     suggestions.followThrough = !draft ? await reconcileFollowThrough(db, scope, context, interpretation.followThrough) : [];
+    suggestions.followThrough = suggestions.followThrough.map((item) =>
+      item.reply ? { ...item, reply: formatQuickReply(channel, item.reply) } : item);
     return NextResponse.json(suggestions, { headers });
   } catch {
     return NextResponse.json({ error: "Suggestions are temporarily unavailable." }, { status: 503, headers });

@@ -2,6 +2,8 @@ import "server-only";
 import { createOpenAI } from "@ai-sdk/openai";
 import { generateText, Output } from "ai";
 import { adelaideCalendarDate, interpretationSchema, type Interpretation } from "../suggestions";
+import type { QuickReplyChannel, QuickReplyModel } from "../settings";
+import { quickReplyVoice } from "../voice";
 import type { loadQuickReplyContext } from "./context";
 
 type Context = NonNullable<Awaited<ReturnType<typeof loadQuickReplyContext>>>;
@@ -48,7 +50,7 @@ function fallback(context: Context, draft: string): Interpretation {
   if (enquiry.test(input) && context.enquiry?.eligible) {
     return {
       ...noInterpretation,
-      reply: "Thanks for getting in touch. We’d be happy to help organise a trial session. Could you tell us the student’s year level and the subject they’re interested in?",
+      reply: "Thanks for reaching out! We’d be happy to organise a trial.\n\nWhat year level and subject are you looking for?",
       action: { kind: "enquiry", studentId: null, sessionId: null },
     };
   }
@@ -95,12 +97,12 @@ function disambiguateStudent(context: Context, draft: string, result: Interpreta
   };
 }
 
-const modelId = "gpt-6-luna";
 const maxPayload = 10_500;
 
 export async function interpretThread(
   context: Context,
   draft: string,
+  { channel, model }: { channel: QuickReplyChannel; model: QuickReplyModel },
   cache: (input: string, generate: () => Promise<Interpretation>) => Promise<Interpretation | null>,
 ): Promise<Interpretation> {
   if (!context.messages.length) return noInterpretation;
@@ -119,12 +121,13 @@ export async function interpretThread(
   });
   if (input.length > maxPayload) return fallback(context, draft);
 
-  const interpreted = await cache(JSON.stringify([modelId, instructions, input]), async () => {
+  const system = `${instructions}\n${quickReplyVoice(channel)}`;
+  const interpreted = await cache(JSON.stringify([model, system, input]), async () => {
     const provider = createOpenAI({ apiKey: key });
     const result = await generateText({
-      model: provider.responses(modelId),
+      model: provider.responses(model),
       output: Output.object({ schema: interpretationSchema }),
-      system: instructions,
+      system,
       prompt: input,
       maxOutputTokens: 500,
       maxRetries: 0,
