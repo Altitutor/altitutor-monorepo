@@ -1,0 +1,36 @@
+begin;
+create extension if not exists pgtap with schema extensions;
+set local search_path to public, extensions;
+select plan(7);
+
+select ok(not has_function_privilege('authenticated', 'public.reserve_admin_quick_reply(text,text)', 'EXECUTE'),
+  'portal clients cannot reserve billable model calls via PostgREST');
+select ok(not has_table_privilege('authenticated', 'public.admin_quick_reply_generations', 'SELECT'),
+  'portal clients cannot read cached interpretations via PostgREST');
+
+select ok((select relrowsecurity from pg_class where oid = 'public.admin_quick_reply_generations'::regclass),
+  'the interpretation table also enforces row-level security');
+
+set local role service_role;
+select is(reserve_admin_quick_reply(repeat('a', 64), repeat('b', 64))->>'status',
+  'reserved', 'first request reserves one provider attempt');
+select is(reserve_admin_quick_reply(repeat('a', 64), repeat('b', 64))->>'status',
+  'pending', 'the same thread revision joins the in-flight request');
+update public.admin_quick_reply_generations set outcome = '{"reply":"test"}', finished_at = now()
+  where input_hash = repeat('a', 64);
+select is(reserve_admin_quick_reply(repeat('a', 64), repeat('b', 64))->'outcome'->>'reply',
+  'test', 'the same revision reuses the completed generation');
+
+do $fill$
+begin
+  for entry in 1..11 loop
+    perform reserve_admin_quick_reply(lpad(entry::text, 64, '0'), repeat('b', 64));
+  end loop;
+end;
+$fill$;
+select is(reserve_admin_quick_reply(repeat('c', 64), repeat('b', 64))->>'status',
+  'limited', 'a thread cannot reserve more than 12 calls in an hour');
+
+reset role;
+select * from finish();
+rollback;

@@ -1,0 +1,147 @@
+import { z } from "zod";
+import type { BookMeetingContact } from "@/features/messages/utils/getBookMeetingOptions";
+
+export const sourceKinds = ["email", "message"] as const;
+const meetingActions = ["trial", "check-in", "subsidy", "drafting", "staff-interview", "admin-meeting"] as const;
+export const actionKinds = ["absence", "enquiry", "placement", "clarify", "follow-up", ...meetingActions] as const;
+
+export const interpretationSchema = z.object({
+  reply: z.string().nullable(),
+  action: z.object({
+    kind: z.enum(actionKinds),
+    studentId: z.string().nullable(),
+    sessionId: z.string().nullable(),
+  }).nullable(),
+  followThrough: z.object({
+    sourceId: z.string(),
+    studentId: z.string(),
+    sessionId: z.string(),
+    kind: z.enum(["absence", "replacement"]),
+    promisedAt: z.iso.datetime({ offset: true }).nullable(),
+  }).nullable(),
+});
+export type Interpretation = z.infer<typeof interpretationSchema>;
+
+export type ThreadTarget =
+  | { kind: "email"; id: string }
+  | { kind: "contact" | "conversation"; id: string; senderId?: string };
+export type Source = { kind: typeof sourceKinds[number]; id: string };
+export type Student = { id: string; name: string };
+export type Session = {
+  id: string;
+  studentId: string;
+  startsAt: string;
+  subject: string;
+  absenceRecorded: boolean;
+  replacementAt: string | null;
+};
+export type Enquiry = { eligible: boolean; journeyId: string | null; trialBooked: boolean };
+type Context = {
+  source: Source | null;
+  outboundId: string | null;
+  recentOutboundIds?: string[];
+  students: Student[];
+  sessions: Session[];
+  enquiry: Enquiry | null;
+  meetingOptions?: readonly typeof meetingActions[number][];
+  meetingContact?: BookMeetingContact;
+};
+type AbsenceAction = { kind: "absence"; studentId: string; sessionId: string };
+export type SuggestedAction =
+  | AbsenceAction
+  | { kind: "enquiry"; source: Source }
+  | { kind: "existing-enquiry"; journeyId: string }
+  | { kind: "placement"; studentId: string }
+  | { kind: "meeting"; meeting: typeof meetingActions[number]; contact: BookMeetingContact }
+  | { kind: "clarify" }
+  | { kind: "follow-up"; source: Source };
+export type FollowThrough = {
+  sourceId: string;
+  state: "open" | "mismatch" | "confirm";
+  action: AbsenceAction;
+  reply: string | null;
+};
+export type QuickSuggestions = {
+  reply: string | null;
+  action: SuggestedAction | null;
+  followThrough: FollowThrough | null;
+};
+
+export const emptySuggestions: QuickSuggestions = { reply: null, action: null, followThrough: null };
+const localTime = new Intl.DateTimeFormat("en-AU", {
+  timeZone: "Australia/Adelaide",
+  weekday: "long",
+  day: "numeric",
+  month: "long",
+  hour: "numeric",
+  minute: "2-digit",
+});
+const minutes = (value: string) => Math.floor(Date.parse(value) / 60_000);
+
+function matchSession(context: Context, studentId: string | null, sessionId: string | null) {
+  if (!context.students.some((student) => student.id === studentId)) return undefined;
+  return context.sessions.find((session) => session.id === sessionId && session.studentId === studentId);
+}
+
+function absenceAction(session: Session): AbsenceAction {
+  return { kind: "absence", studentId: session.studentId, sessionId: session.id };
+}
+
+function reviewFollowThrough(context: Context, promise: Interpretation["followThrough"]): FollowThrough | null {
+  if (!promise || (promise.sourceId !== context.outboundId &&
+    !context.recentOutboundIds?.includes(promise.sourceId))) return null;
+  const session = matchSession(context, promise.studentId, promise.sessionId);
+  if (!session) return null;
+
+  const action = absenceAction(session);
+  const pending = { sourceId: promise.sourceId, action, reply: null };
+  if (promise.kind === "absence") {
+    return session.absenceRecorded ? null : { ...pending, state: "open" };
+  }
+  if (!session.replacementAt) return { ...pending, state: session.absenceRecorded ? "mismatch" : "open" };
+  if (promise.promisedAt && minutes(promise.promisedAt) !== minutes(session.replacementAt)) {
+    return { ...pending, state: "mismatch" };
+  }
+  return {
+    ...pending,
+    state: "confirm",
+    reply: `Your make-up class is booked for ${localTime.format(new Date(session.replacementAt))}.`,
+  };
+}
+
+function reviewAction(context: Context, candidate: Interpretation["action"]): SuggestedAction | null {
+  if (!candidate || !context.source) return null;
+  const { kind, studentId, sessionId } = candidate;
+  if (kind === "absence") {
+    const session = matchSession(context, studentId, sessionId);
+    if (!session) return { kind: "clarify" };
+    return session.absenceRecorded ? null : absenceAction(session);
+  }
+  if (kind === "enquiry" || kind === "trial") {
+    if (context.enquiry?.trialBooked) return null;
+    if (context.enquiry?.journeyId) return { kind: "existing-enquiry", journeyId: context.enquiry.journeyId };
+    if (context.enquiry?.eligible) return { kind: "enquiry", source: context.source };
+    if (kind === "enquiry") return null;
+  }
+  if (kind === "placement") {
+    return studentId && context.students.some((student) => student.id === studentId)
+      ? { kind, studentId } : { kind: "clarify" };
+  }
+  if (kind === "clarify") return { kind };
+  if (kind === "follow-up") return { kind, source: context.source };
+  return context.meetingOptions?.includes(kind) ? { kind: "meeting", meeting: kind, contact: context.meetingContact } : null;
+}
+
+export function reviewSuggestions(context: Context, interpretation: Interpretation): QuickSuggestions {
+  const action = reviewAction(context, interpretation.action);
+  const followThrough = reviewFollowThrough(context, interpretation.followThrough);
+  let reply = interpretation.reply?.trim().slice(0, 1600) || null;
+  if (interpretation.action && !action) reply = null;
+  if (action?.kind === "absence") {
+    reply = "Thanks for letting us know. We'll check the make-up options and get back to you.";
+  }
+  if (action?.kind === "clarify" && interpretation.action?.kind === "absence") {
+    reply = "Could you confirm the student's name and which class or session they’ll miss?";
+  }
+  return { action, reply, followThrough };
+}

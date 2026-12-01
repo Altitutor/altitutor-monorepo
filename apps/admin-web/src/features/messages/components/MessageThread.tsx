@@ -4,6 +4,8 @@ import { ActivityFeedToolbar, messageActivityFilters } from "@/features/activity
 import { useActivityHistorySearch } from "@/features/activity/hooks/useActivityHistorySearch";
 import { matchesActivityFilters, type ActivityFilters } from "@/features/activity/lib/activityFeedFilters";
 import { type ReactNode, useEffect, useRef, useMemo, useState, useLayoutEffect, useId } from 'react';
+import { QuickReplyFollowThrough } from "@/features/quick-replies/components/QuickReplyControls";
+import type { FollowThrough } from "@/features/quick-replies/suggestions";
 import { type ThreadMessage, threadMessageHistoryAt, useMessages, useMessagesForContact, useContactHeader, useAvailableSenders } from '../api/queries';
 import { getSupabaseClient } from '@/shared/lib/supabase/client';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -109,6 +111,7 @@ interface Props {
   onSearchTermChange?: (term: string) => void;
   onExitSearch?: () => void;
   hideAddIssueHover?: boolean;
+  quickReplyFollowThrough?: FollowThrough | null;
   onResentViaSms?: (smsOwnedNumberId: string) => void;
 }
 
@@ -475,6 +478,7 @@ export function MessageThread({
   onExitSearch,
   hideAddIssueHover = false,
   onResentViaSms,
+  quickReplyFollowThrough,
 }: Props) {
   const contactMessages = useMessagesForContact(
     contactId ?? null,
@@ -1376,6 +1380,9 @@ export function MessageThread({
                     </div>
                   </div>
                 </div>
+                {quickReplyFollowThrough?.sourceId === m.id && (
+                  <QuickReplyFollowThrough followThrough={quickReplyFollowThrough} />
+                )}
               </div>
             );
           })

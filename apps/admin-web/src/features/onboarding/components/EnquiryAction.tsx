@@ -10,7 +10,7 @@ import { getEnquirySender, type EnquirySource } from "../api/enquiries";
 
 const NewJourney = dynamic(() => import("./NewJourney").then((module) => module.NewJourney));
 
-export function EnquiryAction({ source, active }: { source: EnquirySource; active: boolean }) {
+export function EnquiryAction({ source, active, suggested, onClosed }: { source: EnquirySource; active: boolean; suggested?: boolean; onClosed?: () => void }) {
   const [open, setOpen] = useState(false);
   const sender = useQuery({
     queryKey: ["onboarding", "enquiry-source", source.kind, source.id],
@@ -20,11 +20,15 @@ export function EnquiryAction({ source, active }: { source: EnquirySource; activ
   });
   useRegisterRecordActions(source.kind, source.id, "Enquiry", [
     { id: "new-enquiry", title: "New enquiry", icon: UserRoundPlus, action: () => setOpen(true) },
-  ], { active: Boolean(sender.data), runOnly: true });
+  ], { active: Boolean(sender.data) && !suggested, runOnly: true });
   if (!sender.data) return null;
   return (
     <>
-      <TooltipProvider delayDuration={200}>
+      {suggested ? (
+        <Button type="button" variant="outline" size="sm" className="h-7 rounded-full px-2.5 text-xs" onClick={() => setOpen(true)}>
+          New enquiry / offer a trial
+        </Button>
+      ) : <TooltipProvider delayDuration={200}>
       <Tooltip>
         <TooltipTrigger asChild>
           <Button type="button" variant="ghost" size="icon" className="h-7 w-7"
@@ -34,8 +38,8 @@ export function EnquiryAction({ source, active }: { source: EnquirySource; activ
         </TooltipTrigger>
         <TooltipContent>New enquiry</TooltipContent>
       </Tooltip>
-      </TooltipProvider>
-      {open && <NewJourney source={source} sender={sender.data} onClose={() => setOpen(false)} />}
+      </TooltipProvider>}
+      {open && <NewJourney source={source} sender={sender.data} onClose={() => { setOpen(false); onClosed?.(); }} />}
     </>
   );
 }

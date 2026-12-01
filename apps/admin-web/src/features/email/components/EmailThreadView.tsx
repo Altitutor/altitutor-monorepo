@@ -33,6 +33,8 @@ import { ActivityFeed } from "@/features/activity/components/ActivityFeed";
 import { activityApi } from "@/features/activity/api";
 import { communicationActivityAt } from "@/features/activity/lib/entityCommunication";
 import { emailConversationPerson, useEmailConversationContact } from "../api/useEmailConversationContact";
+import { useQuickReplies, type QuickReplyThread } from "@/features/quick-replies/hooks";
+import { QuickReplyAction, QuickReplyFollowThrough, UseQuickReply, acceptQuickReplyOnTab } from "@/features/quick-replies/components/QuickReplyControls";
 import { useConversationMeetingActions } from "@/features/messages/hooks/useConversationMeetingActions";
 import { useEmailCommand, useEmailThread, useMailbox } from "../api/client";
 import {
@@ -192,6 +194,7 @@ export function EmailThreadView({
   const [showMessages, setShowMessages] = useState(true);
   const [draft, setDraft] = useState<EmailMessage | null>(null);
   const [signature, setSignature] = useState<string>();
+  const [acceptedReply, setAcceptedReply] = useState<string>();
   const [draftReady, setDraftReady] = useState<
     Promise<{ message?: EmailMessage }> | undefined
   >();
@@ -203,6 +206,7 @@ export function EmailThreadView({
     message: EmailMessage;
     original: EmailMessage;
     mode: "reply" | "replyAll";
+    suggestion?: string;
   } | null>(null);
   const [draftSubject, setDraftSubject] = useState("");
   const [hoveredCard, setHoveredCard] = useState<string>();
@@ -278,6 +282,21 @@ export function EmailThreadView({
     messages.filter((message) => !message.draft).at(-1) ?? messages.at(-1);
   const replyTarget = messages.findLast((message) => !message.draft && !message.removed);
   const canReply = Boolean(replyTarget && !draft);
+  const mailboxAddress = mailbox.data?.mailboxAddress.toLowerCase();
+  const suggestionTarget = mailboxAddress
+    ? messages.findLast((message) => !message.draft && !message.removed && Boolean(message.receivedAt) &&
+        message.sender.trim().toLowerCase() !== mailboxAddress)
+    : undefined;
+  const quickReplyThread: QuickReplyThread | null = !creating && scope?.active !== false && replyTarget && suggestionTarget
+    ? {
+        target: { kind: "email", id: threadId },
+        revision: `${replyTarget.id}:${suggestionTarget.id}`,
+        unread: messages.some((message) => !message.draft && !message.removed && message.read === false &&
+          message.sender.trim().toLowerCase() !== mailboxAddress),
+      }
+    : null;
+  const quickSuggestions = useQuickReplies(quickReplyThread);
+  const suggestedReply = quickSuggestions.reply ?? quickSuggestions.followThrough?.reply;
   function toggleEmail(id: string) {
     setCollapsedEmails((current) => {
       const next = new Set(current);
@@ -349,6 +368,7 @@ export function EmailThreadView({
     mode: "reply" | "replyAll" | "forward",
     original = replyTarget,
     forceNew = false,
+    suggestion?: string,
   ) {
     if (closing.current || !original || original.draft || original.removed || !mailbox.data || draft) return;
     if (!forceNew && mode !== "forward") {
@@ -365,7 +385,7 @@ export function EmailThreadView({
           !pendingSend(message.id),
       );
       if (existing) {
-        setReuse({ message: existing, original, mode });
+        setReuse({ message: existing, original, mode, suggestion });
         return;
       }
     }
@@ -404,6 +424,7 @@ export function EmailThreadView({
       hasAttachments: false,
     });
     setSignature(mailbox.data.signature);
+    setAcceptedReply(suggestion);
     setDraftReady(
       command
         .mutateAsync({
@@ -431,6 +452,7 @@ export function EmailThreadView({
     setPreparedDraftId(undefined);
     setDraftReady(undefined);
     setSignature(undefined);
+    setAcceptedReply(undefined);
     setDraft(message);
   }
   useEffect(() => {
@@ -717,7 +739,13 @@ export function EmailThreadView({
                 </div>
               </article>
             );
-            return { id: message.id, at: message.sentAt ?? message.receivedAt ?? "", content };
+            return {
+              id: message.id,
+              at: message.sentAt ?? message.receivedAt ?? "",
+              content: quickSuggestions.followThrough?.sourceId === message.id ? (
+                <>{content}<div className="mx-4 mb-4"><QuickReplyFollowThrough followThrough={quickSuggestions.followThrough} /></div></>
+              ) : content,
+            };
           })
       : [];
   entries.push(...activity.entries);
@@ -935,6 +963,25 @@ export function EmailThreadView({
               )}
             </div>
           ))}
+        {!draft && showMessages && suggestionTarget && (suggestedReply || quickSuggestions.action) && (
+          <div className="mx-4 mb-4 space-y-2 rounded-md border p-3">
+            {quickSuggestions.action && (
+              <QuickReplyAction action={quickSuggestions.action} onInsert={suggestedReply
+                ? () => start("reply", suggestionTarget, false, suggestedReply) : undefined} />
+            )}
+            {suggestedReply && (
+              <div className="grid gap-1">
+                <div role="textbox" aria-label="Suggested email reply" aria-readonly="true" tabIndex={0}
+                  className="whitespace-pre-wrap rounded-md px-1 text-sm text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  onKeyDown={(event) => acceptQuickReplyOnTab(event, suggestedReply,
+                    () => start("reply", suggestionTarget, false, suggestedReply))}>
+                  {suggestedReply}
+                </div>
+                <UseQuickReply onInsert={() => start("reply", suggestionTarget, false, suggestedReply)} />
+              </div>
+            )}
+          </div>
+        )}
         {draft ? (
           <EmailComposer
             key={draft.id}
@@ -942,6 +989,9 @@ export function EmailThreadView({
             draft={draft}
             mailbox={mailbox.data}
             signature={signature}
+            acceptedReply={acceptedReply}
+            quickReplyThread={draft.replyToMessageId === suggestionTarget?.id && draft.draftMode !== "forward" ? quickReplyThread : null}
+            quickSuggestions={quickSuggestions}
             draftReady={draftReady}
             dialogTitle={composeDialogTitle(draft.draftMode)}
             onSubjectChange={setDraftSubject}
@@ -968,7 +1018,7 @@ export function EmailThreadView({
               onClick={() => {
                 const request = reuse;
                 setReuse(null);
-                if (request) start(request.mode, request.original, true);
+                if (request) start(request.mode, request.original, true, request.suggestion);
               }}
             >
               Create another draft

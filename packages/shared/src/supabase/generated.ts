@@ -513,6 +513,33 @@ export type Database = {
         }
         Relationships: []
       }
+      admin_quick_reply_generations: {
+        Row: {
+          finished_at: string | null
+          id: string
+          input_hash: string
+          outcome: Json | null
+          scope_hash: string
+          started_at: string
+        }
+        Insert: {
+          finished_at?: string | null
+          id?: string
+          input_hash: string
+          outcome?: Json | null
+          scope_hash: string
+          started_at?: string
+        }
+        Update: {
+          finished_at?: string | null
+          id?: string
+          input_hash?: string
+          outcome?: Json | null
+          scope_hash?: string
+          started_at?: string
+        }
+        Relationships: []
+      }
       admin_shift_schedule_revisions: {
         Row: {
           admin_shift_id: string
@@ -49466,6 +49493,10 @@ export type Database = {
           p_subject_id?: string
         }
         Returns: string
+      }
+      reserve_admin_quick_reply: {
+        Args: { p_input_hash: string; p_scope_hash: string }
+        Returns: Json
       }
       reserve_ucat_checkout: {
         Args: {

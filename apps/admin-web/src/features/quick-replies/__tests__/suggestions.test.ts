@@ -1,0 +1,60 @@
+import { reviewSuggestions, type Interpretation } from "../suggestions";
+
+const base = {
+  source: { kind: "message" as const, id: "incoming" },
+  outboundId: "promise",
+  students: [{ id: "student", name: "Sam Reader" }],
+  sessions: [{
+    id: "original",
+    studentId: "student",
+    startsAt: "2026-12-03T06:30:00Z",
+    subject: "Methods",
+    absenceRecorded: false,
+    replacementAt: null,
+  }],
+  enquiry: null,
+};
+const interpretation: Interpretation = {
+  reply: "I'll check whether a make-up class is available.",
+  action: { kind: "absence", studentId: "student", sessionId: "original" },
+  followThrough: {
+    sourceId: "promise", studentId: "student", sessionId: "original",
+    kind: "replacement", promisedAt: "2026-12-05T00:00:00+10:30",
+  },
+};
+
+describe("quick-reply review", () => {
+  it("opens the existing absence flow for an evidenced student and session", () => {
+    expect(reviewSuggestions(base, interpretation)).toMatchObject({
+      action: { kind: "absence", studentId: "student", sessionId: "original" },
+      followThrough: { sourceId: "promise", state: "open" },
+    });
+  });
+
+  it("requests clarification when the proposed session belongs to another student", () => {
+    const sessions = [{ ...base.sessions[0], studentId: "sibling" }];
+    expect(reviewSuggestions({ ...base, sessions }, interpretation)).toMatchObject({
+      action: { kind: "clarify" }, followThrough: null,
+    });
+  });
+
+  it("keeps a mismatched replacement open and only confirms the verified placement", () => {
+    const check = (replacementAt: string) => reviewSuggestions({
+      ...base,
+      sessions: [{ ...base.sessions[0], absenceRecorded: true, replacementAt }],
+    }, interpretation);
+    expect(check("2026-12-04T07:00:00Z").followThrough?.state).toBe("mismatch");
+    expect(check("2026-12-04T13:30:00Z")).toMatchObject({
+      action: null,
+      followThrough: { state: "confirm" },
+    });
+  });
+
+  it("uses an existing enquiry when the same source has already been captured", () => {
+    expect(reviewSuggestions({
+      ...base, enquiry: { eligible: true, journeyId: "journey", trialBooked: false },
+    }, {
+      reply: null, action: { kind: "enquiry", studentId: null, sessionId: null }, followThrough: null,
+    }).action).toEqual({ kind: "existing-enquiry", journeyId: "journey" });
+  });
+});

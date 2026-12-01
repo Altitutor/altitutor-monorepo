@@ -39,6 +39,9 @@ import { ComposerRecipientSelector, type ComposerRecipientSelection } from './Co
 import { ComposerControlTooltip } from './ComposerControlTooltip';
 import { isMessageComposerSendShortcut } from '../utils/composerShortcut';
 import { getLinkCopyBody } from '../utils/getLinkCopyBody';
+import { useQuickReplyDraft, type QuickReplyThread } from "@/features/quick-replies/hooks";
+import { QuickReplyAction, UseQuickReply, acceptQuickReplyOnTab } from "@/features/quick-replies/components/QuickReplyControls";
+import type { QuickSuggestions } from "@/features/quick-replies/suggestions";
 
 const quietHoursChange = 'altitutor-text-quiet-hours';
 
@@ -79,6 +82,8 @@ interface Props {
   initialDestinationAddress?: string | null;
   preferredSenderId?: string | null;
   onTyping?: () => void;
+  quickReplyThread?: QuickReplyThread | null;
+  quickSuggestions?: QuickSuggestions;
   onBeforeSend?: (messageBody: string, selectedSenderId: string) => Promise<string | null>;
   draft?: string;
   onDraftChange?: (draft: string) => void;
@@ -109,6 +114,8 @@ export function Composer({
   initialDestinationAddress,
   preferredSenderId,
   onTyping,
+  quickReplyThread,
+  quickSuggestions,
   onBeforeSend,
   draft,
   onDraftChange,
@@ -288,6 +295,13 @@ export function Composer({
     setIsGeneratingTokens
   );
 
+  const baseReply = quickSuggestions?.reply ?? quickSuggestions?.followThrough?.reply;
+  const draftChanged = Boolean(text.trim()) && text.trim() !== baseReply;
+  const editedSuggestions = useQuickReplyDraft(quickReplyThread, draftChanged ? text : "");
+  const editorEnabled = Boolean((contactId || conversationId) && selectedSenderId);
+  const reply = editorEnabled && !text.trim() ? baseReply : null;
+  const suggestedAction = draftChanged ? editedSuggestions?.action : quickSuggestions?.action;
+
   // Auto-expand textarea as user types
   useEffect(() => {
     if (textareaRef.current) {
@@ -302,7 +316,7 @@ export function Composer({
       // Hide overflow when content fits, show scrollbar only when it exceeds max height
       textareaRef.current.style.overflowY = scrollHeight > maxHeight ? 'auto' : 'hidden';
     }
-  }, [text]);
+  }, [text, reply]);
 
   const handleTextChange = (newText: string) => {
     setText(newText);
@@ -603,6 +617,11 @@ export function Composer({
 
   const availableVariables = getAvailableVariables();
   const parentStudents = getParentStudents();
+  function insertQuickReply() {
+    if (!reply || text.trim()) return;
+    handleTextChange(reply);
+    textareaRef.current?.focus();
+  }
 
   return (
     <div ref={containerRef} className="border-t dark:border-brand-dark-border flex-shrink-0">
@@ -627,6 +646,9 @@ export function Composer({
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
       >
+        {suggestedAction && editorEnabled && (
+          <QuickReplyAction action={suggestedAction} onInsert={reply ? insertQuickReply : undefined} />
+        )}
         {/* Textarea row */}
         <div className="relative">
           <textarea
@@ -634,18 +656,21 @@ export function Composer({
             className={`w-full text-base md:text-sm px-3 py-2 border rounded-md bg-background resize-none min-h-[44px] max-h-[200px] ${
               isDragging && isIMessageSender ? 'border-primary border-2' : ''
             }`}
-            placeholder={isIMessageSender ? "Message (or drag files here)" : "Message"}
+            placeholder={reply ?? (isIMessageSender ? "Message (or drag files here)" : "Message")}
+            aria-label={quickReplyThread ? "Message" : undefined}
+            aria-keyshortcuts={reply ? "Tab" : undefined}
             title="Enter for a new line. Command+Enter or Ctrl+Enter to send."
             value={text}
             onChange={(e) => handleTextChange(e.target.value)}
             onKeyDown={(e) => {
+              acceptQuickReplyOnTab(e, reply, insertQuickReply);
               if (isMessageComposerSendShortcut(e)) {
                 e.preventDefault();
                 void onSend();
               }
             }}
             rows={1}
-            disabled={(!contactId && !conversationId) || !selectedSenderId}
+            disabled={!editorEnabled}
           />
           {/* SMS segment counter (bottom right of textarea) */}
           {isSMSSender && smsSegments && (
@@ -657,6 +682,7 @@ export function Composer({
           )}
         </div>
 
+        {reply && <UseQuickReply onInsert={insertQuickReply} />}
         {/* Button row: template/attachments/phone on left, send on right */}
         <div ref={buttonRowRef} className="flex items-end justify-between gap-2 min-w-0" data-message-composer-controls>
           {/* Left side: Template, Attachments, Phone buttons */}

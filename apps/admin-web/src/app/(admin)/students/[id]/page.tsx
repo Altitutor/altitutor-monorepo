@@ -83,6 +83,7 @@ export default function StudentDetailPage(props: { params: Promise<{ id: string 
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const accountFromDirectory = searchParams.get('account') === 'open';
+  const enrolFromConversation = searchParams.get('enrol') === 'open';
   const sidebarForm = useRef<HTMLDivElement>(null);
   const [sectionDraft, setSectionDraft] = useState<TablesUpdate<"students"> | null>(null);
   const [accountOpen, setAccountOpen] = useState(false);
@@ -182,6 +183,14 @@ export default function StudentDetailPage(props: { params: Promise<{ id: string 
   };
 
   // Handle enrollment
+  const closeEnrolment = () => {
+    setIsEnrollModalOpen(false);
+    if (enrolFromConversation) {
+      const updated = new URLSearchParams(searchParams);
+      updated.delete('enrol');
+      router.replace(updated.size ? `${pathname}?${updated}` : pathname, { scroll: false });
+    }
+  };
   const handleEnroll = async (params: {
     studentId: string;
     classId: string;
@@ -191,7 +200,7 @@ export default function StudentDetailPage(props: { params: Promise<{ id: string 
     try {
       await classesApi.enrollStudent(params.classId, params.studentId, params.enrolledAt, params.staffId);
       await invalidateStudentClassSurfaces(queryClient, id);
-      setIsEnrollModalOpen(false);
+      closeEnrolment();
       handleStudentUpdated();
       toast({
         title: 'Success',
@@ -490,8 +499,8 @@ export default function StudentDetailPage(props: { params: Promise<{ id: string 
       {/* Enroll Student Modal */}
       {student && currentStaff && (
         <EnrollStudentModal
-          isOpen={isEnrollModalOpen}
-          onClose={() => setIsEnrollModalOpen(false)}
+          isOpen={isEnrollModalOpen || enrolFromConversation}
+          onClose={closeEnrolment}
           context="student"
           student={student}
           studentSubjects={studentSubjects}
