@@ -16,6 +16,10 @@ import { issuesApi } from '@/features/issues/api/issues';
 import { projectsApi } from '@/features/projects/api/projects';
 import { adminInterviewObserverKey, fetchAdminInterviewObserver } from '@/features/interviews/api/round';
 import { useNote } from '@/features/notes/api/queries';
+import { foldersApi } from '@/features/notes/api/folders';
+import { foldersKeys } from '@/features/notes/api/queryKeys';
+import { fetchWorkspaceFile, workspaceFileKey } from '@/features/files-workspace/api/files';
+import { workspaceFolderHref } from '@/features/files-workspace/constants';
 
 // Map of path segments to display labels
 const pathLabelMap: Record<string, string> = {
@@ -44,6 +48,7 @@ const pathLabelMap: Record<string, string> = {
   ucat: 'UCAT',
   notes: 'Notes',
   documents: 'Documents',
+  files: 'Files',
   settings: 'Settings',
   billing: 'Billing',
   'to-invoice': 'To invoice',
@@ -103,6 +108,21 @@ export function useBreadcrumbs(): BreadcrumbItem[] {
   const segments = useMemo(() => {
     return breadcrumbPath.split('/').filter(Boolean);
   }, [breadcrumbPath]);
+
+  const workspaceFolderId = pathname.match(/^\/files\/folders\/([^/]+)\/?$/)?.[1];
+  const workspaceFileId = pathname.match(/^\/files\/items\/([^/]+)\/?$/)?.[1];
+  const workspaceFile = useQuery({
+    queryKey: workspaceFileKey(workspaceFileId ?? ''),
+    queryFn: ({ signal }) => fetchWorkspaceFile(workspaceFileId ?? '', signal),
+    enabled: !!workspaceFileId,
+    staleTime: 60_000,
+  });
+  const workspaceFolders = useQuery({
+    queryKey: foldersKeys.list(),
+    queryFn: foldersApi.list,
+    enabled: !!workspaceFolderId || !!workspaceFile.data?.file.folder_id,
+    staleTime: 60_000,
+  });
 
   const interviewRoundId = pathname.match(/^\/interviews\/rounds\/([^/]+)\/?$/)?.[1];
   const interviewRoundQuery = useQuery({
@@ -403,6 +423,22 @@ export function useBreadcrumbs(): BreadcrumbItem[] {
   const noteQuery = useNote(noteId || '', !!noteId);
 
   return useMemo(() => {
+    if (workspaceFolderId || workspaceFileId) {
+      const folderById = new Map((workspaceFolders.data ?? []).map((folder) => [folder.id, folder]));
+      const visited = new Set<string>();
+      const parents: BreadcrumbItem[] = [];
+      let id = workspaceFolderId ?? workspaceFile.data?.file.folder_id;
+      while (id && !visited.has(id)) {
+        visited.add(id);
+        const folder = folderById.get(id);
+        if (!folder) break;
+        parents.unshift({ label: folder.name, href: workspaceFolderHref(folder.id) });
+        id = folder.parent_id;
+      }
+      if (workspaceFileId) parents.push({ label: workspaceFile.data?.file.filename || 'File' });
+      else if (!parents.length) parents.push({ label: 'Folder' });
+      return [{ label: 'Files', href: '/files' }, ...parents];
+    }
     if (interviewRoundId) return [{label:'Sessions',href:'/sessions'},{label:interviewRoundQuery.data?.round.name ?? 'Interview'}];
     if (topicId) return topicBreadcrumbs.data?.length ? topicBreadcrumbs.data : [{label: 'Subjects', href: '/subjects'}, {label: 'Loading topic…'}];
     // If we're on the dashboard, just return Dashboard
@@ -479,6 +515,7 @@ export function useBreadcrumbs(): BreadcrumbItem[] {
     return items;
   }, [
     segments,
+    workspaceFolderId, workspaceFileId, workspaceFolders.data, workspaceFile.data,
     interviewRoundId,
     interviewRoundQuery.data?.round.name,
     topicId,

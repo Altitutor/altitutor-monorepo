@@ -4,6 +4,7 @@ import type { UseFormReturn } from 'react-hook-form';
 import type { Editor } from '@tiptap/react';
 import type { Folder, NoteFormData } from '../types';
 import { NotePropertiesPanel } from './NotePropertiesPanel';
+import { DocumentSkillPublication } from '@/features/files-workspace/components/DocumentSkillPublication';
 import { NoteTableOfContents } from './NoteTableOfContents';
 import { EntitySidebarCard, EntitySidebarCards } from '@/shared/components/EntitySidebarCard';
 
@@ -12,6 +13,9 @@ interface NoteDocumentSidebarPanelProps {
   folders?: Folder[];
   editable?: boolean;
   editor: Editor | null;
+  noteId?: string;
+  revision?: number;
+  canPublishSkill?: boolean;
   onViewModeInteract?: () => void;
 }
 
@@ -20,6 +24,9 @@ export function NoteDocumentSidebarPanel({
   folders,
   editable = true,
   editor,
+  noteId,
+  revision,
+  canPublishSkill,
   onViewModeInteract,
 }: NoteDocumentSidebarPanelProps) {
   return (
@@ -37,6 +44,11 @@ export function NoteDocumentSidebarPanel({
           onViewModeInteract={onViewModeInteract}
         />
       </EntitySidebarCard>
+      {noteId && typeof revision === 'number' && Number.isSafeInteger(revision) && (
+        <EntitySidebarCard value="agent-skill" title="Agent skill">
+          <DocumentSkillPublication key={noteId} noteId={noteId} revision={revision} ready={!!canPublishSkill} />
+        </EntitySidebarCard>
+      )}
     </EntitySidebarCards>
   );
 }

@@ -15,7 +15,7 @@ export const agentPages = {
   tasks: { href: '/tasks', title: 'Tasks' },
   issues: { href: '/issues', title: 'Issues' },
   projects: { href: '/projects', title: 'Projects' },
-  documents: { href: '/documents', title: 'Documents' },
+  documents: { href: '/files', title: 'Files' },
   subjects: { href: '/subjects', title: 'Subjects' },
   billing: { href: '/billing', title: 'Billing' },
   reports: { href: '/reports', title: 'Reports' },

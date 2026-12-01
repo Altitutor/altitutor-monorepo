@@ -519,6 +519,18 @@ export async function referenceDetails(
           }
         : null;
     }
+    case "workspace-file": {
+      const row = await read(db.from("vadmin_workspace_files")
+        .select("filename,mimetype,teaching_resource").eq("id", id).is("deleted_at", null).maybeSingle());
+      return row ? {
+        title: row.filename || "File",
+        fields: [
+          field("Type", row.mimetype),
+          field("Publication", row.teaching_resource ? "Published teaching resource" : "Internal"),
+        ],
+        href: `/files/items/${encodeURIComponent(id)}`,
+      } : null;
+    }
     case "file": {
       const row = await read(
         db

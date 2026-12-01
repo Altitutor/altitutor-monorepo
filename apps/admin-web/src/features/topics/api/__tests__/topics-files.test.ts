@@ -141,7 +141,7 @@ it("returns null without an HTTP or Sentry error when the topic file is absent",
   expect(events).toEqual([]);
 });
 
-it("keeps successful deletion successful when an active detail observer refetches", async () => {
+it("unlinks the Topic and preserves shared bytes when a detail observer refetches", async () => {
   const requests = installClient();
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -164,11 +164,8 @@ it("keeps successful deletion successful when an active detail observer refetche
       data: null,
     });
     await Sentry.flush(1000);
-    expect(requests.slice(-4)).toEqual([
+    expect(requests.filter(({ method }) => method === "DELETE")).toEqual([
       { method: "DELETE", path: "/rest/v1/topics_files", status: 204 },
-      { method: "DELETE", path: "/rest/v1/files", status: 204 },
-      { method: "DELETE", path: "/storage/v1/object/resources", status: 200 },
-      { method: "GET", path: "/rest/v1/topics_files", status: 200 },
     ]);
     expect(events).toEqual([]);
   } finally {
