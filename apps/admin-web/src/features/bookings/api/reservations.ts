@@ -23,19 +23,10 @@ export const reservationsApi = {
       throw new Error('User not authenticated');
     }
 
-    const { data, error } = await supabase
-      .from('slot_reservations')
-      .insert({
-        start_at: input.start_at,
-        end_at: input.end_at,
-        session_type: input.session_type,
-        subject_id: input.subject_id || null,
-        staff_id: input.staff_id || null,
-        reserved_by: user.id,
-        expires_at: new Date(Date.now() + 10 * 60 * 1000).toISOString(), // 10 minutes
-      })
-      .select()
-      .single();
+    const { data, error } = await supabase.rpc('reserve_booking_slot', {
+      p_start_at: input.start_at, p_end_at: input.end_at, p_session_type: input.session_type,
+      p_subject_id: input.subject_id, p_staff_id: input.staff_id, p_reserved_by: user.id,
+    });
     
     if (error) throw error;
     return data as ReservationRow;

@@ -12,6 +12,9 @@ export function useAvailableSlots(params: GetAvailableSlotsParams, enabled: bool
     params.session_type,
     params.subject_id,
     params.duration_minutes,
+    params.original_session_id,
+    params.booking_identifier,
+    params.reservation_id,
   ];
   const isSingleWindow = splitDateRangeIntoWindows(params.start_date, params.end_date).length <= 1;
 

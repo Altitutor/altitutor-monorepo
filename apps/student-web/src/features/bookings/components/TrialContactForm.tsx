@@ -3,6 +3,7 @@
 import { useForm, type UseFormReturn } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
+import { optionalPhoneSchema } from '@/features/auth/validations/phone';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSubjectsSearch, useSubjectSearchWithTerm } from '@/shared/hooks';
@@ -43,7 +44,7 @@ const trialContactSchema = z.object({
   student_first_name: z.string().min(1, 'First name is required').max(100),
   student_last_name: z.string().max(100).optional().or(z.literal('')),
   student_email: z.string().email('Invalid email address'),
-  student_phone: z.string().optional().or(z.literal('')),
+  student_phone: optionalPhoneSchema.optional(),
   curriculum: z.enum(['SACE', 'IB', 'PRESACE', 'PRIMARY'], {
     error: (issue) => issue.input === undefined ? 'Please select a curriculum' : undefined,
   }),
@@ -55,7 +56,7 @@ const trialContactSchema = z.object({
   parent_first_name: z.string().max(100).optional(),
   parent_last_name: z.string().max(100).optional(),
   parent_email: z.string().email('Invalid email address').optional().or(z.literal('')),
-  parent_phone: z.string().optional(),
+  parent_phone: optionalPhoneSchema.optional(),
 }).superRefine((data, ctx) => {
   // If not skipping parent details, require all parent fields
   if (!data.skip_parent_details) {
@@ -408,7 +409,6 @@ export function TrialContactForm({ onSubmit, defaultValues, isLoading: _isLoadin
                       error={form.formState.errors.student_phone?.message}
                     />
                   </FormControl>
-                  <FormMessage />
                 </FormItem>
               )}
             />
@@ -623,7 +623,6 @@ export function TrialContactForm({ onSubmit, defaultValues, isLoading: _isLoadin
                           error={form.formState.errors.parent_phone?.message}
                         />
                       </FormControl>
-                      <FormMessage />
                     </FormItem>
                   )}
                 />

@@ -10,6 +10,7 @@ import type { GetAvailableSlotsParams, AvailableSlot } from '../api/availability
 import { studentBtnOutline, studentBtnPrimary } from '@/shared/lib/student-visual';
 import { cn, navActiveStyles, navHoverStyles, navItemTransitionStyles } from '@/shared/utils';
 import { ContactUsDialog } from './ContactUsDialog';
+import { getAdelaideDateString } from '../lib/public-booking-threshold';
 
 const DATE_JUMP_HIGHLIGHT_MS = 1600;
 
@@ -23,6 +24,9 @@ interface TimeSlotPickerProps {
   selectedSlot?: { startAt: string; endAt: string } | null;
   className?: string;
   allowAnonymous?: boolean; // Skip reservations for anonymous users
+  originalSessionId?: string | null;
+  bookingIdentifier?: string;
+  reservationId?: string;
 }
 
 export function TimeSlotPicker({
@@ -34,9 +38,12 @@ export function TimeSlotPicker({
   selectedSlot,
   className,
   allowAnonymous: _allowAnonymous = false,
+  originalSessionId,
+  bookingIdentifier,
+  reservationId,
 }: TimeSlotPickerProps) {
   // Minimum booking date matches get_available_slots / booking_settings.min_advance_booking_days
-  const today = new Date();
+  const today = parseISO(getAdelaideDateString());
   const minBookingDate = addDays(today, minAdvanceDays);
   const minBookingWeekStart = startOfWeek(minBookingDate, { weekStartsOn: 1 });
   
@@ -72,6 +79,9 @@ export function TimeSlotPicker({
     session_type: sessionType,
     subject_id: subjectId,
     duration_minutes: durationMinutes,
+    original_session_id: originalSessionId ?? undefined,
+    booking_identifier: bookingIdentifier,
+    reservation_id: reservationId,
   };
 
   const { data: slots, isLoading } = useAvailableSlots(params);
@@ -84,6 +94,9 @@ export function TimeSlotPicker({
     session_type: sessionType,
     subject_id: subjectId,
     duration_minutes: durationMinutes,
+    original_session_id: originalSessionId ?? undefined,
+    booking_identifier: bookingIdentifier,
+    reservation_id: reservationId,
   };
   const { data: allSlots } = useAvailableSlots(wideRangeParams);
 
@@ -102,7 +115,7 @@ export function TimeSlotPicker({
           return parseISO(current.start_at) < parseISO(earliest.start_at) ? current : earliest;
         });
 
-        const earliestSlotDate = parseISO(earliestSlot.start_at);
+        const earliestSlotDate = parseISO(getAdelaideDateString(new Date(earliestSlot.start_at)));
         const earliestWeekStart = startOfWeek(earliestSlotDate, { weekStartsOn: 1 });
         
         // Only jump if it's different from current week
@@ -135,7 +148,7 @@ export function TimeSlotPicker({
         return;
       }
       
-      const dateKey = format(slotDate, 'yyyy-MM-dd');
+      const dateKey = getAdelaideDateString(slotDate);
       if (!grouped[dateKey]) {
         grouped[dateKey] = [];
       }
@@ -156,7 +169,7 @@ export function TimeSlotPicker({
   // Check if current week has any available slots
   const hasSlotsInCurrentWeek = useMemo(() => {
     return weekDays.some((day) => {
-      const isPastDate = isPast(day) && !isSameDay(day, new Date());
+      const isPastDate = format(day, 'yyyy-MM-dd') < getAdelaideDateString();
       if (isPastDate) return false;
       const dateKey = format(day, 'yyyy-MM-dd');
       const daySlots = slotsByDate[dateKey] || [];
@@ -180,7 +193,7 @@ export function TimeSlotPicker({
 
   const formatTime = (isoString: string) => {
     const date = parseISO(isoString);
-    return format(date, 'h:mm a');
+    return date.toLocaleTimeString('en-AU', { timeZone: 'Australia/Adelaide', hour: 'numeric', minute: '2-digit' });
   };
 
   const isSlotSelected = (slot: AvailableSlot) => {
@@ -215,6 +228,7 @@ export function TimeSlotPicker({
 
   return (
     <div className={cn('space-y-4', className)}>
+      <p className="text-xs text-muted-foreground">All times are in Adelaide time.</p>
       {/* Week Navigation */}
       <div className="flex items-center justify-between">
         <Button
@@ -271,8 +285,8 @@ export function TimeSlotPicker({
           {weekDays.map((day) => {
             const dateKey = format(day, 'yyyy-MM-dd');
             const daySlots = slotsByDate[dateKey] || [];
-            const isToday = isSameDay(day, new Date());
-            const isPastDate = isPast(day) && !isToday;
+            const isToday = dateKey === getAdelaideDateString();
+            const isPastDate = dateKey < getAdelaideDateString();
             const isJumpHighlighted = highlightedDateKey === dateKey;
 
             return (

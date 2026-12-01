@@ -8102,7 +8102,7 @@ export type Database = {
         Row: {
           admin_revision: number
           created_at: string
-          created_by: string
+          created_by: string | null
           id: string
           is_alert: boolean
           note: Json
@@ -8113,7 +8113,7 @@ export type Database = {
         Insert: {
           admin_revision?: number
           created_at?: string
-          created_by: string
+          created_by?: string | null
           id?: string
           is_alert?: boolean
           note?: Json
@@ -8124,7 +8124,7 @@ export type Database = {
         Update: {
           admin_revision?: number
           created_at?: string
-          created_by?: string
+          created_by?: string | null
           id?: string
           is_alert?: boolean
           note?: Json
@@ -17100,6 +17100,7 @@ export type Database = {
           onboarding_progress: Json
           phone: string | null
           registered_at: string | null
+          registration_contact_details: Json
           registration_public_token: string | null
           school: string | null
           status: string | null
@@ -17143,6 +17144,7 @@ export type Database = {
           onboarding_progress?: Json
           phone?: string | null
           registered_at?: string | null
+          registration_contact_details?: Json
           registration_public_token?: string | null
           school?: string | null
           status?: string | null
@@ -17186,6 +17188,7 @@ export type Database = {
           onboarding_progress?: Json
           phone?: string | null
           registered_at?: string | null
+          registration_contact_details?: Json
           registration_public_token?: string | null
           school?: string | null
           status?: string | null
@@ -47273,6 +47276,10 @@ export type Database = {
         }
         Returns: string[]
       }
+      check_registration_login_email: {
+        Args: { p_email: string; p_student_id: string }
+        Returns: boolean
+      }
       claim_automation_execution: {
         Args: { p_execution_id: string }
         Returns: {
@@ -48503,6 +48510,35 @@ export type Database = {
         }[]
       }
       get_billing_cron_secret: { Args: never; Returns: string }
+      get_booking_available_slots: {
+        Args: {
+          p_bypass_date_restrictions?: boolean
+          p_duration_minutes?: number
+          p_end_date: string
+          p_original_session_id?: string
+          p_reservation_id?: string
+          p_session_type: Database["public"]["Enums"]["session_type"]
+          p_start_date: string
+          p_subject_id?: string
+        }
+        Returns: {
+          available_staff_ids: string[]
+          end_at: string
+          is_available: boolean
+          start_at: string
+        }[]
+      }
+      get_booking_available_staff: {
+        Args: {
+          p_end_at: string
+          p_original_session_id?: string
+          p_reservation_id?: string
+          p_session_type: Database["public"]["Enums"]["session_type"]
+          p_start_at: string
+          p_subject_id?: string
+        }
+        Returns: string[]
+      }
       get_chargeable_sessions_students_ids: {
         Args: { p_sessions_students_ids: string[] }
         Returns: string[]
@@ -49508,6 +49544,35 @@ export type Database = {
           p_subject_id?: string
         }
         Returns: string
+      }
+      reserve_booking_slot: {
+        Args: {
+          p_end_at: string
+          p_original_session_id?: string
+          p_reservation_id?: string
+          p_reserved_by?: string
+          p_session_type: Database["public"]["Enums"]["session_type"]
+          p_staff_id?: string
+          p_start_at: string
+          p_subject_id?: string
+        }
+        Returns: {
+          created_at: string | null
+          end_at: string
+          expires_at: string
+          id: string
+          reserved_by: string | null
+          session_type: Database["public"]["Enums"]["session_type"]
+          staff_id: string | null
+          start_at: string
+          subject_id: string | null
+        }
+        SetofOptions: {
+          from: "*"
+          to: "slot_reservations"
+          isOneToOne: true
+          isSetofReturn: false
+        }
       }
       reserve_ucat_checkout: {
         Args: {

@@ -196,6 +196,7 @@ export function ChangeSessionDialog({
               durationMinutes={durationMinutes}
               minAdvanceDays={minAdvanceDays}
               allowAnonymous
+              bookingIdentifier={sessionId}
               selectedSlot={selectedSlot}
               onSlotSelect={(startAt, endAt) => setSelectedSlot({ startAt, endAt })}
             />

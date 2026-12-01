@@ -24,6 +24,7 @@ import type { RegistrationFormValues } from '../validations';
 
 interface RegistrationStep1StudentDetailsProps {
   form: UseFormReturn<RegistrationFormValues>;
+  hasExistingLogin?: boolean;
   initialSubjects: Array<{
     id: string;
     name: string;
@@ -38,6 +39,7 @@ interface RegistrationStep1StudentDetailsProps {
 export function RegistrationStep1StudentDetails({
   form,
   initialSubjects,
+  hasExistingLogin = false,
 }: RegistrationStep1StudentDetailsProps) {
   const curriculum = form.watch('student.curriculum');
   const yearLevel = form.watch('student.year_level');
@@ -276,11 +278,19 @@ export function RegistrationStep1StudentDetails({
                   error={form.formState.errors.student?.phone?.message}
                 />
               </FormControl>
-              <FormMessage />
             </FormItem>
           )}
         />
       </div>
+
+      {!hasExistingLogin && <FormField control={form.control} name="login_email" render={({ field }) => (
+        <FormItem>
+          <FormLabel>Login email *</FormLabel>
+          <FormControl><Input type="email" autoComplete="username" {...field} /></FormControl>
+          <p className="text-sm text-muted-foreground">Your family can share a contact email. Each student needs their own login email.</p>
+          <FormMessage />
+        </FormItem>
+      )} />}
 
       <FormField
         control={form.control}

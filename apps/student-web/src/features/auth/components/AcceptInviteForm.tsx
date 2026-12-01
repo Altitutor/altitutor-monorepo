@@ -271,7 +271,7 @@ export function AcceptInviteForm({ token }: AcceptInviteFormProps) {
                 </FormControl>
                 <FormMessage />
                 <div className="text-xs text-muted-foreground">
-                  Password must be at least 8 characters with uppercase, lowercase, and a number
+                  Password must be at least 6 characters
                 </div>
               </FormItem>
             )}

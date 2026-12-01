@@ -142,6 +142,7 @@ pnpm --filter ucat-web exec jest --runInBand --testMatch '**/generation-replacem
 
 section registration-auth
 python3 supabase/scripts/test-student-registration.py
+python3 supabase/scripts/test-shift-booking-concurrency.py
 
 section imessage-contracts
 python3 scripts/test-imessage-inbound.py

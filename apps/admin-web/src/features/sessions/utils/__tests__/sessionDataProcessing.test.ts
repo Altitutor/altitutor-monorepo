@@ -114,6 +114,7 @@ describe('processSessionStudents', () => {
     invite_token: null,
     registration_public_token: null,
     legacy_registration_token: null,
+    registration_contact_details: {},
     onboarding_progress: {},
     timezone: 'Australia/Adelaide',
     ucat_onboarding_completed_at: null,
