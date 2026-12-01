@@ -60,7 +60,15 @@ export async function POST(request: NextRequest) {
       { error: access.error },
       { status: access.status },
     );
-  const form = await request.formData();
+  let form: FormData;
+  try {
+    form = await request.formData();
+  } catch {
+    return NextResponse.json(
+      { error: "Invalid attachment upload. Choose the file and try again." },
+      { status: 400 },
+    );
+  }
   const id = form.get("id"),
     changeKey = form.get("changeKey"),
     token = form.get("editToken"),
