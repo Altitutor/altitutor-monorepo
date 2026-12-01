@@ -7861,6 +7861,7 @@ export type Database = {
           app_scope: string
           category: string
           enabled: boolean
+          reminder_minutes: number | null
           staff_id: string | null
           student_id: string | null
           updated_at: string
@@ -7869,6 +7870,7 @@ export type Database = {
           app_scope: string
           category: string
           enabled: boolean
+          reminder_minutes?: number | null
           staff_id?: string | null
           student_id?: string | null
           updated_at?: string
@@ -7877,6 +7879,7 @@ export type Database = {
           app_scope?: string
           category?: string
           enabled?: boolean
+          reminder_minutes?: number | null
           staff_id?: string | null
           student_id?: string | null
           updated_at?: string

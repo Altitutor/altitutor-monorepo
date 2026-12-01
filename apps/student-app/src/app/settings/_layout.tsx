@@ -8,6 +8,7 @@ export default function SettingsLayout() {
     <Stack screenOptions={{ ...options, headerLargeTitleEnabled: false }}>
       <Stack.Screen name="index" options={{ title: 'Menu' }} />
       <Stack.Screen name="app-settings" options={{ title: 'App settings' }} />
+      <Stack.Screen name="notification-settings" options={{ title: 'Notification settings' }} />
       <Stack.Screen name="profile" options={{ title: 'My profile' }} />
     </Stack>
   );

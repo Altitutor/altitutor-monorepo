@@ -11,11 +11,12 @@ import { flashcardApi } from './flashcard-api';
 import { clozeHtml } from './flashcard-html';
 import { refreshFlashcardHtmlImages } from './flashcard-image-urls';
 
-function HtmlCard({ html }: { html: string }) {
+function HtmlCard({ html, onFacePress }: { html: string; onFacePress?: () => void }) {
   const theme = useTheme();
   const [rendered, setRendered] = useState({ source: html, value: html });
   const [height, setHeight] = useState(140);
   const renderedHtml = rendered.source === html ? rendered.value : html;
+  const faceIsTappable = Boolean(onFacePress);
 
   useEffect(() => {
     let active = true;
@@ -28,13 +29,18 @@ function HtmlCard({ html }: { html: string }) {
   const document = useMemo(() => `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1" /><style>
     :root{color-scheme:${theme.background === '#171717' ? 'dark' : 'light'}}
     html,body{margin:0;padding:0;background:transparent;color:${theme.text};font:20px/1.65 -apple-system,BlinkMacSystemFont,Roboto,sans-serif;overflow:hidden}
-    body{overflow-wrap:anywhere}p{margin:.3em 0 1em}img{max-width:100%;height:auto}a{color:${theme.primary}}
+    body{display:flow-root;overflow-wrap:anywhere}p{margin:.3em 0 1em}img{max-width:100%;height:auto}a{color:${theme.primary}}
     .cloze{display:inline-block;border-radius:6px;padding:0 7px;font-weight:700}.question{background:${theme.backgroundSelected};color:${theme.textSecondary}}
     .answer{background:${theme.accent};color:#0A2941}.extra{font-size:15px;line-height:1.55;border-top:1px solid ${theme.border};padding-top:14px;margin-top:18px}
   </style></head><body>${renderedHtml}<script>
-    function report(){window.ReactNativeWebView.postMessage(String(Math.ceil(document.documentElement.scrollHeight)))}
+    function report(){window.ReactNativeWebView.postMessage(String(Math.ceil(document.body.scrollHeight)))}
     new ResizeObserver(report).observe(document.body);window.addEventListener('load',report);setTimeout(report,100);
-  </script></body></html>`, [renderedHtml, theme]);
+    ${faceIsTappable ? `document.body.addEventListener('click', (event) => {
+      if (!event.target.closest?.('a') && !window.getSelection()?.toString()) {
+        window.ReactNativeWebView.postMessage('face-press');
+      }
+    });` : ''}
+  </script></body></html>`, [faceIsTappable, renderedHtml, theme]);
 
   return (
     <WebView
@@ -43,6 +49,10 @@ function HtmlCard({ html }: { html: string }) {
       style={{ height, backgroundColor: 'transparent' }}
       scrollEnabled={false}
       onMessage={(event) => {
+        if (event.nativeEvent.data === 'face-press') {
+          onFacePress?.();
+          return;
+        }
         const next = Number(event.nativeEvent.data);
         if (Number.isFinite(next)) setHeight(Math.max(100, Math.min(10000, next)));
       }}
@@ -55,9 +65,10 @@ function HtmlCard({ html }: { html: string }) {
   );
 }
 
-function OcclusionCard({ card, showAnswer, onReadyChange }: {
+function OcclusionCard({ card, showAnswer, onFacePress, onReadyChange }: {
   card: FlashcardReviewCard;
   showAnswer: boolean;
+  onFacePress?: () => void;
   onReadyChange?: (ready: boolean) => void;
 }) {
   const theme = useTheme();
@@ -89,7 +100,7 @@ function OcclusionCard({ card, showAnswer, onReadyChange }: {
   const description = showAnswer ? getImageOcclusionGroupDescription(data, card.cloze_index) : null;
   return (
     <View style={{ gap: 10 }}>
-      <View style={{ width: '100%', aspectRatio: data.naturalWidth / data.naturalHeight, borderRadius: 12, overflow: 'hidden', backgroundColor: theme.backgroundSelected }}>
+      <Pressable accessible={false} disabled={!onFacePress} onPress={onFacePress} style={{ width: '100%', aspectRatio: data.naturalWidth / data.naturalHeight, borderRadius: 12, overflow: 'hidden', backgroundColor: theme.backgroundSelected }}>
         <Image
           source={{ uri: url }}
           contentFit="contain"
@@ -108,24 +119,25 @@ function OcclusionCard({ card, showAnswer, onReadyChange }: {
             backgroundColor: active && showAnswer ? 'transparent' : active ? '#F59E0B' : '#64748B',
           }} />;
         }) : null}
-      </View>
+      </Pressable>
       {error ? <Pressable onPress={() => void retry()}><Text style={{ color: theme.danger }}>Image failed to load. Tap to retry.</Text></Pressable> : null}
       {description ? <Text selectable style={{ color: theme.text }}>{description}</Text> : null}
-      {showAnswer && card.extra ? <HtmlCard html={`<div class="extra">${card.extra}</div>`} /> : null}
+      {showAnswer && card.extra ? <HtmlCard html={`<div class="extra">${card.extra}</div>`} onFacePress={onFacePress} /> : null}
     </View>
   );
 }
 
-export function FlashcardContent({ card, showAnswer, onReadyChange }: {
+export function FlashcardContent({ card, showAnswer, onFacePress, onReadyChange }: {
   card: FlashcardReviewCard;
   showAnswer: boolean;
+  onFacePress?: () => void;
   onReadyChange?: (ready: boolean) => void;
 }) {
   const router = useRouter();
   const theme = useTheme();
   const content = card.card_type === 'image_occlusion'
-    ? <OcclusionCard card={card} showAnswer={showAnswer} onReadyChange={onReadyChange} />
-    : <HtmlCard html={`${clozeHtml(card.cloze_text ?? '', card.cloze_index, showAnswer)}${showAnswer && card.extra ? `<div class="extra">${card.extra}</div>` : ''}`} />;
+    ? <OcclusionCard card={card} showAnswer={showAnswer} onFacePress={onFacePress} onReadyChange={onReadyChange} />
+    : <HtmlCard onFacePress={onFacePress} html={`${clozeHtml(card.cloze_text ?? '', card.cloze_index, showAnswer)}${showAnswer && card.extra ? `<div class="extra">${card.extra}</div>` : ''}`} />;
 
   return (
     <View style={{ gap: 20 }}>

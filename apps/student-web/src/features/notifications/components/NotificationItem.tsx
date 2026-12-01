@@ -1,6 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
+import { studentNotificationAction } from '@altitutor/shared';
 import { NotificationRow } from '@altitutor/ui';
 import { formatRelativeDate } from '@/shared/utils/datetime';
 import type { Notification } from '../types';
@@ -26,12 +27,14 @@ export function NotificationItem({
   const handleClick = () => {
     onOpen();
 
-    if (!notification.action_url) return;
-
-    const actionUrl = notification.action_url;
-    if (actionUrl.startsWith('http')) {
-      window.open(actionUrl, '_blank');
-    } else {
+    const actionUrl = studentNotificationAction({
+      actionUrl: notification.action_url,
+      type: notification.notification_type,
+      metadata: notification.metadata,
+    });
+    if (actionUrl?.startsWith('https://') || actionUrl?.startsWith('http://')) {
+      window.open(actionUrl, '_blank', 'noopener,noreferrer');
+    } else if (actionUrl?.startsWith('/') && !actionUrl.startsWith('//') && !actionUrl.includes('\\')) {
       router.push(actionUrl);
     }
   };

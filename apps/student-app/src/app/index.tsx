@@ -7,5 +7,5 @@ export default function EntryScreen() {
   const { loading, session } = useAuth();
 
   if (loading) return <FullScreenLoading label="Loading your account..." />;
-  return <Redirect href={session ? '/(tabs)/dashboard' : '/(auth)/login'} />;
+  return <Redirect href={session ? '/(tabs)/classes' : '/(auth)/login'} />;
 }
