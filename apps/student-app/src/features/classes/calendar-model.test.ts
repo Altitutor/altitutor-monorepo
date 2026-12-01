@@ -44,6 +44,8 @@ test('overlapping sessions share the hour side by side', () => {
   assert.equal(byId.get('a')?.columns, 2);
   assert.equal(byId.get('b')?.columns, 2);
   assert.notEqual(byId.get('a')?.column, byId.get('b')?.column);
+  assert.equal(byId.get('a')?.cluster, byId.get('b')?.cluster);
+  assert.notEqual(byId.get('a')?.cluster, byId.get('c')?.cluster);
   assert.equal(byId.get('c')?.columns, 1);
 });
 

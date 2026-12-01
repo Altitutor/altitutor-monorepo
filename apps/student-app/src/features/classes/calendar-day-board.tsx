@@ -13,6 +13,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
+import { ChoiceMenu } from '@/components/choice-menu';
 import { adelaideDateKey } from '@/features/dashboard/timetable';
 import { useTheme } from '@/hooks/use-theme';
 import { withHaptic } from '@/lib/haptics';
@@ -34,6 +35,7 @@ import { useCalendarPager, useCalendarPageStyle } from './calendar-pager';
 const TIME_RAIL_WIDTH = 52;
 const DEFAULT_HOUR_HEIGHT = 72;
 const MIN_EVENT_HEIGHT = 34;
+const MIN_EVENT_WIDTH = 22;
 const GRID_INSET = 10;
 const FOOTER_SPACE = 95;
 const hours = Array.from({ length: 25 }, (_, hour) => hour);
@@ -88,6 +90,7 @@ export function DayBoard({
   const scroller = useAnimatedRef<Animated.ScrollView>();
   const hourHeight = useSharedValue(DEFAULT_HOUR_HEIGHT);
   const [layoutHourHeight, setLayoutHourHeight] = useState(DEFAULT_HOUR_HEIGHT);
+  const [overflowItems, setOverflowItems] = useState<CalendarItem[]>([]);
   const headerHeight = useSharedValue(0);
   const viewportHeight = useSharedValue(0);
   const scrollY = useSharedValue(0);
@@ -195,6 +198,7 @@ export function DayBoard({
                       compact={span === 7}
                       items={eventsByDay.get(key) ?? []}
                       onOpen={onOpen}
+                      onOpenOverflow={setOverflowItems}
                     />
                   ))}
                 </Animated.View>
@@ -203,6 +207,16 @@ export function DayBoard({
             </Animated.View>
           </Animated.ScrollView>
         </GestureDetector>
+        <ChoiceMenu
+          title="Calendar events"
+          visible={overflowItems.length > 0}
+          onClose={() => setOverflowItems([])}
+          choices={overflowItems.map((item) => ({
+            id: item.id,
+            label: `${calendarTimeRange(item)} · ${item.title}`,
+            onPress: () => onOpen(item),
+          }))}
+        />
       </View>
     </GestureDetector>
   );
@@ -246,7 +260,7 @@ function GridSkeleton({ minute, hourHeight, columnWidth }: {
   );
 }
 
-function DayColumn({ hourHeight, layoutHourHeight, width, items: events, compact, visible, onOpen }: {
+function DayColumn({ hourHeight, layoutHourHeight, width, items: events, compact, visible, onOpen, onOpenOverflow }: {
   hourHeight: SharedValue<number>;
   layoutHourHeight: number;
   width: number;
@@ -254,6 +268,7 @@ function DayColumn({ hourHeight, layoutHourHeight, width, items: events, compact
   compact: boolean;
   visible: boolean;
   onOpen: (item: CalendarItem) => void;
+  onOpenOverflow: (items: CalendarItem[]) => void;
 }) {
   const theme = useTheme();
   const minimumMinutes = MIN_EVENT_HEIGHT * 60 / layoutHourHeight;
@@ -261,6 +276,14 @@ function DayColumn({ hourHeight, layoutHourHeight, width, items: events, compact
     id, startMin, endMin: Math.max(endMin, startMin + minimumMinutes),
   }));
   const positions = new Map(layoutDayEvents(footprints).map((placement) => [placement.id, placement]));
+  const overflow = new Map<number, typeof events>();
+  for (const event of events) {
+    const place = positions.get(event.id);
+    if (!place || (width - 2) / place.columns - 2 >= MIN_EVENT_WIDTH) continue;
+    const group = overflow.get(place.cluster) ?? [];
+    group.push(event);
+    overflow.set(place.cluster, group);
+  }
   return (
     <View
       accessibilityElementsHidden={!visible}
@@ -269,6 +292,20 @@ function DayColumn({ hourHeight, layoutHourHeight, width, items: events, compact
       {events.map(({ item, startMin, endMin }) => {
         const place = positions.get(item.id);
         if (!place) return null;
+        const group = overflow.get(place.cluster);
+        if (group) {
+          if (group[0].id !== item.id) return null;
+          return (
+            <OverflowEvent
+              key={item.id}
+              count={group.length}
+              startMin={Math.min(...group.map((event) => event.startMin))}
+              endMin={Math.max(...group.map((event) => event.endMin))}
+              hourHeight={hourHeight}
+              onPress={() => onOpenOverflow(group.map((event) => event.item))}
+            />
+          );
+        }
         const slotWidth = (width - 2) / place.columns;
         return (
           <GridEvent
@@ -285,6 +322,34 @@ function DayColumn({ hourHeight, layoutHourHeight, width, items: events, compact
         );
       })}
     </View>
+  );
+}
+
+function OverflowEvent({ count, startMin, endMin, hourHeight, onPress }: {
+  count: number;
+  startMin: number;
+  endMin: number;
+  hourHeight: SharedValue<number>;
+  onPress: () => void;
+}) {
+  const theme = useTheme();
+  const position = useAnimatedStyle(() => {
+    const hour = hourHeight.get();
+    return {
+      transform: [{ translateY: GRID_INSET + startMin * hour / 60 }],
+      height: Math.max(MIN_EVENT_HEIGHT, (endMin - startMin) * hour / 60 - 2),
+    };
+  });
+  return (
+    <Animated.View style={[styles.eventPosition, position, { left: 1, right: 1 }]}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Show ${count} calendar events`}
+        onPress={withHaptic(onPress)}
+        style={[styles.event, { backgroundColor: theme.backgroundSelected, borderLeftColor: theme.accent, alignItems: 'center', justifyContent: 'center' }]}>
+        <Text style={{ color: theme.text, fontSize: 11, fontWeight: '700' }}>{`+${count}`}</Text>
+      </Pressable>
+    </Animated.View>
   );
 }
 

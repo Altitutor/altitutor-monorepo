@@ -129,7 +129,7 @@ export function calendarSwipeDirection(translation: number, velocity: number, wi
 
 export type DayLayoutEvent = { id: string; startMin: number; endMin: number };
 
-export function layoutDayEvents(events: DayLayoutEvent[]): { id: string; column: number; columns: number }[] {
+export function layoutDayEvents(events: DayLayoutEvent[]): { id: string; column: number; columns: number; cluster: number }[] {
   const sorted = [...events].sort((left, right) => left.startMin - right.startMin || left.endMin - right.endMin);
   const placed: { id: string; column: number; endMin: number; cluster: number }[] = [];
   let cluster = 0;
@@ -149,6 +149,7 @@ export function layoutDayEvents(events: DayLayoutEvent[]): { id: string; column:
   return placed.map((item) => ({
     id: item.id,
     column: item.column,
+    cluster: item.cluster,
     columns: Math.max(...placed.filter((peer) => peer.cluster === item.cluster).map((peer) => peer.column)) + 1,
   }));
 }
