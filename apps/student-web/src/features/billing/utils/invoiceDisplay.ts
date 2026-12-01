@@ -49,20 +49,29 @@ export function isInvoiceOverdue(invoice: {
   status: string | null;
   paid_at: string | null;
   invoice_date: string | null;
+  billing_source?: string | null;
+  stripe_due_on?: string | null;
 }): boolean {
   if (invoice.status !== 'open') return false;
   if (invoice.paid_at) return false;
-  if (!invoice.invoice_date) return false;
+  const dueOn = invoice.billing_source === 'stripe_dashboard' || invoice.billing_source === 'admin_manual'
+    ? invoice.stripe_due_on : invoice.invoice_date;
+  if (!dueOn) return false;
   const todayAdelaide = getAdelaideTodayIsoDate();
   if (!todayAdelaide) return false;
-  return invoice.invoice_date < todayAdelaide;
+  return dueOn < todayAdelaide;
 }
 
 export function getInvoiceTotalAmount(invoice: {
   total_charges_cents: number | null;
   total_subsidies_cents: number | null;
   amount_due_cents: number | null;
+  billing_source?: string | null;
+  total_cents?: number | null;
 }): number | null {
+  if (invoice.billing_source === 'stripe_dashboard' || invoice.billing_source === 'admin_manual') {
+    return invoice.total_cents ?? invoice.amount_due_cents;
+  }
   if (invoice.total_charges_cents != null) {
     const subsidies = invoice.total_subsidies_cents ?? 0;
     return invoice.total_charges_cents - subsidies;

@@ -7110,6 +7110,108 @@ export type Database = {
           },
         ]
       }
+      invoice_session_reservations: {
+        Row: {
+          created_at: string
+          operation_id: string
+          origin: Database["public"]["Enums"]["invoice_billing_source"]
+          sessions_students_id: string
+          stripe_invoice_id: string | null
+        }
+        Insert: {
+          created_at?: string
+          operation_id: string
+          origin: Database["public"]["Enums"]["invoice_billing_source"]
+          sessions_students_id: string
+          stripe_invoice_id?: string | null
+        }
+        Update: {
+          created_at?: string
+          operation_id?: string
+          origin?: Database["public"]["Enums"]["invoice_billing_source"]
+          sessions_students_id?: string
+          stripe_invoice_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "invoice_session_reservations_sessions_students_id_fkey"
+            columns: ["sessions_students_id"]
+            isOneToOne: true
+            referencedRelation: "sessions_students"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "invoice_session_reservations_sessions_students_id_fkey"
+            columns: ["sessions_students_id"]
+            isOneToOne: true
+            referencedRelation: "vadmin_reconciliation_uninvoiced_sessions"
+            referencedColumns: ["sessions_students_id"]
+          },
+          {
+            foreignKeyName: "invoice_session_reservations_sessions_students_id_fkey"
+            columns: ["sessions_students_id"]
+            isOneToOne: true
+            referencedRelation: "vadmin_reconciliation_void_invoice_sessions"
+            referencedColumns: ["sessions_students_id"]
+          },
+          {
+            foreignKeyName: "invoice_session_reservations_sessions_students_id_fkey"
+            columns: ["sessions_students_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_operational_session_base"
+            referencedColumns: ["session_student_id"]
+          },
+          {
+            foreignKeyName: "invoice_session_reservations_sessions_students_id_fkey"
+            columns: ["sessions_students_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_operational_session_detail"
+            referencedColumns: ["session_student_id"]
+          },
+          {
+            foreignKeyName: "invoice_session_reservations_sessions_students_id_fkey"
+            columns: ["sessions_students_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_operational_sessions"
+            referencedColumns: ["session_student_id"]
+          },
+          {
+            foreignKeyName: "invoice_session_reservations_sessions_students_id_fkey"
+            columns: ["sessions_students_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_session_base"
+            referencedColumns: ["session_student_id"]
+          },
+          {
+            foreignKeyName: "invoice_session_reservations_sessions_students_id_fkey"
+            columns: ["sessions_students_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_session_detail"
+            referencedColumns: ["session_student_id"]
+          },
+          {
+            foreignKeyName: "invoice_session_reservations_sessions_students_id_fkey"
+            columns: ["sessions_students_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_sessions"
+            referencedColumns: ["session_student_id"]
+          },
+          {
+            foreignKeyName: "invoice_session_reservations_sessions_students_id_fkey"
+            columns: ["sessions_students_id"]
+            isOneToOne: true
+            referencedRelation: "vtutor_operational_sessions_students"
+            referencedColumns: ["sessions_students_id"]
+          },
+          {
+            foreignKeyName: "invoice_session_reservations_sessions_students_id_fkey"
+            columns: ["sessions_students_id"]
+            isOneToOne: true
+            referencedRelation: "vtutor_sessions_students"
+            referencedColumns: ["sessions_students_id"]
+          },
+        ]
+      }
       invoices: {
         Row: {
           amount_due_cents: number
@@ -7146,6 +7248,7 @@ export type Database = {
           refunded_via_cn_at: string | null
           status: string
           stripe_charge_id: string | null
+          stripe_due_at: string | null
           stripe_invoice_id: string
           stripe_invoice_number: string | null
           stripe_payment_intent_id: string | null
@@ -7191,6 +7294,7 @@ export type Database = {
           refunded_via_cn_at?: string | null
           status?: string
           stripe_charge_id?: string | null
+          stripe_due_at?: string | null
           stripe_invoice_id: string
           stripe_invoice_number?: string | null
           stripe_payment_intent_id?: string | null
@@ -7236,6 +7340,7 @@ export type Database = {
           refunded_via_cn_at?: string | null
           status?: string
           stripe_charge_id?: string | null
+          stripe_due_at?: string | null
           stripe_invoice_id?: string
           stripe_invoice_number?: string | null
           stripe_payment_intent_id?: string | null
@@ -7406,6 +7511,130 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "vtutor_profile"
             referencedColumns: ["id"]
+          },
+        ]
+      }
+      manual_invoice_operations: {
+        Row: {
+          actor_staff_id: string
+          cancelled_at: string | null
+          created_at: string
+          id: string
+          invoice_id: string | null
+          post_issue_finished_at: string | null
+          request: Json
+          stripe_customer_id: string
+          stripe_invoice_id: string | null
+          student_id: string
+        }
+        Insert: {
+          actor_staff_id: string
+          cancelled_at?: string | null
+          created_at?: string
+          id: string
+          invoice_id?: string | null
+          post_issue_finished_at?: string | null
+          request: Json
+          stripe_customer_id: string
+          stripe_invoice_id?: string | null
+          student_id: string
+        }
+        Update: {
+          actor_staff_id?: string
+          cancelled_at?: string | null
+          created_at?: string
+          id?: string
+          invoice_id?: string | null
+          post_issue_finished_at?: string | null
+          request?: Json
+          stripe_customer_id?: string
+          stripe_invoice_id?: string | null
+          student_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "manual_invoice_operations_actor_staff_id_fkey"
+            columns: ["actor_staff_id"]
+            isOneToOne: false
+            referencedRelation: "staff"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "manual_invoice_operations_actor_staff_id_fkey"
+            columns: ["actor_staff_id"]
+            isOneToOne: false
+            referencedRelation: "vmarketing_staff_profiles"
+            referencedColumns: ["staff_id"]
+          },
+          {
+            foreignKeyName: "manual_invoice_operations_actor_staff_id_fkey"
+            columns: ["actor_staff_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_pay_tier_profile"
+            referencedColumns: ["staff_id"]
+          },
+          {
+            foreignKeyName: "manual_invoice_operations_actor_staff_id_fkey"
+            columns: ["actor_staff_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_profile"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "manual_invoice_operations_invoice_id_fkey"
+            columns: ["invoice_id"]
+            isOneToOne: true
+            referencedRelation: "invoices"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "manual_invoice_operations_invoice_id_fkey"
+            columns: ["invoice_id"]
+            isOneToOne: true
+            referencedRelation: "vadmin_reconciliation_void_invoice_sessions"
+            referencedColumns: ["void_invoice_id"]
+          },
+          {
+            foreignKeyName: "manual_invoice_operations_invoice_id_fkey"
+            columns: ["invoice_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_invoices"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "manual_invoice_operations_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "students"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "manual_invoice_operations_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "vadmin_reconciliation_students_without_payment_method"
+            referencedColumns: ["student_id"]
+          },
+          {
+            foreignKeyName: "manual_invoice_operations_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_profile"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "manual_invoice_operations_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_students"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "manual_invoice_operations_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_student_progress_summary"
+            referencedColumns: ["student_id"]
           },
         ]
       }
@@ -13920,6 +14149,27 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      stripe_dashboard_invoice_ownership: {
+        Row: {
+          observed_at: string
+          review_reason: string | null
+          stripe_customer_id: string
+          stripe_invoice_id: string
+        }
+        Insert: {
+          observed_at?: string
+          review_reason?: string | null
+          stripe_customer_id: string
+          stripe_invoice_id: string
+        }
+        Update: {
+          observed_at?: string
+          review_reason?: string | null
+          stripe_customer_id?: string
+          stripe_invoice_id?: string
+        }
+        Relationships: []
       }
       stripe_webhook_events: {
         Row: {
@@ -29094,6 +29344,87 @@ export type Database = {
           },
         ]
       }
+      vadmin_manual_invoice_review: {
+        Row: {
+          created_at: string | null
+          id: string | null
+          invoice_id: string | null
+          stripe_invoice_id: string | null
+          student_id: string | null
+        }
+        Insert: {
+          created_at?: string | null
+          id?: string | null
+          invoice_id?: string | null
+          stripe_invoice_id?: string | null
+          student_id?: string | null
+        }
+        Update: {
+          created_at?: string | null
+          id?: string | null
+          invoice_id?: string | null
+          stripe_invoice_id?: string | null
+          student_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "manual_invoice_operations_invoice_id_fkey"
+            columns: ["invoice_id"]
+            isOneToOne: true
+            referencedRelation: "invoices"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "manual_invoice_operations_invoice_id_fkey"
+            columns: ["invoice_id"]
+            isOneToOne: true
+            referencedRelation: "vadmin_reconciliation_void_invoice_sessions"
+            referencedColumns: ["void_invoice_id"]
+          },
+          {
+            foreignKeyName: "manual_invoice_operations_invoice_id_fkey"
+            columns: ["invoice_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_invoices"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "manual_invoice_operations_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "students"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "manual_invoice_operations_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "vadmin_reconciliation_students_without_payment_method"
+            referencedColumns: ["student_id"]
+          },
+          {
+            foreignKeyName: "manual_invoice_operations_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_profile"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "manual_invoice_operations_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_students"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "manual_invoice_operations_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_student_progress_summary"
+            referencedColumns: ["student_id"]
+          },
+        ]
+      }
       vadmin_reconciliation_session_billing_adjustments: {
         Row: {
           adjustment_id: string | null
@@ -30169,6 +30500,13 @@ export type Database = {
           search_vector: unknown
           size_bytes: number | null
           updated_at: string | null
+        }
+        Relationships: []
+      }
+      vinternal_stripe_invoice_owners: {
+        Row: {
+          stripe_customer_id: string | null
+          student_id: string | null
         }
         Relationships: []
       }
@@ -31371,10 +31709,12 @@ export type Database = {
           paid_at: string | null
           receipt_url: string | null
           status: string | null
+          stripe_due_on: string | null
           stripe_invoice_id: string | null
           stripe_invoice_number: string | null
           student_id: string | null
           student_subscription_id: string | null
+          total_cents: number | null
           total_charges_cents: number | null
           total_subsidies_cents: number | null
         }
@@ -47792,6 +48132,34 @@ export type Database = {
         Args: { p_student_id: string; p_updates: Json }
         Returns: number
       }
+      begin_manual_invoice: {
+        Args: {
+          p_actor_staff_id: string
+          p_id: string
+          p_request: Json
+          p_sessions: string[]
+          p_stripe_customer_id: string
+          p_student_id: string
+        }
+        Returns: {
+          actor_staff_id: string
+          cancelled_at: string | null
+          created_at: string
+          id: string
+          invoice_id: string | null
+          post_issue_finished_at: string | null
+          request: Json
+          stripe_customer_id: string
+          stripe_invoice_id: string | null
+          student_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "manual_invoice_operations"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
       build_fuzzy_like: { Args: { p_text: string }; Returns: string }
       calculate_session_price: {
         Args: {
@@ -47852,6 +48220,10 @@ export type Database = {
       can_tutor_read_file: { Args: { file_path: string }; Returns: boolean }
       cancel_scheduled_class_enrolment: {
         Args: { p_class_id: string; p_staff_id: string; p_student_id: string }
+        Returns: undefined
+      }
+      cancel_unpublished_manual_invoice: {
+        Args: { p_stripe_invoice_id: string }
         Returns: undefined
       }
       canonical_ucat_catalog_rich_text: {
@@ -48207,6 +48579,10 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      complete_manual_invoice: {
+        Args: { p_id: string; p_invoice: Json; p_lines: Json }
+        Returns: string
       }
       complete_print_job: {
         Args: {
@@ -49163,6 +49539,19 @@ export type Database = {
         Args: { p_sessions_students_ids: string[] }
         Returns: string[]
       }
+      get_manual_invoice_sessions: {
+        Args: { p_student_id: string }
+        Returns: {
+          billing_type: Database["public"]["Enums"]["billing_type"]
+          session_end_at: string
+          session_name: string
+          session_start_at: string
+          sessions_students_id: string
+          student_id: string
+          subject_id: string
+        }[]
+      }
+      get_mapped_dashboard_invoice_reviews: { Args: never; Returns: string[] }
       get_mobile_push_dispatch_secret: { Args: never; Returns: string }
       get_my_billing_subsidies: {
         Args: never
@@ -49689,6 +50078,14 @@ export type Database = {
         }
         Returns: string
       }
+      link_student_historical_stripe_customer: {
+        Args: {
+          p_actor_staff_id: string
+          p_customer_id: string
+          p_student_id: string
+        }
+        Returns: boolean
+      }
       list_ucat_study_plan_maintenance_anomalies: {
         Args: { p_limit?: number }
         Returns: {
@@ -50194,6 +50591,16 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      reserve_invoice_sessions: {
+        Args: {
+          p_adjustment_id?: string
+          p_operation_id: string
+          p_origin: Database["public"]["Enums"]["invoice_billing_source"]
+          p_sessions: string[]
+          p_student_id: string
+        }
+        Returns: boolean
+      }
       reserve_ucat_checkout: {
         Args: {
           p_referral?: boolean
@@ -50570,6 +50977,14 @@ export type Database = {
         Args: { p_id: string; p_trash: boolean }
         Returns: undefined
       }
+      settle_expired_unbound_invoice_claims: {
+        Args: { p_manual_operation_id?: string }
+        Returns: number
+      }
+      settle_runner_invoice_reservations: {
+        Args: { p_cancelled: boolean; p_stripe_invoice_id: string }
+        Returns: number
+      }
       staff_full_name_lower: {
         Args: { p_first_name: string; p_last_name: string }
         Returns: string
@@ -50699,6 +51114,10 @@ export type Database = {
       sync_invoice_domain_event_sessions: {
         Args: { p_domain_event_id?: string; p_invoice_id: string }
         Returns: undefined
+      }
+      sync_stripe_dashboard_invoice: {
+        Args: { p_customer_id: string; p_invoice: Json; p_lines: Json }
+        Returns: string
       }
       sync_ucat_practice_attempt_snapshot: {
         Args: {
@@ -51751,7 +52170,11 @@ export type Database = {
         | "one_per_authenticated_respondent"
         | "unlimited"
       form_workflow_key: "student_unenrolment" | "student_discontinuation"
-      invoice_billing_source: "session_runner" | "subscription"
+      invoice_billing_source:
+        | "session_runner"
+        | "subscription"
+        | "stripe_dashboard"
+        | "admin_manual"
       resource_answers: "BLANK" | "ANSWERS"
       resource_type:
         | "NOTES"
@@ -51971,7 +52394,12 @@ export const Constants = {
         "unlimited",
       ],
       form_workflow_key: ["student_unenrolment", "student_discontinuation"],
-      invoice_billing_source: ["session_runner", "subscription"],
+      invoice_billing_source: [
+        "session_runner",
+        "subscription",
+        "stripe_dashboard",
+        "admin_manual",
+      ],
       resource_answers: ["BLANK", "ANSWERS"],
       resource_type: [
         "NOTES",

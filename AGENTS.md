@@ -12,6 +12,10 @@ Altitutor monorepo (pnpm + Turborepo).
 - Feature-first under `features/[name]/` (`api/`, `components/`, `hooks/`, `types/`, …)
 - Packages: `packages/shared`, `packages/ui`, `packages/ucat-marking`
 
+## UI
+
+- Dropdowns: use the shared `SearchableSelect` by default. When an existing dropdown better fits the interaction, use the app’s existing search pattern inside it.
+
 ## Supabase / RLS
 
 - **ADMINSTAFF**: base-table access

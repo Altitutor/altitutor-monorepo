@@ -1,7 +1,7 @@
 import { deliverOperationalMailboxEmail } from "../operational-mailbox";
 import type { OperationalMailDiagnostic } from "../operational-mail-diagnostic";
 import { renderEmail } from "../render-email";
-it("submits canonical operational email through a durable draft and shared Sent workflow", async () => {
+it("submits an invoice CC through the durable draft and shared Sent workflow", async () => {
   const requests: Array<{ url: string; init?: RequestInit }> = [];
   const email = renderEmail({
     brand: "altitutor",
@@ -45,6 +45,7 @@ it("submits canonical operational email through a durable draft and shared Sent 
     serviceKey: "fixture-service-key",
     getAccessToken: async () => "fixture-graph-token",
     to: ["parent@example.test"],
+    cc: ["accounts@example.test"],
     email,
     idempotencyKey: "core-invoice/invoice-fixture/parent@example.test",
     links: [],
@@ -65,6 +66,12 @@ it("submits canonical operational email through a durable draft and shared Sent 
       emailAddress: { name: "Altitutor Admin", address: "admin@altitutor.com" },
     },
     toRecipients: [{ emailAddress: { address: "parent@example.test" } }],
+    ccRecipients: [{ emailAddress: { address: "accounts@example.test" } }],
+  });
+  const prepare = requests.find((request) => request.url.endsWith("/rpc/email_operational_prepare"));
+  expect(JSON.parse(String(prepare?.init?.body)).p_payload).toMatchObject({
+    to: ["parent@example.test"],
+    cc: ["accounts@example.test"],
   });
   expect(new Headers(draft.init?.headers).get("Prefer")).toContain(
     'IdType="ImmutableId"',
