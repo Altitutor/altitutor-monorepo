@@ -3,7 +3,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ToastProvider, RichTextEditor } from "@altitutor/ui";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { QuickActionsProvider } from "@/shared/contexts/QuickActionsContext";
+import { QuickActionsProvider, useQuickActions } from "@/shared/contexts/QuickActionsContext";
 import { RecordActionsProvider } from "@/features/command-palette/RecordActionsContext";
 import { ActionsMenu } from "@/shared/components/ActionsMenu";
 import { EntityActionChip } from "@/shared/components/EntityActionChip";
@@ -459,4 +459,42 @@ it("sets a task property through its existing picker after opening the record", 
     globalThis.fetch = originalFetch;
     queryClient.clear();
   }
+});
+
+function OpenedQuickAction() {
+  const { editSessionId, emailRecipient } = useQuickActions();
+  return <output>{editSessionId ?? emailRecipient}</output>;
+}
+
+it.each(["student", "staff", "parent"])("composes email to the %s on the current page", async (type) => {
+  window.history.replaceState({}, "", "/classes/current-class");
+  render(
+    <ToastProvider><QuickActionsProvider>
+      <ReferenceActions type={type} id="person" details={{
+        title: "Example Person",
+        fields: [],
+        actionState: { personEmail: "person@example.test" },
+      }} />
+      <OpenedQuickAction />
+    </QuickActionsProvider></ToastProvider>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: /^Email$/ }));
+  expect(screen.getByText("person@example.test")).toBeVisible();
+  expect(window.location.pathname).toBe("/classes/current-class");
+});
+
+it("edits a session from its reference without navigating", async () => {
+  window.history.replaceState({}, "", "/classes/current-class");
+  render(
+    <ToastProvider><QuickActionsProvider>
+      <ReferenceActions type="session" id="requested-session" details={{
+        title: "Maths session",
+        fields: [],
+      }} />
+      <OpenedQuickAction />
+    </QuickActionsProvider></ToastProvider>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Edit details" }));
+  expect(screen.getByText("requested-session")).toBeVisible();
+  expect(window.location.pathname).toBe("/classes/current-class");
 });

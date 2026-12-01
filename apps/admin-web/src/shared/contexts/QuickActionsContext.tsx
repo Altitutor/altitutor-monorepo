@@ -26,6 +26,12 @@ export type BookingModalPrefill = {
 };
 
 interface QuickActionsContextType {
+  editSessionId: string | null;
+  openEditSession: (id: string) => void;
+  closeEditSession: () => void;
+  emailRecipient: string | null;
+  openPersonEmail: (recipient: string) => void;
+  closePersonEmail: () => void;
   isTutorLogModalOpen: boolean;
   isLogAbsenceDialogOpen: boolean;
   isLogStaffAbsenceDialogOpen: boolean;
@@ -67,6 +73,10 @@ interface QuickActionsContextType {
 export const QuickActionsContext = createContext<QuickActionsContextType | undefined>(undefined);
 
 export function QuickActionsProvider({ children }: { children: React.ReactNode }) {
+  const [editSessionId, setEditSessionId] = useState<string | null>(null);
+  const [emailRecipient, setEmailRecipient] = useState<string | null>(null);
+  const closeEditSession = useCallback(() => setEditSessionId(null), []);
+  const closePersonEmail = useCallback(() => setEmailRecipient(null), []);
   const [taskReference, setTaskReference] = useState<EntityReference | null>(
     null,
   );
@@ -184,6 +194,12 @@ export function QuickActionsProvider({ children }: { children: React.ReactNode }
   return (
     <QuickActionsContext.Provider
       value={{
+        editSessionId,
+        openEditSession: setEditSessionId,
+        closeEditSession,
+        emailRecipient,
+        openPersonEmail: setEmailRecipient,
+        closePersonEmail,
         taskReference,
         issueReference,
         isTutorLogModalOpen,
