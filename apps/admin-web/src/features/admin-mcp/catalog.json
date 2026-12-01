@@ -3684,7 +3684,7 @@
       "stripe_invoice_number": {
         "type": "text",
         "nullable": true,
-        "meaning": "stripe invoice number. No additional domain definition is recorded in the source schema.",
+        "meaning": "The Stripe invoice number shown to customers. Use this field to find an invoice by its number.",
         "nullMeaning": "Not recorded or not applicable; inspect the source context before distinguishing those cases."
       },
       "invoice_date": {
@@ -8903,6 +8903,12 @@
         "type": "uuid",
         "nullable": false,
         "meaning": "created by. No additional domain definition is recorded in the source schema.",
+        "nullMeaning": "Required by the source schema."
+      },
+      "is_alert": {
+        "type": "boolean",
+        "nullable": false,
+        "meaning": "Whether this note is displayed as an alert in the related student, parent, or staff header.",
         "nullMeaning": "Required by the source schema."
       }
     },
