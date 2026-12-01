@@ -28955,6 +28955,85 @@ export type Database = {
         }
         Relationships: []
       }
+      workspace_databases: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          deleted_at: string | null
+          folder_id: string | null
+          id: string
+          name: string
+          revision: number
+          schema_revision: number
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          deleted_at?: string | null
+          folder_id?: string | null
+          id: string
+          name: string
+          revision?: number
+          schema_revision?: number
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          deleted_at?: string | null
+          folder_id?: string | null
+          id?: string
+          name?: string
+          revision?: number
+          schema_revision?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "workspace_databases_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "staff"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_databases_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "vmarketing_staff_profiles"
+            referencedColumns: ["staff_id"]
+          },
+          {
+            foreignKeyName: "workspace_databases_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "vtutor_pay_tier_profile"
+            referencedColumns: ["staff_id"]
+          },
+          {
+            foreignKeyName: "workspace_databases_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "vtutor_profile"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_databases_folder_id_fkey"
+            columns: ["folder_id"]
+            isOneToOne: false
+            referencedRelation: "notes_folders"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_databases_folder_id_fkey"
+            columns: ["folder_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_documentation_folders"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       workspace_file_topics: {
         Row: {
           file_id: string
@@ -52149,6 +52228,28 @@ export type Database = {
         }[]
       }
       validate_phone_e164: { Args: { phone: string }; Returns: boolean }
+      workspace_database_change: {
+        Args: { p_id: string; p_operation: Json; p_request_id: string }
+        Returns: Json
+      }
+      workspace_database_create: {
+        Args: {
+          p_folder_id?: string
+          p_id: string
+          p_name: string
+          p_request_id?: string
+        }
+        Returns: Json
+      }
+      workspace_database_read: {
+        Args: {
+          p_id: string
+          p_offset?: number
+          p_trash?: boolean
+          p_view_id?: string
+        }
+        Returns: Json
+      }
       yield_student_subsidies_to_window: {
         Args: {
           p_billing_type: Database["public"]["Enums"]["billing_type"]
