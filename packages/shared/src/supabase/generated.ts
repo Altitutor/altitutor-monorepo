@@ -513,6 +513,45 @@ export type Database = {
         }
         Relationships: []
       }
+      admin_quick_reply_follow_through: {
+        Row: {
+          closed_at: string | null
+          kind: string
+          promised_at: string | null
+          promised_class: string | null
+          recipient_hash: string | null
+          scope_hash: string
+          session_id: string
+          source_at: string
+          source_id: string
+          student_id: string
+        }
+        Insert: {
+          closed_at?: string | null
+          kind: string
+          promised_at?: string | null
+          promised_class?: string | null
+          recipient_hash?: string | null
+          scope_hash: string
+          session_id: string
+          source_at: string
+          source_id: string
+          student_id: string
+        }
+        Update: {
+          closed_at?: string | null
+          kind?: string
+          promised_at?: string | null
+          promised_class?: string | null
+          recipient_hash?: string | null
+          scope_hash?: string
+          session_id?: string
+          source_at?: string
+          source_id?: string
+          student_id?: string
+        }
+        Relationships: []
+      }
       admin_quick_reply_generations: {
         Row: {
           finished_at: string | null

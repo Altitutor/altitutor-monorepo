@@ -347,7 +347,7 @@ export function EmailThreadView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [creating, mailbox.data]);
   useEffect(() => {
-    if (scope && !scope.active) return;
+    if ((scope && !scope.active) || !mailboxAddress) return;
     const ids = messages
       .filter(
         (message) =>
@@ -363,7 +363,7 @@ export function EmailThreadView({
     }
     // Opening each provider message marks it once; explicit unread remains shared.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [thread.data, scope?.active]);
+  }, [thread.data, scope?.active, mailboxAddress]);
   function start(
     mode: "reply" | "replyAll" | "forward",
     original = replyTarget,
@@ -858,6 +858,10 @@ export function EmailThreadView({
         {entries.map((entry) => (
           <div key={entry.id}>{entry.content}</div>
         ))}
+        {quickSuggestions.followThrough && showMessages && !messageSearch.trim() &&
+          !entries.some(({ id }) => id === quickSuggestions.followThrough?.sourceId) && (
+            <div className="mx-4 mb-4"><QuickReplyFollowThrough followThrough={quickSuggestions.followThrough} earlier /></div>
+          )}
         {activity.loading && (
           <p className="p-3 text-xs text-muted-foreground">Loading Activity…</p>
         )}

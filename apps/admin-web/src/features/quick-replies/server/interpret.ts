@@ -6,16 +6,15 @@ import type { loadQuickReplyContext } from "./context";
 
 type Context = NonNullable<Awaited<ReturnType<typeof loadQuickReplyContext>>>;
 const noInterpretation: Interpretation = { reply: null, action: null, followThrough: null };
-const localDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Adelaide", dateStyle: "short" });
+const localDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "Australia/Adelaide", year: "numeric", month: "2-digit", day: "2-digit" });
 const absent = /\b(can(?:not|'t|’t) (?:make|attend)|won(?:'t|’t) (?:make|attend)|will be absent|miss(?:ing)? (?:the |my )?(?:class|session)|make[- ]up (?:class|session))\b/i;
 const enquiry = /\b(trial (?:session|class)|interested in (?:tutoring|lessons)|looking for (?:a tutor|tutoring))\b/i;
 
 function unambiguousAbsence(context: Context, message: Context["messages"][number], text: string) {
   if (context.students.length !== 1) return null;
-  const messageAt = new Date(message.at);
-  const day = /\btomorrow\b/i.test(text)
-    ? localDay.format(new Date(messageAt.valueOf() + 86_400_000))
-    : /\btoday\b/i.test(text) ? localDay.format(messageAt) : null;
+  const today = localDay.format(new Date(message.at));
+  const tomorrow = new Date(Date.parse(`${today}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+  const day = /\btomorrow\b/i.test(text) ? tomorrow : /\btoday\b/i.test(text) ? today : null;
   const sessions = day ? context.sessions.filter((session) => localDay.format(new Date(session.startsAt)) === day) : [];
   return sessions.length === 1 ? sessions[0] : null;
 }
@@ -35,6 +34,7 @@ function fallback(context: Context, draft: string): Interpretation {
         sessionId: match.id,
         kind: generalPromise[1].toLowerCase().startsWith("log") ? "absence" : "replacement",
         promisedAt: null,
+        promisedClass: null,
       },
     } : noInterpretation;
   }
@@ -60,8 +60,37 @@ const instructions = [
   "If a staff draft is present, use it with the sender's latest request to interpret the next action. In that case return no reply.",
   "Apply the supplied staff procedures. Keep each reply consistent with the proposed action. Leave tutoring details out unless they are relevant to the sender.",
   "Only copy student and original session IDs from the supplied records. A session ID must belong to the selected student. If several children or sessions could match, leave the IDs null and use absence to request clarification. Use Adelaide local time relative to the message timestamp.",
-  "For follow-through only, interpret the most recent outgoing messages for a real promise to record an absence or book its replacement. Ignore completed confirmations, offers, general acknowledgements, or a promise cancelled or superseded by later correspondence. Use an ID from allowedOutboundIds for the specific promise, then include the original session ID and student ID. Set promisedAt only for an exact unambiguous replacement date and time, with ISO offset. Return null for any other promise or unresolved original session.",
+  "For follow-through only, interpret the most recent outgoing messages for a real promise to record an absence or book its replacement. Ignore completed confirmations, offers, general acknowledgements, or a promise cancelled or superseded by later correspondence. Use an ID from allowedOutboundIds for the specific promise, then include the original session ID and student ID. Set promisedAt only for an exact unambiguous replacement date and time, with ISO offset. Use promisedClass only for a clearly named class label copied from the outbound message. Return null for any other promise or unresolved original session.",
 ].join("\n");
+
+function disambiguateStudent(context: Context, draft: string, result: Interpretation): Interpretation {
+  if (context.students.length < 2) return result;
+  const incoming = context.messages.findLast(({ direction }) => direction === "inbound")?.text ?? "";
+  const outgoing = context.messages.find(({ id }) => id === result.followThrough?.sourceId)?.text ?? "";
+  const tokens = (value: string): string[] => value.toLocaleLowerCase("en-AU").match(/[\p{L}\p{N}]+/gu) ?? [];
+  const firstNames = context.students.map((student) => tokens(student.name)[0]);
+  function identifies(studentId: string | null, text: string) {
+    const index = context.students.findIndex(({ id }) => id === studentId);
+    if (index < 0) return false;
+    const words = tokens(text);
+    const fullName = tokens(context.students[index].name).join(" ");
+    const first = firstNames[index];
+    const uniqueFirst = first && firstNames.filter((name) => name === first).length === 1;
+    return Boolean((uniqueFirst && words.includes(first)) ||
+      (fullName && ` ${words.join(" ")} `.includes(` ${fullName} `) &&
+       context.students.filter((student) => tokens(student.name).join(" ") === fullName).length === 1));
+  }
+
+  const action = result.action;
+  return {
+    ...result,
+    action: action && (action.kind === "absence" || action.kind === "placement") &&
+      !identifies(action.studentId, `${incoming} ${draft}`)
+      ? { ...action, studentId: null, sessionId: null } : action,
+    followThrough: result.followThrough && identifies(result.followThrough.studentId, `${incoming} ${outgoing}`)
+      ? result.followThrough : null,
+  };
+}
 
 const modelId = "gpt-6-luna";
 const maxPayload = 10_500;
@@ -75,7 +104,7 @@ export async function interpretThread(
   const key = process.env.ADMIN_QUICK_REPLIES_OPENAI_API_KEY?.trim();
   if (!key) return fallback(context, draft);
 
-  const messages = context.messages.slice(-7).map(({ text, ...message }) => ({ ...message, text: text.slice(0, 530) }));
+  const messages = context.messages.slice(-7).map(({ id, direction, at, text }) => ({ id, direction, at, text: text.slice(0, 530) }));
   const input = JSON.stringify({
     procedures: context.procedures,
     students: context.students.slice(0, 8),
@@ -101,5 +130,5 @@ export async function interpretThread(
     });
     return result.output;
   });
-  return interpreted ?? fallback(context, draft);
+  return interpreted ? disambiguateStudent(context, draft, interpreted) : fallback(context, draft);
 }

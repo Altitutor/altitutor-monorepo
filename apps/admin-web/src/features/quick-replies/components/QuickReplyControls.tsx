@@ -3,7 +3,7 @@
 import { useState, type KeyboardEvent } from "react";
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
-import { Button } from "@altitutor/ui";
+import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@altitutor/ui";
 import { useCurrentStaff } from "@/shared/hooks";
 import { useQuickActions } from "@/shared/contexts/QuickActionsContext";
 import { useBookConversationMeeting } from "@/features/messages/components/BookMeetingMenu";
@@ -46,24 +46,36 @@ export function QuickReplyAction({ action, onInsert, followThrough }: {
   const [absenceOpen, setAbsenceOpen] = useState(false);
   if (!action) return null;
   if (action.kind === "enquiry") return <EnquiryAction source={action.source} active suggested onClosed={() => { void refresh(); }} />;
+  const linkTask = (source: { kind: "email" | "message"; id: string }) => openCreateTaskDialog({
+    type: source.kind, id: source.id, label: source.kind === "email" ? "Email" : "Message",
+  });
+  if (action.kind === "placement") return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" variant="outline" size="sm" className="h-7 rounded-full px-2.5 text-xs">
+          Review subject request
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start">
+        <DropdownMenuItem onSelect={() => linkTask(action.source)}>Create task for communications lead</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => router.push(`/students/${action.studentId}?enrol=open`)}>
+          Open class enrolment for lead review
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
 
   const launch = () => {
     switch (action.kind) {
       case "absence": return setAbsenceOpen(true);
       case "existing-enquiry": return router.push(`/students?relationship=trial&journey=${encodeURIComponent(action.journeyId)}`);
-      case "placement": return router.push(`/students/${action.studentId}?enrol=open`);
       case "clarify": return onInsert?.();
-      case "follow-up": return openCreateTaskDialog({
-        type: action.source.kind,
-        id: action.source.id,
-        label: action.source.kind === "email" ? "Email" : "Message",
-      });
+      case "follow-up": return linkTask(action.source);
       case "meeting": return bookMeeting(action.meeting);
     }
   };
   const label = action.kind === "absence" ? followThrough ? "Review absence" : "Log absence"
     : action.kind === "existing-enquiry" ? "Review existing enquiry"
-    : action.kind === "placement" ? "Review subject placement"
     : action.kind === "clarify" ? "Ask for clarification"
     : action.kind === "follow-up" ? "Set follow-up"
     : action.kind === "meeting" ? meetingLabels[action.meeting] : null;
@@ -92,14 +104,14 @@ const meetingLabels = {
   "admin-meeting": "Book admin meeting",
 };
 
-export function QuickReplyFollowThrough({ followThrough }: { followThrough: FollowThrough }) {
+export function QuickReplyFollowThrough({ followThrough, earlier = false }: { followThrough: FollowThrough; earlier?: boolean }) {
   const router = useRouter();
   const label = followThrough.state === "confirm" ? "Replacement booked. Confirmation is still due."
     : followThrough.state === "mismatch" ? "The recorded absence doesn’t match this promise."
     : "The promised absence action is still open.";
   return (
     <aside className="mt-2 flex flex-wrap items-center justify-end gap-2 rounded-md border bg-muted/30 px-2 py-1.5 text-left text-xs">
-      <span>{label}</span>
+      <span>{earlier ? `Earlier message · ${label}` : label}</span>
       {followThrough.state === "open" && <QuickReplyAction action={followThrough.action} followThrough />}
       {followThrough.state === "mismatch" && (
         <Button variant="outline" size="sm" onClick={() => router.push(`/sessions/${followThrough.action.sessionId}`)}>

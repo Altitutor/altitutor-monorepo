@@ -18,6 +18,7 @@ export const interpretationSchema = z.object({
     sessionId: z.string(),
     kind: z.enum(["absence", "replacement"]),
     promisedAt: z.iso.datetime({ offset: true }).nullable(),
+    promisedClass: z.string().nullable(),
   }).nullable(),
 });
 export type Interpretation = z.infer<typeof interpretationSchema>;
@@ -34,6 +35,9 @@ export type Session = {
   subject: string;
   absenceRecorded: boolean;
   replacementAt: string | null;
+  replacementRecordedAt?: string | null;
+  replacementLabel?: string | null;
+  replacementSubject?: string | null;
 };
 export type Enquiry = { eligible: boolean; journeyId: string | null; trialBooked: boolean };
 type Context = {
@@ -51,7 +55,7 @@ export type SuggestedAction =
   | AbsenceAction
   | { kind: "enquiry"; source: Source }
   | { kind: "existing-enquiry"; journeyId: string }
-  | { kind: "placement"; studentId: string }
+  | { kind: "placement"; studentId: string; source: Source }
   | { kind: "meeting"; meeting: typeof meetingActions[number]; contact: BookMeetingContact }
   | { kind: "clarify" }
   | { kind: "follow-up"; source: Source };
@@ -77,6 +81,7 @@ const localTime = new Intl.DateTimeFormat("en-AU", {
   minute: "2-digit",
 });
 const minutes = (value: string) => Math.floor(Date.parse(value) / 60_000);
+export const normalizedEvidence = (value: string) => value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
 function matchSession(context: Context, studentId: string | null, sessionId: string | null) {
   if (!context.students.some((student) => student.id === studentId)) return undefined;
@@ -87,7 +92,7 @@ function absenceAction(session: Session): AbsenceAction {
   return { kind: "absence", studentId: session.studentId, sessionId: session.id };
 }
 
-function reviewFollowThrough(context: Context, promise: Interpretation["followThrough"]): FollowThrough | null {
+export function reviewFollowThrough(context: Context, promise: Interpretation["followThrough"]): FollowThrough | null {
   if (!promise || (promise.sourceId !== context.outboundId &&
     !context.recentOutboundIds?.includes(promise.sourceId))) return null;
   const session = matchSession(context, promise.studentId, promise.sessionId);
@@ -99,7 +104,11 @@ function reviewFollowThrough(context: Context, promise: Interpretation["followTh
     return session.absenceRecorded ? null : { ...pending, state: "open" };
   }
   if (!session.replacementAt) return { ...pending, state: session.absenceRecorded ? "mismatch" : "open" };
-  if (promise.promisedAt && minutes(promise.promisedAt) !== minutes(session.replacementAt)) {
+  const promisedClass = promise.promisedClass ? normalizedEvidence(promise.promisedClass) : "";
+  const recordedClass = normalizedEvidence(session.replacementLabel ?? "");
+  if ((promise.promisedAt && minutes(promise.promisedAt) !== minutes(session.replacementAt)) ||
+    (promisedClass && !recordedClass.includes(promisedClass)) ||
+    (session.replacementSubject && normalizedEvidence(session.replacementSubject) !== normalizedEvidence(session.subject))) {
     return { ...pending, state: "mismatch" };
   }
   return {
@@ -125,7 +134,7 @@ function reviewAction(context: Context, candidate: Interpretation["action"]): Su
   }
   if (kind === "placement") {
     return studentId && context.students.some((student) => student.id === studentId)
-      ? { kind, studentId } : { kind: "clarify" };
+      ? { kind, studentId, source: context.source } : { kind: "clarify" };
   }
   if (kind === "clarify") return { kind };
   if (kind === "follow-up") return { kind, source: context.source };

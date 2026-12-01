@@ -1387,6 +1387,10 @@ export function MessageThread({
             );
           })
         )}
+        {quickReplyFollowThrough && !isSearching &&
+          !renderedMessages.some((item) => item.type === "message" && item.id === quickReplyFollowThrough.sourceId) && (
+            <QuickReplyFollowThrough followThrough={quickReplyFollowThrough} earlier />
+          )}
         {newestFirst && loadOlderButton}
       </div>
 

@@ -13,7 +13,8 @@ REVOKE ALL ON TABLE public.public_link_revocations
   FROM PUBLIC, anon, authenticated, service_role;
 
 -- Cached quick replies are private to the server, even after fixture-wide grants.
-REVOKE ALL ON TABLE public.admin_quick_reply_generations FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.admin_quick_reply_generations, public.admin_quick_reply_follow_through
+  FROM PUBLIC, anon, authenticated;
 
 -- Preserve the UCAT runtime boundaries restored by
 -- 20260902060000_restore_ucat_runtime_read_privileges.sql. The blanket local

@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path to public, extensions;
-select plan(7);
+select plan(9);
 
 select ok(not has_function_privilege('authenticated', 'public.reserve_admin_quick_reply(text,text)', 'EXECUTE'),
   'portal clients cannot reserve billable model calls via PostgREST');
@@ -10,6 +10,9 @@ select ok(not has_table_privilege('authenticated', 'public.admin_quick_reply_gen
 
 select ok((select relrowsecurity from pg_class where oid = 'public.admin_quick_reply_generations'::regclass),
   'the interpretation table also enforces row-level security');
+
+select ok(not has_table_privilege('authenticated', 'public.admin_quick_reply_follow_through', 'SELECT'),
+  'ordinary authenticated clients cannot read retained promises');
 
 set local role service_role;
 select is(reserve_admin_quick_reply(repeat('a', 64), repeat('b', 64))->>'status',
@@ -30,6 +33,12 @@ end;
 $fill$;
 select is(reserve_admin_quick_reply(repeat('c', 64), repeat('b', 64))->>'status',
   'limited', 'a thread cannot reserve more than 12 calls in an hour');
+
+insert into public.admin_quick_reply_follow_through
+  (scope_hash, source_id, source_at, student_id, session_id, kind)
+values (repeat('b', 64), 'fixture-promise', now(), gen_random_uuid(), gen_random_uuid(), 'replacement');
+select is((select source_id from public.admin_quick_reply_follow_through where scope_hash = repeat('b', 64)),
+  'fixture-promise', 'promise evidence is retained independently of the generation attempt');
 
 reset role;
 select * from finish();

@@ -19,7 +19,7 @@ const interpretation: Interpretation = {
   action: { kind: "absence", studentId: "student", sessionId: "original" },
   followThrough: {
     sourceId: "promise", studentId: "student", sessionId: "original",
-    kind: "replacement", promisedAt: "2026-12-05T00:00:00+10:30",
+    kind: "replacement", promisedAt: "2026-12-05T00:00:00+10:30", promisedClass: null,
   },
 };
 
@@ -48,6 +48,20 @@ describe("quick-reply review", () => {
       action: null,
       followThrough: { state: "confirm" },
     });
+  });
+
+  it("flags an incorrect class even when its start time matches the promise", () => {
+    const checked = reviewSuggestions({
+      ...base,
+      sessions: [{
+        ...base.sessions[0], absenceRecorded: true,
+        replacementAt: "2026-12-04T13:30:00Z", replacementLabel: "Methods Blue",
+      }],
+    }, {
+      ...interpretation,
+      followThrough: { ...interpretation.followThrough!, promisedClass: "Methods Green" },
+    });
+    expect(checked.followThrough).toMatchObject({ state: "mismatch", reply: null });
   });
 
   it("uses an existing enquiry when the same source has already been captured", () => {

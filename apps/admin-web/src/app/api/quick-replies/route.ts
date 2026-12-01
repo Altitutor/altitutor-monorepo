@@ -3,6 +3,7 @@ import { z } from "zod";
 import { getAdminAiClient } from "@/features/admin-ai/server/settings";
 import { emptySuggestions, reviewSuggestions } from "@/features/quick-replies/suggestions";
 import { loadQuickReplyContext } from "@/features/quick-replies/server/context";
+import { reconcileFollowThrough } from "@/features/quick-replies/server/follow-through";
 import { generateOnce } from "@/features/quick-replies/server/generations";
 import { interpretThread } from "@/features/quick-replies/server/interpret";
 
@@ -38,14 +39,14 @@ export async function POST(request: Request) {
   const { target, includeReply, draft } = parsed.data;
   try {
     const context = await loadQuickReplyContext(db, target);
-    if (!context?.source || (!includeReply && !draft && !context.outboundId)) return NextResponse.json(emptySuggestions, { headers });
+    if (!context) return NextResponse.json(emptySuggestions, { headers });
     const scope = JSON.stringify([target.kind, target.id]);
     const interpretation = await interpretThread(context, draft, (input, generate) => generateOnce(scope, input, generate));
     const suggestions = reviewSuggestions(context, interpretation);
     const awaitingReply = context.messages.at(-1)?.direction === "inbound";
     if (draft || !includeReply || !awaitingReply) suggestions.reply = null;
     if (!draft && !awaitingReply) suggestions.action = null;
-    if (draft) suggestions.followThrough = null;
+    suggestions.followThrough = !draft ? await reconcileFollowThrough(db, scope, context, interpretation.followThrough) : null;
     return NextResponse.json(suggestions, { headers });
   } catch {
     return NextResponse.json({ error: "Suggestions are temporarily unavailable." }, { status: 503, headers });

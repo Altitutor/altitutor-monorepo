@@ -10,6 +10,7 @@ jest.mock("@/features/admin-ai/server/settings", () => ({ getAdminAiClient: jest
 jest.mock("@/features/quick-replies/server/context", () => ({ loadQuickReplyContext: jest.fn() }));
 jest.mock("@/features/quick-replies/server/interpret", () => ({ interpretThread: jest.fn() }));
 jest.mock("@/features/quick-replies/server/generations", () => ({ generateOnce: jest.fn() }));
+jest.mock("@/features/quick-replies/server/follow-through", () => ({ reconcileFollowThrough: jest.fn().mockResolvedValue(null) }));
 
 const target = { kind: "email", id: "fictional-thread" };
 const context = {
@@ -68,4 +69,13 @@ it("uses a typed draft for the action without generating a replacement draft or 
   const response = await POST(request({ target, includeReply: true, draft: "I'll book the trial." }));
   expect(interpretThread).toHaveBeenCalledWith(context, "I'll book the trial.", expect.any(Function));
   await expect(response.json()).resolves.toMatchObject({ reply: null, followThrough: null });
+});
+
+
+it("keeps an action on a read inbound thread while leaving the composer preview empty", async () => {
+  const response = await POST(request({ target, includeReply: false }));
+  await expect(response.json()).resolves.toMatchObject({
+    action: { kind: "enquiry", source: { kind: "email", id: "incoming" } },
+    reply: null,
+  });
 });

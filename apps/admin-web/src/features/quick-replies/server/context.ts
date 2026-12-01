@@ -14,12 +14,14 @@ export type Correspondence = {
   direction: "inbound" | "outbound";
   at: string;
   text: string;
+  recipients?: string[];
 };
 type Thread = {
   messages: Correspondence[];
   studentIds: string[];
   parentIds: string[];
   contactId: string | null;
+  replyAddress?: string;
   meetingContact: BookMeetingContact;
 };
 
@@ -38,7 +40,6 @@ async function emailThread(target: Extract<ThreadTarget, { kind: "email" }>): Pr
   if (!thread) return null;
   const links = thread.links.filter((link) => link.recordType === "student" || link.recordType === "parent" || link.recordType === "staff");
   const studentIds = links.filter(({ recordType }) => recordType === "student").map(({ recordId }) => recordId);
-  const parentIds = links.filter(({ recordType }) => recordType === "parent").map(({ recordId }) => recordId);
   const direct = links.filter(({ source }) => source === "direct");
   const person = direct.length === 1 ? direct[0] : links.length === 1 ? links[0] : null;
   let meetingContact: BookMeetingContact = null;
@@ -54,10 +55,15 @@ async function emailThread(target: Extract<ThreadTarget, { kind: "email" }>): Pr
     const outbound = message.sender.trim().toLowerCase() === mailbox;
     const at = outbound ? message.sentAt : message.receivedAt;
     const text = stripHistory(message.bodyText);
-    if (!at || !text) return [];
-    return [{ id: message.id, direction: outbound ? "outbound" : "inbound", at, text: text.slice(0, 1400) }];
+    if (!at) return [];
+    return [{
+      id: message.id, direction: outbound ? "outbound" : "inbound", at, text: text.slice(0, 1400),
+      recipients: outbound ? message.to.map((address) => address.trim().toLowerCase()) : undefined,
+    }];
   }).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).slice(-12);
-  return { messages, studentIds, parentIds, contactId: null, meetingContact };
+  const latestIncoming = messages.findLast(({ direction }) => direction === "inbound");
+  const replyAddress = thread.messages.find(({ id }) => id === latestIncoming?.id)?.sender.trim().toLowerCase();
+  return { messages, studentIds, parentIds: [], contactId: null, replyAddress, meetingContact };
 }
 
 async function messageThread(db: AdminClient, target: Exclude<ThreadTarget, { kind: "email" }>): Promise<Thread | null> {
@@ -70,10 +76,10 @@ async function messageThread(db: AdminClient, target: Exclude<ThreadTarget, { ki
   if (conversations.error) throw conversations.error;
   if (!conversations.data.length) return null;
   const result = await db.from("messages")
-    .select("id,body,direction,created_at,received_at,sent_at,delivered_at,from_number_e164")
+    .select("id,body,direction,created_at,received_at,sent_at,delivered_at,from_number_e164,to_number_e164")
     .in("conversation_id", conversations.data.map(({ id }) => id))
     .eq("is_reaction", false)
-    .not("status", "in", "(SCHEDULED,QUEUED,FAILED,UNDELIVERED,CANCELED,CANCELLED,PAUSED)")
+    .not("status", "in", "(SCHEDULED,QUEUED,SENDING,PENDING,AMBIGUOUS,FAILED,UNDELIVERED,CANCELED,CANCELLED,PAUSED)")
     .order("created_at", { ascending: false, nullsFirst: false }).order("id").limit(18);
   if (result.error) throw result.error;
 
@@ -83,7 +89,10 @@ async function messageThread(db: AdminClient, target: Exclude<ThreadTarget, { ki
       ? message.sent_at ?? message.delivered_at
       : message.received_at ?? message.created_at;
     const text = message.body.trim();
-    return at && text ? [{ id: message.id, direction: outbound ? "outbound" : "inbound", at, text: text.slice(0, 1400) }] : [];
+    return at ? [{
+      id: message.id, direction: outbound ? "outbound" : "inbound", at, text: text.slice(0, 1400),
+      recipients: outbound && !conversations.data[0].is_group_chat ? [message.to_number_e164] : undefined,
+    }] : [];
   }).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).slice(-12);
   const contactId = conversations.data[0].is_group_chat ? null : conversations.data[0].contact_id;
   const contactSelect = "id,student_id,parent_id,staff_id,phone_e164,staff(role)" as const;
@@ -107,6 +116,7 @@ async function messageThread(db: AdminClient, target: Exclude<ThreadTarget, { ki
     studentIds: contact?.student_id ? [contact.student_id] : [],
     parentIds: contact?.parent_id ? [contact.parent_id] : [],
     contactId: contact?.id ?? null,
+    replyAddress: conversations.data[0].is_group_chat ? undefined : handle ?? undefined,
     meetingContact,
   };
 }
@@ -125,19 +135,20 @@ async function linkedStudents(db: AdminClient, thread: Thread): Promise<Student[
   return data.map(({ id, first_name, last_name }) => ({ id, name: [first_name, last_name].filter(Boolean).join(" ") }));
 }
 
-async function studentSessions(db: AdminClient, students: Student[], at: Date): Promise<Session[]> {
+export async function studentSessions(db: AdminClient, students: Student[], at: Date, originalId?: string): Promise<Session[]> {
   if (!students.length) return [];
-  const result = await db.from("sessions_students")
-    .select("student_id,planned_absence,is_credited,is_rescheduled,rescheduled_sessions_students_id,session:sessions!inner(id,start_at,deleted_at,status,short_name,subjects(name),classes(subjects(name)))")
+  const query = db.from("sessions_students")
+    .select("student_id,planned_absence,is_credited,is_rescheduled,rescheduled_at,rescheduled_sessions_students_id,session:sessions!inner(id,start_at,deleted_at,status,short_name,subjects(name),classes(subjects(name)))")
     .in("student_id", students.map(({ id }) => id))
-    .is("session.deleted_at", null).is("session.calendar_tombstone_until", null).eq("session.status", "ACTIVE")
-    .gte("session.start_at", formatISO(addDays(at, -7)))
-    .lte("session.start_at", formatISO(addDays(at, 14)))
-    .limit(40);
+    .is("session.deleted_at", null).is("session.calendar_tombstone_until", null).eq("session.status", "ACTIVE");
+  const result = originalId
+    ? await query.eq("session_id", originalId).limit(1)
+    : await query.gte("session.start_at", formatISO(addDays(at, -7)))
+      .lte("session.start_at", formatISO(addDays(at, 14))).limit(40);
   if (result.error) throw result.error;
   const replacementIds = result.data.flatMap((row) => row.rescheduled_sessions_students_id ? [row.rescheduled_sessions_students_id] : []);
   const replacements = replacementIds.length
-    ? await db.from("sessions_students").select("id,student_id,planned_absence,session:sessions!inner(start_at,deleted_at,status)")
+    ? await db.from("sessions_students").select("id,student_id,planned_absence,session:sessions!inner(start_at,deleted_at,status,short_name,long_name,subjects(name),classes(long_name,short_name,cohort_label,subjects(name)))")
       .in("id", replacementIds).is("session.deleted_at", null).is("session.calendar_tombstone_until", null).eq("session.status", "ACTIVE")
     : null;
   if (replacements?.error) throw replacements.error;
@@ -152,6 +163,9 @@ async function studentSessions(db: AdminClient, students: Student[], at: Date): 
       subject: row.session.subjects?.name ?? row.session.classes?.subjects?.name ?? row.session.short_name ?? "Session",
       absenceRecorded: row.planned_absence || row.is_credited || row.is_rescheduled,
       replacementAt: replacement?.session.start_at ?? null,
+      replacementLabel: replacement?.session.classes?.long_name ?? replacement?.session.classes?.short_name ?? replacement?.session.classes?.cohort_label ?? replacement?.session.long_name ?? replacement?.session.short_name ?? null,
+      replacementSubject: replacement?.session.subjects?.name ?? replacement?.session.classes?.subjects?.name ?? null,
+      replacementRecordedAt: row.rescheduled_at,
     }];
   });
 }
@@ -181,7 +195,9 @@ async function readEnquiry(db: AdminClient, source: Source | null, thread: Threa
   const validSource = enquirySource.safeParse(sourceResult.data).data;
   const receipt = enquiryReceipt.safeParse(receiptResult.data?.result).data;
   if (receipt?.journeyIds.length) {
-    return { eligible: Boolean(validSource), journeyId: receipt.journeyIds[0], trialBooked: await hasBookedTrial(db, receipt.journeyIds[0]) };
+    const readiness = await Promise.all(receipt.journeyIds.map((journeyId) => hasBookedTrial(db, journeyId)));
+    const pending = receipt.journeyIds.find((_, index) => !readiness[index]);
+    return { eligible: Boolean(validSource), journeyId: pending ?? receipt.journeyIds[0], trialBooked: !pending };
   }
   if (!validSource) return null;
   const contactId = validSource.contactId ?? thread.contactId;
@@ -217,7 +233,7 @@ export async function loadQuickReplyContext(db: AdminClient, target: ThreadTarge
   ]);
   const proximity = (value: string) => Math.abs(Date.parse(value) - at.valueOf());
   sessions.sort((a, b) => proximity(a.startsAt) - proximity(b.startsAt) || a.id.localeCompare(b.id));
-  const meetingOptions = getBookMeetingOptions(thread.meetingContact).map(({ kind }) => kind);
+  const meetingOptions = getBookMeetingOptions(thread.meetingContact).filter(({ requiresPhoneOwner }) => !requiresPhoneOwner).map(({ kind }) => kind);
   return {
     ...thread,
     students,
