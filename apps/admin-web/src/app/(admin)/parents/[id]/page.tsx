@@ -180,6 +180,7 @@ export default function ParentDetailPage(props: { params: Promise<{ id: string }
         <FormResponseCommands record={{ type: "parent", id: parent.id, title: `${parent.first_name ?? ""} ${parent.last_name ?? ""}`.trim() }} />
         <ActionsMenu
           type="parent"
+          emailRecipient={parent.email}
           students={students.map((student) => ({ id: student.id, name: `${student.first_name ?? ""} ${student.last_name ?? ""}`.trim() }))}
           onEditDetails={editFlow.startEdit}
           entityId={parent.id}

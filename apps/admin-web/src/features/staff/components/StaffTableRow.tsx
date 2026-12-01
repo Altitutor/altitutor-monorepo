@@ -251,6 +251,7 @@ export const StaffTableRow = memo(function StaffTableRow({
         <ActionsMenu
           menuOnly
           type="staff"
+          emailRecipient={staff.email}
           entityId={staff.id}
           copyTagDisplayText={`${staff.first_name || ''} ${staff.last_name || ''}`.trim()}
           onOpenInPage={() => {
