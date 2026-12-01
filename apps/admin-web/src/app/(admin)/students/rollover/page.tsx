@@ -1,3 +1,5 @@
-import { SubjectRolloverPage } from '@/features/subject-rollover/SubjectRolloverPage';
+import { redirect } from 'next/navigation';
 
-export default SubjectRolloverPage;
+export default function LegacySubjectRolloverPage() {
+  redirect('/settings/year-rollover');
+}

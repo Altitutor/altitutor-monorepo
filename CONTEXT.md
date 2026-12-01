@@ -37,7 +37,7 @@
   _Avoid_: Inactive student, archived Student, deleted Student
 
 - **Subject prerequisite** — The optional subject that precedes a subject in the end-of-year progression. Several subjects can follow the same prerequisite.
-- **End-of-year rollover** — An AdminStaff-initiated review of subject progression for active in-person Students. The source year determines which class enrolments are considered. AdminStaff confirm the next subject for each progression before applying the next year's subject assignments; class placement remains a separate action.
+- **End-of-year rollover** — An AdminStaff-initiated review of subject progression for active in-person Students. The source year determines which class enrolments are considered. AdminStaff confirm the next subjects for each progression before applying the next year's subject assignments; class placement remains a separate action.
 
 - **Online product signup** — A Product app's product-specific process for establishing an online relationship with a Student. Completing the signup activates that online relationship; creating an auth user or an incomplete Student profile does not.
   _Avoid_: Account creation, In-person registration, first login

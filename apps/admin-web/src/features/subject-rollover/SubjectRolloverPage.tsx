@@ -1,18 +1,20 @@
 'use client';
 
+import { Check } from 'lucide-react';
 import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
-  AlertDialogTrigger, Button, Input, Label, Table, TableBody, TableCell,
+  AlertDialogTrigger, Button, Input, Label, Popover, PopoverContent, PopoverTrigger,
+  SearchableSelectFieldTrigger, SearchableSelectInline, Table, TableBody, TableCell,
   TableHead, TableHeader, TableRow,
 } from '@altitutor/ui';
 import { insetAdminPageHeaderClass } from '@/shared/components/adminPageHeaderStyle';
 import {
   applySubjectRollover, previewSubjectRollover, type SubjectRolloverChoice,
-  type SubjectRolloverRow,
+  type RolloverSubject, type SubjectRolloverRow,
 } from './api/subjectRollover';
 
 const currentYear = () => Number(new Intl.DateTimeFormat('en-AU', {
@@ -22,11 +24,70 @@ const currentYear = () => Number(new Intl.DateTimeFormat('en-AU', {
 const rowKey = (row: SubjectRolloverRow) => `${row.studentId}/${row.sourceSubjectId ?? ''}`;
 const selectClassName = 'h-9 rounded-md border border-input bg-background px-3 text-sm';
 
+type SubjectDecision = RolloverSubject[] | 'skip';
+
+function RolloverSubjectPicker({
+  row, decision, disabled, onChange,
+}: {
+  row: SubjectRolloverRow;
+  decision: SubjectDecision;
+  disabled: boolean;
+  onChange: (decision: SubjectDecision) => void;
+}) {
+  const selected = decision === 'skip' ? [] : decision;
+  const label = decision === 'skip' ? 'Skipped this run'
+    : selected.length ? selected.map((subject) => subject.name).join(', ') : 'Choose subjects';
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Popover>
+        <PopoverTrigger asChild>
+          <SearchableSelectFieldTrigger
+            aria-label={`Next subjects for ${row.studentName}, ${row.sourceSubjectName}. ${label}`}
+            disabled={disabled}
+            className="max-w-80"
+            title={label}
+          >
+            <span className="truncate">{label}</span>
+          </SearchableSelectFieldTrigger>
+        </PopoverTrigger>
+        <PopoverContent align="start" className="w-80 max-w-[calc(100vw-2rem)] p-0">
+          <SearchableSelectInline<RolloverSubject>
+            items={row.nextSubjects}
+            value={selected}
+            onValueChange={onChange}
+            getItemId={(subject) => subject.id}
+            getItemLabel={(subject) => subject.name}
+            searchPlaceholder="Search next subjects"
+            renderItem={(subject, isSelected) => (
+              <>
+                <Check aria-hidden="true" className={`h-4 w-4 shrink-0 ${isSelected ? 'opacity-100' : 'opacity-0'}`} />
+                <span>{subject.name}</span>
+                {isSelected && <span className="sr-only">Selected</span>}
+              </>
+            )}
+            multiSelect
+          />
+        </PopoverContent>
+      </Popover>
+      {decision !== 'skip' && (
+        <Button
+          type="button" variant="ghost" size="sm" disabled={disabled}
+          aria-label={`Skip ${row.sourceSubjectName} for ${row.studentName} this run`}
+          onClick={() => onChange('skip')}
+        >
+          Skip this run
+        </Button>
+      )}
+    </div>
+  );
+}
+
 export function SubjectRolloverPage() {
   const queryClient = useQueryClient();
   const [yearInput, setYearInput] = useState(() => String(currentYear()));
   const [plan, setPlan] = useState<{ year: number; rows: SubjectRolloverRow[] } | null>(null);
-  const [decisions, setDecisions] = useState<Record<string, string>>({});
+  const [decisions, setDecisions] = useState<Record<string, SubjectDecision>>({});
   const [studentFilter, setStudentFilter] = useState('');
   const [filter, setFilter] = useState('all');
   const [pending, setPending] = useState(false);
@@ -34,25 +95,29 @@ export function SubjectRolloverPage() {
   const [result, setResult] = useState('');
 
   const rows = plan?.rows ?? [];
-  const nextValue = (row: SubjectRolloverRow) =>
-    decisions[rowKey(row)] ?? (row.nextSubjects.length === 1 ? row.nextSubjects[0].id : '');
-  const needsChoice = (row: SubjectRolloverRow) =>
-    !row.appliedSubjectId && row.nextSubjects.length > 1 && nextValue(row) === '';
+  const decisionFor = (row: SubjectRolloverRow): SubjectDecision =>
+    decisions[rowKey(row)] ?? (row.nextSubjects.length === 1 ? row.nextSubjects : []);
+  const needsChoice = (row: SubjectRolloverRow) => {
+    const decision = decisionFor(row);
+    return !row.appliedSubjects.length && row.nextSubjects.length > 0 && decision !== 'skip' && !decision.length;
+  };
   const unresolved = rows.filter(needsChoice).length;
   const choices = rows.flatMap<SubjectRolloverChoice>((row) => {
-    const selected = nextValue(row);
-    if (!row.sourceSubjectId || row.appliedSubjectId || !selected || selected === 'skip') return [];
-    return [{
+    const decision = decisionFor(row);
+    const sourceSubjectId = row.sourceSubjectId;
+    if (!sourceSubjectId || row.appliedSubjects.length || decision === 'skip' || !decision.length) return [];
+    const reviewedSubjectIds = row.nextSubjects.map((subject) => subject.id).sort();
+    return decision.map((subject) => ({
       student_id: row.studentId,
-      source_subject_id: row.sourceSubjectId,
-      next_subject_id: selected,
-      reviewed_subject_ids: row.nextSubjects.map((subject) => subject.id).sort(),
-    }];
+      source_subject_id: sourceSubjectId,
+      next_subject_id: subject.id,
+      reviewed_subject_ids: reviewedSubjectIds,
+    }));
   });
   const visibleRows = rows.filter((row) =>
     row.studentName.toLowerCase().includes(studentFilter.trim().toLowerCase()) &&
     (filter === 'all' || (filter === 'choices' && needsChoice(row)) ||
-      (filter === 'unmatched' && !row.appliedSubjectId && row.nextSubjects.length === 0)),
+      (filter === 'unmatched' && !row.appliedSubjects.length && row.nextSubjects.length === 0)),
   );
 
   async function preview(event: FormEvent<HTMLFormElement>) {
@@ -95,7 +160,6 @@ export function SubjectRolloverPage() {
   return (
     <div className="space-y-6 p-4 md:p-6">
       <header className={insetAdminPageHeaderClass}>
-        <Link className="text-sm text-primary hover:underline" href="/students">Students</Link>
         <h1 className="text-2xl font-semibold">End of year rollover</h1>
         <p className="text-sm text-muted-foreground">
           Review next year’s subject assignments for active in-person students. Class placement is handled separately.
@@ -137,7 +201,7 @@ export function SubjectRolloverPage() {
                 <TableRow>
                   <TableHead>Student</TableHead>
                   <TableHead>{plan.year} subject</TableHead>
-                  <TableHead>{plan.year + 1} subject</TableHead>
+                  <TableHead>{plan.year + 1} subjects</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -151,22 +215,15 @@ export function SubjectRolloverPage() {
                     </TableCell>
                     <TableCell>{row.sourceSubjectName ?? 'No source-year class enrolment'}</TableCell>
                     <TableCell>
-                      {row.appliedSubjectId ? (
-                        <span>Applied{row.appliedSubjectName && ` · ${row.appliedSubjectName}`}</span>
+                      {row.appliedSubjects.length ? (
+                        <span>Applied · {row.appliedSubjects.map((subject) => subject.name ?? 'Deleted subject').join(', ')}</span>
                       ) : row.nextSubjects.length > 0 ? (
-                        <select
-                          aria-label={`Next subject for ${row.studentName}, ${row.sourceSubjectName}`}
-                          className={selectClassName}
+                        <RolloverSubjectPicker
+                          row={row}
+                          decision={decisionFor(row)}
                           disabled={pending}
-                          value={nextValue(row)}
-                          onChange={(event) => setDecisions((previous) => ({ ...previous, [rowKey(row)]: event.target.value }))}
-                        >
-                          {row.nextSubjects.length > 1 && <option value="">Choose a subject</option>}
-                          {row.nextSubjects.map((subject) => (
-                            <option key={subject.id} value={subject.id}>{subject.name}</option>
-                          ))}
-                          <option value="skip">Skip this run</option>
-                        </select>
+                          onChange={(decision) => setDecisions((previous) => ({ ...previous, [rowKey(row)]: decision }))}
+                        />
                       ) : (
                         <span className="text-muted-foreground">Review separately</span>
                       )}
@@ -180,7 +237,7 @@ export function SubjectRolloverPage() {
             </Table>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="sticky bottom-4 z-10 mx-auto flex w-fit max-w-full flex-wrap items-center gap-3 rounded-xl border bg-popover p-3 text-popover-foreground shadow-lg">
             <AlertDialog>
               <AlertDialogTrigger asChild>
                 <Button disabled={pending || unresolved > 0 || choices.length === 0}>Apply rollover</Button>

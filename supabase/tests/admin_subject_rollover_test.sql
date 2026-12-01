@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(15);
+SELECT plan(18);
 
 SELECT set_config('test.rollover_year', (extract(year FROM now() AT TIME ZONE 'Australia/Adelaide')::int - 1)::text, true);
 
@@ -86,19 +86,41 @@ SELECT throws_ok(
   'a suggestion that became ambiguous must be reviewed again'
 );
 
+SELECT set_config('test.rollover_choices',
+  (current_setting('test.rollover_choice')::jsonb ||
+    jsonb_set(current_setting('test.rollover_choice')::jsonb, '{0,next_subject_id}',
+      '"f4900000-0000-4000-8000-000000000002"'))::text, true);
+
+SELECT throws_ok(
+  $$SELECT public.apply_subject_rollover(current_setting('test.rollover_year')::int,
+      current_setting('test.rollover_choices')::jsonb || current_setting('test.rollover_choice')::jsonb)$$,
+  '22023', 'Each selected successor must be valid and selected only once.', 'one successor cannot be submitted twice'
+);
 SELECT is(public.apply_subject_rollover(current_setting('test.rollover_year')::int,
-  current_setting('test.rollover_choice')::jsonb), 1, 'staff can confirm the selected successor');
+  current_setting('test.rollover_choices')::jsonb), 2, 'staff can confirm both successors for the same prerequisite');
 SELECT is(public.apply_subject_rollover(current_setting('test.rollover_year')::int,
-  current_setting('test.rollover_choice')::jsonb), 0, 'retrying the same rollover is idempotent');
+  jsonb_build_array(current_setting('test.rollover_choices')::jsonb->1, current_setting('test.rollover_choices')::jsonb->0)),
+  0, 'retrying the same selections in another order is idempotent');
+SELECT throws_ok(
+  $$SELECT public.apply_subject_rollover(current_setting('test.rollover_year')::int,
+      current_setting('test.rollover_choice')::jsonb)$$,
+  '40001', 'The rollover preview is out of date. Refresh it and review your choices again.',
+  'retrying only part of the applied selection is rejected'
+);
 SELECT is((
-  SELECT row->>'appliedSubjectId'
+  SELECT jsonb_array_length(row->'appliedSubjects')
   FROM jsonb_array_elements(public.preview_subject_rollover(current_setting('test.rollover_year')::int)) row
   WHERE row->>'studentId' = 'f4900000-0000-4000-8000-000000000011'
-), 'f4900000-0000-4000-8000-000000000003', 'future reviews show the applied successor');
-SELECT ok(EXISTS (
-  SELECT 1 FROM public.students_subjects WHERE student_id = 'f4900000-0000-4000-8000-000000000011'
-  AND subject_id = 'f4900000-0000-4000-8000-000000000003'
-), 'the chosen successor is assigned to the student');
+), 2, 'future reviews show both applied successors on one row');
+SELECT ok((
+  SELECT (row->'appliedSubjects') @> '[{"id":"f4900000-0000-4000-8000-000000000002"},{"id":"f4900000-0000-4000-8000-000000000003"}]'::jsonb
+  FROM jsonb_array_elements(public.preview_subject_rollover(current_setting('test.rollover_year')::int)) row
+  WHERE row->>'studentId' = 'f4900000-0000-4000-8000-000000000011'
+), 'the preview retains the IDs of all chosen subjects');
+SELECT is((
+  SELECT count(*)::integer FROM public.students_subjects WHERE student_id = 'f4900000-0000-4000-8000-000000000011'
+  AND subject_id IN ('f4900000-0000-4000-8000-000000000002', 'f4900000-0000-4000-8000-000000000003')
+), 2, 'both chosen successors are assigned to the student');
 SELECT is((SELECT status::text FROM public.students WHERE id = 'f4900000-0000-4000-8000-000000000011'),
   'ACTIVE', 'a continuing in-person relationship remains active');
 

@@ -9,11 +9,12 @@ const previewSchema = z.array(z.object({
   sourceSubjectId: z.guid().nullable(),
   sourceSubjectName: z.string().nullable(),
   nextSubjects: z.array(z.object({ id: z.guid(), name: z.string() })),
-  appliedSubjectId: z.guid().nullable(),
-  appliedSubjectName: z.string().nullable(),
+  appliedSubjects: z.array(z.object({ id: z.guid(), name: z.string().nullable() })),
 }));
 
 export type SubjectRolloverRow = z.infer<typeof previewSchema>[number];
+
+export type RolloverSubject = SubjectRolloverRow['nextSubjects'][number];
 
 export type SubjectRolloverChoice = {
   student_id: string;
