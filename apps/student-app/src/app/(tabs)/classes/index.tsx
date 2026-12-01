@@ -36,18 +36,21 @@ export default function ClassesScreen() {
   const { hidden, reveal } = useCalendarFilters();
   const [mode, setMode] = useState<CalendarMode>(1);
   const [anchor, setAnchor] = useState(() => parseCalendarDate(date) ?? new Date());
+  const [agendaWindow, setAgendaWindow] = useState({ earlier: 0, later: 0 });
   const [jump, setJump] = useState<CalendarJump>({ key: 0, minute: DEFAULT_MINUTE });
   const [sessionToOpen, setSessionToOpen] = useState<{ id: string; cancelledAt?: string } | null>(null);
   const lastLink = useRef<string | null>(null);
   const linkedSession = useSessionDetail(sessionId ?? '');
   const weekStart = startOfAdelaideWeek(anchor).toISOString();
+  const earlierDays = mode === 'list' ? agendaWindow.earlier : 0;
+  const laterDays = mode === 'list' ? agendaWindow.later : 0;
   const range = useMemo(() => {
     const monday = new Date(weekStart);
     return {
-      from: startOfAdelaideDay(addAdelaideDays(monday, -21)).toISOString(),
-      to: startOfAdelaideDay(addAdelaideDays(monday, 42)).toISOString(),
+      from: startOfAdelaideDay(addAdelaideDays(monday, -21 - earlierDays)).toISOString(),
+      to: startOfAdelaideDay(addAdelaideDays(monday, 42 + laterDays)).toISOString(),
     };
-  }, [weekStart]);
+  }, [earlierDays, laterDays, weekStart]);
   const sessions = useCalendarSessions(range.from, range.to);
   const interviews = useCalendarInterviews(range.from, range.to);
   const items = useMemo<CalendarItem[]>(() => {
@@ -72,6 +75,7 @@ export default function ClassesScreen() {
 
   const moveTo = useCallback((day: Date, minute: number) => {
     setAnchor(day);
+    setAgendaWindow({ earlier: 0, later: 0 });
     setJump((current) => ({ key: current.key + 1, minute }));
   }, []);
   const shift = useCallback((days: number) => setAnchor((current) => addAdelaideDays(current, days)), []);
@@ -137,8 +141,9 @@ export default function ClassesScreen() {
           items={items}
           loading={loading}
           onOpen={openEvent}
-          onLoadEarlier={() => moveTo(addAdelaideDays(anchor, -28), DEFAULT_MINUTE)}
-          onLoadLater={() => moveTo(addAdelaideDays(anchor, 35), DEFAULT_MINUTE)}
+          loadingRange={sessions.isFetching}
+          onLoadEarlier={() => setAgendaWindow((window) => ({ ...window, earlier: window.earlier + 28 }))}
+          onLoadLater={() => setAgendaWindow((window) => ({ ...window, later: window.later + 28 }))}
         />
       ) : (
         <>

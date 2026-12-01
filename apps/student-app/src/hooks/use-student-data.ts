@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { applyNotificationPatch } from '@/features/notifications/inbox';
 import { studentApi, type NotificationPatch, type StudentNotification } from '@/lib/student-api';
@@ -17,6 +17,7 @@ export function useCalendarSessions(fromIso: string, toIso: string) {
   return useQuery({
     queryKey: ['student', 'calendar', fromIso, toIso],
     queryFn: () => studentApi.listCalendarSessions(fromIso, toIso),
+    placeholderData: keepPreviousData,
   });
 }
 

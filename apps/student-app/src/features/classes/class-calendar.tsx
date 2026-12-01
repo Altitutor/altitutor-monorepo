@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
 import Animated from 'react-native-reanimated';
 
@@ -100,18 +100,20 @@ export function WeekStrip({ anchor, span, onSelect }: {
   );
 }
 
-export function SessionList({ anchor, jumpKey, items, loading, onOpen, onLoadEarlier, onLoadLater }: {
+export function SessionList({ anchor, jumpKey, items, loading, onOpen, loadingRange, onLoadEarlier, onLoadLater }: {
   anchor: Date;
   jumpKey: number;
   items: CalendarItem[];
   loading: boolean;
   onOpen: (item: CalendarItem) => void;
+  loadingRange: boolean;
   onLoadEarlier: () => void;
   onLoadLater: () => void;
 }) {
   const theme = useTheme();
   const scroller = useRef<ScrollView>(null);
   const offsets = useRef(new Map<string, number>());
+  const dragStart = useRef<number | null>(null);
   const target = adelaideDateKey(anchor);
   const todo = useRef<string | null>(target);
   const [viewportHeight, setViewportHeight] = useState(0);
@@ -141,10 +143,23 @@ export function SessionList({ anchor, jumpKey, items, loading, onOpen, onLoadEar
     return () => cancelAnimationFrame(frame);
   }, [jumpKey, loading, target]);
 
+  function extendRange(event: NativeSyntheticEvent<NativeScrollEvent>) {
+    const { contentOffset, layoutMeasurement, contentSize } = event.nativeEvent;
+    const start = dragStart.current;
+    if (start === null || loadingRange) return;
+    if (contentOffset.y < start - 10 && contentOffset.y < 104) {
+      dragStart.current = null;
+      onLoadEarlier();
+    } else if (contentOffset.y > start + 10 && contentOffset.y + layoutMeasurement.height > contentSize.height - 120) {
+      dragStart.current = null;
+      onLoadLater();
+    }
+  }
+
   if (loading) return <AgendaSkeleton />;
 
   const children: ReactNode[] = [
-    <RangeButton key="earlier" label="Earlier days" onPress={onLoadEarlier} />,
+    <RangeButton key="earlier" label="Earlier days" disabled={loadingRange} onPress={onLoadEarlier} />,
   ];
   const stickyHeaderIndices: number[] = [];
   for (const [key, dayItems] of groups) {
@@ -197,12 +212,16 @@ export function SessionList({ anchor, jumpKey, items, loading, onOpen, onLoadEar
       </View>,
     );
   }
-  children.push(<RangeButton key="later" label="Later days" onPress={onLoadLater} />);
+  children.push(<RangeButton key="later" label="Later days" disabled={loadingRange} onPress={onLoadLater} />);
 
   return (
     <ScrollView
       ref={scroller}
       style={{ flex: 1 }}
+      maintainVisibleContentPosition={{ minIndexForVisible: 1 }}
+      onScrollBeginDrag={({ nativeEvent }) => { dragStart.current = nativeEvent.contentOffset.y; }}
+      onScrollEndDrag={extendRange}
+      onMomentumScrollEnd={extendRange}
       onLayout={(event) => setViewportHeight(event.nativeEvent.layout.height)}
       contentInsetAdjustmentBehavior="never"
       contentContainerStyle={{ paddingBottom: Math.max(110, viewportHeight - 85) }}
@@ -212,10 +231,10 @@ export function SessionList({ anchor, jumpKey, items, loading, onOpen, onLoadEar
   );
 }
 
-function RangeButton({ label, onPress }: { label: string; onPress: () => void }) {
+function RangeButton({ label, onPress, disabled }: { label: string; onPress: () => void; disabled: boolean }) {
   const theme = useTheme();
   return (
-    <Pressable accessibilityRole="button" onPress={withHaptic(onPress)} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 18 }}>
+    <Pressable accessibilityRole="button" disabled={disabled} onPress={withHaptic(onPress)} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 18 }}>
       <Text style={{ color: theme.primary, fontWeight: '600' }}>{label}</Text>
     </Pressable>
   );

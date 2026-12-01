@@ -68,9 +68,12 @@ $$;
 CREATE FUNCTION private.student_schedule_label(p_session public.sessions)
 RETURNS text LANGUAGE sql STABLE SET search_path = ''
 AS $$
-  SELECT COALESCE(NULLIF(p_session.short_name, ''), NULLIF(class.short_name, ''),
-    NULLIF(p_session.long_name, ''), NULLIF(class.long_name, ''),
-    NULLIF(subject.short_name, ''), subject.name, initcap(replace(p_session.type::text, '_', ' ')))
+  SELECT CASE
+    WHEN p_session.type = 'DRAFTING' THEN 'Drafting' || COALESCE(' for ' || NULLIF(subject.name, ''), '')
+    ELSE COALESCE(NULLIF(class.short_name, ''), NULLIF(class.long_name, ''),
+      NULLIF(p_session.short_name, ''), NULLIF(p_session.long_name, ''),
+      NULLIF(subject.short_name, ''), subject.name, initcap(replace(p_session.type::text, '_', ' ')))
+  END
   FROM (SELECT 1) source
   LEFT JOIN public.classes class ON class.id = p_session.class_id
   LEFT JOIN public.subjects subject ON subject.id = COALESCE(p_session.subject_id, class.subject_id)

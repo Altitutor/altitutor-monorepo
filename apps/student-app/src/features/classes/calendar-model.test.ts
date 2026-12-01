@@ -78,3 +78,11 @@ test('a quick flick or deliberate drag advances one snap interval', () => {
   assert.equal(calendarSwipeDirection(-24, 25, 300), 0);
   assert.equal(calendarSwipeDirection(-108, 850, 300), 1);
 });
+
+test('an overnight event occupies both day columns and stops at its true end', () => {
+  const item = { start: '2026-12-01T13:00:00Z', end: '2026-12-01T14:00:00Z' };
+  assert.deepEqual(calendarItemMinutes(item, '2026-12-01'), { startMin: 1410, endMin: 1440 });
+  assert.deepEqual(calendarItemMinutes(item, '2026-12-02'), { startMin: 0, endMin: 30 });
+  assert.equal(calendarItemMinutes(item, '2026-12-03'), null);
+  assert.equal(calendarItemMinutes({ ...item, end: '2026-12-01T13:30:00Z' }, '2026-12-02'), null);
+});

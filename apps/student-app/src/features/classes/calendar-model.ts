@@ -101,17 +101,21 @@ export function adelaideMinutes(value: Date): number {
   return ((hour === 24 ? 0 : hour) * 60) + minute;
 }
 
-export function calendarItemMinutes({ start, end }: { start: string; end: string | null }) {
+export function calendarItemMinutes({ start, end }: { start: string; end: string | null }, day?: string) {
   const startDate = new Date(start);
+  const startDay = adelaideDateKey(startDate);
   const endDate = end ? new Date(end) : null;
-  const startMin = adelaideMinutes(startDate);
-  let endMin = Math.min(DAY_MINUTES, startMin + 60);
-  if (endDate) {
-    endMin = adelaideDateKey(startDate) === adelaideDateKey(endDate)
-      ? Math.max(startMin + 1, adelaideMinutes(endDate))
-      : DAY_MINUTES;
-  }
-  return { startMin, endMin };
+  const endDay = endDate ? adelaideDateKey(endDate) : startDay;
+  const target = day ?? startDay;
+  if (target < startDay || target > endDay) return null;
+
+  const startMin = target === startDay ? adelaideMinutes(startDate) : 0;
+  if (!endDate) return { startMin, endMin: Math.min(DAY_MINUTES, startMin + 60) };
+  if (target !== endDay) return { startMin, endMin: DAY_MINUTES };
+
+  const endMin = adelaideMinutes(endDate);
+  if (target !== startDay && endMin === 0) return null;
+  return { startMin, endMin: Math.max(startMin + 1, endMin) };
 }
 
 export function calendarSwipeDirection(translation: number, velocity: number, width: number): -1 | 0 | 1 {

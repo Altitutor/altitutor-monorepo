@@ -39,7 +39,7 @@ SELECT ok((SELECT resolved_at IS NOT NULL FROM public.notifications
   WHERE notification_type = 'STUDENT_SESSION_REMINDER'
     AND metadata->>'sessionId' = 'df190000-0000-4000-8000-000000000001'),
   'a moved session resolves its previous reminder');
-SELECT ok((SELECT body LIKE 'DRAFTING% is now scheduled for % Adelaide time to %'
+SELECT ok((SELECT body LIKE 'Drafting for % is now scheduled for % Adelaide time to %'
   FROM public.notifications WHERE notification_type = 'STUDENT_SESSION_CHANGED'
     AND metadata->>'sessionId' = 'df190000-0000-4000-8000-000000000001'),
   'a time change includes the session name and its new time');

@@ -63,20 +63,21 @@ export function DayBoard({
   const first = visibleCalendarDays(anchor, span)[0];
   const index = calendarDayNumber(first);
   const today = adelaideDateKey(new Date());
-  const days = Array.from({ length: span + step * 2 }, (_, offset) => {
-    const date = addAdelaideDays(first, offset - step);
-    return { date, key: adelaideDateKey(date), visible: offset >= step && offset < step + span };
-  });
-  const eventsByDay = useMemo(() => {
-    const grouped = new Map<string, CalendarItem[]>();
-    for (const item of items) {
-      const key = adelaideDateKey(new Date(item.start));
-      const group = grouped.get(key);
-      if (group) group.push(item);
-      else grouped.set(key, [item]);
-    }
-    return grouped;
-  }, [items]);
+  const firstTime = first.getTime();
+  const days = useMemo(() => {
+    const start = new Date(firstTime);
+    return Array.from({ length: span + step * 2 }, (_, offset) => {
+      const date = addAdelaideDays(start, offset - step);
+      return { date, key: adelaideDateKey(date), visible: offset >= step && offset < step + span };
+    });
+  }, [firstTime, span, step]);
+  const eventsByDay = useMemo(() => new Map(days.map(({ key }) => [
+    key,
+    items.flatMap((item) => {
+      const minutes = calendarItemMinutes(item, key);
+      return minutes ? [{ item, ...minutes, id: item.id }] : [];
+    }),
+  ])), [days, items]);
 
   const { pan, position } = useCalendarPager(index, step, columnWidth * step, onShift);
   const datesStyle = useCalendarPageStyle(position, index, step, columnWidth * step);
@@ -239,16 +240,15 @@ function GridSkeleton({ minute, hourHeight, columnWidth }: {
   );
 }
 
-function DayColumn({ hourHeight, width, items, compact, visible, onOpen }: {
+function DayColumn({ hourHeight, width, items: events, compact, visible, onOpen }: {
   hourHeight: SharedValue<number>;
   width: number;
-  items: CalendarItem[];
+  items: { item: CalendarItem; startMin: number; endMin: number; id: string }[];
   compact: boolean;
   visible: boolean;
   onOpen: (item: CalendarItem) => void;
 }) {
   const theme = useTheme();
-  const events = items.map((item) => ({ item, ...calendarItemMinutes(item), id: item.id }));
   const positions = new Map(layoutDayEvents(events).map((placement) => [placement.id, placement]));
   return (
     <View
@@ -293,12 +293,12 @@ function GridEvent({ item, startMin, endMin, left, width, hourHeight, compact, o
     const top = GRID_INSET + startMin * hour / 60;
     return {
       transform: [{ translateY: top }],
-      height: Math.min((1440 - startMin) * hour / 60 + GRID_INSET, Math.max(24, (endMin - startMin) * hour / 60 - 2)),
+      height: Math.min((1440 - startMin) * hour / 60 + GRID_INSET, Math.max(compact ? 34 : 28, (endMin - startMin) * hour / 60 - 2)),
     };
   });
   const color = item.color ?? theme.accent;
   const fontSize = compact ? 9 : 11;
-  const timeStyle: TextStyle = { color: theme.textSecondary, fontSize, fontVariant: ['tabular-nums'] };
+  const timeStyle: TextStyle = { color: theme.textSecondary, fontSize, lineHeight: fontSize + 2, fontVariant: ['tabular-nums'] };
   const ends = item.end ? compact ? shortTime(item.end) : calendarTime(item.end) : null;
   const starts = compact ? shortTime(item.start) : calendarTime(item.start);
   return (
