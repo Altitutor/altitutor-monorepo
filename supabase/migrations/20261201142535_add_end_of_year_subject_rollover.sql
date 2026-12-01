@@ -41,7 +41,7 @@ CREATE TABLE private.subject_rollover_decisions (
   student_id uuid NOT NULL REFERENCES public.students(id) ON DELETE CASCADE,
   source_subject_id uuid NOT NULL,
   next_subject_id uuid NOT NULL,
-  applied_by uuid NOT NULL REFERENCES public.staff(id),
+  applied_by uuid REFERENCES public.staff(id) ON DELETE SET NULL,
   applied_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (source_year, student_id, source_subject_id)
 );
@@ -50,29 +50,41 @@ CREATE INDEX subject_rollover_decisions_student_idx ON private.subject_rollover_
 ALTER TABLE private.subject_rollover_decisions ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON private.subject_rollover_decisions FROM PUBLIC, anon, authenticated;
 
--- Find the subjects a student was still enrolled in at the end of their
--- source-year class, or at the end of December for a class spanning two years.
+-- Prefer the last active lesson in the source year as the cohort cutoff.
+-- A class whose sessions have not been materialised uses its local end date.
 CREATE FUNCTION private.subject_rollover_sources(p_source_year integer)
 RETURNS TABLE (student_id uuid, source_subject_id uuid)
 LANGUAGE sql STABLE SET search_path = ''
 AS $$
+  WITH source_classes AS (
+    SELECT class.id, class.subject_id, class.schedule_timezone,
+      GREATEST(class.session_start_date, make_date(p_source_year, 1, 1)) AS first_date,
+      LEAST(class.session_end_date, make_date(p_source_year, 12, 31)) AS last_date
+    FROM public.classes class
+    JOIN public.subjects subject ON subject.id = class.subject_id AND subject.deleted_at IS NULL
+    WHERE class.deleted_at IS NULL AND class.session_type = 'CLASS'
+      AND class.session_start_date <= make_date(p_source_year, 12, 31)
+      AND class.session_end_date >= make_date(p_source_year, 1, 1)
+  ), class_cutoffs AS MATERIALIZED (
+    SELECT class.id, class.subject_id,
+      COALESCE((
+        SELECT max(session.start_at)
+        FROM public.sessions session
+        WHERE session.class_id = class.id AND session.status = 'ACTIVE'
+          AND session.deleted_at IS NULL AND session.calendar_tombstone_until IS NULL
+          AND session.start_at >= (class.first_date::timestamp AT TIME ZONE class.schedule_timezone)
+          AND session.start_at < ((class.last_date + 1)::timestamp AT TIME ZONE class.schedule_timezone)
+      ), ((class.last_date + 1)::timestamp AT TIME ZONE class.schedule_timezone) - interval '1 microsecond')
+      AS cutoff
+    FROM source_classes class
+  )
   SELECT DISTINCT enrolment.student_id, class.subject_id
   FROM public.classes_students enrolment
-  JOIN public.classes class ON class.id = enrolment.class_id
+  JOIN class_cutoffs class ON class.id = enrolment.class_id
   JOIN public.students student ON student.id = enrolment.student_id
-  JOIN public.subjects subject ON subject.id = class.subject_id AND subject.deleted_at IS NULL
   WHERE student.status = 'ACTIVE' AND student.deleted_at IS NULL
-    AND class.deleted_at IS NULL AND class.subject_id IS NOT NULL
-    AND class.session_type = 'CLASS'
-    AND class.session_start_date <= make_date(p_source_year, 12, 31)
-    AND class.session_end_date >= make_date(p_source_year, 1, 1)
-    AND (enrolment.enrolled_at AT TIME ZONE class.schedule_timezone)::date
-      <= LEAST(class.session_end_date, make_date(p_source_year, 12, 31))
-    AND (
-      enrolment.unenrolled_at IS NULL
-      OR (enrolment.unenrolled_at AT TIME ZONE class.schedule_timezone)::date
-        >= LEAST(class.session_end_date, make_date(p_source_year, 12, 31))
-    );
+    AND enrolment.enrolled_at <= class.cutoff
+    AND (enrolment.unenrolled_at IS NULL OR enrolment.unenrolled_at > class.cutoff);
 $$;
 
 CREATE FUNCTION public.preview_subject_rollover(p_source_year integer)
@@ -147,8 +159,6 @@ BEGIN
   END IF;
 
   PERFORM pg_catalog.pg_advisory_xact_lock(490, p_source_year);
-  LOCK TABLE public.subjects IN SHARE MODE;
-
   -- Match the row lock taken by the normal class-enrolment and discontinuation operations.
   PERFORM 1 FROM public.students student
   JOIN (
@@ -156,9 +166,13 @@ BEGIN
   ) selected ON selected.student_id = student.id
   ORDER BY student.id FOR UPDATE OF student;
 
+  LOCK TABLE public.subjects IN SHARE MODE;
+
   IF EXISTS (
     SELECT 1
-    FROM jsonb_to_recordset(p_choices) AS choice(student_id uuid, source_subject_id uuid, next_subject_id uuid)
+    FROM jsonb_to_recordset(p_choices) AS choice(
+      student_id uuid, source_subject_id uuid, next_subject_id uuid, reviewed_subject_ids uuid[]
+    )
     LEFT JOIN private.subject_rollover_decisions decision
       ON decision.source_year = p_source_year AND decision.student_id = choice.student_id
       AND decision.source_subject_id = choice.source_subject_id
@@ -168,7 +182,14 @@ BEGIN
       ON successor.id = choice.next_subject_id AND successor.prerequisite_subject_id = choice.source_subject_id
       AND successor.deleted_at IS NULL
     WHERE (decision.next_subject_id IS NOT NULL AND decision.next_subject_id <> choice.next_subject_id)
-       OR (decision.next_subject_id IS NULL AND (source.student_id IS NULL OR successor.id IS NULL))
+       OR (decision.next_subject_id IS NULL AND (
+         source.student_id IS NULL OR successor.id IS NULL OR
+         ARRAY(
+           SELECT subject.id FROM public.subjects subject
+           WHERE subject.prerequisite_subject_id = choice.source_subject_id AND subject.deleted_at IS NULL
+           ORDER BY subject.id
+         ) IS DISTINCT FROM choice.reviewed_subject_ids
+       ))
   ) THEN
     RAISE EXCEPTION 'The rollover preview is out of date. Refresh it and review your choices again.'
       USING ERRCODE = '40001';

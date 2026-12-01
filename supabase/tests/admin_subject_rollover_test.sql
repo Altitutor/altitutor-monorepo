@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(14);
+SELECT plan(15);
 
 SELECT set_config('test.rollover_year', (extract(year FROM now() AT TIME ZONE 'Australia/Adelaide')::int - 1)::text, true);
 
@@ -23,11 +23,17 @@ VALUES (
   make_date(current_setting('test.rollover_year')::int, 11, 30), 3, '13:00', '14:00'
 );
 
+INSERT INTO public.sessions (id, type, class_id, subject_id, start_at, end_at, status)
+VALUES ('f4900000-0000-4000-8000-000000000031', 'CLASS', 'f4900000-0000-4000-8000-000000000021',
+  'f4900000-0000-4000-8000-000000000001',
+  make_date(current_setting('test.rollover_year')::int, 11, 30) + time '13:00',
+  make_date(current_setting('test.rollover_year')::int, 11, 30) + time '14:00', 'ACTIVE');
+
 INSERT INTO public.classes_students (id, class_id, student_id, enrolled_at, unenrolled_at) VALUES
   (gen_random_uuid(), 'f4900000-0000-4000-8000-000000000021', 'f4900000-0000-4000-8000-000000000011',
     make_date(current_setting('test.rollover_year')::int, 2, 1), NULL),
   (gen_random_uuid(), 'f4900000-0000-4000-8000-000000000021', 'f4900000-0000-4000-8000-000000000012',
-    make_date(current_setting('test.rollover_year')::int, 2, 1), make_date(current_setting('test.rollover_year')::int, 6, 1));
+    make_date(current_setting('test.rollover_year')::int, 2, 1), make_date(current_setting('test.rollover_year')::int, 11, 30));
 
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}',true);
@@ -48,7 +54,7 @@ SELECT ok((
   SELECT row->>'sourceSubjectId' IS NULL
   FROM jsonb_array_elements(public.preview_subject_rollover(current_setting('test.rollover_year')::int)) row
   WHERE row->>'studentId' = 'f4900000-0000-4000-8000-000000000012'
-), 'preview shows students who withdrew early without proposing that subject');
+), 'preview shows a student whose enrolment ended before the final session without proposing that subject');
 SELECT ok(NOT EXISTS (
   SELECT 1 FROM jsonb_array_elements(public.preview_subject_rollover(current_setting('test.rollover_year')::int)) row
   WHERE row->>'studentId' = 'f4900000-0000-4000-8000-000000000013'
@@ -59,7 +65,7 @@ SELECT ok(NOT EXISTS (
 ), 'preview leaves subject assignments alone');
 
 SELECT set_config('test.rollover_choice',
-  '[{"student_id":"f4900000-0000-4000-8000-000000000011","source_subject_id":"f4900000-0000-4000-8000-000000000001","next_subject_id":"f4900000-0000-4000-8000-000000000003"}]',true);
+  '[{"student_id":"f4900000-0000-4000-8000-000000000011","source_subject_id":"f4900000-0000-4000-8000-000000000001","next_subject_id":"f4900000-0000-4000-8000-000000000003","reviewed_subject_ids":["f4900000-0000-4000-8000-000000000002","f4900000-0000-4000-8000-000000000003"]}]',true);
 
 SELECT throws_ok(
   $$SELECT public.apply_subject_rollover(current_setting('test.rollover_year')::int,
@@ -71,6 +77,14 @@ SELECT ok(NOT EXISTS (
   SELECT 1 FROM public.students_subjects WHERE student_id = 'f4900000-0000-4000-8000-000000000011'
   AND subject_id = 'f4900000-0000-4000-8000-000000000003'
 ), 'a rejected batch leaves other assignments alone');
+
+SELECT throws_ok(
+  $$SELECT public.apply_subject_rollover(current_setting('test.rollover_year')::int,
+      jsonb_set(current_setting('test.rollover_choice')::jsonb, '{0,reviewed_subject_ids}',
+        '["f4900000-0000-4000-8000-000000000003"]'))$$,
+  '40001', 'The rollover preview is out of date. Refresh it and review your choices again.',
+  'a suggestion that became ambiguous must be reviewed again'
+);
 
 SELECT is(public.apply_subject_rollover(current_setting('test.rollover_year')::int,
   current_setting('test.rollover_choice')::jsonb), 1, 'staff can confirm the selected successor');

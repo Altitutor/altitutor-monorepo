@@ -71,6 +71,7 @@ BEGIN
           SELECT 1 FROM public.sessions session
           WHERE session.class_id = class.id
             AND session.deleted_at IS NULL AND session.calendar_tombstone_until IS NULL
+            AND session.status = 'ACTIVE'
             AND (session.start_at >= v_now OR session.end_at > v_now)
         )
       )
@@ -120,3 +121,57 @@ $$;
 
 COMMENT ON FUNCTION public.discontinue_student IS
   'Discontinue an in-person relationship after closing finished class enrolments and checking for outstanding sessions.';
+
+CREATE OR REPLACE FUNCTION public.enroll_student_in_class(
+  p_class_id UUID,
+  p_student_id UUID,
+  p_enrolled_at TIMESTAMPTZ,
+  p_enrolled_by UUID
+)
+RETURNS UUID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_enrollment_id UUID;
+  v_student_status TEXT;
+BEGIN
+  IF coalesce((SELECT auth.role()), '') <> 'service_role'
+     AND NOT coalesce((SELECT public.is_adminstaff_active()), false) THEN
+    RAISE EXCEPTION 'Only active admin staff may change class enrolments'
+      USING ERRCODE = '42501';
+  END IF;
+
+  -- Discontinuation locks the same student row before checking commitments.
+  SELECT status INTO v_student_status
+  FROM public.students
+  WHERE id = p_student_id AND deleted_at IS NULL
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Student not found';
+  END IF;
+
+  IF v_student_status IS DISTINCT FROM 'ACTIVE' THEN
+    RAISE EXCEPTION 'Student must be active to enrol in a class';
+  END IF;
+
+  INSERT INTO public.classes_students (
+    id,
+    class_id,
+    student_id,
+    enrolled_at,
+    enrolled_by
+  ) VALUES (
+    gen_random_uuid(),
+    p_class_id,
+    p_student_id,
+    p_enrolled_at,
+    p_enrolled_by
+  )
+  RETURNING id INTO v_enrollment_id;
+
+  RETURN v_enrollment_id;
+END;
+$$;

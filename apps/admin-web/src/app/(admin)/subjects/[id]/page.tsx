@@ -109,7 +109,9 @@ export default function SubjectDetailPage(props: { params: Promise<{ id: string 
 
   const [reorderedTopics, setReorderedTopics] = useState<Array<{ id: string; index: number }>>([]);
   const { data: subjectOptions = [] } = useSubjects();
-  const prerequisites = subjectOptions.filter((option) => option.id !== id && !option.deleted_at);
+  const prerequisites = subjectOptions.filter((option) =>
+    option.id !== id && (!option.deleted_at || option.id === subject?.prerequisite_subject_id),
+  );
   const prerequisite = subjectOptions.find((option) => option.id === subject?.prerequisite_subject_id);
   const { data: rootTopics = [] } = useRootTopics(id);
   const updateIndicesMutation = useUpdateTopicIndices();

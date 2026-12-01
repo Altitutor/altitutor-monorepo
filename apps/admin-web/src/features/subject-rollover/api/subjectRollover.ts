@@ -18,6 +18,7 @@ export type SubjectRolloverChoice = {
   student_id: string;
   source_subject_id: string;
   next_subject_id: string;
+  reviewed_subject_ids: string[];
 };
 
 export async function previewSubjectRollover(sourceYear: number) {

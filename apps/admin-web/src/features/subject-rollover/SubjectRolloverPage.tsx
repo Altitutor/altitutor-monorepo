@@ -46,6 +46,7 @@ export function SubjectRolloverPage() {
       student_id: row.studentId,
       source_subject_id: row.sourceSubjectId,
       next_subject_id: selected,
+      reviewed_subject_ids: row.nextSubjects.map((subject) => subject.id).sort(),
     }];
   });
   const visibleRows = rows.filter((row) =>
@@ -158,13 +159,13 @@ export function SubjectRolloverPage() {
                           className={selectClassName}
                           disabled={pending}
                           value={nextValue(row)}
-                          onChange={(event) => setDecisions({ ...decisions, [rowKey(row)]: event.target.value })}
+                          onChange={(event) => setDecisions((previous) => ({ ...previous, [rowKey(row)]: event.target.value }))}
                         >
                           {row.nextSubjects.length > 1 && <option value="">Choose a subject</option>}
                           {row.nextSubjects.map((subject) => (
                             <option key={subject.id} value={subject.id}>{subject.name}</option>
                           ))}
-                          <option value="skip">Skip this subject</option>
+                          <option value="skip">Skip this run</option>
                         </select>
                       ) : (
                         <span className="text-muted-foreground">Review separately</span>

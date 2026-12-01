@@ -110,6 +110,7 @@ export function ClassesTable({ addModalState: _addModalState }: ClassesTableProp
       if (cls.subject_id && cls.id && cls.subject_name) {
         subjects[cls.id] = {
           deleted_at: null, deleted_by: null,
+          prerequisite_subject_id: null,
           id: cls.subject_id,
           name: cls.subject_name,
           curriculum: cls.subject_curriculum,

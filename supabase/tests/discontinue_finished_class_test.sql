@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(7);
+SELECT plan(8);
 
 INSERT INTO public.students (id, first_name, last_name, status) VALUES
   ('f5290000-0000-4000-8000-000000000011', 'Alex', 'Class Closeout', 'ACTIVE'),
@@ -16,6 +16,12 @@ VALUES
 INSERT INTO public.sessions (id, type, class_id, start_at, end_at, status, subject_id)
 SELECT 'f5290000-0000-4000-8000-000000000031', 'CLASS', id, now() - interval '5 days',
   now() - interval '5 days' + interval '1 hour', 'ACTIVE', subject_id
+FROM public.classes WHERE id = 'f5290000-0000-4000-8000-000000000021';
+
+-- A cancelled occurrence is not an outstanding class commitment.
+INSERT INTO public.sessions (id, type, class_id, start_at, end_at, status, subject_id)
+SELECT 'f5290000-0000-4000-8000-000000000033', 'CLASS', id, now() + interval '5 days',
+  now() + interval '5 days 1 hour', 'INACTIVE', subject_id
 FROM public.classes WHERE id = 'f5290000-0000-4000-8000-000000000021';
 
 INSERT INTO public.classes_students (id, class_id, student_id, enrolled_at) VALUES
@@ -58,6 +64,14 @@ SELECT ok(EXISTS(SELECT 1 FROM public.classes_students WHERE student_id = 'f5290
 SELECT ok(EXISTS(SELECT 1 FROM public.sessions_students WHERE student_id = 'f5290000-0000-4000-8000-000000000011'
   AND session_id = 'f5290000-0000-4000-8000-000000000031'),
   'the past session assignment is preserved');
+
+SELECT throws_ok(
+  $$SELECT public.enroll_student_in_class('f5290000-0000-4000-8000-000000000022',
+      'f5290000-0000-4000-8000-000000000011', now(),
+      '00000000-0000-0000-0000-000000000001')$$,
+  'P0001', 'Student must be active to enrol in a class',
+  'the ordinary enrolment operation rejects new commitments for a discontinued relationship'
+);
 
 RESET ROLE;
 SELECT * FROM finish();
