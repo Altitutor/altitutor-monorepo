@@ -169,3 +169,7 @@ REVOKE ALL ON public.ucat_apple_accounts, public.ucat_apple_subscriptions,
 GRANT SELECT, INSERT ON public.ucat_apple_accounts TO service_role;
 GRANT SELECT, INSERT, UPDATE ON public.ucat_apple_subscriptions TO service_role;
 GRANT SELECT ON public.vstudent_ucat_apple_subscriptions TO authenticated, service_role;
+
+-- Preserve DEV-546's read-only workbook metadata after the blanket local grants.
+REVOKE ALL ON public.workspace_workbooks FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON public.workspace_workbooks TO authenticated;
