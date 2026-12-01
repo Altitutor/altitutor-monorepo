@@ -114,6 +114,7 @@ describe('formatSubjectDisplay', () => {
   it('should return long_name when set', () => {
     const subject: Tables<'subjects'> = {
     deleted_at: null, deleted_by: null,
+      prerequisite_subject_id: null,
       show_on_marketing_profiles: true,
       id: 'subject-1',
       name: 'Mathematics',
@@ -134,6 +135,7 @@ describe('formatSubjectDisplay', () => {
   it('should return empty string when long_name is null', () => {
     const subject: Tables<'subjects'> = {
     deleted_at: null, deleted_by: null,
+      prerequisite_subject_id: null,
       show_on_marketing_profiles: true,
       id: 'subject-1',
       name: 'English',

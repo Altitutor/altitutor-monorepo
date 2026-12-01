@@ -5,8 +5,9 @@ import { PrimaryEntityBreadcrumb } from '@/shared/components/PrimaryEntityBreadc
 import { insetAdminPageHeaderClass } from "@/shared/components/adminPageHeaderStyle";
 
 import { useQueryClient } from '@tanstack/react-query';
-import { subjectsKeys } from '@/features/subjects/hooks/useSubjectsQuery';
+import { subjectsKeys, useSubjects } from '@/features/subjects/hooks/useSubjectsQuery';
 import { useState, useEffect, use } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Button, Label, SearchableSelectFieldTrigger } from "@altitutor/ui";
 import {
@@ -75,6 +76,7 @@ const DISCIPLINE_OPTIONS: { id: string; label: string }[] = [
 
 const formSchema = z.object({
   name: z.string().min(1, "Subject name is required"),
+  prerequisite_subject_id: z.uuid().nullable(),
   year_level: z.coerce.number<number>().int().min(1).max(12).nullable(),
   curriculum: z.enum(['SACE','IB','PRESACE','PRIMARY','MEDICINE']).nullable(),
   discipline: z.enum(['MATHEMATICS','SCIENCE','HUMANITIES','ENGLISH','ART','LANGUAGE','MEDICINE']).nullable(),
@@ -106,6 +108,9 @@ export default function SubjectDetailPage(props: { params: Promise<{ id: string 
   const [addTopicParentId, setAddTopicParentId] = useState<string | undefined>(undefined);
 
   const [reorderedTopics, setReorderedTopics] = useState<Array<{ id: string; index: number }>>([]);
+  const { data: subjectOptions = [] } = useSubjects();
+  const prerequisites = subjectOptions.filter((option) => option.id !== id && !option.deleted_at);
+  const prerequisite = subjectOptions.find((option) => option.id === subject?.prerequisite_subject_id);
   const { data: rootTopics = [] } = useRootTopics(id);
   const updateIndicesMutation = useUpdateTopicIndices();
   const { data: allTopics = [], refetch: refetchTopics } = useTopics();
@@ -115,6 +120,7 @@ export default function SubjectDetailPage(props: { params: Promise<{ id: string 
     defaultValues: {
       name: "",
       year_level: null,
+      prerequisite_subject_id: null,
       curriculum: null,
       discipline: null,
       level: null,
@@ -134,6 +140,7 @@ export default function SubjectDetailPage(props: { params: Promise<{ id: string 
       form.reset({
         name: subject.name,
         year_level: subject.year_level,
+        prerequisite_subject_id: subject.prerequisite_subject_id ?? null,
         curriculum: subject.curriculum as 'SACE' | 'IB' | 'PRESACE' | 'PRIMARY' | 'MEDICINE' | null,
         discipline: subject.discipline as 'MATHEMATICS' | 'SCIENCE' | 'HUMANITIES' | 'ENGLISH' | 'ART' | 'LANGUAGE' | 'MEDICINE' | null,
         level: subject.level,
@@ -170,6 +177,7 @@ export default function SubjectDetailPage(props: { params: Promise<{ id: string 
       form.reset({
         name: subject.name,
         year_level: subject.year_level,
+        prerequisite_subject_id: subject.prerequisite_subject_id ?? null,
         curriculum: subject.curriculum,
         discipline: subject.discipline,
         level: subject.level,
@@ -189,6 +197,7 @@ export default function SubjectDetailPage(props: { params: Promise<{ id: string 
       const updatedData: TablesUpdate<'subjects'> = {
         name: values.name,
         year_level: values.year_level,
+        prerequisite_subject_id: values.prerequisite_subject_id,
         curriculum: values.curriculum as 'SACE' | 'IB' | 'PRESACE' | 'PRIMARY' | 'MEDICINE' | null,
         discipline: values.discipline as 'MATHEMATICS' | 'SCIENCE' | 'HUMANITIES' | 'ENGLISH' | 'ART' | 'LANGUAGE' | 'MEDICINE' | null,
         level: values.level,
@@ -203,6 +212,7 @@ export default function SubjectDetailPage(props: { params: Promise<{ id: string 
         setReorderedTopics([]);
       }
       setSubject(updated);
+      void queryClient.invalidateQueries({ queryKey: subjectsKeys.all });
       setIsEditing(false);
 
       toast({
@@ -210,6 +220,11 @@ export default function SubjectDetailPage(props: { params: Promise<{ id: string 
         description: `${updated.name} has been updated successfully.`,
       });
     } catch (err) {
+      if (typeof err === 'object' && err !== null && 'code' in err && err.code === '23514'
+        && 'message' in err && typeof err.message === 'string' && err.message.includes('prerequisite')) {
+        form.setError('prerequisite_subject_id', { message: 'Choose a prerequisite that does not form a cycle.' });
+        return;
+      }
       console.error('Failed to update subject:', err);
       toast({
         title: "Update failed",
@@ -424,6 +439,37 @@ export default function SubjectDetailPage(props: { params: Promise<{ id: string 
 
               <FormField
                 control={form.control}
+                name="prerequisite_subject_id"
+                render={({ field }) => {
+                  const selected = prerequisites.find((option) => option.id === field.value);
+                  return (
+                    <FormItem>
+                      <FormLabel>Prerequisite subject</FormLabel>
+                      <FormControl>
+                        <SearchableSelect
+                          items={prerequisites}
+                          value={selected ?? null}
+                          onValueChange={(option) => field.onChange(option?.id ?? null)}
+                          getItemId={(option) => option.id}
+                          getItemLabel={(option) => option.long_name ?? option.name}
+                          placeholder="Select prerequisite subject"
+                          allowClear
+                          trigger={
+                            <SearchableSelectFieldTrigger aria-label="Prerequisite subject">
+                              {selected ? selected.long_name ?? selected.name : 'Select prerequisite subject'}
+                            </SearchableSelectFieldTrigger>
+                          }
+                        />
+                      </FormControl>
+                      <FormDescription>Students taking the prerequisite can be offered this subject during rollover.</FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  );
+                }}
+              />
+
+              <FormField
+                control={form.control}
                 name="color"
                 render={({ field }) => (
                   <FormItem>
@@ -612,6 +658,13 @@ export default function SubjectDetailPage(props: { params: Promise<{ id: string 
                 </PropertyFormRow>
                 <PropertyFormRow label="Year level">
                   <div>{subject.year_level || '-'}</div>
+                </PropertyFormRow>
+                <PropertyFormRow label="Prerequisite subject">
+                  {subject.prerequisite_subject_id ? (
+                    <Link className="text-primary hover:underline" href={`/subjects/${subject.prerequisite_subject_id}`}>
+                      {prerequisite?.long_name ?? prerequisite?.name ?? 'View prerequisite'}
+                    </Link>
+                  ) : 'None'}
                 </PropertyFormRow>
                 <PropertyFormRow label="Curriculum">
                   <div>

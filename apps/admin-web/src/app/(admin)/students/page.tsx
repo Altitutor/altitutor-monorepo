@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
-import { Plus } from 'lucide-react';
+import { CalendarArrowUp, Plus } from 'lucide-react';
 import { StudentsTable, AddStudentModal } from '@/features/students';
 import { STUDENT_VIEW_DEFAULTS } from '@/features/students/hooks/useStudentViews';
 import { NewJourney } from '@/features/onboarding/components/NewJourney';
@@ -38,6 +38,14 @@ export default function StudentsPage() {
     <div className="h-full min-h-0">
       <ListSettingsMenu list="students" />
       <AdminPageActions>
+        {relationship === 'in_person' && (
+          <AdminPageActionButton
+            variant="outline"
+            icon={<CalendarArrowUp className="h-4 w-4" />}
+            label="End of year rollover"
+            onClick={() => router.push('/students/rollover')}
+          />
+        )}
         {relationship === "trial" && (
           <AdminPageActionButton
             variant="outline"

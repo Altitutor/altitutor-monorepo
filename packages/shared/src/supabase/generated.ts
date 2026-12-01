@@ -17730,6 +17730,7 @@ export type Database = {
           level: string | null
           long_name: string | null
           name: string
+          prerequisite_subject_id: string | null
           short_name: string | null
           show_on_marketing_profiles: boolean
           updated_at: string | null
@@ -17746,6 +17747,7 @@ export type Database = {
           level?: string | null
           long_name?: string | null
           name: string
+          prerequisite_subject_id?: string | null
           short_name?: string | null
           show_on_marketing_profiles?: boolean
           updated_at?: string | null
@@ -17762,12 +17764,56 @@ export type Database = {
           level?: string | null
           long_name?: string | null
           name?: string
+          prerequisite_subject_id?: string | null
           short_name?: string | null
           show_on_marketing_profiles?: boolean
           updated_at?: string | null
           year_level?: number | null
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "subjects_prerequisite_subject_id_fkey"
+            columns: ["prerequisite_subject_id"]
+            isOneToOne: false
+            referencedRelation: "subjects"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "subjects_prerequisite_subject_id_fkey"
+            columns: ["prerequisite_subject_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_in_person_subjects"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "subjects_prerequisite_subject_id_fkey"
+            columns: ["prerequisite_subject_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_online_subjects"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "subjects_prerequisite_subject_id_fkey"
+            columns: ["prerequisite_subject_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_subjects"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "subjects_prerequisite_subject_id_fkey"
+            columns: ["prerequisite_subject_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_subscription_subjects"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "subjects_prerequisite_subject_id_fkey"
+            columns: ["prerequisite_subject_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_subjects"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       subjects_files: {
         Row: {
@@ -47164,6 +47210,10 @@ export type Database = {
         Returns: Json
       }
       apply_scheduled_student_discontinuations: { Args: never; Returns: number }
+      apply_subject_rollover: {
+        Args: { p_choices: Json; p_source_year: number }
+        Returns: number
+      }
       apply_ucat_email_event_to_ledger: {
         Args: {
           p_event_type: string
@@ -48574,6 +48624,7 @@ export type Database = {
           level: string | null
           long_name: string | null
           name: string
+          prerequisite_subject_id: string | null
           short_name: string | null
           show_on_marketing_profiles: boolean
           updated_at: string | null
@@ -48687,6 +48738,7 @@ export type Database = {
           level: string | null
           long_name: string | null
           name: string
+          prerequisite_subject_id: string | null
           short_name: string | null
           show_on_marketing_profiles: boolean
           updated_at: string | null
@@ -49207,6 +49259,10 @@ export type Database = {
       preview_class_schedule: { Args: { p_proposal: Json }; Returns: Json }
       preview_student_merge: {
         Args: { p_retained: string; p_source: string }
+        Returns: Json
+      }
+      preview_subject_rollover: {
+        Args: { p_source_year: number }
         Returns: Json
       }
       propose_admin_agent_write: {

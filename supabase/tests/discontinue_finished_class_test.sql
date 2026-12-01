@@ -1,0 +1,64 @@
+BEGIN;
+SELECT plan(7);
+
+INSERT INTO public.students (id, first_name, last_name, status) VALUES
+  ('f5290000-0000-4000-8000-000000000011', 'Alex', 'Class Closeout', 'ACTIVE'),
+  ('f5290000-0000-4000-8000-000000000012', 'Robin', 'Class Closeout', 'ACTIVE');
+
+INSERT INTO public.classes
+  (id, subject_id, status, session_start_date, session_end_date, day_of_week, start_time, end_time)
+VALUES
+  ('f5290000-0000-4000-8000-000000000021', (SELECT id FROM public.subjects LIMIT 1), 'ACTIVE',
+    current_date - 60, current_date - 4, 3, '13:00', '14:00'),
+  ('f5290000-0000-4000-8000-000000000022', (SELECT id FROM public.subjects LIMIT 1), 'ACTIVE',
+    current_date - 60, current_date + 5, 3, '13:00', '14:00');
+
+INSERT INTO public.sessions (id, type, class_id, start_at, end_at, status, subject_id)
+SELECT 'f5290000-0000-4000-8000-000000000031', 'CLASS', id, now() - interval '5 days',
+  now() - interval '5 days' + interval '1 hour', 'ACTIVE', subject_id
+FROM public.classes WHERE id = 'f5290000-0000-4000-8000-000000000021';
+
+INSERT INTO public.classes_students (id, class_id, student_id, enrolled_at) VALUES
+  (gen_random_uuid(), 'f5290000-0000-4000-8000-000000000021', 'f5290000-0000-4000-8000-000000000011', now() - interval '30 days'),
+  (gen_random_uuid(), 'f5290000-0000-4000-8000-000000000021', 'f5290000-0000-4000-8000-000000000012', now() - interval '30 days'),
+  (gen_random_uuid(), 'f5290000-0000-4000-8000-000000000022', 'f5290000-0000-4000-8000-000000000012', now() - interval '30 days');
+
+INSERT INTO public.sessions (id, type, subject_id, start_at, end_at, status)
+SELECT 'f5290000-0000-4000-8000-000000000032', 'CHECK_IN', id,
+  now() + interval '1 day', now() + interval '1 day 1 hour', 'ACTIVE'
+FROM public.subjects LIMIT 1;
+INSERT INTO public.sessions_students (id, session_id, student_id)
+VALUES (gen_random_uuid(), 'f5290000-0000-4000-8000-000000000032', 'f5290000-0000-4000-8000-000000000011');
+
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}',true);
+
+SELECT is(public.discontinue_student('f5290000-0000-4000-8000-000000000011',
+  '00000000-0000-0000-0000-000000000001')->>'error', 'Student has future sessions',
+  'a future independent session blocks closeout');
+SELECT is(public.discontinue_student('f5290000-0000-4000-8000-000000000012',
+  '00000000-0000-0000-0000-000000000001')->>'error', 'Unenroll student from ongoing classes first',
+  'an ongoing class blocks closeout');
+SELECT is((SELECT count(*)::integer FROM public.classes_students
+  WHERE class_id = 'f5290000-0000-4000-8000-000000000021' AND unenrolled_at IS NULL), 2,
+  'failed discontinuations leave finished enrolments open');
+
+RESET ROLE;
+UPDATE public.sessions SET status = 'INACTIVE' WHERE id = 'f5290000-0000-4000-8000-000000000032';
+SET LOCAL ROLE authenticated;
+
+SELECT is(public.discontinue_student('f5290000-0000-4000-8000-000000000011',
+  '00000000-0000-0000-0000-000000000001')->>'success', 'true',
+  'a student with only a finished class can be discontinued');
+SELECT is((SELECT status::text FROM public.students WHERE id = 'f5290000-0000-4000-8000-000000000011'),
+  'DISCONTINUED', 'closeout uses the existing in-person relationship status');
+SELECT ok(EXISTS(SELECT 1 FROM public.classes_students WHERE student_id = 'f5290000-0000-4000-8000-000000000011'
+  AND unenrolled_at = now() AND unenrolled_by = '00000000-0000-0000-0000-000000000001'),
+  'finished enrolment is closed with staff attribution');
+SELECT ok(EXISTS(SELECT 1 FROM public.sessions_students WHERE student_id = 'f5290000-0000-4000-8000-000000000011'
+  AND session_id = 'f5290000-0000-4000-8000-000000000031'),
+  'the past session assignment is preserved');
+
+RESET ROLE;
+SELECT * FROM finish();
+ROLLBACK;
