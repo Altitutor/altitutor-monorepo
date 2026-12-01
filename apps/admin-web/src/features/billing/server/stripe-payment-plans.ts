@@ -5,7 +5,7 @@ export const stripePaymentPlansVersion = '2026-08-26.preview';
 
 export async function supportsStripePaymentPlans(stripe: Stripe): Promise<boolean> {
   try {
-    await stripe.rawRequest('GET', '/v1/payment_plans?limit=1', null, { apiVersion: stripePaymentPlansVersion });
+    await stripe.rawRequest('GET', '/v1/payment_plans?limit=1', undefined, { apiVersion: stripePaymentPlansVersion });
     return true;
   } catch (error) {
     if (error instanceof Stripe.errors.StripeError &&

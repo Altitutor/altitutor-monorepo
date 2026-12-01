@@ -2,6 +2,11 @@ import type { SupabaseClient } from "jsr:@supabase/supabase-js@2";
 import type Stripe from "npm:stripe@16.6.0";
 import { buildInvoiceLifecycleUpdate } from "./invoice-lifecycle-sync.ts";
 
+export async function cancelUnpublishedManualInvoice(supabase: SupabaseClient, stripeInvoiceId: string) {
+  const { error } = await supabase.rpc("cancel_unpublished_manual_invoice", { p_stripe_invoice_id: stripeInvoiceId });
+  if (error) throw error;
+}
+
 /** Recover a finalized manual invoice when Stripe succeeded before the admin request could persist it. */
 export async function recoverManualInvoice(
   supabase: SupabaseClient,
@@ -10,14 +15,14 @@ export async function recoverManualInvoice(
   const operationId = invoice.metadata?.manual_operation_id;
   if (invoice.metadata?.type !== "admin_manual_invoice" ||
     !operationId || !/^[a-f0-9-]{36}$/i.test(operationId) ||
-    (invoice.status !== "open" && invoice.status !== "paid")) return;
+    (invoice.status !== "open" && invoice.status !== "paid" && invoice.status !== "uncollectible")) return;
 
   const { data: operation, error } = await supabase
     .from("manual_invoice_operations")
-    .select("stripe_invoice_id, stripe_customer_id, invoice_id, request")
+    .select("stripe_invoice_id, stripe_customer_id, invoice_id, cancelled_at, request")
     .eq("id", operationId).maybeSingle();
   if (error) throw error;
-  if (!operation || operation.invoice_id) return;
+  if (!operation || operation.invoice_id || operation.cancelled_at) return;
   const customerId = typeof invoice.customer === "string" ? invoice.customer : invoice.customer?.id;
   if (operation.stripe_invoice_id !== invoice.id || operation.stripe_customer_id !== customerId) {
     throw new Error(`Manual invoice ${invoice.id} does not match its stored Stripe reference`);

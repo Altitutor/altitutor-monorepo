@@ -3,7 +3,7 @@ import { releaseExpiredReferralCheckout } from "./shared/ucat-referral-checkout-
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { retrievePaidInvoiceWithLines } from "./shared/invoice-retrieval.ts";
 import { isStripeDashboardInvoice, syncStripeDashboardInvoice } from "./shared/dashboard-invoice-sync.ts";
-import { recoverManualInvoice } from "./shared/manual-invoice-recovery.ts";
+import { cancelUnpublishedManualInvoice, recoverManualInvoice } from "./shared/manual-invoice-recovery.ts";
 import { serveWithSentry } from "../_shared/sentry.ts";
 import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
 import Stripe from "npm:stripe@16.6.0";
@@ -1296,9 +1296,19 @@ serveWithSentry("stripe-webhooks", async (req: Request, sentry) => {
         return json({ received: true });
       }
 
+      case "invoice.deleted": {
+        const invoice = event.data.object as { id: string };
+        await cancelUnpublishedManualInvoice(supabase, invoice.id);
+        await supabase.from("stripe_webhook_events")
+          .update({ processed: true, processed_at: new Date().toISOString() })
+          .eq("stripe_event_id", event.id);
+        return json({ received: true });
+      }
+
       case "invoice.voided": {
         const invoice = event.data.object as Stripe.Invoice;
 
+        if (invoice.amount_paid === 0) await cancelUnpublishedManualInvoice(supabase, invoice.id);
         await requeueReferralReward(supabase, invoice.id);
 
         if (isStripeDashboardInvoice(invoice)) {
@@ -1320,6 +1330,9 @@ serveWithSentry("stripe-webhooks", async (req: Request, sentry) => {
 
       case "invoice.marked_uncollectible": {
         const invoice = event.data.object as Stripe.Invoice;
+        if (invoice.metadata?.type === "admin_manual_invoice") {
+          await recoverManualInvoice(supabase, await retrieveInvoiceWithLines(stripe, invoice.id));
+        }
 
         await requeueReferralReward(supabase, invoice.id);
 

@@ -7129,6 +7129,7 @@ export type Database = {
           refunded_via_cn_at: string | null
           status: string
           stripe_charge_id: string | null
+          stripe_due_at: string | null
           stripe_invoice_id: string
           stripe_invoice_number: string | null
           stripe_payment_intent_id: string | null
@@ -7174,6 +7175,7 @@ export type Database = {
           refunded_via_cn_at?: string | null
           status?: string
           stripe_charge_id?: string | null
+          stripe_due_at?: string | null
           stripe_invoice_id: string
           stripe_invoice_number?: string | null
           stripe_payment_intent_id?: string | null
@@ -7219,6 +7221,7 @@ export type Database = {
           refunded_via_cn_at?: string | null
           status?: string
           stripe_charge_id?: string | null
+          stripe_due_at?: string | null
           stripe_invoice_id?: string
           stripe_invoice_number?: string | null
           stripe_payment_intent_id?: string | null
@@ -7395,6 +7398,7 @@ export type Database = {
       manual_invoice_operations: {
         Row: {
           actor_staff_id: string
+          cancelled_at: string | null
           created_at: string
           id: string
           invoice_id: string | null
@@ -7405,6 +7409,7 @@ export type Database = {
         }
         Insert: {
           actor_staff_id: string
+          cancelled_at?: string | null
           created_at?: string
           id: string
           invoice_id?: string | null
@@ -7415,6 +7420,7 @@ export type Database = {
         }
         Update: {
           actor_staff_id?: string
+          cancelled_at?: string | null
           created_at?: string
           id?: string
           invoice_id?: string | null
@@ -13976,6 +13982,27 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      stripe_dashboard_invoice_ownership: {
+        Row: {
+          observed_at: string
+          review_reason: string | null
+          stripe_customer_id: string
+          stripe_invoice_id: string
+        }
+        Insert: {
+          observed_at?: string
+          review_reason?: string | null
+          stripe_customer_id: string
+          stripe_invoice_id: string
+        }
+        Update: {
+          observed_at?: string
+          review_reason?: string | null
+          stripe_customer_id?: string
+          stripe_invoice_id?: string
+        }
+        Relationships: []
       }
       stripe_webhook_events: {
         Row: {
@@ -31058,10 +31085,12 @@ export type Database = {
           paid_at: string | null
           receipt_url: string | null
           status: string | null
+          stripe_due_on: string | null
           stripe_invoice_id: string | null
           stripe_invoice_number: string | null
           student_id: string | null
           student_subscription_id: string | null
+          total_cents: number | null
           total_charges_cents: number | null
           total_subsidies_cents: number | null
         }
@@ -47427,6 +47456,7 @@ export type Database = {
         }
         Returns: {
           actor_staff_id: string
+          cancelled_at: string | null
           created_at: string
           id: string
           invoice_id: string | null
@@ -47502,6 +47532,10 @@ export type Database = {
       can_tutor_read_file: { Args: { file_path: string }; Returns: boolean }
       cancel_scheduled_class_enrolment: {
         Args: { p_class_id: string; p_staff_id: string; p_student_id: string }
+        Returns: undefined
+      }
+      cancel_unpublished_manual_invoice: {
+        Args: { p_stripe_invoice_id: string }
         Returns: undefined
       }
       canonical_ucat_catalog_rich_text: {
@@ -49732,12 +49766,13 @@ export type Database = {
       reserve_invoice_sessions: {
         Args: {
           p_adjustment_id?: string
+          p_allow_partial?: boolean
           p_operation_id: string
           p_origin: Database["public"]["Enums"]["invoice_billing_source"]
           p_sessions: string[]
           p_student_id: string
         }
-        Returns: boolean
+        Returns: string[]
       }
       reserve_ucat_checkout: {
         Args: {
@@ -50095,6 +50130,10 @@ export type Database = {
           p_wording_version: string
         }
         Returns: undefined
+      }
+      settle_runner_invoice_reservations: {
+        Args: { p_cancelled: boolean; p_stripe_invoice_id: string }
+        Returns: number
       }
       staff_full_name_lower: {
         Args: { p_first_name: string; p_last_name: string }

@@ -84,9 +84,15 @@ export async function POST(request: NextRequest) {
     if (!billing?.stripe_customer_id) {
       return NextResponse.json({ error: 'Link the student to their Stripe billing customer first.' }, { status: 409 });
     }
-    const existing = await supabaseAdmin.from('manual_invoice_operations').select('id')
+    const existing = await supabaseAdmin.from('manual_invoice_operations').select('id, cancelled_at')
       .eq('id', parsed.data.id).eq('actor_staff_id', actor).maybeSingle();
     if (existing.error) throw existing.error;
+    if (existing.data?.cancelled_at) {
+      return NextResponse.json({
+        error: 'Stripe cancelled this invoice. Review this draft before issuing again.',
+        operationCancelled: true,
+      }, { status: 409 });
+    }
     if (!existing.data) {
       const currentRecipients = await loadManualInvoiceRecipientEmails(supabaseAdmin, parsed.data.studentId, billing);
       if (JSON.stringify(currentRecipients) !== JSON.stringify(parsed.data.to)) {

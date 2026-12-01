@@ -99,11 +99,12 @@ export function useStripeSyncData({
   };
 
   const syncMutation = useMutation({
-    mutationFn: (customerId: string) => stripeSyncApi.syncStudentToStripe(studentId!, customerId),
-    onSuccess: (result, _customerId) => {
+    mutationFn: ({ customerId, historical }: { customerId: string; historical: boolean }) =>
+      stripeSyncApi.syncStudentToStripe(studentId!, customerId, historical),
+    onSuccess: (result) => {
       toast({
         title: 'Success',
-        description: `Synced ${result.syncedPaymentMethods.length} payment method(s)`,
+        description: result.historical ? 'Linked historical Stripe customer' : `Synced ${result.syncedPaymentMethods.length} payment method(s)`,
       });
       if (result.errors?.length) {
         toast({
@@ -268,7 +269,7 @@ export function useStripeSyncData({
     }
   };
 
-  const handleSync = async (customerId: string) => {
+  const handleSync = async (customerId: string, historical = false) => {
     const linkedToStudent = customerToStudentMap.get(customerId);
     if (linkedToStudent) {
       toast({
@@ -278,7 +279,7 @@ export function useStripeSyncData({
       });
       return;
     }
-    await syncMutation.mutateAsync(customerId);
+    await syncMutation.mutateAsync({ customerId, historical });
   };
 
   const handleUnlink = async () => {

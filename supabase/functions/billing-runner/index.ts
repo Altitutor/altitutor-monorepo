@@ -513,6 +513,7 @@ serveWithSentry('billing-runner', async (req: Request, sentry) => {
       ];
 
       const result = await processStudentInvoicing({
+        allowPartialReservation: true,
         supabase,
         stripe,
         studentId: row.student_id,

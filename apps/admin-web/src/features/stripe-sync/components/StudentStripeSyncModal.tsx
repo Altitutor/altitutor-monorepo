@@ -67,9 +67,9 @@ export function StudentStripeSyncModal({
   }, [allStudents, studentId]);
 
   // Wrap handleSync to call onClose with refresh flag after successful sync
-  const handleSyncWithClose = async (customerId: string) => {
+  const handleSyncWithClose = async (customerId: string, historical = false) => {
     try {
-      await handleSync(customerId);
+      await handleSync(customerId, historical);
       onClose(true);
     } catch {
       // Error handling is done in the hook
@@ -374,10 +374,11 @@ export function StudentStripeSyncModal({
                                 const linkedToStudent = customerToStudentMap.get(customer.id);
                                 
                                 return (
+                                  <div className="flex flex-wrap justify-end gap-2">
                                   <Button
                                     size="sm"
                                     onClick={() => handleSyncWithClose(customer.id)}
-                                    disabled={isSyncing}
+                                    disabled={isSyncing || Boolean(linkedToStudent)}
                                     variant={linkedToStudent ? 'outline' : 'default'}
                                     className={linkedToStudent ? 'opacity-50 cursor-not-allowed' : ''}
                                   >
@@ -390,6 +391,13 @@ export function StudentStripeSyncModal({
                                       'Link'
                                     )}
                                   </Button>
+                                  {linkedCustomerId && !linkedToStudent && (
+                                    <Button size="sm" variant="outline" disabled={isSyncing}
+                                      onClick={() => handleSyncWithClose(customer.id, true)}>
+                                      Link for invoice history
+                                    </Button>
+                                  )}
+                                  </div>
                                 );
                               })()}
                             </div>

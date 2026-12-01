@@ -7,12 +7,13 @@ import Stripe from 'npm:stripe@16.6.0';
 import type { ReconciliationRequest, ReconciliationResponse, ReconciliationMode, StrategyResult } from './shared/types.ts';
 import { json } from './shared/utils.ts';
 import { reconcileMissingInvoices } from './strategies/missing-invoices.ts';
+import { reconcileInvoiceReservations } from './strategies/invoice-reservations.ts';
 import { reconcileIncompleteInvoices } from './strategies/incomplete-invoices.ts';
 import { reconcileStatusDrift } from './strategies/status-drift.ts';
 import { reconcileAmountsMismatch } from './strategies/amounts-mismatch.ts';
 import { reconcileRefundDrift } from './strategies/refund-drift.ts';
 import { reconcileChargeIdBackfill } from './strategies/charge-id-backfill.ts';
-import { reconcileDashboardInvoices } from './strategies/dashboard-invoices.ts';
+import { reconcileDashboardInvoices, reconcileMappedDashboardInvoiceReviews } from './strategies/dashboard-invoices.ts';
 
 /**
  * Unified reconciliation coordinator
@@ -177,6 +178,14 @@ serveWithSentry('billing-reconcile', async (req: Request, sentry) => {
       strategies.push(result);
     }
     
+    if (mode === 'all') {
+      strategies.push(await reconcileMappedDashboardInvoiceReviews(stripe, supabase));
+    }
+
+    if (mode === 'all' || mode === 'invoice-reservations') {
+      strategies.push(await reconcileInvoiceReservations(stripe, supabase));
+    }
+
     if (mode === 'all' || mode === 'status-drift') {
       console.log('[reconcile] Running status-drift strategy...');
       const result = await reconcileStatusDrift(stripe, supabase, daysBack, fixStatusDrift);

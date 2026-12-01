@@ -171,9 +171,10 @@ function ManualInvoiceEditor({ onClose }: { onClose: () => void }) {
       });
       if (response.status >= 500) setUncertain(true);
       if (!response.ok) {
-        const payload: { error?: string } = await response.json();
+        const payload: { error?: string; operationCancelled?: boolean } = await response.json();
         setError(payload.error ?? 'Could not issue the invoice.');
-        if (response.status < 500 && !uncertain) {
+        if (payload.operationCancelled) setUncertain(false);
+        if (payload.operationCancelled || (response.status < 500 && !uncertain)) {
           setReview(null);
           void details.refetch();
         }

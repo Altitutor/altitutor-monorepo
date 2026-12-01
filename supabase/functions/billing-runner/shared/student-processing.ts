@@ -107,6 +107,7 @@ export interface ProcessStudentDependencies {
   isStripeTestKey: boolean;
   isStripeLiveKey: boolean;
   resendApiKey?: string; // Optional Resend API key for sending invoice emails
+  allowPartialReservation?: boolean;
   billingAdjustment?: {
     id: string;
     kind: 'session_charge' | 'restoration_charge';
@@ -143,6 +144,7 @@ export async function processStudentInvoicing(
     isStripeLiveKey,
     resendApiKey,
     billingAdjustment,
+    allowPartialReservation = false,
   } = deps;
 
   let reservationId: string | undefined;
@@ -178,7 +180,7 @@ export async function processStudentInvoicing(
       restores_credit_note_id?: string;
       billing_adjustment_id?: string;
     }
-    const invoiceItems: InvoiceItemRow[] = [];
+    let invoiceItems: InvoiceItemRow[] = [];
     let invoiceCurrency: string | null = null; // Track currency for validation
     const errors: string[] = [];
 
@@ -347,18 +349,13 @@ export async function processStudentInvoicing(
       defaultPM?.stripe_payment_method_id;
 
     // Collect the set of sessions_students_id values included in this invoice.
-    const sessionsStudentsIds = Array.from(
+    let sessionsStudentsIds = Array.from(
       new Set(
-        studentSessions
-          .map((s) => s.sessions_students_id)
+        invoiceItems
+          .map((item) => item.sessions_students_id)
           .filter((id): id is string => Boolean(id)),
       ),
     );
-
-    const hasPriorInvoiceLines = sessionsStudentsIds.length > 0 &&
-      (await hasAnyInvoiceItemForSessions(supabase, sessionsStudentsIds));
-    const stripeInvoiceCreateNonce = billingAdjustment?.id ??
-      (hasPriorInvoiceLines ? `${timestamp}_${crypto.randomUUID()}` : undefined);
 
     if (sessionsStudentsIds.length > 0) {
       const operationId = crypto.randomUUID();
@@ -368,12 +365,21 @@ export async function processStudentInvoicing(
         p_sessions: sessionsStudentsIds,
         p_origin: 'session_runner',
         p_adjustment_id: billingAdjustment?.id ?? null,
+        p_allow_partial: allowPartialReservation,
       });
       if (error) throw error;
-      if (!reserved) return { invoiceId: null, error: 'Student Session is already invoiced or reserved' };
+      if (!reserved?.length) return { invoiceId: null, error: 'Student Session is already invoiced or reserved' };
+      const reservedIds = new Set<string>(reserved);
+      invoiceItems = invoiceItems.filter((item) => reservedIds.has(item.sessions_students_id));
+      sessionsStudentsIds = reserved;
       reservationId = operationId;
       reservedSessionCount = sessionsStudentsIds.length;
     }
+
+    const hasPriorInvoiceLines = sessionsStudentsIds.length > 0 &&
+      (await hasAnyInvoiceItemForSessions(supabase, sessionsStudentsIds));
+    const stripeInvoiceCreateNonce = billingAdjustment?.id ??
+      (hasPriorInvoiceLines ? `${timestamp}_${crypto.randomUUID()}` : undefined);
 
     if (!shouldAutoBill) {
       // Create invoice with send_invoice collection method (no auto-charge)

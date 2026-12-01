@@ -1,18 +1,24 @@
 BEGIN;
 
-SELECT plan(11);
+SELECT plan(16);
 
 SELECT set_config('app.class_schedule_apply', 'true', true);
 INSERT INTO public.sessions (id, class_id, subject_id, type, start_at, end_at, status, billing_type)
-SELECT 'fa469000-0000-4000-8000-000000000001', class_id, subject_id, type,
-  now() + interval '10 days', now() + interval '10 days 1 hour', 'ACTIVE', billing_type
-FROM public.sessions
-WHERE subject_id IS NOT NULL AND billing_type IS NOT NULL AND type <> 'TRIAL_SESSION'
-LIMIT 1;
+SELECT id, class_id, subject_id, type,
+  now() + delay, now() + delay + interval '1 hour', 'ACTIVE', billing_type
+FROM (
+  SELECT class_id, subject_id, type, billing_type FROM public.sessions
+  WHERE subject_id IS NOT NULL AND billing_type IS NOT NULL AND type <> 'TRIAL_SESSION'
+  LIMIT 1
+) template
+CROSS JOIN (VALUES ('fa469000-0000-4000-8000-000000000001'::uuid, interval '10 days'),
+  ('fa469000-0000-4000-8000-000000000002'::uuid, interval '11 days')) AS fixture(id, delay);
 SELECT set_config('app.class_schedule_apply', 'false', true);
 
 INSERT INTO public.sessions_students (id, session_id, student_id, planned_absence, is_credited, is_rescheduled, was_trial)
 VALUES ('fb469000-0000-4000-8000-000000000001', 'fa469000-0000-4000-8000-000000000001',
+  '10000000-0000-0000-0000-000000000001', false, false, false, false),
+  ('fb469000-0000-4000-8000-000000000002', 'fa469000-0000-4000-8000-000000000002',
   '10000000-0000-0000-0000-000000000001', false, false, false, false);
 INSERT INTO public.students_billing (student_id, stripe_customer_id)
 VALUES ('10000000-0000-0000-0000-000000000001', 'cus_dev469_manual')
@@ -41,7 +47,34 @@ SELECT throws_ok($$SELECT pg_temp.begin_invoice('{"lines":[{}]}')$$, 'P0001',
 SELECT is(public.reserve_invoice_sessions(
   'fd469000-0000-4000-8000-000000000001', '10000000-0000-0000-0000-000000000001',
   ARRAY['fb469000-0000-4000-8000-000000000001']::uuid[], 'session_runner'
-), false, 'runner cannot start Stripe issuance while a manual operation holds the session');
+), '{}'::uuid[], 'runner cannot start Stripe issuance while a manual operation holds the session');
+
+SELECT is(public.reserve_invoice_sessions(
+  'fd469000-0000-4000-8000-000000000002', '10000000-0000-0000-0000-000000000001',
+  ARRAY['fb469000-0000-4000-8000-000000000001','fb469000-0000-4000-8000-000000000002']::uuid[],
+  'session_runner', NULL, true
+), ARRAY['fb469000-0000-4000-8000-000000000002']::uuid[],
+  'nightly runner still invoices an eligible sibling when the other session is reserved');
+
+UPDATE public.invoice_session_reservations SET stripe_invoice_id = 'in_dev469_runner'
+WHERE operation_id = 'fd469000-0000-4000-8000-000000000002';
+SELECT is(public.settle_runner_invoice_reservations('in_dev469_runner', false), 0,
+  'runner reconciliation retains a reservation without a matching line or verified cancellation');
+SELECT is(public.settle_runner_invoice_reservations('in_dev469_runner', true), 1,
+  'runner reconciliation releases a verified cancelled invoice');
+
+SELECT public.begin_manual_invoice(
+  'fc469000-0000-4000-8000-000000000002', '10000000-0000-0000-0000-000000000001',
+  '00000000-0000-0000-0000-000000000001', 'cus_dev469_manual', '{"lines":[{}]}',
+  ARRAY['fb469000-0000-4000-8000-000000000002']::uuid[]
+);
+UPDATE public.manual_invoice_operations SET stripe_invoice_id = 'in_dev469_cancelled'
+WHERE id = 'fc469000-0000-4000-8000-000000000002';
+SELECT public.cancel_unpublished_manual_invoice('in_dev469_cancelled');
+SELECT ok((SELECT cancelled_at IS NOT NULL FROM public.manual_invoice_operations
+  WHERE id = 'fc469000-0000-4000-8000-000000000002'), 'confirmed cancellation ends the issuance operation');
+SELECT ok(NOT EXISTS (SELECT 1 FROM public.invoice_session_reservations
+  WHERE operation_id = 'fc469000-0000-4000-8000-000000000002'), 'confirmed cancellation frees the session');
 
 UPDATE public.manual_invoice_operations SET stripe_invoice_id = 'in_dev469_manual'
 WHERE id = 'fc469000-0000-4000-8000-000000000001';

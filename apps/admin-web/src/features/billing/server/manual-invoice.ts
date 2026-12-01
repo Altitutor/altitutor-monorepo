@@ -85,6 +85,7 @@ async function persistManualInvoice(
       auto_advance: invoice.auto_advance ?? false,
       hosted_invoice_url: invoice.hosted_invoice_url ?? null,
       invoice_pdf: invoice.invoice_pdf ?? null,
+      stripe_due_at: invoice.due_date ? new Date(invoice.due_date * 1000).toISOString() : null,
       finalized_at: invoice.status_transitions.finalized_at
         ? new Date(invoice.status_transitions.finalized_at * 1000).toISOString() : null,
       paid_at: invoice.status_transitions.paid_at
@@ -196,6 +197,16 @@ export async function issueManualInvoice(
     }
   }
 
+  if (paymentMethodId && invoice.status === 'paid') {
+    const paidAt = invoice.status_transitions.paid_at;
+    const { error } = await db.from('invoices').update({
+      status: 'paid',
+      amount_paid_cents: invoice.amount_paid,
+      paid_at: paidAt ? new Date(paidAt * 1000).toISOString() : null,
+    }).eq('id', invoiceId).eq('status', 'open').is('deleted_at', null);
+    if (error) throw error;
+  }
+
   let emailWarning: string | null = null;
   if (!to.length) {
     emailWarning = 'No invoice email recipients are configured for this student.';
@@ -216,11 +227,14 @@ export async function issueManualInvoice(
         invoicePdfUrl: invoice.invoice_pdf,
         installments: request.installments ?? undefined,
       });
-      await sendOperationalEmail({
-        to, cc, email, actorStaffId,
-        idempotencyKey: `${key}/email`,
+      const deliveries = cc.length ? [to] : to.map((recipient) => [recipient]);
+      const results = await Promise.allSettled(deliveries.map((recipients) => sendOperationalEmail({
+        to: recipients, cc, email, actorStaffId,
+        idempotencyKey: cc.length ? `${key}/email` : `${key}/email/${recipients[0]}`,
         links: [{ type: 'student', id: request.studentId }, { type: 'invoice', id: invoiceId }],
-      });
+      })));
+      const failed = results.find((result) => result.status === 'rejected');
+      if (failed) throw failed.reason;
     } catch (error) {
       console.error('Manual invoice email delivery failed', { operationId: operation.id, error });
       emailWarning = 'The invoice was issued. Check invoice email delivery before sending another copy.';

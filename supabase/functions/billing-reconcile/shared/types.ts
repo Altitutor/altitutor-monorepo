@@ -8,6 +8,7 @@ export type ReconciliationMode =
   | 'amounts-mismatch'      // Detect and report amount discrepancies
   | 'refund-drift'          // Fix refund status drift (using Events API)
   | 'charge-id-backfill'    // Backfill stripe_charge_id for paid invoices missing it
+  | 'invoice-reservations' // Check Stripe outcomes for unresolved issuance operations
   | 'dashboard-invoices'  // Preview or import finalized Dashboard invoices
   | 'all';                  // Run all strategies
 

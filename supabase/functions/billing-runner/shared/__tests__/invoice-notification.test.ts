@@ -116,9 +116,9 @@ for (const fixture of scenarios) {
       status_transitions: { finalized_at: 1792752000, paid_at: 1792752000 },
     };
     const supabase = {
-      rpc: (name: string) => {
+      rpc: (name: string, input: { p_sessions: string[] }) => {
         if (name !== "reserve_invoice_sessions") throw new Error(`Unexpected RPC ${name}`);
-        return Promise.resolve({ data: true, error: null });
+        return Promise.resolve({ data: input.p_sessions, error: null });
       },
       from(table: string) {
         if (table === "invoice_session_reservations") {
