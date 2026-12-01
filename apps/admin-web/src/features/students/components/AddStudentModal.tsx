@@ -3,7 +3,7 @@
 import { validateOptionalPhoneE164 } from '@altitutor/ui/lib/phone';
 import { EmailInput } from '@/shared/components/EmailInput';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button } from "@altitutor/ui";
 import { Input } from "@altitutor/ui";
@@ -94,6 +94,7 @@ export function AddStudentModal({ isOpen, onClose, onStudentAdded, initialPhone,
   const router = useRouter();
   const queryClient = useQueryClient();
   const createStudentMutation = useCreateStudent();
+  const intakeId = useRef<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [selectedSubjects, setSelectedSubjects] = useState<Tables<'subjects'>[]>([]);
@@ -145,8 +146,9 @@ export function AddStudentModal({ isOpen, onClose, onStudentAdded, initialPhone,
     setErrorMessage(null);
     
     try {
+      if (bookingIntake && !intakeId.current) intakeId.current = crypto.randomUUID();
       const studentData: TablesInsert<'students'> = {
-        id: crypto.randomUUID(),
+        id: intakeId.current ?? crypto.randomUUID(),
         first_name: formData.firstName,
         last_name: formData.lastName?.trim() || '',
         email: formData.studentEmail || null,
@@ -246,6 +248,7 @@ export function AddStudentModal({ isOpen, onClose, onStudentAdded, initialPhone,
       
       // Reset form and close modal
       reset();
+      intakeId.current = null;
       setSelectedSubjects([]);
       onStudentAdded(createdStudent ?? undefined);
       onClose();
@@ -272,6 +275,7 @@ export function AddStudentModal({ isOpen, onClose, onStudentAdded, initialPhone,
   const handleCloseModal = () => {
     if (!isSubmitting) {
       reset();
+      intakeId.current = null;
       setErrorMessage(null);
       setSelectedSubjects([]);
       onClose();

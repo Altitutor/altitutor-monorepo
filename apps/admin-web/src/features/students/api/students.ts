@@ -871,15 +871,13 @@ export const studentsApi = {
   /**
    * Create a new student
    */
-  createStudentIntake: async (data: TablesInsert<'students'>, parents: StudentParentDraft[], subjectIds: string[]): Promise<Tables<'students'>> => {
+  createStudentIntake: async (data: TablesInsert<'students'>, parents: StudentParentDraft[], subjectIds: string[]): Promise<{id: string}> => {
     const supabase = getSupabaseClient() as SupabaseClient<Database>;
     const {data: id, error} = await supabase.rpc('create_admin_student_intake', {
       p_student: data as Json, p_parents: parents as unknown as Json, p_subject_ids: subjectIds,
     });
     if (error) throw error;
-    const {data: student, error: readError} = await supabase.from('students').select('*').eq('id', id).single();
-    if (readError) throw readError;
-    return student;
+    return {id};
   },
 
   createStudent: async (data: TablesInsert<'students'>): Promise<Tables<'students'>> => {

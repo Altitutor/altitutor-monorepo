@@ -32,6 +32,13 @@ SELECT lives_ok($$SELECT public.create_admin_trial_booking('Legacy','Shared','04
  p_parent_first_name=>'Legacy',p_parent_last_name=>'Parent',p_parent_email=>'family-admin-parent@example.test',p_parent_phone=>'0412 345 001',
  p_staff_id=>'bc210a00-0000-4000-8000-000000000011')$$,'legacy admin trial RPC also accepts shared contact details');
 SELECT is((SELECT count(*) FROM public.parents WHERE email='family-admin-parent@example.test'),2::bigint,'legacy admin trial does not automatically reuse a parent by email');
+SELECT lives_ok($$SELECT public.create_admin_student_intake(
+ '{"id":"bc210a00-0000-4000-8000-000000000041","first_name":"Retry","email":"admin-retry@example.test"}',
+ '[{"first_name":"Retry","last_name":"Parent","email":"admin-retry-parent@example.test"}]',ARRAY[]::uuid[])$$,'admin intake accepts an explicit request identity');
+SELECT lives_ok($$SELECT public.create_admin_student_intake(
+ '{"id":"bc210a00-0000-4000-8000-000000000041","first_name":"Retry","email":"admin-retry@example.test"}',
+ '[{"first_name":"Retry","last_name":"Parent","email":"admin-retry-parent@example.test"}]',ARRAY[]::uuid[])$$,'retrying a committed request returns the same Student');
+SELECT is((SELECT count(*) FROM public.parents WHERE email='admin-retry-parent@example.test'),1::bigint,'request retry does not create another parent');
 SELECT set_config('request.jwt.claims','{"role":"authenticated","sub":"bc210a00-0000-4000-8000-000000000002"}',true);
 SET LOCAL ROLE authenticated;
 SELECT throws_ok($$SELECT public.create_admin_student_intake('{"first_name":"Forbidden"}','[]',ARRAY[]::uuid[])$$,'42501','Active AdminStaff access required','Tutor cannot create admin intake directly');
