@@ -119,7 +119,7 @@ export const foldersApi = {
     }
 
     const { data: files, error: fileError } = await supabase.from('workspace_files')
-      .select('file_id').eq('folder_id', folderId).limit(1);
+      .select('file_id').eq('folder_id', folderId).not('ready_at', 'is', null).limit(1);
     if (fileError) throw fileError;
     if (files?.length) throw new Error('Cannot delete folder: folder contains files');
 

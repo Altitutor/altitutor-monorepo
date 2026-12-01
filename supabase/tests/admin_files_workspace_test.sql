@@ -1,5 +1,5 @@
 begin;
-select plan(18);
+select plan(23);
 
 select ok(not has_function_privilege('authenticated','public.reserve_workspace_file(uuid,uuid,text,text,integer,uuid)','execute'),
   'clients cannot reserve arbitrary storage objects outside the server endpoint');
@@ -32,6 +32,10 @@ select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-00000000
 set local role authenticated;
 select is((select name from public.vadmin_workspace_items where id='46400000-0000-4000-8000-000000000001'),
   'Shared notes.pdf','staff can see a completed untethered upload');
+select is((select count(*) from public.vadmin_workspace_items
+  where id = '46400000-0000-4000-8000-000000000001'
+    and search_vector @@ websearch_to_tsquery('english','shared notes')),
+  1::bigint,'search can match the end of a filename above its extension');
 select is((select teaching_resource from public.vadmin_workspace_files where id='46400000-0000-4000-8000-000000000001'),
   false,'an internal topic link does not publish the file');
 select is((select count(*) from public.workspace_file_topics where file_id='46400000-0000-4000-8000-000000000001'),
@@ -85,5 +89,26 @@ select throws_ok($$insert into public.topics_files (id,file_id,topic_id,type)
   values ('46400000-0000-4000-8000-000000000021','46400000-0000-4000-8000-000000000020',
     '30000000-0000-0000-0000-000000000001','NOTES')$$,
   '23514','Restore the file before linking it to a topic','publication refuses a trashed file');
+insert into public.notes_folders (id,name,created_by)
+values ('46400000-0000-4000-8000-000000000030','Pending folder','00000000-0000-0000-0000-000000000001'),
+  ('46400000-0000-4000-8000-000000000031','Live folder','00000000-0000-0000-0000-000000000001');
+select public.reserve_workspace_file('46400000-0000-4000-8000-000000000032',
+  '00000000-0000-0000-0000-000000000001','Draft.pdf','application/pdf',22,
+  '46400000-0000-4000-8000-000000000030');
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}',true);
+select lives_ok($$delete from public.notes_folders where id = '46400000-0000-4000-8000-000000000030'$$,
+  'unfinished uploads do not prevent empty folder retirement');
+select throws_ok($$update public.workspace_files set folder_id = '46400000-0000-4000-8000-000000000030'
+  where file_id = '46400000-0000-4000-8000-000000000001'$$,
+  '23514','Folder is no longer available','a stale move cannot file an item under a retired folder');
+insert into storage.objects (bucket_id,name,metadata)
+values ('admin-workspace-files','46400000-0000-4000-8000-000000000032/original','{"size":22}');
+select public.finish_workspace_file('46400000-0000-4000-8000-000000000032','00000000-0000-0000-0000-000000000001');
+select ok(exists(select 1 from public.workspace_files where file_id = '46400000-0000-4000-8000-000000000032'
+  and ready_at is not null and folder_id is null),'a completed upload falls back to Files root after its folder retires');
+update public.workspace_files set folder_id = '46400000-0000-4000-8000-000000000031'
+  where file_id = '46400000-0000-4000-8000-000000000001';
+select throws_ok($$delete from public.notes_folders where id = '46400000-0000-4000-8000-000000000031'$$,
+  '23514','Folder contains files','a completed file blocks folder retirement');
 select * from finish();
 rollback;

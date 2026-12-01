@@ -58,6 +58,9 @@ export async function PATCH(request: Request, { params }: Context) {
     p_expected_skill_id: change.expectedSkillId ?? undefined,
     p_staff_id: access.staffId,
   });
-  if (error) return filesError('Could not publish this revision. Review the latest document and try again.', 409);
+  if (error?.code === '40001' || error?.code === '23514') {
+    return filesError('The publication changed. Review the latest version before publishing.', 409);
+  }
+  if (error) return filesError('Could not confirm publication. Retry the same request.', 503);
   return Response.json({ id });
 }

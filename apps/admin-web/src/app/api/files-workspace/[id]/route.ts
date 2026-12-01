@@ -37,13 +37,14 @@ export async function GET(request: Request, { params }: RouteContext) {
   }
 
   const linkFields = 'topic_id,topics!inner(id,name,code,subject_id,deleted_at,subjects(id,name,long_name,short_name))';
-  const [internal, teaching, owner] = await Promise.all([
+  const [internal, teaching, owner, teachingState] = await Promise.all([
     access.db.from('workspace_file_topics').select(linkFields).eq('file_id', id).is('topics.deleted_at', null),
     access.db.from('topics_files').select(linkFields).eq('file_id', id),
     access.db.from('files').select('staff(first_name,last_name)').eq('id', id).maybeSingle(),
+    access.db.from('topics_files').select('id').eq('file_id', id).limit(1),
   ]);
-  if (internal.error || teaching.error) return filesError('Could not load the file’s topics.', 503);
-  const hasTeachingLinks = Boolean(teaching.data?.length);
+  if (internal.error || teaching.error || teachingState.error) return filesError('Could not load the file’s topics.', 503);
+  const hasTeachingLinks = Boolean(teachingState.data?.length);
   const links = new Map<string, WorkspaceTopicLink>((teaching.data ?? []).filter((link) => !link.topics.deleted_at).map((link) => [
     link.topic_id, { ...link, teaching: true, internal: false },
   ]));

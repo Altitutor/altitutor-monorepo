@@ -68,6 +68,12 @@ export async function listWorkspaceItems(
   );
 }
 
+export class WorkspaceRequestError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
 export async function workspaceRequest<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
   const response = await fetch(`/api/files-workspace${path}`, {
     method,
@@ -76,8 +82,9 @@ export async function workspaceRequest<T>(path: string, method = 'GET', body?: u
   });
   if (!response.ok) {
     const data: unknown = await response.json().catch(() => null);
-    throw new Error(data && typeof data === 'object' && 'error' in data && typeof data.error === 'string'
-      ? data.error : 'Could not complete this file request.');
+    const message = data && typeof data === 'object' && 'error' in data && typeof data.error === 'string'
+      ? data.error : 'Could not complete this file request.';
+    throw new WorkspaceRequestError(message, response.status);
   }
   return response.json() as Promise<T>;
 }
