@@ -15,7 +15,7 @@ const action = z.discriminatedUnion('type', [
 ]);
 type RouteContext = { params: Promise<{ id: string }> };
 
-export async function GET(_request: Request, { params }: RouteContext) {
+export async function GET(request: Request, { params }: RouteContext) {
   const access = await requireFilesWorkspace();
   if ('response' in access) return access.response;
   const { id } = await params;
@@ -26,14 +26,25 @@ export async function GET(_request: Request, { params }: RouteContext) {
   if (error) return filesError('Could not load the file.', 503);
   if (!file) return filesError('File not found.', 404);
 
-  const linkFields = 'topic_id,topics!inner(id,name,code,subject_id,subjects(id,name,long_name,short_name))';
+  if (new URL(request.url).searchParams.has('download')) {
+    if (file.deleted_at || !file.bucket || !file.storage_path || file.storage_provider !== 'supabase') {
+      return filesError('This file is unavailable. Restore it or try again.', 404);
+    }
+    const { data, error } = await access.admin.storage.from(file.bucket)
+      .createSignedUrl(file.storage_path, 60, { download: file.filename || true });
+    if (error) return filesError('Could not create a download. Try again.', 503);
+    return Response.json({ downloadUrl: data.signedUrl });
+  }
+
+  const linkFields = 'topic_id,topics!inner(id,name,code,subject_id,deleted_at,subjects(id,name,long_name,short_name))';
   const [internal, teaching, owner] = await Promise.all([
     access.db.from('workspace_file_topics').select(linkFields).eq('file_id', id).is('topics.deleted_at', null),
-    access.db.from('topics_files').select(linkFields).eq('file_id', id).is('topics.deleted_at', null),
+    access.db.from('topics_files').select(linkFields).eq('file_id', id),
     access.db.from('files').select('staff(first_name,last_name)').eq('id', id).maybeSingle(),
   ]);
   if (internal.error || teaching.error) return filesError('Could not load the file’s topics.', 503);
-  const links = new Map<string, WorkspaceTopicLink>((teaching.data ?? []).map((link) => [
+  const hasTeachingLinks = Boolean(teaching.data?.length);
+  const links = new Map<string, WorkspaceTopicLink>((teaching.data ?? []).filter((link) => !link.topics.deleted_at).map((link) => [
     link.topic_id, { ...link, teaching: true, internal: false },
   ]));
   for (const link of internal.data ?? []) {
@@ -43,20 +54,17 @@ export async function GET(_request: Request, { params }: RouteContext) {
   const ownerName = [owner.data?.staff?.first_name, owner.data?.staff?.last_name].filter(Boolean).join(' ') || null;
   if (file.deleted_at || !file.bucket || !file.storage_path || file.storage_provider !== 'supabase') {
     const externalUrl = file.external_url?.startsWith('https://') ? file.external_url : null;
-    return Response.json({ file, links: [...links.values()], ownerName, previewUrl: null, downloadUrl: null, externalUrl });
+    return Response.json({ file, links: [...links.values()], ownerName, hasTeachingLinks, previewUrl: null, downloadUrl: null, externalUrl });
   }
 
-  const bucket = access.admin.storage.from(file.bucket);
-  const [preview, download] = await Promise.all([
-    bucket.createSignedUrl(file.storage_path, 900),
-    bucket.createSignedUrl(file.storage_path, 900, { download: file.filename || true }),
-  ]);
+  const preview = await access.admin.storage.from(file.bucket).createSignedUrl(file.storage_path, 900);
   return Response.json({
     file,
     links: [...links.values()],
     ownerName,
+    hasTeachingLinks,
     previewUrl: preview.data?.signedUrl ?? null,
-    downloadUrl: download.data?.signedUrl ?? null,
+    downloadUrl: `/api/files-workspace/${encodeURIComponent(id)}?download`,
     externalUrl: null,
   });
 }
@@ -83,7 +91,7 @@ export async function PATCH(request: Request, { params }: RouteContext) {
     .select('id,deleted_at').eq('id', id).maybeSingle();
   if (error) return filesError('Could not load the file.', 503);
   if (!file) return filesError('File not found.', 404);
-  if (file.deleted_at && change.type !== 'restore') return filesError('Restore the file first.', 409);
+  if (file.deleted_at && change.type !== 'restore' && change.type !== 'trash') return filesError('Restore the file first.', 409);
 
   if (change.type === 'link-topic') {
     const { data: topic } = await access.db.from('topics').select('id')
@@ -125,14 +133,8 @@ export async function PATCH(request: Request, { params }: RouteContext) {
     }
     case 'trash':
     case 'restore': {
-      if (change.type === 'trash') {
-        const { data: activeLinks, error: linkError } = await access.db.from('topics_files')
-          .select('id').eq('file_id', id).limit(1);
-        if (linkError || activeLinks?.length) return filesError('Remove the teaching resource links before moving this file to trash.', 409);
-      }
-      const { error } = await access.db.from('files')
-        .update({ deleted_at: change.type === 'trash' ? new Date().toISOString() : null }).eq('id', id);
-      if (error) return filesError('Could not change the file’s availability.', 409);
+      const { error } = await access.admin.rpc('set_workspace_file_trash', { p_id: id, p_trash: change.type === 'trash' });
+      if (error) return filesError(error.code === '23514' ? 'Remove teaching links before moving this file to trash.' : 'Could not change the file’s availability.', 409);
       break;
     }
   }

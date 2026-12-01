@@ -1,5 +1,5 @@
 begin;
-select plan(13);
+select plan(18);
 
 select ok(not has_function_privilege('authenticated','public.reserve_workspace_file(uuid,uuid,text,text,integer,uuid)','execute'),
   'clients cannot reserve arbitrary storage objects outside the server endpoint');
@@ -55,5 +55,35 @@ select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-00000000
 set local role authenticated;
 select is((select count(*) from public.workspace_skill_revisions where id='46400000-0000-4000-8000-000000000011'),
   0::bigint,'revoked procedures are excluded from the read boundary');
+reset role;
+insert into public.staff_subjects (staff_id, subject_id)
+select '00000000-0000-0000-0000-000000000010', subject_id
+from public.topics where id = '30000000-0000-0000-0000-000000000001'
+on conflict do nothing;
+insert into public.files (id, filename, mimetype, size_bytes, bucket, storage_path)
+select '46400000-0000-4000-8000-000000000020','Catalogue fixture.pdf','application/pdf',22,
+  'resources',subject_id || '/464-catalogue-fixture.pdf'
+from public.topics where id = '30000000-0000-0000-0000-000000000001';
+insert into public.topics_files (id, file_id, topic_id, type)
+values ('46400000-0000-4000-8000-000000000021','46400000-0000-4000-8000-000000000020',
+  '30000000-0000-0000-0000-000000000001','NOTES');
+select throws_ok($$select public.set_workspace_file_trash('46400000-0000-4000-8000-000000000020', true)$$,
+  '23514','Remove teaching links first','a published file cannot be moved to trash');
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000010","role":"authenticated"}',true);
+set local role authenticated;
+select is((select count(*) from public.vtutor_files where id='46400000-0000-4000-8000-000000000020'),
+  1::bigint,'the linked catalog file is available to an entitled tutor');
+reset role;
+delete from public.topics_files where id='46400000-0000-4000-8000-000000000021';
+set local role authenticated;
+select is((select count(*) from public.vtutor_files where id='46400000-0000-4000-8000-000000000020'),
+  0::bigint,'last teaching unlink revokes tutor access including storage signing');
+reset role;
+select lives_ok($$select public.set_workspace_file_trash('46400000-0000-4000-8000-000000000020', true)$$,
+  'staff can retire the file when its last teaching link is removed');
+select throws_ok($$insert into public.topics_files (id,file_id,topic_id,type)
+  values ('46400000-0000-4000-8000-000000000021','46400000-0000-4000-8000-000000000020',
+    '30000000-0000-0000-0000-000000000001','NOTES')$$,
+  '23514','Restore the file before linking it to a topic','publication refuses a trashed file');
 select * from finish();
 rollback;

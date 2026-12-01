@@ -4,7 +4,7 @@ import { extractTextFromNoteContent } from '@/shared/utils/noteContentUtils';
 
 const documentId = z.guid();
 const skillChange = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('publish'), id: z.guid(), revision: z.number().int().nonnegative(), description: z.string().trim().min(1).max(300) }),
+  z.object({ type: z.literal('publish'), id: z.guid(), revision: z.number().int().nonnegative(), expectedSkillId: z.guid().nullable(), description: z.string().trim().min(1).max(300) }),
   z.object({ type: z.literal('revoke'), id: z.guid() }),
 ]);
 type Context = { params: Promise<{ id: string }> };
@@ -37,6 +37,11 @@ export async function PATCH(request: Request, { params }: Context) {
     return Response.json({ id });
   }
 
+  const { data: receipt, error: receiptError } = await access.admin.from('workspace_skill_revisions').select('id')
+    .eq('id', change.id).eq('document_id', id).eq('approved_by', access.staffId).maybeSingle();
+  if (receiptError) return filesError('Could not check the publication request.', 503);
+  if (receipt) return Response.json({ id });
+
   const { data: document, error: readError } = await access.db.from('notes_documents').select('content,admin_revision')
     .eq('id', id).is('deleted_at', null).maybeSingle();
   if (readError) return filesError('Could not check the document.', 503);
@@ -50,6 +55,7 @@ export async function PATCH(request: Request, { params }: Context) {
     p_document_id: id,
     p_expected_revision: change.revision,
     p_description: change.description,
+    p_expected_skill_id: change.expectedSkillId ?? undefined,
     p_staff_id: access.staffId,
   });
   if (error) return filesError('Could not publish this revision. Review the latest document and try again.', 409);

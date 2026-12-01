@@ -118,6 +118,11 @@ export const foldersApi = {
       throw new Error('Cannot delete folder: folder contains subfolders');
     }
 
+    const { data: files, error: fileError } = await supabase.from('workspace_files')
+      .select('file_id').eq('folder_id', folderId).limit(1);
+    if (fileError) throw fileError;
+    if (files?.length) throw new Error('Cannot delete folder: folder contains files');
+
     // Folder is empty, safe to delete
     const { error } = await supabase.from('notes_folders').delete().eq('id', folderId);
 

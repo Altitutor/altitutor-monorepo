@@ -49716,6 +49716,7 @@ export type Database = {
           p_description: string
           p_document_id: string
           p_expected_revision: number
+          p_expected_skill_id?: string
           p_id: string
           p_staff_id: string
         }
@@ -50375,6 +50376,10 @@ export type Database = {
           p_wording: string
           p_wording_version: string
         }
+        Returns: undefined
+      }
+      set_workspace_file_trash: {
+        Args: { p_id: string; p_trash: boolean }
         Returns: undefined
       }
       staff_full_name_lower: {

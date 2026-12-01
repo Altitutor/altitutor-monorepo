@@ -1,18 +1,19 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Badge, Button, Label, Textarea, useToast } from '@altitutor/ui';
 import { workspaceRequest } from '../api/files';
 import { filesWorkspaceKey } from '../constants';
 
-type PublishedSkill = { id: string; document_revision: number; description: string; approved_at: string };
-type SkillChange = { type: 'publish'; id: string; revision: number; description: string } | { type: 'revoke'; id: string };
+type PublishedSkill = { id: string; document_revision: number; expectedSkillId: string | null; description: string; approved_at: string };
+type SkillChange = { type: 'publish'; id: string; revision: number; expectedSkillId: string | null; description: string } | { type: 'revoke'; id: string };
 
 export function DocumentSkillPublication({ noteId, revision, ready }: { noteId: string; revision: number; ready: boolean }) {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [description, setDescription] = useState<string>();
+  const pendingPublication = useRef<{ fingerprint: string; id: string } | null>(null);
   const key = [...filesWorkspaceKey, 'skill', noteId] as const;
   const path = `/skills/${encodeURIComponent(noteId)}`;
   const query = useQuery({
@@ -21,7 +22,10 @@ export function DocumentSkillPublication({ noteId, revision, ready }: { noteId: 
   });
   const change = useMutation({
     mutationFn: (value: SkillChange) => workspaceRequest<{ id: string }>(path, 'PATCH', value),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: filesWorkspaceKey }),
+    onSuccess: () => {
+      pendingPublication.current = null;
+      return queryClient.invalidateQueries({ queryKey: filesWorkspaceKey });
+    },
     onError: (error) => toast({ title: 'Could not change skill publication', description: error.message, variant: 'destructive' }),
   });
   if (query.isPending) return <p role="status" className="text-sm text-muted-foreground">Loading publication…</p>;
@@ -41,7 +45,14 @@ export function DocumentSkillPublication({ noteId, revision, ready }: { noteId: 
       <div className="flex flex-wrap gap-2">
         <Button type="button" size="sm" disabled={!ready || change.isPending || !currentDescription.trim() ||
           (published?.document_revision === revision && currentDescription.trim() === published.description)}
-          onClick={() => change.mutate({ type: 'publish', id: crypto.randomUUID(), revision, description: currentDescription })}>
+          onClick={() => {
+            const expectedSkillId = published?.id ?? null;
+            const fingerprint = JSON.stringify([revision, expectedSkillId, currentDescription.trim()]);
+            if (pendingPublication.current?.fingerprint !== fingerprint) {
+              pendingPublication.current = { fingerprint, id: crypto.randomUUID() };
+            }
+            change.mutate({ type: 'publish', id: pendingPublication.current.id, revision, expectedSkillId, description: currentDescription });
+          }}>
           {published ? 'Publish revision' : 'Publish as agent skill'}
         </Button>
         {published && <Button type="button" variant="outline" size="sm" disabled={change.isPending}

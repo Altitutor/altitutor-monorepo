@@ -14,10 +14,10 @@ import { topicsApi } from '@/features/topics/api';
 import { AdminPageActions } from '@/shared/components/AdminPageActions';
 import { AdminPageActionButton } from '@/shared/components/admin-page-action-button';
 import { EntitySidebarCard, EntitySidebarCards } from '@/shared/components/EntitySidebarCard';
-import { changeWorkspaceFile, fetchWorkspaceFile, workspaceFileKey, type WorkspaceFileChange, type WorkspaceFileDetail } from '../api/files';
+import { changeWorkspaceFile, fetchWorkspaceFile, workspaceFileKey, type WorkspaceFileChange, type WorkspaceFileDetail, workspaceRequest } from '../api/files';
 import { filesWorkspaceKey } from '../constants';
 
-function FilePreview({ detail }: { detail: WorkspaceFileDetail }) {
+function FilePreview({ detail, onDownload, downloading }: { detail: WorkspaceFileDetail; onDownload: () => void; downloading: boolean }) {
   const { file, previewUrl, downloadUrl, externalUrl } = detail;
   const title = file.filename || 'File';
   if (file.deleted_at) return <p className="text-sm text-muted-foreground">Restore this file to open it.</p>;
@@ -33,7 +33,7 @@ function FilePreview({ detail }: { detail: WorkspaceFileDetail }) {
     <div className="flex flex-col items-center gap-3 p-6 text-center text-sm text-muted-foreground">
       <File className="size-8" />
       <p>{externalUrl ? 'This item opens on its source site.' : downloadUrl ? 'Preview is unavailable for this file type.' : 'This file is currently unavailable.'}</p>
-      {downloadUrl && <Button asChild variant="outline"><a href={downloadUrl} download>Download file</a></Button>}
+      {downloadUrl && <Button variant="outline" onClick={onDownload} disabled={downloading}>{downloading ? 'Preparing download…' : 'Download file'}</Button>}
       {externalUrl && <Button asChild variant="outline"><a href={externalUrl} target="_blank" rel="noopener noreferrer">Open source <ArrowUpRight /></a></Button>}
     </div>
   );
@@ -64,10 +64,10 @@ function TopicLinks({ links, locked, change }: {
         const topicName = [topic.code, topic.name].filter(Boolean).join(' ');
         return <div className="flex min-w-0 items-start gap-1 rounded-md border p-2" key={topic.id}>
           <div className="min-w-0 flex-1 space-y-1">
-            <Link title="Open linked Subject" href={`/subjects/${topic.subject_id}`} className="flex items-center gap-1 text-xs text-muted-foreground hover:underline">
+            <Link title="Open linked Subject" aria-label={`Open linked Subject ${subjectName}`} href={`/subjects/${topic.subject_id}`} className="flex items-center gap-1 text-xs text-muted-foreground hover:underline">
               <span className="truncate">{subjectName}</span><ArrowUpRight className="size-3 shrink-0" />
             </Link>
-            <Link title="Open linked Topic" href={`/subjects/${topic.subject_id}/topics/${topic.id}`} className="flex items-center gap-1 text-sm font-medium hover:underline">
+            <Link title="Open linked Topic" aria-label={`Open linked Topic ${topicName}`} href={`/subjects/${topic.subject_id}/topics/${topic.id}`} className="flex items-center gap-1 text-sm font-medium hover:underline">
               <span className="truncate">{topicName}</span><ArrowUpRight className="size-3 shrink-0" />
             </Link>
           </div>
@@ -98,7 +98,7 @@ function FileProperties({ detail, busy, change }: {
   busy: boolean;
   change: (value: WorkspaceFileChange) => void;
 }) {
-  const { file, links, ownerName } = detail;
+  const { file, links, ownerName, hasTeachingLinks } = detail;
   const [name, setName] = useState(file.filename ?? '');
   const { data: folders = [] } = useFolders();
   const folder = folders.find(({ id }) => id === file.folder_id) ?? null;
@@ -124,7 +124,7 @@ function FileProperties({ detail, busy, change }: {
         </Property>
         <Property label="Publication">
           <div><Badge variant={file.teaching_resource ? 'secondary' : 'outline'}>
-            {file.teaching_resource ? 'Published teaching resource' : 'Internal'}
+            {file.teaching_resource ? 'Published teaching resource' : hasTeachingLinks ? 'Teaching links retained' : 'Internal'}
           </Badge></div>
         </Property>
         <Property label="Access">
@@ -135,7 +135,7 @@ function FileProperties({ detail, busy, change }: {
           <p className="text-sm text-muted-foreground">{file.size_bytes < 1024 ? `${file.size_bytes} B`
             : `${(file.size_bytes / 1024).toLocaleString(undefined, { maximumFractionDigits: 1 })} KB`}</p>
         </Property>}
-        {(file.deleted_at || !file.teaching_resource) && <Button variant="ghost" size="sm" disabled={busy}
+        {(file.deleted_at || !hasTeachingLinks) && <Button variant="ghost" size="sm" disabled={busy}
           onClick={() => change({ type: file.deleted_at ? 'restore' : 'trash' })}>
           {file.deleted_at ? 'Restore file' : 'Move to trash'}
         </Button>}
@@ -157,24 +157,28 @@ export function FileWorkspaceDetail({ id }: { id: string }) {
     onSuccess: () => cache.invalidateQueries({ queryKey: filesWorkspaceKey }),
     onError: (error) => toast({ title: 'Could not update the file', description: error.message, variant: 'destructive' }),
   });
+  const download = useMutation({
+    mutationFn: () => workspaceRequest<{ downloadUrl: string }>(`/${encodeURIComponent(id)}?download`),
+    onSuccess: ({ downloadUrl }) => window.location.assign(downloadUrl),
+    onError: (error) => toast({ title: 'Could not download the file', description: error.message, variant: 'destructive' }),
+  });
   if (query.isPending) return <p role="status" className="p-6 text-sm text-muted-foreground">Loading file…</p>;
   if (query.isError) return <div className="space-y-3 p-6"><p role="alert">{query.error.message}</p>
     <Button variant="outline" onClick={() => void query.refetch()}>Retry</Button></div>;
 
   const detail = query.data;
   const title = detail.file.filename || 'File';
-  const printable = detail.file.mimetype === 'application/pdf' && !!detail.downloadUrl;
+  const printable = !detail.file.deleted_at && !!detail.downloadUrl && (detail.file.mimetype === 'application/pdf' || /\.pdf$/i.test(title));
   return (
     <>
       <AdminPageActions>
-        {detail.downloadUrl && <AdminPageActionButton icon={<Download />} label="Download" onClick={() => {
-          if (detail.downloadUrl) window.location.assign(detail.downloadUrl);
-        }} />}
+        {detail.downloadUrl && <AdminPageActionButton icon={<Download />} label={download.isPending ? "Preparing download…" : "Download"}
+          onClick={() => { if (!download.isPending) download.mutate(); }} />}
         {printable && <AdminPageActionButton icon={<Printer />} label="Office Print" onClick={() => setPrintOpen(true)} />}
       </AdminPageActions>
       <div className="grid h-full min-h-0 grid-cols-1 overflow-y-auto lg:grid-cols-[minmax(0,1fr)_minmax(19rem,25rem)]">
         <section aria-label="File preview" className="flex min-h-72 min-w-0 items-center justify-center bg-muted/25 p-4 lg:border-r">
-          <FilePreview detail={detail} />
+          <FilePreview detail={detail} onDownload={download.mutate} downloading={download.isPending} />
         </section>
         <aside aria-label="File properties" className="min-h-0 min-w-0 lg:overflow-hidden">
           <FileProperties key={`${id}:${title}`} detail={detail} busy={mutation.isPending} change={mutation.mutate} />

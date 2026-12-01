@@ -37,19 +37,74 @@ where f.deleted_at is null and (f.bucket = 'resources' or f.storage_provider = '
 
 create function public.register_workspace_catalog_file()
 returns trigger language plpgsql security definer set search_path = '' as $$
+declare
+  resource public.files;
 begin
-  insert into public.workspace_files (file_id, ready_at)
-  select f.id, now() from public.files f
-  where f.id = new.file_id and f.deleted_at is null
-    and (f.bucket = 'resources' or f.storage_provider = 'external')
-  on conflict (file_id) do nothing;
+  select * into resource from public.files where id = new.file_id for update;
+  if resource.deleted_at is not null then
+    raise exception 'Restore the file before linking it to a topic' using errcode = '23514';
+  end if;
+  if resource.bucket = 'resources' or resource.storage_provider = 'external' then
+    insert into public.workspace_files (file_id, ready_at) values (new.file_id, now())
+    on conflict (file_id) do nothing;
+  end if;
   return new;
 end;
 $$;
 revoke all on function public.register_workspace_catalog_file() from public, anon, authenticated;
 create trigger register_workspace_catalog_file
-after insert or update of file_id on public.topics_files
+before insert or update of file_id on public.topics_files
 for each row execute function public.register_workspace_catalog_file();
+
+-- Keep the legacy predicate for files with a separate lifecycle, such as Subject
+-- covers. Registered catalog resources follow their current teaching links.
+create or replace function public.can_tutor_read_file(file_path text)
+returns boolean language plpgsql security definer stable set search_path = '' as $$
+declare
+  subject_id uuid;
+  path_parts text[] := string_to_array(file_path, '/');
+begin
+  if exists (
+    select 1 from public.workspace_files w join public.files f on f.id = w.file_id
+    where f.bucket = 'resources' and f.storage_path = file_path
+  ) then
+    return exists (
+      select 1 from public.workspace_files w
+      join public.files f on f.id = w.file_id
+      join public.topics_files tf on tf.file_id = f.id
+      join public.topics t on t.id = tf.topic_id
+      where f.bucket = 'resources' and f.storage_path = file_path
+        and f.deleted_at is null and t.deleted_at is null
+        and public.can_tutor_access_subject(t.subject_id)
+    );
+  end if;
+  if coalesce(array_length(path_parts, 1), 0) < 2 then return false; end if;
+  begin
+    subject_id := path_parts[1]::uuid;
+  exception when invalid_text_representation then
+    return false;
+  end;
+  return exists (select 1 from public.files where storage_path = file_path and deleted_at is null)
+    and public.can_tutor_access_subject(subject_id);
+end;
+$$;
+comment on function public.can_tutor_read_file(text) is
+  'Authorizes current teaching links for registered resources and the subject path for separate legacy sources.';
+
+create function public.set_workspace_file_trash(p_id uuid, p_trash boolean)
+returns void language plpgsql set search_path = '' as $$
+begin
+  perform 1 from public.files f join public.workspace_files w on w.file_id = f.id
+    where f.id = p_id and w.ready_at is not null for update of f;
+  if not found then raise exception 'File not found' using errcode = 'P0002'; end if;
+  if p_trash and exists (select 1 from public.topics_files where file_id = p_id) then
+    raise exception 'Remove teaching links first' using errcode = '23514';
+  end if;
+  update public.files set deleted_at = case when p_trash then coalesce(deleted_at, now()) end where id = p_id;
+end;
+$$;
+revoke all on function public.set_workspace_file_trash(uuid, boolean) from public, anon, authenticated;
+grant execute on function public.set_workspace_file_trash(uuid, boolean) to service_role;
 
 -- Existing published resources have stable Files IDs too. Do not list records owned
 -- by attachment, teaching-artifact, or other file lifecycles.
@@ -153,10 +208,12 @@ grant select on public.workspace_skill_revisions to authenticated;
 grant select, insert, update on public.workspace_skill_revisions to service_role;
 
 create function public.publish_workspace_skill(
-  p_id uuid, p_document_id uuid, p_expected_revision bigint, p_description text, p_staff_id uuid
+  p_id uuid, p_document_id uuid, p_expected_revision bigint, p_description text, p_staff_id uuid,
+  p_expected_skill_id uuid default null
 ) returns void language plpgsql set search_path = '' as $$
 declare
   document public.notes_documents;
+  current_skill_id uuid;
 begin
   select * into document from public.notes_documents
     where id = p_document_id and deleted_at is null for update;
@@ -171,6 +228,11 @@ begin
   end if;
   if document.admin_revision <> p_expected_revision then
     raise exception 'Document changed after it was reviewed' using errcode = '40001';
+  end if;
+  select id into current_skill_id from public.workspace_skill_revisions
+    where document_id = p_document_id and revoked_at is null;
+  if current_skill_id is distinct from p_expected_skill_id then
+    raise exception 'Skill publication changed' using errcode = '40001';
   end if;
   if document.content is null or document.content in ('null'::jsonb, '""'::jsonb) then
     raise exception 'Add the procedure before publishing' using errcode = '23514';
@@ -191,15 +253,23 @@ begin
     where document_id = p_document_id and id = p_id and revoked_at is null;
 end;
 $$;
-revoke all on function public.publish_workspace_skill(uuid, uuid, bigint, text, uuid) from public, anon, authenticated;
+revoke all on function public.publish_workspace_skill(uuid, uuid, bigint, text, uuid, uuid) from public, anon, authenticated;
 revoke all on function public.revoke_workspace_skill(uuid, uuid) from public, anon, authenticated;
-grant execute on function public.publish_workspace_skill(uuid, uuid, bigint, text, uuid) to service_role;
+grant execute on function public.publish_workspace_skill(uuid, uuid, bigint, text, uuid, uuid) to service_role;
 grant execute on function public.revoke_workspace_skill(uuid, uuid) to service_role;
 
 create view public.vadmin_workspace_items with (security_invoker = true) as
 select 'file'::text as kind, f.id, f.filename as name, f.folder_id,
   f.created_at, f.updated_at, f.deleted_at, f.mimetype, f.size_bytes,
-  to_tsvector('english', f.filename) as search_vector,
+  to_tsvector('english', concat_ws(' ', f.filename, (
+    select string_agg(concat_ws(' ', topic.code, topic.name), ' ')
+    from (
+      select topic_id from public.workspace_file_topics where file_id = f.id
+      union select topic_id from public.topics_files where file_id = f.id
+    ) linked
+    join public.topics topic on topic.id = linked.topic_id
+    where topic.deleted_at is null
+  ))) as search_vector,
   false as is_agent_skill
 from public.vadmin_workspace_files f
 union all
@@ -262,3 +332,84 @@ begin
   end loop;
 end $$;
 revoke all on function admin_operations.validate_references(jsonb,jsonb,boolean) from public,anon,authenticated;
+
+-- Retained Topic deletion hides its file references and bytes.
+CREATE OR REPLACE FUNCTION public.can_student_read_file(file_path text)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+STABLE
+AS $$
+DECLARE
+  path_parts text[];
+  v_subject_id uuid;
+BEGIN
+  IF public.current_student_id() IS NULL THEN RETURN false; END IF;
+  path_parts := pg_catalog.string_to_array(file_path, '/');
+
+  -- Subject covers keep their existing separate ownership contract.
+  IF pg_catalog.array_length(path_parts, 1) >= 3 AND path_parts[2] = '_subject_image' THEN
+    BEGIN
+      v_subject_id := path_parts[1]::uuid;
+    EXCEPTION WHEN invalid_text_representation THEN
+      RETURN false;
+    END;
+    RETURN EXISTS (
+      SELECT 1
+      FROM public.files AS file
+      JOIN public.subjects_files AS link ON link.file_id = file.id
+      JOIN public.vstudent_online_subject_access AS access ON access.subject_id = link.subject_id
+      WHERE file.storage_path = file_path AND file.bucket = 'resources'
+        AND file.deleted_at IS NULL AND link.subject_id = v_subject_id
+    );
+  END IF;
+
+  RETURN EXISTS (
+    SELECT 1
+    FROM public.files AS file
+    JOIN public.topics_files AS link ON link.file_id = file.id
+    JOIN public.topics AS topic ON topic.id = link.topic_id
+    JOIN public.vstudent_online_subject_access AS access ON access.subject_id = topic.subject_id
+    WHERE file.storage_path = file_path AND file.bucket = 'resources'
+      AND file.deleted_at IS NULL AND topic.deleted_at IS NULL
+  );
+END;
+$$;
+COMMENT ON FUNCTION public.can_student_read_file(text) IS
+  'Authorizes the exact resources object path through its current linked topic or subject-cover entitlement.';
+
+CREATE OR REPLACE VIEW public.vstudent_topics_files
+WITH (security_invoker = false)
+AS
+SELECT
+  tf.id,
+  tf.topic_id,
+  tf.type,
+  tf.index,
+  tf.code,
+  tf.file_id,
+  tf.is_solutions,
+  tf.is_solutions_of_id,
+  tf.created_at,
+  tf.updated_at,
+  tf.created_by,
+  f.filename,
+  f.mimetype,
+  f.size_bytes,
+  f.storage_path,
+  f.bucket,
+  f.storage_provider,
+  f.metadata AS file_metadata,
+  f.deleted_at,
+  f.external_url
+FROM public.topics_files tf
+JOIN public.topics t ON t.id = tf.topic_id
+JOIN public.files f ON f.id = tf.file_id
+WHERE t.subject_id IN (
+  SELECT access.subject_id
+  FROM public.vstudent_my_subject_access access
+  WHERE access.subject_id IS NOT NULL
+)
+AND f.deleted_at IS NULL AND t.deleted_at IS NULL
+ORDER BY tf.topic_id, tf.type, tf.index;

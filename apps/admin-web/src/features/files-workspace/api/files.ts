@@ -24,6 +24,7 @@ export type WorkspaceFileDetail = {
   file: WorkspaceFile;
   links: WorkspaceTopicLink[];
   ownerName: string | null;
+  hasTeachingLinks: boolean;
   previewUrl: string | null;
   downloadUrl: string | null;
   externalUrl: string | null;

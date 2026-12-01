@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type DragEvent } from 'react';
 import Link from 'next/link';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight, File, FileText, Folder as FolderIcon, FolderPlus, Plus, Upload } from 'lucide-react';
-import { Badge, Button, DataTableToolbar, Dialog, DialogContent, DialogHeader, DialogTitle, Input, entityReferenceDragProps, useToast } from '@altitutor/ui';
+import { Badge, Button, DataTableToolbar, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Input, entityReferenceDragProps, useToast } from '@altitutor/ui';
 import { useFolders } from '@/features/notes/api/queries';
 import { useCreateFolder, useUpdateNote } from '@/features/notes/hooks/useNoteMutations';
 import type { Folder } from '@/features/notes/types';
@@ -17,6 +17,7 @@ import { useSupabaseRealtimeInvalidation } from '@/shared/hooks/useSupabaseRealt
 import { cn } from '@/shared/utils';
 import { changeWorkspaceFile, defaultWorkspaceSort, listWorkspaceItems, uploadWorkspaceFile, workspacePageSize, type WorkspaceItem, type WorkspaceSort } from '../api/files';
 import { filesWorkspaceKey, workspaceFileHref, workspaceFolderHref } from '../constants';
+import { FolderActions } from './FolderActions';
 
 const workspaceDragType = 'application/x-altitutor-workspace-item';
 type ItemIdentity = Pick<WorkspaceItem, 'id' | 'kind'>;
@@ -105,6 +106,7 @@ function FolderRow({
           <FolderIcon className="size-4 shrink-0 text-muted-foreground" />
           <span className="truncate">{folder.name}</span>
         </Link>
+        <FolderActions folder={folder} folders={folders} />
       </div>
       {expanded && !grid && (
         <div className="ml-6 border-l pl-2">
@@ -226,8 +228,14 @@ export function FilesWorkspace({ folderId = null }: { folderId?: string | null }
       }} />
       <div className="shrink-0 px-4 py-2" data-pane-toolbar>
         <DataTableToolbar
-          viewTarget="documents" searchPlaceholder="Search files and documents..."
-          view={{ value: layout, options: [{ value: 'list', label: 'List' }, { value: 'grid', label: 'Grid' }], onChange: setLayout }}
+          viewTarget="files-workspace" searchPlaceholder="Search files, documents and topics…"
+          view={{
+            value: layout, options: [{ value: 'list', label: 'List' }, { value: 'grid', label: 'Grid' }], onChange: setLayout,
+            onPresetApply: (settings) => {
+              setLayout(settings.layout === 'grid' ? 'grid' : 'list');
+              setSort({ field: settings.sortBy === 'updated_at' ? 'updated_at' : 'name', direction: settings.sortDirection });
+            },
+          }}
           state={{ search, sortBy: sort.field, sortDirection: sort.direction, filters: {}, groupBy: null, page: 1, pageSize: workspacePageSize, visibleColumns: [] }}
           sortOptions={[{ key: 'name', label: 'Name' }, { key: 'updated_at', label: 'Last updated' }]}
           onSearchChange={setSearch} onSortChange={(field, direction) => setSort({ field: field === 'updated_at' ? field : 'name', direction })}
@@ -256,7 +264,7 @@ export function FilesWorkspace({ folderId = null }: { folderId?: string | null }
       {dialog === 'document' && <NewDocumentDialog open folderId={folderId} onClose={() => setDialog(null)} />}
       {dialog === 'folder' && <Dialog open onOpenChange={(open) => { if (!open && !createFolder.isPending) setDialog(null); }}>
         <DialogContent>
-          <DialogHeader><DialogTitle>New folder</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>New folder</DialogTitle><DialogDescription>Create a folder here.</DialogDescription></DialogHeader>
           <form className="space-y-4" onSubmit={async (event) => {
             event.preventDefault();
             if (!folderName.trim() || createFolder.isPending) return;
