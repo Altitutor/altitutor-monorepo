@@ -67,9 +67,9 @@ it.each([['openai', 1], ['codex', 1], ['codex', 8]] as const)('uses %s to stream
   jest.replaceProperty(process, 'env', {
     ...process.env,
     ADMIN_AI_OPENAI_API_KEY: codex ? undefined : 'synthetic-test-key',
-    NODE_ENV: codex ? 'development' : 'test',
-    ALTITUTOR_WORKTREE_DEV_MANIFEST: codex ? 'synthetic-manifest' : undefined,
-    UCAT_CODEX_OAUTH_ENCRYPTION_KEY: codex ? 'synthetic-encryption-key' : undefined,
+    NODE_ENV: 'production',
+    ALTITUTOR_WORKTREE_DEV_MANIFEST: undefined,
+    UCAT_CODEX_OAUTH_ENCRYPTION_KEY: undefined,
   });
   const rpc = jest.fn().mockResolvedValue({ data: true, error: null });
   jest.mocked(getAdminAiClient).mockResolvedValue({ rpc } as unknown as NonNullable<Awaited<ReturnType<typeof getAdminAiClient>>>);
