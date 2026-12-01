@@ -10,7 +10,7 @@ jest.mock("@/features/admin-ai/server/settings", () => ({ getAdminAiClient: jest
 jest.mock("@/features/quick-replies/server/context", () => ({ loadQuickReplyContext: jest.fn() }));
 jest.mock("@/features/quick-replies/server/interpret", () => ({ interpretThread: jest.fn() }));
 jest.mock("@/features/quick-replies/server/generations", () => ({ generateOnce: jest.fn() }));
-jest.mock("@/features/quick-replies/server/follow-through", () => ({ reconcileFollowThrough: jest.fn().mockResolvedValue(null) }));
+jest.mock("@/features/quick-replies/server/follow-through", () => ({ reconcileFollowThrough: jest.fn().mockResolvedValue([]) }));
 
 const target = { kind: "email", id: "fictional-thread" };
 const context = {
@@ -68,7 +68,7 @@ it("uses the verified message as the source for an action and keeps the response
 it("uses a typed draft for the action without generating a replacement draft or follow-through card", async () => {
   const response = await POST(request({ target, includeReply: true, draft: "I'll book the trial." }));
   expect(interpretThread).toHaveBeenCalledWith(context, "I'll book the trial.", expect.any(Function));
-  await expect(response.json()).resolves.toMatchObject({ reply: null, followThrough: null });
+  await expect(response.json()).resolves.toMatchObject({ reply: null, followThrough: [] });
 });
 
 

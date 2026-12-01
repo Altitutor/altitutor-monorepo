@@ -15,6 +15,7 @@ export type Correspondence = {
   at: string;
   text: string;
   recipients?: string[];
+  senderId?: string;
 };
 type Thread = {
   messages: Correspondence[];
@@ -22,6 +23,8 @@ type Thread = {
   parentIds: string[];
   contactId: string | null;
   replyAddress?: string;
+  senderFilter?: string;
+  parentEmailThreadId?: string;
   meetingContact: BookMeetingContact;
 };
 
@@ -63,11 +66,14 @@ async function emailThread(target: Extract<ThreadTarget, { kind: "email" }>): Pr
   }).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).slice(-12);
   const latestIncoming = messages.findLast(({ direction }) => direction === "inbound");
   const replyAddress = thread.messages.find(({ id }) => id === latestIncoming?.id)?.sender.trim().toLowerCase();
-  return { messages, studentIds, parentIds: [], contactId: null, replyAddress, meetingContact };
+  return {
+    messages, studentIds, parentIds: [], contactId: null, replyAddress, meetingContact,
+    parentEmailThreadId: person?.recordType === "parent" ? target.id : undefined,
+  };
 }
 
 async function messageThread(db: AdminClient, target: Exclude<ThreadTarget, { kind: "email" }>): Promise<Thread | null> {
-  let query = db.from("conversations").select("id,contact_id,is_group_chat");
+  let query = db.from("conversations").select("id,contact_id,is_group_chat,owned_number_id");
   query = target.kind === "contact"
     ? query.eq("contact_id", target.id).eq("is_group_chat", false)
     : query.eq("id", target.id);
@@ -76,13 +82,14 @@ async function messageThread(db: AdminClient, target: Exclude<ThreadTarget, { ki
   if (conversations.error) throw conversations.error;
   if (!conversations.data.length) return null;
   const result = await db.from("messages")
-    .select("id,body,direction,created_at,received_at,sent_at,delivered_at,from_number_e164,to_number_e164")
+    .select("id,conversation_id,body,direction,created_at,received_at,sent_at,delivered_at,from_number_e164,to_number_e164")
     .in("conversation_id", conversations.data.map(({ id }) => id))
     .eq("is_reaction", false)
     .not("status", "in", "(SCHEDULED,QUEUED,SENDING,PENDING,AMBIGUOUS,FAILED,UNDELIVERED,CANCELED,CANCELLED,PAUSED)")
     .order("created_at", { ascending: false, nullsFirst: false }).order("id").limit(18);
   if (result.error) throw result.error;
 
+  const senders = new Map(conversations.data.map((conversation) => [conversation.id, conversation.owned_number_id]));
   const messages = result.data.flatMap((message): Correspondence[] => {
     const outbound = message.direction === "OUTBOUND";
     const at = outbound
@@ -92,6 +99,7 @@ async function messageThread(db: AdminClient, target: Exclude<ThreadTarget, { ki
     return at ? [{
       id: message.id, direction: outbound ? "outbound" : "inbound", at, text: text.slice(0, 1400),
       recipients: outbound && !conversations.data[0].is_group_chat ? [message.to_number_e164] : undefined,
+      senderId: senders.get(message.conversation_id),
     }] : [];
   }).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).slice(-12);
   const contactId = conversations.data[0].is_group_chat ? null : conversations.data[0].contact_id;
@@ -117,6 +125,7 @@ async function messageThread(db: AdminClient, target: Exclude<ThreadTarget, { ki
     parentIds: contact?.parent_id ? [contact.parent_id] : [],
     contactId: contact?.id ?? null,
     replyAddress: conversations.data[0].is_group_chat ? undefined : handle ?? undefined,
+    senderFilter: target.senderId,
     meetingContact,
   };
 }
@@ -163,7 +172,10 @@ export async function studentSessions(db: AdminClient, students: Student[], at: 
       subject: row.session.subjects?.name ?? row.session.classes?.subjects?.name ?? row.session.short_name ?? "Session",
       absenceRecorded: row.planned_absence || row.is_credited || row.is_rescheduled,
       replacementAt: replacement?.session.start_at ?? null,
-      replacementLabel: replacement?.session.classes?.long_name ?? replacement?.session.classes?.short_name ?? replacement?.session.classes?.cohort_label ?? replacement?.session.long_name ?? replacement?.session.short_name ?? null,
+      replacementLabels: [
+        replacement?.session.classes?.long_name, replacement?.session.classes?.short_name, replacement?.session.classes?.cohort_label,
+        replacement?.session.long_name, replacement?.session.short_name,
+      ].filter((label): label is string => Boolean(label)),
       replacementSubject: replacement?.session.subjects?.name ?? replacement?.session.classes?.subjects?.name ?? null,
       replacementRecordedAt: row.rescheduled_at,
     }];

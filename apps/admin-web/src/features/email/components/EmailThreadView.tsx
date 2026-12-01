@@ -296,7 +296,7 @@ export function EmailThreadView({
       }
     : null;
   const quickSuggestions = useQuickReplies(quickReplyThread);
-  const suggestedReply = quickSuggestions.reply ?? quickSuggestions.followThrough?.reply;
+  const suggestedReply = quickSuggestions.reply ?? quickSuggestions.followThrough.find((item) => item.reply)?.reply;
   function toggleEmail(id: string) {
     setCollapsedEmails((current) => {
       const next = new Set(current);
@@ -739,11 +739,12 @@ export function EmailThreadView({
                 </div>
               </article>
             );
+            const followThrough = quickSuggestions.followThrough.find(({ sourceId }) => sourceId === message.id);
             return {
               id: message.id,
               at: message.sentAt ?? message.receivedAt ?? "",
-              content: quickSuggestions.followThrough?.sourceId === message.id ? (
-                <>{content}<div className="mx-4 mb-4"><QuickReplyFollowThrough followThrough={quickSuggestions.followThrough} /></div></>
+              content: followThrough ? (
+                <>{content}<div className="mx-4 mb-4"><QuickReplyFollowThrough followThrough={followThrough} /></div></>
               ) : content,
             };
           })
@@ -858,10 +859,11 @@ export function EmailThreadView({
         {entries.map((entry) => (
           <div key={entry.id}>{entry.content}</div>
         ))}
-        {quickSuggestions.followThrough && showMessages && !messageSearch.trim() &&
-          !entries.some(({ id }) => id === quickSuggestions.followThrough?.sourceId) && (
-            <div className="mx-4 mb-4"><QuickReplyFollowThrough followThrough={quickSuggestions.followThrough} earlier /></div>
-          )}
+        {showMessages && !messageSearch.trim() && quickSuggestions.followThrough
+          .filter(({ sourceId }) => !entries.some(({ id }) => id === sourceId))
+          .map((item) => (
+            <div key={item.sourceId} className="mx-4 mb-4"><QuickReplyFollowThrough followThrough={item} earlier /></div>
+          ))}
         {activity.loading && (
           <p className="p-3 text-xs text-muted-foreground">Loading Activity…</p>
         )}

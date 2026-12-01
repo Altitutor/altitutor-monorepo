@@ -36,7 +36,7 @@ export type Session = {
   absenceRecorded: boolean;
   replacementAt: string | null;
   replacementRecordedAt?: string | null;
-  replacementLabel?: string | null;
+  replacementLabels?: string[];
   replacementSubject?: string | null;
 };
 export type Enquiry = { eligible: boolean; journeyId: string | null; trialBooked: boolean };
@@ -49,6 +49,7 @@ type Context = {
   enquiry: Enquiry | null;
   meetingOptions?: readonly typeof meetingActions[number][];
   meetingContact?: BookMeetingContact;
+  parentEmailThreadId?: string;
 };
 type AbsenceAction = { kind: "absence"; studentId: string; sessionId: string };
 export type SuggestedAction =
@@ -58,6 +59,7 @@ export type SuggestedAction =
   | { kind: "placement"; studentId: string; source: Source }
   | { kind: "meeting"; meeting: typeof meetingActions[number]; contact: BookMeetingContact }
   | { kind: "clarify" }
+  | { kind: "link-student"; threadId: string }
   | { kind: "follow-up"; source: Source };
 export type FollowThrough = {
   sourceId: string;
@@ -68,10 +70,10 @@ export type FollowThrough = {
 export type QuickSuggestions = {
   reply: string | null;
   action: SuggestedAction | null;
-  followThrough: FollowThrough | null;
+  followThrough: FollowThrough[];
 };
 
-export const emptySuggestions: QuickSuggestions = { reply: null, action: null, followThrough: null };
+export const emptySuggestions: QuickSuggestions = { reply: null, action: null, followThrough: [] };
 const localTime = new Intl.DateTimeFormat("en-AU", {
   timeZone: "Australia/Adelaide",
   weekday: "long",
@@ -105,16 +107,16 @@ export function reviewFollowThrough(context: Context, promise: Interpretation["f
   }
   if (!session.replacementAt) return { ...pending, state: session.absenceRecorded ? "mismatch" : "open" };
   const promisedClass = promise.promisedClass ? normalizedEvidence(promise.promisedClass) : "";
-  const recordedClass = normalizedEvidence(session.replacementLabel ?? "");
+  const recordedClasses = session.replacementLabels?.map(normalizedEvidence) ?? [];
   if ((promise.promisedAt && minutes(promise.promisedAt) !== minutes(session.replacementAt)) ||
-    (promisedClass && !recordedClass.includes(promisedClass)) ||
+    (promisedClass && !recordedClasses.includes(promisedClass)) ||
     (session.replacementSubject && normalizedEvidence(session.replacementSubject) !== normalizedEvidence(session.subject))) {
     return { ...pending, state: "mismatch" };
   }
   return {
     ...pending,
     state: "confirm",
-    reply: `Your make-up class is booked for ${localTime.format(new Date(session.replacementAt))}.`,
+    reply: `The make-up for ${context.students.find(({ id }) => id === session.studentId)?.name ?? "your student"}’s ${localTime.format(new Date(session.startsAt))} class is booked for ${localTime.format(new Date(session.replacementAt))}.`,
   };
 }
 
@@ -123,6 +125,9 @@ function reviewAction(context: Context, candidate: Interpretation["action"]): Su
   const { kind, studentId, sessionId } = candidate;
   if (kind === "absence") {
     const session = matchSession(context, studentId, sessionId);
+    if (!session && !context.students.length && context.parentEmailThreadId) {
+      return { kind: "link-student", threadId: context.parentEmailThreadId };
+    }
     if (!session) return { kind: "clarify" };
     return session.absenceRecorded ? null : absenceAction(session);
   }
@@ -146,11 +151,11 @@ export function reviewSuggestions(context: Context, interpretation: Interpretati
   const followThrough = reviewFollowThrough(context, interpretation.followThrough);
   let reply = interpretation.reply?.trim().slice(0, 1600) || null;
   if (interpretation.action && !action) reply = null;
-  if (action?.kind === "absence") {
+  if (action?.kind === "absence" || action?.kind === "link-student") {
     reply = "Thanks for letting us know. We'll check the make-up options and get back to you.";
   }
   if (action?.kind === "clarify" && interpretation.action?.kind === "absence") {
     reply = "Could you confirm the student's name and which class or session they’ll miss?";
   }
-  return { action, reply, followThrough };
+  return { action, reply, followThrough: followThrough ? [followThrough] : [] };
 }

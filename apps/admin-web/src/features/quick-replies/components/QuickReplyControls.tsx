@@ -7,6 +7,7 @@ import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMe
 import { useCurrentStaff } from "@/shared/hooks";
 import { useQuickActions } from "@/shared/contexts/QuickActionsContext";
 import { useBookConversationMeeting } from "@/features/messages/components/BookMeetingMenu";
+import { EmailContextLinkPicker } from "@/features/email/components/EmailContextLinks";
 import { EnquiryAction } from "@/features/onboarding/components/EnquiryAction";
 import { useRefreshQuickReplies } from "../hooks";
 import type { FollowThrough, SuggestedAction } from "../suggestions";
@@ -45,10 +46,11 @@ export function QuickReplyAction({ action, onInsert, followThrough }: {
   const refresh = useRefreshQuickReplies();
   const [absenceOpen, setAbsenceOpen] = useState(false);
   if (!action) return null;
+  if (action.kind === "link-student") return <EmailContextLinkPicker threadId={action.threadId} studentOnly onLinked={() => { void refresh(); }} />;
   if (action.kind === "enquiry") return <EnquiryAction source={action.source} active suggested onClosed={() => { void refresh(); }} />;
-  const linkTask = (source: { kind: "email" | "message"; id: string }) => openCreateTaskDialog({
+  const linkTask = (source: { kind: "email" | "message"; id: string }, requireAssignee = false) => openCreateTaskDialog({
     type: source.kind, id: source.id, label: source.kind === "email" ? "Email" : "Message",
-  });
+  }, { requireAssignee });
   if (action.kind === "placement") return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -57,7 +59,7 @@ export function QuickReplyAction({ action, onInsert, followThrough }: {
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start">
-        <DropdownMenuItem onSelect={() => linkTask(action.source)}>Create task for communications lead</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => linkTask(action.source, true)}>Assign task to communications lead</DropdownMenuItem>
         <DropdownMenuItem onSelect={() => router.push(`/students/${action.studentId}?enrol=open`)}>
           Open class enrolment for lead review
         </DropdownMenuItem>

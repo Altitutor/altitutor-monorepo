@@ -46,7 +46,7 @@ export async function POST(request: Request) {
     const awaitingReply = context.messages.at(-1)?.direction === "inbound";
     if (draft || !includeReply || !awaitingReply) suggestions.reply = null;
     if (!draft && !awaitingReply) suggestions.action = null;
-    suggestions.followThrough = !draft ? await reconcileFollowThrough(db, scope, context, interpretation.followThrough) : null;
+    suggestions.followThrough = !draft ? await reconcileFollowThrough(db, scope, context, interpretation.followThrough) : [];
     return NextResponse.json(suggestions, { headers });
   } catch {
     return NextResponse.json({ error: "Suggestions are temporarily unavailable." }, { status: 503, headers });

@@ -28,9 +28,15 @@ function parsePromise(record: PromiseRecord): PromiseInput {
 
 function confirms(body: string, review: FollowThrough, session: Session) {
   if (!review.reply || !session.replacementAt) return false;
-  const text = normalizedEvidence(body);
-  const canonical = normalizedEvidence(`rescheduled to ${adelaideDate.format(new Date(session.replacementAt))}`);
-  return text.includes(normalizedEvidence(review.reply)) || text.includes(canonical);
+  const original = normalizedEvidence(adelaideDate.format(new Date(session.startsAt)));
+  const replacement = normalizedEvidence(adelaideDate.format(new Date(session.replacementAt)));
+  return body.split("\n").some((line) => {
+    if (line.trimEnd().endsWith("?")) return false;
+    if (normalizedEvidence(line) === normalizedEvidence(review.reply!)) return true;
+    const template = /^-\s+(.+?): rescheduled to (.+)$/i.exec(line.trim());
+    return Boolean(template && normalizedEvidence(template[1]).startsWith(original) &&
+      normalizedEvidence(template[2]) === replacement);
+  });
 }
 
 async function sentWorkflowEmail(db: AdminClient, record: PromiseRecord, review: FollowThrough, session: Session, after: string) {
@@ -79,48 +85,51 @@ export async function reconcileFollowThrough(
   scope: string,
   context: Context,
   proposed: Interpretation["followThrough"],
-): Promise<FollowThrough | null> {
+): Promise<FollowThrough[]> {
+  const preview = reviewFollowThrough(context, proposed);
   const admin = getServerSupabaseAdmin();
-  if (!admin) return reviewFollowThrough(context, proposed);
+  if (!admin) return preview ? [preview] : [];
   const scopeHash = hash(scope);
-  const { data: previous, error } = await admin.from("admin_quick_reply_follow_through")
-    .select("*").eq("scope_hash", scopeHash).maybeSingle();
-  if (error) return reviewFollowThrough(context, proposed);
+  let query = admin.from("admin_quick_reply_follow_through").select("*")
+    .eq("scope_hash", scopeHash).is("closed_at", null).order("source_at", { ascending: false });
+  if (context.senderFilter) query = query.eq("sender_id", context.senderFilter);
+  const { data: records, error } = await query.limit(20);
+  if (error) return preview ? [preview] : [];
 
-  let record = previous && !previous.closed_at ? previous : null;
-  if (!record && proposed && reviewFollowThrough(context, proposed)) {
+  if (proposed && preview && !records.some((record) =>
+    record.session_id === proposed.sessionId && record.student_id === proposed.studentId && record.kind === proposed.kind)) {
     const message = context.messages.find(({ id, direction }) => id === proposed.sourceId && direction === "outbound");
-    if (message && (!previous || Date.parse(message.at) > Date.parse(previous.source_at))) {
+    if (message) {
       const candidate = {
         scope_hash: scopeHash, source_id: message.id, source_at: message.at, student_id: proposed.studentId,
         recipient_hash: message.recipients?.length === 1 ? hash(message.recipients[0]) : null,
+        sender_id: message.senderId ?? null,
         session_id: proposed.sessionId, kind: proposed.kind, promised_at: proposed.promisedAt,
         promised_class: proposed.promisedClass?.slice(0, 150) ?? null, closed_at: null,
       } satisfies PromiseRecord;
-      const table = admin.from("admin_quick_reply_follow_through");
-      const result = previous
-        ? await table.update(candidate).eq("scope_hash", scopeHash).eq("source_id", previous.source_id).not("closed_at", "is", null).select().maybeSingle()
-        : await table.upsert(candidate, { onConflict: "scope_hash", ignoreDuplicates: true }).select().maybeSingle();
-      record = result.data ?? null;
+      const result = await admin.from("admin_quick_reply_follow_through")
+        .upsert(candidate, { onConflict: "scope_hash,source_id", ignoreDuplicates: true }).select().maybeSingle();
+      if (result.data) records.unshift(result.data);
     }
   }
-  if (!record) return null;
-  const student = context.students.find(({ id }) => id === record.student_id);
-  if (!student) return null;
-  const session = context.sessions.find(({ id, studentId }) => id === record.session_id && studentId === record.student_id)
-    ?? (await studentSessions(db, [student], new Date(record.source_at), record.session_id))[0];
-  if (!session) return null;
 
-  const promise = parsePromise(record);
-  const review = reviewFollowThrough({ ...context, outboundId: record.source_id, sessions: [session] }, promise);
-  if (await resolved(db, context, record, session, review)) {
-    const closure: TablesUpdate<"admin_quick_reply_follow_through"> = { closed_at: new Date().toISOString() };
-    await admin.from("admin_quick_reply_follow_through").update(closure)
-      .eq("scope_hash", scopeHash).eq("source_id", record.source_id).is("closed_at", null);
-    return null;
-  }
-  const recipientChanged = record.recipient_hash
-    ? !context.replyAddress || hash(context.replyAddress) !== record.recipient_hash
-    : context.source?.kind === "email";
-  return review && recipientChanged ? { ...review, reply: null } : review;
+  const reviewed = await Promise.all(records.map(async (record) => {
+    const student = context.students.find(({ id }) => id === record.student_id);
+    if (!student) return null;
+    const session = context.sessions.find(({ id, studentId }) => id === record.session_id && studentId === record.student_id)
+      ?? (await studentSessions(db, [student], new Date(record.source_at), record.session_id))[0];
+    if (!session) return null;
+    const review = reviewFollowThrough({ ...context, outboundId: record.source_id, sessions: [session] }, parsePromise(record));
+    if (await resolved(db, context, record, session, review)) {
+      const closure: TablesUpdate<"admin_quick_reply_follow_through"> = { closed_at: new Date().toISOString() };
+      await admin.from("admin_quick_reply_follow_through").update(closure)
+        .eq("scope_hash", scopeHash).eq("source_id", record.source_id).is("closed_at", null);
+      return null;
+    }
+    const recipientChanged = record.recipient_hash
+      ? !context.replyAddress || hash(context.replyAddress) !== record.recipient_hash
+      : context.source?.kind === "email";
+    return review && recipientChanged ? { ...review, reply: null } : review;
+  }));
+  return reviewed.filter((review): review is FollowThrough => review !== null);
 }

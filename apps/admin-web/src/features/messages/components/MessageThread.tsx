@@ -111,7 +111,7 @@ interface Props {
   onSearchTermChange?: (term: string) => void;
   onExitSearch?: () => void;
   hideAddIssueHover?: boolean;
-  quickReplyFollowThrough?: FollowThrough | null;
+  quickReplyFollowThrough?: FollowThrough[];
   onResentViaSms?: (smsOwnedNumberId: string) => void;
 }
 
@@ -1055,6 +1055,7 @@ export function MessageThread({
 
             // TypeScript now knows item.type === 'message'
             const m = item as Extract<typeof item, { type: "message" }>;
+            const followThrough = quickReplyFollowThrough?.find(({ sourceId }) => sourceId === m.id);
             const messageAt = messageTimelineAt(m);
             if (!messageAt) return null;
 
@@ -1380,17 +1381,14 @@ export function MessageThread({
                     </div>
                   </div>
                 </div>
-                {quickReplyFollowThrough?.sourceId === m.id && (
-                  <QuickReplyFollowThrough followThrough={quickReplyFollowThrough} />
-                )}
+                {followThrough && <QuickReplyFollowThrough followThrough={followThrough} />}
               </div>
             );
           })
         )}
-        {quickReplyFollowThrough && !isSearching &&
-          !renderedMessages.some((item) => item.type === "message" && item.id === quickReplyFollowThrough.sourceId) && (
-            <QuickReplyFollowThrough followThrough={quickReplyFollowThrough} earlier />
-          )}
+        {!isSearching && quickReplyFollowThrough
+          ?.filter(({ sourceId }) => !renderedMessages.some((item) => item.type === "message" && item.id === sourceId))
+          .map((item) => <QuickReplyFollowThrough key={item.sourceId} followThrough={item} earlier />)}
         {newestFirst && loadOlderButton}
       </div>
 

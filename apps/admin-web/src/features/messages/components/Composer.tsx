@@ -295,7 +295,7 @@ export function Composer({
     setIsGeneratingTokens
   );
 
-  const baseReply = quickSuggestions?.reply ?? quickSuggestions?.followThrough?.reply;
+  const baseReply = quickSuggestions?.reply ?? quickSuggestions?.followThrough.find((item) => item.reply)?.reply;
   const draftChanged = Boolean(text.trim()) && text.trim() !== baseReply;
   const editedSuggestions = useQuickReplyDraft(quickReplyThread, draftChanged ? text : "");
   const editorEnabled = Boolean((contactId || conversationId) && selectedSenderId);

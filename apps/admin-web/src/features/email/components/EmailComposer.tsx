@@ -135,7 +135,7 @@ export function EmailComposer({
   const [saveRevision, setSaveRevision] = useState(0);
   const [message, setMessage] = useState(draft);
   const [editedReply, setEditedReply] = useState(acceptedReply ?? (draft.bodyText || ""));
-  const baseReply = quickSuggestions?.reply ?? quickSuggestions?.followThrough?.reply;
+  const baseReply = quickSuggestions?.reply ?? quickSuggestions?.followThrough.find((item) => item.reply)?.reply;
   const draftChanged = Boolean(editedReply.trim()) && editedReply.trim() !== baseReply;
   const editedSuggestions = useQuickReplyDraft(quickReplyThread, draftChanged ? editedReply : "");
   const suggestedAction = draftChanged ? editedSuggestions?.action : quickSuggestions?.action;

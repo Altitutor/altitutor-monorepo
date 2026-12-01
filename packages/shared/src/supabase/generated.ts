@@ -521,6 +521,7 @@ export type Database = {
           promised_class: string | null
           recipient_hash: string | null
           scope_hash: string
+          sender_id: string | null
           session_id: string
           source_at: string
           source_id: string
@@ -533,6 +534,7 @@ export type Database = {
           promised_class?: string | null
           recipient_hash?: string | null
           scope_hash: string
+          sender_id?: string | null
           session_id: string
           source_at: string
           source_id: string
@@ -545,6 +547,7 @@ export type Database = {
           promised_class?: string | null
           recipient_hash?: string | null
           scope_hash?: string
+          sender_id?: string | null
           session_id?: string
           source_at?: string
           source_id?: string

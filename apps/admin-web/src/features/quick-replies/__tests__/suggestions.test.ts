@@ -27,14 +27,14 @@ describe("quick-reply review", () => {
   it("opens the existing absence flow for an evidenced student and session", () => {
     expect(reviewSuggestions(base, interpretation)).toMatchObject({
       action: { kind: "absence", studentId: "student", sessionId: "original" },
-      followThrough: { sourceId: "promise", state: "open" },
+      followThrough: [{ sourceId: "promise", state: "open" }],
     });
   });
 
   it("requests clarification when the proposed session belongs to another student", () => {
     const sessions = [{ ...base.sessions[0], studentId: "sibling" }];
     expect(reviewSuggestions({ ...base, sessions }, interpretation)).toMatchObject({
-      action: { kind: "clarify" }, followThrough: null,
+      action: { kind: "clarify" }, followThrough: [],
     });
   });
 
@@ -43,10 +43,10 @@ describe("quick-reply review", () => {
       ...base,
       sessions: [{ ...base.sessions[0], absenceRecorded: true, replacementAt }],
     }, interpretation);
-    expect(check("2026-12-04T07:00:00Z").followThrough?.state).toBe("mismatch");
+    expect(check("2026-12-04T07:00:00Z").followThrough[0]?.state).toBe("mismatch");
     expect(check("2026-12-04T13:30:00Z")).toMatchObject({
       action: null,
-      followThrough: { state: "confirm" },
+      followThrough: [{ state: "confirm" }],
     });
   });
 
@@ -55,13 +55,19 @@ describe("quick-reply review", () => {
       ...base,
       sessions: [{
         ...base.sessions[0], absenceRecorded: true,
-        replacementAt: "2026-12-04T13:30:00Z", replacementLabel: "Methods Blue",
+        replacementAt: "2026-12-04T13:30:00Z", replacementLabels: ["Methods 10"],
       }],
     }, {
       ...interpretation,
-      followThrough: { ...interpretation.followThrough!, promisedClass: "Methods Green" },
+      followThrough: { ...interpretation.followThrough!, promisedClass: "Methods 1" },
     });
-    expect(checked.followThrough).toMatchObject({ state: "mismatch", reply: null });
+    expect(checked.followThrough).toMatchObject([{ state: "mismatch", reply: null }]);
+  });
+
+  it("offers the explicit Mail link workflow before using a parent's child records", () => {
+    expect(reviewSuggestions({
+      ...base, students: [], sessions: [], parentEmailThreadId: "email-thread",
+    }, interpretation)).toMatchObject({ action: { kind: "link-student", threadId: "email-thread" } });
   });
 
   it("uses an existing enquiry when the same source has already been captured", () => {

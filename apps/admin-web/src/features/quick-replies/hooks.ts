@@ -21,7 +21,9 @@ async function load(target: ThreadTarget, includeReply: boolean, draft: string, 
     body: JSON.stringify({ target, includeReply, draft }),
     signal,
   });
-  return response.ok ? response.json() : emptySuggestions;
+  if (!response.ok) return emptySuggestions;
+  const result: QuickSuggestions = await response.json();
+  return { ...result, followThrough: Array.isArray(result.followThrough) ? result.followThrough : [] };
 }
 
 export function useQuickReplies(thread: QuickReplyThread | null) {

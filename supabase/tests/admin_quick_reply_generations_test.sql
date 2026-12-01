@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path to public, extensions;
-select plan(9);
+select plan(10);
 
 select ok(not has_function_privilege('authenticated', 'public.reserve_admin_quick_reply(text,text)', 'EXECUTE'),
   'portal clients cannot reserve billable model calls via PostgREST');
@@ -39,6 +39,12 @@ insert into public.admin_quick_reply_follow_through
 values (repeat('b', 64), 'fixture-promise', now(), gen_random_uuid(), gen_random_uuid(), 'replacement');
 select is((select source_id from public.admin_quick_reply_follow_through where scope_hash = repeat('b', 64)),
   'fixture-promise', 'promise evidence is retained independently of the generation attempt');
+
+insert into public.admin_quick_reply_follow_through
+  (scope_hash, source_id, source_at, student_id, session_id, kind)
+values (repeat('b', 64), 'second-fixture-promise', now(), gen_random_uuid(), gen_random_uuid(), 'replacement');
+select is((select count(*)::integer from public.admin_quick_reply_follow_through where scope_hash = repeat('b', 64) and closed_at is null),
+  2, 'separate unresolved promises can coexist in the same thread');
 
 reset role;
 select * from finish();
