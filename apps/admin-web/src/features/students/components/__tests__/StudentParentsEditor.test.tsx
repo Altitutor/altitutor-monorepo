@@ -72,7 +72,15 @@ describe('StudentParentsEditor', () => {
     });
   });
 
-  it('lets staff add a new parent form', async () => {
+  it('shows parent phone and email errors beside the entered details', () => {
+    renderWithProviders(<StudentParentsEditor value={[emptyStudentParentDraft()]} onChange={() => undefined}
+      errors={[{phone: 'Enter a valid phone number', email: 'Enter a valid email'}]} />);
+    expect(screen.getByText('Enter a valid phone number')).toBeInTheDocument();
+    expect(screen.getByText('Enter a valid email')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', {name: 'Phone'})).toHaveAttribute('aria-invalid', 'true');
+  });
+
+  it('lets staff add a new parent form' , async () => {
     const user = userEvent.setup();
     renderWithProviders(<EditorHarness />);
 

@@ -1,9 +1,11 @@
+import type { StudentParentDraft } from '../utils/studentParentDrafts';
 import {
   buildPersonFieldOrFilters,
   type Tables,
   type TablesInsert,
   type TablesUpdate,
   type Database,
+  type Json,
   type ClassWithExpandedSubject,
 } from '@altitutor/shared';
 import { getSupabaseClient } from '@/shared/lib/supabase/client';
@@ -869,6 +871,17 @@ export const studentsApi = {
   /**
    * Create a new student
    */
+  createStudentIntake: async (data: TablesInsert<'students'>, parents: StudentParentDraft[], subjectIds: string[]): Promise<Tables<'students'>> => {
+    const supabase = getSupabaseClient() as SupabaseClient<Database>;
+    const {data: id, error} = await supabase.rpc('create_admin_student_intake', {
+      p_student: data as Json, p_parents: parents as unknown as Json, p_subject_ids: subjectIds,
+    });
+    if (error) throw error;
+    const {data: student, error: readError} = await supabase.from('students').select('*').eq('id', id).single();
+    if (readError) throw readError;
+    return student;
+  },
+
   createStudent: async (data: TablesInsert<'students'>): Promise<Tables<'students'>> => {
     // Ensure id exists if the table requires it
     const payload: TablesInsert<'students'> = {

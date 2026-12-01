@@ -713,6 +713,7 @@ export function ManualMeetingModal(props: ManualMeetingModalProps) {
       </AdminDialogShell>
       {addStudentOpen && (
         <AddStudentModal
+          bookingIntake
           isOpen={isOpen && addStudentOpen}
           onClose={() => setAddStudentOpen(false)}
           initialPhone={

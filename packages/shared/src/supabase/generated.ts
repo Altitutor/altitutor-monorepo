@@ -47754,6 +47754,10 @@ export type Database = {
         }
         Returns: string
       }
+      create_admin_student_intake: {
+        Args: { p_parents?: Json; p_student: Json; p_subject_ids?: string[] }
+        Returns: string
+      }
       create_admin_trial_booking: {
         Args: {
           p_created_by: string

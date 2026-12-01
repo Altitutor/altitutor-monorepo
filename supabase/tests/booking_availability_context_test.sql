@@ -85,6 +85,13 @@ CREATE TEMP TABLE other_user_hold AS SELECT * FROM public.reserve_booking_slot(
 UPDATE public.students SET user_id='bc213000-0000-4000-8000-000000000002',status='ACTIVE'
 WHERE id=(SELECT (result->>'student_id')::uuid FROM original);
 SELECT set_config('request.jwt.claims','{"role":"authenticated","sub":"bc213000-0000-4000-8000-000000000002"}',true);
+SET LOCAL ROLE authenticated;
+SELECT throws_ok($$SELECT public.reserve_booking_slot(
+  p_start_at=>pg_temp.booking_time(540),p_end_at=>pg_temp.booking_time(585),p_session_type=>'TRIAL_SESSION',
+  p_reserved_by=>'bc213000-0000-4000-8000-000000000002')$$,'42501','Active AdminStaff access required',
+  'a Student must create their own hold through the HTTP API');
+RESET ROLE;
+
 SELECT throws_ok($$SELECT public.create_booking_session(
   p_session_type=>'TRIAL_SESSION',p_student_id=>(SELECT (result->>'student_id')::uuid FROM original),
   p_start_at=>'2020-01-01 09:15+10:30',p_end_at=>'2020-01-01 10:00+10:30',
@@ -96,7 +103,7 @@ SELECT throws_ok($$SELECT public.get_booking_available_slots(current_date+250,cu
   'calendar context cannot exclude an unrelated admin shift');
 SELECT throws_ok($$SELECT public.reserve_booking_slot(
   p_start_at=>pg_temp.booking_time(540),p_end_at=>pg_temp.booking_time(585),p_session_type=>'TRIAL_SESSION',
-  p_reserved_by=>'bc213000-0000-4000-8000-000000000001')$$,'P0001','forbidden','a student cannot create another user''s hold');
+  p_reserved_by=>'bc213000-0000-4000-8000-000000000001')$$,'42501','Active AdminStaff access required','a student cannot create another user''s hold');
 SELECT throws_ok($$SELECT public.create_booking_session(
   p_session_type=>'TRIAL_SESSION',p_student_id=>(SELECT (result->>'student_id')::uuid FROM original),
   p_start_at=>pg_temp.booking_time(630),p_end_at=>pg_temp.booking_time(675),p_reservation_id=>(SELECT id FROM other_user_hold)
