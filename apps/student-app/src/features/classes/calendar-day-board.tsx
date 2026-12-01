@@ -1,0 +1,353 @@
+import { useEffect, useMemo } from 'react';
+import { Pressable, StyleSheet, Text, View, useWindowDimensions, type TextStyle } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, {
+  clamp,
+  scrollTo,
+  useAnimatedReaction,
+  useAnimatedRef,
+  useAnimatedScrollHandler,
+  useAnimatedStyle,
+  useSharedValue,
+  type SharedValue,
+} from 'react-native-reanimated';
+
+import { adelaideDateKey } from '@/features/dashboard/timetable';
+import { useTheme } from '@/hooks/use-theme';
+import { withHaptic } from '@/lib/haptics';
+
+import {
+  addAdelaideDays,
+  calendarDayNumber,
+  calendarItemMinutes,
+  calendarTime,
+  calendarTimeRange,
+  layoutDayEvents,
+  visibleCalendarDays,
+  type CalendarItem,
+  type CalendarSpan,
+} from './calendar-model';
+import { useCalendarPager, useCalendarPageStyle } from './calendar-pager';
+
+const TIME_RAIL_WIDTH = 52;
+const DEFAULT_HOUR_HEIGHT = 72;
+const GRID_INSET = 10;
+const FOOTER_SPACE = 95;
+const hours = Array.from({ length: 25 }, (_, hour) => hour);
+const dayNames = new Intl.DateTimeFormat('en-AU', { timeZone: 'Australia/Adelaide', weekday: 'short' });
+const dayDescription = new Intl.DateTimeFormat('en-AU', { timeZone: 'Australia/Adelaide', dateStyle: 'full' });
+
+export type CalendarJump = { key: number; minute: number };
+
+export function DayBoard({
+  anchor,
+  span,
+  items,
+  jump,
+  loading,
+  onOpen,
+  onShift,
+}: {
+  anchor: Date;
+  span: CalendarSpan;
+  items: CalendarItem[];
+  jump: CalendarJump;
+  loading: boolean;
+  onOpen: (item: CalendarItem) => void;
+  onShift: (days: number) => void;
+}) {
+  const theme = useTheme();
+  const { width } = useWindowDimensions();
+  const columnWidth = Math.max(1, (width - TIME_RAIL_WIDTH) / span);
+  const step = span === 7 ? 7 : 1;
+  const first = visibleCalendarDays(anchor, span)[0];
+  const index = calendarDayNumber(first);
+  const today = adelaideDateKey(new Date());
+  const days = Array.from({ length: span + step * 2 }, (_, offset) => {
+    const date = addAdelaideDays(first, offset - step);
+    return { date, key: adelaideDateKey(date), visible: offset >= step && offset < step + span };
+  });
+  const eventsByDay = useMemo(() => {
+    const grouped = new Map<string, CalendarItem[]>();
+    for (const item of items) {
+      const key = adelaideDateKey(new Date(item.start));
+      const group = grouped.get(key);
+      if (group) group.push(item);
+      else grouped.set(key, [item]);
+    }
+    return grouped;
+  }, [items]);
+
+  const { pan, position } = useCalendarPager(index, step, columnWidth * step, onShift);
+  const datesStyle = useCalendarPageStyle(position, index, step, columnWidth * step);
+  const columnsStyle = useCalendarPageStyle(position, index, step, columnWidth * step);
+  const scroller = useAnimatedRef<Animated.ScrollView>();
+  const hourHeight = useSharedValue(DEFAULT_HOUR_HEIGHT);
+  const headerHeight = useSharedValue(0);
+  const viewportHeight = useSharedValue(0);
+  const scrollY = useSharedValue(0);
+  const jumpTarget = useSharedValue(jump);
+  const pinchHeight = useSharedValue(DEFAULT_HOUR_HEIGHT);
+  const pinchHour = useSharedValue(0);
+  const zoomOffset = useSharedValue<number | null>(null);
+  const verticalScroll = Gesture.Native();
+  pan.simultaneousWithExternalGesture(verticalScroll);
+
+  useEffect(() => {
+    jumpTarget.set(jump);
+  }, [jump, jumpTarget]);
+
+  useAnimatedReaction(
+    () => ({ jump: jumpTarget.get(), viewport: viewportHeight.get() }),
+    (current, previous) => {
+      if (current.viewport <= 0) return;
+      if (!previous?.viewport || current.jump.key !== previous.jump.key) {
+        scrollTo(scroller, 0, Math.max(0, current.jump.minute / 60 - 1) * hourHeight.get(), false);
+      }
+    },
+  );
+  useAnimatedReaction(
+    () => zoomOffset.get(),
+    (offset) => {
+      if (offset != null) scrollTo(scroller, 0, offset, false);
+    },
+  );
+
+  const onScroll = useAnimatedScrollHandler((event) => {
+    scrollY.set(event.contentOffset.y);
+  });
+  const pinch = Gesture.Pinch()
+    .simultaneousWithExternalGesture(verticalScroll)
+    .onStart((event) => {
+      pinchHeight.set(hourHeight.get());
+      const heading = span === 7 ? headerHeight.get() : 0;
+      pinchHour.set((scrollY.get() + event.focalY - heading - GRID_INSET) / hourHeight.get());
+    })
+    .onUpdate((event) => {
+      const nextHeight = clamp(pinchHeight.get() * event.scale, 44, 128);
+      const heading = span === 7 ? headerHeight.get() : 0;
+      hourHeight.set(nextHeight);
+      const offset = pinchHour.get() * nextHeight + GRID_INSET - event.focalY + heading;
+      zoomOffset.set(Math.max(0, offset));
+    })
+    .onFinalize(() => {
+      zoomOffset.set(null);
+    });
+  const gesture = Gesture.Simultaneous(pan, pinch);
+  const gridStyle = useAnimatedStyle(() => ({ height: 24 * hourHeight.get() + GRID_INSET * 2 }));
+
+  return (
+    <GestureDetector gesture={gesture}>
+      <View style={styles.fill} onLayout={(event) => viewportHeight.set(event.nativeEvent.layout.height)}>
+        {span === 7 ? (
+          <View
+            onLayout={(event) => headerHeight.set(event.nativeEvent.layout.height)}
+            style={[styles.dates, { paddingLeft: TIME_RAIL_WIDTH, borderColor: theme.border }]}>
+            <View style={styles.viewport}>
+              <Animated.View style={[styles.datesRow, datesStyle]}>
+                {days.map(({ date, key, visible }) => (
+                  <View
+                    key={key}
+                    accessibilityElementsHidden={!visible}
+                    importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}
+                    accessibilityLabel={dayDescription.format(date)}
+                    accessible
+                    style={{ width: columnWidth, alignItems: 'center', gap: 2 }}>
+                    <Text style={{ color: theme.textSecondary, fontSize: 10 }}>{dayNames.format(date)}</Text>
+                    <View style={[styles.dateMarker, key === today && { backgroundColor: theme.primary }]}>
+                      <Text style={{ color: key === today ? theme.backgroundElement : theme.text, fontWeight: '600', fontVariant: ['tabular-nums'] }}>
+                        {Number(key.slice(8))}
+                      </Text>
+                    </View>
+                  </View>
+                ))}
+              </Animated.View>
+            </View>
+          </View>
+        ) : null}
+        <GestureDetector gesture={verticalScroll}>
+          <Animated.ScrollView
+            ref={scroller}
+            style={styles.fill}
+            onScroll={onScroll}
+            scrollEventThrottle={16}
+            contentContainerStyle={{ paddingBottom: FOOTER_SPACE }}
+            contentInsetAdjustmentBehavior="never">
+            <Animated.View style={[styles.grid, gridStyle]}>
+              <View style={StyleSheet.absoluteFill} pointerEvents="none" importantForAccessibility="no-hide-descendants">
+                {hours.map((hour) => <HourLine key={hour} hour={hour} hourHeight={hourHeight} />)}
+              </View>
+              <View style={[styles.viewport, { marginLeft: TIME_RAIL_WIDTH }]}>
+                <Animated.View style={[styles.columns, columnsStyle]}>
+                  {days.map(({ key, visible }) => (
+                    <DayColumn
+                      key={key}
+                      hourHeight={hourHeight}
+                      visible={visible}
+                      width={columnWidth}
+                      compact={span === 7}
+                      items={eventsByDay.get(key) ?? []}
+                      onOpen={onOpen}
+                    />
+                  ))}
+                </Animated.View>
+              </View>
+              {loading ? <GridSkeleton minute={jump.minute} hourHeight={hourHeight} columnWidth={columnWidth} /> : null}
+            </Animated.View>
+          </Animated.ScrollView>
+        </GestureDetector>
+      </View>
+    </GestureDetector>
+  );
+}
+
+function HourLine({ hour, hourHeight }: { hour: number; hourHeight: SharedValue<number> }) {
+  const theme = useTheme();
+  const position = useAnimatedStyle(() => ({
+    transform: [{ translateY: GRID_INSET + hour * hourHeight.get() }],
+  }));
+  return (
+    <Animated.View style={[styles.hour, position]}>
+      <Text style={[styles.hourLabel, { color: theme.textSecondary }]}>
+        {`${hour % 12 || 12} ${hour >= 12 && hour < 24 ? 'PM' : 'AM'}`}
+      </Text>
+      <View style={[styles.hourRule, { backgroundColor: theme.border }]} />
+    </Animated.View>
+  );
+}
+
+function GridSkeleton({ minute, hourHeight, columnWidth }: {
+  minute: number;
+  hourHeight: SharedValue<number>;
+  columnWidth: number;
+}) {
+  const theme = useTheme();
+  const startHour = Math.min(21, Math.max(1, Math.floor(minute / 60)));
+  const position = useAnimatedStyle(() => ({
+    transform: [{ translateY: GRID_INSET + startHour * hourHeight.get() }],
+  }));
+  return (
+    <Animated.View
+      accessibilityLabel="Loading calendar"
+      accessibilityRole="progressbar"
+      accessible
+      pointerEvents="none"
+      style={[styles.gridSkeleton, position, { width: Math.max(8, columnWidth - 14) }]}>
+      <View style={[styles.skeletonBlock, { backgroundColor: theme.backgroundSelected }]} />
+      <View style={[styles.skeletonBlock, { width: '72%', backgroundColor: theme.backgroundSelected }]} />
+    </Animated.View>
+  );
+}
+
+function DayColumn({ hourHeight, width, items, compact, visible, onOpen }: {
+  hourHeight: SharedValue<number>;
+  width: number;
+  items: CalendarItem[];
+  compact: boolean;
+  visible: boolean;
+  onOpen: (item: CalendarItem) => void;
+}) {
+  const theme = useTheme();
+  const events = items.map((item) => ({ item, ...calendarItemMinutes(item), id: item.id }));
+  const positions = new Map(layoutDayEvents(events).map((placement) => [placement.id, placement]));
+  return (
+    <View
+      accessibilityElementsHidden={!visible}
+      importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}
+      style={{ width, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: theme.border }}>
+      {events.map(({ item, startMin, endMin }) => {
+        const place = positions.get(item.id);
+        if (!place) return null;
+        const slotWidth = (width - 2) / place.columns;
+        return (
+          <GridEvent
+            key={item.id}
+            item={item}
+            startMin={startMin}
+            endMin={endMin}
+            left={1 + slotWidth * place.column}
+            width={Math.max(1, slotWidth - 2)}
+            hourHeight={hourHeight}
+            compact={compact || slotWidth < 65}
+            onOpen={onOpen}
+          />
+        );
+      })}
+    </View>
+  );
+}
+
+function GridEvent({ item, startMin, endMin, left, width, hourHeight, compact, onOpen }: {
+  item: CalendarItem;
+  startMin: number;
+  endMin: number;
+  left: number;
+  width: number;
+  hourHeight: SharedValue<number>;
+  compact: boolean;
+  onOpen: (item: CalendarItem) => void;
+}) {
+  const theme = useTheme();
+  const position = useAnimatedStyle(() => {
+    const hour = hourHeight.get();
+    const top = GRID_INSET + startMin * hour / 60;
+    return {
+      transform: [{ translateY: top }],
+      height: Math.min((1440 - startMin) * hour / 60 + GRID_INSET, Math.max(24, (endMin - startMin) * hour / 60 - 2)),
+    };
+  });
+  const color = item.color ?? theme.accent;
+  const fontSize = compact ? 9 : 11;
+  const timeStyle: TextStyle = { color: theme.textSecondary, fontSize, fontVariant: ['tabular-nums'] };
+  const ends = item.end ? compact ? shortTime(item.end) : calendarTime(item.end) : null;
+  const starts = compact ? shortTime(item.start) : calendarTime(item.start);
+  return (
+    <Animated.View style={[styles.eventPosition, position, { left, width }]}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${item.title}, ${calendarTimeRange(item)}${item.cancelled ? ', absent' : ''}`}
+        onPress={withHaptic(() => onOpen(item))}
+        style={[
+          styles.event,
+          { backgroundColor: theme.backgroundSelected, borderLeftColor: color, paddingHorizontal: compact ? 2 : 5 },
+          item.cancelled && styles.cancelled,
+        ]}>
+        {compact ? (
+          <>
+            <Text numberOfLines={1} style={timeStyle}>{starts}</Text>
+            {ends ? <Text numberOfLines={1} style={timeStyle}>{ends}</Text> : null}
+          </>
+        ) : (
+          <Text numberOfLines={2} style={timeStyle}>{ends ? `${starts} – ${ends}` : starts}</Text>
+        )}
+        <Text
+          numberOfLines={2}
+          style={{ color: theme.text, fontSize: compact ? 10 : 12, fontWeight: '700', textDecorationLine: item.cancelled ? 'line-through' : 'none' }}>
+          {item.title}
+        </Text>
+      </Pressable>
+    </Animated.View>
+  );
+}
+
+function shortTime(value: string) {
+  return calendarTime(value).replace(/\s*(a|p)\.?m\.?$/i, (_match, half: string) => half.toLowerCase());
+}
+
+const styles = StyleSheet.create({
+  fill: { flex: 1 },
+  dates: { borderBottomWidth: StyleSheet.hairlineWidth, paddingVertical: 4 },
+  dateMarker: { borderRadius: 13, minWidth: 26, minHeight: 26, alignItems: 'center', justifyContent: 'center' },
+  datesRow: { flexDirection: 'row', alignSelf: 'flex-start' },
+  grid: { flexDirection: 'row' },
+  columns: { flexDirection: 'row', flex: 1, alignSelf: 'flex-start', height: '100%' },
+  viewport: { flex: 1, overflow: 'hidden' },
+  hour: { position: 'absolute', top: 0, left: 0, right: 0, flexDirection: 'row' },
+  hourLabel: { width: TIME_RAIL_WIDTH, marginTop: -8, height: 16, fontSize: 10, textAlign: 'right', paddingRight: 6 },
+  hourRule: { position: 'absolute', top: 0, right: 0, left: TIME_RAIL_WIDTH, height: StyleSheet.hairlineWidth },
+  gridSkeleton: { position: 'absolute', top: 0, left: TIME_RAIL_WIDTH + 7, gap: 20 },
+  skeletonBlock: { height: 42, borderRadius: 8 },
+  eventPosition: { position: 'absolute', top: 0 },
+  event: { flex: 1, borderRadius: 6, borderCurve: 'continuous', borderLeftWidth: 3, paddingVertical: 2, overflow: 'hidden' },
+  cancelled: { opacity: 0.55 },
+});

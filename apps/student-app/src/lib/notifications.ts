@@ -1,10 +1,11 @@
+import type { StudentPushCategory, StudentReminderMinutes } from '@altitutor/shared';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import * as Notifications from 'expo-notifications';
-import { router } from 'expo-router';
 import { useEffect } from 'react';
 import { AppState, Platform } from 'react-native';
 
+import { openNotificationDestination } from '@/features/notifications/open-destination';
 import { supabase } from '@/lib/supabase';
 import { studentWebUrl } from '@/lib/student-web';
 
@@ -39,13 +40,21 @@ async function pushApi(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', body?: unkno
   return response.json() as Promise<unknown>;
 }
 
-export async function getPushPreferences(): Promise<Record<'sessions' | 'payments', boolean>> {
-  const result = await pushApi('GET') as { categories: Record<'sessions' | 'payments', boolean> };
-  return result.categories;
+export type StudentPushPreferences = {
+  categories: Record<StudentPushCategory, boolean>;
+  reminderMinutes: StudentReminderMinutes;
+};
+
+export async function getPushPreferences(): Promise<StudentPushPreferences> {
+  return await pushApi('GET') as StudentPushPreferences;
 }
 
-export async function setPushPreference(category: 'sessions' | 'payments', enabled: boolean) {
+export async function setPushPreference(category: StudentPushCategory, enabled: boolean) {
   await pushApi('PATCH', { category, enabled });
+}
+
+export async function setSessionReminderMinutes(reminderMinutes: StudentReminderMinutes) {
+  await pushApi('PATCH', { category: 'session_reminders', reminderMinutes });
 }
 
 export async function pushEnabledOnDevice() {
@@ -121,9 +130,11 @@ export function useNotificationNavigation(authenticated: boolean) {
   useEffect(() => {
     if (!authenticated || Platform.OS === 'web') return;
     function redirect(notification: Notifications.Notification) {
-      const destination = notification.request.content.data?.destination;
-      if (destination === 'classes') router.push('/(tabs)/classes');
-      if (destination === 'billing') router.push('/(tabs)/billing');
+      const { actionUrl, destination, type, sessionId, startAt } = notification.request.content.data ?? {};
+      void openNotificationDestination(
+        { actionUrl, destination, type, sessionId, startAt },
+        notification.request.identifier,
+      );
     }
     const initial = Notifications.getLastNotificationResponse();
     if (initial?.notification) {

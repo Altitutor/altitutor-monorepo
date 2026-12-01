@@ -41,14 +41,6 @@ export function useUpcomingSessions() {
   return useQuery({ queryKey: studentKeys.sessions, queryFn: studentApi.listUpcomingSessions });
 }
 
-export function useDashboardSessions() {
-  return useQuery({ queryKey: ['student', 'dashboard', 'sessions'], queryFn: studentApi.listDashboardSessions });
-}
-
-export function useRecentResources() {
-  return useQuery({ queryKey: ['student', 'dashboard', 'resources'], queryFn: studentApi.listRecentResources });
-}
-
 export function useStudentClasses() {
   return useQuery({ queryKey: studentKeys.classes, queryFn: studentApi.listClasses });
 }

@@ -1,7 +1,9 @@
 import {
   defaultPushCategoryEnabled,
+  defaultStudentReminderMinutes,
   isExpoPushToken,
   isPushCategory,
+  isStudentReminderMinutes,
   pushCategoriesFor,
   type PushCategory,
 } from '@altitutor/shared';
@@ -46,13 +48,15 @@ export async function GET(request: Request) {
     const resolved = await context(request);
     if ('response' in resolved) return resolved.response;
     const { data, error } = await resolved.admin.from('mobile_push_preferences')
-      .select('category, enabled').eq('student_id', resolved.studentId).eq('app_scope', scope);
+      .select('category, enabled, reminder_minutes').eq('student_id', resolved.studentId).eq('app_scope', scope);
     if (error) throw error;
     const overrides = new Map((data ?? []).map((row) => [row.category, row.enabled]));
     const categories = Object.fromEntries(
       pushCategoriesFor(scope).map((category) => [category, overrides.get(category) ?? defaultPushCategoryEnabled(category)]),
     ) as Record<PushCategory, boolean>;
-    return NextResponse.json({ categories });
+    const lead = data?.find((row) => row.category === 'session_reminders')?.reminder_minutes;
+    const reminderMinutes = isStudentReminderMinutes(lead) ? lead : defaultStudentReminderMinutes;
+    return NextResponse.json({ categories, reminderMinutes });
   } catch (error) {
     return failure(error);
   }
@@ -62,16 +66,36 @@ export async function PATCH(request: Request) {
   try {
     const resolved = await context(request);
     if ('response' in resolved) return resolved.response;
-    const body: unknown = await request.json();
-    if (!body || typeof body !== 'object' || !('category' in body) || !('enabled' in body)
-        || !isPushCategory(scope, body.category) || typeof body.enabled !== 'boolean') {
+    const body: unknown = await request.json().catch(() => null);
+    if (!body || typeof body !== 'object' || !('category' in body) || !isPushCategory(scope, body.category)) {
       return NextResponse.json({ error: 'Invalid category preference.' }, { status: 400 });
     }
-    const { error } = await resolved.admin.from('mobile_push_preferences').upsert({
-      student_id: resolved.studentId, app_scope: scope,
-      category: body.category, enabled: body.enabled, updated_at: new Date().toISOString(),
-    }, { onConflict: 'student_id,app_scope,category' });
-    if (error) throw error;
+    const { category } = body;
+    const enabled = 'enabled' in body ? body.enabled : undefined;
+    const reminderMinutes = 'reminderMinutes' in body ? body.reminderMinutes : undefined;
+    if ((typeof enabled !== 'boolean' && reminderMinutes === undefined)
+        || (enabled !== undefined && typeof enabled !== 'boolean')
+        || (reminderMinutes !== undefined && (category !== 'session_reminders' || !isStudentReminderMinutes(reminderMinutes)))) {
+      return NextResponse.json({ error: 'Invalid category preference.' }, { status: 400 });
+    }
+
+    const target = { student_id: resolved.studentId, app_scope: scope, category };
+    const conflict = 'student_id,app_scope,category';
+    const updated_at = new Date().toISOString();
+    if (typeof enabled === 'boolean') {
+      const { error } = await resolved.admin.from('mobile_push_preferences').upsert({
+        ...target, enabled, updated_at,
+        ...(isStudentReminderMinutes(reminderMinutes) ? { reminder_minutes: reminderMinutes } : {}),
+      }, { onConflict: conflict });
+      if (error) throw error;
+    } else if (isStudentReminderMinutes(reminderMinutes)) {
+      const { error: ensureError } = await resolved.admin.from('mobile_push_preferences')
+        .upsert({ ...target, enabled: defaultPushCategoryEnabled(category) }, { onConflict: conflict, ignoreDuplicates: true });
+      if (ensureError) throw ensureError;
+      const { error } = await resolved.admin.from('mobile_push_preferences')
+        .update({ reminder_minutes: reminderMinutes, updated_at }).match(target);
+      if (error) throw error;
+    }
     return NextResponse.json({ success: true });
   } catch (error) {
     return failure(error);
