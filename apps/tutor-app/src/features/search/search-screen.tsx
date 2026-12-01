@@ -66,6 +66,7 @@ export default function SearchScreen() {
       return;
     }
     const webPath = destination.webPath;
+    if (!webPath) return;
     void Promise.resolve().then(() => Linking.openURL(tutorWebUrl(webPath))).catch(() => {
       setOpenError('Could not open Tutor Web.');
     });
