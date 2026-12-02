@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react';
 import { AlertCircle, Check, Link as LinkIcon } from 'lucide-react';
-import { Input, Popover, PopoverContent, PopoverTrigger, SearchableSelect } from '@altitutor/ui';
+import { Input, Popover, PopoverContent, PopoverTrigger, SearchableSelect, SmartDatePickerPopover } from '@altitutor/ui';
 import { cn } from '@/shared/utils';
 import type { DatabaseCellValue, WorkspaceDatabaseCell, WorkspaceDatabaseField } from '../contract';
 import { databaseCellWriteKey, type DatabaseCellWrites } from '../hooks/useDatabaseCellWrites';
@@ -50,7 +50,7 @@ function TextCellEditor({ field, rawDraft, label, onDraft, onSubmit, onCancel }:
   return (
     <div className="relative min-w-0">
       <Input
-        type={field.type === 'date' ? 'date' : 'text'}
+        type="text"
         inputMode={field.type === 'number' ? 'decimal' : field.type === 'url' ? 'url' : undefined}
         className="h-8 rounded ring-1 ring-primary focus-visible:ring-1"
         aria-label={label}
@@ -89,7 +89,7 @@ export function DatabaseCellEditor({ recordId, field, cell, edits, readOnly, row
   const write = edits.writes[databaseCellWriteKey(recordId, field.id)];
   const value = write?.state === 'draft' ? write.raw : write ? write.value : cell?.value ?? null;
   const blocked = !!write && write.state !== 'draft';
-  const locked = readOnly || !edits.canEdit;
+  const locked = readOnly || !edits.canEdit || field.type === 'formula';
   const label = rowLabel ? `${field.name}, ${rowLabel}` : field.name;
   const badge = field.type === 'select' && typeof value === 'string' && value;
   const linked = field.type === 'file' && typeof value === 'string' && value;
@@ -128,6 +128,15 @@ export function DatabaseCellEditor({ recordId, field, cell, edits, readOnly, row
   }
 
   if (locked) return <div className={className}>{displayed}</div>;
+
+  if (field.type === 'date') {
+    return (
+      <SmartDatePickerPopover name={label} disabled={blocked} value={typeof value === 'string' ? value : null}
+        onBlur={() => setEditing(null)} onChange={(next) => save(next?.split('T')[0] ?? null)}>
+        <button type="button" aria-label={`Edit ${label}`} className={className} disabled={blocked} onClick={start}>{displayed}</button>
+      </SmartDatePickerPopover>
+    );
+  }
 
   if (field.type === 'file') {
     return (

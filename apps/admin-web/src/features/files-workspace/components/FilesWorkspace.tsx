@@ -1,188 +1,62 @@
 'use client';
 
-import { useEffect, useRef, useState, type DragEvent } from 'react';
-import Link from 'next/link';
-import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, ChevronRight, Database, File, FileSpreadsheet, FileText, Folder as FolderIcon, FolderPlus, Plus, Upload } from 'lucide-react';
-import { Badge, Button, DataTableToolbar, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Input, entityReferenceDragProps, useToast } from '@altitutor/ui';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter as useNextRouter } from 'next/navigation';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { ChevronDown, FileText, Folder as FolderIcon, FolderPlus, Plus, Upload } from 'lucide-react';
+import {
+  Button, DataTableToolbar, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, Input,
+} from '@altitutor/ui';
 import { useFolders } from '@/features/notes/api/queries';
-import { changeDatabase, createDatabase, getDatabase } from '@/features/workspace-databases/api';
-import { changeWorkbook, createWorkbook, getWorkbook } from '@/features/spreadsheets/api';
-import { useCreateFolder, useUpdateNote } from '@/features/notes/hooks/useNoteMutations';
-import type { Folder } from '@/features/notes/types';
+import { useCreateFolder } from '@/features/notes/hooks/useNoteMutations';
+import { createDatabase } from '@/features/workspace-databases/api';
+import { createWorkbook } from '@/features/spreadsheets/api';
 import { AdminPageActions } from '@/shared/components/AdminPageActions';
 import { AdminPageActionButton } from '@/shared/components/admin-page-action-button';
+import { requestPane } from '@/shared/components/pane-workspace/pane-routing';
 import { NewDocumentDialog } from '@/shared/shortcuts/NewDocumentDialog';
 import { usePaneNavigation } from '@/shared/hooks/usePaneNavigation';
 import { useUrlQueryParam } from '@/shared/hooks/useUrlQueryParam';
 import { useSupabaseRealtimeInvalidation } from '@/shared/hooks/useSupabaseRealtimeInvalidation';
-import { cn } from '@/shared/utils';
-import { changeWorkspaceFile, defaultWorkspaceSort, listWorkspaceItems, uploadWorkspaceFile, workspacePageSize, type WorkspaceItem, type WorkspaceSort } from '../api/files';
-import {
-  filesWorkspaceKey, isMovableWorkspaceItemKind, workspaceFileHref, workspaceFolderHref, workspaceDatabaseHref,
-  workspaceFormResponsesHref, workspaceWorkbookHref, type MovableWorkspaceItemKind, type WorkspaceItemKind,
-} from '../constants';
-import { FolderActions } from './FolderActions';
+import { defaultWorkspaceSort, fetchWorkspaceFile, uploadWorkspaceFile, workspaceFileKey, workspacePageSize, type WorkspaceItem } from '../api/files';
+import { filesWorkspaceKey, workspaceFolderHref } from '../constants';
+import { useWorkspaceDrag } from '../hooks/useWorkspaceDrag';
+import { useWorkspaceMoves } from '../hooks/useWorkspaceMoves';
+import { FileWorkspaceDetail } from './FileWorkspaceDetail';
+import { itemPresentation } from './WorkspaceItemRow';
+import { WorkspaceRows } from './WorkspaceRows';
 
-const workspaceDragType = 'application/x-altitutor-workspace-item';
-type ItemIdentity = { id: string; kind: MovableWorkspaceItemKind };
-type MoveItem = (item: ItemIdentity, folderId: string | null) => void;
-type Layout = 'list' | 'grid';
-const itemNameOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
-const itemPresentation = {
-  file: { icon: File, label: 'File', href: workspaceFileHref },
-  document: { icon: FileText, label: 'Document', href: (id: string) => `/documents/${encodeURIComponent(id)}` },
-  database: { icon: Database, label: 'Database', href: workspaceDatabaseHref },
-  workbook: { icon: FileSpreadsheet, label: 'Spreadsheet', href: workspaceWorkbookHref },
-  'form-responses': { icon: Database, label: 'Form responses', href: workspaceFormResponsesHref },
-} satisfies Record<WorkspaceItemKind, { icon: typeof File; label: string; href: (id: string) => string }>;
 const nativeCreateKinds = ['database', 'workbook'] as const;
 type NativeCreateKind = typeof nativeCreateKinds[number];
-
-function FilesItem({ item, grid, onOpen }: { item: WorkspaceItem; grid: boolean; onOpen: (item: WorkspaceItem) => void }) {
-  const { icon: Icon, label } = itemPresentation[item.kind];
-  const drag = item.kind === 'file' || item.kind === 'document'
-    ? entityReferenceDragProps({ id: item.id, type: item.kind === 'document' ? 'note' : 'workspace-file', label: item.name })
-    : undefined;
-  const updated = item.updated_at ? new Date(item.updated_at).toLocaleDateString() : null;
-  return (
-    <button
-      type="button"
-      className={cn(
-        'flex min-w-0 items-center gap-3 rounded-md text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring',
-        grid ? 'min-h-24 border px-4 py-3' : 'w-full px-3 py-2',
-      )}
-      onClick={() => onOpen(item)}
-      {...(!item.deleted_at && isMovableWorkspaceItemKind(item.kind) && {
-        ...drag,
-        draggable: true,
-        onDragStart: (event: DragEvent<HTMLButtonElement>) => {
-          drag?.onDragStart(event);
-          event.dataTransfer.effectAllowed = 'copyMove';
-          event.dataTransfer.setData(workspaceDragType, JSON.stringify({ id: item.id, kind: item.kind }));
-        },
-      })}
-    >
-      <Icon className="size-4 shrink-0 text-muted-foreground" />
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-sm font-medium" title={item.name}>{item.name}</span>
-        {grid && <span className="text-xs text-muted-foreground">{item.is_agent_skill ? 'Agent skill' : label}</span>}
-      </span>
-      {!grid && item.is_agent_skill && <Badge variant="secondary">Agent skill</Badge>}
-      {!grid && updated && <span className="hidden shrink-0 text-xs text-muted-foreground sm:block">{updated}</span>}
-    </button>
-  );
-}
-
-function folderDropProps(folderId: string | null, onMove: MoveItem) {
-  return {
-    onDragOver(event: DragEvent<HTMLElement>) {
-      if (!event.dataTransfer.types.includes(workspaceDragType)) return;
-      event.preventDefault();
-      event.dataTransfer.dropEffect = 'move';
-    },
-    onDrop(event: DragEvent<HTMLElement>) {
-      const payload = event.dataTransfer.getData(workspaceDragType);
-      if (!payload) return;
-      event.preventDefault();
-      event.stopPropagation();
-      try {
-        const item: unknown = JSON.parse(payload);
-        if (item && typeof item === 'object' && 'id' in item && typeof item.id === 'string' &&
-          'kind' in item && isMovableWorkspaceItemKind(item.kind)) {
-          onMove({ id: item.id, kind: item.kind }, folderId);
-        }
-      } catch {
-        // Ignore drag data from another app.
-      }
-    },
-  };
-}
-
-function FolderRow({
-  folder, folders, layout, sort, onOpen, onMove, ancestors,
-}: {
-  folder: Folder; folders: Folder[]; layout: Layout; sort: WorkspaceSort;
-  onOpen: (item: WorkspaceItem) => void; onMove: MoveItem; ancestors: ReadonlySet<string>;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const grid = layout === 'grid';
-  return (
-    <li className="min-w-0">
-      <div
-        className={cn('flex min-w-0 items-center gap-1 rounded-md hover:bg-muted', grid ? 'min-h-24 border px-4 py-3' : 'px-2')}
-        {...folderDropProps(folder.id, onMove)}
-      >
-        {!grid && (
-          <Button type="button" size="icon" variant="ghost" className="size-7" aria-expanded={expanded}
-            aria-label={`${expanded ? 'Collapse' : 'Expand'} ${folder.name}`} onClick={() => setExpanded(!expanded)}>
-            {expanded ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
-          </Button>
-        )}
-        <Link href={workspaceFolderHref(folder.id)} className="flex min-w-0 flex-1 items-center gap-3 rounded-md py-2 text-sm font-medium">
-          <FolderIcon className="size-4 shrink-0 text-muted-foreground" />
-          <span className="truncate">{folder.name}</span>
-        </Link>
-        <FolderActions folder={folder} folders={folders} />
-      </div>
-      {expanded && !grid && (
-        <div className="ml-6 border-l pl-2">
-          <WorkspaceRows folderId={folder.id} folders={folders} layout="list" sort={sort} search="" trash={false}
-            onOpen={onOpen} onMove={onMove} ancestors={new Set([...ancestors, folder.id])} />
-        </div>
-      )}
-    </li>
-  );
-}
-
-function WorkspaceRows({
-  folderId, folders, layout, sort, search, trash, onOpen, onMove, ancestors = new Set(),
-}: {
-  folderId: string | null; folders: Folder[]; layout: Layout; sort: WorkspaceSort; search: string; trash: boolean;
-  onOpen: (item: WorkspaceItem) => void; onMove: MoveItem; ancestors?: ReadonlySet<string>;
-}) {
-  const rows = useInfiniteQuery({
-    queryKey: [...filesWorkspaceKey, 'items', folderId, search, trash, sort],
-    initialPageParam: 0,
-    queryFn: ({ pageParam, signal }) => listWorkspaceItems({ folderId, search, trash, sort, offset: pageParam }, signal),
-    getNextPageParam: (page, _pages, offset) => page.length === workspacePageSize ? offset + workspacePageSize : undefined,
-  });
-  const entries = rows.data?.pages.flat() ?? [];
-  const folderRows = trash ? [] : folders.filter((folder) => !ancestors.has(folder.id) &&
-    (search && !folderId ? folder.name.toLowerCase().includes(search.toLowerCase()) :
-      folder.parent_id === folderId && (!search || folder.name.toLowerCase().includes(search.toLowerCase()))))
-    .sort((a, b) => {
-      const compare = sort.field === 'updated_at' ? a.updated_at.localeCompare(b.updated_at) : itemNameOrder.compare(a.name, b.name);
-      return sort.direction === 'asc' ? compare : -compare;
-    });
-  return (
-    <>
-      <ul aria-label={layout === 'grid' ? 'Files grid' : 'Files list'}
-        className={layout === 'grid' ? 'grid grid-cols-[repeat(auto-fill,minmax(12rem,1fr))] gap-3' : 'space-y-0.5'}>
-        {folderRows.map((folder) => <FolderRow key={folder.id} {...{ folder, folders, layout, sort, onOpen, onMove, ancestors }} />)}
-        {entries.map((item) => <li className="min-w-0" key={`${item.kind}:${item.id}`}><FilesItem item={item} grid={layout === 'grid'} onOpen={onOpen} /></li>)}
-      </ul>
-      {rows.isPending && <p role="status" className="p-3 text-sm text-muted-foreground">Loading files…</p>}
-      {rows.isError && <div className="flex items-center gap-3 p-3"><p role="alert" className="text-sm text-destructive">Could not load files.</p>
-        <Button size="sm" variant="outline" onClick={() => void rows.refetch()}>Retry</Button></div>}
-      {!rows.isPending && !rows.isError && !entries.length && !folderRows.length && (
-        <p className="p-3 text-sm text-muted-foreground">{trash ? 'Trash is empty.' : search ? 'No matching files.' : 'This folder is empty.'}</p>
-      )}
-      {rows.hasNextPage && <Button className="mt-3" variant="ghost" onClick={() => void rows.fetchNextPage()} disabled={rows.isFetchingNextPage}>Load more</Button>}
-    </>
-  );
-}
+const noFolders = [] as const;
+const dropHighlight = 'data-[drop-active=true]:bg-muted data-[drop-active=true]:ring-2 data-[drop-active=true]:ring-inset data-[drop-active=true]:ring-primary/60';
 
 type PendingUpload = { id: string; file: File; folderId: string | null; progress: number; error?: string };
 
-export function FilesWorkspace({ folderId = null }: { folderId?: string | null }) {
-  const { data: folders = [], isPending: foldersPending, isError: foldersError, refetch: refetchFolders } = useFolders();
+export function WorkspaceFileLink({ id }: { id: string }) {
+  const { data } = useQuery({
+    queryKey: workspaceFileKey(id),
+    queryFn: ({ signal }) => fetchWorkspaceFile(id, signal),
+    staleTime: 60_000,
+  });
+  return <FilesWorkspace folderId={data?.file.folder_id ?? null} linkedFileId={id} linkedFileTrashed={!!data?.file.deleted_at} />;
+}
+
+export function FilesWorkspace({ folderId = null, linkedFileId, linkedFileTrashed = false }: {
+  folderId?: string | null;
+  linkedFileId?: string;
+  linkedFileTrashed?: boolean;
+}) {
+  const { data: allFolders = noFolders, isPending: foldersPending, isError: foldersError, refetch: refetchFolders } = useFolders();
+  const folders = useMemo(() => allFolders.filter(({ deleted_at }) => !deleted_at), [allFolders]);
   const cache = useQueryClient();
-  const { router } = usePaneNavigation();
-  const { toast } = useToast();
+  const { router, pathname, searchParams } = usePaneNavigation();
+  const nextRouter = useNextRouter();
   useSupabaseRealtimeInvalidation({ table: 'forms', queryKey: filesWorkspaceKey });
-  const moveNote = useUpdateNote();
   const createFolder = useCreateFolder();
+  const move = useWorkspaceMoves();
+  const drag = useWorkspaceDrag(folders, move);
   const [dialog, setDialog] = useState<'document' | 'folder' | null>(null);
   const [nativeDraft, setNativeDraft] = useState<{ kind: NativeCreateKind; id: string; requestId: string } | null>(null);
   const [nativeName, setNativeName] = useState('');
@@ -196,9 +70,10 @@ export function FilesWorkspace({ folderId = null }: { folderId?: string | null }
   const [searchTerm, setSearchTerm] = useState(search.trim());
   const [pendingUploads, setPendingUploads] = useState<PendingUpload[]>([]);
   const uploadInput = useRef<HTMLInputElement>(null);
-  const trash = trashParam === 'true';
+  const trash = trashParam === 'true' || linkedFileTrashed;
   const folder = folders.find(({ id }) => id === folderId);
   const nativeLabel = nativeDraft ? itemPresentation[nativeDraft.kind].label : '';
+  const previewId = linkedFileId ?? searchParams.get('preview');
 
   useSupabaseRealtimeInvalidation({ table: 'notes_documents', queryKey: filesWorkspaceKey });
   useEffect(() => {
@@ -207,32 +82,22 @@ export function FilesWorkspace({ folderId = null }: { folderId?: string | null }
   }, [search]);
 
   function open(item: WorkspaceItem) {
-    router.push(itemPresentation[item.kind].href(item.id));
+    if (item.kind !== 'file') {
+      router.push(itemPresentation[item.kind].href(item.id));
+      return;
+    }
+    const query = new URLSearchParams(searchParams.toString());
+    query.set('preview', item.id);
+    router.push(`${pathname}?${query}`, { scroll: false });
   }
 
-  function move(item: ItemIdentity, destination: string | null) {
-    void (async () => {
-      try {
-        if (item.kind === 'document') await moveNote.mutateAsync({ id: item.id, updates: { folder_id: destination }, silent: true });
-        else if (item.kind === 'database') {
-          const current = await getDatabase(item.id);
-          const result = await changeDatabase(item.id, {
-            type: 'move-database', folderId: destination, expectedSchemaRevision: current.database.schemaRevision,
-          }, crypto.randomUUID());
-          if (result.status === 'conflict') throw new Error('This database changed. Try moving it again.');
-        } else if (item.kind === 'workbook') {
-          const current = await getWorkbook(item.id);
-          const result = await changeWorkbook(item.id, {
-            type: 'move', folderId: destination, expectedStructureRevision: current.structureRevision, requestId: crypto.randomUUID(),
-          });
-          if (result.status === 'conflict') throw new Error('This spreadsheet changed. Try moving it again.');
-        } else await changeWorkspaceFile(item.id, { type: 'move', folderId: destination });
-        await cache.invalidateQueries({ queryKey: filesWorkspaceKey });
-        toast({ title: 'Moved to folder' });
-      } catch (error) {
-        toast({ title: 'Could not move item', description: error instanceof Error ? error.message : undefined, variant: 'destructive' });
-      }
-    })();
+  function closePreview() {
+    const query = new URLSearchParams(searchParams.toString());
+    query.delete('preview');
+    if (linkedFileTrashed) query.set('trash', 'true');
+    const target = linkedFileId ? workspaceFolderHref(folder?.id ?? null) : pathname;
+    const href = query.size ? `${target}?${query}` : target;
+    if (!requestPane('replace', href, 'primary')) nextRouter.replace(href, { scroll: false });
   }
 
   async function upload(pending: PendingUpload) {
@@ -251,17 +116,25 @@ export function FilesWorkspace({ folderId = null }: { folderId?: string | null }
   return (
     <div className="flex h-full min-h-0 flex-col">
       <AdminPageActions>
-        <AdminPageActionButton icon={<Upload />} label="Upload files" onClick={() => uploadInput.current?.click()} />
-        <AdminPageActionButton icon={<Plus />} createShortcut label="Create document" onClick={() => setDialog('document')} />
-        {nativeCreateKinds.map((kind) => {
-          const { icon: Icon, label } = itemPresentation[kind];
-          return <AdminPageActionButton key={kind} icon={<Icon />} label={`Create ${label.toLowerCase()}`} onClick={() => {
-            setNativeName('');
-            setNativeError(null);
-            setNativeDraft({ kind, id: crypto.randomUUID(), requestId: crypto.randomUUID() });
-          }} />;
-        })}
-        <AdminPageActionButton icon={<FolderPlus />} label="New folder" onClick={() => setDialog('folder')} />
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger asChild>
+            <AdminPageActionButton icon={<Plus />} trailingIcon={<ChevronDown className="size-3.5" />} compact={false} createShortcut label="New" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="[&_[role=menuitem]]:gap-2 [&_svg]:size-4 [&_svg]:shrink-0">
+            <DropdownMenuItem onSelect={() => uploadInput.current?.click()}><Upload />Upload files</DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => setDialog('folder')}><FolderPlus />New folder</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setDialog('document')}><FileText />Create document</DropdownMenuItem>
+            {nativeCreateKinds.map((kind) => {
+              const { icon: Icon, label } = itemPresentation[kind];
+              return <DropdownMenuItem key={kind} onSelect={() => {
+                setNativeName('');
+                setNativeError(null);
+                setNativeDraft({ kind, id: crypto.randomUUID(), requestId: crypto.randomUUID() });
+              }}><Icon />Create {label.toLowerCase()}</DropdownMenuItem>;
+            })}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </AdminPageActions>
       <input ref={uploadInput} type="file" multiple aria-label="Upload files" className="sr-only" tabIndex={-1} onChange={(event) => {
         const selected = Array.from(event.currentTarget.files ?? []).map((file) => ({ id: crypto.randomUUID(), file, folderId, progress: 0 }));
@@ -288,6 +161,11 @@ export function FilesWorkspace({ folderId = null }: { folderId?: string | null }
           showDeletedActive={trash} onClearShowDeleted={() => setTrash('')}
         />
       </div>
+      {drag.dragging && folderId && !trash && <div aria-label="Drop in Files root"
+        className={`mx-4 mb-2 flex shrink-0 items-center gap-2 rounded-md border border-dashed px-3 py-2 text-sm text-muted-foreground ${dropHighlight}`}
+        {...drag.dropProps(null)}>
+        <FolderIcon className="size-4" />Files root
+      </div>}
       {pendingUploads.length > 0 && <ul aria-label="Uploads" className="space-y-2 border-b px-4 pb-3">
         {pendingUploads.map((item) => <li key={item.id} className="flex flex-wrap items-center gap-2 text-sm">
           <span className="max-w-64 truncate">{item.file.name}</span>
@@ -297,12 +175,13 @@ export function FilesWorkspace({ folderId = null }: { folderId?: string | null }
             : <progress aria-label={`Uploading ${item.file.name}`} max={100} value={item.progress} />}
         </li>)}
       </ul>}
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4" {...folderDropProps(folderId, move)}>
+      <div className={`min-h-0 min-w-0 flex-1 overflow-y-auto px-4 pb-4 ${dropHighlight}`}
+        {...(!trash && drag.dropProps(folderId))}>
         {foldersError ? <Button variant="outline" onClick={() => void refetchFolders()}>Retry loading folders</Button>
           : foldersPending ? <p role="status" className="p-3 text-sm text-muted-foreground">Loading folders…</p>
           : folderId && !folder ? <p className="p-3 text-sm text-muted-foreground">Folder unavailable.</p>
           : <WorkspaceRows {...{ folderId, folders, sort, trash }} layout={layout === 'grid' ? 'grid' : 'list'}
-              search={searchTerm} onOpen={open} onMove={move} ancestors={folderId ? new Set([folderId]) : undefined} />}
+              search={searchTerm} interactions={{ onOpen: open, onMove: move, drag }} ancestors={folderId ? new Set([folderId]) : undefined} />}
       </div>
       {nativeDraft && <Dialog open onOpenChange={(open) => { if (!open && !creatingNative) setNativeDraft(null); }}>
         <DialogContent>
@@ -338,6 +217,7 @@ export function FilesWorkspace({ folderId = null }: { folderId?: string | null }
         </DialogContent>
       </Dialog>}
       {dialog === 'document' && <NewDocumentDialog open folderId={folderId} onClose={() => setDialog(null)} />}
+      {previewId && <FileWorkspaceDetail key={previewId} id={previewId} onClose={closePreview} />}
       {dialog === 'folder' && <Dialog open onOpenChange={(open) => { if (!open && !createFolder.isPending) setDialog(null); }}>
         <DialogContent>
           <DialogHeader><DialogTitle>New folder</DialogTitle><DialogDescription>Create a folder here.</DialogDescription></DialogHeader>

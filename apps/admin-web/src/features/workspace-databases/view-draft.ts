@@ -20,7 +20,12 @@ export function editDatabaseViewDraft(
 }
 
 export function databaseViewConfigsMatch(first: DatabaseViewConfig, second: DatabaseViewConfig) {
-  return first.sort?.fieldId === second.sort?.fieldId
+  const firstLayout = first.layout?.type ?? 'table';
+  const secondLayout = second.layout?.type ?? 'table';
+  return firstLayout === secondLayout
+    && (first.layout && 'fieldId' in first.layout ? first.layout.fieldId : null)
+      === (second.layout && 'fieldId' in second.layout ? second.layout.fieldId : null)
+    && first.sort?.fieldId === second.sort?.fieldId
     && first.sort?.direction === second.sort?.direction
     && first.filter?.fieldId === second.filter?.fieldId
     && first.filter?.operator === second.filter?.operator

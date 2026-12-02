@@ -3,11 +3,12 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowUpRight, Ellipsis } from 'lucide-react';
+import { ArrowUpRight } from 'lucide-react';
 import {
   Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
+  DropdownMenuItem,
 } from '@altitutor/ui';
+import { PageActionsMenu } from '@/shared/components/PageActionsMenu';
 import { usePanePageHeader } from '@/shared/hooks/usePanePageHeader';
 import { useSupabasePrivateWorkspaceInvalidation } from '@/shared/hooks/useSupabaseRealtimeInvalidation';
 import {
@@ -52,16 +53,11 @@ export function FormResponsesTable({ formId }: { formId: string }) {
     title: table?.title,
     status: table ? <span className="text-xs text-muted-foreground">Read only</span> : null,
     actions: table ? (
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon" aria-label="Form responses actions"><Ellipsis className="size-4" /></Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuItem asChild>
-            <Link href="/settings/forms"><ArrowUpRight className="size-4" /> Forms settings</Link>
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <PageActionsMenu label="Form responses actions">
+        <DropdownMenuItem asChild>
+          <Link href="/settings/forms"><ArrowUpRight className="size-4" /> Forms settings</Link>
+        </DropdownMenuItem>
+      </PageActionsMenu>
     ) : null,
   });
   const record = detail.data;

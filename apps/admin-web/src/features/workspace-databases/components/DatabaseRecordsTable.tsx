@@ -1,6 +1,6 @@
 'use client';
 
-import { CalendarDays, ChevronDown, CircleCheck, ExternalLink, Hash, Link as LinkIcon, List, Maximize2, Plus, Type } from 'lucide-react';
+import { Calculator, CalendarDays, ChevronDown, CircleCheck, ExternalLink, Hash, Link as LinkIcon, List, Maximize2, Plus, Type } from 'lucide-react';
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@altitutor/ui';
 import type { DatabaseFieldType, WorkspaceDatabaseField, WorkspaceDatabaseRecord } from '../contract';
 import type { DatabaseCellWrites } from '../hooks/useDatabaseCellWrites';
@@ -14,6 +14,7 @@ export const databaseFieldLabels: Record<DatabaseFieldType, string> = {
   select: 'Single select',
   url: 'URL',
   file: 'Files link',
+  formula: 'Formula',
 };
 
 const fieldIcons = {
@@ -24,9 +25,10 @@ const fieldIcons = {
   select: List,
   url: LinkIcon,
   file: ExternalLink,
+  formula: Calculator,
 };
 
-export function DatabaseRecordsTable({ fields, records, pageOffset, edits, readOnly, onOpen, onAddField, onRenameField, onRemoveField, onSort }: {
+export function DatabaseRecordsTable({ fields, records, pageOffset, edits, readOnly, onOpen, onAddField, onConfigureField, onRenameField, onRemoveField, onSort }: {
   fields: WorkspaceDatabaseField[];
   records: WorkspaceDatabaseRecord[];
   pageOffset: number;
@@ -34,6 +36,7 @@ export function DatabaseRecordsTable({ fields, records, pageOffset, edits, readO
   readOnly: boolean;
   onOpen: (recordId: string, number: number) => void;
   onAddField: () => void;
+  onConfigureField: (field: WorkspaceDatabaseField) => void;
   onRenameField: (field: WorkspaceDatabaseField) => void;
   onRemoveField: (field: WorkspaceDatabaseField) => void;
   onSort: (field: WorkspaceDatabaseField, direction: 'asc' | 'desc') => void;
@@ -64,6 +67,7 @@ export function DatabaseRecordsTable({ fields, records, pageOffset, edits, readO
                       <DropdownMenuItem onSelect={() => onSort(field, 'desc')}>Sort descending</DropdownMenuItem>
                       {!readOnly && (
                         <>
+                          {field.type === 'formula' && <DropdownMenuItem onSelect={() => onConfigureField(field)}>Configure formula</DropdownMenuItem>}
                           <DropdownMenuItem onSelect={() => onRenameField(field)}>Rename column</DropdownMenuItem>
                           <DropdownMenuItem onSelect={() => onRemoveField(field)}>Remove column</DropdownMenuItem>
                         </>

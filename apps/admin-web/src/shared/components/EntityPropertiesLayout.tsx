@@ -19,7 +19,10 @@ import styles from "./entity-properties-layout.module.css";
 
 type PropertiesState = {
   narrow: boolean;
+  collapsible: boolean;
+  open: boolean;
   id: string;
+  setOpen: (open: boolean) => void;
   setAnimate: (animate: boolean) => void;
 };
 const PropertiesContext = createContext<PropertiesState | null>(null);
@@ -32,23 +35,26 @@ export function InlineEntityProperties({ children }: { children: ReactNode }) {
 
 export function EntityPropertiesToggle() {
   const state = useContext(PropertiesContext);
-  if (!state?.narrow) return null;
-  return (
-    <DialogPrimitive.Trigger asChild>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        className="h-9 w-9 shrink-0 text-muted-foreground"
-        aria-label="Right sidebar"
-        aria-controls={state.id}
-        data-entity-properties-toggle
-        onClick={(event) => state.setAnimate(event.detail > 0)}
-      >
-        <PanelRight className="h-4 w-4" />
-      </Button>
-    </DialogPrimitive.Trigger>
+  if (!state || (!state.narrow && !state.collapsible)) return null;
+  const button = (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      className="h-9 w-9 shrink-0 text-muted-foreground aria-expanded:bg-muted"
+      aria-label="Right sidebar"
+      aria-controls={state.id}
+      aria-expanded={state.open}
+      data-entity-properties-toggle
+      onClick={(event) => {
+        if (state.narrow) state.setAnimate(event.detail > 0);
+        else state.setOpen(!state.open);
+      }}
+    >
+      <PanelRight className="h-4 w-4" />
+    </Button>
   );
+  return state.narrow ? <DialogPrimitive.Trigger asChild>{button}</DialogPrimitive.Trigger> : button;
 }
 
 /** Properties follow the record's available width, rather than the browser width. */
@@ -61,6 +67,7 @@ export function EntityPropertiesLayout({
   primaryMinSize = 480,
   secondaryMinSize = 280,
   editing = false,
+  collapsedByDefault = false,
 }: {
   id: string;
   sidebar: ReactNode;
@@ -70,6 +77,7 @@ export function EntityPropertiesLayout({
   primaryMinSize?: number;
   secondaryMinSize?: number;
   editing?: boolean;
+  collapsedByDefault?: boolean;
 }) {
   const [sidebarHost, setSidebarHost] = useState<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
@@ -87,7 +95,7 @@ export function EntityPropertiesLayout({
     const update = (width: number) => {
       const next = width < narrowAt;
       setNarrow(next);
-      if (next !== previous) setOpen(false);
+      if (next !== previous && !collapsedByDefault) setOpen(false);
       previous = next;
     };
     update(root.getBoundingClientRect().width);
@@ -96,13 +104,14 @@ export function EntityPropertiesLayout({
     );
     observer.observe(root);
     return () => observer.disconnect();
-  }, [root, narrowAt]);
+  }, [root, narrowAt, collapsedByDefault]);
   const sidebarRef = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     if (!editing) return;
-    if (narrow) setOpen(true);
+    if (narrow || collapsedByDefault) setOpen(true);
     else sidebarRef.current?.focus();
-  }, [editing, narrow]);
+  }, [editing, narrow, collapsedByDefault]);
+  const showWideSidebar = !narrow && (!collapsedByDefault || open);
   const properties = (
     <aside
       id={id}
@@ -117,7 +126,7 @@ export function EntityPropertiesLayout({
     />
   );
   return (
-    <PropertiesContext.Provider value={{ narrow, id, setAnimate }}>
+    <PropertiesContext.Provider value={{ narrow, collapsible: collapsedByDefault, open, id, setOpen, setAnimate }}>
       <DialogPrimitive.Root
         open={narrow && open}
         onOpenChange={setOpen}
@@ -128,7 +137,7 @@ export function EntityPropertiesLayout({
           className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden"
           data-entity-properties-layout
         >
-          {!narrow && resizable ? (
+          {showWideSidebar && resizable ? (
             <ResponsiveResizablePanels
               id={id}
               primary={children}
@@ -145,7 +154,7 @@ export function EntityPropertiesLayout({
               >
                 {children}
               </div>
-              {!narrow && (
+              {showWideSidebar && (
                 <div className="h-full w-96 shrink-0 border-l bg-background">
                   {properties}
                 </div>

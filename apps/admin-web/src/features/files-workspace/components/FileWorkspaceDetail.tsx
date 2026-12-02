@@ -4,18 +4,21 @@ import { useState, type ReactNode } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUpRight, Download, File, Printer, X } from 'lucide-react';
-import { Badge, Button, Input, Label, SearchableSelect, useToast } from '@altitutor/ui';
+import { ArrowUpRight, Copy, Download, File, Printer, RotateCcw, Trash2, X } from 'lucide-react';
+import {
+  Badge, Button, Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle,
+  DropdownMenuItem, DropdownMenuSeparator, Input, Label, SearchableSelect, useToast,
+} from '@altitutor/ui';
 import type { Tables } from '@altitutor/shared';
 import { useFolders } from '@/features/notes/api/queries';
 import { OfficePrintConfirmDialog } from '@/features/office-print';
 import { SubjectSelectPopover } from '@/features/subjects/components/SubjectSelectPopover';
 import { topicsApi } from '@/features/topics/api';
-import { AdminPageActions } from '@/shared/components/AdminPageActions';
-import { AdminPageActionButton } from '@/shared/components/admin-page-action-button';
+import { PageActionsMenu } from '@/shared/components/PageActionsMenu';
 import { EntitySidebarCard, EntitySidebarCards } from '@/shared/components/EntitySidebarCard';
-import { changeWorkspaceFile, fetchWorkspaceFile, workspaceFileKey, type WorkspaceFileChange, type WorkspaceFileDetail, workspaceRequest } from '../api/files';
-import { filesWorkspaceKey } from '../constants';
+import { changeWorkspaceFile, downloadWorkspaceFile, fetchWorkspaceFile, workspaceFileKey, type WorkspaceFileChange, type WorkspaceFileDetail } from '../api/files';
+import { filesWorkspaceKey, workspaceFileHref } from '../constants';
+import { useWorkspaceMoves } from '../hooks/useWorkspaceMoves';
 
 function FilePreview({ detail, onDownload, downloading }: { detail: WorkspaceFileDetail; onDownload: () => void; downloading: boolean }) {
   const { file, previewUrl, downloadUrl, externalUrl } = detail;
@@ -135,10 +138,6 @@ function FileProperties({ detail, busy, change }: {
           <p className="text-sm text-muted-foreground">{file.size_bytes < 1024 ? `${file.size_bytes} B`
             : `${(file.size_bytes / 1024).toLocaleString(undefined, { maximumFractionDigits: 1 })} KB`}</p>
         </Property>}
-        {(file.deleted_at || !hasTeachingLinks) && <Button variant="ghost" size="sm" disabled={busy}
-          onClick={() => change({ type: file.deleted_at ? 'restore' : 'trash' })}>
-          {file.deleted_at ? 'Restore file' : 'Move to trash'}
-        </Button>}
       </EntitySidebarCard>
       <EntitySidebarCard value="topics" title="Topics">
         <TopicLinks links={links} locked={locked} change={change} />
@@ -147,9 +146,10 @@ function FileProperties({ detail, busy, change }: {
   );
 }
 
-export function FileWorkspaceDetail({ id }: { id: string }) {
+export function FileWorkspaceDetail({ id, onClose }: { id: string; onClose: () => void }) {
   const cache = useQueryClient();
   const { toast } = useToast();
+  const move = useWorkspaceMoves();
   const [printOpen, setPrintOpen] = useState(false);
   const query = useQuery({ queryKey: workspaceFileKey(id), queryFn: ({ signal }) => fetchWorkspaceFile(id, signal), staleTime: 60_000 });
   const mutation = useMutation({
@@ -157,34 +157,68 @@ export function FileWorkspaceDetail({ id }: { id: string }) {
     onSuccess: () => cache.invalidateQueries({ queryKey: filesWorkspaceKey }),
     onError: (error) => toast({ title: 'Could not update the file', description: error.message, variant: 'destructive' }),
   });
+  const placement = useMutation({
+    mutationFn: ({ folderId, previous }: { folderId: string | null; previous: string | null }) =>
+      move({ id, kind: 'file', folderId: previous }, folderId),
+  });
   const download = useMutation({
-    mutationFn: () => workspaceRequest<{ downloadUrl: string }>(`/${encodeURIComponent(id)}?download`),
-    onSuccess: ({ downloadUrl }) => window.location.assign(downloadUrl),
+    mutationFn: () => downloadWorkspaceFile(id),
     onError: (error) => toast({ title: 'Could not download the file', description: error.message, variant: 'destructive' }),
   });
-  if (query.isPending) return <p role="status" className="p-6 text-sm text-muted-foreground">Loading file…</p>;
-  if (query.isError) return <div className="space-y-3 p-6"><p role="alert">{query.error.message}</p>
-    <Button variant="outline" onClick={() => void query.refetch()}>Retry</Button></div>;
-
   const detail = query.data;
-  const title = detail.file.filename || 'File';
-  const printable = !detail.file.deleted_at && !!detail.downloadUrl && (detail.file.mimetype === 'application/pdf' || /\.pdf$/i.test(title));
+  const title = detail?.file.filename || 'File preview';
+  const printable = !!detail && !detail.file.deleted_at && !!detail.downloadUrl && (detail.file.mimetype === 'application/pdf' || /\.pdf$/i.test(title));
   return (
-    <>
-      <AdminPageActions>
-        {detail.downloadUrl && <AdminPageActionButton icon={<Download />} label={download.isPending ? "Preparing download…" : "Download"}
-          onClick={() => { if (!download.isPending) download.mutate(); }} />}
-        {printable && <AdminPageActionButton icon={<Printer />} label="Office Print" onClick={() => setPrintOpen(true)} />}
-      </AdminPageActions>
-      <div className="grid h-full min-h-0 grid-cols-1 overflow-y-auto lg:grid-cols-[minmax(0,1fr)_minmax(19rem,25rem)]">
-        <section aria-label="File preview" className="flex min-h-72 min-w-0 items-center justify-center bg-muted/25 p-4 lg:border-r">
-          <FilePreview detail={detail} onDownload={download.mutate} downloading={download.isPending} />
-        </section>
-        <aside aria-label="File properties" className="min-h-0 min-w-0 lg:overflow-hidden">
-          <FileProperties key={`${id}:${title}`} detail={detail} busy={mutation.isPending} change={mutation.mutate} />
-        </aside>
-      </div>
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogContent hideCloseButton primaryShortcut={false} className="flex flex-col gap-0 overflow-hidden p-0 sm:h-[82dvh] sm:w-[calc(100%_-_2rem)] sm:max-w-6xl">
+        <DialogHeader className="flex min-w-0 shrink-0 flex-row items-center justify-between gap-3 space-y-0 border-b px-4 py-3">
+          <DialogTitle className="min-w-0 truncate text-base" title={title}>{title}</DialogTitle>
+          <DialogDescription className="sr-only">Preview and manage this file.</DialogDescription>
+          <div className="flex shrink-0 items-center gap-2">
+            {detail && <PageActionsMenu label="File actions">
+              {detail.downloadUrl && <DropdownMenuItem disabled={download.isPending} onSelect={() => download.mutate()}>
+                <Download className="size-4" />Download
+              </DropdownMenuItem>}
+              {printable && <DropdownMenuItem onSelect={() => setPrintOpen(true)}>
+                <Printer className="size-4" />Office Print
+              </DropdownMenuItem>}
+              <DropdownMenuItem onSelect={() => void navigator.clipboard.writeText(new URL(workspaceFileHref(id), window.location.origin).href)
+                .then(() => toast({ title: 'Link copied' }), () => toast({ title: 'Could not copy the link', variant: 'destructive' }))}>
+                <Copy className="size-4" />Copy link
+              </DropdownMenuItem>
+              {(detail.file.deleted_at || !detail.hasTeachingLinks) && <>
+                <DropdownMenuSeparator />
+                {detail.file.deleted_at ? <DropdownMenuItem disabled={mutation.isPending} onSelect={() => mutation.mutate({ type: 'restore' })}>
+                  <RotateCcw className="size-4" />Restore file
+                </DropdownMenuItem> : <DropdownMenuItem className="text-destructive focus:text-destructive" disabled={mutation.isPending || placement.isPending}
+                  onSelect={() => mutation.mutate({ type: 'trash' })}>
+                  <Trash2 className="size-4" />Move to trash
+                </DropdownMenuItem>}
+              </>}
+            </PageActionsMenu>}
+            <DialogClose asChild>
+              <Button type="button" variant="ghost" size="icon" className="size-8 rounded-full" aria-label="Close file preview">
+                <X className="size-4" />
+              </Button>
+            </DialogClose>
+          </div>
+        </DialogHeader>
+        {query.isPending && <p role="status" className="p-6 text-sm text-muted-foreground">Loading file…</p>}
+        {query.isError && <div className="space-y-3 p-6"><p role="alert">{query.error.message}</p>
+          <Button variant="outline" onClick={() => void query.refetch()}>Retry</Button></div>}
+        {detail && <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[minmax(0,1fr)_minmax(19rem,23rem)]">
+          <section aria-label="File preview" className="flex min-h-72 min-w-0 items-center justify-center bg-muted/25 p-4 lg:border-r">
+            <FilePreview detail={detail} onDownload={download.mutate} downloading={download.isPending} />
+          </section>
+          <aside aria-label="File properties" className="min-h-0 min-w-0 lg:overflow-y-auto">
+            <FileProperties key={`${id}:${title}`} detail={detail} busy={mutation.isPending || placement.isPending} change={(operation) => {
+              if (operation.type === 'move') placement.mutate({ folderId: operation.folderId, previous: detail.file.folder_id });
+              else mutation.mutate(operation);
+            }} />
+          </aside>
+        </div>}
+      </DialogContent>
       {printable && <OfficePrintConfirmDialog open={printOpen} onOpenChange={setPrintOpen} fileId={id} filename={title} />}
-    </>
+    </Dialog>
   );
 }

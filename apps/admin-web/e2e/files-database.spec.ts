@@ -32,11 +32,32 @@ async function chooseRecordStatus(page: Page, record: number, option: string) {
   await page.getByRole('option', { name: option, exact: true }).click();
 }
 
+async function createColumn(page: Page, name: string, type: string, configure?: () => Promise<void>) {
+  await page.getByRole('button', { name: 'Add column', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add column', exact: true });
+  await dialog.getByRole('textbox', { name: 'Column name', exact: true }).fill(name);
+  await chooseOption(page, 'Column type', type);
+  await configure?.();
+  await dialog.getByRole('button', { name: 'Add column', exact: true }).click();
+  await expect(page.getByRole('button', { name: name + ' column actions', exact: true })).toBeVisible();
+}
+
+async function createAlternateView(page: Page, name: string, layout: string, columnLabel: string, field: string) {
+  await page.getByRole('button', { name: 'Add view', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add view', exact: true });
+  await dialog.getByRole('textbox', { name: 'View name', exact: true }).fill(name);
+  await chooseOption(page, 'View layout', layout);
+  await chooseOption(page, columnLabel, field);
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByRole('button', { name, exact: true })).toHaveAttribute('aria-pressed', 'true');
+}
+
 test('staff create a database in Files, edit typed records together, and reopen a saved view', async ({ page, browser, baseURL }) => {
   const title = 'Database ' + randomUUID().slice(0, 8);
   await signInAsAdmin(page);
   await page.goto('/files', { waitUntil: 'domcontentloaded' });
-  await page.getByRole('button', { name: 'Create database', exact: true }).click();
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Create database', exact: true }).click();
   const create = page.getByRole('dialog', { name: 'New database', exact: true });
   await create.getByRole('textbox', { name: 'Database name', exact: true }).fill(title);
   await create.getByRole('button', { name: 'Create database', exact: true }).click();
@@ -51,14 +72,19 @@ test('staff create a database in Files, edit typed records together, and reopen 
   await header.getByRole('button', { name: 'Database actions', exact: true }).click();
   await expect(page.getByRole('menuitem', { name: 'Rename', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
+  const propertiesToggle = header.getByRole('button', { name: 'Right sidebar', exact: true });
+  const properties = page.getByRole('complementary', { name: 'Properties', exact: true });
+  await expect(propertiesToggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(properties).toHaveCount(0);
+  await propertiesToggle.click();
+  await expect(propertiesToggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(properties.getByText('Database', { exact: true })).toBeVisible();
+  await propertiesToggle.click();
+  await expect(properties).toHaveCount(0);
 
-  await page.getByRole('button', { name: 'Add column', exact: true }).click();
-  const addColumn = page.getByRole('dialog', { name: 'Add column', exact: true });
-  await addColumn.getByRole('textbox', { name: 'Column name', exact: true }).fill('Status');
-  await chooseOption(page, 'Column type', 'Single select');
-  await addColumn.getByRole('textbox', { name: 'Options, one per line', exact: true }).fill('New\nReviewing\nDone');
-  await addColumn.getByRole('button', { name: 'Add column', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Status column actions', exact: true })).toBeVisible();
+  await createColumn(page, 'Status', 'Single select', async () => {
+    await page.getByRole('textbox', { name: 'Options, one per line', exact: true }).fill('New\nReviewing\nDone');
+  });
 
   const addRecord = page.getByRole('button', { name: 'Add record', exact: true });
   await addRecord.click();
@@ -89,16 +115,19 @@ test('staff create a database in Files, edit typed records together, and reopen 
   await record.getByRole('button', { name: 'Done', exact: true }).click();
 
   await page.getByRole('button', { name: 'Sort', exact: true }).click();
-  await chooseOption(page, 'Sort column', 'Name');
-  await chooseOption(page, 'Sort direction', 'Descending');
+  const sort = page.getByRole('dialog', { name: 'Sort records', exact: true });
+  await sort.getByRole('button', { name: 'Name', exact: true }).click();
+  await sort.getByRole('button', { name: 'Descending', exact: true }).click();
   await page.keyboard.press('Escape');
   await expect(cellButton(page, 'Name', 1)).toHaveText('Bayside');
 
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
   const search = page.getByRole('textbox', { name: 'Search records', exact: true });
   await search.fill('alp');
   await expect(cellButton(page, 'Name', 1)).toHaveText('Alpine');
   await expect(page.getByRole('button', { name: 'Open record 2', exact: true })).toHaveCount(0);
   await search.clear();
+  await search.press('Escape');
   await expect(cellButton(page, 'Name', 1)).toHaveText('Bayside');
 
   await page.getByRole('button', { name: 'Filter', exact: true }).click();
@@ -118,10 +147,48 @@ test('staff create a database in Files, edit typed records together, and reopen 
   await expect(page.getByRole('button', { name: 'Open record 2', exact: true })).toBeVisible();
 
   await breadcrumb.getByRole('link', { name: 'Files', exact: true }).click();
-  await page.getByRole('button', { name: title, exact: false }).click();
+  await page.getByRole('list', { name: 'Files list', exact: true }).getByText(title, { exact: true }).click();
   await expect(page).toHaveURL(databaseUrl);
   await savedView.click();
   await expect(cellButton(page, 'Name', 1)).toHaveText('Alpine');
   await expect(cellButton(page, 'Status', 1)).toHaveText('Done');
   await expect(page.getByRole('button', { name: 'Open record 2', exact: true })).toHaveCount(0);
+
+  const allRecords = page.getByRole('button', { name: 'All records', exact: true });
+  await allRecords.click();
+  await createColumn(page, 'Quantity', 'Number');
+  await createColumn(page, 'Twice', 'Formula', async () => {
+    await chooseOption(page, 'Operation', 'Multiply (×)');
+    await chooseOption(page, 'Left operand', 'Quantity');
+    await page.getByRole('spinbutton', { name: 'Right operand constant', exact: true }).fill('2');
+  });
+  await cellButton(page, 'Quantity', 1).click();
+  const quantity = page.getByRole('textbox', { name: 'Quantity, record 1', exact: true });
+  await quantity.fill('3');
+  await quantity.press('Enter');
+  await expect(cellButton(page, 'Quantity', 1).locator('xpath=ancestor::tr')).toContainText('6');
+  await expect(cellButton(page, 'Twice', 1)).toHaveCount(0);
+
+  await createColumn(page, 'Due', 'Date');
+  await cellButton(page, 'Due', 1).click();
+  const date = page.getByRole('textbox', { name: 'Type a date', exact: true });
+  await date.fill('17 April 2027');
+  await date.press('Enter');
+  await expect(cellButton(page, 'Due', 1)).toHaveText('2027-04-17');
+  await expect(header.getByText('Saved', { exact: true })).toBeVisible();
+
+  await createAlternateView(page, 'Status board', 'Board', 'Group by', 'Status');
+  const board = page.getByRole('region', { name: 'Board records', exact: true });
+  await expect(board.getByRole('region', { name: 'Done', exact: true }).getByRole('button', { name: 'Alpine', exact: true })).toBeVisible();
+  await board.getByRole('button', { name: 'Move Alpine', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'New', exact: true }).click();
+  await expect(board.getByRole('region', { name: 'New', exact: true }).getByRole('button', { name: 'Alpine', exact: true })).toBeVisible();
+
+  await allRecords.click();
+  await createAlternateView(page, 'Due timeline', 'Timeline', 'Date column', 'Due');
+  const timeline = page.getByRole('region', { name: 'Timeline records', exact: true });
+  await expect(timeline.getByRole('table', { name: 'Schedule for April 2027', exact: true }).getByRole('button', { name: 'Alpine', exact: true })).toBeVisible();
+  await expect(timeline.getByText('17 Apr', { exact: true })).toBeVisible();
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(timeline.getByRole('button', { name: 'Alpine', exact: true })).toBeVisible();
 });

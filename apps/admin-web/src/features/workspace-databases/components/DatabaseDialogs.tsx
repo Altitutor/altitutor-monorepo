@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from 'react';
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input, Label, SearchableSelect, Textarea } from '@altitutor/ui';
 import { useFolders } from '@/features/notes/api/queries';
-import { databaseFieldTypes, type DatabaseFieldType, type WorkspaceDatabaseField, type WorkspaceDatabaseRecord } from '../contract';
+import { databaseFieldTypes, databaseFormula, type DatabaseFieldType, type DatabaseFormula, type DatabaseViewLayout, type WorkspaceDatabaseField, type WorkspaceDatabaseRecord } from '../contract';
 import type { DatabaseCellWrites } from '../hooks/useDatabaseCellWrites';
 import { DatabaseCellEditor, formatDatabaseValue } from './DatabaseCellEditor';
 import { databaseFieldLabels } from './DatabaseRecordsTable';
@@ -58,8 +58,78 @@ export function NameDatabaseItemDialog({ title, description, label, initialName,
   );
 }
 
-export function AddDatabaseColumnDialog({ onAdd, onClose, busy, error }: {
-  onAdd: (name: string, type: DatabaseFieldType, options: string[]) => void;
+const operationLabels = { add: 'Add (+)', subtract: 'Subtract (−)', multiply: 'Multiply (×)', divide: 'Divide (÷)' } as const;
+const defaultFormula: DatabaseFormula = { operator: 'add', left: { kind: 'constant', value: 0 }, right: { kind: 'constant', value: 0 } };
+
+function FormulaOptions({ formula, fields, onChange, disabled }: {
+  formula: DatabaseFormula;
+  fields: WorkspaceDatabaseField[];
+  onChange: (value: DatabaseFormula) => void;
+  disabled: boolean;
+}) {
+  const choices = [{ id: 'constant', name: 'Constant' }, ...fields.filter((field) => field.type === 'number')];
+  return (
+    <div className="grid gap-3">
+      <div className="grid gap-1.5">
+        <Label>Operation</Label>
+        <SearchableSelect items={[...databaseFormula.shape.operator.options]} value={formula.operator}
+          getItemId={(item) => item} getItemLabel={(item) => operationLabels[item]}
+          ariaLabel="Operation" disabled={disabled} fullWidth onValueChange={(operator) => { if (operator) onChange({ ...formula, operator }); }} />
+      </div>
+      {(['left', 'right'] as const).map((side) => {
+        const operand = formula[side];
+        const label = side === 'left' ? 'Left operand' : 'Right operand';
+        return <div key={side} className="grid gap-1.5">
+          <Label>{label}</Label>
+          <SearchableSelect items={choices} value={choices.find((choice) => choice.id === (operand.kind === 'field' ? operand.fieldId : operand.kind)) ?? null}
+            ariaLabel={label} placeholder="Choose a number column or constant" disabled={disabled} fullWidth
+            getItemId={(item) => item.id} getItemLabel={(item) => item.name}
+            onValueChange={(choice) => {
+              if (!choice) return;
+              const next = choice.id === 'constant' ? { kind: 'constant' as const, value: 0 } : { kind: 'field' as const, fieldId: choice.id };
+              onChange({ ...formula, [side]: next });
+            }} />
+          {operand.kind === 'constant' && <Input type="number" step="any" aria-label={`${label} constant`}
+            disabled={disabled} value={Number.isNaN(operand.value) ? '' : operand.value} onChange={(event) => onChange({
+              ...formula, [side]: { kind: 'constant', value: event.target.valueAsNumber },
+            })} />}
+        </div>;
+      })}
+    </div>
+  );
+}
+
+function isValidFormula(formula: DatabaseFormula, fields: WorkspaceDatabaseField[]) {
+  return databaseFormula.safeParse(formula).success && [formula.left, formula.right].every((operand) =>
+    operand.kind === 'constant' || fields.some((field) => field.id === operand.fieldId && field.type === 'number'));
+}
+
+export function ConfigureFormulaDialog({ field, fields, onSave, onClose, busy, error }: {
+  field: WorkspaceDatabaseField;
+  fields: WorkspaceDatabaseField[];
+  onSave: (formula: DatabaseFormula) => void;
+  onClose: () => void;
+  busy: boolean;
+  error?: string;
+}) {
+  const [formula, setFormula] = useState(field.formula ?? defaultFormula);
+  const saveable = !busy && isValidFormula(formula, fields);
+  return (
+    <DatabaseDialog title="Configure formula" description={field.name} onClose={onClose} busy={busy} error={error}>
+      <form className="grid gap-4" onSubmit={(event) => { event.preventDefault(); if (saveable) onSave(formula); }}>
+        <FormulaOptions formula={formula} fields={fields} onChange={setFormula} disabled={busy} />
+        <DialogFooter>
+          <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button type="submit" disabled={!saveable}>Save</Button>
+        </DialogFooter>
+      </form>
+    </DatabaseDialog>
+  );
+}
+
+export function AddDatabaseColumnDialog({ fields, onAdd, onClose, busy, error }: {
+  fields: WorkspaceDatabaseField[];
+  onAdd: (name: string, column: { type: Exclude<DatabaseFieldType, 'formula'>; options: string[] } | { type: 'formula'; formula: DatabaseFormula }) => void;
   onClose: () => void;
   busy: boolean;
   error?: string;
@@ -67,14 +137,16 @@ export function AddDatabaseColumnDialog({ onAdd, onClose, busy, error }: {
   const [name, setName] = useState('');
   const [type, setType] = useState<DatabaseFieldType>('text');
   const [rawOptions, setRawOptions] = useState('');
+  const [formula, setFormula] = useState(defaultFormula);
   const options = type === 'select' ? rawOptions.split('\n').map((option) => option.trim()).filter(Boolean) : [];
   const invalidOptions = type === 'select' && (!options.length || options.length > 100
     || new Set(options).size !== options.length || options.some((option) => option.length > 100));
+  const saveable = !!name.trim() && !invalidOptions && !busy && (type !== 'formula' || isValidFormula(formula, fields));
   return (
     <DatabaseDialog title="Add column" description="Choose the type of value this column accepts." onClose={onClose} busy={busy} error={error}>
       <form className="grid gap-4" onSubmit={(event) => {
         event.preventDefault();
-        if (name.trim() && !invalidOptions && !busy) onAdd(name.trim(), type, options);
+        if (saveable) onAdd(name.trim(), type === 'formula' ? { type, formula } : { type, options });
       }}>
         <div className="grid gap-1.5">
           <Label htmlFor="database-column-name">Column name</Label>
@@ -90,9 +162,59 @@ export function AddDatabaseColumnDialog({ onAdd, onClose, busy, error }: {
           <Textarea id="database-select-options" rows={4} value={rawOptions} onChange={(event) => setRawOptions(event.target.value)} disabled={busy} maxLength={10_100} />
           {rawOptions.trim() && invalidOptions && <p className="text-xs text-destructive">Enter up to 100 unique options, each 100 characters or fewer.</p>}
         </div>}
+        {type === 'formula' && <FormulaOptions formula={formula} fields={fields} disabled={busy} onChange={setFormula} />}
         <DialogFooter>
           <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button>
-          <Button disabled={!name.trim() || invalidOptions || busy} type="submit">Add column</Button>
+          <Button disabled={!saveable} type="submit">Add column</Button>
+        </DialogFooter>
+      </form>
+    </DatabaseDialog>
+  );
+}
+
+const layoutLabels = { table: 'Table', board: 'Board', timeline: 'Timeline' } as const;
+const layoutChoices = ['table', 'board', 'timeline'] as const;
+
+export function ConfigureDatabaseViewDialog({ creating, initialLayout, fields, onSubmit, onClose, busy, error }: {
+  creating: boolean;
+  initialLayout?: DatabaseViewLayout;
+  fields: WorkspaceDatabaseField[];
+  onSubmit: (layout: DatabaseViewLayout, name: string) => void;
+  onClose: () => void;
+  busy: boolean;
+  error?: string;
+}) {
+  const [name, setName] = useState('');
+  const [type, setType] = useState(initialLayout?.type ?? 'table');
+  const [fieldId, setFieldId] = useState(initialLayout && initialLayout.type !== 'table' ? initialLayout.fieldId : null);
+  const candidates = fields.filter((field) => field.type === (type === 'board' ? 'select' : 'date'));
+  const field = candidates.find((candidate) => candidate.id === fieldId);
+  const layout = type === 'table' ? { type } as const : field ? { type, fieldId: field.id } : null;
+  return (
+    <DatabaseDialog title={creating ? 'Add view' : 'Configure view'} description="Choose how to display these records." onClose={onClose} busy={busy} error={error}>
+      <form className="grid gap-4" onSubmit={(event) => {
+        event.preventDefault();
+        if (layout && (!creating || name.trim()) && !busy) onSubmit(layout, name.trim());
+      }}>
+        {creating && <div className="grid gap-1.5">
+          <Label htmlFor="database-view-name">View name</Label>
+          <Input id="database-view-name" value={name} onChange={(event) => setName(event.target.value)} autoFocus disabled={busy} maxLength={160} />
+        </div>}
+        <div className="grid gap-1.5">
+          <Label>Layout</Label>
+          <SearchableSelect items={[...layoutChoices]} value={type} getItemId={(item) => item} getItemLabel={(item) => layoutLabels[item]}
+            ariaLabel="View layout" fullWidth disabled={busy} onValueChange={(next) => { if (next) { setType(next); setFieldId(null); } }} />
+        </div>
+        {type !== 'table' && <div className="grid gap-1.5">
+          <Label>{type === 'board' ? 'Group by' : 'Date column'}</Label>
+          <SearchableSelect items={candidates} value={field ?? null} getItemId={(item) => item.id} getItemLabel={(item) => item.name}
+            ariaLabel={type === 'board' ? 'Group by' : 'Date column'} placeholder="Choose column" fullWidth disabled={busy || !candidates.length}
+            onValueChange={(next) => setFieldId(next?.id ?? null)} />
+          {!candidates.length && <p className="text-xs text-muted-foreground">Add a {type === 'board' ? 'single-select' : 'date'} column to use this layout.</p>}
+        </div>}
+        <DialogFooter>
+          <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button type="submit" disabled={!layout || (creating && !name.trim()) || busy}>{creating ? 'Save' : 'Apply'}</Button>
         </DialogFooter>
       </form>
     </DatabaseDialog>

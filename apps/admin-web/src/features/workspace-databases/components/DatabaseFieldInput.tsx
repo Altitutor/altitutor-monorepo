@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
-import { Button, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@altitutor/ui';
+import { Button, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SmartDatePickerPopover } from '@altitutor/ui';
 import { getSupabaseClient } from '@/shared/lib/supabase/client';
 import { defaultWorkspaceSort, listWorkspaceItems } from '@/features/files-workspace/api/files';
 import { workspaceFileHref } from '@/features/files-workspace/constants';
@@ -73,6 +73,14 @@ export function DatabaseFieldInput({ field, value, onChange, disabled }: {
   if (field.type === 'file') {
     return <FilesValue name={field.name} value={value} onChange={onChange} disabled={disabled} />;
   }
+  if (field.type === 'date') {
+    return (
+      <SmartDatePickerPopover name={field.name} disabled={disabled} value={typeof value === 'string' ? value : null}
+        onChange={(next) => onChange(next?.split('T')[0] ?? null)}>
+        <Button type="button" variant="outline" aria-label={field.name} disabled={disabled}>{value ?? 'Choose date'}</Button>
+      </SmartDatePickerPopover>
+    );
+  }
   if (field.type === 'checkbox' || field.type === 'select') {
     const options = field.type === 'checkbox'
       ? [{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }]
@@ -92,14 +100,15 @@ export function DatabaseFieldInput({ field, value, onChange, disabled }: {
       </Select>
     );
   }
+  const numeric = field.type === 'number' || field.type === 'formula';
   return (
     <Input aria-label={field.name} value={value == null ? '' : String(value)} disabled={disabled}
-      type={field.type === 'number' || field.type === 'date' || field.type === 'url' ? field.type : 'text'}
+      type={numeric ? 'number' : field.type === 'url' ? 'url' : 'text'} step={numeric ? 'any' : undefined}
       maxLength={field.type === 'url' ? 2048 : 8000}
       onChange={(event) => {
         const next = event.target.value;
         if (!next) onChange(null);
-        else if (field.type === 'number') {
+        else if (numeric) {
           const number = event.target.valueAsNumber;
           if (Number.isFinite(number)) onChange(number);
         } else onChange(next);

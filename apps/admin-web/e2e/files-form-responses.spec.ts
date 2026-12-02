@@ -28,7 +28,7 @@ test('a published form opens as a live responses table in Files', async ({ page 
   await expect(page.getByText('No matching files.')).toBeVisible();
   const publish = await page.request.post(`/api/forms/${formId}/publish`);
   expect(publish.ok()).toBe(true);
-  await list.getByRole('button', { name: new RegExp(title) }).click();
+  await list.getByText(`${title} responses`, { exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/files/form-responses/${formId}$`));
   await expect(page.getByRole('navigation', { name: 'Breadcrumb' })).toContainText(`${title} responses`);
   await expect(page.getByText('No form responses on this page.')).toBeVisible();

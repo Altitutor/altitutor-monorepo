@@ -2,9 +2,12 @@
 
 import { useRef, useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, ChevronLeft, ChevronRight, FolderInput, Link, MoreHorizontal, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
-import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, Popover, PopoverContent, PopoverTrigger, useToast } from '@altitutor/ui';
+import { Check, ChevronLeft, ChevronRight, FolderInput, Link, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { Button, DropdownMenuItem, DropdownMenuSeparator, Popover, PopoverContent, PopoverTrigger, useToast } from '@altitutor/ui';
 import { filesWorkspaceKey } from '@/features/files-workspace/constants';
+import { WorkspaceItemProperties } from '@/features/files-workspace/components/WorkspaceItemProperties';
+import { EntityPropertiesLayout, EntityPropertiesToggle } from '@/shared/components/EntityPropertiesLayout';
+import { PageActionsMenu } from '@/shared/components/PageActionsMenu';
 import { useDebounce } from '@/shared/hooks/useDebounce';
 import { usePanePageHeader } from '@/shared/hooks/usePanePageHeader';
 import { useUrlQueryParam } from '@/shared/hooks/useUrlQueryParam';
@@ -17,8 +20,9 @@ import {
 import { useDatabaseCellWrites } from '../hooks/useDatabaseCellWrites';
 import { databaseViewConfigsMatch, databaseViewUpdate, editDatabaseViewDraft, type DatabaseViewDraft } from '../view-draft';
 import {
-  AddDatabaseColumnDialog, ConfirmDatabaseActionDialog, DatabaseRecordDialog, MoveDatabaseDialog, NameDatabaseItemDialog,
+  AddDatabaseColumnDialog, ConfigureDatabaseViewDialog, ConfigureFormulaDialog, ConfirmDatabaseActionDialog, DatabaseRecordDialog, MoveDatabaseDialog, NameDatabaseItemDialog,
 } from './DatabaseDialogs';
+import { DatabaseAlternateViews } from './DatabaseAlternateViews';
 import { DatabaseRecordsTable } from './DatabaseRecordsTable';
 import { DatabaseViewToolbar, emptyDatabaseView } from './DatabaseViewToolbar';
 import { DatabaseWriteNotices } from './DatabaseWriteNotices';
@@ -26,7 +30,8 @@ import { DatabaseWriteNotices } from './DatabaseWriteNotices';
 type EditorDialog =
   | { kind: 'rename' | 'move' | 'trash'; schemaRevision: number }
   | { kind: 'add-field' | 'add-view'; schemaRevision: number; targetId: string }
-  | { kind: 'rename-field' | 'trash-field'; schemaRevision: number; field: WorkspaceDatabaseField }
+  | { kind: 'configure-view'; schemaRevision: number }
+  | { kind: 'rename-field' | 'trash-field' | 'formula-field'; schemaRevision: number; field: WorkspaceDatabaseField }
   | { kind: 'rename-view' | 'delete-view'; schemaRevision: number; view: WorkspaceDatabaseView };
 
 type RecordIdentity = { id: string; number?: number; trash: boolean };
@@ -80,10 +85,16 @@ export function WorkspaceDatabaseEditor({ id }: { id: string }) {
   const hasDrafts = writes.some(({ state }) => state === 'draft');
   const unsaved = writes.some(({ state }) => state !== 'saving') || !!operationError;
   const fields = snapshot?.fields ?? [];
+  const recordsLoading = snap.isPlaceholderData || search.trim() !== searchTerm;
   const selectedView = snapshot?.views.find(({ id: viewId }) => viewId === selectedViewId) ?? null;
   const viewConfig = selectedView?.config ?? emptyDatabaseView;
   const unsanitizedConfig = override ?? viewConfig;
-  const config = {
+  const layout = unsanitizedConfig.layout;
+  const groupField = layout && layout.type !== 'table'
+    ? fields.find((field) => field.id === layout.fieldId && field.type === (layout.type === 'board' ? 'select' : 'date'))
+    : undefined;
+  const config: DatabaseViewConfig = {
+    layout: layout?.type === 'table' || groupField ? layout : undefined,
     sort: fields.some(({ id: fieldId }) => fieldId === unsanitizedConfig.sort?.fieldId) ? unsanitizedConfig.sort : null,
     filter: fields.some(({ id: fieldId }) => fieldId === unsanitizedConfig.filter?.fieldId) ? unsanitizedConfig.filter : null,
   };
@@ -171,11 +182,8 @@ export function WorkspaceDatabaseEditor({ id }: { id: string }) {
       </span>
     )),
     actions: database && (
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button type="button" variant="ghost" size="icon" className="size-8" disabled={busy} aria-label="Database actions"><MoreHorizontal className="size-4" /></Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
+      <>
+        <PageActionsMenu label="Database actions" disabled={busy}>
           {readOnly ? (
             <DropdownMenuItem onSelect={() => operate({ type: 'restore-database', expectedSchemaRevision: database.schemaRevision })}>
               <RotateCcw className="size-4" /> Restore database
@@ -196,8 +204,9 @@ export function WorkspaceDatabaseEditor({ id }: { id: string }) {
                 onSelect={() => openDialog({ kind: 'trash', schemaRevision: database.schemaRevision })}><Trash2 className="size-4" /> Move to trash</DropdownMenuItem>
             </>
           )}
-        </DropdownMenuContent>
-      </DropdownMenu>
+        </PageActionsMenu>
+        <EntityPropertiesToggle />
+      </>
     ),
   });
 
@@ -208,21 +217,26 @@ export function WorkspaceDatabaseEditor({ id }: { id: string }) {
     </div>;
   }
 
-  if (readOnly) {
-    return <div className="grid place-items-start gap-3 p-5 text-sm text-muted-foreground">
-      {paneHeader}
-      <p>This database is in Files trash.</p>
-      <Button type="button" variant="outline" disabled={busy}
-        onClick={() => operate({ type: 'restore-database', expectedSchemaRevision: database.schemaRevision })}>Restore database</Button>
-      {operationError && <p role="alert" className="text-destructive">{operationError}</p>}
-    </div>;
-  }
-
   const record = recordSnap.data?.records[0];
 
   return (
+    <EntityPropertiesLayout id={`database-${id}-properties`} collapsedByDefault sidebar={
+      <WorkspaceItemProperties name={database.name} type="Database" folderId={database.folderId} fields={[
+        { label: 'Columns', value: fields.length },
+        { label: 'Saved views', value: snapshot.views.length },
+        { label: 'Status', value: readOnly ? 'In Trash' : 'Active' },
+      ]} />
+    }>
+    {paneHeader}
+    {readOnly ? (
+      <div className="grid place-items-start gap-3 p-5 text-sm text-muted-foreground">
+        <p>This database is in Files trash.</p>
+        <Button type="button" variant="outline" disabled={busy}
+          onClick={() => operate({ type: 'restore-database', expectedSchemaRevision: database.schemaRevision })}>Restore database</Button>
+        {operationError && <p role="alert" className="text-destructive">{operationError}</p>}
+      </div>
+    ) : (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      {paneHeader}
       <DatabaseViewToolbar views={snapshot.views} selectedView={selectedView} config={config} fields={fields}
         search={search} trash={trashedRecords} mutable={!busy} dirty={viewIsDirty}
         schemaRevision={database.schemaRevision} savedViewChanged={savedViewChanged}
@@ -234,16 +248,23 @@ export function WorkspaceDatabaseEditor({ id }: { id: string }) {
           if (operation) operate(operation, () => setLocalView(undefined));
         }}
         onReloadView={() => { setLocalView(undefined); setOperationError(''); setOffset(0); }}
+        onConfigureView={() => openDialog({ kind: 'configure-view', schemaRevision: database.schemaRevision })}
         onRenameView={() => { if (selectedView) openDialog({ kind: 'rename-view', view: selectedView, schemaRevision: database.schemaRevision }); }}
         onRemoveView={() => { if (selectedView) openDialog({ kind: 'delete-view', view: selectedView, schemaRevision: database.schemaRevision }); }}
         onTrash={toggleRecordTrash} />
       {operationError && !dialog && !openRecord && <p role="alert" className="border-b px-3 py-2 text-sm text-destructive">{operationError}</p>}
       {!openRecord && <DatabaseWriteNotices fields={fields} edits={edits} />}
-      {snap.isPlaceholderData || search.trim() !== searchTerm
-        ? <p role="status" className="flex-1 p-4 text-sm text-muted-foreground">Loading records…</p>
-        : <DatabaseRecordsTable key={edits.actorId ?? 'locked'} fields={fields} records={snapshot.records} pageOffset={offset} edits={edits} readOnly={trashedRecords}
+      {!trashedRecords && groupField && layout && layout.type !== 'table'
+        ? <DatabaseAlternateViews key={`${edits.actorId ?? 'locked'}:${selectedViewId ?? 'all'}:${layout.type}:${layout.fieldId}:${offset}`}
+            layout={layout} groupField={groupField} fields={fields}
+            records={recordsLoading ? [] : snapshot.records} loading={recordsLoading} pageOffset={offset} edits={edits}
+            onOpen={(recordId, number) => setOpenRecord({ id: recordId, number, trash: false })} />
+        : recordsLoading
+          ? <p role="status" className="flex-1 p-4 text-sm text-muted-foreground">Loading records…</p>
+          : <DatabaseRecordsTable key={edits.actorId ?? 'locked'} fields={fields} records={snapshot.records} pageOffset={offset} edits={edits} readOnly={trashedRecords}
             onOpen={(recordId, number) => setOpenRecord({ id: recordId, number, trash: trashedRecords })}
             onAddField={() => openDialog({ kind: 'add-field', schemaRevision: database.schemaRevision, targetId: crypto.randomUUID() })}
+            onConfigureField={(field) => openDialog({ kind: 'formula-field', field, schemaRevision: database.schemaRevision })}
             onRenameField={(field) => openDialog({ kind: 'rename-field', field, schemaRevision: database.schemaRevision })}
             onRemoveField={(field) => openDialog({ kind: 'trash-field', field, schemaRevision: database.schemaRevision })}
             onSort={(field, direction) => updateView({ ...config, sort: { fieldId: field.id, direction } })} />
@@ -274,10 +295,15 @@ export function WorkspaceDatabaseEditor({ id }: { id: string }) {
       {dialog?.kind === 'trash' && <ConfirmDatabaseActionDialog title="Move database to trash" description="Restore this database from Files trash."
         action="Move to trash" busy={busy} error={operationError} onClose={closeDialog}
         onConfirm={() => operate({ type: 'trash-database', expectedSchemaRevision: dialog.schemaRevision })} />}
-      {dialog?.kind === 'add-field' && <AddDatabaseColumnDialog busy={busy} error={operationError} onClose={closeDialog}
-        onAdd={(name, fieldType, options) => operate({
-          type: 'add-field', id: dialog.targetId, name, fieldType, options, expectedSchemaRevision: dialog.schemaRevision,
-        })} />}
+      {dialog?.kind === 'add-field' && <AddDatabaseColumnDialog fields={fields} busy={busy} error={operationError} onClose={closeDialog}
+        onAdd={(name, column) => {
+          const shared = { id: dialog.targetId, name, expectedSchemaRevision: dialog.schemaRevision };
+          operate(column.type === 'formula'
+            ? { ...shared, type: 'add-formula-field', formula: column.formula }
+            : { ...shared, type: 'add-field', fieldType: column.type, options: column.options });
+        }} />}
+      {dialog?.kind === 'formula-field' && <ConfigureFormulaDialog field={dialog.field} fields={fields} busy={busy} error={operationError} onClose={closeDialog}
+        onSave={(formula) => operate({ type: 'update-formula-field', id: dialog.field.id, formula, expectedSchemaRevision: dialog.schemaRevision })} />}
       {dialog?.kind === 'rename-field' && <NameDatabaseItemDialog title="Rename column" description="Change the column label."
         label="Column name" initialName={dialog.field.name} busy={busy} error={operationError} onClose={closeDialog}
         onSave={(name) => operate({ type: 'rename-field', id: dialog.field.id, name, expectedSchemaRevision: dialog.schemaRevision })} />}
@@ -285,12 +311,15 @@ export function WorkspaceDatabaseEditor({ id }: { id: string }) {
         description={`Remove ${dialog.field.name} from this database and its saved views.`}
         action="Remove column" busy={busy} error={operationError} onClose={closeDialog}
         onConfirm={() => operate({ type: 'trash-field', id: dialog.field.id, expectedSchemaRevision: dialog.schemaRevision })} />}
-      {dialog?.kind === 'add-view' && <NameDatabaseItemDialog title="Add view" description="Save the current filter and sort as a table view."
-        label="View name" initialName="" busy={busy} error={operationError} onClose={closeDialog}
-        onSave={(name) => {
+      {dialog?.kind === 'add-view' && <ConfigureDatabaseViewDialog creating fields={fields} busy={busy} error={operationError}
+        onClose={closeDialog}
+        onSubmit={(nextLayout, name) => {
           const viewId = dialog.targetId;
-          operate({ type: 'save-view', id: viewId, name, config, expectedSchemaRevision: dialog.schemaRevision }, () => selectView(viewId));
+          operate({ type: 'save-view', id: viewId, name, config: { ...config, layout: nextLayout }, expectedSchemaRevision: dialog.schemaRevision }, () => selectView(viewId));
         }} />}
+      {dialog?.kind === 'configure-view' && <ConfigureDatabaseViewDialog creating={false} initialLayout={config.layout} fields={fields}
+        busy={busy} error={operationError} onClose={closeDialog}
+        onSubmit={(nextLayout) => { updateView({ ...config, layout: nextLayout }, dialog.schemaRevision); closeDialog(); }} />}
       {dialog?.kind === 'rename-view' && <NameDatabaseItemDialog title="Rename view" description="Change the saved view's label."
         label="View name" initialName={dialog.view.name} busy={busy} error={operationError} onClose={closeDialog}
         onSave={(name) => operate({ type: 'rename-view', id: dialog.view.id, name, expectedSchemaRevision: dialog.schemaRevision })} />}
@@ -299,5 +328,7 @@ export function WorkspaceDatabaseEditor({ id }: { id: string }) {
         action="Remove view" busy={busy} error={operationError} onClose={closeDialog}
         onConfirm={() => operate({ type: 'delete-view', id: dialog.view.id, expectedSchemaRevision: dialog.schemaRevision }, () => selectView(null))} />}
     </div>
+    )}
+    </EntityPropertiesLayout>
   );
 }

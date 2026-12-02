@@ -7,7 +7,7 @@ const fileName = z.string().trim().min(1).max(255).regex(/^[^\p{Cc}/\\]+$/u);
 const action = z.discriminatedUnion('type', [
   z.object({ type: z.literal('complete-upload') }),
   z.object({ type: z.literal('rename'), name: fileName }),
-  z.object({ type: z.literal('move'), folderId: uuid.nullable() }),
+  z.object({ type: z.literal('move'), folderId: uuid.nullable(), expectedFolderId: uuid.nullable().optional() }),
   z.object({ type: z.literal('link-topic'), subjectId: uuid, topicId: uuid }),
   z.object({ type: z.literal('unlink-topic'), topicId: uuid }),
   z.object({ type: z.literal('trash') }),
@@ -116,8 +116,12 @@ export async function PATCH(request: Request, { params }: RouteContext) {
       break;
     }
     case 'move': {
-      const { error } = await access.admin.from('workspace_files').update({ folder_id: change.folderId }).eq('file_id', id);
+      let update = access.admin.from('workspace_files').update({ folder_id: change.folderId }).eq('file_id', id);
+      if (change.expectedFolderId === null) update = update.is('folder_id', null);
+      else if (change.expectedFolderId !== undefined) update = update.eq('folder_id', change.expectedFolderId);
+      const { data, error } = await update.select('file_id').maybeSingle();
       if (error) return filesError('Could not move the file. Check the folder and try again.', 409);
+      if (!data) return filesError('This file has already moved. Open its current folder and try again.', 409);
       break;
     }
     case 'link-topic': {

@@ -24,3 +24,15 @@ test('switching views establishes a new base and ignores JSON key order', () => 
   expect(databaseViewUpdate(other, viewId, 13, config)).toBeNull();
   expect(databaseViewConfigsMatch(config, { filter: null, sort: { direction: 'desc', fieldId: 'priority' } })).toBe(true);
 });
+
+test('layout choices are saved independently of filters and legacy table views', () => {
+  const table: DatabaseViewConfig = { ...config, layout: { type: 'table' } };
+  const board: DatabaseViewConfig = { ...config, layout: { type: 'board', fieldId: 'stage' } };
+  const timeline: DatabaseViewConfig = { ...config, layout: { type: 'timeline', fieldId: 'due' } };
+
+  expect(databaseViewConfigsMatch(config, table)).toBe(true);
+  expect(databaseViewConfigsMatch(board, { ...board, layout: { type: 'board', fieldId: 'other' } })).toBe(false);
+  expect(databaseViewConfigsMatch(board, timeline)).toBe(false);
+  const draft = editDatabaseViewDraft(undefined, viewId, 12, timeline);
+  expect(databaseViewUpdate(draft, viewId, 12, timeline)).toMatchObject({ config: timeline });
+});
