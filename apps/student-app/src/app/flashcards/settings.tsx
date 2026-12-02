@@ -1,14 +1,16 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Keyboard, Pressable, Text, TextInput, View } from 'react-native';
+import { Keyboard, Text, TextInput, View } from 'react-native';
 
 import { NativeAction } from '@/components/native-action';
+import { SettingsDropdown } from '@/components/settings-dropdown';
 import { Card, ErrorBlock, LoadingBlock, SectionTitle, StudentScreen } from '@/components/student-ui';
 import { flashcardApi, type FlashcardPresetPreference, type FlashcardStudyPreferences } from '@/features/flashcards/flashcard-api';
 import { flashcardKeys } from '@/features/flashcards/flashcard-hooks';
 import { parseDailyStudySettings, parseDesiredRetention, type DailyStudySettingsDraft } from '@/features/flashcards/flashcard-settings-model';
+import { studyTimezoneLabel, studyTimezoneOptions } from '@/features/flashcards/study-timezones';
+import { SessionSheetHeader } from '@/features/sessions/session-sheet-header';
 import { useTheme } from '@/hooks/use-theme';
-import { withHaptic } from '@/lib/haptics';
 import { useAuth } from '@/providers/auth-provider';
 
 type Settings = { preferences: FlashcardStudyPreferences; presets: FlashcardPresetPreference[] };
@@ -26,7 +28,7 @@ function SettingInput({ label, value, onChangeText, editable, inputMode, hint }:
   value: string;
   onChangeText: (value: string) => void;
   editable: boolean;
-  inputMode: 'numeric' | 'decimal' | 'text';
+  inputMode: 'numeric' | 'decimal';
   hint?: string;
 }) {
   const theme = useTheme();
@@ -131,15 +133,17 @@ function SettingsForm({ settings, onUpdate }: { settings: Settings; onUpdate: (u
         <SettingInput label="Review cards per study day" value={visibleDaily.reviewLimit} editable={!saving} inputMode="numeric"
           hint="Learning repetitions do not use this allowance. Enter 9999 for an effectively unlimited allowance."
           onChangeText={(reviewLimit) => setDraft((current) => ({ ...current, reviewLimit }))} />
-        <SettingInput label="Study-day timezone" value={visibleDaily.timezone} editable={!saving} inputMode="text"
-          hint={settings.preferences.pending_timezone ? `Pending for the next study day: ${settings.preferences.pending_timezone}` : 'Timezone changes take effect at the next study-day boundary.'}
-          onChangeText={(timezone) => setDraft((current) => ({ ...current, timezone }))} />
-        {deviceTimezone && visibleDaily.timezone !== deviceTimezone ? (
-          <Pressable accessibilityRole="button" disabled={saving} onPress={withHaptic(() => setDraft((current) => ({ ...current, timezone: deviceTimezone })))}
-            style={{ minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' }}>
-            <Text style={{ color: theme.primary, fontWeight: '600' }}>Use device timezone ({deviceTimezone})</Text>
-          </Pressable>
-        ) : null}
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 12 }}>
+          <Text style={{ color: theme.text, fontSize: 16, fontWeight: '600' }}>Study-day time zone</Text>
+          <SettingsDropdown label="Study-day time zone" value={visibleDaily.timezone} valueLabel={studyTimezoneLabel(visibleDaily.timezone)}
+            options={studyTimezoneOptions(savedDaily.timezone, deviceTimezone)} disabled={saving}
+            onSelect={(timezone) => setDraft((current) => ({ ...current, timezone }))} />
+        </View>
+        <Text style={{ color: theme.textSecondary, lineHeight: 20 }}>
+          {settings.preferences.pending_timezone
+            ? `Pending for the next study day: ${studyTimezoneLabel(settings.preferences.pending_timezone)}`
+            : 'Time zone changes take effect at the next study-day boundary.'}
+        </Text>
       </Card>
       <SectionTitle>Desired retention</SectionTitle>
       <Card>
@@ -176,14 +180,17 @@ export default function FlashcardSettingsScreen() {
   });
 
   return (
-    <StudentScreen title="Flashcard settings" largeTitle={false}>
-      {settings.isPending ? <LoadingBlock label="Loading flashcard settings…" /> : null}
-      {settings.isError && !settings.data ? <ErrorBlock message="Could not load flashcard settings." /> : null}
-      {settings.isError && !settings.data ? <NativeAction label="Try again" secondary block onPress={() => void settings.refetch()} /> : null}
-      {settings.data ? (
-        <SettingsForm key={session?.user.id} settings={settings.data}
-          onUpdate={(update) => queryClient.setQueryData<Settings>(queryKey, (current) => current && update(current))} />
-      ) : null}
-    </StudentScreen>
+    <>
+      <SessionSheetHeader title="Flashcard settings" closeLabel="Close flashcard settings" />
+      <StudentScreen title="Flashcard settings" largeTitle={false}>
+        {settings.isPending ? <LoadingBlock label="Loading flashcard settings…" /> : null}
+        {settings.isError && !settings.data ? <ErrorBlock message="Could not load flashcard settings." /> : null}
+        {settings.isError && !settings.data ? <NativeAction label="Try again" secondary block onPress={() => void settings.refetch()} /> : null}
+        {settings.data ? (
+          <SettingsForm key={session?.user.id} settings={settings.data}
+            onUpdate={(update) => queryClient.setQueryData<Settings>(queryKey, (current) => current && update(current))} />
+        ) : null}
+      </StudentScreen>
+    </>
   );
 }

@@ -57,7 +57,6 @@ export function SearchResultRow({ item, onPress }: { item: SearchItem; onPress: 
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={[path, item.title, detail].filter(Boolean).join(', ')}
-      accessibilityHint={item.drillsDown ? 'Shows the contents of this folder' : undefined}
       onPress={withHaptic(onPress)}
       style={({ pressed }) => ({ minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, opacity: pressed ? 0.65 : 1 })}>
       <View style={{ alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8 }}>
@@ -70,7 +69,6 @@ export function SearchResultRow({ item, onPress }: { item: SearchItem; onPress: 
         <Text style={{ color: theme.text, fontSize: 16, fontWeight: '600' }}>{item.title}</Text>
         {detail ? <Text style={{ color: theme.textSecondary, fontSize: 13 }}>{detail}</Text> : null}
       </View>
-      {item.drillsDown ? <Text accessible={false} style={{ color: theme.textSecondary, fontSize: 22 }}>›</Text> : null}
     </Pressable>
   );
 }

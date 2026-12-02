@@ -4,7 +4,7 @@ import { CalendarFiltersProvider } from '@altitutor/native-calendar';
 import { useNativeStackOptions } from '@/hooks/use-native-stack-options';
 
 export default function ClassesLayout() {
-  const options = useNativeStackOptions();
+  const options = useNativeStackOptions({ largeTitle: false });
   return (
     <CalendarFiltersProvider>
       <Stack screenOptions={options}>

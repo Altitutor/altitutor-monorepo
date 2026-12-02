@@ -3,13 +3,11 @@ import {
   getResourceSubjectNavLabel,
   getResourceSubjectSlug,
   getTutorSearchTopicPath,
-  getTutorTopicAncestors,
   parseSubjectQualifiedSearch,
   TUTOR_ENTITY_SEARCH_TYPES,
   type TutorSearchEntity,
   type TutorSearchPathTopic,
   type TutorSearchTopic,
-  type TutorSubjectSummary,
 } from '@altitutor/shared';
 import type { Href } from 'expo-router';
 
@@ -24,7 +22,6 @@ type Destination =
   | { href: Href; webPath?: never }
   | { href?: never; webPath: string };
 
-export type BrowseCategory = 'subjects' | 'files';
 export type SearchItemKind = 'page' | 'subject' | 'topic' | 'file' | 'flashcards' | 'class';
 
 export type SearchItem = {
@@ -35,7 +32,6 @@ export type SearchItem = {
   kind?: SearchItemKind;
   parents?: string[];
   color?: string | null;
-  drillsDown?: boolean;
   destination: Destination;
 };
 
@@ -106,10 +102,6 @@ export function searchPages(input: string, subjects: SearchSubject[] = []): Sear
   return candidates.filter((page) => score(page, query) > 0).sort((a, b) => score(b, query) - score(a, query));
 }
 
-export function browseHref(category: BrowseCategory, subjectId?: string, topicId?: string): Href {
-  return { pathname: '/search/browse', params: { category, subjectId, topicId } };
-}
-
 export function topicLabel(topic: Pick<TutorSearchTopic, 'code' | 'name'>) {
   return [topic.code, topic.name].filter(Boolean).join(' ') || 'Topic';
 }
@@ -117,7 +109,6 @@ export function topicLabel(topic: Pick<TutorSearchTopic, 'code' | 'name'>) {
 export function resourceSearchItem(
   entity: TutorSearchEntity,
   topics: ReadonlyMap<string, TutorSearchPathTopic> = new Map(),
-  category?: BrowseCategory,
 ): (SearchItem & { scope: EntityScope }) | null {
   if (entity.type === 'class') {
     const title = entity.data.short_name || entity.data.long_name || 'Class';
@@ -130,21 +121,29 @@ export function resourceSearchItem(
   }
   if (entity.type === 'subject') {
     if (getResourceSubjectSlug(entity.data) === 'ucat') return null;
-    return browseSubjectItem(entity.data, category ?? 'subjects');
+    const subject = entity.data;
+    return {
+      scope: 'subjects', id: entity.id, title: getResourceSubjectNavLabel(subject), kind: 'subject',
+      parents: ['Subjects'], color: subject.color, detail: subject.curriculum ?? undefined,
+      destination: { href: subjectHref(subject.id) },
+    };
   }
 
   const { subject } = entity.data;
-  const folder = category ?? 'files';
-  const parents = [searchScopes[folder], getResourceSubjectNavLabel(subject), ...getTutorSearchTopicPath(entity, topics).map(topicLabel)];
+  const parents = [searchScopes[entity.type === 'file' ? 'files' : entity.type === 'topic' ? 'topics' : 'flashcards'], getResourceSubjectNavLabel(subject), ...getTutorSearchTopicPath(entity, topics).map(topicLabel)];
   if (entity.type === 'topic') {
     return {
-      scope: 'topics', id: entity.id, title: topicLabel(entity.data), kind: 'topic', parents, color: subject.color, drillsDown: true,
-      destination: { href: browseHref(folder, subject.id, entity.id) },
+      scope: 'topics', id: entity.id, title: topicLabel(entity.data), kind: 'topic', parents, color: subject.color,
+      destination: { href: { pathname: '/resource-topic/[topicId]', params: { topicId: entity.id, subjectId: subject.id } } },
     };
   }
   if (entity.type === 'file') {
     const { code, filename, type } = entity.data;
-    return browseFileItem({ id: entity.id, code, filename, type }, subject, parents);
+    return {
+      scope: 'files', id: entity.id, title: `${code} ${formatResourceTypeLabel(type)}`, kind: 'file',
+      parents, color: subject.color, detail: filename ?? undefined,
+      destination: { href: { pathname: '/resource-file/[fileId]', params: { fileId: entity.id } } },
+    };
   }
 
   const slug = getResourceSubjectSlug(subject);
@@ -154,61 +153,6 @@ export function resourceSearchItem(
     scope: 'flashcards', id: entity.id, title: 'Flashcards', kind: 'flashcards', parents, color: subject.color,
     destination: { webPath: `/resources/${encodeURIComponent(slug)}/${encodeURIComponent(topic.code)}/flashcards` },
   };
-}
-
-export function browseSubjectItem(subject: TutorSubjectSummary, category: BrowseCategory): SearchItem & { scope: 'subjects' } {
-  return {
-    scope: 'subjects', id: subject.id, title: getResourceSubjectNavLabel(subject), kind: 'subject',
-    parents: [searchScopes[category]], color: subject.color, detail: subject.curriculum ?? undefined, drillsDown: true,
-    destination: { href: browseHref(category, subject.id) },
-  };
-}
-
-export function browseFileItem(file: { id: string; code: string; filename: string | null; type: string }, subject: TutorSubjectSummary, parents: string[]): SearchItem & { scope: 'files' } {
-  return {
-    scope: 'files', id: file.id, title: `${file.code} ${formatResourceTypeLabel(file.type)}`, kind: 'file',
-    parents, color: subject.color, detail: file.filename ?? undefined,
-    destination: { href: { pathname: '/resource-file/[fileId]', params: { fileId: file.id } } },
-  };
-}
-
-export type BrowseTopic = TutorSearchPathTopic & { id: string; index: number | null };
-
-export function browseTopics(
-  rows: BrowseTopic[],
-  currentTopicId: string | null,
-  subject: TutorSubjectSummary,
-  category: BrowseCategory,
-  search: string,
-): SearchItem[] {
-  const tokens = search.toLowerCase().trim().split(/\s+/).filter(Boolean);
-  const byId = new Map(rows.map((row) => [row.id, row]));
-  const results = rows.flatMap((topic) => {
-    if (!topic.code || topic.id === currentTopicId) return [];
-    const title = topicLabel(topic);
-    if (!tokens.length && topic.parent_id !== currentTopicId) return [];
-    if (!tokens.every((token) => title.toLowerCase().includes(token))) return [];
-
-    const ancestors = getTutorTopicAncestors(byId, subject.id, topic.parent_id, topic.id);
-    if (tokens.length && currentTopicId && !ancestors.some((ancestor) => ancestor.id === currentTopicId)) return [];
-    if (tokens.length && !currentTopicId && topic.parent_id) {
-      const root = ancestors.at(0);
-      if (!root || byId.get(root.id)?.parent_id !== null) return [];
-    }
-    return [{
-      code: topic.code,
-      index: topic.index,
-      item: {
-        id: topic.id, title, kind: 'topic', color: subject.color, drillsDown: true,
-        parents: [searchScopes[category], getResourceSubjectNavLabel(subject), ...ancestors.map(topicLabel)],
-        destination: { href: browseHref(category, subject.id, topic.id) },
-      } satisfies SearchItem,
-    }];
-  });
-  return results.sort((a, b) => tokens.length
-    ? a.code.localeCompare(b.code, undefined, { numeric: true })
-    : (a.index ?? Infinity) - (b.index ?? Infinity) || a.code.localeCompare(b.code, undefined, { numeric: true })
-  ).map(({ item }) => item);
 }
 
 export function groupSearchResults(

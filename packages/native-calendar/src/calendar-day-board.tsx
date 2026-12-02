@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ComponentType } from 'react';
-import { Pressable, StyleSheet, Text, View, useWindowDimensions, type TextStyle } from 'react-native';
+import { AppState, Pressable, StyleSheet, Text, View, useWindowDimensions, type TextStyle } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   clamp,
@@ -37,6 +37,7 @@ const MIN_EVENT_HEIGHT = 34;
 const MIN_EVENT_WIDTH = 22;
 const GRID_INSET = 10;
 const FOOTER_SPACE = 95;
+const MINUTE_MS = 60_000;
 const hours = Array.from({ length: 25 }, (_, hour) => hour);
 const dayNames = new Intl.DateTimeFormat('en-AU', { timeZone: 'Australia/Adelaide', weekday: 'short' });
 const dayDescription = new Intl.DateTimeFormat('en-AU', { timeZone: 'Australia/Adelaide', dateStyle: 'full' });
@@ -49,6 +50,32 @@ export type CalendarChoiceMenu = ComponentType<{
   onClose: () => void;
   choices: { id?: string; label: string; selected?: boolean; onPress: () => void }[];
 }>;
+
+function useCalendarNow() {
+  const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    function update() {
+      clearTimeout(timer);
+      const time = new Date();
+      setNow(time);
+      timer = setTimeout(update, MINUTE_MS - (time.getTime() % MINUTE_MS));
+    }
+
+    update();
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') update();
+      else clearTimeout(timer);
+    });
+    return () => {
+      subscription.remove();
+      clearTimeout(timer);
+    };
+  }, []);
+
+  return now;
+}
 
 export function DayBoard({
   anchor,
@@ -70,12 +97,15 @@ export function DayBoard({
   choiceMenu: CalendarChoiceMenu;
 }) {
   const theme = useCalendarTheme();
-  const { width } = useWindowDimensions();
+  const { width: windowWidth } = useWindowDimensions();
+  const [boardWidth, setBoardWidth] = useState(0);
+  const width = boardWidth || windowWidth;
   const columnWidth = Math.max(1, (width - TIME_RAIL_WIDTH) / span);
   const step = span === 7 ? 7 : 1;
   const first = visibleCalendarDays(anchor, span)[0];
   const index = calendarDayNumber(first);
-  const today = adelaideDateKey(new Date());
+  const now = useCalendarNow();
+  const today = adelaideDateKey(now);
   const firstTime = first.getTime();
   const days = useMemo(() => {
     const start = new Date(firstTime);
@@ -92,22 +122,19 @@ export function DayBoard({
     }),
   ])), [days, items]);
 
-  const { pan, position } = useCalendarPager(index, step, columnWidth * step, onShift);
+  const { createPan, position } = useCalendarPager(index, step, columnWidth * step, onShift);
   const datesStyle = useCalendarPageStyle(position, index, step, columnWidth * step);
   const columnsStyle = useCalendarPageStyle(position, index, step, columnWidth * step);
   const scroller = useAnimatedRef<Animated.ScrollView>();
   const hourHeight = useSharedValue(DEFAULT_HOUR_HEIGHT);
   const [layoutHourHeight, setLayoutHourHeight] = useState(DEFAULT_HOUR_HEIGHT);
   const [overflowItems, setOverflowItems] = useState<CalendarItem[]>([]);
-  const headerHeight = useSharedValue(0);
   const viewportHeight = useSharedValue(0);
   const scrollY = useSharedValue(0);
   const jumpTarget = useSharedValue(jump);
   const pinchHeight = useSharedValue(DEFAULT_HOUR_HEIGHT);
   const pinchHour = useSharedValue(0);
   const zoomOffset = useSharedValue<number | null>(null);
-  const verticalScroll = Gesture.Native();
-  pan.simultaneousWithExternalGesture(verticalScroll);
 
   useEffect(() => {
     jumpTarget.set(jump);
@@ -133,34 +160,32 @@ export function DayBoard({
     scrollY.set(event.contentOffset.y);
   });
   const pinch = Gesture.Pinch()
-    .simultaneousWithExternalGesture(verticalScroll)
     .onStart((event) => {
       pinchHeight.set(hourHeight.get());
-      const heading = span === 7 ? headerHeight.get() : 0;
-      pinchHour.set((scrollY.get() + event.focalY - heading - GRID_INSET) / hourHeight.get());
+      pinchHour.set((scrollY.get() + event.focalY - GRID_INSET) / hourHeight.get());
     })
     .onUpdate((event) => {
       const nextHeight = clamp(pinchHeight.get() * event.scale, 44, 128);
-      const heading = span === 7 ? headerHeight.get() : 0;
       hourHeight.set(nextHeight);
-      const offset = pinchHour.get() * nextHeight + GRID_INSET - event.focalY + heading;
+      const offset = pinchHour.get() * nextHeight + GRID_INSET - event.focalY;
       zoomOffset.set(Math.max(0, offset));
     })
     .onFinalize(() => {
       zoomOffset.set(null);
       scheduleOnRN(setLayoutHourHeight, hourHeight.get());
     });
-  const gesture = Gesture.Simultaneous(pan, pinch);
+  const gridGesture = Gesture.Simultaneous(createPan(), pinch, Gesture.Native());
   const gridStyle = useAnimatedStyle(() => ({ height: 24 * hourHeight.get() + GRID_INSET + MIN_EVENT_HEIGHT }));
 
   return (
-    <GestureDetector gesture={gesture}>
-      <View style={styles.fill} onLayout={(event) => viewportHeight.set(event.nativeEvent.layout.height)}>
-        {span === 7 ? (
-          <View
-            onLayout={(event) => headerHeight.set(event.nativeEvent.layout.height)}
-            style={[styles.dates, { paddingLeft: TIME_RAIL_WIDTH, borderColor: theme.border }]}>
-            <View style={styles.viewport}>
+    <View style={styles.fill} onLayout={({ nativeEvent: { layout } }) => {
+      viewportHeight.set(layout.height);
+      setBoardWidth(layout.width);
+    }}>
+      {span === 7 ? (
+        <GestureDetector gesture={createPan()} touchAction="pan-y">
+          <View style={[styles.dates, { paddingLeft: TIME_RAIL_WIDTH, borderColor: theme.border, backgroundColor: theme.background }]}>
+            <View style={{ overflow: 'hidden' }}>
               <Animated.View style={[styles.datesRow, datesStyle]}>
                 {days.map(({ date, key, visible }) => (
                   <View
@@ -181,52 +206,54 @@ export function DayBoard({
               </Animated.View>
             </View>
           </View>
-        ) : null}
-        <GestureDetector gesture={verticalScroll}>
-          <Animated.ScrollView
-            ref={scroller}
-            style={styles.fill}
-            onScroll={onScroll}
-            scrollEventThrottle={16}
-            contentContainerStyle={{ paddingBottom: FOOTER_SPACE }}
-            contentInsetAdjustmentBehavior="never">
-            <Animated.View style={[styles.grid, gridStyle]}>
-              <View style={StyleSheet.absoluteFill} pointerEvents="none" importantForAccessibility="no-hide-descendants">
-                {hours.map((hour) => <HourLine key={hour} hour={hour} hourHeight={hourHeight} />)}
-              </View>
-              <View style={[styles.viewport, { marginLeft: TIME_RAIL_WIDTH }]}>
-                <Animated.View style={[styles.columns, columnsStyle]}>
-                  {days.map(({ key, visible }) => (
-                    <DayColumn
-                      key={key}
-                      hourHeight={hourHeight}
-                      layoutHourHeight={layoutHourHeight}
-                      visible={visible}
-                      width={columnWidth}
-                      compact={span === 7}
-                      items={eventsByDay.get(key) ?? []}
-                      onOpen={onOpen}
-                      onOpenOverflow={setOverflowItems}
-                    />
-                  ))}
-                </Animated.View>
-              </View>
-              {loading ? <GridSkeleton minute={jump.minute} hourHeight={hourHeight} columnWidth={columnWidth} /> : null}
-            </Animated.View>
-          </Animated.ScrollView>
         </GestureDetector>
-        <ChoiceMenu
-          title="Calendar events"
-          visible={overflowItems.length > 0}
-          onClose={() => setOverflowItems([])}
-          choices={overflowItems.map((item) => ({
-            id: item.id,
-            label: `${calendarTimeRange(item)} · ${item.title}`,
-            onPress: () => onOpen(item),
-          }))}
-        />
-      </View>
-    </GestureDetector>
+      ) : null}
+      <GestureDetector gesture={gridGesture} touchAction="pan-y">
+        <Animated.ScrollView
+          ref={scroller}
+          style={styles.fill}
+          onScroll={onScroll}
+          scrollEventThrottle={16}
+          directionalLockEnabled
+          contentContainerStyle={{ paddingBottom: FOOTER_SPACE }}
+          contentInsetAdjustmentBehavior="never">
+          <Animated.View style={[styles.grid, gridStyle]}>
+            <View style={StyleSheet.absoluteFill} pointerEvents="none" importantForAccessibility="no-hide-descendants">
+              {hours.map((hour) => <HourLine key={hour} hour={hour} hourHeight={hourHeight} />)}
+            </View>
+            <View style={[styles.viewport, { marginLeft: TIME_RAIL_WIDTH }]}>
+              <Animated.View style={[styles.columns, columnsStyle]}>
+                {days.map(({ key, visible }) => (
+                  <DayColumn
+                    key={key}
+                    hourHeight={hourHeight}
+                    layoutHourHeight={layoutHourHeight}
+                    visible={visible}
+                    width={columnWidth}
+                    compact={span === 7}
+                    items={eventsByDay.get(key) ?? []}
+                    now={key === today ? now : null}
+                    onOpen={onOpen}
+                    onOpenOverflow={setOverflowItems}
+                  />
+                ))}
+              </Animated.View>
+            </View>
+            {loading ? <GridSkeleton minute={jump.minute} hourHeight={hourHeight} columnWidth={columnWidth} /> : null}
+          </Animated.View>
+        </Animated.ScrollView>
+      </GestureDetector>
+      <ChoiceMenu
+        title="Calendar events"
+        visible={overflowItems.length > 0}
+        onClose={() => setOverflowItems([])}
+        choices={overflowItems.map((item) => ({
+          id: item.id,
+          label: `${calendarTimeRange(item)} · ${item.title}`,
+          onPress: () => onOpen(item),
+        }))}
+      />
+    </View>
   );
 }
 
@@ -268,13 +295,14 @@ function GridSkeleton({ minute, hourHeight, columnWidth }: {
   );
 }
 
-function DayColumn({ hourHeight, layoutHourHeight, width, items: events, compact, visible, onOpen, onOpenOverflow }: {
+function DayColumn({ hourHeight, layoutHourHeight, width, items: events, compact, visible, now, onOpen, onOpenOverflow }: {
   hourHeight: SharedValue<number>;
   layoutHourHeight: number;
   width: number;
   items: { item: CalendarItem; startMin: number; endMin: number; id: string }[];
   compact: boolean;
   visible: boolean;
+  now: Date | null;
   onOpen: (item: CalendarItem) => void;
   onOpenOverflow: (items: CalendarItem[]) => void;
 }) {
@@ -329,7 +357,27 @@ function DayColumn({ hourHeight, layoutHourHeight, width, items: events, compact
           />
         );
       })}
+      {now ? <CurrentTimeLine now={now} hourHeight={hourHeight} /> : null}
     </View>
+  );
+}
+
+function CurrentTimeLine({ now, hourHeight }: { now: Date; hourHeight: SharedValue<number> }) {
+  const { danger } = useCalendarTheme();
+  const minute = adelaideMinutes(now);
+  const position = useAnimatedStyle(() => ({
+    transform: [{ translateY: GRID_INSET + minute * hourHeight.get() / 60 }],
+  }));
+
+  return (
+    <Animated.View
+      accessible
+      accessibilityLabel={`Current time, ${calendarTime(now.toISOString())}`}
+      pointerEvents="none"
+      style={[styles.currentTimeMarker, position]}>
+      <View style={[styles.currentTimeDot, { backgroundColor: danger }]} />
+      <View style={[styles.currentTimeRule, { backgroundColor: danger }]} />
+    </Animated.View>
   );
 }
 
@@ -436,6 +484,9 @@ const styles = StyleSheet.create({
   hour: { position: 'absolute', top: 0, left: 0, right: 0, flexDirection: 'row' },
   hourLabel: { width: TIME_RAIL_WIDTH, marginTop: -8, height: 16, fontSize: 10, textAlign: 'right', paddingRight: 6 },
   hourRule: { position: 'absolute', top: 0, right: 0, left: TIME_RAIL_WIDTH, height: StyleSheet.hairlineWidth },
+  currentTimeMarker: { position: 'absolute', top: -4, left: 0, right: 0, flexDirection: 'row', alignItems: 'center', zIndex: 1 },
+  currentTimeDot: { width: 8, height: 8, borderRadius: 4 },
+  currentTimeRule: { flex: 1, height: 2 },
   gridSkeleton: { position: 'absolute', top: 0, left: TIME_RAIL_WIDTH + 7, gap: 20 },
   skeletonBlock: { height: 42, borderRadius: 8 },
   eventPosition: { position: 'absolute', top: 0 },
