@@ -53,6 +53,7 @@ export function WorkspaceDatabaseEditor({ id }: { id: string }) {
   const [openRecord, setOpenRecord] = useState<RecordIdentity | null>(null);
   const [dialog, setDialog] = useState<EditorDialog | null>(null);
   const [operationError, setOperationError] = useState('');
+  const [schemaFloor, setSchemaFloor] = useState<{ databaseId: string; revision: number }>();
   const [draftsOpen, setDraftsOpen] = useState(false);
   const failedRequest = useRef<OperationRequest | null>(null);
   const operationInFlight = useRef(false);
@@ -85,6 +86,10 @@ export function WorkspaceDatabaseEditor({ id }: { id: string }) {
     onSettled: () => { operationInFlight.current = false; },
   });
   const busy = mutation.isPending;
+  const knownSchemaRevision = schemaFloor?.databaseId === id ? schemaFloor.revision : 0;
+  // Page and view caches can lag behind a schema change already acknowledged by the server.
+  const canEditSchema = !!database && database.schemaRevision >= knownSchemaRevision
+    && !busy && !snap.isPlaceholderData && snap.fetchStatus === 'idle';
   const writes = Object.values(edits.writes);
   const cellSaving = writes.some(({ state }) => state === 'saving');
   const hasDrafts = writes.some(({ state }) => state === 'draft');
@@ -107,6 +112,7 @@ export function WorkspaceDatabaseEditor({ id }: { id: string }) {
   const savedViewChanged = !!selectedViewId && !!viewDraft && (!selectedView || viewDraft.baseSchemaRevision !== database?.schemaRevision);
 
   function openDialog(next: EditorDialog) {
+    if (!canEditSchema) return;
     setOperationError('');
     setDialog(next);
   }
@@ -148,6 +154,10 @@ export function WorkspaceDatabaseEditor({ id }: { id: string }) {
       },
       async onSuccess(result) {
         failedRequest.current = null;
+        setSchemaFloor((previous) => ({
+          databaseId: id,
+          revision: Math.max(previous?.databaseId === id ? previous.revision : 0, result.schemaRevision),
+        }));
         if (result.status === 'conflict') {
           setDialog(null);
           setOperationError('This item changed in another session. Review the latest details before trying again.');
@@ -190,13 +200,13 @@ export function WorkspaceDatabaseEditor({ id }: { id: string }) {
       <>
         <PageActionsMenu label="Database actions" disabled={busy}>
           {readOnly ? (
-            <DropdownMenuItem onSelect={() => operate({ type: 'restore-database', expectedSchemaRevision: database.schemaRevision })}>
+            <DropdownMenuItem disabled={!canEditSchema} onSelect={() => operate({ type: 'restore-database', expectedSchemaRevision: database.schemaRevision })}>
               <RotateCcw className="size-4" /> Restore database
             </DropdownMenuItem>
           ) : (
             <>
-              <DropdownMenuItem onSelect={() => openDialog({ kind: 'rename', schemaRevision: database.schemaRevision })}><Pencil className="size-4" /> Rename</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => openDialog({ kind: 'move', schemaRevision: database.schemaRevision })}><FolderInput className="size-4" /> Move to folder</DropdownMenuItem>
+              <DropdownMenuItem disabled={!canEditSchema} onSelect={() => openDialog({ kind: 'rename', schemaRevision: database.schemaRevision })}><Pencil className="size-4" /> Rename</DropdownMenuItem>
+              <DropdownMenuItem disabled={!canEditSchema} onSelect={() => openDialog({ kind: 'move', schemaRevision: database.schemaRevision })}><FolderInput className="size-4" /> Move to folder</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => {
                 void navigator.clipboard?.writeText(window.location.href).then(
                   () => toast({ title: 'Database link copied' }),
@@ -205,7 +215,7 @@ export function WorkspaceDatabaseEditor({ id }: { id: string }) {
               }}><Link className="size-4" /> Copy link</DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={toggleRecordTrash}><RotateCcw className="size-4" /> {trashedRecords ? 'Back to records' : 'Show trashed records'}</DropdownMenuItem>
-              <DropdownMenuItem disabled={writes.length > 0}
+              <DropdownMenuItem disabled={!canEditSchema || writes.length > 0}
                 onSelect={() => openDialog({ kind: 'trash', schemaRevision: database.schemaRevision })}><Trash2 className="size-4" /> Move to trash</DropdownMenuItem>
             </>
           )}
@@ -233,22 +243,26 @@ export function WorkspaceDatabaseEditor({ id }: { id: string }) {
       ]} />
     }>
     {paneHeader}
+    {snap.isRefetchError && !canEditSchema && <div className="flex items-center gap-2 border-b px-3 py-1 text-sm">
+      <p role="alert" className="text-destructive">Could not refresh the database settings.</p>
+      <Button type="button" variant="ghost" size="sm" disabled={snap.isFetching} onClick={() => void snap.refetch()}>Retry</Button>
+    </div>}
     {readOnly ? (
       <div className="grid place-items-start gap-3 p-5 text-sm text-muted-foreground">
         <p>This database is in Files trash.</p>
-        <Button type="button" variant="outline" disabled={busy}
+        <Button type="button" variant="outline" disabled={!canEditSchema}
           onClick={() => operate({ type: 'restore-database', expectedSchemaRevision: database.schemaRevision })}>Restore database</Button>
         {operationError && <p role="alert" className="text-destructive">{operationError}</p>}
       </div>
     ) : (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <DatabaseViewToolbar views={snapshot.views} selectedView={selectedView} config={config} fields={fields}
-        search={search} trash={trashedRecords} mutable={!busy} dirty={viewIsDirty}
+        search={search} trash={trashedRecords} mutable={canEditSchema} dirty={viewIsDirty}
         schemaRevision={database.schemaRevision} savedViewChanged={savedViewChanged}
         onView={selectView} onConfig={updateView} onSearch={(next) => { setSearch(next); setOffset(0); }}
         onNewView={() => openDialog({ kind: 'add-view', schemaRevision: database.schemaRevision, targetId: crypto.randomUUID() })}
         onSaveView={() => {
-          if (!selectedView) return;
+          if (!canEditSchema || !selectedView) return;
           const operation = databaseViewUpdate(viewDraft, selectedView.id, database.schemaRevision, config);
           if (operation) operate(operation, () => setLocalView(undefined));
         }}
@@ -271,7 +285,7 @@ export function WorkspaceDatabaseEditor({ id }: { id: string }) {
             onOpen={(recordId, number) => setOpenRecord({ id: recordId, number, trash: false })} />
         : recordsLoading
           ? <p role="status" className="flex-1 p-4 text-sm text-muted-foreground">Loading records…</p>
-          : <DatabaseRecordsTable key={edits.actorId ?? 'locked'} fields={fields} records={snapshot.records} pageOffset={offset} edits={edits} readOnly={trashedRecords}
+          : <DatabaseRecordsTable key={edits.actorId ?? 'locked'} fields={fields} records={snapshot.records} pageOffset={offset} edits={edits} readOnly={trashedRecords} canEditSchema={canEditSchema}
             onOpen={(recordId, number) => setOpenRecord({ id: recordId, number, trash: trashedRecords })}
             onAddField={() => openDialog({ kind: 'add-field', schemaRevision: database.schemaRevision, targetId: crypto.randomUUID() })}
             onConfigureField={(field) => openDialog({ kind: 'formula-field', field, schemaRevision: database.schemaRevision })}

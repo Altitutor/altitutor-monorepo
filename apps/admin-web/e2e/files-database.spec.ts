@@ -191,7 +191,24 @@ test('staff create a database in Files, edit typed records together, and reopen 
   await page.getByRole('menuitem', { name: 'New', exact: true }).click();
   await expect(board.getByRole('region', { name: 'New', exact: true }).getByRole('button', { name: 'Alpine', exact: true })).toBeVisible();
 
-  await allRecords.click();
+  const unfilteredPage = (url: URL) => url.pathname.startsWith('/api/workspace-databases/')
+    && url.searchParams.has('offset') && !url.searchParams.has('view') && !url.searchParams.has('record');
+  let resumeRefresh = () => {};
+  const holdRefresh = new Promise<void>((resolve) => { resumeRefresh = resolve; });
+  await page.route(unfilteredPage, async (route) => {
+    await holdRefresh;
+    await route.continue();
+  });
+  try {
+    const refresh = page.waitForRequest((request) => unfilteredPage(new URL(request.url())));
+    await allRecords.click();
+    await refresh;
+    await expect(page.getByRole('button', { name: 'Add view', exact: true })).toBeDisabled();
+    await expect(cellButton(page, 'Name', 1)).toBeEnabled();
+  } finally {
+    resumeRefresh();
+    await page.unroute(unfilteredPage);
+  }
   await createAlternateView(page, 'Due timeline', 'Timeline', 'Date column', 'Due');
   const timeline = page.getByRole('region', { name: 'Timeline records', exact: true });
   await jumpToTimelineMonth(page, '1 April 2027');
@@ -234,10 +251,10 @@ test('timeline finds scheduled records beyond the first table page and keeps its
   const timeline = page.getByRole('region', { name: 'Timeline records', exact: true });
   const april = timeline.getByRole('table', { name: 'Schedule for April 2027', exact: true });
   await expect(april.getByText('17 Apr', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Next records', exact: true }).click();
+  await page.getByRole('button', { name: 'Next records', exact: true }).press('Enter');
   await expect(page.getByText('Page 2', { exact: true })).toBeVisible();
   await expect(april).toBeVisible();
   await expect(timeline.getByText('No scheduled records on this page.', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Previous records', exact: true }).click();
+  await page.getByRole('button', { name: 'Previous records', exact: true }).press('Enter');
   await expect(april.getByText('17 Apr', { exact: true })).toBeVisible();
 });

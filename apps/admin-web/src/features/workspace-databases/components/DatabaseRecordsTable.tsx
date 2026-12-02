@@ -28,12 +28,13 @@ const fieldIcons = {
   formula: Calculator,
 };
 
-export function DatabaseRecordsTable({ fields, records, pageOffset, edits, readOnly, onOpen, onAddField, onConfigureField, onRenameField, onRemoveField, onSort }: {
+export function DatabaseRecordsTable({ fields, records, pageOffset, edits, readOnly, canEditSchema, onOpen, onAddField, onConfigureField, onRenameField, onRemoveField, onSort }: {
   fields: WorkspaceDatabaseField[];
   records: WorkspaceDatabaseRecord[];
   pageOffset: number;
   edits: DatabaseCellWrites;
   readOnly: boolean;
+  canEditSchema: boolean;
   onOpen: (recordId: string, number: number) => void;
   onAddField: () => void;
   onConfigureField: (field: WorkspaceDatabaseField) => void;
@@ -67,9 +68,9 @@ export function DatabaseRecordsTable({ fields, records, pageOffset, edits, readO
                       <DropdownMenuItem onSelect={() => onSort(field, 'desc')}>Sort descending</DropdownMenuItem>
                       {!readOnly && (
                         <>
-                          {field.type === 'formula' && <DropdownMenuItem onSelect={() => onConfigureField(field)}>Configure formula</DropdownMenuItem>}
-                          <DropdownMenuItem onSelect={() => onRenameField(field)}>Rename column</DropdownMenuItem>
-                          <DropdownMenuItem onSelect={() => onRemoveField(field)}>Remove column</DropdownMenuItem>
+                          {field.type === 'formula' && <DropdownMenuItem disabled={!canEditSchema} onSelect={() => onConfigureField(field)}>Configure formula</DropdownMenuItem>}
+                          <DropdownMenuItem disabled={!canEditSchema} onSelect={() => onRenameField(field)}>Rename column</DropdownMenuItem>
+                          <DropdownMenuItem disabled={!canEditSchema} onSelect={() => onRemoveField(field)}>Remove column</DropdownMenuItem>
                         </>
                       )}
                     </DropdownMenuContent>
@@ -78,7 +79,7 @@ export function DatabaseRecordsTable({ fields, records, pageOffset, edits, readO
               );
             })}
             <th scope="col" className="w-full min-w-28 border-b px-1.5 py-1 font-medium">
-              {!readOnly && <Button type="button" variant="ghost" size="sm" className="h-7 gap-1.5 text-muted-foreground" onClick={onAddField}><Plus className="size-3.5" /> Add column</Button>}
+              {!readOnly && <Button type="button" variant="ghost" size="sm" className="h-7 gap-1.5 text-muted-foreground" disabled={!canEditSchema} onClick={onAddField}><Plus className="size-3.5" /> Add column</Button>}
             </th>
           </tr>
         </thead>
