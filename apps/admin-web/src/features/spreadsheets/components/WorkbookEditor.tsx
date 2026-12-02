@@ -1,13 +1,16 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDownToLine, Check, ChevronDown, Clipboard, Columns3, Eraser, MoreHorizontal, Plus, Rows3, Upload } from 'lucide-react';
+import { ArrowDownToLine, Check, ChevronDown, Clipboard, Columns3, Eraser, Pencil, Plus, RotateCcw, Rows3, Trash2, Upload } from 'lucide-react';
 import {
   Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger, Input,
 } from '@altitutor/ui';
 import { filesWorkspaceKey } from '@/features/files-workspace/constants';
+import { WorkspaceItemProperties } from '@/features/files-workspace/components/WorkspaceItemProperties';
+import { EntityPropertiesLayout, EntityPropertiesToggle } from '@/shared/components/EntityPropertiesLayout';
+import { PageActionsMenu } from '@/shared/components/PageActionsMenu';
 import { useAuthStore } from '@/shared/lib/supabase/auth';
 import { usePanePageHeader } from '@/shared/hooks/usePanePageHeader';
 import { useSupabasePrivateWorkspaceInvalidation } from '@/shared/hooks/useSupabaseRealtimeInvalidation';
@@ -18,7 +21,8 @@ import { useWorkbookCalculation } from '../formulas/useWorkbookCalculation';
 import { readWorkbookRecovery, writeWorkbookRecovery, type WorkbookDraft } from '../recovery';
 import { exportWorkbookXlsx } from '../xlsx/exportWorkbook';
 import { workbookLimits, type WorkbookAxisInsertion, type WorkbookCellChange, type WorkbookChange, type WorkbookChangeResult, type WorkbookFormulaOperation, type WorkbookSheet, type WorkbookStructureChange } from '../types';
-import { WorkbookGrid, columnLabel, workbookCellKey, type CellAddress } from './WorkbookGrid';
+import { cellLabel, formatFormulaReference, formulaReferenceSpan, rangeBounds, singleCell, workbookCellKey, type CellAddress, type CellRange, type FormulaSpan } from '../selection';
+import { WorkbookGrid } from './WorkbookGrid';
 
 type DialogMode = 'rename-workbook' | 'rename-sheet' | 'delete-sheet' | 'trash';
 type DialogTarget = { mode: DialogMode; sheetId: string; expectedStructureRevision: number };
@@ -33,7 +37,7 @@ function downloadWorkbookFile(blob: Blob, filename: string) {
 }
 const firstCell: CellAddress = { row: 1, column: 1 };
 const noValues: Record<string, string> = {};
-const cellLabel = (address: CellAddress) => `${columnLabel(address.column)}${address.row}`;
+
 
 function readCellAddress(value: string, sheet: WorkbookSheet): CellAddress | null {
   const matches = /^([A-Z]{1,3})([1-9]\d{0,3})$/u.exec(value.trim().toUpperCase());
@@ -63,14 +67,28 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
   );
   const sheet = workbook?.sheets.find((candidate) => candidate.id === selectedSheetId) ?? workbook?.sheets[0];
   const calculation = useWorkbookCalculation(workbook?.deletedAt ? undefined : workbook);
-  const [selection, setAddress] = useState(initialRecovery.draft?.address ?? firstCell);
-  const address = sheet ? {
-    row: Math.min(selection.row, sheet.rowCount), column: Math.min(selection.column, sheet.columnCount),
+  const [selectedRange, setSelection] = useState(() => singleCell(initialRecovery.draft?.address ?? firstCell));
+  const sheetSelections = useRef(new Map<string, CellRange>());
+  const clamp = (cell: CellAddress) => sheet ? {
+    row: Math.min(cell.row, sheet.rowCount), column: Math.min(cell.column, sheet.columnCount),
   } : firstCell;
+  const selection = { anchor: clamp(selectedRange.anchor), extent: clamp(selectedRange.extent) };
+  const address = selection.anchor;
+  const bounds = rangeBounds(selection);
+  const gridElement = useRef<HTMLDivElement>(null);
+  const inlineEditor = useRef<HTMLInputElement>(null);
+  const formulaEditor = useRef<HTMLInputElement>(null);
+  const sheetTabs = useRef<HTMLElement>(null);
+  const replacedReference = useRef<(FormulaSpan & { text: string; prefix: string; suffix: string }) | null>(null);
+  const [pickedRange, setPickedRange] = useState<{ sheetId: string; range: CellRange } | null>(null);
   const [draft, setDraftState] = useState<WorkbookDraft | null>(initialRecovery.draft && { ...initialRecovery.draft, inline: false });
   const [reviewedConflict, setReviewedConflict] = useState<WorkbookChangeResult | null>(null);
 
   function setDraft(next: WorkbookDraft | null) {
+    if (!next) {
+      replacedReference.current = null;
+      setPickedRange(null);
+    }
     setDraftState(next);
     localRecovery.current = { ...localRecovery.current, draft: next && next.initial !== next.value ? next : null };
     writeWorkbookRecovery(storageKey, localRecovery.current);
@@ -92,11 +110,13 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
           writeWorkbookRecovery(storageKey, localRecovery.current);
         }
         setDraftState(null);
+        replacedReference.current = null;
+        setPickedRange(null);
         setDialog(null);
         if (change.type === 'add-sheet' && result.sheetId) {
           setSelectedSheetId(result.sheetId);
-          setAddress(firstCell);
-        } else if (change.type === 'delete-sheet') setAddress(firstCell);
+          setSelection(singleCell(firstCell));
+        } else if (change.type === 'delete-sheet') setSelection(singleCell(firstCell));
       }
       await cache.invalidateQueries({ queryKey: workbookKey });
       if (result.status === 'saved' && ['rename', 'trash', 'restore'].includes(change.type)) {
@@ -143,7 +163,7 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
     if (!sheet || disabled) return;
     const current = cells.get(workbookCellKey(target));
     const text = current?.input ?? '';
-    setAddress(target);
+    setSelection(singleCell(target));
     setDraft({ sheetId: sheet.id, gridRevision: sheet.gridRevision, address: target, initial: text,
       value: initial ?? text, version: current?.version ?? 0, inline });
     setMessage(null);
@@ -155,17 +175,111 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
       changes, requestId: crypto.randomUUID() });
   }
 
-  function applyDraft() {
+  function applyDraft(advance = false) {
     if (!draft) return true;
     if (disabled || requestActive.current) return false;
-    if (draft.value === draft.initial) { setDraft(null); return true; }
     if (draft.value.includes('\0') || new TextEncoder().encode(draft.value).length > workbookLimits.inputBytes) {
       setMessage(`Keep this cell under ${workbookLimits.inputBytes} bytes.`);
       return false;
     }
-    save({ type: 'edit-cells', sheetId: draft.sheetId, expectedGridRevision: draft.gridRevision,
+    if (draft.value === draft.initial) setDraft(null);
+    else save({ type: 'edit-cells', sheetId: draft.sheetId, expectedGridRevision: draft.gridRevision,
       changes: [{ ...draft.address, input: draft.value || null, expectedVersion: draft.version }], requestId: crypto.randomUUID() });
+    replacedReference.current = null;
+    setPickedRange(null);
+    if (advance) {
+      const origin = workbook?.sheets.find((candidate) => candidate.id === draft.sheetId);
+      if (origin) {
+        const next = singleCell({ row: Math.min(draft.address.row + 1, origin.rowCount), column: draft.address.column });
+        setSelectedSheetId(origin.id);
+        setSelection(next);
+      }
+    }
     return true;
+  }
+
+  function cancelDraft() {
+    if (paused || attempt.isPending) return;
+    if (draft && draft.sheetId !== sheet?.id) {
+      setSelectedSheetId(draft.sheetId);
+      setSelection(singleCell(draft.address));
+    }
+    setDraft(null);
+    setMessage(null);
+  }
+
+  function updateDraft(value: string) {
+    if (!draft) return;
+    replacedReference.current = null;
+    setPickedRange(null);
+    setDraft({ ...draft, value });
+  }
+
+  function getFormulaSpan() {
+    if (!draft || disabled || !draft.value.startsWith('=')) return null;
+    const input = draft.inline ? inlineEditor.current : formulaEditor.current;
+    if (!input) return null;
+    const start = input.selectionStart ?? draft.value.length;
+    const end = input.selectionEnd ?? start;
+    const replacement = replacedReference.current;
+    if (replacement?.text === draft.value && start === end && start === replacement.end) return replacement;
+    return formulaReferenceSpan(draft.value, start, end);
+  }
+
+  function focusFormulaCaret(input: HTMLInputElement | null, caret: number) {
+    if (!input) return;
+    input.focus({ preventScroll: true });
+    input.setSelectionRange(caret, caret);
+  }
+
+  function chooseReference(range: CellRange, extending: boolean, moveToFormulaBar = false) {
+    if (!draft || !sheet || disabled) return false;
+    const draggedReference = extending ? replacedReference.current : null;
+    const span = draggedReference ?? getFormulaSpan();
+    if (!span) return false;
+    const prefix = draggedReference?.prefix ?? draft.value.slice(0, span.start);
+    const suffix = draggedReference?.suffix ?? draft.value.slice(span.end);
+    const reference = formatFormulaReference(range, sheet.name, draft.sheetId !== sheet.id);
+    const value = prefix + reference + suffix;
+    const caret = span.start + reference.length;
+    replacedReference.current = { start: span.start, end: caret, text: value, prefix, suffix };
+    setPickedRange({ sheetId: sheet.id, range });
+    const inline = draft.inline && !moveToFormulaBar;
+    setDraft({ ...draft, inline, value });
+    window.requestAnimationFrame(() => {
+      if (replacedReference.current?.text === value) focusFormulaCaret(inline ? inlineEditor.current : formulaEditor.current, caret);
+    });
+    return true;
+  }
+
+  function handleReferenceKey(event: KeyboardEvent<HTMLInputElement>) {
+    if (!sheet || event.nativeEvent.isComposing || !getFormulaSpan()) return;
+    if (event.key === 'Tab' && !event.shiftKey && event.currentTarget === inlineEditor.current) {
+      const firstTab = sheetTabs.current?.querySelector<HTMLButtonElement>('button:not(:disabled)');
+      if (firstTab) {
+        event.preventDefault();
+        firstTab.focus();
+      }
+      return;
+    }
+    if (!event.altKey || event.metaKey || event.ctrlKey) return;
+    const previous = pickedRange?.sheetId === sheet.id ? pickedRange.range : singleCell(selection.extent);
+    const { row, column } = previous.extent;
+    const offsets: Record<string, CellAddress> = {
+      ArrowUp: { row: -1, column: 0 },
+      ArrowDown: { row: 1, column: 0 },
+      ArrowLeft: { row: 0, column: -1 },
+      ArrowRight: { row: 0, column: 1 },
+    };
+    const offset = offsets[event.key];
+    if (!offset) return;
+    const next = {
+      row: Math.max(1, Math.min(sheet.rowCount, row + offset.row)),
+      column: Math.max(1, Math.min(sheet.columnCount, column + offset.column)),
+    };
+    if (chooseReference(event.shiftKey ? { anchor: previous.anchor, extent: next } : singleCell(next), false, true)) {
+      event.preventDefault();
+    }
   }
 
   function discardAttempt() {
@@ -178,8 +292,8 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
 
   function saveMine() {
     const previous = attempt.variables;
-    if (!conflict || !workbook || !sheet || previous?.type !== 'edit-cells' || conflict.reason !== 'cells'
-      || previous.sheetId !== sheet.id || previous.expectedGridRevision !== sheet.gridRevision
+    if (!conflict || !workbook || previous?.type !== 'edit-cells' || conflict.reason !== 'cells'
+      || workbook.sheets.find((candidate) => candidate.id === previous.sheetId)?.gridRevision !== previous.expectedGridRevision
       || workbook.revision < conflict.revision || reviewedConflict !== conflict) return;
     const seenVersions = new Map(conflict.cells.map((cell) => [workbookCellKey(cell), cell.version]));
     const changes = previous.changes.map((cell) => ({
@@ -189,10 +303,23 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
   }
 
   function activateSheet(id: string) {
+    if (!sheet || sheet.id === id || disabled) return;
+    const span = getFormulaSpan();
+    if (!span && !applyDraft()) return;
+    sheetSelections.current.set(sheet.id, selection);
     setSelectedSheetId(id);
-    setAddress(firstCell);
-    setDraft(null);
+    setSelection(sheetSelections.current.get(id) ?? singleCell(firstCell));
     setMessage(null);
+    if (!draft || !span) {
+      setDraft(null);
+      return;
+    }
+    setDraft({ ...draft, inline: false });
+    const caret = span.end;
+    window.requestAnimationFrame(() => {
+      focusFormulaCaret(formulaEditor.current, caret);
+      if (span.end > span.start && !replacedReference.current) formulaEditor.current?.setSelectionRange(span.start, span.end);
+    });
   }
 
   function structure(change: WorkbookStructureChange) {
@@ -262,8 +389,8 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
         throw new Error('This import is too large. Import smaller sections.');
       }
       const changes = readDelimitedCells(text, delimiter).flatMap((line, rowIndex) => line.map((value, columnIndex) => {
-        const row = address.row + rowIndex;
-        const column = address.column + columnIndex;
+        const row = (delimiter === '\t' ? bounds.firstRow : address.row) + rowIndex;
+        const column = (delimiter === '\t' ? bounds.firstColumn : address.column) + columnIndex;
         if (row > sheet.rowCount || column > sheet.columnCount) throw new Error('Add enough rows and columns before importing these cells.');
         const input = delimiter === ',' && value.startsWith('=') ? `'${value}` : value;
         if (input.includes('\0') || new TextEncoder().encode(input).length > workbookLimits.inputBytes) {
@@ -276,6 +403,26 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Could not import these cells.');
     }
+  }
+
+  function copyRange() {
+    if (bounds.firstRow === bounds.lastRow && bounds.firstColumn === bounds.lastColumn) return values[workbookCellKey(address)] ?? '';
+    const field = (value: string) => /["\t\r\n]/u.test(value) ? '"' + value.replaceAll('"', '""') + '"' : value;
+    return Array.from({ length: bounds.lastRow - bounds.firstRow + 1 }, (_, row) =>
+      Array.from({ length: bounds.lastColumn - bounds.firstColumn + 1 }, (_, column) =>
+        field(values[workbookCellKey({ row: bounds.firstRow + row, column: bounds.firstColumn + column })] ?? '')).join('\t')).join('\n');
+  }
+
+  const selectedInputs = sheet?.cells.filter((cell) => cell.input && cell.row >= bounds.firstRow && cell.row <= bounds.lastRow
+    && cell.column >= bounds.firstColumn && cell.column <= bounds.lastColumn) ?? [];
+
+  function clearSelection() {
+    if (structuralDisabled || requestActive.current) return;
+    if (selectedInputs.length > workbookLimits.cellsPerChange) {
+      setMessage(`Clear up to ${workbookLimits.cellsPerChange} populated cells at a time.`);
+      return;
+    }
+    editCells(selectedInputs.map(({ row, column, version }) => ({ row, column, input: null, expectedVersion: version })));
   }
 
   function exportCsv() {
@@ -305,11 +452,8 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
     : draft && draft.value !== draft.initial ? 'Unsaved edit' : workbook ? 'Saved' : undefined;
   const paneHeader = usePanePageHeader({ title: workbook?.title ?? 'Spreadsheet', folderId: workbook?.folderId, status,
     actions: workbook ? (
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="size-8" aria-label="Workbook actions">
-          <MoreHorizontal className="size-4" />
-        </Button></DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
+      <>
+        <PageActionsMenu label="Workbook actions">
           <DropdownMenuItem onSelect={() => {
             void navigator.clipboard.writeText(window.location.href).then(() => setMessage('Link copied.'))
               .catch(() => setMessage('Could not copy the link.'));
@@ -317,12 +461,12 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
           {workbook.deletedAt ? (
             <DropdownMenuItem disabled={attempt.isPending || paused}
               onSelect={() => structure({ type: 'restore', expectedStructureRevision: workbook.structureRevision })}>
-              Restore workbook
+              <RotateCcw className="size-4" /> Restore workbook
             </DropdownMenuItem>
           ) : (
             <>
               <DropdownMenuItem disabled={structuralDisabled} onSelect={() => openDialog('rename-workbook')}>
-                Rename workbook
+                <Pencil className="size-4" /> Rename workbook
               </DropdownMenuItem>
               <DropdownMenuItem disabled={structuralDisabled} onSelect={() => csvInput.current?.click()}><Upload className="size-4" /> Import CSV</DropdownMenuItem>
               <DropdownMenuItem disabled={calculation.status !== 'calculated'} onSelect={exportCsv}>
@@ -333,12 +477,13 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem className="text-destructive focus:text-destructive" disabled={structuralDisabled} onSelect={() => openDialog('trash')}>
-                Move to Trash
+                <Trash2 className="size-4" /> Move to Trash
               </DropdownMenuItem>
             </>
           )}
-        </DropdownMenuContent>
-      </DropdownMenu>
+        </PageActionsMenu>
+        <EntityPropertiesToggle />
+      </>
     ) : undefined,
   });
   const dialogTitle = dialog?.mode === 'rename-workbook' ? 'Rename workbook' : dialog?.mode === 'rename-sheet' ? 'Rename sheet'
@@ -346,6 +491,12 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
   const nameDialog = dialog?.mode === 'rename-workbook' || dialog?.mode === 'rename-sheet';
 
   return (
+    <EntityPropertiesLayout id={`workbook-${id}-properties`} collapsedByDefault sidebar={workbook && (
+      <WorkspaceItemProperties name={workbook.title} type="Spreadsheet" folderId={workbook.folderId} fields={[
+        { label: 'Sheets', value: workbook.sheets.length },
+        { label: 'Status', value: workbook.deletedAt ? 'In Trash' : 'Active' },
+      ]} />
+    )}>
     <section aria-label="Workbook editor" className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-background">
       {paneHeader}
       {!workbook || !sheet ? (
@@ -366,9 +517,9 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
               onClick={() => void insertAxis('row', address.row)}><Rows3 className="size-4" /> Insert row above</Button>
             <Button type="button" variant="ghost" size="sm" disabled={structuralDisabled || sheet.columnCount === workbookLimits.columns}
               onClick={() => void insertAxis('column', address.column)}><Columns3 className="size-4" /> Insert column left</Button>
-            <Button type="button" variant="ghost" size="sm" disabled={structuralDisabled || !currentInput}
-              onClick={() => editCells([{ ...address, input: null, expectedVersion: cells.get(workbookCellKey(address))?.version ?? 0 }])}>
-              <Eraser className="size-4" /> Clear cell
+            <Button type="button" variant="ghost" size="sm" disabled={structuralDisabled || !selectedInputs.length}
+              onClick={clearSelection}>
+              <Eraser className="size-4" /> {selectedInputs.length > 1 ? 'Clear cells' : 'Clear cell'}
             </Button>
             <span className="ml-auto text-xs text-muted-foreground">{sheet.rowCount} rows × {sheet.columnCount} columns</span>
           </div>
@@ -376,7 +527,7 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
             <form onSubmit={(event) => {
               event.preventDefault();
               const cell = readCellAddress(String(new FormData(event.currentTarget).get('address') ?? ''), sheet);
-              if (cell) { setDraft(null); setAddress(cell); setMessage(null); }
+              if (cell) { setDraft(null); setSelection(singleCell(cell)); setMessage(null); }
               else setMessage('Enter a cell address on this sheet, such as A1.');
             }}>
               <Input key={cellLabel(address)} name="address" aria-label="Cell address" defaultValue={cellLabel(address)}
@@ -384,20 +535,30 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
             </form>
             <form className="flex min-w-0 flex-1 items-center gap-2" onSubmit={(event) => { event.preventDefault(); applyDraft(); }}>
               <span aria-hidden="true" className="px-1 font-serif text-sm italic text-muted-foreground">fx</span>
-              <Input aria-label="Formula or value" className="h-8 min-w-0 flex-1 font-mono" value={draft?.value ?? currentInput}
-                readOnly={disabled}
-                onFocus={() => { if (!draft) startDraft(address, false); }}
+              <Input ref={formulaEditor} aria-label="Formula or value" className="h-8 min-w-0 flex-1 font-mono" value={draft?.value ?? currentInput}
+                readOnly={disabled} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight"
+                onFocus={() => {
+                  if (!draft) startDraft(address, false);
+                  else if (draft.inline) setDraft({ ...draft, inline: false });
+                }}
                 onChange={(event) => {
-                  if (draft) setDraft({ ...draft, value: event.target.value, inline: false });
+                  if (draft) updateDraft(event.target.value);
                   else startDraft(address, false, event.target.value);
                 }}
                 onKeyDown={(event) => {
+                  handleReferenceKey(event);
+                  if (event.defaultPrevented) return;
                   if (event.key === 'Escape' && !paused && !attempt.isPending) {
                     event.preventDefault();
-                    setDraft(null);
-                    setMessage(null);
+                    cancelDraft();
+                    window.requestAnimationFrame(() => gridElement.current?.focus({ preventScroll: true }));
                   }
-                  if (event.key === 'Enter' && event.nativeEvent.isComposing) event.preventDefault();
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    if (!event.nativeEvent.isComposing && applyDraft(true)) {
+                      window.requestAnimationFrame(() => gridElement.current?.focus({ preventScroll: true }));
+                    }
+                  }
                 }} />
               <Button type="submit" variant="ghost" size="icon" className="size-8" aria-label="Apply cell value"
                 disabled={disabled || !draft || draft.value === draft.initial}><Check className="size-4" /></Button>
@@ -407,31 +568,31 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
             Could not calculate this workbook. CSV export needs calculated values.
           </p>}
           <WorkbookGrid key={sheet.id} sheetName={sheet.name} rowCount={sheet.rowCount} columnCount={sheet.columnCount}
-            values={values} address={address} disabled={disabled}
+            values={values} selection={selection} disabled={disabled} viewport={gridElement}
+            editor={inlineEditor} formulaEditor={formulaEditor}
+            referenceRange={pickedRange?.sheetId === sheet.id ? pickedRange.range : undefined}
             inlineDraft={draft?.inline && draft.sheetId === sheet.id ? draft : null}
-            onDraftChange={(value) => { if (draft) setDraft({ ...draft, value }); }}
-            onCommit={applyDraft} onCancel={() => {
-              if (!paused && !attempt.isPending) { setDraft(null); setMessage(null); }
-            }}
-            onSelect={(cell) => {
-              if (workbookCellKey(cell) !== workbookCellKey(address) && !applyDraft()) return false;
-              setAddress(cell);
+            onDraftChange={updateDraft}
+            onCommit={applyDraft} onCancel={cancelDraft}
+            onReference={chooseReference} onReferenceKey={handleReferenceKey}
+            shouldKeepDraft={(target) => target instanceof Node && Boolean(sheetTabs.current?.contains(target) && getFormulaSpan())}
+            onSelect={(next, extendingDrag) => {
+              if (!extendingDrag && workbookCellKey(next.extent) !== workbookCellKey(address) && !applyDraft()) return false;
+              setSelection(next);
               return true;
             }}
             onEdit={(cell, initial) => { if (!dirty && !requestActive.current) startDraft(cell, true, initial); }}
-            onClear={(cell) => {
-              if (dirty || requestActive.current) return;
-              const previous = cells.get(workbookCellKey(cell));
-              if (previous?.input) editCells([{ ...cell, input: null, expectedVersion: previous.version }]);
-            }}
-            onPaste={(text) => pasteCells(text, '\t')} onCopy={() => values[workbookCellKey(address)] ?? ''} />
+            onClear={clearSelection}
+            onPaste={(text) => pasteCells(text, '\t')} onCopy={copyRange} />
           <div className="flex shrink-0 items-center gap-1 border-t bg-muted/20 px-3 py-2">
             <Button variant="ghost" size="icon" className="size-8" aria-label="Add sheet"
               disabled={structuralDisabled || workbook.sheets.length >= workbookLimits.sheets} onClick={addSheet}><Plus className="size-4" /></Button>
-            <nav aria-label="Workbook sheets" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+            <nav ref={sheetTabs} aria-label="Workbook sheets" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
               {workbook.sheets.map((tab) => (
-                <Button key={tab.id} type="button" size="sm" variant={tab.id === sheet.id ? 'secondary' : 'ghost'}
-                  className="shrink-0" aria-pressed={tab.id === sheet.id} disabled={structuralDisabled}
+                <Button key={tab.id} type="button" size="sm" variant="ghost"
+                  className={tab.id === sheet.id ? 'shrink-0 bg-muted' : 'shrink-0'}
+                  aria-pressed={tab.id === sheet.id} disabled={disabled}
+                  onMouseDown={(event) => { if (draft) event.preventDefault(); }}
                   onClick={() => activateSheet(tab.id)}>{tab.name}</Button>
               ))}
             </nav>
@@ -499,7 +660,7 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
               .catch(() => setMessage('Could not copy unsaved edits.'));
           }}>Copy unsaved edits</Button>
         )}
-        {conflict?.reason === 'cells' && pendingChange?.type === 'edit-cells' && sheet?.gridRevision === pendingChange.expectedGridRevision
+        {conflict?.reason === 'cells' && pendingChange?.type === 'edit-cells' && workbook?.sheets.find(({ id }) => id === pendingChange.sheetId)?.gridRevision === pendingChange.expectedGridRevision
           && <Button type="button" size="sm" variant="outline" disabled={!workbook || workbook.revision < conflict.revision || reviewedConflict !== conflict}
             onClick={saveMine}>Save mine</Button>}
         {(attempt.error || recoveredRequest) && pendingChange && <Button type="button" size="sm" variant="outline"
@@ -540,5 +701,6 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
         </DialogContent>
       </Dialog>}
     </section>
+    </EntityPropertiesLayout>
   );
 }
