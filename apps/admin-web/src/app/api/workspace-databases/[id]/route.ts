@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { changeWorkspaceDatabase } from '@/features/workspace-databases/contract';
+import { changeWorkspaceDatabase, databaseViewConfig } from '@/features/workspace-databases/contract';
 import { databaseError, databaseRpcError, requireDatabaseAccess } from '@/features/workspace-databases/server/access';
 
 type RouteContext = { params: Promise<{ id: string }> };
@@ -11,7 +11,18 @@ const page = z.object({
   ]),
   viewId: idSchema.nullable(),
   trash: z.enum(['true', 'false']).nullable(),
+  search: z.string().trim().max(150).nullable(),
+  recordId: idSchema.nullable(),
 });
+
+function parseConfig(value: string): unknown {
+  if (value.length > 12000) return null;
+  try {
+    return JSON.parse(value) as unknown;
+  } catch {
+    return null;
+  }
+}
 
 export async function GET(request: Request, { params }: RouteContext) {
   const access = await requireDatabaseAccess();
@@ -20,14 +31,24 @@ export async function GET(request: Request, { params }: RouteContext) {
   if (!idSchema.safeParse(id).success) return databaseError('Database not found.', 404);
 
   const query = new URL(request.url).searchParams;
-  const parsed = page.safeParse({ offset: query.get('offset'), viewId: query.get('view'), trash: query.get('trash') });
+  const parsed = page.safeParse({
+    offset: query.get('offset'), viewId: query.get('view'), trash: query.get('trash'),
+    search: query.get('search'), recordId: query.get('record'),
+  });
   if (!parsed.success) return databaseError('Choose a valid database page or table view.');
+
+  const temporaryConfig = query.get('config');
+  const config = databaseViewConfig.optional().safeParse(temporaryConfig === null ? undefined : parseConfig(temporaryConfig));
+  if (!config.success) return databaseError('Choose valid database filters and sorting.');
 
   const { data, error } = await access.db.rpc('workspace_database_read', {
     p_id: id,
     p_offset: parsed.data.offset,
     p_view_id: parsed.data.viewId ?? undefined,
     p_trash: parsed.data.trash === 'true',
+    p_search: parsed.data.search ?? undefined,
+    p_config: config.data,
+    p_record_id: parsed.data.recordId ?? undefined,
   });
   if (error) return databaseRpcError(error);
   return Response.json(data, { headers: { 'Cache-Control': 'private, no-store' } });

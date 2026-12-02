@@ -52243,12 +52243,22 @@ export type Database = {
       }
       workspace_database_read: {
         Args: {
+          p_config?: Json
           p_id: string
           p_offset?: number
+          p_record_id?: string
+          p_search?: string
           p_trash?: boolean
           p_view_id?: string
         }
         Returns: Json
+      }
+      workspace_form_response_columns: {
+        Args: { p_form_id: string }
+        Returns: {
+          id: string
+          label: string
+        }[]
       }
       yield_student_subsidies_to_window: {
         Args: {

@@ -2,6 +2,7 @@ import type { z } from 'zod';
 import type {
   createWorkspaceDatabase,
   DatabaseOperation,
+  DatabaseViewConfig,
   WorkspaceDatabaseChange,
   WorkspaceDatabaseSnapshot,
 } from './contract';
@@ -31,16 +32,22 @@ export function createDatabase(input: z.infer<typeof createWorkspaceDatabase>) {
 
 export function getDatabase(
   id: string,
-  { offset = 0, viewId, trash = false, signal }: {
+  { offset = 0, viewId, trash = false, search, config, recordId, signal }: {
     offset?: number;
     viewId?: string | null;
     trash?: boolean;
+    search?: string;
+    config?: DatabaseViewConfig;
+    recordId?: string;
     signal?: AbortSignal;
   } = {},
 ) {
   const query = new URLSearchParams({ offset: String(offset) });
   if (viewId) query.set('view', viewId);
   if (trash) query.set('trash', 'true');
+  if (search) query.set('search', search);
+  if (config) query.set('config', JSON.stringify(config));
+  if (recordId) query.set('record', recordId);
   return request<WorkspaceDatabaseSnapshot>(`${path}/${encodeURIComponent(id)}?${query}`, { signal });
 }
 

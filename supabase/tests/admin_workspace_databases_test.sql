@@ -1,5 +1,5 @@
 begin;
-select plan(33);
+select plan(39);
 
 select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
 set local role authenticated;
@@ -15,6 +15,8 @@ select is(public.workspace_database_create(
 select is(public.workspace_database_create(
     '54700000-0000-4000-8000-000000000001', 'Intake', null, '54700000-0000-4000-8000-000000000021'
   )->>'revision', '1', 'creation can be replayed with an identical request key');
+select is(public.workspace_database_read('54700000-0000-4000-8000-000000000001')#>>'{fields,0,name}',
+  'Name', 'new databases have a default Name column without duplicating it on replay');
 select throws_ok($$select public.workspace_database_create(
     '54700000-0000-4000-8000-000000000001', 'Different request', null, '54700000-0000-4000-8000-000000000021'
   )$$, '22023', 'Request key was reused for another change', 'reusing a request key for a different body is rejected');
@@ -60,6 +62,19 @@ select is(pg_temp.database_change('{"type":"save-view","id":"54700000-0000-4000-
   'saved', 'staff can add a typed filter to a saved view');
 select is(public.workspace_database_read('54700000-0000-4000-8000-000000000001',0,'54700000-0000-4000-8000-000000000006',false)#>>'{records,0,id}',
   '54700000-0000-4000-8000-000000000005', 'a saved view filters before the record page is returned');
+select is(public.workspace_database_read('54700000-0000-4000-8000-000000000001', p_search => ' 9 ')#>>'{records,0,id}',
+  '54700000-0000-4000-8000-000000000004', 'editor search queries active typed cells');
+select is(jsonb_array_length(public.workspace_database_read('54700000-0000-4000-8000-000000000001',
+    p_search => '9', p_view_id => '54700000-0000-4000-8000-000000000006')->'records'),
+  0, 'editor search applies before paging and combines with the selected saved view');
+select is(public.workspace_database_read('54700000-0000-4000-8000-000000000001',
+    p_view_id => '54700000-0000-4000-8000-000000000006',
+    p_config => '{"sort":null,"filter":{"fieldId":"54700000-0000-4000-8000-000000000003","operator":"equals","value":9}}')#>>'{records,0,id}',
+  '54700000-0000-4000-8000-000000000004', 'temporary filters replace saved view configuration for the read');
+select is(public.workspace_database_read('54700000-0000-4000-8000-000000000001',
+    p_view_id => '54700000-0000-4000-8000-000000000006', p_search => 'nothing',
+    p_record_id => '54700000-0000-4000-8000-000000000004')#>>'{records,0,id}',
+  '54700000-0000-4000-8000-000000000004', 'a record dialog can keep an independently fetched record outside the grid filter');
 select is(pg_temp.database_change('{"type":"trash-field","id":"54700000-0000-4000-8000-000000000003","expectedSchemaRevision":5}')->>'status',
   'saved', 'staff can retire a field referenced by a saved view');
 select is(public.workspace_database_read('54700000-0000-4000-8000-000000000001',0,'54700000-0000-4000-8000-000000000006',false)#>'{views,0,config}',
@@ -100,6 +115,9 @@ select is((select count(*) from public.workspace_databases where id='54700000-00
   0::bigint, 'students cannot read workspace database metadata');
 select throws_ok($$select public.workspace_database_read('54700000-0000-4000-8000-000000000001',0,null,false)$$,
   '42501', 'Active administrator required', 'students cannot read the native database snapshot');
+select throws_ok($$select public.workspace_database_read('54700000-0000-4000-8000-000000000001',
+    p_search => '9', p_record_id => '54700000-0000-4000-8000-000000000004')$$,
+  '42501', 'Active administrator required', 'direct reads and search retain the staff authorization check');
 select is((select count(*) from realtime.messages where topic=(select realtime.topic()) and event='changed'),
   0::bigint, 'students cannot subscribe to database changes');
 

@@ -98,7 +98,7 @@ function isUUID(segment: string): boolean {
 /**
  * Hook to generate breadcrumbs from the current pathname
  */
-export function useBreadcrumbs(): BreadcrumbItem[] {
+export function useBreadcrumbs(editorFolderId: string | null = null): BreadcrumbItem[] {
   const pathname = usePathname();
 
   const searchParams = useSearchParams();
@@ -111,6 +111,7 @@ export function useBreadcrumbs(): BreadcrumbItem[] {
 
   const workspaceFolderId = pathname.match(/^\/files\/folders\/([^/]+)\/?$/)?.[1];
   const workspaceFileId = pathname.match(/^\/files\/items\/([^/]+)\/?$/)?.[1];
+  const workspaceEditorKind = pathname.match(/^\/files\/(databases|workbooks|form-responses)\/[^/]+\/?$/)?.[1];
   const workspaceFile = useQuery({
     queryKey: workspaceFileKey(workspaceFileId ?? ''),
     queryFn: ({ signal }) => fetchWorkspaceFile(workspaceFileId ?? '', signal),
@@ -120,7 +121,7 @@ export function useBreadcrumbs(): BreadcrumbItem[] {
   const workspaceFolders = useQuery({
     queryKey: foldersKeys.list(),
     queryFn: foldersApi.list,
-    enabled: !!workspaceFolderId || !!workspaceFile.data?.file.folder_id,
+    enabled: !!workspaceFolderId || !!workspaceFile.data?.file.folder_id || (!!workspaceEditorKind && !!editorFolderId),
     staleTime: 60_000,
   });
 
@@ -423,11 +424,11 @@ export function useBreadcrumbs(): BreadcrumbItem[] {
   const noteQuery = useNote(noteId || '', !!noteId);
 
   return useMemo(() => {
-    if (workspaceFolderId || workspaceFileId) {
+    if (workspaceFolderId || workspaceFileId || workspaceEditorKind) {
       const folderById = new Map((workspaceFolders.data ?? []).map((folder) => [folder.id, folder]));
       const visited = new Set<string>();
       const parents: BreadcrumbItem[] = [];
-      let id = workspaceFolderId ?? workspaceFile.data?.file.folder_id;
+      let id = workspaceFolderId ?? workspaceFile.data?.file.folder_id ?? editorFolderId;
       while (id && !visited.has(id)) {
         visited.add(id);
         const folder = folderById.get(id);
@@ -436,6 +437,7 @@ export function useBreadcrumbs(): BreadcrumbItem[] {
         id = folder.parent_id;
       }
       if (workspaceFileId) parents.push({ label: workspaceFile.data?.file.filename || 'File' });
+      else if (workspaceEditorKind) parents.push({ label: workspaceEditorKind === 'databases' ? 'Database' : workspaceEditorKind === 'workbooks' ? 'Spreadsheet' : 'Form responses' });
       else if (!parents.length) parents.push({ label: 'Folder' });
       return [{ label: 'Files', href: '/files' }, ...parents];
     }
@@ -515,7 +517,7 @@ export function useBreadcrumbs(): BreadcrumbItem[] {
     return items;
   }, [
     segments,
-    workspaceFolderId, workspaceFileId, workspaceFolders.data, workspaceFile.data,
+    workspaceFolderId, workspaceFileId, workspaceEditorKind, editorFolderId, workspaceFolders.data, workspaceFile.data,
     interviewRoundId,
     interviewRoundQuery.data?.round.name,
     topicId,
