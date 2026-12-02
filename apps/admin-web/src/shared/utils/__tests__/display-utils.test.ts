@@ -59,6 +59,7 @@ describe('display utilities', () => {
   describe('getSubjectColorStyle', () => {
     const mockSubject: Tables<'subjects'> = {
     deleted_at: null, deleted_by: null,
+      prerequisite_subject_id: null,
       show_on_marketing_profiles: true,
       id: 'subject-1',
       name: 'Mathematics',
@@ -114,6 +115,7 @@ describe('display utilities', () => {
   describe('getSubjectColorHex', () => {
     const mockSubject: Tables<'subjects'> = {
     deleted_at: null, deleted_by: null,
+      prerequisite_subject_id: null,
       show_on_marketing_profiles: true,
       id: 'subject-1',
       name: 'Mathematics',

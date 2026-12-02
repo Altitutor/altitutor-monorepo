@@ -4,6 +4,7 @@ import {
   FileText,
   CreditCard,
   Calendar,
+  CalendarArrowUp,
   Link2,
   Bot,
   Zap,
@@ -58,6 +59,12 @@ export const settingsSections = [
   {
     title: "Student records",
     items: [
+      {
+        title: "End of year rollover",
+        description: "Review and assign next year’s student subjects",
+        href: "/settings/year-rollover",
+        icon: CalendarArrowUp,
+      },
       {
         title: "Duplicate students",
         description: "Review possible matches and merge student records",

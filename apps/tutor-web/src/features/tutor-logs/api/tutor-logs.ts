@@ -196,6 +196,7 @@ export const tutorLogsApi = {
             level: s.class_level,
             subject: s.subject_id ? {
               deleted_at: null, deleted_by: null,
+              prerequisite_subject_id: null,
               id: s.subject_id,
               name: s.subject_name || '',
               curriculum: s.subject_curriculum,

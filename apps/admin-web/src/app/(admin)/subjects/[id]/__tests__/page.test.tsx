@@ -13,6 +13,7 @@ const subject = {
   curriculum: "SACE",
   discipline: "MATHEMATICS",
   level: null,
+  prerequisite_subject_id: null,
   show_on_marketing_profiles: true,
   color: "#123456",
 };
@@ -40,6 +41,7 @@ jest.mock("@/features/subjects/api", () => ({
 }));
 jest.mock("@/features/subjects/hooks/useSubjectsQuery", () => ({
   subjectsKeys: { all: ["subjects"] },
+  useSubjects: () => ({ data: [] }),
 }));
 jest.mock("@/features/subjects/hooks/useSubjectActions", () => ({
   useSubjectActions: (props: { onEdit: () => void }) => props,
