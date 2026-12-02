@@ -1,0 +1,126 @@
+import { z } from 'zod';
+
+const storedDatabaseFieldTypes = ['text', 'number', 'date', 'checkbox', 'select', 'url', 'file'] as const;
+export const databaseFieldTypes = [...storedDatabaseFieldTypes, 'formula'] as const;
+const fieldType = z.enum(storedDatabaseFieldTypes);
+const id = z.guid();
+const name = z.string().trim().min(1).max(160);
+const version = z.number().int().min(0).max(2_147_483_647);
+const fieldOption = z.string().trim().min(1).max(100);
+
+export const databaseCellValue = z.union([z.string().max(8000), z.number(), z.boolean(), z.null()]);
+const formulaOperand = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('field'), fieldId: id }),
+  z.strictObject({ kind: z.literal('constant'), value: z.number().min(-Number.MAX_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER) }),
+]);
+
+export const databaseFormula = z.strictObject({
+  operator: z.enum(['add', 'subtract', 'multiply', 'divide']),
+  left: formulaOperand,
+  right: formulaOperand,
+});
+
+export const databaseViewLayout = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('table') }),
+  z.strictObject({ type: z.literal('board'), fieldId: id }),
+  z.strictObject({ type: z.literal('timeline'), fieldId: id }),
+]);
+
+export const databaseTimelineMonth = z.string().regex(/^(?!0000)\d{4}-(0[1-9]|1[0-2])$/);
+
+export const databaseViewConfig = z.strictObject({
+  layout: databaseViewLayout.optional(),
+  sort: z.strictObject({ fieldId: id, direction: z.enum(['asc', 'desc']) }).nullable(),
+  filter: z.strictObject({
+    fieldId: id,
+    operator: z.enum(['equals', 'contains', 'empty']),
+    value: databaseCellValue,
+  }).nullable(),
+});
+
+export const createWorkspaceDatabase = z.strictObject({
+  id,
+  name,
+  folderId: id.nullable(),
+  requestId: id,
+});
+
+const schema = { expectedSchemaRevision: version };
+export const databaseOperation = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('rename-database'), name, ...schema }),
+  z.strictObject({ type: z.literal('move-database'), folderId: id.nullable(), ...schema }),
+  z.strictObject({ type: z.literal('trash-database'), ...schema }),
+  z.strictObject({ type: z.literal('restore-database'), ...schema }),
+  z.strictObject({ type: z.literal('add-field'), id, name, fieldType, options: z.array(fieldOption).max(100), ...schema }),
+  z.strictObject({ type: z.literal('add-formula-field'), id, name, formula: databaseFormula, ...schema }),
+  z.strictObject({ type: z.literal('update-formula-field'), id, formula: databaseFormula, ...schema }),
+  z.strictObject({ type: z.literal('rename-field'), id, name, ...schema }),
+  z.strictObject({ type: z.literal('trash-field'), id, ...schema }),
+  z.strictObject({ type: z.literal('add-record'), id }),
+  z.strictObject({ type: z.literal('trash-record'), id, expectedRecordRevision: version }),
+  z.strictObject({ type: z.literal('restore-record'), id, expectedRecordRevision: version }),
+  z.strictObject({ type: z.literal('set-cell'), recordId: id, fieldId: id, value: databaseCellValue, expectedRevision: version }),
+  z.strictObject({ type: z.literal('save-view'), id, name, config: databaseViewConfig, ...schema }),
+  z.strictObject({ type: z.literal('rename-view'), id, name, ...schema }),
+  z.strictObject({ type: z.literal('update-view'), id, config: databaseViewConfig, ...schema }),
+  z.strictObject({ type: z.literal('delete-view'), id, ...schema }),
+]);
+
+export const changeWorkspaceDatabase = z.strictObject({
+  requestId: id,
+  operation: databaseOperation,
+});
+
+export type DatabaseCellValue = z.infer<typeof databaseCellValue>;
+export type DatabaseFieldType = typeof databaseFieldTypes[number];
+export type DatabaseFormula = z.infer<typeof databaseFormula>;
+export type DatabaseViewLayout = z.infer<typeof databaseViewLayout>;
+export type DatabaseViewConfig = z.infer<typeof databaseViewConfig>;
+export type DatabaseOperation = z.infer<typeof databaseOperation>;
+
+export type WorkspaceDatabase = {
+  id: string;
+  name: string;
+  folderId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+  revision: number;
+  schemaRevision: number;
+};
+
+export type WorkspaceDatabaseField = {
+  id: string;
+  name: string;
+  type: DatabaseFieldType;
+  options: string[];
+  formula?: DatabaseFormula;
+};
+
+export type WorkspaceDatabaseCell = { value: DatabaseCellValue; revision: number };
+
+export type WorkspaceDatabaseRecord = {
+  id: string;
+  revision: number;
+  createdAt: string;
+  deletedAt: string | null;
+  cells: Record<string, WorkspaceDatabaseCell>;
+};
+
+export type WorkspaceDatabaseView = { id: string; name: string; config: DatabaseViewConfig };
+
+export type WorkspaceDatabaseSnapshot = {
+  database: WorkspaceDatabase;
+  fields: WorkspaceDatabaseField[];
+  records: WorkspaceDatabaseRecord[];
+  views: WorkspaceDatabaseView[];
+  hasMore: boolean;
+};
+
+export type WorkspaceDatabaseChange =
+  | { status: 'saved'; id: string; revision: number; schemaRevision: number; cell?: WorkspaceDatabaseCell }
+  | { status: 'conflict'; id: string; revision: number; schemaRevision: number; target: 'cell' | 'schema' | 'record'; cell?: WorkspaceDatabaseCell };
+
+export const workspaceDatabasePageSize = 100;
+export const workspaceDatabaseKey = (id: string) => ['workspace-database', id] as const;
+export const workspaceDatabaseChannel = (id: string) => `workspace-database:${id}`;

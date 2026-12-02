@@ -1,0 +1,351 @@
+'use client';
+
+import { useCallback, useEffect, useEffectEvent, useId, useRef, type KeyboardEvent, type RefObject } from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
+import { cn } from '@/shared/utils';
+import {
+  cellCommitOffset, cellLabel, columnLabel, formulaReferenceShortcuts, rangeBounds, singleCell, workbookCellKey,
+  type CellAddress, type CellRange,
+} from '../selection';
+
+type SelectionDrag = { anchor: CellAddress; reference: boolean; referenceInFormulaBar?: boolean };
+
+type WorkbookGridProps = {
+  sheetName: string;
+  rowCount: number;
+  columnCount: number;
+  values: Readonly<Record<string, string>>;
+  selection: CellRange;
+  referenceRange?: CellRange;
+  viewport: RefObject<HTMLDivElement | null>;
+  editor: RefObject<HTMLInputElement | null>;
+  formulaEditor: RefObject<HTMLInputElement | null>;
+  formulaReferenceHintId: string;
+  disabled?: boolean;
+  inlineDraft: { address: CellAddress; value: string } | null;
+  onDraftChange: (value: string) => void;
+  onCommit: (offset?: CellAddress) => boolean;
+  onCancel: () => void;
+  onPaste: (text: string) => void;
+  onCopy: () => string;
+  onSelect: (selection: CellRange, extend: boolean) => boolean;
+  onReference: (range: CellRange, extending: boolean, moveToFormulaBar?: boolean) => boolean;
+  onReferenceKey: (event: KeyboardEvent<HTMLInputElement>) => void;
+  shouldKeepDraft: (target: EventTarget | null) => boolean;
+  onEdit: (address: CellAddress, startWith?: string) => void;
+  onClear: () => void;
+};
+
+const rowHeaderSize = 44;
+const columnHeaderSize = 28;
+const rowSize = 31;
+const columnSize = 120;
+
+function edgeScroll(pointer: number, start: number, end: number) {
+  const edge = 32;
+  if (pointer < start + edge) return -Math.min(edge, start + edge - pointer);
+  return Math.min(edge, Math.max(0, pointer - end + edge));
+}
+
+function cellAtPointer(pointer: number, end: number, scroll: number, header: number, size: number, count: number) {
+  const offset = Math.max(header, Math.min(end - 1, pointer)) + scroll - header;
+  return Math.min(count, Math.floor(offset / size) + 1);
+}
+
+function closedRangeBorder(cell: CellAddress, bounds: ReturnType<typeof rangeBounds>, selected: boolean) {
+  return selected && cn('border-primary/25', cell.row === bounds.firstRow && 'border-t-primary/50',
+    cell.column === bounds.firstColumn && 'border-l-primary/50', cell.row === bounds.lastRow && 'border-b-primary/50',
+    cell.column === bounds.lastColumn && 'border-r-primary/50');
+}
+
+function referenceOutline(cell: CellAddress, bounds: ReturnType<typeof rangeBounds> | undefined, referenced?: boolean) {
+  if (!bounds || !referenced) return;
+  return cn('border-dashed', cell.row === bounds.firstRow && 'border-t border-t-primary',
+    cell.column === bounds.firstColumn && 'border-l border-l-primary', cell.row === bounds.lastRow && 'border-b-primary',
+    cell.column === bounds.lastColumn && 'border-r-primary');
+}
+
+export function WorkbookGrid({
+  sheetName, rowCount, columnCount, values, selection, referenceRange, viewport, editor, formulaEditor, formulaReferenceHintId, disabled, inlineDraft,
+  onDraftChange, onCommit, onCancel, onPaste, onCopy, onSelect, onReference, onReferenceKey, shouldKeepDraft, onEdit, onClear,
+}: WorkbookGridProps) {
+  const id = useId();
+  const drag = useRef<SelectionDrag | null>(null);
+  const suppressEdit = useRef(false);
+  const { anchor: address, extent } = selection;
+  const bounds = rangeBounds(selection);
+  const referenceBounds = referenceRange && rangeBounds(referenceRange);
+  const skipBlur = useRef(false);
+  const focusEditor = useCallback((input: HTMLInputElement | null) => {
+    editor.current = input;
+    if (input) {
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+    }
+  }, [editor]);
+  const rows = useVirtualizer({
+    count: rowCount,
+    getScrollElement: () => viewport.current,
+    estimateSize: () => rowSize,
+    paddingStart: columnHeaderSize,
+    scrollPaddingStart: columnHeaderSize,
+    overscan: 6,
+  });
+  const columns = useVirtualizer({
+    count: columnCount,
+    getScrollElement: () => viewport.current,
+    estimateSize: () => columnSize,
+    horizontal: true,
+    paddingStart: rowHeaderSize,
+    scrollPaddingStart: rowHeaderSize,
+    overscan: 3,
+  });
+  const cellId = (address: CellAddress) => `${id}-${address.row}-${address.column}`;
+  const width = columns.getTotalSize();
+
+  const scrollTarget = referenceRange?.extent ?? extent;
+  useEffect(() => {
+    if (drag.current) return;
+    rows.scrollToIndex(scrollTarget.row - 1, { align: 'auto' });
+    columns.scrollToIndex(scrollTarget.column - 1, { align: 'auto' });
+  }, [scrollTarget.column, scrollTarget.row, columns, rows]);
+
+  const extendScrolledSelection = useEffectEvent((gesture: SelectionDrag, target: CellAddress, moveToFormulaBar: boolean) => {
+    const previous = gesture.reference ? referenceRange?.extent : extent;
+    if (target.row === previous?.row && target.column === previous.column && !moveToFormulaBar) return;
+    const range = { anchor: gesture.anchor, extent: target };
+    if (gesture.reference) onReference(range, true, true);
+    else onSelect(range, true);
+  });
+
+  useEffect(() => {
+    let frame: number | undefined;
+    let pointer: MouseEvent | undefined;
+
+    function scrollWhileDragging() {
+      frame = undefined;
+      const grid = viewport.current;
+      const selectionDrag = drag.current;
+      if (!grid || !selectionDrag || !pointer) return;
+      const rectangle = grid.getBoundingClientRect();
+      const x = pointer.clientX - rectangle.left;
+      const y = pointer.clientY - rectangle.top;
+      const nextLeft = Math.max(0, Math.min(grid.scrollWidth - grid.clientWidth,
+        grid.scrollLeft + edgeScroll(x, rowHeaderSize, grid.clientWidth)));
+      const nextTop = Math.max(0, Math.min(grid.scrollHeight - grid.clientHeight,
+        grid.scrollTop + edgeScroll(y, columnHeaderSize, grid.clientHeight)));
+      if (nextLeft === grid.scrollLeft && nextTop === grid.scrollTop) return;
+
+      // Keep formula focus outside the virtualized cells before they scroll away.
+      const moveToFormulaBar = selectionDrag.reference && !selectionDrag.referenceInFormulaBar;
+      if (moveToFormulaBar) selectionDrag.referenceInFormulaBar = true;
+      extendScrolledSelection(selectionDrag, {
+        row: cellAtPointer(y, grid.clientHeight, nextTop, columnHeaderSize, rowSize, rowCount),
+        column: cellAtPointer(x, grid.clientWidth, nextLeft, rowHeaderSize, columnSize, columnCount),
+      }, moveToFormulaBar);
+      grid.scrollLeft = nextLeft;
+      grid.scrollTop = nextTop;
+      frame = window.requestAnimationFrame(scrollWhileDragging);
+    }
+
+    function stopDrag() {
+      drag.current = null;
+      pointer = undefined;
+      if (frame !== undefined) window.cancelAnimationFrame(frame);
+      frame = undefined;
+    }
+
+    function trackPointer(event: MouseEvent) {
+      if (!drag.current) return;
+      if (!(event.buttons & 1)) { stopDrag(); return; }
+      pointer = event;
+      if (frame === undefined) frame = window.requestAnimationFrame(scrollWhileDragging);
+    }
+
+    window.addEventListener('mousemove', trackPointer);
+    window.addEventListener('mouseup', stopDrag);
+    window.addEventListener('blur', stopDrag);
+    return () => {
+      stopDrag();
+      window.removeEventListener('mousemove', trackPointer);
+      window.removeEventListener('mouseup', stopDrag);
+      window.removeEventListener('blur', stopDrag);
+    };
+  }, [columnCount, rowCount, viewport]);
+
+  function focusGrid() {
+    if (editor.current && document.activeElement === editor.current) skipBlur.current = true;
+    viewport.current?.focus({ preventScroll: true });
+  }
+
+  function beginSelection(cell: CellAddress, extend: boolean) {
+    const reference = onReference(singleCell(cell), false);
+    suppressEdit.current = reference;
+    if (reference) {
+      drag.current = { anchor: cell, reference: true };
+      return;
+    }
+    const anchor = extend ? address : cell;
+    const next = { anchor, extent: cell };
+    if (!onSelect(next, false)) return;
+    drag.current = { anchor, reference: false };
+    focusGrid();
+  }
+
+  function navigate(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.nativeEvent.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
+    let { row, column } = event.shiftKey ? extent : address;
+
+    switch (event.key) {
+      case 'ArrowUp': row -= 1; break;
+      case 'ArrowDown': row += 1; break;
+      case 'ArrowLeft': column -= 1; break;
+      case 'ArrowRight': column += 1; break;
+      case 'Home': column = 1; break;
+      case 'End': column = columnCount; break;
+      case 'Enter':
+      case 'F2':
+        if (!disabled) onEdit(address);
+        event.preventDefault();
+        return;
+      case 'Delete':
+      case 'Backspace':
+        if (!disabled) onClear();
+        event.preventDefault();
+        return;
+      default:
+        if (!disabled && event.key.length === 1) {
+          event.preventDefault();
+          onEdit(address, event.key);
+        }
+        return;
+    }
+
+    event.preventDefault();
+    row = Math.max(1, Math.min(rowCount, row));
+    column = Math.max(1, Math.min(columnCount, column));
+    const next = { row, column };
+    onSelect(event.shiftKey ? { anchor: address, extent: next } : singleCell(next), false);
+  }
+
+  const visibleRows = rows.getVirtualItems();
+  const visibleColumns = columns.getVirtualItems();
+  const extentMounted = visibleRows.some((row) => row.index + 1 === extent.row)
+    && visibleColumns.some((column) => column.index + 1 === extent.column);
+
+  return (
+    <div
+      ref={viewport}
+      role="grid"
+      aria-label={sheetName}
+      aria-rowcount={rowCount + 1}
+      aria-colcount={columnCount + 1}
+      aria-multiselectable
+      aria-readonly={disabled || undefined}
+      aria-activedescendant={extentMounted ? cellId(extent) : undefined}
+      tabIndex={0}
+      onKeyDown={navigate}
+      onPaste={(event) => {
+        if (disabled || event.target instanceof HTMLInputElement) return;
+        event.preventDefault();
+        onPaste(event.clipboardData.getData('text/plain'));
+      }}
+      onCopy={(event) => {
+        if (event.target instanceof HTMLInputElement) return;
+        event.preventDefault();
+        event.clipboardData.setData('text/plain', onCopy());
+      }}
+      className="min-h-64 min-w-0 flex-1 overflow-auto focus-visible:outline focus-visible:outline-primary"
+    >
+      <div className="relative" style={{ height: rows.getTotalSize(), width }}>
+        <div role="row" aria-rowindex={1} className="sticky top-0 z-20 h-7 bg-muted text-xs text-muted-foreground">
+          <div role="columnheader" aria-label="Row" aria-colindex={1}
+            className="sticky left-0 z-10 h-7 border-b border-r bg-muted" style={{ width: rowHeaderSize }} />
+          {visibleColumns.map((column) => (
+            <div key={column.key} role="columnheader" aria-colindex={column.index + 2}
+              className="absolute inset-y-0 flex items-center justify-center border-b border-r"
+              style={{ left: column.start, width: column.size }}>
+              {columnLabel(column.index + 1)}
+            </div>
+          ))}
+        </div>
+        {visibleRows.map((row) => (
+          <div key={row.key} role="row" aria-rowindex={row.index + 2}
+            className="absolute inset-x-0" style={{ top: row.start, height: row.size }}>
+            <div role="rowheader" aria-colindex={1}
+              className="sticky left-0 z-10 flex h-full items-center justify-center border-b border-r bg-muted text-xs text-muted-foreground"
+              style={{ width: rowHeaderSize }}>
+              {row.index + 1}
+            </div>
+            {visibleColumns.map((column) => {
+              const current = { row: row.index + 1, column: column.index + 1 };
+              const key = workbookCellKey(current);
+              const selected = current.row >= bounds.firstRow && current.row <= bounds.lastRow
+                && current.column >= bounds.firstColumn && current.column <= bounds.lastColumn;
+              const active = workbookCellKey(address) === key;
+              const referenced = referenceBounds && current.row >= referenceBounds.firstRow && current.row <= referenceBounds.lastRow
+                && current.column >= referenceBounds.firstColumn && current.column <= referenceBounds.lastColumn;
+              const editing = inlineDraft && workbookCellKey(inlineDraft.address) === key;
+              return (
+                <div key={column.key} id={cellId(current)} aria-label={cellLabel(current)} role="gridcell" aria-colindex={column.index + 2} aria-selected={selected}
+                  className={cn('absolute inset-y-0 flex items-center truncate border-b border-r px-2 text-sm',
+                    selected && 'bg-primary/10', closedRangeBorder(current, bounds, selected),
+                    active && 'z-[1] ring-2 ring-inset ring-primary',
+                    referenced && 'bg-primary/15', referenceOutline(current, referenceBounds, referenced),
+                    editing && 'overflow-visible p-0')}
+                  style={{ left: column.start, width: column.size }}
+                  title={values[key]}
+                  onMouseDown={(event) => {
+                    if (editing || event.button !== 0) return;
+                    event.preventDefault();
+                    beginSelection(current, event.shiftKey);
+                  }}
+                  onMouseEnter={(event) => {
+                    if (!drag.current || !(event.buttons & 1)) return;
+                    const next = { anchor: drag.current.anchor, extent: current };
+                    if (drag.current.reference) onReference(next, true, drag.current.referenceInFormulaBar);
+                    else onSelect(next, true);
+                  }}
+                  onClick={(event) => {
+                    // Mouse and touch clicks focus via mousedown. Assistive clicks can omit mousedown.
+                    if (!editing && event.detail === 0) beginSelection(current, event.shiftKey);
+                  }}
+                  onDoubleClick={() => { if (!disabled && !suppressEdit.current) onEdit(current); }}>
+                  {editing ? (
+                    <input aria-label={`Edit ${cellLabel(current)}`} value={inlineDraft.value}
+                      ref={focusEditor}
+                      aria-keyshortcuts={formulaReferenceShortcuts}
+                      aria-describedby={formulaReferenceHintId}
+                      className="h-full w-full min-w-0 bg-background px-2 outline-none" readOnly={disabled}
+                      onClick={(event) => event.stopPropagation()}
+                      onDoubleClick={(event) => event.stopPropagation()}
+                      onChange={(event) => onDraftChange(event.target.value)}
+                      onBlur={(event) => {
+                        if (!skipBlur.current && event.relatedTarget !== formulaEditor.current && !shouldKeepDraft(event.relatedTarget)) onCommit();
+                        skipBlur.current = false;
+                      }}
+                      onKeyDown={(event) => {
+                        event.stopPropagation();
+                        if (event.nativeEvent.isComposing) return;
+                        onReferenceKey(event);
+                        if (event.defaultPrevented) return;
+                        const offset = cellCommitOffset(event);
+                        if (offset && !disabled) {
+                          event.preventDefault();
+                          if (onCommit(offset)) focusGrid();
+                        } else if (event.key === 'Escape' && !disabled) {
+                          event.preventDefault();
+                          onCancel();
+                          focusGrid();
+                        }
+                      }} />
+                  ) : <span className="block min-w-0 truncate">{values[key]}</span>}
+                </div>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

@@ -1,6 +1,6 @@
-import { FileWorkspaceDetail } from '@/features/files-workspace/components/FileWorkspaceDetail';
+import { FilesWorkspace } from '@/features/files-workspace/components/FilesWorkspace';
 
 export default async function WorkspaceFilePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  return <FileWorkspaceDetail id={id} />;
+  return <FilesWorkspace linkedFileId={id} />;
 }
