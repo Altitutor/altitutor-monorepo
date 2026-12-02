@@ -1,5 +1,5 @@
 begin;
-select plan(39);
+select plan(49);
 
 select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
 set local role authenticated;
@@ -58,7 +58,7 @@ select is(pg_temp.database_change('{"type":"set-cell","recordId":"54700000-0000-
   'saved', 'staff sets the second record number');
 select is(public.workspace_database_read('54700000-0000-4000-8000-000000000001',0,'54700000-0000-4000-8000-000000000006',false)#>>'{records,0,id}',
   '54700000-0000-4000-8000-000000000004', 'a saved view sorts persisted numbers');
-select is(pg_temp.database_change('{"type":"save-view","id":"54700000-0000-4000-8000-000000000006","name":"Priorities","config":{"sort":{"fieldId":"54700000-0000-4000-8000-000000000003","direction":"desc"},"filter":{"fieldId":"54700000-0000-4000-8000-000000000003","operator":"equals","value":3}},"expectedSchemaRevision":4}')->>'status',
+select is(pg_temp.database_change('{"type":"update-view","id":"54700000-0000-4000-8000-000000000006","config":{"sort":{"fieldId":"54700000-0000-4000-8000-000000000003","direction":"desc"},"filter":{"fieldId":"54700000-0000-4000-8000-000000000003","operator":"equals","value":3}},"expectedSchemaRevision":4}')->>'status',
   'saved', 'staff can add a typed filter to a saved view');
 select is(public.workspace_database_read('54700000-0000-4000-8000-000000000001',0,'54700000-0000-4000-8000-000000000006',false)#>>'{records,0,id}',
   '54700000-0000-4000-8000-000000000005', 'a saved view filters before the record page is returned');
@@ -87,6 +87,27 @@ select is(public.workspace_database_read('54700000-0000-4000-8000-000000000001',
   '54700000-0000-4000-8000-000000000004', 'retired records are available through their archive');
 select is(pg_temp.database_change('{"type":"restore-record","id":"54700000-0000-4000-8000-000000000004","expectedRecordRevision":5}')->>'status',
   'saved', 'staff can restore a retired record with the same ID');
+
+select is(pg_temp.database_change('{"type":"update-view","id":"54700000-0000-4000-8000-000000000006","config":{"sort":null,"filter":{"fieldId":"54700000-0000-4000-8000-000000000002","operator":"equals","value":"Open"}},"expectedSchemaRevision":6}')->>'status',
+  'saved', 'a different session can change saved view configuration');
+select is(pg_temp.database_change('{"type":"rename-view","id":"54700000-0000-4000-8000-000000000006","name":"Latest label","expectedSchemaRevision":6}')->>'target',
+  'schema', 'rename observes a stale schema revision before attempting a write');
+select is(pg_temp.database_change('{"type":"rename-view","id":"54700000-0000-4000-8000-000000000006","name":"Latest label","expectedSchemaRevision":7}')->>'status',
+  'saved', 'a confirmed rename updates the current saved view');
+select is(public.workspace_database_read('54700000-0000-4000-8000-000000000001')#>>'{views,0,config,filter,value}', 'Open',
+  'a confirmed rename preserves the newer saved view configuration');
+select is(pg_temp.database_change('{"type":"update-view","id":"54700000-0000-4000-8000-000000000006","config":{"sort":null,"filter":null},"expectedSchemaRevision":7}')->>'target',
+  'schema', 'a config edit checks the schema revision from the start of the draft');
+select throws_ok($$select pg_temp.database_change('{"type":"save-view","id":"54700000-0000-4000-8000-000000000006","name":"Priorities","config":{"sort":null,"filter":null},"expectedSchemaRevision":8}')$$,
+  '23505', null, 'view creation does not overwrite a previously created view');
+select is(pg_temp.database_change('{"type":"delete-view","id":"54700000-0000-4000-8000-000000000006","expectedSchemaRevision":8}')->>'status',
+  'saved', 'the saved view can be deleted');
+select throws_ok($$select pg_temp.database_change('{"type":"rename-view","id":"54700000-0000-4000-8000-000000000006","name":"Latest label","expectedSchemaRevision":9}')$$,
+  'P0002', 'Table view is unavailable', 'renaming a deleted view cannot recreate it');
+select throws_ok($$select pg_temp.database_change('{"type":"update-view","id":"54700000-0000-4000-8000-000000000006","config":{"sort":null,"filter":null},"expectedSchemaRevision":9}')$$,
+  'P0002', 'Table view is unavailable', 'editing deleted view configuration cannot recreate it');
+select ok(not has_function_privilege('workspace_database_data.change_database_before_view_guards(uuid,uuid,jsonb)', 'execute'),
+  'staff may not call the previous mutation implementation directly');
 
 -- Local fixture grants are intentionally broad. Check actual write authority
 -- so the assertion covers both a denied grant and an RLS-blocked update.

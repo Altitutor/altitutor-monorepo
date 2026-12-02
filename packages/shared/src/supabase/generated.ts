@@ -29298,6 +29298,85 @@ export type Database = {
           },
         ]
       }
+      workspace_workbooks: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          deleted_at: string | null
+          folder_id: string | null
+          id: string
+          revision: number
+          structure_revision: number
+          title: string
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          deleted_at?: string | null
+          folder_id?: string | null
+          id: string
+          revision?: number
+          structure_revision?: number
+          title: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          deleted_at?: string | null
+          folder_id?: string | null
+          id?: string
+          revision?: number
+          structure_revision?: number
+          title?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "workspace_workbooks_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "staff"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_workbooks_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "vmarketing_staff_profiles"
+            referencedColumns: ["staff_id"]
+          },
+          {
+            foreignKeyName: "workspace_workbooks_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "vtutor_pay_tier_profile"
+            referencedColumns: ["staff_id"]
+          },
+          {
+            foreignKeyName: "workspace_workbooks_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "vtutor_profile"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_workbooks_folder_id_fkey"
+            columns: ["folder_id"]
+            isOneToOne: false
+            referencedRelation: "notes_folders"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_workbooks_folder_id_fkey"
+            columns: ["folder_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_documentation_folders"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Views: {
       ucat_public_question_counts_cache: {
@@ -48909,6 +48988,10 @@ export type Database = {
         }
         Returns: undefined
       }
+      create_workspace_workbook: {
+        Args: { p_folder_id?: string; p_id: string; p_title: string }
+        Returns: Json
+      }
       credit_note_lifecycle_event_payload: {
         Args: {
           adjustment_reason_category: string
@@ -50272,6 +50355,10 @@ export type Database = {
         Args: { p_journey_ids: string[] }
         Returns: Json
       }
+      patch_workspace_workbook: {
+        Args: { p_change: Json; p_id: string; p_request_id: string }
+        Returns: Json
+      }
       precreate_admin_shift_sessions: {
         Args: {
           end_date: string
@@ -50372,6 +50459,7 @@ export type Database = {
         Returns: string
       }
       re_enroll_student: { Args: { p_student_id: string }; Returns: Json }
+      read_workspace_workbook: { Args: { p_id: string }; Returns: Json }
       rebuild_ucat_duplicate_stem_pairs: { Args: never; Returns: number }
       recalculate_topic_code_and_descendants: {
         Args: { p_topic_id: string }

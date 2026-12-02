@@ -1,44 +1,37 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { useAuthStore, type AuthState } from '@/shared/lib/supabase/auth';
 import { changeDatabase } from '../api';
-import { workspaceDatabaseKey, type DatabaseCellValue, type WorkspaceDatabaseCell, type WorkspaceDatabaseSnapshot } from '../contract';
+import { workspaceDatabaseKey, type DatabaseCellValue, type WorkspaceDatabaseSnapshot } from '../contract';
+import {
+  databaseCellEmptySnapshot,
+  databaseCellWriteKey,
+  getDatabaseCellWriteStore,
+  type DatabaseCellRequest,
+  type DatabaseCellWrite,
+} from './cell-write-session';
 
-type CellRequest = {
-  recordId: string;
-  fieldId: string;
-  value: DatabaseCellValue;
-  expectedRevision: number;
-  requestId: string;
-};
+export { databaseCellWriteKey } from './cell-write-session';
 
-export type DatabaseCellWrite = CellRequest & (
-  | { state: 'saving' }
-  | { state: 'conflict'; current: WorkspaceDatabaseCell }
-  | { state: 'error'; error: string }
-);
-
-export const databaseCellWriteKey = (recordId: string, fieldId: string) => `${recordId}:${fieldId}`;
+const currentActor = (state: AuthState) => state.loading ? null : state.user?.id ?? null;
+const noSubscription = () => () => {};
 
 export function useDatabaseCellWrites(databaseId: string) {
+  const actorId = useAuthStore(currentActor);
   const client = useQueryClient();
-  const active = useRef(new Set<string>());
-  const [writes, setWrites] = useState<Record<string, DatabaseCellWrite>>({});
+  const store = actorId ? getDatabaseCellWriteStore(actorId, databaseId) : undefined;
+  const writes = useSyncExternalStore(store?.subscribe ?? noSubscription, store?.snapshot ?? databaseCellEmptySnapshot, databaseCellEmptySnapshot);
 
-  function dismiss(key: string) {
-    setWrites((previous) => {
-      const next = { ...previous };
-      delete next[key];
-      return next;
-    });
+  function isCurrentActor() {
+    return !!actorId && actorId === currentActor(useAuthStore.getState());
   }
 
-  async function send(request: CellRequest) {
+  async function send(request: DatabaseCellRequest) {
     const key = databaseCellWriteKey(request.recordId, request.fieldId);
-    if (active.current.has(key)) return;
-    active.current.add(key);
-    setWrites((previous) => ({ ...previous, [key]: { ...request, state: 'saving' } }));
+    if (!store || !isCurrentActor() || store.snapshot()[key]?.state === 'saving') return;
+    store.set(key, { ...request, state: 'saving' });
     try {
       const result = await changeDatabase(databaseId, {
         type: 'set-cell',
@@ -48,14 +41,10 @@ export function useDatabaseCellWrites(databaseId: string) {
         expectedRevision: request.expectedRevision,
       }, request.requestId);
       if (result.status === 'conflict') {
-        setWrites((previous) => ({
-          ...previous, [key]: {
-            ...request, state: 'conflict', current: result.cell ?? { value: null, revision: 0 },
-          },
-        }));
+        store.set(key, { ...request, state: 'conflict', current: result.cell ?? { value: null, revision: 0 } });
       } else {
         const saved = result.cell;
-        if (saved) {
+        if (saved && isCurrentActor()) {
           client.setQueriesData<WorkspaceDatabaseSnapshot>({ queryKey: workspaceDatabaseKey(databaseId) }, (snapshot) => {
             if (!snapshot) return snapshot;
             return {
@@ -68,34 +57,43 @@ export function useDatabaseCellWrites(databaseId: string) {
             };
           });
         }
+        store.set(key);
       }
-      await client.invalidateQueries({ queryKey: workspaceDatabaseKey(databaseId) });
-      if (result.status === 'saved') dismiss(key);
     } catch (error) {
-      setWrites((previous) => ({
-        ...previous, [key]: {
-          ...request, state: 'error',
-          error: error instanceof Error ? error.message : 'Could not save this cell.',
-        },
-      }));
-    } finally {
-      active.current.delete(key);
+      store.set(key, { ...request, state: 'error', error: error instanceof Error ? error.message : 'Could not save this cell.' });
     }
+    if (isCurrentActor()) void client.invalidateQueries({ queryKey: workspaceDatabaseKey(databaseId) });
   }
 
   return {
+    canEdit: !!store,
+    actorId,
     writes,
+    draft(recordId: string, fieldId: string, raw: string, initial: DatabaseCellValue, expectedRevision: number) {
+      if (!store || !isCurrentActor()) return;
+      const key = databaseCellWriteKey(recordId, fieldId);
+      const previous = store.snapshot()[key];
+      if (previous && previous.state !== 'draft') return;
+      store.set(key, raw === (initial === null ? '' : String(initial))
+        ? undefined
+        : { recordId, fieldId, raw, initial, expectedRevision, state: 'draft' });
+    },
     edit(recordId: string, fieldId: string, value: DatabaseCellValue, expectedRevision: number) {
       void send({ recordId, fieldId, value, expectedRevision, requestId: crypto.randomUUID() });
     },
     retry(write: DatabaseCellWrite) {
-      if (write.state === 'saving') return;
+      if (write.state === 'draft' || write.state === 'saving') return;
+      const current = store?.snapshot()[databaseCellWriteKey(write.recordId, write.fieldId)];
+      if (current !== write) return;
+      const { recordId, fieldId, value, expectedRevision, requestId } = write;
       void send(write.state === 'conflict'
-        ? { ...write, expectedRevision: write.current.revision, requestId: crypto.randomUUID() }
-        : write);
+        ? { recordId, fieldId, value, expectedRevision: write.current.revision, requestId: crypto.randomUUID() }
+        : { recordId, fieldId, value, expectedRevision, requestId });
     },
     dismiss(write: DatabaseCellWrite) {
-      if (write.state !== 'saving') dismiss(databaseCellWriteKey(write.recordId, write.fieldId));
+      if (!store || !isCurrentActor() || write.state === 'saving') return;
+      const key = databaseCellWriteKey(write.recordId, write.fieldId);
+      if (store.snapshot()[key] === write) store.set(key);
     },
   };
 }

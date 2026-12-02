@@ -4,16 +4,43 @@ export const formResponsesPageSize = 50;
 export const formResponseKey = (formId: string) => ['workspace-form-responses', formId] as const;
 export const formResponseChannel = (formId: string) => `workspace-form-responses:${formId}`;
 
+export type FormResponseCursor = { id: string; submittedAt: string };
+export type FormResponseRow = FormResponseCursor & {
+  version: number | null;
+  labels: Record<string, string>;
+  cells: Record<string, string>;
+};
+
 export type FormResponseTable = {
   id: string;
   title: string;
   columns: { id: string; label: string }[];
-  rows: { id: string; submittedAt: string; cells: Record<string, string> }[];
-  hasMore: boolean;
+  rows: FormResponseRow[];
+  nextCursor: FormResponseCursor | null;
 };
 
 function record(value: Json): Record<string, Json | undefined> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+}
+
+export function formResponseQuestionLabels(
+  blocks: Json,
+  snapshots: { question_id: string; question_label_snapshot: string }[],
+): Record<string, string> {
+  const labels = new Map<string, string>();
+  if (Array.isArray(blocks)) {
+    for (const block of blocks) {
+      const { id, title, type } = record(block);
+      if (typeof id === 'string' && typeof type === 'string' &&
+        ['single_choice', 'multi_select', 'short_text', 'long_text', 'number'].includes(type)) {
+        labels.set(id, typeof title === 'string' && title ? title : 'Untitled question');
+      }
+    }
+  }
+  for (const { question_id: id, question_label_snapshot: label } of snapshots) {
+    if (!labels.has(id)) labels.set(id, label);
+  }
+  return Object.fromEntries(labels);
 }
 
 function display(value: Json | undefined): string {

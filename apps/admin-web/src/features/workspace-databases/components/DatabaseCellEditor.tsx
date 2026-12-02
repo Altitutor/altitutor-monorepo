@@ -13,14 +13,15 @@ export function formatDatabaseValue(value: DatabaseCellValue | undefined) {
   return typeof value === 'boolean' ? (value ? 'Yes' : 'No') : String(value);
 }
 
-function TextCellEditor({ field, value, label, onSubmit, onCancel }: {
+function TextCellEditor({ field, rawDraft, label, onDraft, onSubmit, onCancel }: {
   field: WorkspaceDatabaseField;
-  value: DatabaseCellValue;
+  rawDraft: string;
   label: string;
+  onDraft: (value: string) => void;
   onSubmit: (value: DatabaseCellValue, focusCell: boolean) => void;
   onCancel: () => void;
 }) {
-  const [raw, setRaw] = useState(value == null ? '' : String(value));
+  const [raw, setRaw] = useState(rawDraft);
   const finished = useRef(false);
   const [error, setError] = useState('');
 
@@ -57,7 +58,7 @@ function TextCellEditor({ field, value, label, onSubmit, onCancel }: {
         autoFocus
         maxLength={field.type === 'url' ? 2048 : 8000}
         value={raw}
-        onChange={(event) => { setRaw(event.target.value); setError(''); }}
+        onChange={(event) => { setRaw(event.target.value); onDraft(event.target.value); setError(''); }}
         onBlur={(event) => submit(event.currentTarget.value, false)}
         onKeyDown={(event) => {
           if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
@@ -83,10 +84,12 @@ export function DatabaseCellEditor({ recordId, field, cell, edits, readOnly, row
   readOnly: boolean;
   rowLabel?: string;
 }) {
-  const [editing, setEditing] = useState<{ expectedRevision: number; initial: DatabaseCellValue } | null>(null);
+  const [editing, setEditing] = useState<{ expectedRevision: number; initial: DatabaseCellValue; raw: string } | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const write = edits.writes[databaseCellWriteKey(recordId, field.id)];
-  const value = write ? write.value : cell?.value ?? null;
+  const value = write?.state === 'draft' ? write.raw : write ? write.value : cell?.value ?? null;
+  const blocked = !!write && write.state !== 'draft';
+  const locked = readOnly || !edits.canEdit;
   const label = rowLabel ? `${field.name}, ${rowLabel}` : field.name;
   const badge = field.type === 'select' && typeof value === 'string' && value;
   const linked = field.type === 'file' && typeof value === 'string' && value;
@@ -103,28 +106,34 @@ export function DatabaseCellEditor({ recordId, field, cell, edits, readOnly, row
   );
   const className = cn(
     'flex h-8 w-full min-w-0 items-center gap-1 rounded px-2 text-left text-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary',
-    !readOnly && 'hover:bg-muted/70',
+    !locked && 'hover:bg-muted/70',
     write?.state === 'saving' && 'text-muted-foreground',
   );
 
   function start() {
-    if (readOnly || write) return;
-    setEditing({ expectedRevision: cell?.revision ?? 0, initial: cell?.value ?? null });
+    if (locked || blocked) return;
+    if (write?.state === 'draft') {
+      setEditing({ expectedRevision: write.expectedRevision, initial: write.initial, raw: write.raw });
+      return;
+    }
+    const initial = cell?.value ?? null;
+    setEditing({ expectedRevision: cell?.revision ?? 0, initial, raw: initial === null ? '' : String(initial) });
   }
 
   function save(next: DatabaseCellValue, focusCell = false) {
     if (editing && next !== editing.initial) edits.edit(recordId, field.id, next, editing.expectedRevision);
+    else if (write?.state === 'draft') edits.dismiss(write);
     setEditing(null);
     if (focusCell) requestAnimationFrame(() => button.current?.focus());
   }
 
-  if (readOnly) return <div className={className}>{displayed}</div>;
+  if (locked) return <div className={className}>{displayed}</div>;
 
   if (field.type === 'file') {
     return (
       <Popover open={!!editing} onOpenChange={(open) => { if (open) start(); else setEditing(null); }}>
         <PopoverTrigger asChild>
-          <button type="button" aria-label={`Edit ${label}`} className={className} disabled={!!write}>{displayed}</button>
+          <button type="button" aria-label={`Edit ${label}`} className={className} disabled={blocked}>{displayed}</button>
         </PopoverTrigger>
         <PopoverContent side="bottom" align="start" className="w-72">
           <DatabaseFieldInput field={field} value={editing?.initial ?? value} onChange={save} />
@@ -157,10 +166,15 @@ export function DatabaseCellEditor({ recordId, field, cell, edits, readOnly, row
 
   if (editing) {
     return (
-      <TextCellEditor field={field} value={editing.initial} label={label} onSubmit={save}
-        onCancel={() => { setEditing(null); requestAnimationFrame(() => button.current?.focus()); }} />
+      <TextCellEditor field={field} rawDraft={editing.raw} label={label} onSubmit={save}
+        onDraft={(raw) => edits.draft(recordId, field.id, raw, editing.initial, editing.expectedRevision)}
+        onCancel={() => {
+          if (write?.state === 'draft') edits.dismiss(write);
+          setEditing(null);
+          requestAnimationFrame(() => button.current?.focus());
+        }} />
     );
   }
 
-  return <button type="button" ref={button} aria-label={`Edit ${label}`} className={className} aria-disabled={!!write} onClick={start}>{displayed}</button>;
+  return <button type="button" ref={button} aria-label={`Edit ${label}`} className={className} aria-disabled={blocked} onClick={start}>{displayed}</button>;
 }

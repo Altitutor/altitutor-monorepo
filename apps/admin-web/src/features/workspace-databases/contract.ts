@@ -38,6 +38,8 @@ export const databaseOperation = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('restore-record'), id, expectedRecordRevision: version }),
   z.strictObject({ type: z.literal('set-cell'), recordId: id, fieldId: id, value: databaseCellValue, expectedRevision: version }),
   z.strictObject({ type: z.literal('save-view'), id, name, config: databaseViewConfig, ...schema }),
+  z.strictObject({ type: z.literal('rename-view'), id, name, ...schema }),
+  z.strictObject({ type: z.literal('update-view'), id, config: databaseViewConfig, ...schema }),
   z.strictObject({ type: z.literal('delete-view'), id, ...schema }),
 ]);
 

@@ -19,13 +19,15 @@ test('a published form opens as a live responses table in Files', async ({ page 
   expect(draft.ok()).toBe(true);
   const result: { form: { id: string } } = await draft.json();
   const formId = result.form.id;
-  const publish = await page.request.post(`/api/forms/${formId}/publish`);
-  expect(publish.ok()).toBe(true);
-
   await page.goto('/files', { waitUntil: 'domcontentloaded' });
   const list = page.getByRole('list', { name: 'Files list', exact: true });
   await expect(list).toBeVisible();
-  await page.getByRole('textbox', { name: /Search files/ }).fill(title);
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Search records', exact: true }).fill(title);
+  await page.getByRole('textbox', { name: 'Search records', exact: true }).press('Escape');
+  await expect(page.getByText('No matching files.')).toBeVisible();
+  const publish = await page.request.post(`/api/forms/${formId}/publish`);
+  expect(publish.ok()).toBe(true);
   await list.getByRole('button', { name: new RegExp(title) }).click();
   await expect(page).toHaveURL(new RegExp(`/files/form-responses/${formId}$`));
   await expect(page.getByRole('navigation', { name: 'Breadcrumb' })).toContainText(`${title} responses`);
@@ -45,6 +47,27 @@ test('a published form opens as a live responses table in Files', async ({ page 
   } });
   expect(submission.ok()).toBe(true);
   await expect(page.getByRole('cell', { name: answer, exact: true })).toBeVisible({ timeout: 12_000 });
+
+  const endpoint = `/api/workspace-form-responses/${formId}`;
+  const responseTable = await page.request.get(endpoint);
+  expect(responseTable.ok()).toBe(true);
+  const { rows }: { rows: { id: string; submittedAt: string }[] } = await responseTable.json();
+  expect(rows).toHaveLength(1);
+  const cursor = new URLSearchParams({ before: rows[0].submittedAt, beforeId: rows[0].id });
+  const followingPage = await page.request.get(`${endpoint}?${cursor}`);
+  expect(followingPage.ok()).toBe(true);
+  expect((await followingPage.json()).rows).toEqual([]);
+
+  const edited = await page.request.patch(`/api/forms/${formId}`, { data: {
+    blocks: [{ id: questionId, type: 'short_text', title: 'Updated wording', required: true }],
+  } });
+  expect(edited.ok()).toBe(true);
+  expect((await page.request.post(`/api/forms/${formId}/publish`)).ok()).toBe(true);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+
   await page.getByRole('button', { name: 'Open response 1', exact: true }).click();
-  await expect(page.getByRole('dialog', { name: 'Form response', exact: true })).toContainText(answer);
+  const dialog = page.getByRole('dialog', { name: 'Form response', exact: true });
+  await expect(dialog).toContainText(answer);
+  await expect(dialog).toContainText('Version 1');
+  await expect(dialog).toContainText('Comment');
 });

@@ -3,10 +3,11 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react';
 import Link from 'next/link';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, ChevronRight, Database, File, FileText, Folder as FolderIcon, FolderPlus, Plus, Upload } from 'lucide-react';
+import { ChevronDown, ChevronRight, Database, File, FileSpreadsheet, FileText, Folder as FolderIcon, FolderPlus, Plus, Upload } from 'lucide-react';
 import { Badge, Button, DataTableToolbar, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Input, entityReferenceDragProps, useToast } from '@altitutor/ui';
 import { useFolders } from '@/features/notes/api/queries';
 import { changeDatabase, createDatabase, getDatabase } from '@/features/workspace-databases/api';
+import { changeWorkbook, createWorkbook, getWorkbook } from '@/features/spreadsheets/api';
 import { useCreateFolder, useUpdateNote } from '@/features/notes/hooks/useNoteMutations';
 import type { Folder } from '@/features/notes/types';
 import { AdminPageActions } from '@/shared/components/AdminPageActions';
@@ -17,18 +18,32 @@ import { useUrlQueryParam } from '@/shared/hooks/useUrlQueryParam';
 import { useSupabaseRealtimeInvalidation } from '@/shared/hooks/useSupabaseRealtimeInvalidation';
 import { cn } from '@/shared/utils';
 import { changeWorkspaceFile, defaultWorkspaceSort, listWorkspaceItems, uploadWorkspaceFile, workspacePageSize, type WorkspaceItem, type WorkspaceSort } from '../api/files';
-import { filesWorkspaceKey, workspaceFileHref, workspaceFolderHref, workspaceDatabaseHref, workspaceFormResponsesHref } from '../constants';
+import {
+  filesWorkspaceKey, isMovableWorkspaceItemKind, workspaceFileHref, workspaceFolderHref, workspaceDatabaseHref,
+  workspaceFormResponsesHref, workspaceWorkbookHref, type MovableWorkspaceItemKind, type WorkspaceItemKind,
+} from '../constants';
 import { FolderActions } from './FolderActions';
 
 const workspaceDragType = 'application/x-altitutor-workspace-item';
-type ItemIdentity = Pick<WorkspaceItem, 'id' | 'kind'>;
+type ItemIdentity = { id: string; kind: MovableWorkspaceItemKind };
 type MoveItem = (item: ItemIdentity, folderId: string | null) => void;
 type Layout = 'list' | 'grid';
 const itemNameOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+const itemPresentation = {
+  file: { icon: File, label: 'File', href: workspaceFileHref },
+  document: { icon: FileText, label: 'Document', href: (id: string) => `/documents/${encodeURIComponent(id)}` },
+  database: { icon: Database, label: 'Database', href: workspaceDatabaseHref },
+  workbook: { icon: FileSpreadsheet, label: 'Spreadsheet', href: workspaceWorkbookHref },
+  'form-responses': { icon: Database, label: 'Form responses', href: workspaceFormResponsesHref },
+} satisfies Record<WorkspaceItemKind, { icon: typeof File; label: string; href: (id: string) => string }>;
+const nativeCreateKinds = ['database', 'workbook'] as const;
+type NativeCreateKind = typeof nativeCreateKinds[number];
 
 function FilesItem({ item, grid, onOpen }: { item: WorkspaceItem; grid: boolean; onOpen: (item: WorkspaceItem) => void }) {
-  const Icon = item.kind === 'document' ? FileText : item.kind === 'database' || item.kind === 'form-responses' ? Database : File;
-  const drag = item.kind === 'database' || item.kind === 'form-responses' ? undefined : entityReferenceDragProps({ id: item.id, type: item.kind === 'document' ? 'note' : 'workspace-file', label: item.name });
+  const { icon: Icon, label } = itemPresentation[item.kind];
+  const drag = item.kind === 'file' || item.kind === 'document'
+    ? entityReferenceDragProps({ id: item.id, type: item.kind === 'document' ? 'note' : 'workspace-file', label: item.name })
+    : undefined;
   const updated = item.updated_at ? new Date(item.updated_at).toLocaleDateString() : null;
   return (
     <button
@@ -38,7 +53,7 @@ function FilesItem({ item, grid, onOpen }: { item: WorkspaceItem; grid: boolean;
         grid ? 'min-h-24 border px-4 py-3' : 'w-full px-3 py-2',
       )}
       onClick={() => onOpen(item)}
-      {...(!item.deleted_at && item.kind !== 'form-responses' && {
+      {...(!item.deleted_at && isMovableWorkspaceItemKind(item.kind) && {
         ...drag,
         draggable: true,
         onDragStart: (event: DragEvent<HTMLButtonElement>) => {
@@ -51,7 +66,7 @@ function FilesItem({ item, grid, onOpen }: { item: WorkspaceItem; grid: boolean;
       <Icon className="size-4 shrink-0 text-muted-foreground" />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate text-sm font-medium" title={item.name}>{item.name}</span>
-        {grid && <span className="text-xs text-muted-foreground">{item.is_agent_skill ? 'Agent skill' : item.kind === 'document' ? 'Document' : item.kind === 'database' ? 'Database' : item.kind === 'form-responses' ? 'Form responses' : 'File'}</span>}
+        {grid && <span className="text-xs text-muted-foreground">{item.is_agent_skill ? 'Agent skill' : label}</span>}
       </span>
       {!grid && item.is_agent_skill && <Badge variant="secondary">Agent skill</Badge>}
       {!grid && updated && <span className="hidden shrink-0 text-xs text-muted-foreground sm:block">{updated}</span>}
@@ -74,7 +89,7 @@ function folderDropProps(folderId: string | null, onMove: MoveItem) {
       try {
         const item: unknown = JSON.parse(payload);
         if (item && typeof item === 'object' && 'id' in item && typeof item.id === 'string' &&
-          'kind' in item && (item.kind === 'file' || item.kind === 'document' || item.kind === 'database')) {
+          'kind' in item && isMovableWorkspaceItemKind(item.kind)) {
           onMove({ id: item.id, kind: item.kind }, folderId);
         }
       } catch {
@@ -169,7 +184,7 @@ export function FilesWorkspace({ folderId = null }: { folderId?: string | null }
   const moveNote = useUpdateNote();
   const createFolder = useCreateFolder();
   const [dialog, setDialog] = useState<'document' | 'folder' | null>(null);
-  const [nativeDraft, setNativeDraft] = useState<{ id: string; requestId: string } | null>(null);
+  const [nativeDraft, setNativeDraft] = useState<{ kind: NativeCreateKind; id: string; requestId: string } | null>(null);
   const [nativeName, setNativeName] = useState('');
   const [creatingNative, setCreatingNative] = useState(false);
   const [nativeError, setNativeError] = useState<string | null>(null);
@@ -183,6 +198,7 @@ export function FilesWorkspace({ folderId = null }: { folderId?: string | null }
   const uploadInput = useRef<HTMLInputElement>(null);
   const trash = trashParam === 'true';
   const folder = folders.find(({ id }) => id === folderId);
+  const nativeLabel = nativeDraft ? itemPresentation[nativeDraft.kind].label : '';
 
   useSupabaseRealtimeInvalidation({ table: 'notes_documents', queryKey: filesWorkspaceKey });
   useEffect(() => {
@@ -191,9 +207,7 @@ export function FilesWorkspace({ folderId = null }: { folderId?: string | null }
   }, [search]);
 
   function open(item: WorkspaceItem) {
-    if (item.kind === 'database') router.push(workspaceDatabaseHref(item.id));
-    else if (item.kind === 'form-responses') router.push(workspaceFormResponsesHref(item.id));
-    else router.push(item.kind === 'document' ? `/documents/${item.id}` : workspaceFileHref(item.id));
+    router.push(itemPresentation[item.kind].href(item.id));
   }
 
   function move(item: ItemIdentity, destination: string | null) {
@@ -206,6 +220,12 @@ export function FilesWorkspace({ folderId = null }: { folderId?: string | null }
             type: 'move-database', folderId: destination, expectedSchemaRevision: current.database.schemaRevision,
           }, crypto.randomUUID());
           if (result.status === 'conflict') throw new Error('This database changed. Try moving it again.');
+        } else if (item.kind === 'workbook') {
+          const current = await getWorkbook(item.id);
+          const result = await changeWorkbook(item.id, {
+            type: 'move', folderId: destination, expectedStructureRevision: current.structureRevision, requestId: crypto.randomUUID(),
+          });
+          if (result.status === 'conflict') throw new Error('This spreadsheet changed. Try moving it again.');
         } else await changeWorkspaceFile(item.id, { type: 'move', folderId: destination });
         await cache.invalidateQueries({ queryKey: filesWorkspaceKey });
         toast({ title: 'Moved to folder' });
@@ -233,11 +253,14 @@ export function FilesWorkspace({ folderId = null }: { folderId?: string | null }
       <AdminPageActions>
         <AdminPageActionButton icon={<Upload />} label="Upload files" onClick={() => uploadInput.current?.click()} />
         <AdminPageActionButton icon={<Plus />} createShortcut label="Create document" onClick={() => setDialog('document')} />
-        <AdminPageActionButton icon={<Database />} label="Create database" onClick={() => {
-          setNativeName('');
-          setNativeError(null);
-          setNativeDraft({ id: crypto.randomUUID(), requestId: crypto.randomUUID() });
-        }} />
+        {nativeCreateKinds.map((kind) => {
+          const { icon: Icon, label } = itemPresentation[kind];
+          return <AdminPageActionButton key={kind} icon={<Icon />} label={`Create ${label.toLowerCase()}`} onClick={() => {
+            setNativeName('');
+            setNativeError(null);
+            setNativeDraft({ kind, id: crypto.randomUUID(), requestId: crypto.randomUUID() });
+          }} />;
+        })}
         <AdminPageActionButton icon={<FolderPlus />} label="New folder" onClick={() => setDialog('folder')} />
       </AdminPageActions>
       <input ref={uploadInput} type="file" multiple aria-label="Upload files" className="sr-only" tabIndex={-1} onChange={(event) => {
@@ -248,7 +271,7 @@ export function FilesWorkspace({ folderId = null }: { folderId?: string | null }
       }} />
       <div className="shrink-0 px-4 py-2" data-pane-toolbar>
         <DataTableToolbar
-          viewTarget="files-workspace" searchPlaceholder="Search files, documents, databases and topics…"
+          viewTarget="files-workspace" searchPlaceholder="Search files and topics…"
           view={{
             value: layout, options: [{ value: 'list', label: 'List' }, { value: 'grid', label: 'Grid' }], onChange: setLayout,
             onPresetApply: (settings) => {
@@ -283,26 +306,34 @@ export function FilesWorkspace({ folderId = null }: { folderId?: string | null }
       </div>
       {nativeDraft && <Dialog open onOpenChange={(open) => { if (!open && !creatingNative) setNativeDraft(null); }}>
         <DialogContent>
-          <DialogHeader><DialogTitle>New database</DialogTitle><DialogDescription>Create a native database in this folder.</DialogDescription></DialogHeader>
+          <DialogHeader>
+            <DialogTitle>New {nativeLabel.toLowerCase()}</DialogTitle>
+            <DialogDescription>Create a {nativeLabel.toLowerCase()} in this folder.</DialogDescription>
+          </DialogHeader>
           <form className="space-y-4" onSubmit={async (event) => {
             event.preventDefault();
             if (!nativeName.trim() || creatingNative) return;
             setCreatingNative(true);
             setNativeError(null);
             try {
-              await createDatabase({ id: nativeDraft.id, requestId: nativeDraft.requestId, name: nativeName.trim(), folderId });
+              const name = nativeName.trim();
+              if (nativeDraft.kind === 'database') {
+                await createDatabase({ id: nativeDraft.id, requestId: nativeDraft.requestId, name, folderId });
+              } else {
+                await createWorkbook({ id: nativeDraft.id, title: name, folderId });
+              }
               await cache.invalidateQueries({ queryKey: filesWorkspaceKey });
               setNativeDraft(null);
-              router.push(workspaceDatabaseHref(nativeDraft.id));
+              router.push(itemPresentation[nativeDraft.kind].href(nativeDraft.id));
             } catch (error) {
-              setNativeError(error instanceof Error ? error.message : 'Could not create the database.');
+              setNativeError(error instanceof Error ? error.message : `Could not create the ${nativeLabel.toLowerCase()}.`);
             } finally {
               setCreatingNative(false);
             }
           }}>
-            <Input aria-label="Database name" required maxLength={160} disabled={creatingNative} value={nativeName} onChange={(event) => setNativeName(event.target.value)} />
+            <Input aria-label={`${nativeLabel} name`} required maxLength={160} disabled={creatingNative} value={nativeName} onChange={(event) => setNativeName(event.target.value)} />
             {nativeError && <p role="alert" className="text-sm text-destructive">{nativeError}</p>}
-            <Button type="submit" disabled={!nativeName.trim() || creatingNative}>Create database</Button>
+            <Button type="submit" disabled={!nativeName.trim() || creatingNative}>Create {nativeLabel.toLowerCase()}</Button>
           </form>
         </DialogContent>
       </Dialog>}
