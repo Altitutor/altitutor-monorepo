@@ -112,8 +112,9 @@ create temporary table workbook_insertion as select jsonb_build_object(
   'formulas',jsonb_build_array(jsonb_build_object(
     'sheetId',pg_temp.workbook()#>>'{sheets,0,id}','row',1,'column',1,'input','=Plan!A2'))
 ) as body;
-select throws_ok($$select pg_temp.change(121,body||'{"formulas":[]}'::jsonb) from workbook_insertion$$,
-  '22023','Workbook formula coordinates did not match','insertion requires every currently authored formula');
+select throws_ok($$select pg_temp.change(121,body||jsonb_build_object('formulas',jsonb_build_array(jsonb_build_object(
+  'sheetId',pg_temp.workbook()#>>'{sheets,1,id}','row',1,'column',1,'input','=1')))) from workbook_insertion$$,
+  '22023','Workbook formula coordinates did not match','insertion cannot rewrite an existing non-formula input');
 select is((select pg_temp.change(122,body)->>'status' from workbook_insertion),
   'saved','row insertion commits grid and formula changes together');
 select is(pg_temp.workbook()#>>'{sheets,1,rowCount}','101','the inserted row expands the durable sheet extent');

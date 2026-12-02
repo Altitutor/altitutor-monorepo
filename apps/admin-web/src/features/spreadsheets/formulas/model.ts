@@ -66,17 +66,20 @@ export function transformWorkbookFormulas(
     populateModel(model, workbook);
     const activeSheet = workbook.sheets.findIndex(({ id }) => id === sheetId);
     if (activeSheet < 0) throw new Error('Sheet is no longer available.');
+    const before = workbook.sheets.flatMap(({ id, cells }, sheet) => cells.flatMap(({ row, column, input }) =>
+      input?.startsWith('=') ? [{ sheetId: id, sheet, row, column, canonical: model.getCellContent(sheet, row, column) }] : [],
+    ));
     if (axis === 'row') model.insertRows(activeSheet, at, count);
     else model.insertColumns(activeSheet, at, count);
 
-    return workbook.sheets.flatMap(({ id, cells }, sheet) => cells.flatMap(({ row, column, input }) => {
-      if (!input?.startsWith('=')) return [];
+    return before.flatMap(({ sheetId, sheet, row, column, canonical }) => {
       const shiftedRow = sheet === activeSheet && axis === 'row' && row >= at ? row + count : row;
       const shiftedColumn = sheet === activeSheet && axis === 'column' && column >= at ? column + count : column;
       const updated = model.getCellContent(sheet, shiftedRow, shiftedColumn);
+      if (updated === canonical) return [];
       if (!updated.startsWith('=')) throw new Error('Workbook formulas could not be preserved.');
-      return [{ sheetId: id, row, column, input: updated }];
-    }));
+      return [{ sheetId, row, column, input: updated }];
+    });
   } finally {
     model.free();
   }

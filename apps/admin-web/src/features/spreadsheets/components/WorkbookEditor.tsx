@@ -5,28 +5,21 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDownToLine, Check, ChevronDown, Clipboard, Columns3, Eraser, MoreHorizontal, Plus, Rows3, Upload } from 'lucide-react';
 import {
   Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, Input,
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger, Input,
 } from '@altitutor/ui';
 import { filesWorkspaceKey } from '@/features/files-workspace/constants';
+import { useAuthStore } from '@/shared/lib/supabase/auth';
 import { usePanePageHeader } from '@/shared/hooks/usePanePageHeader';
 import { useSupabasePrivateWorkspaceInvalidation } from '@/shared/hooks/useSupabaseRealtimeInvalidation';
 import { changeWorkbook, getWorkbook } from '../api';
 import { readDelimitedCells, workbookCsvField } from '../delimited';
 import { prepareWorkbookInsertion } from '../formulas/prepareWorkbookInsertion';
 import { useWorkbookCalculation } from '../formulas/useWorkbookCalculation';
+import { readWorkbookRecovery, writeWorkbookRecovery, type WorkbookDraft } from '../recovery';
 import { exportWorkbookXlsx } from '../xlsx/exportWorkbook';
-import { workbookLimits, type WorkbookAxisInsertion, type WorkbookCellChange, type WorkbookChange, type WorkbookSheet, type WorkbookStructureChange } from '../types';
+import { workbookLimits, type WorkbookAxisInsertion, type WorkbookCellChange, type WorkbookChange, type WorkbookChangeResult, type WorkbookSheet, type WorkbookStructureChange } from '../types';
 import { WorkbookGrid, columnLabel, workbookCellKey, type CellAddress } from './WorkbookGrid';
 
-type Draft = {
-  sheetId: string;
-  gridRevision: number;
-  address: CellAddress;
-  initial: string;
-  value: string;
-  version: number;
-  inline: boolean;
-};
 type DialogMode = 'rename-workbook' | 'rename-sheet' | 'delete-sheet' | 'trash';
 type DialogTarget = { mode: DialogMode; sheetId: string; expectedStructureRevision: number };
 
@@ -51,19 +44,37 @@ function readCellAddress(value: string, sheet: WorkbookSheet): CellAddress | nul
 }
 
 export function WorkbookEditor({ id }: { id: string }) {
-  const workbookKey = useMemo(() => ['workspace-workbook', id] as const, [id]);
+  const userId = useAuthStore((state) => state.user?.id ?? null);
+  return <WorkbookEditorSession key={userId ?? 'loading'} id={id} userId={userId} />;
+}
+
+function WorkbookEditorSession({ id, userId }: { id: string; userId: string | null }) {
+  const workbookKey = useMemo(() => ['workspace-workbook', userId, id] as const, [id, userId]);
+  const storageKey = userId ? `admin-workbook-recovery-v1:${userId}:${id}` : null;
+  const [initialRecovery] = useState(() => readWorkbookRecovery(storageKey));
+  const [recoveredRequest, setRecoveredRequest] = useState(initialRecovery.request);
+  const localRecovery = useRef(initialRecovery);
   const cache = useQueryClient();
-  const snapshot = useQuery({ queryKey: workbookKey, queryFn: ({ signal }) => getWorkbook(id, signal) });
+  const snapshot = useQuery({ queryKey: workbookKey, enabled: Boolean(userId), queryFn: ({ signal }) => getWorkbook(id, signal) });
   const workbook = snapshot.data;
   useSupabasePrivateWorkspaceInvalidation(`workspace-workbook:${id}`, workbookKey);
-  const [selectedSheetId, setSelectedSheetId] = useState<string>();
+  const [selectedSheetId, setSelectedSheetId] = useState(
+    initialRecovery.draft?.sheetId ?? (initialRecovery.request?.type === 'edit-cells' ? initialRecovery.request.sheetId : undefined),
+  );
   const sheet = workbook?.sheets.find((candidate) => candidate.id === selectedSheetId) ?? workbook?.sheets[0];
   const calculation = useWorkbookCalculation(workbook?.deletedAt ? undefined : workbook);
-  const [selection, setAddress] = useState(firstCell);
+  const [selection, setAddress] = useState(initialRecovery.draft?.address ?? firstCell);
   const address = sheet ? {
     row: Math.min(selection.row, sheet.rowCount), column: Math.min(selection.column, sheet.columnCount),
   } : firstCell;
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const [draft, setDraftState] = useState<WorkbookDraft | null>(initialRecovery.draft && { ...initialRecovery.draft, inline: false });
+  const [reviewedConflict, setReviewedConflict] = useState<WorkbookChangeResult | null>(null);
+
+  function setDraft(next: WorkbookDraft | null) {
+    setDraftState(next);
+    localRecovery.current = { ...localRecovery.current, draft: next && next.initial !== next.value ? next : null };
+    writeWorkbookRecovery(storageKey, localRecovery.current);
+  }
   const [message, setMessage] = useState<string | null>(null);
   const [dialog, setDialog] = useState<DialogTarget | null>(null);
   const [exportingExcel, setExportingExcel] = useState(false);
@@ -76,7 +87,11 @@ export function WorkbookEditor({ id }: { id: string }) {
     mutationFn: (change: WorkbookChange) => changeWorkbook(id, change),
     onSuccess: async (result, change) => {
       if (result.status === 'saved') {
-        setDraft(null);
+        localRecovery.current = { draft: null, request: null };
+        if (readWorkbookRecovery(storageKey).request?.requestId === change.requestId) {
+          writeWorkbookRecovery(storageKey, localRecovery.current);
+        }
+        setDraftState(null);
         setDialog(null);
         if (change.type === 'add-sheet' && result.sheetId) {
           setSelectedSheetId(result.sheetId);
@@ -92,7 +107,8 @@ export function WorkbookEditor({ id }: { id: string }) {
   });
 
   const conflict = attempt.data?.status === 'conflict' ? attempt.data : null;
-  const paused = Boolean(conflict || attempt.error);
+  const paused = Boolean(conflict || attempt.error || recoveredRequest);
+  const pendingChange = attempt.variables ?? recoveredRequest;
   const disabled = Boolean(!workbook || workbook.deletedAt || attempt.isPending || preparing || paused);
   const cells = useMemo(() => new Map(sheet?.cells.map((cell) => [workbookCellKey(cell), cell])), [sheet]);
   const values = useMemo(() => sheet
@@ -104,6 +120,7 @@ export function WorkbookEditor({ id }: { id: string }) {
   const currentInput = cells.get(workbookCellKey(address))?.input ?? '';
   const dirty = Boolean(draft && draft.value !== draft.initial);
   const structuralDisabled = disabled || dirty;
+  const hasFormulas = workbook?.sheets.some(({ cells }) => cells.some(({ input }) => input?.startsWith('='))) ?? false;
   const unsaved = dirty || attempt.isPending || paused;
   useEffect(() => {
     if (!unsaved) return;
@@ -115,6 +132,9 @@ export function WorkbookEditor({ id }: { id: string }) {
   function save(change: WorkbookChange) {
     if (requestActive.current) return;
     requestActive.current = true;
+    localRecovery.current = { ...localRecovery.current, request: change };
+    writeWorkbookRecovery(storageKey, localRecovery.current);
+    setRecoveredRequest(null);
     setMessage(null);
     attempt.mutate(change);
   }
@@ -149,7 +169,9 @@ export function WorkbookEditor({ id }: { id: string }) {
   }
 
   function discardAttempt() {
+    localRecovery.current = { ...localRecovery.current, request: null };
     setDraft(null);
+    setRecoveredRequest(null);
     setMessage(null);
     attempt.reset();
   }
@@ -158,7 +180,7 @@ export function WorkbookEditor({ id }: { id: string }) {
     const previous = attempt.variables;
     if (!conflict || !workbook || !sheet || previous?.type !== 'edit-cells' || conflict.reason !== 'cells'
       || previous.sheetId !== sheet.id || previous.expectedGridRevision !== sheet.gridRevision
-      || workbook.revision < conflict.revision) return;
+      || workbook.revision < conflict.revision || reviewedConflict !== conflict) return;
     const seenVersions = new Map(conflict.cells.map((cell) => [workbookCellKey(cell), cell.version]));
     const changes = previous.changes.map((cell) => ({
       ...cell, expectedVersion: seenVersions.get(workbookCellKey(cell)) ?? cell.expectedVersion,
@@ -185,8 +207,12 @@ export function WorkbookEditor({ id }: { id: string }) {
     setMessage(null);
     try {
       const formulas = await prepareWorkbookInsertion(workbook, insertion);
-      structure({ type: 'insert-axis', ...insertion, formulas, expectedWorkbookRevision: workbook.revision,
-        expectedStructureRevision: workbook.structureRevision });
+      const change = { type: 'insert-axis', ...insertion, formulas, expectedWorkbookRevision: workbook.revision,
+        expectedStructureRevision: workbook.structureRevision } satisfies WorkbookStructureChange;
+      if (new TextEncoder().encode(JSON.stringify(change)).length > 2_200_000) {
+        throw new Error('This insertion would update too many formula bytes. Try a smaller part of the sheet.');
+      }
+      structure(change);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Could not insert. Try again.');
     } finally {
@@ -249,7 +275,7 @@ export function WorkbookEditor({ id }: { id: string }) {
   }
 
   function exportCsv() {
-    if (!sheet || !workbook) return;
+    if (!sheet || !workbook || calculation.status !== 'calculated') return;
     const content = sheet.cells.filter(({ input }) => input !== null);
     const lastRow = Math.max(0, ...content.map(({ row }) => row));
     const lastColumn = Math.max(0, ...content.map(({ column }) => column));
@@ -295,7 +321,7 @@ export function WorkbookEditor({ id }: { id: string }) {
                 Rename workbook
               </DropdownMenuItem>
               <DropdownMenuItem disabled={structuralDisabled} onSelect={() => csvInput.current?.click()}><Upload className="size-4" /> Import CSV</DropdownMenuItem>
-              <DropdownMenuItem disabled={calculation.status === 'calculating'} onSelect={exportCsv}>
+              <DropdownMenuItem disabled={calculation.status !== 'calculated'} onSelect={exportCsv}>
                 <ArrowDownToLine className="size-4" /> Export CSV
               </DropdownMenuItem>
               <DropdownMenuItem disabled={exportingExcel || attempt.isPending} onSelect={() => void downloadExcel()}>
@@ -374,7 +400,7 @@ export function WorkbookEditor({ id }: { id: string }) {
             </form>
           </div>
           {calculation.status === 'error' && <p role="alert" className="shrink-0 border-b px-3 py-2 text-sm text-muted-foreground">
-            Could not calculate this workbook. Showing saved inputs.
+            Could not calculate this workbook. CSV export needs calculated values.
           </p>}
           <WorkbookGrid key={sheet.id} sheetName={sheet.name} rowCount={sheet.rowCount} columnCount={sheet.columnCount}
             values={values} address={address} disabled={disabled}
@@ -409,7 +435,7 @@ export function WorkbookEditor({ id }: { id: string }) {
                 Sheet actions <ChevronDown className="size-4" />
               </Button></DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={() => openDialog('rename-sheet')}>Rename sheet</DropdownMenuItem>
+                <DropdownMenuItem disabled={hasFormulas} onSelect={() => openDialog('rename-sheet')}>Rename sheet</DropdownMenuItem>
                 <DropdownMenuItem disabled={sheet.rowCount === workbookLimits.rows}
                   onSelect={() => void insertAxis('row', address.row + 1)}>Insert row below</DropdownMenuItem>
                 <DropdownMenuItem disabled={sheet.columnCount === workbookLimits.columns}
@@ -419,35 +445,60 @@ export function WorkbookEditor({ id }: { id: string }) {
                 <DropdownMenuItem disabled={sheet.columnCount === workbookLimits.columns}
                   onSelect={() => void insertAxis('column', sheet.columnCount + 1)}>Append column</DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem className="text-destructive focus:text-destructive" disabled={workbook.sheets.length <= 1} onSelect={() => openDialog('delete-sheet')}>
+                <DropdownMenuItem className="text-destructive focus:text-destructive" disabled={hasFormulas || workbook.sheets.length <= 1} onSelect={() => openDialog('delete-sheet')}>
                   Delete sheet
                 </DropdownMenuItem>
+                {hasFormulas && <DropdownMenuLabel className="max-w-56 whitespace-normal text-xs font-normal text-muted-foreground">
+                  Clear workbook formulas before renaming or deleting sheets.
+                </DropdownMenuLabel>}
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
         </>
       )}
+      {conflict?.reason === 'cells' && pendingChange?.type === 'edit-cells' && <section
+        aria-label="Review cell conflicts" className="shrink-0 border-t px-3 py-2 text-sm">
+        <p className="pb-2" role="alert">Someone saved values in {conflict.cells.length} of these cells. Review the saved and pending values before reapplying.</p>
+        <div className="max-h-[min(14rem,30vh)] overflow-auto rounded border" tabIndex={0}>
+          <table className="w-full table-fixed text-left text-xs">
+            <thead className="sticky top-0 bg-muted"><tr>
+              <th scope="col" className="w-16 p-2">Cell</th><th scope="col" className="p-2">Saved value</th><th scope="col" className="p-2">Your edit</th>
+            </tr></thead>
+            <tbody>{conflict.cells.map((cell) => {
+              const edit = pendingChange.changes.find((candidate) => workbookCellKey(candidate) === workbookCellKey(cell));
+              return <tr key={workbookCellKey(cell)} className="border-t align-top">
+                <th scope="row" className="p-2 font-mono">{cellLabel(cell)}</th>
+                <td className="whitespace-pre-wrap break-all p-2">{cell.input ?? '(blank)'}</td>
+                <td className="whitespace-pre-wrap break-all p-2">{edit?.input ?? '(clear cell)'}</td>
+              </tr>;
+            })}</tbody>
+          </table>
+        </div>
+        <label className="mt-2 flex items-center gap-2 text-xs">
+          <input type="checkbox" checked={reviewedConflict === conflict}
+            onChange={(event) => setReviewedConflict(event.target.checked ? conflict : null)} />
+          I reviewed the saved values for all conflicting cells.
+        </label>
+      </section>}
       {(message || paused) && <div className="flex shrink-0 flex-wrap items-center gap-2 border-t p-3 text-sm" role={paused ? 'alert' : 'status'}>
-        <p className="mr-auto">{conflict?.reason === 'cells' ? 'Someone saved one of these cells. Review the latest value before saving your edit.'
-          : conflict ? 'This workbook changed before your edit could be applied.' : attempt.error?.message ?? message}</p>
-        {conflict?.reason === 'cells' && conflict.cells.slice(0, 3).map((cell) => (
-          <span key={workbookCellKey(cell)} className="max-w-full truncate rounded bg-muted px-2 py-1 font-mono text-xs">
-            {cellLabel(cell)} saved value: {cell.input ?? '(blank)'}
-          </span>
-        ))}
-        {paused && attempt.variables?.type === 'edit-cells' && (
+        <p className="mr-auto">{message ?? (recoveredRequest ? 'An unfinished workbook save was recovered. Retry it with its original versions or discard it.'
+          : conflict?.reason === 'cells' ? 'Changes not saved.'
+          : conflict ? 'This workbook changed before your edit could be applied.' : attempt.error?.message)}</p>
+        {paused && pendingChange?.type === 'edit-cells' && (
           <Button type="button" size="sm" variant="ghost" onClick={() => {
-            const change = attempt.variables;
-            if (change?.type !== 'edit-cells') return;
-            void navigator.clipboard.writeText(change.changes.map(({ input }) => input ?? '').join('\n'))
-              .then(() => setMessage('Unsaved values copied.')).catch(() => setMessage('Could not copy unsaved values.'));
-          }}>Copy unsaved values</Button>
+            const target = workbook?.sheets.find(({ id }) => id === pendingChange.sheetId)?.name ?? pendingChange.sheetId;
+            const field = (value: string) => /["\t\r\n]/u.test(value) ? '"' + value.replaceAll('"', '""') + '"' : value;
+            const clipboard = [['Sheet', 'Cell', 'Value'], ...pendingChange.changes.map((cell) => [target, cellLabel(cell), cell.input ?? '(clear cell)'])]
+              .map((row) => row.map(field).join('\t')).join('\n');
+            void navigator.clipboard.writeText(clipboard).then(() => setMessage('Unsaved edits and cell addresses copied.'))
+              .catch(() => setMessage('Could not copy unsaved edits.'));
+          }}>Copy unsaved edits</Button>
         )}
-        {conflict?.reason === 'cells' && sheet?.gridRevision === (attempt.variables?.type === 'edit-cells' ? attempt.variables.expectedGridRevision : null)
-          && <Button type="button" size="sm" variant="outline" disabled={!workbook || workbook.revision < conflict.revision} onClick={saveMine}>Save mine</Button>}
-        {attempt.error && attempt.variables && <Button type="button" size="sm" variant="outline" onClick={() => {
-          if (attempt.variables) save(attempt.variables);
-        }}>Retry</Button>}
+        {conflict?.reason === 'cells' && pendingChange?.type === 'edit-cells' && sheet?.gridRevision === pendingChange.expectedGridRevision
+          && <Button type="button" size="sm" variant="outline" disabled={!workbook || workbook.revision < conflict.revision || reviewedConflict !== conflict}
+            onClick={saveMine}>Save mine</Button>}
+        {(attempt.error || recoveredRequest) && pendingChange && <Button type="button" size="sm" variant="outline"
+          onClick={() => save(pendingChange)}>Retry</Button>}
         {paused && <Button type="button" size="sm" variant="ghost" onClick={discardAttempt}>Discard edit</Button>}
       </div>}
       <input ref={csvInput} hidden type="file" accept=".csv,text/csv" onChange={(event) => {

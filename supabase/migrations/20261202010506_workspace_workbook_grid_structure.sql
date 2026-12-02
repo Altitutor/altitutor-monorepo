@@ -12,8 +12,8 @@ from (
   from workspace_workbook_private.cells c group by c.sheet_id
 ) extents where extents.sheet_id = s.id;
 
--- The caller holds the workbook lock and supplies a complete set of formula values transformed
--- from the specified workbook revision. Positions here are the positions before the insertion.
+-- The caller locks the workbook and checks the exact snapshot used to produce these changed
+-- formulas. Unchanged values retain their authored text. Positions are recorded before insertion.
 create function workspace_workbook_private.insert_axis(
   p_workbook_id uuid, p_sheet workspace_workbook_private.sheets, p_change jsonb, p_revision bigint
 ) returns void language plpgsql set search_path = '' as $$
@@ -57,13 +57,9 @@ begin
   ) then
     raise exception 'Specify the workbook formulas after insertion' using errcode = '22023';
   end if;
-  -- Compare both sets. Duplicate coordinates, missing formulas, and changes to non-formula
-  -- values fail before any writes. Independent edits made since calculation also fail at the caller.
-  if jsonb_array_length(formulas) is distinct from (
-    select count(*) from workspace_workbook_private.cells c
-    join workspace_workbook_private.sheets s on s.id = c.sheet_id
-    where s.workbook_id = p_workbook_id and left(c.input, 1) = '='
-  ) or exists (
+  -- Only existing formula coordinates may be rewritten. Duplicate coordinates and changes to
+  -- other inputs fail before writes. Concurrent edits to any sheet fail the caller's revision check.
+  if exists (
     select 1 from jsonb_to_recordset(formulas) f("sheetId" uuid, "row" integer, "column" integer, input text)
     left join workspace_workbook_private.sheets s on s.id = f."sheetId" and s.workbook_id = p_workbook_id
     left join workspace_workbook_private.cells c on c.sheet_id = s.id
