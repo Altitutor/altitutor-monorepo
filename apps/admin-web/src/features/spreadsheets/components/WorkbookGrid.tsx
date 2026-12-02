@@ -3,7 +3,12 @@
 import { useCallback, useEffect, useEffectEvent, useId, useRef, type KeyboardEvent, type RefObject } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { cn } from '@/shared/utils';
-import { cellLabel, columnLabel, rangeBounds, singleCell, workbookCellKey, type CellAddress, type CellRange } from '../selection';
+import {
+  cellCommitOffset, cellLabel, columnLabel, formulaReferenceShortcuts, rangeBounds, singleCell, workbookCellKey,
+  type CellAddress, type CellRange,
+} from '../selection';
+
+type SelectionDrag = { anchor: CellAddress; reference: boolean; referenceInFormulaBar?: boolean };
 
 type WorkbookGridProps = {
   sheetName: string;
@@ -15,15 +20,16 @@ type WorkbookGridProps = {
   viewport: RefObject<HTMLDivElement | null>;
   editor: RefObject<HTMLInputElement | null>;
   formulaEditor: RefObject<HTMLInputElement | null>;
+  formulaReferenceHintId: string;
   disabled?: boolean;
   inlineDraft: { address: CellAddress; value: string } | null;
   onDraftChange: (value: string) => void;
-  onCommit: (advance?: boolean) => boolean;
+  onCommit: (offset?: CellAddress) => boolean;
   onCancel: () => void;
   onPaste: (text: string) => void;
   onCopy: () => string;
   onSelect: (selection: CellRange, extend: boolean) => boolean;
-  onReference: (range: CellRange, extending: boolean) => boolean;
+  onReference: (range: CellRange, extending: boolean, moveToFormulaBar?: boolean) => boolean;
   onReferenceKey: (event: KeyboardEvent<HTMLInputElement>) => void;
   shouldKeepDraft: (target: EventTarget | null) => boolean;
   onEdit: (address: CellAddress, startWith?: string) => void;
@@ -60,11 +66,11 @@ function referenceOutline(cell: CellAddress, bounds: ReturnType<typeof rangeBoun
 }
 
 export function WorkbookGrid({
-  sheetName, rowCount, columnCount, values, selection, referenceRange, viewport, editor, formulaEditor, disabled, inlineDraft,
+  sheetName, rowCount, columnCount, values, selection, referenceRange, viewport, editor, formulaEditor, formulaReferenceHintId, disabled, inlineDraft,
   onDraftChange, onCommit, onCancel, onPaste, onCopy, onSelect, onReference, onReferenceKey, shouldKeepDraft, onEdit, onClear,
 }: WorkbookGridProps) {
   const id = useId();
-  const drag = useRef<{ anchor: CellAddress; reference: boolean } | null>(null);
+  const drag = useRef<SelectionDrag | null>(null);
   const suppressEdit = useRef(false);
   const { anchor: address, extent } = selection;
   const bounds = rangeBounds(selection);
@@ -104,8 +110,12 @@ export function WorkbookGrid({
     columns.scrollToIndex(scrollTarget.column - 1, { align: 'auto' });
   }, [scrollTarget.column, scrollTarget.row, columns, rows]);
 
-  const extendScrolledSelection = useEffectEvent((anchor: CellAddress, target: CellAddress) => {
-    if (target.row !== extent.row || target.column !== extent.column) onSelect({ anchor, extent: target }, true);
+  const extendScrolledSelection = useEffectEvent((gesture: SelectionDrag, target: CellAddress, moveToFormulaBar: boolean) => {
+    const previous = gesture.reference ? referenceRange?.extent : extent;
+    if (target.row === previous?.row && target.column === previous.column && !moveToFormulaBar) return;
+    const range = { anchor: gesture.anchor, extent: target };
+    if (gesture.reference) onReference(range, true, true);
+    else onSelect(range, true);
   });
 
   useEffect(() => {
@@ -116,19 +126,25 @@ export function WorkbookGrid({
       frame = undefined;
       const grid = viewport.current;
       const selectionDrag = drag.current;
-      if (!grid || !selectionDrag || selectionDrag.reference || !pointer) return;
+      if (!grid || !selectionDrag || !pointer) return;
       const rectangle = grid.getBoundingClientRect();
       const x = pointer.clientX - rectangle.left;
       const y = pointer.clientY - rectangle.top;
-      const left = grid.scrollLeft;
-      const top = grid.scrollTop;
-      grid.scrollLeft += edgeScroll(x, rowHeaderSize, grid.clientWidth);
-      grid.scrollTop += edgeScroll(y, columnHeaderSize, grid.clientHeight);
-      if (grid.scrollLeft === left && grid.scrollTop === top) return;
-      extendScrolledSelection(selectionDrag.anchor, {
-        row: cellAtPointer(y, grid.clientHeight, grid.scrollTop, columnHeaderSize, rowSize, rowCount),
-        column: cellAtPointer(x, grid.clientWidth, grid.scrollLeft, rowHeaderSize, columnSize, columnCount),
-      });
+      const nextLeft = Math.max(0, Math.min(grid.scrollWidth - grid.clientWidth,
+        grid.scrollLeft + edgeScroll(x, rowHeaderSize, grid.clientWidth)));
+      const nextTop = Math.max(0, Math.min(grid.scrollHeight - grid.clientHeight,
+        grid.scrollTop + edgeScroll(y, columnHeaderSize, grid.clientHeight)));
+      if (nextLeft === grid.scrollLeft && nextTop === grid.scrollTop) return;
+
+      // Keep formula focus outside the virtualized cells before they scroll away.
+      const moveToFormulaBar = selectionDrag.reference && !selectionDrag.referenceInFormulaBar;
+      if (moveToFormulaBar) selectionDrag.referenceInFormulaBar = true;
+      extendScrolledSelection(selectionDrag, {
+        row: cellAtPointer(y, grid.clientHeight, nextTop, columnHeaderSize, rowSize, rowCount),
+        column: cellAtPointer(x, grid.clientWidth, nextLeft, rowHeaderSize, columnSize, columnCount),
+      }, moveToFormulaBar);
+      grid.scrollLeft = nextLeft;
+      grid.scrollTop = nextTop;
       frame = window.requestAnimationFrame(scrollWhileDragging);
     }
 
@@ -140,7 +156,7 @@ export function WorkbookGrid({
     }
 
     function trackPointer(event: MouseEvent) {
-      if (!drag.current || drag.current.reference) return;
+      if (!drag.current) return;
       if (!(event.buttons & 1)) { stopDrag(); return; }
       pointer = event;
       if (frame === undefined) frame = window.requestAnimationFrame(scrollWhileDragging);
@@ -287,7 +303,7 @@ export function WorkbookGrid({
                   onMouseEnter={(event) => {
                     if (!drag.current || !(event.buttons & 1)) return;
                     const next = { anchor: drag.current.anchor, extent: current };
-                    if (drag.current.reference) onReference(next, true);
+                    if (drag.current.reference) onReference(next, true, drag.current.referenceInFormulaBar);
                     else onSelect(next, true);
                   }}
                   onClick={(event) => {
@@ -298,7 +314,8 @@ export function WorkbookGrid({
                   {editing ? (
                     <input aria-label={`Edit ${cellLabel(current)}`} value={inlineDraft.value}
                       ref={focusEditor}
-                      aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight"
+                      aria-keyshortcuts={formulaReferenceShortcuts}
+                      aria-describedby={formulaReferenceHintId}
                       className="h-full w-full min-w-0 bg-background px-2 outline-none" readOnly={disabled}
                       onClick={(event) => event.stopPropagation()}
                       onDoubleClick={(event) => event.stopPropagation()}
@@ -312,9 +329,10 @@ export function WorkbookGrid({
                         if (event.nativeEvent.isComposing) return;
                         onReferenceKey(event);
                         if (event.defaultPrevented) return;
-                        if (event.key === 'Enter' && !disabled) {
+                        const offset = cellCommitOffset(event);
+                        if (offset && !disabled) {
                           event.preventDefault();
-                          if (onCommit(true)) focusGrid();
+                          if (onCommit(offset)) focusGrid();
                         } else if (event.key === 'Escape' && !disabled) {
                           event.preventDefault();
                           onCancel();

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDownToLine, Check, ChevronDown, Clipboard, Columns3, Eraser, Pencil, Plus, RotateCcw, Rows3, Trash2, Upload } from 'lucide-react';
 import {
@@ -21,7 +21,10 @@ import { useWorkbookCalculation } from '../formulas/useWorkbookCalculation';
 import { readWorkbookRecovery, writeWorkbookRecovery, type WorkbookDraft } from '../recovery';
 import { exportWorkbookXlsx } from '../xlsx/exportWorkbook';
 import { workbookLimits, type WorkbookAxisInsertion, type WorkbookCellChange, type WorkbookChange, type WorkbookChangeResult, type WorkbookFormulaOperation, type WorkbookSheet, type WorkbookStructureChange } from '../types';
-import { cellLabel, formatFormulaReference, formulaReferenceSpan, rangeBounds, singleCell, workbookCellKey, type CellAddress, type CellRange, type FormulaSpan } from '../selection';
+import {
+  cellCommitOffset, cellLabel, formatFormulaReference, formulaReferenceShortcuts, formulaReferenceSpan, rangeBounds, singleCell, workbookCellKey,
+  type CellAddress, type CellRange, type FormulaSpan,
+} from '../selection';
 import { WorkbookGrid } from './WorkbookGrid';
 
 type DialogMode = 'rename-workbook' | 'rename-sheet' | 'delete-sheet' | 'trash';
@@ -78,6 +81,7 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
   const gridElement = useRef<HTMLDivElement>(null);
   const inlineEditor = useRef<HTMLInputElement>(null);
   const formulaEditor = useRef<HTMLInputElement>(null);
+  const formulaReferenceHintId = useId();
   const sheetTabs = useRef<HTMLElement>(null);
   const replacedReference = useRef<(FormulaSpan & { text: string; prefix: string; suffix: string }) | null>(null);
   const [pickedRange, setPickedRange] = useState<{ sheetId: string; range: CellRange } | null>(null);
@@ -175,7 +179,7 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
       changes, requestId: crypto.randomUUID() });
   }
 
-  function applyDraft(advance = false) {
+  function applyDraft(offset?: CellAddress) {
     if (!draft) return true;
     if (disabled || requestActive.current) return false;
     if (draft.value.includes('\0') || new TextEncoder().encode(draft.value).length > workbookLimits.inputBytes) {
@@ -187,12 +191,14 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
       changes: [{ ...draft.address, input: draft.value || null, expectedVersion: draft.version }], requestId: crypto.randomUUID() });
     replacedReference.current = null;
     setPickedRange(null);
-    if (advance) {
+    if (offset) {
       const origin = workbook?.sheets.find((candidate) => candidate.id === draft.sheetId);
       if (origin) {
-        const next = singleCell({ row: Math.min(draft.address.row + 1, origin.rowCount), column: draft.address.column });
         setSelectedSheetId(origin.id);
-        setSelection(next);
+        setSelection(singleCell({
+          row: Math.max(1, Math.min(draft.address.row + offset.row, origin.rowCount)),
+          column: Math.max(1, Math.min(draft.address.column + offset.column, origin.columnCount)),
+        }));
       }
     }
     return true;
@@ -242,27 +248,27 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
     const reference = formatFormulaReference(range, sheet.name, draft.sheetId !== sheet.id);
     const value = prefix + reference + suffix;
     const caret = span.start + reference.length;
-    replacedReference.current = { start: span.start, end: caret, text: value, prefix, suffix };
+    const replacement = { start: span.start, end: caret, text: value, prefix, suffix };
+    replacedReference.current = replacement;
     setPickedRange({ sheetId: sheet.id, range });
     const inline = draft.inline && !moveToFormulaBar;
+    if (draft.inline && moveToFormulaBar) formulaEditor.current?.focus({ preventScroll: true });
     setDraft({ ...draft, inline, value });
     window.requestAnimationFrame(() => {
-      if (replacedReference.current?.text === value) focusFormulaCaret(inline ? inlineEditor.current : formulaEditor.current, caret);
+      if (replacedReference.current === replacement) focusFormulaCaret(inline ? inlineEditor.current : formulaEditor.current, caret);
     });
     return true;
   }
 
   function handleReferenceKey(event: KeyboardEvent<HTMLInputElement>) {
-    if (!sheet || event.nativeEvent.isComposing || !getFormulaSpan()) return;
-    if (event.key === 'Tab' && !event.shiftKey && event.currentTarget === inlineEditor.current) {
-      const firstTab = sheetTabs.current?.querySelector<HTMLButtonElement>('button:not(:disabled)');
-      if (firstTab) {
-        event.preventDefault();
-        firstTab.focus();
-      }
+    if (!workbook || !sheet || event.nativeEvent.isComposing || !event.altKey || event.metaKey || event.ctrlKey || !getFormulaSpan()) return;
+    if (!event.shiftKey && (event.key === 'PageUp' || event.key === 'PageDown')) {
+      const index = workbook.sheets.findIndex((candidate) => candidate.id === sheet.id);
+      const nextSheet = workbook.sheets[index + (event.key === 'PageUp' ? -1 : 1)];
+      event.preventDefault();
+      if (nextSheet) activateSheet(nextSheet.id);
       return;
     }
-    if (!event.altKey || event.metaKey || event.ctrlKey) return;
     const previous = pickedRange?.sheetId === sheet.id ? pickedRange.range : singleCell(selection.extent);
     const { row, column } = previous.extent;
     const offsets: Record<string, CellAddress> = {
@@ -536,7 +542,7 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
             <form className="flex min-w-0 flex-1 items-center gap-2" onSubmit={(event) => { event.preventDefault(); applyDraft(); }}>
               <span aria-hidden="true" className="px-1 font-serif text-sm italic text-muted-foreground">fx</span>
               <Input ref={formulaEditor} aria-label="Formula or value" className="h-8 min-w-0 flex-1 font-mono" value={draft?.value ?? currentInput}
-                readOnly={disabled} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight"
+                readOnly={disabled} aria-keyshortcuts={formulaReferenceShortcuts} aria-describedby={formulaReferenceHintId}
                 onFocus={() => {
                   if (!draft) startDraft(address, false);
                   else if (draft.inline) setDraft({ ...draft, inline: false });
@@ -547,19 +553,21 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
                 }}
                 onKeyDown={(event) => {
                   handleReferenceKey(event);
-                  if (event.defaultPrevented) return;
+                  if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+                  const offset = cellCommitOffset(event);
                   if (event.key === 'Escape' && !paused && !attempt.isPending) {
                     event.preventDefault();
                     cancelDraft();
                     window.requestAnimationFrame(() => gridElement.current?.focus({ preventScroll: true }));
-                  }
-                  if (event.key === 'Enter') {
+                  } else if (offset && !disabled && (event.key !== 'Tab' || dirty)) {
                     event.preventDefault();
-                    if (!event.nativeEvent.isComposing && applyDraft(true)) {
-                      window.requestAnimationFrame(() => gridElement.current?.focus({ preventScroll: true }));
-                    }
+                    if (applyDraft(offset)) window.requestAnimationFrame(() => gridElement.current?.focus({ preventScroll: true }));
                   }
                 }} />
+              <span id={formulaReferenceHintId} className={draft?.value.startsWith('=') && workbook.sheets.length > 1
+                ? 'sr-only shrink-0 text-xs text-muted-foreground lg:not-sr-only' : 'sr-only'}>
+                Alt+Page Up or Alt+Page Down to pick a reference on another sheet
+              </span>
               <Button type="submit" variant="ghost" size="icon" className="size-8" aria-label="Apply cell value"
                 disabled={disabled || !draft || draft.value === draft.initial}><Check className="size-4" /></Button>
             </form>
@@ -569,7 +577,7 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
           </p>}
           <WorkbookGrid key={sheet.id} sheetName={sheet.name} rowCount={sheet.rowCount} columnCount={sheet.columnCount}
             values={values} selection={selection} disabled={disabled} viewport={gridElement}
-            editor={inlineEditor} formulaEditor={formulaEditor}
+            editor={inlineEditor} formulaEditor={formulaEditor} formulaReferenceHintId={formulaReferenceHintId}
             referenceRange={pickedRange?.sheetId === sheet.id ? pickedRange.range : undefined}
             inlineDraft={draft?.inline && draft.sheetId === sheet.id ? draft : null}
             onDraftChange={updateDraft}

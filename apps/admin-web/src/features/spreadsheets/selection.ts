@@ -14,6 +14,16 @@ export const cellLabel = ({ row, column }: CellAddress) => `${columnLabel(column
 export const workbookCellKey = ({ row, column }: CellAddress) => `${row}:${column}`;
 export const singleCell = (address: CellAddress): CellRange => ({ anchor: address, extent: address });
 
+export const formulaReferenceShortcuts = 'Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight Alt+PageUp Alt+PageDown';
+
+export function cellCommitOffset(event: Pick<KeyboardEvent, 'key' | 'shiftKey' | 'altKey' | 'ctrlKey' | 'metaKey'>): CellAddress | null {
+  if (event.altKey || event.ctrlKey || event.metaKey) return null;
+  const step = event.shiftKey ? -1 : 1;
+  if (event.key === 'Enter') return { row: step, column: 0 };
+  if (event.key === 'Tab') return { row: 0, column: step };
+  return null;
+}
+
 export function rangeBounds({ anchor, extent }: CellRange) {
   return {
     firstRow: Math.min(anchor.row, extent.row),
