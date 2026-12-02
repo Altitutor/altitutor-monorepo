@@ -8,10 +8,9 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
   AlertDialogTrigger, Button, Input, Label, Popover, PopoverContent, PopoverTrigger,
-  SearchableSelectFieldTrigger, SearchableSelectInline, Table, TableBody, TableCell,
+  SearchableSelect, SearchableSelectFieldTrigger, SearchableSelectInline, Table, TableBody, TableCell,
   TableHead, TableHeader, TableRow,
 } from '@altitutor/ui';
-import { insetAdminPageHeaderClass } from '@/shared/components/adminPageHeaderStyle';
 import {
   applySubjectRollover, previewSubjectRollover, type SubjectRolloverChoice,
   type RolloverSubject, type SubjectRolloverRow,
@@ -22,9 +21,9 @@ const currentYear = () => Number(new Intl.DateTimeFormat('en-AU', {
 }).format(new Date()));
 
 const rowKey = (row: SubjectRolloverRow) => `${row.studentId}/${row.sourceSubjectId ?? ''}`;
-const selectClassName = 'h-9 rounded-md border border-input bg-background px-3 text-sm';
 
 type SubjectDecision = RolloverSubject[] | 'skip';
+type RolloverFilter = { id: 'all' | 'choices' | 'unmatched'; label: string };
 
 function RolloverSubjectPicker({
   row, decision, disabled, onChange,
@@ -89,7 +88,7 @@ export function SubjectRolloverPage() {
   const [plan, setPlan] = useState<{ year: number; rows: SubjectRolloverRow[] } | null>(null);
   const [decisions, setDecisions] = useState<Record<string, SubjectDecision>>({});
   const [studentFilter, setStudentFilter] = useState('');
-  const [filter, setFilter] = useState('all');
+  const [filter, setFilter] = useState<RolloverFilter['id']>('all');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState('');
@@ -102,6 +101,12 @@ export function SubjectRolloverPage() {
     return !row.appliedSubjects.length && row.nextSubjects.length > 0 && decision !== 'skip' && !decision.length;
   };
   const unresolved = rows.filter(needsChoice).length;
+  const filters: RolloverFilter[] = [
+    { id: 'all', label: 'All students' },
+    { id: 'choices', label: `Needs a choice (${unresolved})` },
+    { id: 'unmatched', label: 'No automatic suggestion' },
+  ];
+  const selectedFilter = filters.find((option) => option.id === filter) ?? filters[0];
   const choices = rows.flatMap<SubjectRolloverChoice>((row) => {
     const decision = decisionFor(row);
     const sourceSubjectId = row.sourceSubjectId;
@@ -159,13 +164,6 @@ export function SubjectRolloverPage() {
 
   return (
     <div className="space-y-6 p-4 md:p-6">
-      <header className={insetAdminPageHeaderClass}>
-        <h1 className="text-2xl font-semibold">End of year rollover</h1>
-        <p className="text-sm text-muted-foreground">
-          Review next year’s subject assignments for active in-person students. Class placement is handled separately.
-        </p>
-      </header>
-
       <form onSubmit={preview} className="flex flex-wrap items-end gap-3">
         <div className="space-y-2">
           <Label htmlFor="rollover-source-year">Source year</Label>
@@ -187,12 +185,16 @@ export function SubjectRolloverPage() {
           <div className="flex flex-wrap items-center gap-3">
             <Input aria-label="Filter by student name" placeholder="Find a student" value={studentFilter}
               onChange={(event) => setStudentFilter(event.target.value)} className="max-w-64" />
-            <select aria-label="Filter rollover rows" className={selectClassName} value={filter}
-              onChange={(event) => setFilter(event.target.value)}>
-              <option value="all">All students</option>
-              <option value="choices">Needs a choice ({unresolved})</option>
-              <option value="unmatched">No automatic suggestion</option>
-            </select>
+            <SearchableSelect<RolloverFilter>
+              items={filters}
+              value={selectedFilter}
+              onValueChange={(option) => setFilter(option?.id ?? 'all')}
+              getItemId={(option) => option.id}
+              getItemLabel={(option) => option.label}
+              ariaLabel={`Filter rollover rows. ${selectedFilter.label}`}
+              searchPlaceholder="Search row filters"
+              triggerClassName="min-w-44"
+            />
           </div>
 
           <div className="rounded-md border">
