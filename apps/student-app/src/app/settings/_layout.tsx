@@ -3,7 +3,7 @@ import { Stack } from 'expo-router';
 import { useNativeStackOptions } from '@/hooks/use-native-stack-options';
 
 export default function SettingsLayout() {
-  const options = useNativeStackOptions();
+  const options = useNativeStackOptions({ largeTitle: false });
   return (
     <Stack screenOptions={{ ...options, headerLargeTitleEnabled: false }}>
       <Stack.Screen name="index" options={{ title: 'Menu' }} />

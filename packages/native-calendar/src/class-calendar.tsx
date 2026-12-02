@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
 import Animated from 'react-native-reanimated';
 
@@ -34,12 +34,12 @@ export function WeekStrip({ anchor, span, onSelect }: {
   const theme = useCalendarTheme();
   const { width } = useWindowDimensions();
   const index = calendarDayNumber(anchor);
-  const { pan, position } = useCalendarPager(index, 7, width, (days) => onSelect(addAdelaideDays(anchor, days)));
+  const { createPan, position } = useCalendarPager(index, 7, width, (days) => onSelect(addAdelaideDays(anchor, days)));
   const pageStyle = useCalendarPageStyle(position, index, 7, width);
   const today = adelaideDateKey(new Date());
 
   return (
-    <GestureDetector gesture={pan}>
+    <GestureDetector gesture={createPan()} touchAction="pan-y">
       <View style={{ overflow: 'hidden', borderBottomColor: theme.border, borderBottomWidth: StyleSheet.hairlineWidth }}>
         <Animated.View style={[styles.weekPages, pageStyle]}>
           {[-7, 0, 7].map((offset) => {
@@ -158,9 +158,10 @@ export function SessionList({ anchor, jumpKey, items, loading, onOpen, loadingRa
 
   if (loading) return <AgendaSkeleton />;
 
-  const children: ReactNode[] = [
-    <RangeButton key="earlier" label="Earlier days" disabled={loadingRange} onPress={onLoadEarlier} />,
-  ];
+  const hasRangeControls = Platform.OS !== 'ios';
+  const children: ReactNode[] = hasRangeControls ? [
+    <RangeControl key="earlier" earlier disabled={loadingRange} onPress={onLoadEarlier} />,
+  ] : [];
   const stickyHeaderIndices: number[] = [];
   for (const [key, dayItems] of groups) {
     const past = key < today;
@@ -212,13 +213,25 @@ export function SessionList({ anchor, jumpKey, items, loading, onOpen, loadingRa
       </View>,
     );
   }
-  children.push(<RangeButton key="later" label="Later days" disabled={loadingRange} onPress={onLoadLater} />);
+  if (hasRangeControls) {
+    children.push(<RangeControl key="later" disabled={loadingRange} onPress={onLoadLater} />);
+  }
 
   return (
     <ScrollView
       ref={scroller}
       style={{ flex: 1 }}
-      maintainVisibleContentPosition={{ minIndexForVisible: 1 }}
+      maintainVisibleContentPosition={{ minIndexForVisible: hasRangeControls ? 1 : 0 }}
+      alwaysBounceVertical
+      accessibilityActions={loadingRange ? undefined : [
+        { name: 'earlier', label: 'Load earlier dates' },
+        { name: 'later', label: 'Load later dates' },
+      ]}
+      onAccessibilityAction={({ nativeEvent }) => {
+        if (loadingRange) return;
+        if (nativeEvent.actionName === 'earlier') onLoadEarlier();
+        if (nativeEvent.actionName === 'later') onLoadLater();
+      }}
       onScrollBeginDrag={({ nativeEvent }) => { dragStart.current = nativeEvent.contentOffset.y; }}
       onScrollEndDrag={extendRange}
       onMomentumScrollEnd={extendRange}
@@ -231,11 +244,22 @@ export function SessionList({ anchor, jumpKey, items, loading, onOpen, loadingRa
   );
 }
 
-function RangeButton({ label, onPress, disabled }: { label: string; onPress: () => void; disabled: boolean }) {
+function RangeControl({ earlier, disabled, onPress }: {
+  earlier?: boolean;
+  disabled: boolean;
+  onPress: () => void;
+}) {
   const theme = useCalendarTheme();
   return (
-    <Pressable accessibilityRole="button" disabled={disabled} onPress={withHaptic(onPress)} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 18 }}>
-      <Text style={{ color: theme.primary, fontWeight: '600' }}>{label}</Text>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={earlier ? 'Load earlier dates' : 'Load later dates'}
+      disabled={disabled}
+      onPress={withHaptic(onPress)}
+      style={styles.rangeControl}>
+      <Text style={{ color: theme.textSecondary, fontSize: 19, opacity: disabled ? 0.5 : 1 }}>
+        {earlier ? '↑' : '↓'}
+      </Text>
     </Pressable>
   );
 }
@@ -266,4 +290,5 @@ const styles = StyleSheet.create({
   agendaDay: { paddingHorizontal: 18, paddingVertical: 4 },
   agendaEvent: { flexDirection: 'row', gap: 11, minHeight: 55, alignItems: 'center' },
   agendaDot: { width: 8, height: 8, borderRadius: 4 },
+  rangeControl: { alignItems: 'center', justifyContent: 'center', minHeight: 44 },
 });

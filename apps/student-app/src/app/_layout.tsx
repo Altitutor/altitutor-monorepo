@@ -64,7 +64,7 @@ function AppNavigation() {
         <Stack.Screen name="flashcards/study" options={{ headerShown: true, title: 'Study', headerLargeTitleEnabled: false, headerStyle: { backgroundColor: theme.background }, contentStyle: { backgroundColor: theme.background } }} />
         <Stack.Screen name="flashcards/manage/index" options={{ headerShown: true, title: 'Manage flashcards', headerLargeTitleEnabled: false }} />
         <Stack.Screen name="flashcards/manage/[flashcardId]" options={{ ...sheet, title: 'Review card', sheetInitialDetentIndex: 1 }} />
-        <Stack.Screen name="flashcards/settings" options={{ headerShown: true, title: 'Flashcard settings' }} />
+        <Stack.Screen name="flashcards/settings" options={{ ...sheet, title: 'Flashcard settings', sheetAllowedDetents: [1] }} />
         <Stack.Screen name="free-study-info" options={{ ...sheet, title: 'Free study' }} />
         <Stack.Screen name="resource-subject/[subjectId]" options={{ headerShown: true, title: 'Topics', headerLargeTitleEnabled: false }} />
         <Stack.Screen

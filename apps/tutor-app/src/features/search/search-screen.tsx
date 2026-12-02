@@ -7,12 +7,10 @@ import { Keyboard, Linking, Pressable, Text, View } from 'react-native';
 import { Card, EmptyBlock, ErrorBlock, LoadingBlock, SectionTitle, TutorScreen } from '@/components/tutor-ui';
 import { useResourceSubjects } from '@/features/resources/use-resource-subjects';
 import {
-  browseHref,
   getEffectiveSearchScopes,
   groupSearchResults,
   searchScopes,
   toggleSearchScope,
-  type BrowseCategory,
   type SearchItem,
   type SearchScope,
 } from '@/features/search/search-model';
@@ -26,7 +24,6 @@ import { SearchField, SearchResultRow } from './search-controls';
 import { useDebouncedSearch } from './use-debounced-search';
 
 const placeholder = 'Search or try 12CHEM 2.2';
-const browseCategories: BrowseCategory[] = ['subjects', 'files'];
 
 export default function SearchScreen() {
   const router = useRouter();
@@ -52,17 +49,15 @@ export default function SearchScreen() {
   });
   const data = ready ? query.data : undefined;
   const groups = groupSearchResults(scopes, trimmed, data?.entities ?? [], subjects.data, data?.topics);
-  const categories = browseCategories.filter((category) => scopes.includes(category) && searchScopes[category].toLowerCase().includes(trimmed.toLowerCase()));
   const pending = (shouldSearch && (!ready || query.isPending)) || (includePages && subjects.isPending);
   const all = Object.keys(searchScopes).length;
   const allSelected = !selected.length || selected.length === all;
 
-  function openItem({ destination, drillsDown }: SearchItem) {
+  function openItem({ destination }: SearchItem) {
     Keyboard.dismiss();
     setOpenError(undefined);
     if (destination.href) {
-      if (drillsDown) router.push(destination.href);
-      else router.navigate(destination.href);
+      router.navigate(destination.href);
       return;
     }
     const webPath = destination.webPath;
@@ -87,20 +82,11 @@ export default function SearchScreen() {
           />;
         })}
       </View>
-      {categories.length ? <Card divided>
-        {categories.map((category) => {
-          const item: SearchItem = {
-            id: category, kind: category === 'subjects' ? 'subject' : 'topic', title: searchScopes[category], drillsDown: true,
-            destination: { href: browseHref(category) },
-          };
-          return <SearchResultRow key={category} item={item} onPress={() => openItem(item)} />;
-        })}
-      </Card> : null}
       {pending ? <LoadingBlock label="Searching…" /> : null}
       {ready && query.isError ? <ErrorBlock message={query.error instanceof Error ? query.error.message : 'Could not search tutor resources.'} /> : null}
       {includePages && subjects.isError ? <ErrorBlock message={subjects.error.message} /> : null}
       {openError ? <ErrorBlock message={openError} /> : null}
-      {groups.length === 0 && categories.length === 0 && !pending && !query.isError ? (
+      {groups.length === 0 && !pending && !query.isError ? (
         <EmptyBlock>{trimmed.length >= 2 ? 'No results found.' : 'Enter at least two characters to search resources.'}</EmptyBlock>
       ) : null}
       {groups.map(({ scope, items }) => (

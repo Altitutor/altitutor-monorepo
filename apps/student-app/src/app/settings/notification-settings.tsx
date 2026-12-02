@@ -6,11 +6,10 @@ import {
   type StudentReminderMinutes,
 } from '@altitutor/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
 import { Platform, StyleSheet, Switch, Text, View } from 'react-native';
 
-import { ChoiceMenu } from '@/components/choice-menu';
-import { Card, ErrorBlock, Label, StudentScreen, TappableRow } from '@/components/student-ui';
+import { SettingsDropdown } from '@/components/settings-dropdown';
+import { Card, ErrorBlock, Label, StudentScreen } from '@/components/student-ui';
 import { useTheme } from '@/hooks/use-theme';
 import {
   disablePushNotifications,
@@ -33,7 +32,6 @@ const reminderLabels: Record<StudentReminderMinutes, string> = {
 
 export default function NotificationSettingsScreen() {
   const theme = useTheme();
-  const [choosingTime, setChoosingTime] = useState(false);
   const queryClient = useQueryClient();
   const device = useQuery({ queryKey: deviceKey, queryFn: pushEnabledOnDevice });
   const preferences = useQuery({ queryKey: preferencesKey, queryFn: getPushPreferences });
@@ -79,18 +77,16 @@ export default function NotificationSettingsScreen() {
             />
           </View>
         ))}
-        <TappableRow title="Remind me" detail={reminderLabels[lead]} onPress={disabled ? undefined : () => setChoosingTime(true)} />
+        <View style={styles.row}>
+          <Text style={[styles.label, { color: theme.text }]}>Remind me</Text>
+          <SettingsDropdown label="Remind me" value={String(lead)} valueLabel={reminderLabels[lead]} disabled={disabled}
+            options={studentReminderMinutes.map((minutes) => ({ id: String(minutes), title: reminderLabels[minutes] }))}
+            onSelect={(value) => {
+              const reminderMinutes = studentReminderMinutes.find((minutes) => String(minutes) === value);
+              if (reminderMinutes !== undefined && reminderMinutes !== lead) preferenceMutation.mutate({ reminderMinutes });
+            }} />
+        </View>
       </Card>
-      <ChoiceMenu
-        title="Remind me"
-        visible={choosingTime}
-        onClose={() => setChoosingTime(false)}
-        choices={studentReminderMinutes.map((reminderMinutes) => ({
-          label: reminderLabels[reminderMinutes],
-          selected: reminderMinutes === lead,
-          onPress: () => preferenceMutation.mutate({ reminderMinutes }),
-        }))}
-      />
     </StudentScreen>
   );
 }

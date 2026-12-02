@@ -20,7 +20,7 @@ export function useCalendarPager(
     position.set(index);
   }, [index, position, step, width]);
 
-  const pan = Gesture.Pan()
+  const createPan = () => Gesture.Pan()
     .maxPointers(1)
     .activeOffsetX([-14, 14])
     .failOffsetY([-12, 12])
@@ -45,7 +45,7 @@ export function useCalendarPager(
       }));
     });
 
-  return { pan, position };
+  return { createPan, position };
 }
 
 export function useCalendarPageStyle(position: SharedValue<number>, index: number, step: number, width: number) {
