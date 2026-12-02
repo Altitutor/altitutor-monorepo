@@ -41,6 +41,9 @@
 - **Discontinued in-person relationship** — An in-person relationship explicitly ended by Altitutor after its class enrolments and future sessions are resolved. It may later return to `ACTIVE` through re-enrolment of the same Student and the same in-person relationship; returning does not create a replacement Student or a second permanent relationship. The reason a period ended—such as withdrawing midway or completing Year 12—is historical context, not a different lifecycle status or a permanent classification of the Student.
   _Avoid_: Inactive student, archived Student, deleted Student
 
+- **Subject prerequisite** — The optional subject that precedes a subject in the end-of-year progression. Several subjects can follow the same prerequisite.
+- **End-of-year rollover** — An AdminStaff-initiated review of subject progression for active in-person Students. The source year determines which class enrolments are considered. AdminStaff confirm the next subjects for each progression before applying the next year's subject assignments; class placement remains a separate action.
+
 - **Online product signup** — A Product app's product-specific process for establishing an online relationship with a Student. Completing the signup activates that online relationship; creating an auth user or an incomplete Student profile does not.
   _Avoid_: Account creation, In-person registration, first login
 

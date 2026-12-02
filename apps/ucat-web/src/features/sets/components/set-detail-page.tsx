@@ -358,6 +358,7 @@ export function SetDetailPage({
         active={launchPreflight.conflictActive}
         pendingLabel="this question set"
         isDiscarding={launchPreflight.isDiscarding}
+        error={launchPreflight.discardError}
         onDiscardAndContinue={() =>
           void launchPreflight.discardConflictAndLaunch()
         }

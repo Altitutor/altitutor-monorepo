@@ -31,7 +31,10 @@ describe('settings navigation', () => {
       },
       {
         title: 'Student records',
-        items: [{ title: 'Duplicate students', href: '/settings/duplicate-students' }],
+        items: [
+          { title: 'End of year rollover', href: '/settings/year-rollover' },
+          { title: 'Duplicate students', href: '/settings/duplicate-students' },
+        ],
       },
       {
         title: 'Scheduling',
