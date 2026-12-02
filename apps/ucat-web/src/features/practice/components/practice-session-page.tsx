@@ -29,7 +29,7 @@ import {
   type PracticeSessionData,
   type PracticeReviewTiming,
 } from "@/features/practice/lib/session-storage";
-import { discardExamAttempt } from "@/features/exam-attempts/api/exam-attempts-api";
+import { useConfirmedExamAttemptDiscard } from "@/features/exam-attempts/hooks/use-confirmed-exam-attempt-discard";
 import { ExamAttemptConflictDialog } from "@/features/exam-attempts/components/exam-attempt-conflict-dialog";
 import type { ActiveExamAttempt } from "@/lib/ucat/exam-attempt/types";
 import { useActiveExamAttempt } from "@/features/exam-attempts/context/active-exam-attempt-context";
@@ -280,12 +280,8 @@ export function PracticeSessionPage() {
   const { setTitle, setPractice } = useExamExperience();
   const { preferences } = useUcatInterfacePreferences();
   const { data: quota, isLoading: quotaLoading } = useQuotaUsage();
-  const {
-    active: activeExamAttempt,
-    isLoading: activeAttemptLoading,
-    refresh: refreshActiveAttempt,
-    clearLocal: clearActiveAttempt,
-  } = useActiveExamAttempt();
+  const { active: activeExamAttempt, isLoading: activeAttemptLoading } =
+    useActiveExamAttempt();
   const { openQuotaLimit } = useQuotaLimitDialog();
   const { clearLivePractice, reportLivePractice } = useStudyPlanCompanion();
   const [session, setSession] = useState<
@@ -299,7 +295,6 @@ export function PracticeSessionPage() {
   const pendingGateHandledRef = useRef(false);
   const [conflictActive, setConflictActive] =
     useState<ActiveExamAttempt | null>(null);
-  const [isDiscardingConflict, setIsDiscardingConflict] = useState(false);
   const [pendingConflictStart, setPendingConflictStart] =
     useState<PracticeSessionStartInput | null>(null);
   const [reducedStart, setReducedStart] = useState<{
@@ -579,20 +574,11 @@ export function PracticeSessionPage() {
     router,
   ]);
 
-  async function handleDiscardConflictAndStart() {
-    if (!conflictActive || !pendingConflictStart) return;
-    setIsDiscardingConflict(true);
-    try {
-      await discardExamAttempt({
-        kind: conflictActive.kind,
-        attemptId: conflictActive.attemptId,
-      });
-      if (conflictActive.kind === "practice") {
-        clearPracticeSession();
-      }
-      clearActiveAttempt();
-      await refreshActiveAttempt();
+  const discard = useConfirmedExamAttemptDiscard({
+    target: conflictActive,
+    onConfirmed: async () => {
       const startInput = pendingConflictStart;
+      if (!startInput) return;
       setConflictActive(null);
       setPendingConflictStart(null);
 
@@ -631,10 +617,8 @@ export function PracticeSessionPage() {
           return _exhaustive;
         }
       }
-    } finally {
-      setIsDiscardingConflict(false);
-    }
-  }
+    },
+  });
 
   const handlePracticeSessionCompleted = useCallback(
     (attemptHref: string) => {
@@ -730,8 +714,9 @@ export function PracticeSessionPage() {
           open={conflictActive != null}
           active={conflictActive}
           pendingLabel="new practice session"
-          isDiscarding={isDiscardingConflict}
-          onDiscardAndContinue={() => void handleDiscardConflictAndStart()}
+          isDiscarding={discard.pending}
+          error={discard.error}
+          onDiscardAndContinue={() => void discard.confirm()}
           onCancel={abandonPendingStart}
         />
         <PracticeReducedStartDialog

@@ -20,7 +20,8 @@ import {
 import { getRemainingSecondsFromEndsAt } from "@/lib/ucat/exam-attempt/timing";
 import { formatTimeRemaining } from "@/features/question-engine/lib/timing";
 import { HeaderStatusPill } from "@/shared/components/header-status-pill";
-import { discardExamAttempt } from "@/features/exam-attempts/api/exam-attempts-api";
+import { useConfirmedExamAttemptDiscard } from "../hooks/use-confirmed-exam-attempt-discard";
+import type { ActiveExamAttempt } from "@/lib/ucat/exam-attempt/types";
 
 const DISMISSED_STORAGE_KEY = "ucat-dismissed-exam-attempts";
 
@@ -48,11 +49,17 @@ function persistDismissedAttemptId(attemptId: string) {
 
 export function ExamAttemptHeaderPill() {
   const pathname = usePathname();
-  const { active, refresh, clearLocal } = useActiveExamAttempt();
+  const { active, refresh } = useActiveExamAttempt();
   const [tick, setTick] = useState(0);
   const [dismissedIds, setDismissedIds] = useState<Set<string>>(new Set());
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
-  const [isDiscarding, setIsDiscarding] = useState(false);
+  const [discardTarget, setDiscardTarget] = useState<ActiveExamAttempt | null>(
+    null,
+  );
+  const discard = useConfirmedExamAttemptDiscard({
+    target: confirmDiscardOpen ? discardTarget : null,
+    onConfirmed: () => setConfirmDiscardOpen(false),
+  });
   const catchUpRequestedRef = useRef(false);
 
   useEffect(() => {
@@ -98,73 +105,69 @@ export function ExamAttemptHeaderPill() {
   }, [active, viewingCompletedAttempt, dismiss]);
 
   if (isImmersiveHeaderRoute(pathname)) return null;
-  if (!active) return null;
+  if (!active && !confirmDiscardOpen) return null;
 
   if (
+    active &&
     atResults &&
     (viewingCompletedAttempt || dismissedIds.has(active.attemptId))
   ) {
     return null;
   }
 
-  const statusLabel = attemptBannerStatusLabel(active);
+  const statusLabel = active ? attemptBannerStatusLabel(active) : "";
   const remaining =
-    !atResults && active.currentSegmentEndsAt
+    !atResults && active?.currentSegmentEndsAt
       ? getRemainingSecondsFromEndsAt(active.currentSegmentEndsAt)
       : null;
-  const actionHref = atResults ? active.resultsHref : active.resumeHref;
+  const actionHref = active
+    ? atResults
+      ? active.resultsHref
+      : active.resumeHref
+    : "/exam";
   const actionLabel = atResults ? "View attempt" : "Resume";
-
-  async function confirmDiscard() {
-    if (!active || atResults) return;
-    setIsDiscarding(true);
-    try {
-      await discardExamAttempt({
-        kind: active.kind,
-        attemptId: active.attemptId,
-      });
-      clearLocal();
-      setConfirmDiscardOpen(false);
-      await refresh();
-    } finally {
-      setIsDiscarding(false);
-    }
-  }
 
   return (
     <>
-      <HeaderStatusPill
-        variant={atResults ? "emerald" : "amber"}
-        icon={
-          atResults ? (
-            <CheckCircle2 className="h-3.5 w-3.5" />
-          ) : (
-            <Clock className="h-3.5 w-3.5" />
-          )
-        }
-        action={{
-          type: "link",
-          href: actionHref,
-          label: actionLabel,
-        }}
-        onDismiss={
-          atResults
-            ? () => dismiss(active.attemptId)
-            : () => setConfirmDiscardOpen(true)
-        }
-        dismissLabel={atResults ? "Dismiss" : "Discard attempt"}
-      >
-        <span className="font-medium">{statusLabel}</span>
-        <span className="hidden sm:inline"> · {active.label}</span>
-        {remaining != null ? (
-          <span className="ml-1 tabular-nums opacity-80">
-            ({formatTimeRemaining(remaining)})
-          </span>
-        ) : null}
-      </HeaderStatusPill>
+      {active ? (
+        <HeaderStatusPill
+          variant={atResults ? "emerald" : "amber"}
+          icon={
+            atResults ? (
+              <CheckCircle2 className="h-3.5 w-3.5" />
+            ) : (
+              <Clock className="h-3.5 w-3.5" />
+            )
+          }
+          action={{
+            type: "link",
+            href: actionHref,
+            label: actionLabel,
+          }}
+          onDismiss={
+            atResults
+              ? () => dismiss(active.attemptId)
+              : () => {
+                  setDiscardTarget(active);
+                  setConfirmDiscardOpen(true);
+                }
+          }
+          dismissLabel={atResults ? "Dismiss" : "Discard attempt"}
+        >
+          <span className="font-medium">{statusLabel}</span>
+          <span className="hidden sm:inline"> · {active.label}</span>
+          {remaining != null ? (
+            <span className="ml-1 tabular-nums opacity-80">
+              ({formatTimeRemaining(remaining)})
+            </span>
+          ) : null}
+        </HeaderStatusPill>
+      ) : null}
       <AlertDialog
         open={confirmDiscardOpen}
-        onOpenChange={setConfirmDiscardOpen}
+        onOpenChange={(open) => {
+          if (!discard.pending) setConfirmDiscardOpen(open);
+        }}
       >
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -174,20 +177,30 @@ export function ExamAttemptHeaderPill() {
               not be scored or appear in your attempt history. This cannot be
               undone.
             </AlertDialogDescription>
+            {discard.error ? (
+              <p role="alert" className="text-sm text-destructive">
+                {discard.error}
+              </p>
+            ) : null}
           </AlertDialogHeader>
           <AlertDialogFooter>
             <Button
               variant="outline"
               onClick={() => setConfirmDiscardOpen(false)}
+              disabled={discard.pending}
             >
               Keep attempt
             </Button>
             <Button
               variant="destructive"
-              onClick={() => void confirmDiscard()}
-              disabled={isDiscarding}
+              onClick={() => void discard.confirm()}
+              disabled={discard.pending}
             >
-              {isDiscarding ? "Discarding…" : "Discard attempt"}
+              {discard.pending
+                ? "Discarding…"
+                : discard.error
+                  ? "Retry"
+                  : "Discard attempt"}
             </Button>
           </AlertDialogFooter>
         </AlertDialogContent>

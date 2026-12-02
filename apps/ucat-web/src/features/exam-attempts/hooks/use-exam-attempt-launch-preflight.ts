@@ -1,7 +1,7 @@
 "use client";
 
-import { useRef, useState } from "react";
-import { discardExamAttempt } from "@/features/exam-attempts/api/exam-attempts-api";
+import { useState } from "react";
+import { useConfirmedExamAttemptDiscard } from "./use-confirmed-exam-attempt-discard";
 import { useActiveExamAttempt } from "@/features/exam-attempts/context/active-exam-attempt-context";
 import { getLaunchConflictAttempt } from "@/features/exam-attempts/lib/active-exam-attempt-state";
 import { isAttemptAtResults } from "@/features/exam-attempts/lib/banner-copy";
@@ -21,11 +21,16 @@ export function useExamAttemptLaunchPreflight({
   studyPlanTaskId?: string | null;
   onLaunch: () => void | Promise<void>;
 }) {
-  const { active, refresh, clearLocal } = useActiveExamAttempt();
+  const { active, clearLocal } = useActiveExamAttempt();
   const [conflictActive, setConflictActive] =
     useState<ActiveExamAttempt | null>(null);
-  const [isDiscarding, setIsDiscarding] = useState(false);
-  const discardPromiseRef = useRef<Promise<void> | null>(null);
+  const discard = useConfirmedExamAttemptDiscard({
+    target: conflictActive,
+    onConfirmed: async () => {
+      await onLaunch();
+      setConflictActive(null);
+    },
+  });
 
   function requestLaunch() {
     const conflict = getLaunchConflictAttempt(
@@ -45,39 +50,14 @@ export function useExamAttemptLaunchPreflight({
     void onLaunch();
   }
 
-  async function discardConflictAndLaunch() {
-    if (discardPromiseRef.current) return discardPromiseRef.current;
-    const attemptToDiscard = conflictActive;
-    if (!attemptToDiscard) return;
-
-    setIsDiscarding(true);
-    const request = (async () => {
-      await discardExamAttempt({
-        kind: attemptToDiscard.kind,
-        attemptId: attemptToDiscard.attemptId,
-      });
-      clearLocal();
-      await refresh();
-      setConflictActive(null);
-      await onLaunch();
-    })();
-    discardPromiseRef.current = request;
-
-    try {
-      await request;
-    } finally {
-      if (discardPromiseRef.current === request) {
-        discardPromiseRef.current = null;
-        setIsDiscarding(false);
-      }
-    }
-  }
-
   return {
     conflictActive,
-    isDiscarding,
+    isDiscarding: discard.pending,
+    discardError: discard.error,
     requestLaunch,
-    discardConflictAndLaunch,
-    cancelConflict: () => setConflictActive(null),
+    discardConflictAndLaunch: discard.confirm,
+    cancelConflict: () => {
+      if (!discard.pending) setConflictActive(null);
+    },
   };
 }

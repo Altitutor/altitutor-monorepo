@@ -2215,6 +2215,7 @@ export function QuestionEnginePage({
         active={launchGate.conflictActive}
         pendingLabel={mode === "mock" ? "this mock exam" : "this question set"}
         isDiscarding={launchGate.isDiscardingConflict}
+        error={launchGate.discardError}
         onDiscardAndContinue={() =>
           void launchGate.discardConflictAndContinue()
         }
