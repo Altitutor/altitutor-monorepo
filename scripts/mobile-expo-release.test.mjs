@@ -1,0 +1,90 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { deliverExpo, evaluateRollout } from './mobile-expo-release.mjs';
+import { expoProviders } from './mobile-expo-provider.mjs';
+
+const release = { app: 'tutor-app', platform: 'ios', profile: 'production', source: 'a'.repeat(40), runtime: 'b'.repeat(40) };
+const build = {
+  id: 'build-123', status: 'FINISHED', channel: 'production', distribution: 'STORE',
+  runtimeVersion: release.runtime, gitCommitHash: release.source, appVersion: '1.1.0', appBuildVersion: '20',
+};
+
+function providers(options = {}) {
+  const effects = [];
+  return {
+    effects,
+    distributedBuild: async () => options.distributed ?? null,
+    sourceBuild: async () => options.sourceBuild ?? null,
+    update: async () => options.update ?? null,
+    publish: async (percentage) => { effects.push(['publish', percentage]); return { group: 'group-1', id: 'update-1' }; },
+    build: async () => { effects.push(['build']); return build; },
+    testing: async () => options.testing ?? null,
+    upload: async (id) => { effects.push(['upload', id]); return { status: 'uploaded' }; },
+    verify: async () => {},
+  };
+}
+
+test('a finished production EAS build is submitted to testing until there is real distribution evidence', async () => {
+  const p = providers({ sourceBuild: build });
+  const result = await deliverExpo(release, p);
+  assert.deepEqual(p.effects, [['upload', 'build-123']]);
+  assert.equal(result.state, 'uploaded');
+  assert.equal(result.build.id, 'build-123');
+});
+
+test('publishes a small OTA only to a matching distributed runtime and channel', async () => {
+  const p = providers({ distributed: build });
+  assert.equal((await deliverExpo(release, p)).state, 'rolling-out');
+  assert.deepEqual(p.effects, [['publish', 10]]);
+  const wrong = providers({ distributed: { ...build, channel: 'preview' }, sourceBuild: build });
+  await deliverExpo(release, wrong);
+  assert.deepEqual(wrong.effects, [['upload', 'build-123']]);
+});
+
+test('recovers the exact already-uploaded build without uploading again', async () => {
+  const p = providers({ sourceBuild: build, testing: { status: 'testing-ready' } });
+  assert.equal((await deliverExpo(release, p)).state, 'testing-ready');
+  assert.deepEqual(p.effects, []);
+});
+
+test('resumes the exact existing update and holds ambiguous uploads', async () => {
+  const update = { group: 'group-1', id: 'update-1', rolloutPercentage: 10 };
+  const p = providers({ update });
+  assert.deepEqual((await deliverExpo(release, p)).update, update);
+  assert.deepEqual(p.effects, []);
+  const pending = providers({ sourceBuild: build, testing: { status: 'upload-pending' } });
+  assert.equal((await deliverExpo(release, pending)).state, 'upload-pending');
+  assert.deepEqual(pending.effects, []);
+});
+
+test('canary requires useful startup coverage without fatal events or a startup regression', () => {
+  const healthy = { sessions: 30, fatals: 0, startupP90: 1600, baselineP90: 1300 };
+  assert.equal(evaluateRollout(healthy), 'promote');
+  assert.equal(evaluateRollout({ ...healthy, sessions: 0 }), 'wait');
+  assert.equal(evaluateRollout({ ...healthy, baselineP90: null }), 'wait');
+  assert.equal(evaluateRollout({ ...healthy, fatals: 1 }), 'hold');
+  assert.equal(evaluateRollout({ ...healthy, startupP90: 4000 }), 'hold');
+});
+
+test('recovers an OTA using EAS 24.9 branch and group response formats', async () => {
+  const group = '00000000-0000-4000-9000-000000000001';
+  const id = '00000000-0000-4000-9000-000000000002';
+  const message = `mobile-cd:${release.source}:production:ios`;
+  const eas = async (command, args) => {
+    if (command === 'channel:list') {
+      assert.equal(args[args.indexOf('--limit') + 1], '25');
+      return { currentPage: [{ name: 'production', branchMapping: JSON.stringify({
+        data: [{ branchId: 'main-branch', branchMappingLogic: 'true' }],
+      }) }] };
+    }
+    if (command === 'channel:view') return { currentPage: { updateBranches: [{ id: 'main-branch', name: 'production' }] } };
+    if (command === 'update:list') {
+      assert.deepEqual(args.slice(0, 2), ['--branch', 'production']);
+      return { currentPage: [{ group, message: `[Dec 2 12:30 by robot] ${message}`, rolloutPercentage: 10 }] };
+    }
+    if (command === 'update:view') return [{ group, id, message, platform: 'ios', branch: 'production',
+      runtimeVersion: release.runtime, gitCommitHash: release.source, createdAt: '2026-12-02T00:00:00Z' }];
+    throw new Error('Unexpected EAS command');
+  };
+  assert.deepEqual(await expoProviders(release, { eas }).update(), { group, id, source: release.source, rolloutPercentage: 10, createdAt: '2026-12-02T00:00:00Z' });
+});

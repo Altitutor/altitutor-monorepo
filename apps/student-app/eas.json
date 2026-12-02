@@ -48,6 +48,15 @@
       "ios": {
         "ascAppId": "1638039014"
       }
+    },
+    "release-testing": {
+      "android": {
+        "track": "internal",
+        "releaseStatus": "completed"
+      },
+      "ios": {
+        "ascAppId": "1638039014"
+      }
     }
   }
 }

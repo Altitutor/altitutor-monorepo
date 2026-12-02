@@ -1,6 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { requireOptionalNativeModule } from 'expo';
+import { channel } from 'expo-updates';
 import { useState } from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
@@ -8,7 +10,7 @@ import { BrandSplash } from '@/components/brand-splash';
 import { AuthProvider, useAuth } from '@/providers/auth-provider';
 import { ThemePreferenceProvider, useThemePreference } from '@/providers/theme-preference-provider';
 
-export default function RootLayout() {
+function RootLayout() {
   const [queries] = useState(() => new QueryClient());
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
@@ -22,6 +24,15 @@ export default function RootLayout() {
     </GestureHandlerRootView>
   );
 }
+
+function withReleaseObservation() {
+  if (channel !== 'production' || !requireOptionalNativeModule('ExpoObserve')) return RootLayout;
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- Expo Go cannot evaluate the native module.
+  const { ObserveRoot } = require('expo-observe') as typeof import('expo-observe');
+  return ObserveRoot.wrap(RootLayout);
+}
+
+export default withReleaseObservation();
 
 function Navigation() {
   const { status } = useAuth();

@@ -35,6 +35,9 @@ export function planProductionWebRelease({
     const web = PRODUCTION_WEB.find(({ app }) => file.startsWith(`apps/${app}/`));
     if (web) {
       affected.add(web.app);
+    } else if (file.startsWith("apps/teaching-ipad/")) {
+      // A Teaching binary must prove that Tutor's API is running its exact source.
+      affected.add("tutor-web");
     } else if (!NATIVE_ONLY.test(file)) {
       // Includes all shared packages, workspace config, migrations, release
       // tooling and any path whose build dependencies are unknown.

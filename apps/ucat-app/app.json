@@ -2,9 +2,9 @@
   "expo": {
     "name": "Altitutor UCAT",
     "slug": "ucat-app",
-    "version": "1.1.5",
+    "version": "1.1.6",
     "runtimeVersion": {
-      "policy": "appVersion"
+      "policy": "fingerprint"
     },
     "updates": {
       "url": "https://u.expo.dev/26e94f76-85ab-428f-8ad3-978fac62380b"

@@ -61,6 +61,9 @@ section release-contracts
 node --test \
   scripts/teaching-release.test.mjs \
   scripts/production-release-gate.test.mjs \
+  scripts/mobile-release-plan.test.mjs \
+  scripts/mobile-expo-release.test.mjs \
+  scripts/mobile-store.test.mjs \
   scripts/production-web-selection.test.mjs \
   scripts/production-web-smoke.test.mjs \
   scripts/start-local-supabase.test.mjs \

@@ -1,5 +1,7 @@
 import { ApplePurchasesProvider } from "@/features/apple-subscription/purchases";
 import { Sentry } from "@/lib/sentry-client";
+import { requireOptionalNativeModule } from "expo";
+import { channel } from "expo-updates";
 import { sheetDiagnostics } from "@/features/navigation/sheet-diagnostics-client";
 import {
   SheetNavigationProvider,
@@ -37,7 +39,14 @@ function Root() {
     </AppThemeProvider>
   );
 }
-export default Sentry.wrap(Root);
+function withReleaseObservation() {
+  if (channel !== "production" || !requireOptionalNativeModule("ExpoObserve")) return Root;
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- Expo Go cannot evaluate the native module.
+  const { ObserveRoot } = require("expo-observe") as typeof import("expo-observe");
+  return ObserveRoot.wrap(Root);
+}
+
+export default Sentry.wrap(withReleaseObservation());
 function ThemedRoot() {
   const { scheme: colorScheme } = useAppTheme();
   const c = useColors();
