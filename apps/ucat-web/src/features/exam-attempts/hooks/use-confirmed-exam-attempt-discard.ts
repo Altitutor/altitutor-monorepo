@@ -28,7 +28,7 @@ export function useConfirmedExamAttemptDiscard({
   onConfirmed,
 }: {
   target: ActiveExamAttempt | null;
-  onConfirmed: () => void | Promise<void>;
+  onConfirmed: (canNavigate: () => boolean) => void | Promise<void>;
 }) {
   const client = useQueryClient();
   const pathname = usePathname();
@@ -66,11 +66,11 @@ export function useConfirmedExamAttemptDiscard({
     if (!target) return Promise.resolve();
     const key = `${target.kind}:${target.attemptId}`;
     const startedNavigation = navigation.current;
-    const isCurrent = () =>
+    const canNavigate = () =>
       mounted.current &&
       navigation.current === startedNavigation &&
-      current.current.pathname === pathname &&
-      current.current.targetKey === key;
+      current.current.pathname === pathname;
+    const isCurrent = () => canNavigate() && current.current.targetKey === key;
     if (completedRef.current === key) return Promise.resolve();
     setPending(true);
     setError(null);
@@ -135,23 +135,33 @@ export function useConfirmedExamAttemptDiscard({
         }
         const revision = client.getQueryState(activeKey)?.dataUpdateCount;
         const refreshed = await fetchActiveExamAttempt();
-        if (client.getQueryState(activeKey)?.dataUpdateCount !== revision)
-          return;
-        if (matches(refreshed)) {
-          reportError(
-            "This attempt was discarded, but its latest status couldn't be confirmed. Please try again.",
-          );
-          return;
-        }
-        client.setQueryData(activeKey, refreshed);
-        if (refreshed !== null) {
-          reportError(
-            "This attempt was discarded, but another attempt is active. Please review it before continuing.",
-          );
-          return;
+        if (client.getQueryState(activeKey)?.dataUpdateCount !== revision) {
+          if (
+            client.getQueryData<ActiveExamAttempt | null>(activeKey) !== null
+          ) {
+            reportError(
+              "This attempt was discarded, but the active attempt changed. Please review it before continuing.",
+            );
+            return;
+          }
+          // A concurrent authoritative null wins over this older refresh.
+        } else {
+          if (matches(refreshed)) {
+            reportError(
+              "This attempt was discarded, but its latest status couldn't be confirmed. Please try again.",
+            );
+            return;
+          }
+          client.setQueryData(activeKey, refreshed);
+          if (refreshed !== null) {
+            reportError(
+              "This attempt was discarded, but another attempt is active. Please review it before continuing.",
+            );
+            return;
+          }
         }
         if (!isCurrent()) return;
-        await onConfirmed();
+        await onConfirmed(canNavigate);
         completedRef.current = key;
         operation.completed = true;
       } catch {

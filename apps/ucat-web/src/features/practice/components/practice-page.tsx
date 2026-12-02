@@ -51,6 +51,7 @@ export function PracticePage() {
     input: PracticeSessionStartInput;
     requestedCount: number;
     remainingCount: number;
+    canNavigate: () => boolean;
   } | null>(null);
   const [wizardHeader, setWizardHeader] = useState<{
     title: string;
@@ -132,9 +133,14 @@ export function PracticePage() {
   );
 
   const startMutation = useMutation({
-    mutationFn: createAndPersistPracticeSession,
-    onSuccess: () => {
-      router.push("/exam");
+    mutationFn: ({
+      input,
+    }: {
+      input: PracticeSessionStartInput;
+      canNavigate: () => boolean;
+    }) => createAndPersistPracticeSession(input),
+    onSuccess: (_data, { canNavigate }) => {
+      if (canNavigate()) router.push("/exam");
     },
     onError: (error) => {
       if (error instanceof QuotaExceededError) {
@@ -146,12 +152,15 @@ export function PracticePage() {
   });
 
   const startWithQuotaPreflight = useCallback(
-    async (input: PracticeSessionStartInput) => {
+    async (
+      input: PracticeSessionStartInput,
+      canNavigate: () => boolean = () => true,
+    ) => {
       const preflight = evaluatePracticeQuotaPreflight(quota, input);
 
       switch (preflight.status) {
         case "ok":
-          await startMutation.mutateAsync(input);
+          await startMutation.mutateAsync({ input, canNavigate });
           return;
         case "atLimit":
           openQuotaLimit(
@@ -172,6 +181,7 @@ export function PracticePage() {
             input: { ...input, payload: preflight.payload },
             requestedCount: preflight.requestedCount,
             remainingCount: preflight.remainingCount,
+            canNavigate,
           });
           return;
         default: {
@@ -204,10 +214,10 @@ export function PracticePage() {
 
   const discard = useConfirmedExamAttemptDiscard({
     target: conflictActive,
-    onConfirmed: async () => {
+    onConfirmed: async (canNavigate) => {
       const input = pendingStartRef.current;
       if (!input) return;
-      await startWithQuotaPreflight(input);
+      await startWithQuotaPreflight(input, canNavigate);
       pendingStartRef.current = null;
       setConflictActive(null);
     },
@@ -305,7 +315,10 @@ export function PracticePage() {
         onCancel={() => setReducedStart(null)}
         onConfirm={() => {
           if (!reducedStart) return;
-          startMutation.mutate(reducedStart.input);
+          startMutation.mutate({
+            input: reducedStart.input,
+            canNavigate: reducedStart.canNavigate,
+          });
           setReducedStart(null);
         }}
       />

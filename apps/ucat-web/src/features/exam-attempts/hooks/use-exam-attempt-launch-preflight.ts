@@ -19,15 +19,15 @@ export function useExamAttemptLaunchPreflight({
   kind: ExamAttemptKind;
   resourceId: string;
   studyPlanTaskId?: string | null;
-  onLaunch: () => void | Promise<void>;
+  onLaunch: (canNavigate?: () => boolean) => void | Promise<void>;
 }) {
   const { active, clearLocal } = useActiveExamAttempt();
   const [conflictActive, setConflictActive] =
     useState<ActiveExamAttempt | null>(null);
   const discard = useConfirmedExamAttemptDiscard({
     target: conflictActive,
-    onConfirmed: async () => {
-      await onLaunch();
+    onConfirmed: async (canNavigate) => {
+      await onLaunch(canNavigate);
       setConflictActive(null);
     },
   });

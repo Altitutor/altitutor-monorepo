@@ -323,22 +323,30 @@ export function PracticeSessionPage() {
   }, [router]);
 
   const createFromPending = useCallback(
-    async (input?: PracticeSessionStartInput) => {
+    async (
+      input?: PracticeSessionStartInput,
+      recovery:
+        | "return-to-practice"
+        | "retry-confirmation" = "return-to-practice",
+      canNavigate: () => boolean = () => true,
+    ) => {
       setIsCreatingFromPending(true);
       setReducedStart(null);
-      setConflictActive(null);
-      setPendingConflictStart(null);
       try {
         const promise =
           claimAndCreatePracticeSessionFromPending(input) ??
           getInFlightPendingPracticeCreate();
         if (!promise) {
-          router.replace("/practice");
+          if (canNavigate()) router.replace("/practice");
           return;
         }
         const data = await promise;
+        if (!canNavigate()) return;
+        setConflictActive(null);
+        setPendingConflictStart(null);
         setSession(data);
       } catch (error) {
+        if (recovery === "retry-confirmation") throw error;
         clearPendingPracticeStart();
         if (error instanceof QuotaExceededError) {
           openQuotaLimit(error.payload, {
@@ -576,15 +584,14 @@ export function PracticeSessionPage() {
 
   const discard = useConfirmedExamAttemptDiscard({
     target: conflictActive,
-    onConfirmed: async () => {
+    onConfirmed: async (canNavigate) => {
       const startInput = pendingConflictStart;
       if (!startInput) return;
-      setConflictActive(null);
-      setPendingConflictStart(null);
-
       const preflight = evaluatePracticeQuotaPreflight(quota, startInput);
       switch (preflight.status) {
         case "atLimit":
+          setConflictActive(null);
+          setPendingConflictStart(null);
           clearPendingPracticeStart();
           openQuotaLimit(
             {
@@ -600,6 +607,8 @@ export function PracticeSessionPage() {
           router.replace("/practice");
           return;
         case "reduce":
+          setConflictActive(null);
+          setPendingConflictStart(null);
           setReducedStart({
             input: {
               ...startInput,
@@ -610,7 +619,11 @@ export function PracticeSessionPage() {
           });
           return;
         case "ok":
-          await createFromPending(startInput);
+          await createFromPending(
+            startInput,
+            "retry-confirmation",
+            canNavigate,
+          );
           return;
         default: {
           const _exhaustive: never = preflight;

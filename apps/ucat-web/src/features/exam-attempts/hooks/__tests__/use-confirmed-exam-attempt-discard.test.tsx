@@ -354,3 +354,27 @@ it("retries a failed refresh without repeating confirmed discard", async () => {
       .mock.calls.filter(([url]) => String(url).endsWith("/discard")),
   ).toHaveLength(1);
 });
+
+it("accepts an equivalent authoritative null published while refresh is pending", async () => {
+  const refresh = deferred<Response>();
+  const view = mount();
+  await waitFor(() =>
+    expect(screen.getByTestId("active")).toHaveTextContent("practice-1"),
+  );
+  activeResponse = () => refresh.promise;
+  fireEvent.click(screen.getByText("Confirm"));
+  await waitFor(() =>
+    expect(
+      jest
+        .mocked(global.fetch)
+        .mock.calls.filter(([url]) => !String(url).endsWith("/discard")),
+    ).toHaveLength(2),
+  );
+  act(() => {
+    view.client.setQueryData(["ucat", "active-exam-attempt"], null);
+  });
+  await act(async () => {
+    refresh.resolve(response({ active: null }));
+  });
+  await waitFor(() => expect(view.onConfirmed).toHaveBeenCalledTimes(1));
+});
