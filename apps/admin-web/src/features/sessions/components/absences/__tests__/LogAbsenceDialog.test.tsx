@@ -15,6 +15,9 @@ jest.mock('../../../hooks/useAbsences', () => ({
   useStudentFutureSessions: () => ({ data: mockExisting ? [] : [mockSession], isLoading: false }),
   useLogAbsences: () => ({ mutateAsync: mockMutate }),
 }));
+jest.mock('../../../hooks/useSessionsQuery', () => ({
+  useSessionsWithDetails: () => ({ data: { sessionStudents: {} }, isSuccess: true }),
+}));
 jest.mock('../../../hooks/useAbsenceInitialData', () => ({
   useMissingStudentSession: () => ({ data: mockExisting ? mockSavedSession : null }),
   useInitialStudentForAbsence: () => ({ data: mockStudent }),
@@ -45,6 +48,7 @@ jest.mock('../../SessionSelect', () => ({
     <button type="button" onClick={() => onValueChange(mockHomework)}>Choose Homework Help</button>
   ),
 }));
+jest.mock('../../AbsenceInvoiceEffect', () => ({ AbsenceInvoiceEffect: () => <p>Recorded outcome</p> }));
 jest.mock('../AbsenceReview', () => ({ AbsenceReview: () => <p>Calendar and invoice review</p> }));
 jest.mock('../AbsenceMessageScreen', () => ({
   AbsenceMessageScreen: ({ billingWarning }: { billingWarning?: string }) => <p>{billingWarning ?? 'Absence saved'}</p>,

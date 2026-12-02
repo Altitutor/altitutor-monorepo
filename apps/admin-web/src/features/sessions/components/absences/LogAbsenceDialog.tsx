@@ -12,6 +12,7 @@ import { AdminDialogShell } from '@/shared/components/dialog-shell';
 import { useDialogHotkeys } from '@/shared/hooks/useDialogHotkeys';
 import { cn, formatDateTime } from '@/shared/utils';
 import { useStudentsSearchForAbsence } from '@/features/students/hooks';
+import { useSessionsWithDetails } from '../../hooks/useSessionsQuery';
 import { useLogAbsences, useStudentFutureSessions } from '../../hooks/useAbsences';
 import { useInitialStudentForAbsence, useMissingStudentSession } from '../../hooks/useAbsenceInitialData';
 import { useAbsenceFinancialEvidence } from '../../hooks/useIndependentAbsenceData';
@@ -19,10 +20,11 @@ import type {
   AbsenceBillingStatus, AbsenceDecision, AbsenceReasonCategory, IndependentAbsenceOperation,
   OriginalAbsenceBillingTreatment, RescheduleSession, StudentSession,
 } from '../../types/absence';
+import { AbsenceInvoiceEffect } from '../AbsenceInvoiceEffect';
 import { SessionSelect } from '../SessionSelect';
 import { AbsenceDecisionCard, absenceSessionLabel, draftForSession, type AbsenceDraft } from './AbsenceDecisionCard';
 import { AbsenceMessageScreen } from './AbsenceMessageScreen';
-import { AbsenceReview } from './AbsenceReview';
+import { AbsenceReview, describeAbsenceInvoice, findAbsenceAttendance, PreviousReplacementEffect } from './AbsenceReview';
 
 type Step = 'sessions' | 'decisions' | 'review' | 'message';
 type Notice = 'unspecified' | 'extended' | 'late' | 'declined';
@@ -73,6 +75,8 @@ function ActiveAbsenceDialog({
     replacements: Map<string, RescheduleSession>;
     status?: AbsenceBillingStatus;
     warning?: string;
+    cleared?: boolean;
+    attendedSessionIds: ReadonlySet<string>;
   }>();
   const submission = useRef(false);
   const [submitting, setSubmitting] = useState(false);
@@ -89,7 +93,17 @@ function ActiveAbsenceDialog({
   const chosen = sessions.filter(({ id }) => selectedIds.has(id));
   const choices = Object.fromEntries(chosen.map((session) => [session.id, draft[session.id] ?? draftForSession(session)]));
   const allTargets = chosen.flatMap((session) => choices[session.id].target?.id ?? []);
-  const evidence = useAbsenceFinancialEvidence(chosen.map((session) => session.sessionsStudentsId));
+  const evidence = useAbsenceFinancialEvidence(chosen.flatMap((session) =>
+    session.replacementAssignmentId ? [session.sessionsStudentsId, session.replacementAssignmentId] : [session.sessionsStudentsId],
+  ));
+  const attendance = useSessionsWithDetails({
+    studentId,
+    includeInactive: true,
+    matchingIds: [...new Set(chosen.flatMap((session) =>
+      session.replacement ? [session.id, session.replacement.id] : [session.id],
+    ))],
+  }, { enabled: !!studentId && chosen.length > 0 && (step === 'review' || undoOpen) });
+  const reviewReady = evidence.isSuccess && attendance.isSuccess;
   const recommendation = recommendedTreatment(notice);
   const steps = initialSessionId ? sessionSteps : allSteps;
   const stepIndex = steps.indexOf(step);
@@ -109,7 +123,7 @@ function ActiveAbsenceDialog({
         (!needsReason(session, value) || value.reason.trim());
     });
   const canAdvance = step === 'sessions' ? !!studentId && chosen.length > 0 :
-    complete && (step !== 'review' || evidence.isSuccess);
+    complete && (step !== 'review' || reviewReady);
 
   function update(sessionId: string, value: AbsenceDraft) {
     setDraft((current) => ({ ...current, [sessionId]: value }));
@@ -144,7 +158,7 @@ function ActiveAbsenceDialog({
   }
 
   async function submit(clear = false) {
-    if (submission.current || !studentId || (!clear && !canAdvance)) return;
+    if (submission.current || !studentId || (clear ? !reviewReady : !canAdvance)) return;
     const operations: IndependentAbsenceOperation[] = [];
     for (const session of chosen) {
       const decision = choices[session.id];
@@ -175,11 +189,12 @@ function ActiveAbsenceDialog({
         setError(response.error ?? 'The absence could not be saved.');
         return;
       }
-      if (clear) {
-        onClose();
-        return;
-      }
+      setUndoOpen(false);
       setSaved({
+        cleared: clear,
+        attendedSessionIds: new Set(Object.entries(attendance.data?.sessionStudents ?? {}).filter(([, attendees]) =>
+          attendees.some(({ id, actual_attended }) => id === studentId && actual_attended),
+        ).map(([id]) => id)),
         sessions: chosen,
         decisions: chosen.map((session) => ({
           sessionId: session.id,
@@ -226,7 +241,7 @@ function ActiveAbsenceDialog({
         onClose={onClose}
         closeDisabled={isPending}
         title={title}
-        subtitle={`Step ${stepIndex + 1} of ${steps.length}: ${labels[step]}`}
+        subtitle={`Step ${stepIndex + 1} of ${steps.length}: ${saved?.cleared ? 'Absence cleared' : labels[step]}`}
         fillHeight
         contentClassName="md:max-w-4xl"
         bodyClassName="min-h-0 space-y-5"
@@ -353,14 +368,34 @@ function ActiveAbsenceDialog({
           </>
         )}
         {step === 'review' && (
-          evidence.isError ? <p role="alert" className="text-sm text-destructive">Invoice details could not be loaded. <Button variant="link" onClick={() => void evidence.refetch()}>Try again</Button></p> :
-          evidence.data ? <AbsenceReview sessions={chosen} studentId={studentId} studentName={student ? `${student.first_name} ${student.last_name}`.trim() : 'Student'}
-            decisions={choices} evidence={evidence.data} /> :
-          <p role="status" className="text-sm text-muted-foreground">Loading invoice effects…</p>
+          evidence.isError || attendance.isError ? <p role="alert" className="text-sm text-destructive">Attendance or invoice details could not be loaded. <Button variant="link" onClick={() => void Promise.all([evidence.refetch(), attendance.refetch()])}>Try again</Button></p> :
+          evidence.data && attendance.data ? <AbsenceReview sessions={chosen} studentId={studentId} studentName={student ? `${student.first_name} ${student.last_name}`.trim() : 'Student'}
+            decisions={choices} evidence={evidence.data} attendance={attendance.data.sessionStudents} /> :
+          <p role="status" className="text-sm text-muted-foreground">Loading attendance and invoice effects…</p>
         )}
         {step === 'message' && saved && (
-          <AbsenceMessageScreen selectedStudent={student ?? null} decisions={saved.decisions} selectedSessionsArray={saved.sessions}
-            rescheduledSessionsMap={saved.replacements} billingWarning={saved.warning} billingStatus={saved.status} />
+          <>
+            <section className="space-y-2" aria-label="Recorded invoice effects">
+              <h3 className="font-semibold">Recorded invoice effects</h3>
+              {saved.sessions.map((session) => (
+                <div key={session.id} className="space-y-1 rounded-md border p-3 text-sm">
+                  <p>{absenceSessionLabel(session)}</p>
+                  <AbsenceInvoiceEffect assignmentId={session.sessionsStudentsId} cleared={saved.cleared}
+                    attended={saved.attendedSessionIds.has(session.id)} />
+                  {session.replacement && session.replacementAssignmentId &&
+                    (saved.cleared || session.replacement.id !== saved.decisions.find(({ sessionId }) => sessionId === session.id)?.targetSessionId) && (
+                    <div className="space-y-1 border-t pt-2">
+                      <p>Previous replacement · {absenceSessionLabel(session.replacement)}</p>
+                      <AbsenceInvoiceEffect assignmentId={session.replacementAssignmentId} previousReplacement
+                        attended={saved.attendedSessionIds.has(session.replacement.id)} />
+                    </div>
+                  )}
+                </div>
+              ))}
+            </section>
+            {!saved.cleared && <AbsenceMessageScreen selectedStudent={student ?? null} decisions={saved.decisions} selectedSessionsArray={saved.sessions}
+              rescheduledSessionsMap={saved.replacements} billingWarning={saved.warning} billingStatus={saved.status} />}
+          </>
         )}
       </AdminDialogShell>
       <AlertDialog open={undoOpen} onOpenChange={setUndoOpen}>
@@ -369,9 +404,21 @@ function ActiveAbsenceDialog({
             <AlertDialogTitle>Undo log absence?</AlertDialogTitle>
             <AlertDialogDescription>The original session will return to scheduled attendance and normal billing. Any replacement and required billing changes will be handled after confirmation.</AlertDialogDescription>
           </AlertDialogHeader>
+          {undoOpen && chosen.map((session) => {
+            if (!evidence.data || !attendance.data) return <p key={session.id} className="text-sm text-muted-foreground">
+              {evidence.isError || attendance.isError ? 'Attendance or invoice details could not be loaded.' : 'Loading attendance and invoice effects…'}
+            </p>;
+            const attendee = findAbsenceAttendance(attendance.data.sessionStudents, session.id, studentId);
+            return <div key={session.id} className="space-y-2 text-sm">
+              <p>{describeAbsenceInvoice('charge', evidence.data[session.sessionsStudentsId],
+                !!session.billing_type && !attendee?.was_trial && !attendee?.actual_was_trial,
+                attendee?.actual_attended === true)}</p>
+              <PreviousReplacementEffect session={session} evidence={evidence.data} attendance={attendance.data.sessionStudents} studentId={studentId} />
+            </div>;
+          })}
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void submit(true)}>Undo log absence</AlertDialogAction>
+            <AlertDialogAction disabled={!reviewReady} onClick={() => void submit(true)}>Undo log absence</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

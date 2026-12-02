@@ -7,16 +7,18 @@ import { useAbsenceFinancialEvidence } from '../hooks/useIndependentAbsenceData'
 import { openAdminInvoiceModal } from '../utils/openAdminInvoiceModal';
 
 export function AbsenceInvoiceEffect({
-  assignmentId, attended,
+  assignmentId, attended, cleared = false, previousReplacement = false,
 }: {
   assignmentId: string;
   attended: boolean;
+  cleared?: boolean;
+  previousReplacement?: boolean;
 }) {
   const query = useAbsenceFinancialEvidence([assignmentId]);
   const evidence = query.data?.[assignmentId];
   if (query.isError) return <span className="text-xs text-muted-foreground">Invoice effect unavailable</span>;
   if (!evidence) return <span className="text-xs text-muted-foreground">Loading invoice effect…</span>;
-  if (!evidence.treatment) return null;
+  if (!evidence.treatment && !cleared && !previousReplacement) return null;
   if (evidence.adjustment?.status === 'failed') {
     return <Link className="text-xs underline" href="/billing/adjustments">Billing needs review</Link>;
   }
@@ -36,7 +38,8 @@ export function AbsenceInvoiceEffect({
     );
   }
   return <span className="text-xs text-muted-foreground">
-    {attended && treatment === 'credit' ? 'Original payable · attended' :
+    {previousReplacement ? (attended ? 'Attended replacement retained' : 'Previous replacement removed without a new invoice adjustment') :
+      cleared ? 'Original session returned to normal billing' : attended && treatment === 'credit' ? 'Original payable · attended' :
       treatment === 'charge' ? 'Original charge retained' :
       invoice ? 'No credit note recorded' : 'Original charge skipped'}
   </span>;

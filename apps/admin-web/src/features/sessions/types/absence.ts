@@ -77,6 +77,8 @@ export interface StudentSession extends Tables<'sessions'> {
   plannedAbsence?: boolean;
   originalBillingTreatment?: OriginalAbsenceBillingTreatment;
   replacement?: RescheduleSession | null;
+  replacementAssignmentId?: string | null;
+  replacementPlannedAbsence?: boolean;
 
 }
 

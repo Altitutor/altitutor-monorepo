@@ -423,7 +423,8 @@ BEGIN
       END,
       'session', session_id_value, entities,
       payload || jsonb_build_object('credited', NEW.is_credited),
-      now(), COALESCE(NEW.credited_by, actor_id)
+      now(), COALESCE(NEW.credited_by, actor_id),
+      p_dispatch_automations => workflow IS DISTINCT FROM 'student_absence_history'
     );
   ELSIF COALESCE(OLD.planned_absence, false) IS DISTINCT FROM
         COALESCE(NEW.planned_absence, false) THEN
@@ -540,16 +541,25 @@ BEGIN
 
     SELECT * INTO old_replacement
     FROM public.sessions_students
-    WHERE id = original.rescheduled_sessions_students_id FOR UPDATE;
+    WHERE id = original.rescheduled_sessions_students_id AND student_id = original.student_id FOR UPDATE;
+    IF original.rescheduled_sessions_students_id IS NOT NULL AND NOT FOUND THEN
+      RAISE EXCEPTION 'The original replacement assignment could not be verified' USING ERRCODE = '22023';
+    END IF;
 
     previous_treatment := CASE WHEN original.planned_absence THEN
       COALESCE(original.absence_billing_treatment, CASE WHEN original.is_credited OR original.is_rescheduled THEN 'credit' ELSE 'charge' END)
     END;
 
-    IF decision_mode = 'clear' AND NOT original.planned_absence THEN CONTINUE; END IF;
-    IF decision_mode <> 'clear' AND original.planned_absence
-       AND previous_treatment = selected_treatment
-       AND old_replacement.session_id IS NOT DISTINCT FROM target_session_id THEN
+    IF (decision_mode = 'clear' AND NOT original.planned_absence)
+       OR (decision_mode <> 'clear' AND original.planned_absence
+         AND previous_treatment = selected_treatment
+         AND old_replacement.session_id IS NOT DISTINCT FROM target_session_id) THEN
+      result_ids := result_ids || ARRAY(
+        SELECT id FROM public.session_billing_adjustments
+        WHERE sessions_students_id IN (original.id, old_replacement.id)
+          AND status IN ('pending', 'processing', 'retryable', 'failed')
+        ORDER BY id
+      );
       CONTINUE;
     END IF;
     IF (decision_mode = 'log' AND original.planned_absence)
@@ -592,6 +602,7 @@ BEGIN
            OR target_session.calendar_tombstone_until IS NOT NULL OR target_session.deleted_at IS NOT NULL
            OR NOT (CASE WHEN target_session.type = 'HOMEWORK_HELP' THEN target_session.billing_type IS NULL
              ELSE target_session.type <> 'TRIAL_SESSION' AND target_session.billing_type IS NOT NULL
+               AND target_session.class_id IS NOT NULL
                AND target_session.class_id IS DISTINCT FROM source_session.class_id
                AND COALESCE(target_session.subject_id, (SELECT c.subject_id FROM public.classes c WHERE c.id = target_session.class_id))
                  = COALESCE(source_session.subject_id, (SELECT c.subject_id FROM public.classes c WHERE c.id = source_session.class_id))
@@ -637,10 +648,12 @@ BEGIN
           WHERE tl.session_id = old_replacement.session_id
             AND attendance.student_id = old_replacement.student_id AND attendance.attended
         ) THEN
+          PERFORM set_config('app.absence_lifecycle_operation', 'student_absence_history', true);
           UPDATE public.sessions_students SET planned_absence = true,
             planned_absence_logged_by = logged_by_staff_id, is_credited = true,
             credited_by = logged_by_staff_id, absence_billing_treatment = 'credit'
           WHERE id = old_replacement.id;
+          PERFORM set_config('app.absence_lifecycle_operation', 'student_absence', true);
           adjustment_id := public.enqueue_session_billing_adjustment(
             old_replacement.id, logged_by_staff_id, 'treatment_change', operation_reason);
           IF adjustment_id IS NOT NULL THEN
@@ -676,7 +689,7 @@ BEGIN
 
   PERFORM set_config('request.jwt.claim.sub', COALESCE(old_actor, ''), true);
   PERFORM set_config('app.absence_lifecycle_operation', COALESCE(old_workflow, ''), true);
-  RETURN jsonb_build_object('success', true, 'billing_adjustment_ids', to_jsonb(result_ids));
+  RETURN jsonb_build_object('success', true, 'billing_adjustment_ids', to_jsonb(ARRAY(SELECT DISTINCT unnest(result_ids))));
 EXCEPTION WHEN invalid_parameter_value OR invalid_text_representation THEN
   RETURN jsonb_build_object('success', false, 'error', SQLERRM);
 END;

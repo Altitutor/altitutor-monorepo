@@ -39,16 +39,63 @@ export function describeAbsenceInvoice(
   return 'Issue a credit note against the original invoice';
 }
 
+type AttendanceBySession = NonNullable<ReturnType<typeof useSessionsWithDetails>['data']>['sessionStudents'];
+
+export function findAbsenceAttendance(
+  attendance: AttendanceBySession,
+  id: string,
+  studentId: string,
+) {
+  return attendance[id]?.find((attendee) => attendee.id === studentId);
+}
+
+export function PreviousReplacementEffect({
+  session, evidence, attendance, studentId,
+}: {
+  session: StudentSession;
+  evidence: Record<string, AbsenceFinancialEvidence>;
+  attendance: AttendanceBySession;
+  studentId: string;
+}) {
+  const previous = session.replacement;
+  const assignmentId = session.replacementAssignmentId;
+  if (!previous || !assignmentId) return null;
+  const prior = evidence[assignmentId];
+  const attended = findAbsenceAttendance(attendance, previous.id, studentId)?.actual_attended === true;
+  let effect = 'Remove the original replacement booking without an invoice adjustment';
+  if (attended) effect = 'Keep the attended replacement and its existing billing';
+  else if (session.replacementPlannedAbsence) effect = 'Keep the previous replacement’s recorded absence and billing';
+  else if (prior?.credit) effect = 'The previous replacement is already credited';
+  else if (prior?.invoice && prior.line && prior.line.amount_cents > 0) {
+    effect = prior.invoice.status === 'paid'
+      ? 'Remove the booking and apply a credit note to the customer balance'
+      : prior.invoice.status === 'draft'
+        ? 'Remove the booking and credit the draft once finalized'
+        : 'Remove the booking and issue a credit note against the previous replacement invoice';
+  }
+  return (
+    <div className="space-y-1 rounded-md border bg-muted/30 p-2.5 text-sm">
+      <p className="font-medium">Previous replacement</p>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <EntityActionChip entityType="session" entityId={previous.id} label={absenceSessionLabel(previous)} />
+        {prior?.invoice && <EntityActionChip entityType="invoice" entityId={prior.invoice.id} label={prior.invoice.stripe_invoice_number || 'Invoice'} />}
+      </div>
+      <p>{effect}</p>
+    </div>
+  );
+}
+
 const noInterviewRounds: [] = [];
 
 export function AbsenceReview({
-  sessions, decisions, studentId, studentName, evidence,
+  sessions, decisions, studentId, studentName, evidence, attendance,
 }: {
   sessions: StudentSession[];
   decisions: Record<string, AbsenceDraft>;
   studentId: string;
   studentName: string;
   evidence: Record<string, AbsenceFinancialEvidence>;
+  attendance: AttendanceBySession;
 }) {
   const firstDate = sessions[0]?.start_at ? utcToAdelaideDate(sessions[0].start_at) : undefined;
   const [dateRange, setDateRange] = useState<{ from: string; to: string }>();
@@ -59,17 +106,19 @@ export function AbsenceReview({
     studentId, rangeStart: dateRange?.from, rangeEnd: dateRange?.to,
     includeInactive: false,
   }, { enabled: !!dateRange });
-  // Read selected originals even when the calendar is browsing a different week.
-  const originals = useSessionsWithDetails({
-    studentId, matchingIds: sessions.map(({ id }) => id),
-  });
   const pricing = useQuery({ queryKey: ['billing-pricing'], queryFn: pricingApi.getBillingPricing });
   const overrides = useQuery({ queryKey: ['subject-pricing-overrides'], queryFn: subjectPricingOverridesApi.getAllSubjectOverrides });
   const subsidies = useQuery({ queryKey: ['student-subsidies', studentId], queryFn: () => fetchStudentSubsidies(studentId) });
   const targets = sessions.flatMap(({ id }) => decisions[id]?.target ?? []);
   const absenceIds = new Set(sessions.map(({ id }) => id));
   const targetIds = new Set(targets.map(({ id }) => id));
-  const rows = new Map([...calendar.data?.sessions ?? [], ...sessions, ...targets].map((session) => [session.id, session]));
+  const removed = new Set(sessions.flatMap((session) => {
+    const previous = session.replacement;
+    return previous && previous.id !== decisions[session.id]?.target?.id && !session.replacementPlannedAbsence
+      && findAbsenceAttendance(attendance, previous.id, studentId)?.actual_attended !== true ? [previous.id] : [];
+  }));
+  const rows = new Map([...(calendar.data?.sessions ?? []).filter((session) => !removed.has(session.id)),
+    ...sessions, ...targets].map((session) => [session.id, session]));
   const calendarSource = {
     sessions: [...rows.values()],
     classesById: { ...calendar.data?.classesById, ...Object.fromEntries([...sessions, ...targets].flatMap((item) => item.class ? [[item.class.id, item.class]] : [])) },
@@ -112,7 +161,7 @@ export function AbsenceReview({
         {sessions.map((session) => {
           const decision = decisions[session.id];
           const financial = evidence[session.sessionsStudentsId];
-          const attendee = originals.data?.sessionStudents[session.id]?.find(({ id }) => id === studentId);
+          const attendee = findAbsenceAttendance(attendance, session.id, studentId);
           const charge = charges.find(({ id }) => id === decision.target?.id);
           const target = decision.target;
           const replacementPrice = target?.type === 'HOMEWORK_HELP' ? 'Free' :
@@ -135,6 +184,9 @@ export function AbsenceReview({
               </p>
               {financial?.invoice && (
                 <EntityActionChip entityType="invoice" entityId={financial.invoice.id} label={financial.invoice.stripe_invoice_number || 'Invoice'} />
+              )}
+              {session.replacement && session.replacement.id !== target?.id && (
+                <PreviousReplacementEffect session={session} evidence={evidence} attendance={attendance} studentId={studentId} />
               )}
             </article>
           );

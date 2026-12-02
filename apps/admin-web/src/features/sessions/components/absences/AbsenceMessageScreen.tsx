@@ -58,7 +58,7 @@ export function buildAbsenceDetails(
         ? 'the original session charge is retained'
         : billingStatus === 'queued'
           ? 'the original session charge is being waived'
-          : 'the original session charge is waived';
+          : 'the original session charge was marked for waiver';
       actionText = decision.action === 'reschedule' ? `${actionText}. ${intent}` : intent;
     }
 

@@ -193,6 +193,18 @@ export async function POST(request: Request) {
       }
 
       const { adjustments } = billingData;
+      if (parsedDecisions) {
+        const persisted = await supabase.from('session_billing_adjustments').select('status').in('id', adjustmentIds);
+        if (persisted.error || persisted.data.length !== adjustmentIds.length ||
+          persisted.data.some(({ status }) => status !== 'succeeded' && status !== 'superseded')) {
+          return NextResponse.json({
+            success: true,
+            data,
+            billing: { status: 'queued' },
+            warning: 'Absence saved. Some billing changes are still pending.',
+          });
+        }
+      }
 
       return NextResponse.json({
         success: true,
