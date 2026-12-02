@@ -31,7 +31,10 @@ test('staff create and reopen a spreadsheet, edit formulas together, and insert 
   await page.getByRole('button', { name: 'Create spreadsheet', exact: true }).click();
   const create = page.getByRole('dialog', { name: 'New spreadsheet', exact: true });
   await create.getByRole('textbox', { name: 'Spreadsheet name', exact: true }).fill(title);
+  const created = page.waitForResponse((response) =>
+    new URL(response.url()).pathname === '/api/workbooks' && response.request().method() === 'POST');
   await create.getByRole('button', { name: 'Create spreadsheet', exact: true }).click();
+  expect((await created).status()).toBe(201);
   await expect(page).toHaveURL(/\/files\/workbooks\/[\da-f-]+(?:\?.*)?$/i);
   const workbookUrl = page.url();
 

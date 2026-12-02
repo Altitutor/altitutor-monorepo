@@ -81,7 +81,12 @@ export async function readWorkbookRequest(request: Request, maximumBytes: number
     return { response: workbookResponse({ error: 'Send a JSON workbook request.' }, 415) } as const;
   }
   const origin = request.headers.get('origin');
-  if (origin && origin !== new URL(request.url).origin) {
+  const fetchSite = request.headers.get('sec-fetch-site');
+  // Browsers set this relation against the public URL before any proxy rewrite.
+  const sameOrigin = fetchSite === null
+    ? origin === null || origin === new URL(request.url).origin
+    : fetchSite === 'same-origin';
+  if (!sameOrigin) {
     return { response: workbookResponse({ error: 'Open the workbook on this site to edit it.' }, 403) } as const;
   }
   const tooLarge = () => ({
