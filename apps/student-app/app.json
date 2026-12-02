@@ -2,12 +2,12 @@
   "expo": {
     "name": "Altitutor Student",
     "slug": "student-app",
-    "version": "1.6.6",
+    "version": "1.6.7",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "altitutor-student",
     "runtimeVersion": {
-      "policy": "appVersion"
+      "policy": "fingerprint"
     },
     "updates": {
       "url": "https://u.expo.dev/fade1b88-f8c6-4d23-bba4-29d3fb808d3d"

@@ -28,9 +28,15 @@ test("selects no web build for independent native changes", () => {
     ...work,
     changedFiles: () => [
       "apps/tutor-app/src/components/header-actions.tsx",
-      "apps/teaching-ipad/Teaching/ContentView.swift",
     ],
   })), []);
+});
+
+test("deploys the exact Tutor API identity for a Teaching binary change", () => {
+  assert.deepEqual(apps(planProductionWebRelease({
+    ...work,
+    changedFiles: () => ["apps/teaching-ipad/Teaching/ContentView.swift"],
+  })), ["tutor-web"]);
 });
 
 test("selects all apps for shared, database, release tooling or unknown inputs", () => {

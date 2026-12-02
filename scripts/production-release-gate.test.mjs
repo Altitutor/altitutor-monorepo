@@ -166,7 +166,8 @@ test("production jobs explicitly allow intentional verification and web-build sk
   assert.match(selector, /needs: deploy\n    if: "!cancelled\(\) && github\.ref == 'refs\/heads\/main' && needs\.deploy\.result == 'success'"/u);
   assert.match(builds, /if: >-\n      !cancelled\(\) && github\.ref == 'refs\/heads\/main' &&\n      needs\.deploy\.result == 'success' && needs\.select-production-web\.result == 'success' &&\n      needs\.select-production-web\.outputs\.has_builds == 'true'/u);
   assert.match(smoke, /if: >-\n      !cancelled\(\) && github\.ref == 'refs\/heads\/main' &&\n      needs\.select-production-web\.result == 'success' &&\n      \(needs\.deploy-web\.result == 'success' \|\|\n       \(needs\.deploy-web\.result == 'skipped' && needs\.select-production-web\.outputs\.has_builds == 'false'\)\)/u);
-  assert.ok(workflow.split("\n  update-production-apps:")[1].split("\n  publish-sentry-release:")[0].includes(smokeGate));
+  assert.ok(workflow.split("\n  update-production-apps:")[1].split("\n  publish-sentry-release:")[0]
+    .includes(smokeGate.replace(/"$/u, " && vars.MOBILE_RELEASE_V2 != 'true'\"")));
   assert.ok(workflow.split("\n  publish-sentry-release:")[1].includes(smokeGate));
 });
 

@@ -8,6 +8,8 @@ const config: ExpoConfig = {
   slug: 'tutor-app',
   owner: 'altitutor',
   version: '1.0.0',
+  runtimeVersion: { policy: 'fingerprint' },
+  ...(projectId ? { updates: { url: `https://u.expo.dev/${projectId}` } } : {}),
   orientation: 'portrait',
   icon: './assets/images/icon.png',
   scheme: 'altitutor-tutor',

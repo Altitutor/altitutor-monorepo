@@ -389,7 +389,7 @@ jobs:
   update-preview-apps:
     name: Deliver ${{ matrix.app }} ${{ matrix.platform }} preview
     needs: deploy
-    if: github.ref == 'refs/heads/develop'
+    if: github.ref == 'refs/heads/develop' && vars.MOBILE_RELEASE_V2 != 'true' && vars.MOBILE_RELEASE_V2 != 'preview'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     environment: development
@@ -421,7 +421,7 @@ jobs:
   update-production-apps:
     name: Deliver ${{ matrix.app }} ${{ matrix.platform }} production
     needs: smoke-production
-    if: "!cancelled() && github.ref == 'refs/heads/main' && needs.smoke-production.result == 'success'"
+    if: "!cancelled() && github.ref == 'refs/heads/main' && needs.smoke-production.result == 'success' && vars.MOBILE_RELEASE_V2 != 'true'"
     runs-on: ubuntu-latest
     timeout-minutes: 120
     environment: production

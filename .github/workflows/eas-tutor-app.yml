@@ -27,6 +27,7 @@ concurrency:
 
 jobs:
   build:
+    if: vars.MOBILE_RELEASE_V2 != 'true' || inputs.profile == 'preview'
     name: EAS ${{ inputs.profile }} ${{ inputs.platform }}
     runs-on: ubuntu-latest
     environment: ${{ inputs.profile == 'production' && 'production' || 'development' }}
