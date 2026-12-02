@@ -1,14 +1,27 @@
 import { z } from 'zod';
+import type { adminMentionGroupByType } from '@/shared/utils/adminMentionGroups';
 
 const storedDatabaseFieldTypes = ['text', 'number', 'date', 'checkbox', 'select', 'url', 'file'] as const;
 export const databaseFieldTypes = [...storedDatabaseFieldTypes, 'formula'] as const;
+export const databaseColumnTypes = [...databaseFieldTypes, 'entity', 'entities'] as const;
+
+const databaseEntityTypes = [
+  'email', 'message', 'student', 'staff', 'parent', 'class', 'session', 'subject', 'task', 'issue',
+  'project', 'topic', 'file', 'note', 'invoice', 'adminShift', 'tutorLog',
+] as const satisfies readonly (keyof typeof adminMentionGroupByType)[];
+const databaseEntityType = z.enum(databaseEntityTypes);
+export const databaseEntityReference = z.strictObject({
+  id: z.string().trim().min(1).max(512),
+  label: z.string().trim().min(1).max(200),
+  kind: z.enum(['workspace-file', 'file', 'note']).optional(),
+});
 const fieldType = z.enum(storedDatabaseFieldTypes);
 const id = z.guid();
 const name = z.string().trim().min(1).max(160);
 const version = z.number().int().min(0).max(2_147_483_647);
 const fieldOption = z.string().trim().min(1).max(100);
 
-export const databaseCellValue = z.union([z.string().max(8000), z.number(), z.boolean(), z.null()]);
+export const databaseCellValue = z.union([z.string().max(8000), z.number(), z.boolean(), databaseEntityReference, z.array(databaseEntityReference).min(1).max(25), z.null()]);
 const formulaOperand = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('field'), fieldId: id }),
   z.strictObject({ kind: z.literal('constant'), value: z.number().min(-Number.MAX_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER) }),
@@ -45,6 +58,13 @@ export const createWorkspaceDatabase = z.strictObject({
   requestId: id,
 });
 
+export const databaseColumnSettings = z.strictObject({
+  fieldType: z.enum(databaseColumnTypes),
+  entityType: databaseEntityType.nullable(),
+  options: z.array(fieldOption).max(100),
+  formula: databaseFormula.optional(),
+});
+
 const schema = { expectedSchemaRevision: version };
 export const databaseOperation = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('rename-database'), name, ...schema }),
@@ -54,9 +74,14 @@ export const databaseOperation = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('add-field'), id, name, fieldType, options: z.array(fieldOption).max(100), ...schema }),
   z.strictObject({ type: z.literal('add-formula-field'), id, name, formula: databaseFormula, ...schema }),
   z.strictObject({ type: z.literal('update-formula-field'), id, formula: databaseFormula, ...schema }),
+  z.strictObject({ type: z.literal('insert-field'), id, name, column: databaseColumnSettings,
+    anchor: z.strictObject({ fieldId: id, side: z.enum(['before', 'after']) }).nullable(), ...schema }),
+  z.strictObject({ type: z.literal('change-field'), id, column: databaseColumnSettings, ...schema }),
+  z.strictObject({ type: z.literal('move-field'), id, direction: z.enum(['left', 'right']), ...schema }),
   z.strictObject({ type: z.literal('rename-field'), id, name, ...schema }),
   z.strictObject({ type: z.literal('trash-field'), id, ...schema }),
   z.strictObject({ type: z.literal('add-record'), id }),
+  z.strictObject({ type: z.literal('duplicate-record'), id, recordId: id, expectedRecordRevision: version }),
   z.strictObject({ type: z.literal('trash-record'), id, expectedRecordRevision: version }),
   z.strictObject({ type: z.literal('restore-record'), id, expectedRecordRevision: version }),
   z.strictObject({ type: z.literal('set-cell'), recordId: id, fieldId: id, value: databaseCellValue, expectedRevision: version }),
@@ -73,6 +98,10 @@ export const changeWorkspaceDatabase = z.strictObject({
 
 export type DatabaseCellValue = z.infer<typeof databaseCellValue>;
 export type DatabaseFieldType = typeof databaseFieldTypes[number];
+export type DatabaseColumnType = typeof databaseColumnTypes[number];
+export type DatabaseColumnSettings = z.infer<typeof databaseColumnSettings>;
+export type DatabaseEntityType = z.infer<typeof databaseEntityType>;
+export type DatabaseEntityReference = z.infer<typeof databaseEntityReference>;
 export type DatabaseFormula = z.infer<typeof databaseFormula>;
 export type DatabaseViewLayout = z.infer<typeof databaseViewLayout>;
 export type DatabaseViewConfig = z.infer<typeof databaseViewConfig>;
@@ -83,6 +112,7 @@ export type WorkspaceDatabase = {
   name: string;
   folderId: string | null;
   createdAt: string;
+  createdBy?: DatabaseEntityReference | null;
   updatedAt: string;
   deletedAt: string | null;
   revision: number;
@@ -92,7 +122,10 @@ export type WorkspaceDatabase = {
 export type WorkspaceDatabaseField = {
   id: string;
   name: string;
-  type: DatabaseFieldType;
+  type: DatabaseColumnType;
+  entityType?: DatabaseEntityType;
+  hasValues?: boolean;
+  usedByFormula?: boolean;
   options: string[];
   formula?: DatabaseFormula;
 };

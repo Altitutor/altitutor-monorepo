@@ -1,12 +1,16 @@
 import type { Database } from '@altitutor/shared';
 import { getSupabaseClient } from '@/shared/lib/supabase/client';
-import { filesWorkspaceKey, isWorkspaceItemKind, trashWorkspaceItemKinds, type WorkspaceItemKind } from '../constants';
+import { filesWorkspaceKey, isWorkspaceItemKind, type WorkspaceItemKind } from '../constants';
+import { readWorkspaceFilters, type WorkspaceFilters, type WorkspaceGroup, type WorkspaceSort, type WorkspaceTopicLabel } from '../catalog';
+
+export { defaultWorkspaceSort, type WorkspaceSort } from '../catalog';
 
 export type WorkspaceFile = Database['public']['Views']['vadmin_workspace_files']['Row'];
 export type WorkspaceItem = Database['public']['Views']['vadmin_workspace_items']['Row'] & {
   id: string;
   name: string;
   kind: WorkspaceItemKind;
+  topics: WorkspaceTopicLabel[];
 };
 export type WorkspaceTopicLink = {
   topic_id: string;
@@ -31,31 +35,43 @@ export type WorkspaceFileDetail = {
 };
 export type WorkspaceFileChange =
   | { type: 'rename'; name: string }
+  | { type: 'set-publication'; published: boolean; expectedPublished: boolean }
   | { type: 'move'; folderId: string | null; expectedFolderId?: string | null; expectedMoveRevision?: number }
   | { type: 'link-topic'; subjectId: string; topicId: string }
   | { type: 'unlink-topic'; topicId: string }
   | { type: 'trash' | 'restore' | 'complete-upload' };
 
-export type WorkspaceSort = { field: 'name' | 'updated_at'; direction: 'asc' | 'desc' };
-export const defaultWorkspaceSort: WorkspaceSort = { field: 'name', direction: 'asc' };
 export const workspacePageSize = 75;
 export const workspaceFileKey = (id: string) => [...filesWorkspaceKey, 'file', id] as const;
 
 export async function listWorkspaceItems(
-  options: { folderId: string | null; search: string; trash: boolean; sort: WorkspaceSort; offset: number },
+  options: { folderId: string | null; search: string; trash: boolean; sort: WorkspaceSort; group?: WorkspaceGroup | null; filters?: WorkspaceFilters; offset: number },
   signal: AbortSignal,
 ): Promise<WorkspaceItem[]> {
-  const { folderId, search, trash, sort, offset } = options;
-  let query = getSupabaseClient().from('vadmin_workspace_items')
-    .select('id,kind,name,folder_id,created_at,updated_at,deleted_at,mimetype,size_bytes,is_agent_skill');
+  const { folderId, search, trash, sort, group, filters = readWorkspaceFilters({}), offset } = options;
+  const kinds = filters.kinds.filter(isWorkspaceItemKind);
+  if (filters.kinds.length && !kinds.length) return [];
+  let query = getSupabaseClient().from('vadmin_workspace_items').select(
+    'id,kind,name,folder_id,created_at,updated_at,deleted_at,mimetype,size_bytes,is_agent_skill,topic_ids,topic_labels,has_stored_asset,can_trash',
+  );
 
-  if (trash) query = query.in('kind', trashWorkspaceItemKinds).not('deleted_at', 'is', null);
+  if (trash) query = query.not('deleted_at', 'is', null);
   else query = query.is('deleted_at', null);
 
   if (!trash && (folderId || !search)) {
     query = folderId ? query.eq('folder_id', folderId) : query.is('folder_id', null);
   }
+  if (kinds.length) query = query.in('kind', kinds);
+  if (filters.includeLinked && !filters.includeUnlinked) query = query.filter('topic_ids', 'neq', '{}');
+  else if (!filters.includeLinked && filters.includeUnlinked) {
+    query = filters.topicIds.length
+      ? query.or(`topic_ids.eq.{},topic_ids.ov.{${filters.topicIds.join(',')}}`)
+      : query.filter('topic_ids', 'eq', '{}');
+  } else if (!filters.includeLinked && filters.topicIds.length) {
+    query = query.overlaps('topic_ids', filters.topicIds);
+  }
   if (search) query = query.textSearch('search_vector', search, { type: 'websearch', config: 'english' });
+  if (group) query = query.order(group, { ascending: group === 'kind', nullsFirst: false });
 
   const { data, error } = await query
     .order(sort.field, { ascending: sort.direction === 'asc', nullsFirst: false })
@@ -63,9 +79,31 @@ export async function listWorkspaceItems(
   if (error) throw new Error(error.message);
   return (data ?? []).flatMap((row) =>
     row.id && row.name && isWorkspaceItemKind(row.kind)
-      ? [{ ...row, id: row.id, name: row.name, kind: row.kind, search_vector: null }]
+      ? [{ ...row, id: row.id, name: row.name, kind: row.kind, search_vector: null,
+          topics: Array.isArray(row.topic_labels) ? row.topic_labels.filter(isWorkspaceTopicLabel) : [] }]
       : [],
   );
+}
+
+function isWorkspaceTopicLabel(value: unknown): value is WorkspaceTopicLabel {
+  return !!value && typeof value === 'object' && 'id' in value && typeof value.id === 'string'
+    && 'name' in value && typeof value.name === 'string';
+}
+
+export async function listWorkspaceFilterTopics(signal: AbortSignal) {
+  const pageSize = 500;
+  const topics: { value: string; label: string }[] = [];
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await getSupabaseClient().from('topics')
+      .select('id,name,code,subjects(name)').is('deleted_at', null).order('name').order('id')
+      .range(offset, offset + pageSize - 1).abortSignal(signal);
+    if (error) throw new Error(error.message);
+    for (const topic of data) topics.push({
+      value: topic.id,
+      label: [topic.name, topic.subjects?.name, topic.code].filter(Boolean).join(' · '),
+    });
+    if (data.length < pageSize) return topics;
+  }
 }
 
 export class WorkspaceRequestError extends Error {

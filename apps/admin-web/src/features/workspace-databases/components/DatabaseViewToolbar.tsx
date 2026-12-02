@@ -1,12 +1,13 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { ArrowDownWideNarrow, CalendarDays, Check, Filter, Kanban, MoreHorizontal, Plus, Search, Table2, X } from 'lucide-react';
-import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Popover, PopoverContent, PopoverTrigger, SearchableSelect } from '@altitutor/ui';
+import { ArrowDownWideNarrow, CalendarDays, Check, Filter, Kanban, MoreHorizontal, Pencil, Plus, Search, Table2, Trash2, X } from 'lucide-react';
+import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, SearchableSelect, SearchableSelectInline } from '@altitutor/ui';
 import { cn } from '@/shared/utils';
-import type { DatabaseCellValue, DatabaseViewConfig, WorkspaceDatabaseField, WorkspaceDatabaseView } from '../contract';
+import type { DatabaseCellValue, DatabaseViewConfig, DatabaseViewLayout, WorkspaceDatabaseField, WorkspaceDatabaseView } from '../contract';
 import { DatabaseFieldInput } from './DatabaseFieldInput';
 import { formatDatabaseValue } from './DatabaseCellEditor';
+import { InlineDatabaseName } from './InlineDatabaseName';
 
 export const emptyDatabaseView: DatabaseViewConfig = { sort: null, filter: null };
 
@@ -51,13 +52,11 @@ function ViewSort({ fields, sort, onChange }: {
   );
 }
 
-function FilterSettings({ fields, filter, schemaRevision, onChange }: {
+function FilterSettings({ fields, filter, onChange }: {
   fields: WorkspaceDatabaseField[];
   filter: DatabaseViewConfig['filter'];
-  schemaRevision: number;
-  onChange: (next: DatabaseViewConfig['filter'], baseSchemaRevision: number) => void;
+  onChange: (next: DatabaseViewConfig['filter']) => void;
 }) {
-  const [baseSchemaRevision] = useState(schemaRevision);
   const [field, setField] = useState(fields.find((item) => item.id === filter?.fieldId) ?? null);
   const [operator, setOperator] = useState<NonNullable<DatabaseViewConfig['filter']>['operator']>(filter?.operator ?? 'equals');
   const [value, setValue] = useState<DatabaseCellValue>(filter?.value ?? null);
@@ -65,7 +64,7 @@ function FilterSettings({ fields, filter, schemaRevision, onChange }: {
   return (
     <form className="grid gap-2" onSubmit={(event) => {
       event.preventDefault();
-      if (field) onChange({ fieldId: field.id, operator, value: operator === 'empty' ? null : value }, baseSchemaRevision);
+      if (field) onChange({ fieldId: field.id, operator, value: operator === 'empty' ? null : value });
     }}>
       <SearchableSelect items={fields} value={field} ariaLabel="Filter column" placeholder="Choose column" fullWidth
         onValueChange={(next) => { setField(next); setValue(null); setOperator('equals'); }}
@@ -77,7 +76,7 @@ function FilterSettings({ fields, filter, schemaRevision, onChange }: {
         ? <Input aria-label="Filter value" placeholder="Find text" value={formatDatabaseValue(value)} maxLength={100} onChange={(event) => setValue(event.target.value)} />
         : <DatabaseFieldInput field={{ ...field, name: 'Filter value' }} value={value} onChange={setValue} />)}
       <div className="flex justify-end gap-2">
-        {filter && <Button type="button" variant="ghost" size="sm" onClick={() => onChange(null, baseSchemaRevision)}>Clear filter</Button>}
+        {filter && <Button type="button" variant="ghost" size="sm" onClick={() => onChange(null)}>Clear filter</Button>}
         <Button type="submit" size="sm" disabled={!field || (operator !== 'empty' && (value === null || value === ''))}>Apply</Button>
       </div>
     </form>
@@ -87,8 +86,7 @@ function FilterSettings({ fields, filter, schemaRevision, onChange }: {
 function ViewFilter(props: {
   fields: WorkspaceDatabaseField[];
   filter: DatabaseViewConfig['filter'];
-  schemaRevision: number;
-  onChange: (next: DatabaseViewConfig['filter'], baseSchemaRevision: number) => void;
+  onChange: (next: DatabaseViewConfig['filter']) => void;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -98,79 +96,127 @@ function ViewFilter(props: {
           <Filter className="size-4" />
         </Button>
       </PopoverTrigger>
-      {open && <PopoverContent align="end" className="w-72">
-        <FilterSettings {...props} onChange={(next, baseSchemaRevision) => { props.onChange(next, baseSchemaRevision); setOpen(false); }} />
+      {open && <PopoverContent align="end" className="w-[22rem] max-w-[calc(100vw-2rem)]">
+        <FilterSettings {...props} onChange={(next) => { props.onChange(next); setOpen(false); }} />
       </PopoverContent>}
     </Popover>
   );
 }
 
-export function DatabaseViewToolbar({ views, selectedView, config, fields, search, mutable, dirty, trash, schemaRevision, savedViewChanged, onView, onConfig, onSearch, onNewView, onSaveView, onReloadView, onConfigureView, onRenameView, onRemoveView, onTrash }: {
+const layoutLabels = { table: 'Table', board: 'Board', timeline: 'Timeline' } as const;
+
+function ViewLayoutPicker({ fields, onSelect }: { fields: WorkspaceDatabaseField[]; onSelect: (layout: DatabaseViewLayout) => void }) {
+  const choices: { layout: DatabaseViewLayout; label: string }[] = [{ layout: { type: 'table' }, label: 'Table' }];
+  for (const field of fields) {
+    if (field.type === 'select') choices.push({ layout: { type: 'board', fieldId: field.id }, label: `Board · ${field.name}` });
+    if (field.type === 'date') choices.push({ layout: { type: 'timeline', fieldId: field.id }, label: `Timeline · ${field.name}` });
+  }
+  return (
+    <SearchableSelectInline items={choices} value={null} searchPlaceholder="Find a view layout" getItemLabel={(choice) => choice.label}
+      getItemId={({ layout }) => layout.type === 'table' ? 'table' : `${layout.type}:${layout.fieldId}`}
+      renderItem={({ layout, label }) => {
+        const Icon = viewIcons[layout.type];
+        return <span className="flex min-w-0 items-center gap-2"><Icon className="size-4 shrink-0" /><span className="truncate">{label}</span></span>;
+      }}
+      onValueChange={(choice) => { if (choice) onSelect(choice.layout); }} />
+  );
+}
+
+export function DatabaseViewToolbar({ views, selectedView, config, fields, search, mutable, trash, schemaRevision,
+  onView, onConfig, onSearch, onNewView, onConfigureView, onRenameView, onRemoveView, onTrash }: {
   views: WorkspaceDatabaseView[];
   selectedView: WorkspaceDatabaseView | null;
   config: DatabaseViewConfig;
   fields: WorkspaceDatabaseField[];
   search: string;
   mutable: boolean;
-  dirty: boolean;
   trash: boolean;
   schemaRevision: number;
-  savedViewChanged: boolean;
   onView: (id: string | null) => void;
-  onConfig: (config: DatabaseViewConfig, baseSchemaRevision?: number) => void;
+  onConfig: (config: DatabaseViewConfig) => void;
   onSearch: (search: string) => void;
-  onNewView: () => void;
-  onSaveView: () => void;
-  onReloadView: () => void;
-  onConfigureView: () => void;
-  onRenameView: () => void;
+  onNewView: (layout: DatabaseViewLayout, defaultName: string, schemaRevision: number) => void;
+  onConfigureView: (view: WorkspaceDatabaseView, layout: DatabaseViewLayout, schemaRevision: number) => void;
+  onRenameView: (view: WorkspaceDatabaseView, name: string, schemaRevision: number) => void;
   onRemoveView: () => void;
   onTrash: () => void;
 }) {
+  const [adding, setAdding] = useState<number>();
+  const [layoutPicker, setLayoutPicker] = useState<{ viewId: string; revision: number }>();
+  const [renaming, setRenaming] = useState<{ viewId: string; revision: number }>();
+  const afterViewMenu = useRef<() => void>(null);
+
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b px-3 py-1.5">
       <nav aria-label="Database views" className="flex min-w-0 max-w-full items-center gap-1 overflow-x-auto">
-        {!trash && (
-          <>
-            <Button type="button" variant="ghost" size="sm" className={cn('h-8 shrink-0 gap-1.5', !selectedView && 'bg-muted')} aria-pressed={!selectedView} onClick={() => onView(null)}>
-              <Table2 className="size-4" /> All records
-            </Button>
-            {views.map((view) => {
-              const Icon = viewIcons[view.config.layout?.type ?? 'table'];
-              const active = selectedView?.id === view.id;
-              return (
-                <Button key={view.id} type="button" variant="ghost" size="sm" className={cn('h-8 max-w-48 shrink-0 gap-1.5', active && 'bg-muted')}
-                  aria-pressed={active} onClick={() => onView(view.id)}>
-                  <Icon className="size-4 shrink-0" /><span className="truncate">{view.name}</span>
-                </Button>
-              );
-            })}
-            <Button type="button" variant="ghost" size="icon" className="size-8 shrink-0" aria-label="Add view" disabled={!mutable} onClick={onNewView}><Plus className="size-4" /></Button>
-          </>
-        )}
+        {!trash && <>
+          <Button type="button" variant="ghost" size="sm" className={cn('h-8 shrink-0 gap-1.5', !selectedView && 'bg-muted')}
+            aria-pressed={!selectedView} onClick={() => onView(null)}><Table2 className="size-4" /> All records</Button>
+          {views.map((view) => {
+            const Icon = viewIcons[view.config.layout?.type ?? 'table'];
+            const active = selectedView?.id === view.id;
+            if (renaming?.viewId === view.id) return <div key={view.id} className="w-40 shrink-0">
+              <InlineDatabaseName name={view.name} label="View name" onClose={() => setRenaming(undefined)}
+                onSave={(name) => onRenameView(view, name, renaming.revision)} />
+            </div>;
+            return (
+              <Button key={view.id} type="button" variant="ghost" size="sm" className={cn('h-8 max-w-48 shrink-0 gap-1.5', active && 'bg-muted')}
+                aria-pressed={active} onClick={() => onView(view.id)}
+                onDoubleClick={() => { if (mutable) setRenaming({ viewId: view.id, revision: schemaRevision }); }}>
+                <Icon className="size-4 shrink-0" /><span className="truncate">{view.name}</span>
+              </Button>
+            );
+          })}
+          <Popover open={adding !== undefined} onOpenChange={(open) => setAdding(open ? schemaRevision : undefined)}>
+            <PopoverTrigger asChild>
+              <Button type="button" variant="ghost" size="icon" className="size-8 shrink-0" aria-label="Add view" disabled={!mutable}><Plus className="size-4" /></Button>
+            </PopoverTrigger>
+            <PopoverContent align="start" className="w-64 p-0">
+              <ViewLayoutPicker fields={fields} onSelect={(layout) => {
+                if (adding === undefined || !mutable) return;
+                onNewView(layout, layoutLabels[layout.type], adding);
+                setAdding(undefined);
+              }} />
+            </PopoverContent>
+          </Popover>
+        </>}
         {trash && <span className="py-1.5 text-sm font-medium">Trashed records</span>}
       </nav>
       <div className="flex min-w-0 flex-wrap items-center gap-1">
-        {savedViewChanged && !trash && <div className="flex items-center gap-1">
-          <span role="status" className="text-xs text-muted-foreground">Saved view changed</span>
-          <Button type="button" variant="ghost" size="sm" className="h-8" disabled={!mutable} onClick={onReloadView}>Reload saved view</Button>
-        </div>}
-        {selectedView && dirty && !trash && !savedViewChanged && <Button type="button" variant="ghost" size="sm" className="h-8" disabled={!mutable} onClick={onSaveView}>Save view</Button>}
         {selectedView && !trash && (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button type="button" variant="ghost" size="icon" className="size-8" aria-label="Saved view actions" disabled={!mutable}><MoreHorizontal className="size-4" /></Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={onConfigureView}>Configure view</DropdownMenuItem>
-              <DropdownMenuItem onSelect={onRenameView}>Rename view</DropdownMenuItem>
-              <DropdownMenuItem onSelect={onRemoveView}>Remove view</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <Popover open={layoutPicker?.viewId === selectedView.id} onOpenChange={(open) => { if (!open) setLayoutPicker(undefined); }}>
+            <PopoverAnchor asChild>
+              <div>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button type="button" variant="ghost" size="icon" className="size-8" aria-label="Saved view actions" disabled={!mutable}><MoreHorizontal className="size-4" /></Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" onCloseAutoFocus={(event) => {
+                    const action = afterViewMenu.current;
+                    afterViewMenu.current = null;
+                    if (action) {
+                      event.preventDefault();
+                      action();
+                    }
+                  }}>
+                    <DropdownMenuItem onSelect={() => { afterViewMenu.current = () => setLayoutPicker({ viewId: selectedView.id, revision: schemaRevision }); }}><Table2 className="size-4" /> Change layout</DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => { afterViewMenu.current = () => setRenaming({ viewId: selectedView.id, revision: schemaRevision }); }}><Pencil className="size-4" /> Rename view</DropdownMenuItem>
+                    <DropdownMenuItem onSelect={onRemoveView} className="text-destructive focus:text-destructive"><Trash2 className="size-4" /> Delete view</DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+            </PopoverAnchor>
+            {layoutPicker && <PopoverContent align="end" className="w-64 p-0">
+              <ViewLayoutPicker fields={fields} onSelect={(layout) => {
+                if (!mutable) return;
+                onConfigureView(selectedView, layout, layoutPicker.revision);
+                setLayoutPicker(undefined);
+              }} />
+            </PopoverContent>}
+          </Popover>
         )}
         {fields.length > 0 && !trash && <div className="flex items-center rounded-full border">
-          <ViewFilter key={selectedView?.id ?? 'all-records'} fields={fields} filter={config.filter} schemaRevision={schemaRevision}
-            onChange={(filter, baseSchemaRevision) => onConfig({ ...config, filter }, baseSchemaRevision)} />
+          <ViewFilter fields={fields} filter={config.filter} onChange={(filter) => onConfig({ ...config, filter })} />
           <ViewSort fields={fields} sort={config.sort} onChange={(sort) => onConfig({ ...config, sort })} />
         </div>}
         <ViewSearch search={search} onSearch={onSearch} />

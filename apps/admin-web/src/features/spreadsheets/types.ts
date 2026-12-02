@@ -3,7 +3,7 @@ export const workbookLimits = {
   columns: 100,
   sheets: 20,
   trackedCells: 5000,
-  cellsPerChange: 200,
+  cellsPerChange: 5000,
   inputBytes: 2048,
 } as const;
 
@@ -38,15 +38,16 @@ export type WorkbookCellChange = Omit<WorkbookCell, 'version'> & { expectedVersi
 
 export type WorkbookFormulaCell = Pick<WorkbookCell, 'row' | 'column'> & { sheetId: string; input: string };
 
-export type WorkbookAxisInsertion = {
+export type WorkbookAxisChange = {
   sheetId: string;
   axis: 'row' | 'column';
   at: number;
   count: number;
 };
 
-export type WorkbookFormulaOperation = ({ type: 'insert-axis' } & WorkbookAxisInsertion)
-  | { type: 'rename-sheet'; sheetId: string; name: string };
+export type WorkbookFormulaOperation = ({ type: 'insert-axis' | 'delete-axis' } & WorkbookAxisChange)
+  | { type: 'rename-sheet'; sheetId: string; name: string }
+  | { type: 'delete-sheet'; sheetId: string };
 
 export type WorkbookStructureChange = {
   expectedStructureRevision: number;

@@ -1,15 +1,16 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { AlertCircle, Check, Link as LinkIcon } from 'lucide-react';
-import { Input, Popover, PopoverContent, PopoverTrigger, SearchableSelect, SmartDatePickerPopover } from '@altitutor/ui';
+import { AlertCircle, Pencil } from 'lucide-react';
+import { Checkbox, Input, Popover, PopoverContent, PopoverTrigger, SearchableSelect, SmartDatePickerPopover } from '@altitutor/ui';
 import { cn } from '@/shared/utils';
 import type { DatabaseCellValue, WorkspaceDatabaseCell, WorkspaceDatabaseField } from '../contract';
 import { databaseCellWriteKey, type DatabaseCellWrites } from '../hooks/useDatabaseCellWrites';
-import { DatabaseFieldInput } from './DatabaseFieldInput';
+import { DatabaseReferenceChips, DatabaseReferenceInput, databaseReferences, isDatabaseReferenceField } from './DatabaseReferenceInput';
 
 export function formatDatabaseValue(value: DatabaseCellValue | undefined) {
   if (value == null) return '';
+  if (typeof value === 'object') return databaseReferences(value).map(({ label }) => label).join(', ');
   return typeof value === 'boolean' ? (value ? 'Yes' : 'No') : String(value);
 }
 
@@ -92,13 +93,10 @@ export function DatabaseCellEditor({ recordId, field, cell, edits, readOnly, row
   const locked = readOnly || !edits.canEdit || field.type === 'formula';
   const label = rowLabel ? `${field.name}, ${rowLabel}` : field.name;
   const badge = field.type === 'select' && typeof value === 'string' && value;
-  const linked = field.type === 'file' && typeof value === 'string' && value;
   const displayed = (
     <>
       <span className="flex min-w-0 items-center gap-1.5">
         {badge ? <span className="truncate rounded-sm bg-accent px-1.5 text-xs font-medium text-accent-foreground">{badge}</span>
-          : linked ? <><LinkIcon className="size-3 shrink-0" /> Linked file</>
-          : value === true && field.type === 'checkbox' ? <Check className="size-4 text-primary" aria-label="Yes" />
           : <span className="truncate" title={formatDatabaseValue(value)}>{formatDatabaseValue(value) || <span className="text-muted-foreground">—</span>}</span>}
       </span>
       {write && write.state !== 'saving' && <AlertCircle className="ml-auto size-3.5 shrink-0 text-destructive" aria-label="Edit needs attention" />}
@@ -117,7 +115,7 @@ export function DatabaseCellEditor({ recordId, field, cell, edits, readOnly, row
       return;
     }
     const initial = cell?.value ?? null;
-    setEditing({ expectedRevision: cell?.revision ?? 0, initial, raw: initial === null ? '' : String(initial) });
+    setEditing({ expectedRevision: cell?.revision ?? 0, initial, raw: formatDatabaseValue(initial) });
   }
 
   function save(next: DatabaseCellValue, focusCell = false) {
@@ -127,34 +125,49 @@ export function DatabaseCellEditor({ recordId, field, cell, edits, readOnly, row
     if (focusCell) requestAnimationFrame(() => button.current?.focus());
   }
 
+  if (field.type === 'checkbox') {
+    return (
+      <div className={className}>
+        <Checkbox checked={value === true} aria-label={label} disabled={locked || blocked} data-database-edit-cell
+          onCheckedChange={(checked) => edits.edit(recordId, field.id, checked === true, cell?.revision ?? 0)} />
+        {write && write.state !== 'saving' && <AlertCircle className="size-3.5 text-destructive" aria-label="Edit needs attention" />}
+      </div>
+    );
+  }
+
+  if (isDatabaseReferenceField(field)) {
+    return (
+      <div className="flex min-h-8 min-w-0 flex-wrap items-center gap-1 px-1.5 py-1">
+        {value !== null && <DatabaseReferenceChips field={field} value={value} />}
+        {locked && value === null && <span className="text-sm text-muted-foreground">—</span>}
+        {!locked && <Popover open={!!editing} onOpenChange={(open) => { if (open) start(); else setEditing(null); }}>
+          <PopoverTrigger asChild>
+            <button type="button" ref={button} aria-label={`Edit ${label}`} disabled={blocked} data-database-edit-cell
+              className="rounded p-1 text-muted-foreground hover:bg-muted focus-visible:outline focus-visible:outline-ring">
+              <Pencil className="size-3.5" />
+            </button>
+          </PopoverTrigger>
+          <PopoverContent side="bottom" align="start" className="w-[22rem] max-w-[calc(100vw-2rem)]">
+            <DatabaseReferenceInput field={{ ...field, name: label }} value={editing?.initial ?? value} onChange={save} confirmMultiple />
+          </PopoverContent>
+        </Popover>}
+      </div>
+    );
+  }
+
   if (locked) return <div className={className}>{displayed}</div>;
 
   if (field.type === 'date') {
     return (
       <SmartDatePickerPopover name={label} disabled={blocked} value={typeof value === 'string' ? value : null}
         onBlur={() => setEditing(null)} onChange={(next) => save(next?.split('T')[0] ?? null)}>
-        <button type="button" aria-label={`Edit ${label}`} className={className} disabled={blocked} onClick={start}>{displayed}</button>
+        <button type="button" aria-label={`Edit ${label}`} className={className} disabled={blocked} onClick={start} data-database-edit-cell>{displayed}</button>
       </SmartDatePickerPopover>
     );
   }
 
-  if (field.type === 'file') {
-    return (
-      <Popover open={!!editing} onOpenChange={(open) => { if (open) start(); else setEditing(null); }}>
-        <PopoverTrigger asChild>
-          <button type="button" aria-label={`Edit ${label}`} className={className} disabled={blocked}>{displayed}</button>
-        </PopoverTrigger>
-        <PopoverContent side="bottom" align="start" className="w-72">
-          <DatabaseFieldInput field={field} value={editing?.initial ?? value} onChange={save} />
-        </PopoverContent>
-      </Popover>
-    );
-  }
-
-  if (editing && (field.type === 'checkbox' || field.type === 'select')) {
-    const options = field.type === 'checkbox'
-      ? [{ id: 'true', label: 'Yes', value: true }, { id: 'false', label: 'No', value: false }]
-      : field.options.map((option) => ({ id: option, label: option, value: option }));
+  if (editing && field.type === 'select') {
+    const options = field.options.map((option) => ({ id: option, label: option, value: option }));
     return (
       <SearchableSelect
         items={options}
@@ -185,5 +198,5 @@ export function DatabaseCellEditor({ recordId, field, cell, edits, readOnly, row
     );
   }
 
-  return <button type="button" ref={button} aria-label={`Edit ${label}`} className={className} aria-disabled={blocked} onClick={start}>{displayed}</button>;
+  return <button type="button" ref={button} aria-label={`Edit ${label}`} className={className} aria-disabled={blocked} onClick={start} data-database-edit-cell>{displayed}</button>;
 }

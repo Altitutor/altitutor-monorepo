@@ -47,8 +47,8 @@ export function EntityPropertiesToggle() {
       aria-expanded={state.open}
       data-entity-properties-toggle
       onClick={(event) => {
-        if (state.narrow) state.setAnimate(event.detail > 0);
-        else state.setOpen(!state.open);
+        state.setAnimate(event.detail > 0);
+        if (!state.narrow) state.setOpen(!state.open);
       }}
     >
       <PanelRight className="h-4 w-4" />
@@ -68,6 +68,7 @@ export function EntityPropertiesLayout({
   secondaryMinSize = 280,
   editing = false,
   collapsedByDefault = false,
+  header,
 }: {
   id: string;
   sidebar: ReactNode;
@@ -78,6 +79,7 @@ export function EntityPropertiesLayout({
   secondaryMinSize?: number;
   editing?: boolean;
   collapsedByDefault?: boolean;
+  header?: ReactNode;
 }) {
   const [sidebarHost, setSidebarHost] = useState<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
@@ -132,6 +134,7 @@ export function EntityPropertiesLayout({
         onOpenChange={setOpen}
         modal={false}
       >
+        {header}
         <div
           ref={setRoot}
           className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden"
@@ -154,7 +157,12 @@ export function EntityPropertiesLayout({
               >
                 {children}
               </div>
-              {showWideSidebar && (
+              {!narrow && collapsedByDefault && (
+                <div className={styles.wideSidebar} data-open={open} data-motion={animate} aria-hidden={!open} inert={!open}>
+                  <div className="h-full w-96 border-l bg-background">{properties}</div>
+                </div>
+              )}
+              {showWideSidebar && !collapsedByDefault && (
                 <div className="h-full w-96 shrink-0 border-l bg-background">
                   {properties}
                 </div>

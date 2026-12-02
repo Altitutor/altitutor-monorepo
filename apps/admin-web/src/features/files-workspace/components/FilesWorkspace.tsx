@@ -1,9 +1,9 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useRouter as useNextRouter } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, FileText, Folder as FolderIcon, FolderPlus, Plus, Upload } from 'lucide-react';
+import { ChevronDown, FileText, Folder as FolderIcon, FolderPlus, Plus, Settings, Trash2, Upload } from 'lucide-react';
 import {
   Button, DataTableToolbar, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, Input,
@@ -14,23 +14,55 @@ import { createDatabase } from '@/features/workspace-databases/api';
 import { createWorkbook } from '@/features/spreadsheets/api';
 import { AdminPageActions } from '@/shared/components/AdminPageActions';
 import { AdminPageActionButton } from '@/shared/components/admin-page-action-button';
+import { PageActionsMenu } from '@/shared/components/PageActionsMenu';
 import { requestPane } from '@/shared/components/pane-workspace/pane-routing';
 import { NewDocumentDialog } from '@/shared/shortcuts/NewDocumentDialog';
 import { usePaneNavigation } from '@/shared/hooks/usePaneNavigation';
 import { useUrlQueryParam } from '@/shared/hooks/useUrlQueryParam';
 import { useSupabaseRealtimeInvalidation } from '@/shared/hooks/useSupabaseRealtimeInvalidation';
-import { defaultWorkspaceSort, fetchWorkspaceFile, uploadWorkspaceFile, workspaceFileKey, workspacePageSize, type WorkspaceItem } from '../api/files';
+import { fetchWorkspaceFile, listWorkspaceFilterTopics, uploadWorkspaceFile, workspaceFileKey, workspacePageSize, type WorkspaceItem } from '../api/files';
+import {
+  anyLinkedTopic, defaultWorkspaceProperties, defaultWorkspaceSort, noLinkedTopics, readWorkspaceFilters,
+  workspaceGroup, workspaceGroupOptions, workspaceProperties, workspaceSortField, type WorkspaceGroup,
+} from '../catalog';
 import { filesWorkspaceKey, workspaceFolderHref } from '../constants';
 import { useWorkspaceDrag } from '../hooks/useWorkspaceDrag';
 import { useWorkspaceMoves } from '../hooks/useWorkspaceMoves';
 import { FileWorkspaceDetail } from './FileWorkspaceDetail';
 import { itemPresentation } from './WorkspaceItemRow';
-import { WorkspaceRows } from './WorkspaceRows';
+import { WorkspaceRows, type WorkspaceLayout } from './WorkspaceRows';
 
 const nativeCreateKinds = ['database', 'workbook'] as const;
 type NativeCreateKind = typeof nativeCreateKinds[number];
 const noFolders = [] as const;
 const dropHighlight = 'data-[drop-active=true]:bg-muted data-[drop-active=true]:ring-2 data-[drop-active=true]:ring-inset data-[drop-active=true]:ring-primary/60';
+const layoutKey = 'admin-files-layout';
+const layoutOptions = [{ value: 'list', label: 'List' }, { value: 'grid', label: 'Grid' }];
+const sortOptions = workspaceProperties.filter(({ key }) => key !== 'topics');
+const typeOptions = [
+  { value: 'folder', label: 'Folder' },
+  ...Object.entries(itemPresentation).map(([value, { label }]) => ({ value, label })),
+];
+const topicModes = [{ value: noLinkedTopics, label: 'No linked topic' }, { value: anyLinkedTopic, label: 'Any linked topic' }];
+let sessionLayout: WorkspaceLayout = 'list';
+
+function readLayout(): WorkspaceLayout {
+  try {
+    const saved = localStorage.getItem(layoutKey);
+    return saved === 'grid' || saved === 'list' ? saved : sessionLayout;
+  } catch {
+    return sessionLayout;
+  }
+}
+
+function watchLayout(callback: () => void) {
+  window.addEventListener(layoutKey, callback);
+  window.addEventListener('storage', callback);
+  return () => {
+    window.removeEventListener(layoutKey, callback);
+    window.removeEventListener('storage', callback);
+  };
+}
 
 type PendingUpload = { id: string; file: File; folderId: string | null; progress: number; error?: string };
 
@@ -40,6 +72,7 @@ export function FilesWorkspace({ folderId: listingFolderId = null, linkedFileId 
 }) {
   const { data: allFolders = noFolders, isPending: foldersPending, isError: foldersError, refetch: refetchFolders } = useFolders();
   const folders = useMemo(() => allFolders.filter(({ deleted_at }) => !deleted_at), [allFolders]);
+  const retiredFolders = useMemo(() => allFolders.filter(({ deleted_at }) => !!deleted_at), [allFolders]);
   const cache = useQueryClient();
   const { router, pathname, searchParams } = usePaneNavigation();
   const nextRouter = useNextRouter();
@@ -56,16 +89,26 @@ export function FilesWorkspace({ folderId: listingFolderId = null, linkedFileId 
   const createFolder = useCreateFolder();
   const move = useWorkspaceMoves();
   const drag = useWorkspaceDrag(folders, move);
-  const [dialog, setDialog] = useState<'document' | 'folder' | null>(null);
+  const [dialog, setDialog] = useState<'document' | 'folder' | 'settings' | null>(null);
   const [nativeDraft, setNativeDraft] = useState<{ kind: NativeCreateKind; id: string; requestId: string } | null>(null);
   const [nativeName, setNativeName] = useState('');
   const [creatingNative, setCreatingNative] = useState(false);
   const [nativeError, setNativeError] = useState<string | null>(null);
   const [folderName, setFolderName] = useState('');
   const [search, setSearch] = useUrlQueryParam('search');
-  const [layout, setLayout] = useUrlQueryParam('layout', 'list');
+  const [layoutParam, setLayoutParam] = useUrlQueryParam('layout');
+  const preferredLayout = useSyncExternalStore<WorkspaceLayout>(watchLayout, readLayout, () => 'list');
+  const layout: WorkspaceLayout = layoutParam === 'grid' || layoutParam === 'list' ? layoutParam : preferredLayout;
   const [trashParam, setTrash] = useUrlQueryParam('trash');
   const [sort, setSort] = useState(defaultWorkspaceSort);
+  const [group, setGroup] = useState<WorkspaceGroup | null>(null);
+  const [filters, setFilters] = useState<Record<string, unknown[]>>({});
+  const [visible, setVisible] = useState(defaultWorkspaceProperties);
+  const topicOptions = useQuery({
+    queryKey: ['topics', 'files-workspace-filter'],
+    queryFn: ({ signal }) => listWorkspaceFilterTopics(signal),
+    staleTime: 5 * 60_000,
+  });
   const [searchTerm, setSearchTerm] = useState(search.trim());
   const [pendingUploads, setPendingUploads] = useState<PendingUpload[]>([]);
   const uploadInput = useRef<HTMLInputElement>(null);
@@ -78,6 +121,13 @@ export function FilesWorkspace({ folderId: listingFolderId = null, linkedFileId 
     const timer = window.setTimeout(() => setSearchTerm(search.trim()), 200);
     return () => window.clearTimeout(timer);
   }, [search]);
+
+  function setLayout(next: string) {
+    sessionLayout = next === 'grid' ? 'grid' : 'list';
+    try { localStorage.setItem(layoutKey, sessionLayout); } catch { /* Keep the current session preference. */ }
+    window.dispatchEvent(new Event(layoutKey));
+    if (layoutParam) setLayoutParam(sessionLayout === 'grid' ? sessionLayout : '');
+  }
 
   function open(item: WorkspaceItem) {
     if (item.kind !== 'file') {
@@ -115,14 +165,20 @@ export function FilesWorkspace({ folderId: listingFolderId = null, linkedFileId 
   return (
     <div className="flex h-full min-h-0 flex-col">
       <AdminPageActions>
+        <PageActionsMenu label="Files actions">
+          <DropdownMenuItem onSelect={() => setDialog('settings')}><Settings className="size-4" />Settings</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => setTrash(trash ? '' : 'true')}>
+            <Trash2 className="size-4" />{trash ? 'Hide deleted files' : 'Show deleted files'}
+          </DropdownMenuItem>
+        </PageActionsMenu>
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild>
-            <AdminPageActionButton icon={<Plus />} trailingIcon={<ChevronDown className="size-3.5" />} compact={false} createShortcut label="New" />
+            <AdminPageActionButton icon={<Plus />} trailingIcon={<ChevronDown className="size-3.5" />} compact={false} createShortcut label="Create" />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="[&_[role=menuitem]]:gap-2 [&_svg]:size-4 [&_svg]:shrink-0">
             <DropdownMenuItem onSelect={() => uploadInput.current?.click()}><Upload />Upload files</DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => setDialog('folder')}><FolderPlus />New folder</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setDialog('folder')}><FolderPlus />Create folder</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => setDialog('document')}><FileText />Create document</DropdownMenuItem>
             {nativeCreateKinds.map((kind) => {
               const { icon: Icon, label } = itemPresentation[kind];
@@ -143,23 +199,44 @@ export function FilesWorkspace({ folderId: listingFolderId = null, linkedFileId 
       }} />
       <div className="shrink-0 px-4 py-2" data-pane-toolbar>
         <DataTableToolbar
-          viewTarget="files-workspace" searchPlaceholder="Search files and topics…"
+          viewTarget="files-workspace" searchPlaceholder="Search files and topics…" autoApplyDefaultView={false}
+          columnHeading="Properties" allowEmptyColumns
           view={{
-            value: layout, options: [{ value: 'list', label: 'List' }, { value: 'grid', label: 'Grid' }], onChange: setLayout,
+            value: layout, options: layoutOptions, onChange: setLayout,
             onPresetApply: (settings) => {
               setLayout(settings.layout === 'grid' ? 'grid' : 'list');
-              setSort({ field: settings.sortBy === 'updated_at' ? 'updated_at' : 'name', direction: settings.sortDirection });
+              setSort({ field: workspaceSortField(settings.sortBy), direction: settings.sortDirection });
+              setGroup(workspaceGroup(settings.groupBy));
+              setFilters(settings.filters);
+              setVisible(settings.visibleColumns.filter((key) => workspaceProperties.some((property) => property.key === key)));
             },
           }}
-          state={{ search, sortBy: sort.field, sortDirection: sort.direction, filters: {}, groupBy: null, page: 1, pageSize: workspacePageSize, visibleColumns: [] }}
-          sortOptions={[{ key: 'name', label: 'Name' }, { key: 'updated_at', label: 'Last updated' }]}
-          onSearchChange={setSearch} onSortChange={(field, direction) => setSort({ field: field === 'updated_at' ? field : 'name', direction })}
-          onFiltersChange={() => {}} onGroupByChange={() => {}} onVisibleColumnsChange={() => {}} onQuickFilterApply={() => {}}
-          onReset={() => { setSearch(''); setSort(defaultWorkspaceSort); }}
-          filterFooter={<Button variant="ghost" size="sm" onClick={() => setTrash(trash ? '' : 'true')}>{trash ? 'Back to files' : 'View trash'}</Button>}
-          showDeletedActive={trash} onClearShowDeleted={() => setTrash('')}
+          state={{ search, sortBy: sort.field, sortDirection: sort.direction, filters, groupBy: group, page: 1, pageSize: workspacePageSize,
+            visibleColumns: visible, columnsConfigured: true }}
+          filterDefinitions={[
+            { key: 'kind', label: 'Type', options: typeOptions },
+            { key: 'topics', label: 'Linked topic', options: [...topicModes, ...(topicOptions.data ?? [])] },
+          ]}
+          groupByOptions={workspaceGroupOptions}
+          columnDefinitions={workspaceProperties}
+          defaultVisibleColumns={defaultWorkspaceProperties}
+          sortOptions={sortOptions}
+          onSearchChange={setSearch} onSortChange={(field, direction) => setSort({ field: workspaceSortField(field), direction })}
+          onFiltersChange={setFilters} onGroupByChange={(field) => setGroup(workspaceGroup(field))}
+          onVisibleColumnsChange={setVisible} onQuickFilterApply={() => {}}
+          onReset={() => {
+            setSearch('');
+            setSort(defaultWorkspaceSort);
+            setGroup(null);
+            setFilters({});
+            setVisible(defaultWorkspaceProperties);
+          }}
         />
       </div>
+      {trash && <div className="flex shrink-0 items-center justify-between gap-2 px-4 pb-2">
+        <h2 className="text-sm font-medium">Deleted files</h2>
+        <Button variant="ghost" size="sm" onClick={() => setTrash('')}>Back to files</Button>
+      </div>}
       {drag.dragging && folderId && !trash && <div aria-label="Drop in Files root"
         className={`mx-4 mb-2 flex shrink-0 items-center gap-2 rounded-md border border-dashed px-3 py-2 text-sm text-muted-foreground ${dropHighlight}`}
         {...drag.dropProps(null)}>
@@ -178,8 +255,9 @@ export function FilesWorkspace({ folderId: listingFolderId = null, linkedFileId 
         {...(!trash && drag.dropProps(folderId))}>
         {foldersError ? <Button variant="outline" onClick={() => void refetchFolders()}>Retry loading folders</Button>
           : foldersPending ? <p role="status" className="p-3 text-sm text-muted-foreground">Loading folders…</p>
-          : folderId && !folder ? <p className="p-3 text-sm text-muted-foreground">Folder unavailable.</p>
-          : <WorkspaceRows {...{ folderId, folders, sort, trash }} layout={layout === 'grid' ? 'grid' : 'list'}
+          : !trash && folderId && !folder ? <p className="p-3 text-sm text-muted-foreground">Folder unavailable.</p>
+          : <WorkspaceRows {...{ folderId, folders, retiredFolders, trash, layout }}
+              settings={{ sort, group, filters: readWorkspaceFilters(filters), visible }}
               search={searchTerm} interactions={{ onOpen: open, onMove: move, drag }} ancestors={folderId ? new Set([folderId]) : undefined} />}
       </div>
       {nativeDraft && <Dialog open onOpenChange={(open) => { if (!open && !creatingNative) setNativeDraft(null); }}>
@@ -216,10 +294,32 @@ export function FilesWorkspace({ folderId: listingFolderId = null, linkedFileId 
         </DialogContent>
       </Dialog>}
       {dialog === 'document' && <NewDocumentDialog open folderId={folderId} onClose={() => setDialog(null)} />}
+      {dialog === 'settings' && <Dialog open onOpenChange={(open) => { if (!open) setDialog(null); }}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Files settings</DialogTitle><DialogDescription>Choose how files appear in this workspace.</DialogDescription></DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <p className="text-sm font-medium">Layout</p>
+              <div className="flex flex-wrap gap-2" role="group" aria-label="Files layout">
+                {layoutOptions.map(({ value, label }) => <Button key={value} size="sm" variant={layout === value ? 'secondary' : 'outline'}
+                  aria-pressed={layout === value} onClick={() => setLayout(value)}>{label}</Button>)}
+              </div>
+            </div>
+            <div className="space-y-2">
+              <p className="text-sm font-medium">Properties</p>
+              <div className="flex flex-wrap gap-2" role="group" aria-label="Visible properties">
+                {workspaceProperties.map(({ key, label }) => <Button key={key} size="sm" variant={visible.includes(key) ? 'secondary' : 'outline'}
+                  aria-pressed={visible.includes(key)} onClick={() => setVisible((current) =>
+                    current.includes(key) ? current.filter((value) => value !== key) : [...current, key])}>{label}</Button>)}
+              </div>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>}
       {previewId && <FileWorkspaceDetail key={previewId} id={previewId} query={preview} onClose={closePreview} />}
       {dialog === 'folder' && <Dialog open onOpenChange={(open) => { if (!open && !createFolder.isPending) setDialog(null); }}>
         <DialogContent>
-          <DialogHeader><DialogTitle>New folder</DialogTitle><DialogDescription>Create a folder here.</DialogDescription></DialogHeader>
+          <DialogHeader><DialogTitle>Create folder</DialogTitle><DialogDescription>Create a folder here.</DialogDescription></DialogHeader>
           <form className="space-y-4" onSubmit={async (event) => {
             event.preventDefault();
             if (!folderName.trim() || createFolder.isPending) return;

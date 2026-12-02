@@ -13,6 +13,7 @@ const page = z.object({
   trash: z.enum(['true', 'false']).nullable(),
   search: z.string().trim().max(150).nullable(),
   month: databaseTimelineMonth.nullable(),
+  browse: z.literal('true').nullable(),
   recordId: idSchema.nullable(),
 });
 
@@ -34,7 +35,7 @@ export async function GET(request: Request, { params }: RouteContext) {
   const query = new URL(request.url).searchParams;
   const parsed = page.safeParse({
     offset: query.get('offset'), viewId: query.get('view'), trash: query.get('trash'),
-    search: query.get('search'), month: query.get('month'), recordId: query.get('record'),
+    search: query.get('search'), month: query.get('month'), browse: query.get('browse'), recordId: query.get('record'),
   });
   if (!parsed.success) return databaseError('Choose a valid database page or table view.');
 
@@ -42,13 +43,15 @@ export async function GET(request: Request, { params }: RouteContext) {
   const config = databaseViewConfig.optional().safeParse(temporaryConfig === null ? undefined : parseConfig(temporaryConfig));
   if (!config.success) return databaseError('Choose valid database filters and sorting.');
 
+  const browse = parsed.data.browse === 'true';
+  const readConfig = browse ? { ...config.data, sort: config.data?.sort ?? null, filter: config.data?.filter ?? null, browse: true } : config.data;
   const { data, error } = await access.db.rpc('workspace_database_read', {
     p_id: id,
     p_offset: parsed.data.offset,
     p_view_id: parsed.data.viewId ?? undefined,
     p_trash: parsed.data.trash === 'true',
     p_search: parsed.data.search ?? undefined,
-    p_config: parsed.data.month ? { ...config.data, month: parsed.data.month } : config.data,
+    p_config: parsed.data.month ? { ...readConfig, month: parsed.data.month } : readConfig,
     p_record_id: parsed.data.recordId ?? undefined,
   });
   if (error) return databaseRpcError(error);

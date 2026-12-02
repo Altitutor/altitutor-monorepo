@@ -34,8 +34,8 @@ async function signIn(page: Page) {
 }
 
 async function createFolder(page: Page, name: string) {
-  await page.getByRole('button', { name: 'New', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'New folder', exact: true }).click();
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Create folder', exact: true }).click();
   await page.getByRole('dialog').getByRole('textbox', { name: 'Folder name' }).fill(name);
   await page.getByRole('dialog').getByRole('button', { name: 'Create folder' }).click();
 }
@@ -91,9 +91,14 @@ test('staff organise a real upload, link a Topic, and download the original byte
   await expect(page).toHaveURL(/\/files\/folders\/[^?]+\?preview=/, { timeout: 15_000 });
   const fileId = new URL(page.url()).searchParams.get('preview');
   expect(fileId).toBeTruthy();
-  const details = page.getByRole('complementary', { name: 'File properties' });
-  await expect(details.getByText('Internal', { exact: true })).toBeVisible();
+  const details = page.getByRole('complementary', { name: 'Properties', exact: true });
+  await expect(details.getByText('Private', { exact: true })).toBeVisible();
+  await expect(details.getByRole('textbox', { name: 'File name' })).toHaveCount(0);
+  await details.getByRole('button', { name: 'Edit', exact: true }).click();
+  await expect(details.getByRole('textbox', { name: 'File name' })).toHaveValue(fileName);
+  await details.getByRole('button', { name: 'Done', exact: true }).click();
   await expect(details.getByRole('combobox', { name: 'Select topic' })).toHaveCount(0);
+  await details.getByRole('button', { name: 'Link topic', exact: true }).click();
   await details.getByRole('combobox', { name: 'Select subject' }).click();
   await page.getByPlaceholder('Search subjects...').fill('Mathematical Methods');
   await page.getByRole('option', { name: /Mathematical Methods/ }).first().click();
@@ -101,7 +106,17 @@ test('staff organise a real upload, link a Topic, and download the original byte
   await page.getByRole('option', { name: /Functions and Graphs/ }).click();
   await expect(details.getByRole('link', { name: /Functions and Graphs/ })).toHaveAttribute('href', /\/subjects\/.+\/topics\//);
   await expect(details.getByRole('link', { name: /Open linked Subject/ })).toHaveAttribute('href', /\/subjects\//);
-  await expect(details.getByText('Internal', { exact: true })).toBeVisible();
+  await expect(details.getByText('Private', { exact: true })).toBeVisible();
+  await details.getByRole('button', { name: 'Edit', exact: true }).click();
+  const visibility = details.getByRole('combobox', { name: 'Visibility' });
+  await visibility.click();
+  await page.getByRole('option', { name: 'Published', exact: true }).click();
+  await expect(visibility).toHaveText('Published');
+  await visibility.click();
+  await page.getByRole('option', { name: 'Private', exact: true }).click();
+  await expect(visibility).toHaveText('Private');
+  await details.getByRole('button', { name: 'Done', exact: true }).click();
+  await expect(details.getByRole('link', { name: /Functions and Graphs/ })).toBeVisible();
   await details.getByRole('button', { name: /Remove internal link/ }).click();
   await expect(details.getByText('No linked topics.')).toBeVisible();
 
@@ -127,8 +142,11 @@ test('staff organise a real upload, link a Topic, and download the original byte
   });
   await page.getByRole('button', { name: pdfName, exact: true }).click();
   await expect(page.locator('iframe[title="Preview of Office Print browser check.pdf"]')).toBeVisible({ timeout: 30_000 });
-  await page.getByRole('button', { name: 'File actions', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Office Print', exact: true }).click();
+  await expect(page.getByRole('group', { name: 'File controls' }).getByRole('button', { name: 'Office Print' })).toBeVisible();
+  await page.keyboard.press('m');
+  await expect(page.getByRole('menuitem', { name: 'Office Print', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('p');
   await expect(page.getByRole('dialog', { name: 'Print to office', exact: true })).toBeVisible();
 });
 
@@ -171,6 +189,7 @@ test('staff use card actions, move files and folders, and undo a move', async ({
   await page.keyboard.press('Escape');
   await expect(contextMenu).toHaveCount(0);
   await expect(file).toBeFocused();
+  await file.hover();
   await actions.click();
   await expect(actions).toHaveAttribute('aria-expanded', 'true');
   await expect(page.getByRole('menuitem', { name: 'Move to folder', exact: true })).toBeVisible();
@@ -184,9 +203,73 @@ test('staff use card actions, move files and folders, and undo a move', async ({
   await moveViaDrag(page, file, target.locator('..'));
   await expect(file).toHaveCount(0);
   await target.click();
+  await expect(page).toHaveURL(/\/files\/folders\//);
+  await expect(page.getByRole('list', { name: 'Files grid', exact: true })).toBeVisible();
   await expect(file).toBeVisible();
   await moveViaDrag(page, file, page.getByLabel('Drop in Files root'));
   await expect(file).toHaveCount(0);
-  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await page.locator('[data-sonner-toast]').filter({ hasText: 'Moved to Files root' })
+    .getByRole('button', { name: 'Undo', exact: true }).click({ timeout: 15_000 });
+  await expect(file).toBeVisible();
+});
+
+test('Files catalog exposes display properties, a raster thumbnail, and reversible Delete', async ({ page }) => {
+  const fileName = `Catalog preview ${randomUUID().slice(0, 8)}.gif`;
+  const image = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
+  await signIn(page);
+  await page.goto('/files', { waitUntil: 'domcontentloaded' });
+  await page.locator('input[type=file][aria-label="Upload files"]').setInputFiles({ name: fileName, mimeType: 'image/gif', buffer: image });
+  const file = page.getByRole('button', { name: fileName, exact: true });
+  await expect(file).toBeVisible({ timeout: 20_000 });
+  await expect(file.locator('time')).toHaveText(/\d{1,2}:\d{2} [ap]m/i);
+
+  await page.getByRole('button', { name: 'Files actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
+  const settings = page.getByRole('dialog', { name: 'Files settings' });
+  await expect(settings.getByRole('button', { name: 'Name', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(settings.getByRole('button', { name: 'Date modified', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await settings.getByRole('button', { name: 'Date added', exact: true }).click();
+  await settings.getByRole('button', { name: 'Grid', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(file.locator('time')).toHaveCount(2);
+  await expect.poll(() => file.locator('img').evaluate((node: HTMLImageElement) => node.naturalWidth)).toBe(1);
+
+  await file.hover();
+  const quick = page.getByRole('group', { name: `Quick actions for ${fileName}`, exact: true });
+  await expect(quick.getByRole('button', { name: `Copy link to ${fileName}`, exact: true })).toBeVisible();
+  const downloadReady = page.waitForEvent('download');
+  await quick.getByRole('button', { name: `Download ${fileName}`, exact: true }).click();
+  const download = await downloadReady;
+  expect(download.suggestedFilename()).toBe(fileName);
+  expect(await readFile(await download.path())).toEqual(image);
+
+  await file.hover();
+  await quick.getByRole('button', { name: `Actions for ${fileName}`, exact: true }).click();
+  await expect(page.getByRole('menuitem').last()).toHaveText('Delete file');
+  await page.getByRole('menuitem', { name: 'Delete file', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Delete file', exact: true }).getByRole('button', { name: 'Delete file' }).click();
+  await expect(file).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Files actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Show deleted files', exact: true }).click();
+  await expect(file).toBeVisible();
+  await file.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Restore file', exact: true }).click();
+  await expect(file).toHaveCount(0);
+  await page.getByRole('button', { name: 'Back to files', exact: true }).click();
+  await expect(file).toBeVisible();
+
+  await page.getByRole('button', { name: 'Display options', exact: true }).click();
+  await page.getByRole('button', { name: 'Choose Group by' }).click();
+  await page.getByRole('option', { name: 'Last modified', exact: true }).click();
+  await expect(page.getByRole('list', { name: 'Today', exact: true }).getByRole('button', { name: fileName, exact: true })).toBeVisible();
+
+  const display = page.getByRole('dialog', { name: 'Display options' });
+  await display.getByRole('button', { name: 'Add filter' }).click();
+  await page.getByRole('combobox', { name: 'Search filters' }).fill('Any linked topic');
+  await page.getByRole('option', { name: 'Linked topic → Any linked topic' }).click();
+  await expect(file).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await display.getByRole('button', { name: 'Clear all filters' }).click();
   await expect(file).toBeVisible();
 });

@@ -55,3 +55,33 @@ export function formatFormulaReference(range: CellRange, targetSheet: string, ac
   const prefix = acrossSheets ? `'${targetSheet.replaceAll("'", "''")}'!` : '';
   return prefix + (first === last ? first : `${first}:${last}`);
 }
+
+export type WorkbookMenuTarget = 'cell' | 'row' | 'column';
+
+export function headerSelection(axis: 'row' | 'column', at: number, rowCount: number, columnCount: number): CellRange {
+  return axis === 'row'
+    ? { anchor: { row: at, column: 1 }, extent: { row: at, column: columnCount } }
+    : { anchor: { row: 1, column: at }, extent: { row: rowCount, column: at } };
+}
+
+export function extendFillRange(source: CellRange, target: CellAddress) {
+  const { firstRow, firstColumn, lastRow, lastColumn } = rangeBounds(source);
+  const rowDistance = Math.max(firstRow - target.row, target.row - lastRow, 0);
+  const columnDistance = Math.max(firstColumn - target.column, target.column - lastColumn, 0);
+  if (!rowDistance && !columnDistance) return null;
+  const axis = rowDistance >= columnDistance ? 'row' : 'column';
+  return {
+    axis: axis as 'row' | 'column',
+    to: axis === 'row' ? target.row : target.column,
+    range: {
+      anchor: {
+        row: axis === 'row' ? Math.min(firstRow, target.row) : firstRow,
+        column: axis === 'column' ? Math.min(firstColumn, target.column) : firstColumn,
+      },
+      extent: {
+        row: axis === 'row' ? Math.max(lastRow, target.row) : lastRow,
+        column: axis === 'column' ? Math.max(lastColumn, target.column) : lastColumn,
+      },
+    } satisfies CellRange,
+  };
+}

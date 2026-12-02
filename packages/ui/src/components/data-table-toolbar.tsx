@@ -82,6 +82,8 @@ export interface DataTableToolbarProps {
   viewContent?: import("./toolbar-filters").ToolbarFilterEditor;
   seedScope?: string;
   includeSavedView?: (view: SavedView) => boolean;
+  /** A page can retain its display preferences on navigation and still apply explicitly selected views. */
+  autoApplyDefaultView?: boolean;
   defaultViewSettings?: DisplaySettings;
   countViewMatches?: (settings: DisplaySettings) => number | null;
   allowEmptyColumns?: boolean;
@@ -898,6 +900,7 @@ export function DataTableToolbar(props: DataTableToolbarProps) {
               target={viewTarget ?? quickFilters[0]?.target_entity}
               seedScope={props.seedScope}
               includeSavedView={props.includeSavedView}
+              autoApplyDefaultView={props.autoApplyDefaultView}
               countViewMatches={props.countViewMatches}
               current={currentSettings}
               defaults={defaultsRef.current}

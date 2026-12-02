@@ -147,6 +147,7 @@ export function ToolbarSavedViews({
   target,
   seedScope,
   includeSavedView,
+  autoApplyDefaultView = true,
   current,
   defaults,
   onApply,
@@ -159,6 +160,7 @@ export function ToolbarSavedViews({
   target?: string;
   seedScope?: string;
   includeSavedView?: (view: SavedView) => boolean;
+  autoApplyDefaultView?: boolean;
   hideShortcutHints?: boolean;
   committedViewHref?: string;
   current: DisplaySettings;
@@ -181,7 +183,10 @@ export function ToolbarSavedViews({
     {},
   );
   const seedViews = service?.seedViews;
-  const [initialView] = React.useState(initialViewRequest);
+  const [initialView] = React.useState(() => {
+    const requested = initialViewRequest();
+    return !autoApplyDefaultView && requested === "default" ? undefined : requested;
+  });
   const initialSettings = React.useRef(current);
   const handledInitialView = React.useRef<string | undefined>(undefined);
   const seedKey = target ? JSON.stringify([target, seedScope, views.filter((view) => view.id.startsWith("builtin:")).map((view) => view.id)]) : "";
