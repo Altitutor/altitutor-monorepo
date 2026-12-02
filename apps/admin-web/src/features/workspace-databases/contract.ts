@@ -26,6 +26,8 @@ export const databaseViewLayout = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('timeline'), fieldId: id }),
 ]);
 
+export const databaseTimelineMonth = z.string().regex(/^(?!0000)\d{4}-(0[1-9]|1[0-2])$/);
+
 export const databaseViewConfig = z.strictObject({
   layout: databaseViewLayout.optional(),
   sort: z.strictObject({ fieldId: id, direction: z.enum(['asc', 'desc']) }).nullable(),

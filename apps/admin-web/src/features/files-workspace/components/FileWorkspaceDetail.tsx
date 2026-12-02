@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { ArrowUpRight, Copy, Download, File, Printer, RotateCcw, Trash2, X } from 'lucide-react';
 import {
   Badge, Button, Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle,
@@ -16,7 +16,7 @@ import { SubjectSelectPopover } from '@/features/subjects/components/SubjectSele
 import { topicsApi } from '@/features/topics/api';
 import { PageActionsMenu } from '@/shared/components/PageActionsMenu';
 import { EntitySidebarCard, EntitySidebarCards } from '@/shared/components/EntitySidebarCard';
-import { changeWorkspaceFile, downloadWorkspaceFile, fetchWorkspaceFile, workspaceFileKey, type WorkspaceFileChange, type WorkspaceFileDetail } from '../api/files';
+import { changeWorkspaceFile, downloadWorkspaceFile, type WorkspaceFileChange, type WorkspaceFileDetail } from '../api/files';
 import { filesWorkspaceKey, workspaceFileHref } from '../constants';
 import { useWorkspaceMoves } from '../hooks/useWorkspaceMoves';
 
@@ -121,7 +121,7 @@ function FileProperties({ detail, busy, change }: {
         </form>
         <Property label="Folder">
           <SearchableSelect items={folders} value={folder}
-            onValueChange={(next) => change({ type: 'move', folderId: next?.id ?? null })}
+            onValueChange={(next) => change({ type: 'move', folderId: next?.id ?? null, expectedFolderId: file.folder_id })}
             getItemId={(item) => item.id} getItemLabel={(item) => item.name}
             allowClear clearLabel="Files root" disabled={locked} ariaLabel="Folder" placeholder="Files root" searchPlaceholder="Search folders…" fullWidth />
         </Property>
@@ -146,12 +146,15 @@ function FileProperties({ detail, busy, change }: {
   );
 }
 
-export function FileWorkspaceDetail({ id, onClose }: { id: string; onClose: () => void }) {
+export function FileWorkspaceDetail({ id, query, onClose }: {
+  id: string;
+  query: UseQueryResult<WorkspaceFileDetail>;
+  onClose: () => void;
+}) {
   const cache = useQueryClient();
   const { toast } = useToast();
   const move = useWorkspaceMoves();
   const [printOpen, setPrintOpen] = useState(false);
-  const query = useQuery({ queryKey: workspaceFileKey(id), queryFn: ({ signal }) => fetchWorkspaceFile(id, signal), staleTime: 60_000 });
   const mutation = useMutation({
     mutationFn: (change: WorkspaceFileChange) => changeWorkspaceFile(id, change),
     onSuccess: () => cache.invalidateQueries({ queryKey: filesWorkspaceKey }),

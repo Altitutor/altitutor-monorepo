@@ -7,7 +7,10 @@ const fileName = z.string().trim().min(1).max(255).regex(/^[^\p{Cc}/\\]+$/u);
 const action = z.discriminatedUnion('type', [
   z.object({ type: z.literal('complete-upload') }),
   z.object({ type: z.literal('rename'), name: fileName }),
-  z.object({ type: z.literal('move'), folderId: uuid.nullable(), expectedFolderId: uuid.nullable().optional() }),
+  z.object({
+    type: z.literal('move'), folderId: uuid.nullable(), expectedFolderId: uuid.nullable().optional(),
+    expectedMoveRevision: z.int().nonnegative().optional(),
+  }),
   z.object({ type: z.literal('link-topic'), subjectId: uuid, topicId: uuid }),
   z.object({ type: z.literal('unlink-topic'), topicId: uuid }),
   z.object({ type: z.literal('trash') }),
@@ -89,7 +92,7 @@ export async function PATCH(request: Request, { params }: RouteContext) {
   }
 
   const { data: file, error } = await access.db.from('vadmin_workspace_files')
-    .select('id,deleted_at').eq('id', id).maybeSingle();
+    .select('id,folder_id,deleted_at').eq('id', id).maybeSingle();
   if (error) return filesError('Could not load the file.', 503);
   if (!file) return filesError('File not found.', 404);
   if (file.deleted_at && change.type !== 'restore' && change.type !== 'trash') return filesError('Restore the file first.', 409);
@@ -100,7 +103,7 @@ export async function PATCH(request: Request, { params }: RouteContext) {
     if (!topic) return filesError('Select an active topic in that subject.');
   }
 
-  if (change.type === 'link-topic' || change.type === 'move') {
+  if (change.type === 'link-topic') {
     // Claim catalog metadata the first time it is organised by staff.
     const { error } = await access.admin.from('workspace_files').upsert({
       file_id: id,
@@ -116,13 +119,15 @@ export async function PATCH(request: Request, { params }: RouteContext) {
       break;
     }
     case 'move': {
-      let update = access.admin.from('workspace_files').update({ folder_id: change.folderId }).eq('file_id', id);
-      if (change.expectedFolderId === null) update = update.is('folder_id', null);
-      else if (change.expectedFolderId !== undefined) update = update.eq('folder_id', change.expectedFolderId);
-      const { data, error } = await update.select('file_id').maybeSingle();
-      if (error) return filesError('Could not move the file. Check the folder and try again.', 409);
-      if (!data) return filesError('This file has already moved. Open its current folder and try again.', 409);
-      break;
+      const expectedFolder = change.expectedFolderId === undefined ? file.folder_id : change.expectedFolderId;
+      const { data, error } = await access.admin.rpc('move_workspace_file', {
+        p_id: id, p_folder_id: change.folderId ?? undefined, p_expected_folder_id: expectedFolder ?? undefined,
+        p_expected_move_revision: change.expectedMoveRevision,
+      });
+      if (error?.code === '40001') return filesError('This file has already moved. Open its current folder and try again.', 409);
+      if (error?.code === 'P0002') return filesError('Restore the file first. It may have changed in another session.', 409);
+      if (error || data === null) return filesError('Could not move the file. Check the folder and try again.', 409);
+      return Response.json({ id, moveRevision: data });
     }
     case 'link-topic': {
       const { error } = await access.admin.from('workspace_file_topics').upsert(

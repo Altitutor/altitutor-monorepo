@@ -1,8 +1,12 @@
 begin;
-select plan(23);
+select plan(32);
 
 select ok(not has_function_privilege('authenticated','public.reserve_workspace_file(uuid,uuid,text,text,integer,uuid)','execute'),
   'clients cannot reserve arbitrary storage objects outside the server endpoint');
+select ok(not has_function_privilege('authenticated','public.move_workspace_file(uuid,uuid,uuid,bigint)','execute'),
+  'clients cannot move files outside the authenticated server endpoint');
+select ok(has_function_privilege('service_role','public.move_workspace_file(uuid,uuid,uuid,bigint)','execute'),
+  'the authorized file endpoint can request guarded moves');
 
 select public.reserve_workspace_file('46400000-0000-4000-8000-000000000001',
   '00000000-0000-0000-0000-000000000001','Shared notes.pdf','application/pdf',22);
@@ -110,5 +114,31 @@ update public.workspace_files set folder_id = '46400000-0000-4000-8000-000000000
   where file_id = '46400000-0000-4000-8000-000000000001';
 select throws_ok($$delete from public.notes_folders where id = '46400000-0000-4000-8000-000000000031'$$,
   '23514','Folder contains files','a completed file blocks folder retirement');
+
+insert into public.notes_folders (id,name,created_by)
+values ('46400000-0000-4000-8000-000000000033','Other folder','00000000-0000-0000-0000-000000000001');
+insert into public.files (id, filename, mimetype, size_bytes, bucket, storage_path)
+values ('46400000-0000-4000-8000-000000000034','Move fixture.pdf','application/pdf',22,
+  'admin-workspace-files','46400000-0000-4000-8000-000000000034/original');
+insert into public.workspace_files (file_id,ready_at)
+values ('46400000-0000-4000-8000-000000000034', now());
+set local role service_role;
+select is(public.move_workspace_file('46400000-0000-4000-8000-000000000034','46400000-0000-4000-8000-000000000031'),
+  1::bigint,'a move returns the revision of the resulting placement');
+select is(public.move_workspace_file('46400000-0000-4000-8000-000000000034','46400000-0000-4000-8000-000000000033',
+  '46400000-0000-4000-8000-000000000031',1),2::bigint,'a later move advances the revision');
+select is(public.move_workspace_file('46400000-0000-4000-8000-000000000034','46400000-0000-4000-8000-000000000031',
+  '46400000-0000-4000-8000-000000000033',2),3::bigint,'revisiting a folder does not reuse its earlier revision');
+select throws_ok($$select public.move_workspace_file('46400000-0000-4000-8000-000000000034',null,
+  '46400000-0000-4000-8000-000000000031',1)$$,
+  '40001','This file has already moved','an old undo cannot reverse a more recent move to the same folder');
+select is(public.move_workspace_file('46400000-0000-4000-8000-000000000034',null,
+  '46400000-0000-4000-8000-000000000031',3),4::bigint,'undo with the current receipt restores the original location');
+select public.set_workspace_file_trash('46400000-0000-4000-8000-000000000034', true);
+select throws_ok($$select public.move_workspace_file('46400000-0000-4000-8000-000000000034','46400000-0000-4000-8000-000000000031',null,4)$$,
+  'P0002','Restore the file first','a move cannot change the placement of a trashed file');
+select ok(exists(select 1 from public.workspace_files where file_id = '46400000-0000-4000-8000-000000000034'
+  and folder_id is null and move_revision = 4),'a refused move leaves the placement and revision intact');
+reset role;
 select * from finish();
 rollback;

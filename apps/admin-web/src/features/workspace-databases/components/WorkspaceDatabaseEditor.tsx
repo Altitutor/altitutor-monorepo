@@ -1,6 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
+import { format } from 'date-fns';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, ChevronLeft, ChevronRight, FolderInput, Link, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { Button, DropdownMenuItem, DropdownMenuSeparator, Popover, PopoverContent, PopoverTrigger, useToast } from '@altitutor/ui';
@@ -14,7 +15,7 @@ import { useUrlQueryParam } from '@/shared/hooks/useUrlQueryParam';
 import { useSupabasePrivateWorkspaceInvalidation } from '@/shared/hooks/useSupabaseRealtimeInvalidation';
 import { changeDatabase, getDatabase } from '../api';
 import {
-  workspaceDatabaseChannel, workspaceDatabaseKey, workspaceDatabasePageSize,
+  databaseTimelineMonth, workspaceDatabaseChannel, workspaceDatabaseKey, workspaceDatabasePageSize,
   type DatabaseOperation, type DatabaseViewConfig, type WorkspaceDatabaseField, type WorkspaceDatabaseRecord, type WorkspaceDatabaseView,
 } from '../contract';
 import { useDatabaseCellWrites } from '../hooks/useDatabaseCellWrites';
@@ -39,6 +40,9 @@ type OperationRequest = { operation: DatabaseOperation; requestId: string };
 
 export function WorkspaceDatabaseEditor({ id }: { id: string }) {
   const [viewParam, setViewParam] = useUrlQueryParam('view');
+  const [monthParam, setMonthParam] = useUrlQueryParam('month');
+  const currentMonth = format(new Date(), 'yyyy-MM');
+  const timelineMonth = databaseTimelineMonth.safeParse(monthParam).data ?? currentMonth;
   const selectedViewId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(viewParam) ? viewParam : null;
   const [localView, setLocalView] = useState<DatabaseViewDraft>();
   const viewDraft = localView?.viewId === selectedViewId ? localView : undefined;
@@ -57,11 +61,12 @@ export function WorkspaceDatabaseEditor({ id }: { id: string }) {
   const edits = useDatabaseCellWrites(id);
   const queryKey = workspaceDatabaseKey(id);
   const searchTerm = useDebounce(search.trim(), 200);
+  const month = selectedViewId && !trashedRecords ? timelineMonth : undefined;
 
   const snap = useQuery({
-    queryKey: [...queryKey, 'page', { offset, selectedViewId, trashedRecords, searchTerm, override }],
+    queryKey: [...queryKey, 'page', { offset, selectedViewId, trashedRecords, searchTerm, override, month }],
     queryFn: ({ signal }) => getDatabase(id, {
-      offset, viewId: selectedViewId, trash: trashedRecords, search: searchTerm, config: override, signal,
+      offset, viewId: selectedViewId, trash: trashedRecords, search: searchTerm, config: override, month, signal,
     }),
     placeholderData: keepPreviousData,
   });
@@ -255,8 +260,13 @@ export function WorkspaceDatabaseEditor({ id }: { id: string }) {
       {operationError && !dialog && !openRecord && <p role="alert" className="border-b px-3 py-2 text-sm text-destructive">{operationError}</p>}
       {!openRecord && <DatabaseWriteNotices fields={fields} edits={edits} />}
       {!trashedRecords && groupField && layout && layout.type !== 'table'
-        ? <DatabaseAlternateViews key={`${edits.actorId ?? 'locked'}:${selectedViewId ?? 'all'}:${layout.type}:${layout.fieldId}:${offset}`}
-            layout={layout} groupField={groupField} fields={fields}
+        ? <DatabaseAlternateViews key={`${edits.actorId ?? 'locked'}:${selectedViewId ?? 'all'}:${layout.type}:${layout.fieldId}`}
+            layout={layout} groupField={groupField} fields={fields} timelineMonth={timelineMonth}
+            onMonthChange={(next) => {
+              if (!databaseTimelineMonth.safeParse(next).success) return;
+              setMonthParam(next);
+              setOffset(0);
+            }}
             records={recordsLoading ? [] : snapshot.records} loading={recordsLoading} pageOffset={offset} edits={edits}
             onOpen={(recordId, number) => setOpenRecord({ id: recordId, number, trash: false })} />
         : recordsLoading

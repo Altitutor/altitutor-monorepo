@@ -293,17 +293,27 @@ begin
       if not found then raise exception 'Field is unavailable' using errcode = 'P0002'; end if;
     when 'trash-field' then
       target_id := (p_operation->>'id')::uuid;
+      if exists (
+        select 1 from workspace_database_data.fields f
+        where f.database_id = p_id and f.deleted_at is null and f.type = 'formula'
+          and (
+            (f.formula#>>'{left,kind}' = 'field' and lower(f.formula#>>'{left,fieldId}') = target_id::text)
+            or (f.formula#>>'{right,kind}' = 'field' and lower(f.formula#>>'{right,fieldId}') = target_id::text)
+          )
+      ) then
+        raise exception 'Change or remove the formulas that use this column first' using errcode = '22023';
+      end if;
       update workspace_database_data.fields set deleted_at = now()
         where database_id = p_id and id = target_id and deleted_at is null;
       if not found then raise exception 'Field is unavailable' using errcode = 'P0002'; end if;
       update workspace_database_data.views set config = config || jsonb_build_object(
-        'sort', case when config#>>'{sort,fieldId}' = target_id::text then 'null'::jsonb else config->'sort' end,
-        'filter', case when config#>>'{filter,fieldId}' = target_id::text then 'null'::jsonb else config->'filter' end
-      ) || case when config#>>'{layout,fieldId}' = target_id::text
+        'sort', case when lower(config#>>'{sort,fieldId}') = target_id::text then 'null'::jsonb else config->'sort' end,
+        'filter', case when lower(config#>>'{filter,fieldId}') = target_id::text then 'null'::jsonb else config->'filter' end
+      ) || case when lower(config#>>'{layout,fieldId}') = target_id::text
         then '{"layout":{"type":"table"}}'::jsonb else '{}'::jsonb end
       where database_id = p_id and (
-        config#>>'{sort,fieldId}' = target_id::text or config#>>'{filter,fieldId}' = target_id::text
-        or config#>>'{layout,fieldId}' = target_id::text
+        lower(config#>>'{sort,fieldId}') = target_id::text or lower(config#>>'{filter,fieldId}') = target_id::text
+        or lower(config#>>'{layout,fieldId}') = target_id::text
       );
     when 'add-record' then
       insert into workspace_database_data.records (database_id,id) values (p_id,(p_operation->>'id')::uuid);
@@ -391,6 +401,10 @@ declare
   filter_value jsonb;
   sort_formula jsonb;
   filter_formula jsonb;
+  timeline_month text := p_config->>'month';
+  timeline_field uuid;
+  month_start date;
+  month_end date;
   snapshot_fields jsonb;
   snapshot_records jsonb;
   snapshot_views jsonb;
@@ -409,10 +423,26 @@ begin
     select config into view_config from workspace_database_data.views where database_id = p_id and id = p_view_id;
   end if;
   if p_config is not null then
-    if jsonb_typeof(p_config) <> 'object' or not (p_config ?& array['sort','filter']) then
+    if jsonb_typeof(p_config) <> 'object' or (
+      not (p_config ?& array['sort','filter']) and (not p_config ? 'month' or p_config - 'month' <> '{}'::jsonb)
+    ) then
       raise exception 'Invalid table view' using errcode = '22023';
     end if;
-    view_config := p_config;
+    if p_config ? 'month' then
+      if jsonb_typeof(p_config->'month') is distinct from 'string'
+        or timeline_month !~ '^[0-9]{4}-(0[1-9]|1[0-2])$' or left(timeline_month, 4) = '0000' then
+        raise exception 'Choose a valid timeline month' using errcode = '22023';
+      end if;
+    end if;
+    if p_config ?& array['sort','filter'] then
+      view_config := p_config - 'month';
+    end if;
+  end if;
+  if timeline_month is not null and not p_trash and p_record_id is null and view_config#>>'{layout,type}' = 'timeline' then
+    select id into timeline_field from workspace_database_data.fields
+    where database_id = p_id and id = (view_config#>>'{layout,fieldId}')::uuid and type = 'date' and deleted_at is null;
+    month_start := (timeline_month || '-01')::date;
+    month_end := (month_start + interval '1 month')::date;
   end if;
   if view_config is not null and p_record_id is null then
     sort_id := (view_config#>>'{sort,fieldId}')::uuid;
@@ -449,6 +479,7 @@ begin
 
   with page as materialized (
     select r.*, row_number() over (order by
+      case when timeline_field is not null then timeline_value.day is null end asc,
       case when sort_direction = 'asc' then nullif(sort_result.value, 'null'::jsonb) end asc nulls last,
       case when sort_direction = 'desc' then nullif(sort_result.value, 'null'::jsonb) end desc nulls last,
       r.created_at asc, r.id asc
@@ -458,10 +489,16 @@ begin
       on sort_cell.database_id = p_id and sort_cell.record_id = r.id and sort_cell.field_id = sort_id
     left join workspace_database_data.cells filter_cell
       on filter_cell.database_id = p_id and filter_cell.record_id = r.id and filter_cell.field_id = filter_id
+    left join workspace_database_data.cells timeline_cell
+      on timeline_cell.database_id = p_id and timeline_cell.record_id = r.id and timeline_cell.field_id = timeline_field
+    cross join lateral (
+      select case when timeline_cell.field_id = timeline_field then (timeline_cell.value#>>'{}')::date end as day
+    ) timeline_value
     cross join lateral (select coalesce(workspace_database_data.calculate_value(p_id,r.id,sort_formula),sort_cell.value) as value) sort_result
     cross join lateral (select coalesce(workspace_database_data.calculate_value(p_id,r.id,filter_formula),filter_cell.value) as value) filter_result
     where r.database_id = p_id and (r.deleted_at is not null) = p_trash
       and (p_record_id is null or r.id = p_record_id)
+      and (timeline_field is null or timeline_value.day is null or (timeline_value.day >= month_start and timeline_value.day < month_end))
       and (
         p_record_id is not null or nullif(btrim(p_search), '') is null
         or exists (
@@ -512,5 +549,88 @@ begin
     ),
     'fields', snapshot_fields, 'records', snapshot_records, 'views', snapshot_views, 'hasMore', has_more
   );
+end;
+$$;
+
+-- Preserve new layouts when clients written for table-only views update a filter or sort.
+create or replace function workspace_database_data.change_database(p_id uuid, p_request_id uuid, p_operation jsonb)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  operation text := p_operation->>'type';
+  target_id uuid;
+  target_name text;
+  target_config jsonb;
+  saved_layout jsonb;
+  fingerprint bytea;
+  response jsonb;
+  item public.workspace_databases;
+begin
+  if operation is null or operation not in ('save-view', 'rename-view', 'update-view') then
+    return workspace_database_data.change_database_before_view_guards(p_id, p_request_id, p_operation);
+  end if;
+
+  perform admin_operations.assert_actor();
+  if p_id is null or jsonb_typeof(p_operation) is distinct from 'object'
+    or octet_length(p_operation::text) > 64000 then
+    raise exception 'Invalid database operation' using errcode = '22023';
+  end if;
+
+  fingerprint := sha256(convert_to(jsonb_build_array('change', p_id, p_operation)::text, 'UTF8'));
+  response := workspace_database_data.replay(p_request_id, fingerprint);
+  if response is not null then return response; end if;
+
+  select * into item from public.workspace_databases where id = p_id for update;
+  if not found or item.deleted_at is not null then
+    raise exception 'Database is unavailable' using errcode = 'P0002';
+  end if;
+  if (p_operation->>'expectedSchemaRevision')::integer is distinct from item.schema_revision then
+    response := workspace_database_data.result(item, 'schema');
+  else
+    target_id := (p_operation->>'id')::uuid;
+    if target_id is null then
+      raise exception 'Choose a database view' using errcode = '22023';
+    end if;
+    if operation in ('save-view', 'rename-view') then
+      target_name := btrim(p_operation->>'name');
+      if target_name is null or length(target_name) not between 1 and 160 then
+        raise exception 'Enter a name between 1 and 160 characters' using errcode = '22023';
+      end if;
+    end if;
+    if operation in ('save-view', 'update-view') then
+      target_config := p_operation->'config';
+      if operation = 'update-view' and not target_config ? 'layout' then
+        select config->'layout' into saved_layout from workspace_database_data.views where database_id = p_id and id = target_id;
+        if saved_layout is not null then
+          target_config := target_config || jsonb_build_object('layout', saved_layout);
+        end if;
+      end if;
+      perform workspace_database_data.validate_view(p_id, target_config);
+    end if;
+
+    case operation
+      when 'save-view' then
+        if (select count(*) from workspace_database_data.views where database_id = p_id) >= 100 then
+          raise exception 'A database can have at most 100 table views' using errcode = '23514';
+        end if;
+        insert into workspace_database_data.views (database_id, id, name, config)
+          values (p_id, target_id, target_name, target_config);
+      when 'rename-view' then
+        update workspace_database_data.views set name = target_name
+          where database_id = p_id and id = target_id;
+        if not found then raise exception 'Table view is unavailable' using errcode = 'P0002'; end if;
+      when 'update-view' then
+        update workspace_database_data.views set config = target_config
+          where database_id = p_id and id = target_id;
+        if not found then raise exception 'Table view is unavailable' using errcode = 'P0002'; end if;
+    end case;
+
+    update public.workspace_databases
+      set revision = revision + 1, schema_revision = schema_revision + 1, updated_at = now()
+      where id = p_id returning * into item;
+    response := workspace_database_data.result(item);
+  end if;
+
+  insert into workspace_database_data.receipts values ((select auth.uid()), p_request_id, fingerprint, response);
+  return response;
 end;
 $$;

@@ -34,25 +34,24 @@ const dropHighlight = 'data-[drop-active=true]:bg-muted data-[drop-active=true]:
 
 type PendingUpload = { id: string; file: File; folderId: string | null; progress: number; error?: string };
 
-export function WorkspaceFileLink({ id }: { id: string }) {
-  const { data } = useQuery({
-    queryKey: workspaceFileKey(id),
-    queryFn: ({ signal }) => fetchWorkspaceFile(id, signal),
-    staleTime: 60_000,
-  });
-  return <FilesWorkspace folderId={data?.file.folder_id ?? null} linkedFileId={id} linkedFileTrashed={!!data?.file.deleted_at} />;
-}
-
-export function FilesWorkspace({ folderId = null, linkedFileId, linkedFileTrashed = false }: {
+export function FilesWorkspace({ folderId: listingFolderId = null, linkedFileId }: {
   folderId?: string | null;
   linkedFileId?: string;
-  linkedFileTrashed?: boolean;
 }) {
   const { data: allFolders = noFolders, isPending: foldersPending, isError: foldersError, refetch: refetchFolders } = useFolders();
   const folders = useMemo(() => allFolders.filter(({ deleted_at }) => !deleted_at), [allFolders]);
   const cache = useQueryClient();
   const { router, pathname, searchParams } = usePaneNavigation();
   const nextRouter = useNextRouter();
+  const previewId = linkedFileId ?? searchParams.get('preview');
+  const preview = useQuery({
+    queryKey: workspaceFileKey(previewId ?? ''),
+    queryFn: ({ signal }) => fetchWorkspaceFile(previewId ?? '', signal),
+    staleTime: 60_000,
+    enabled: !!previewId,
+  });
+  const folderId = linkedFileId ? preview.data?.file.folder_id ?? null : listingFolderId;
+  const linkedFileTrashed = !!linkedFileId && !!preview.data?.file.deleted_at;
   useSupabaseRealtimeInvalidation({ table: 'forms', queryKey: filesWorkspaceKey });
   const createFolder = useCreateFolder();
   const move = useWorkspaceMoves();
@@ -73,7 +72,6 @@ export function FilesWorkspace({ folderId = null, linkedFileId, linkedFileTrashe
   const trash = trashParam === 'true' || linkedFileTrashed;
   const folder = folders.find(({ id }) => id === folderId);
   const nativeLabel = nativeDraft ? itemPresentation[nativeDraft.kind].label : '';
-  const previewId = linkedFileId ?? searchParams.get('preview');
 
   useSupabaseRealtimeInvalidation({ table: 'notes_documents', queryKey: filesWorkspaceKey });
   useEffect(() => {
@@ -95,7 +93,8 @@ export function FilesWorkspace({ folderId = null, linkedFileId, linkedFileTrashe
     const query = new URLSearchParams(searchParams.toString());
     query.delete('preview');
     if (linkedFileTrashed) query.set('trash', 'true');
-    const target = linkedFileId ? workspaceFolderHref(folder?.id ?? null) : pathname;
+    const destination = foldersPending || foldersError || folder ? folderId : null;
+    const target = linkedFileId ? workspaceFolderHref(destination) : pathname;
     const href = query.size ? `${target}?${query}` : target;
     if (!requestPane('replace', href, 'primary')) nextRouter.replace(href, { scroll: false });
   }
@@ -217,7 +216,7 @@ export function FilesWorkspace({ folderId = null, linkedFileId, linkedFileTrashe
         </DialogContent>
       </Dialog>}
       {dialog === 'document' && <NewDocumentDialog open folderId={folderId} onClose={() => setDialog(null)} />}
-      {previewId && <FileWorkspaceDetail key={previewId} id={previewId} onClose={closePreview} />}
+      {previewId && <FileWorkspaceDetail key={previewId} id={previewId} query={preview} onClose={closePreview} />}
       {dialog === 'folder' && <Dialog open onOpenChange={(open) => { if (!open && !createFolder.isPending) setDialog(null); }}>
         <DialogContent>
           <DialogHeader><DialogTitle>New folder</DialogTitle><DialogDescription>Create a folder here.</DialogDescription></DialogHeader>

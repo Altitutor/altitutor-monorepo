@@ -1,12 +1,13 @@
 'use client';
 
 import { useState } from 'react';
-import { FolderInput, MoreVertical, Pencil, Trash2 } from 'lucide-react';
-import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, SearchableSelect } from '@altitutor/ui';
+import { FolderInput, Pencil, Trash2 } from 'lucide-react';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DropdownMenuItem, SearchableSelect } from '@altitutor/ui';
 import { RenameFolderDialog } from '@/features/notes/components/RenameFolderDialog';
 import { useDeleteFolder } from '@/features/notes/hooks/useNoteMutations';
 import type { Folder } from '@/features/notes/types';
 import { canMoveToFolder, type WorkspaceMoveItem } from '../moves';
+import { WorkspaceRowMenu } from './WorkspaceRowMenu';
 
 export function FolderActions({ folder, folders, grid, open, onOpenChange, onMove }: {
   folder: Folder;
@@ -25,21 +26,13 @@ export function FolderActions({ folder, folders, grid, open, onOpenChange, onMov
 
   return (
     <>
-      <DropdownMenu open={open} onOpenChange={onOpenChange} modal={false}>
-        <DropdownMenuTrigger asChild>
-          <Button type="button" variant="ghost" size="icon" className="absolute bottom-3 right-2 size-7 rounded-full data-[layout=list]:bottom-auto data-[layout=list]:top-1/2 data-[layout=list]:-translate-y-1/2"
-            data-layout={grid ? 'grid' : 'list'} draggable={false} aria-label={`Actions for ${folder.name}`}>
-            <MoreVertical className="size-4" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="[&_[role=menuitem]]:gap-2 [&_svg]:size-4 [&_svg]:shrink-0">
+      <WorkspaceRowMenu name={folder.name} grid={grid} open={open} onOpenChange={onOpenChange}>
           <DropdownMenuItem onSelect={() => setDialog('rename')}><Pencil />Rename folder</DropdownMenuItem>
           <DropdownMenuItem onSelect={() => setDialog('move')}><FolderInput />Move folder</DropdownMenuItem>
           <DropdownMenuItem className="text-destructive focus:text-destructive" disabled={remove.isPending} onSelect={() => {
             if (window.confirm(`Delete empty folder ${folder.name}?`)) remove.mutate(folder.id);
           }}><Trash2 />Delete empty folder</DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+      </WorkspaceRowMenu>
       {dialog === 'rename' && <RenameFolderDialog isOpen folder={{ ...folder, children: [], notes: [] }} onClose={() => setDialog(null)} />}
       {dialog === 'move' && <Dialog open onOpenChange={(open) => { if (!open && !moving) setDialog(null); }}>
         <DialogContent>

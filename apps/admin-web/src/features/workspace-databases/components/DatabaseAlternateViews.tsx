@@ -1,9 +1,9 @@
 'use client';
 
 import { useState, type DragEvent } from 'react';
-import { addMonths, eachDayOfInterval, endOfMonth, format, parseISO, startOfMonth } from 'date-fns';
-import { ChevronLeft, ChevronRight, Ellipsis } from 'lucide-react';
-import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@altitutor/ui';
+import { addMonths, eachDayOfInterval, endOfMonth, format, parseISO } from 'date-fns';
+import { CalendarDays, ChevronLeft, ChevronRight, Ellipsis } from 'lucide-react';
+import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, SmartDatePickerPopover } from '@altitutor/ui';
 import { cn } from '@/shared/utils';
 import type { DatabaseViewLayout, WorkspaceDatabaseField, WorkspaceDatabaseRecord } from '../contract';
 import { databaseCellWriteKey, type DatabaseCellWrites } from '../hooks/useDatabaseCellWrites';
@@ -16,6 +16,8 @@ type AlternateProps = {
   fields: WorkspaceDatabaseField[];
   records: WorkspaceDatabaseRecord[];
   loading: boolean;
+  timelineMonth: string;
+  onMonthChange: (month: string) => void;
   pageOffset: number;
   edits: DatabaseCellWrites;
   onOpen: (id: string, number: number) => void;
@@ -115,10 +117,10 @@ function DatabaseBoard({ entries, groupField, loading, edits, onOpen }: Pick<Alt
   );
 }
 
-function DatabaseTimeline({ entries, groupField, loading, edits, onOpen }: Pick<AlternateProps, 'groupField' | 'loading' | 'edits' | 'onOpen'> & { entries: ViewEntry[] }) {
-  const firstDate = entries.map(({ record }) => placementString(record, groupField.id, edits)).find(Boolean);
-  const [selectedMonth, setMonth] = useState<Date>();
-  const month = selectedMonth ?? startOfMonth(firstDate ? parseISO(firstDate) : new Date());
+function DatabaseTimeline({ entries, groupField, loading, edits, onOpen, timelineMonth, onMonthChange, pageOffset }:
+  Pick<AlternateProps, 'groupField' | 'loading' | 'edits' | 'onOpen' | 'timelineMonth' | 'onMonthChange' | 'pageOffset'> & { entries: ViewEntry[] }) {
+  const month = parseISO(`${timelineMonth}-01`);
+  const today = format(new Date(), 'yyyy-MM');
   const days = eachDayOfInterval({ start: month, end: endOfMonth(month) });
   const dayKeys = days.map((day) => format(day, 'yyyy-MM-dd'));
   const currentMonthEntries = entries.flatMap((entry) => {
@@ -133,9 +135,14 @@ function DatabaseTimeline({ entries, groupField, loading, edits, onOpen }: Pick<
       <div className="sticky left-0 flex items-center justify-between gap-1 px-3 py-2">
         <h2 aria-live="polite" className="text-sm font-semibold">{format(month, 'MMMM yyyy')}</h2>
         <div className="flex items-center gap-1">
-          <Button type="button" variant="ghost" size="icon" aria-label="Previous month" className="size-8" onClick={() => setMonth(addMonths(month, -1))}><ChevronLeft className="size-4" /></Button>
-          <Button type="button" variant="ghost" size="sm" onClick={() => setMonth(startOfMonth(new Date()))}>Today</Button>
-          <Button type="button" variant="ghost" size="icon" aria-label="Next month" className="size-8" onClick={() => setMonth(addMonths(month, 1))}><ChevronRight className="size-4" /></Button>
+          <Button type="button" variant="ghost" size="icon" aria-label="Previous month" className="size-8" disabled={timelineMonth === '0001-01'}
+            onClick={() => onMonthChange(format(addMonths(month, -1), 'yyyy-MM'))}><ChevronLeft className="size-4" /></Button>
+          <Button type="button" variant="ghost" size="sm" onClick={() => onMonthChange(today)}>Today</Button>
+          <SmartDatePickerPopover value={`${timelineMonth}-01`} onChange={(date) => onMonthChange(date?.slice(0, 7) ?? today)} showPresets={false}>
+            <Button type="button" variant="ghost" size="icon" className="size-8" aria-label="Jump to month" title="Jump to month"><CalendarDays className="size-4" /></Button>
+          </SmartDatePickerPopover>
+          <Button type="button" variant="ghost" size="icon" aria-label="Next month" className="size-8" disabled={timelineMonth === '9999-12'}
+            onClick={() => onMonthChange(format(addMonths(month, 1), 'yyyy-MM'))}><ChevronRight className="size-4" /></Button>
         </div>
       </div>
       <div className="w-max border-y" role="table" aria-label={`Schedule for ${format(month, 'MMMM yyyy')}`}>
@@ -158,7 +165,7 @@ function DatabaseTimeline({ entries, groupField, loading, edits, onOpen }: Pick<
         ))}
       </div>
       {loading && <p role="status" className="sticky left-0 px-3 py-3 text-sm text-muted-foreground">Loading records…</p>}
-      {!loading && !currentMonthEntries.length && <p className="sticky left-0 px-3 py-3 text-sm text-muted-foreground">No records scheduled this month.</p>}
+      {!loading && !currentMonthEntries.length && <p className="sticky left-0 px-3 py-3 text-sm text-muted-foreground">{pageOffset ? 'No scheduled records on this page.' : 'No records scheduled this month.'}</p>}
       {undated.length > 0 && <section aria-label="Unscheduled records" className="sticky left-0 space-y-1 p-3">
         <h2 className="text-sm font-semibold">Unscheduled</h2>
         {undated.map((entry) => <div key={entry.record.id} className="flex max-w-md items-center gap-2 rounded border px-1.5 py-1">
@@ -173,12 +180,12 @@ function DatabaseTimeline({ entries, groupField, loading, edits, onOpen }: Pick<
   );
 }
 
-export function DatabaseAlternateViews({ layout, groupField, fields, records, loading, pageOffset, edits, onOpen }: AlternateProps) {
+export function DatabaseAlternateViews({ layout, groupField, fields, records, loading, pageOffset, edits, onOpen, timelineMonth, onMonthChange }: AlternateProps) {
   const nameField = fields.find((field) => field.type === 'text');
   const entries = records.map((record, index) => {
     const number = pageOffset + index + 1;
     return { record, number, name: formatDatabaseValue(nameField ? record.cells[nameField.id]?.value : null) || `Record ${number}` };
   });
   const props = { entries, groupField, loading, edits, onOpen };
-  return layout.type === 'board' ? <DatabaseBoard {...props} /> : <DatabaseTimeline {...props} />;
+  return layout.type === 'board' ? <DatabaseBoard {...props} /> : <DatabaseTimeline {...props} timelineMonth={timelineMonth} onMonthChange={onMonthChange} pageOffset={pageOffset} />;
 }

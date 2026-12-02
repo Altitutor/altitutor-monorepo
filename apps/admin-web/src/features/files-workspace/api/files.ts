@@ -31,7 +31,7 @@ export type WorkspaceFileDetail = {
 };
 export type WorkspaceFileChange =
   | { type: 'rename'; name: string }
-  | { type: 'move'; folderId: string | null; expectedFolderId?: string | null }
+  | { type: 'move'; folderId: string | null; expectedFolderId?: string | null; expectedMoveRevision?: number }
   | { type: 'link-topic'; subjectId: string; topicId: string }
   | { type: 'unlink-topic'; topicId: string }
   | { type: 'trash' | 'restore' | 'complete-upload' };
@@ -94,7 +94,7 @@ export function fetchWorkspaceFile(id: string, signal?: AbortSignal) {
 }
 
 export function changeWorkspaceFile(id: string, change: WorkspaceFileChange) {
-  return workspaceRequest<{ id: string }>(`/${encodeURIComponent(id)}`, 'PATCH', change);
+  return workspaceRequest<{ id: string; moveRevision?: number }>(`/${encodeURIComponent(id)}`, 'PATCH', change);
 }
 
 export async function downloadWorkspaceFile(id: string) {

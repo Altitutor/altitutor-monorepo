@@ -2,10 +2,10 @@
 
 import { useState, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUpRight, Copy, Database, Download, File, FileSpreadsheet, FileText, FolderInput, MoreVertical, Pencil, RotateCcw, Trash2 } from 'lucide-react';
+import { ArrowUpRight, Copy, Database, Download, File, FileSpreadsheet, FileText, FolderInput, Pencil, RotateCcw, Trash2 } from 'lucide-react';
 import {
   Badge, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
+  DropdownMenuItem, DropdownMenuSeparator,
   Input, SearchableSelect, entityReferenceDragProps, useToast,
 } from '@altitutor/ui';
 import type { Folder } from '@/features/notes/types';
@@ -16,6 +16,7 @@ import {
   workspaceFormResponsesHref, workspaceWorkbookHref, type WorkspaceItemKind,
 } from '../constants';
 import type { WorkspaceMoveItem } from '../moves';
+import { WorkspaceRowMenu } from './WorkspaceRowMenu';
 
 export const itemPresentation = {
   file: { icon: File, label: 'File', href: workspaceFileHref },
@@ -104,14 +105,7 @@ export function WorkspaceItemRow({ item, folders, grid, onOpen, onMove, onDragSt
         {!grid && item.is_agent_skill && <Badge variant="secondary" className="shrink-0">Agent skill</Badge>}
         {!grid && item.updated_at && <span className="hidden shrink-0 text-xs text-muted-foreground sm:block">{new Date(item.updated_at).toLocaleDateString()}</span>}
       </button>
-      <DropdownMenu modal={false} open={menuOpen} onOpenChange={setMenuOpen}>
-        <DropdownMenuTrigger asChild>
-          <Button type="button" variant="ghost" size="icon" className={cn('absolute right-2 size-7 rounded-full',
-            grid ? 'bottom-3' : 'top-1/2 -translate-y-1/2')} draggable={false} aria-label={`Actions for ${item.name}`}>
-            <MoreVertical className="size-4" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="[&_[role=menuitem]]:gap-2 [&_svg]:size-4 [&_svg]:shrink-0">
+      <WorkspaceRowMenu name={item.name} grid={grid} open={menuOpen} onOpenChange={setMenuOpen}>
           <DropdownMenuItem onSelect={() => onOpen(item)}><ArrowUpRight />{item.kind === 'file' ? 'Preview file' : 'Open'}</DropdownMenuItem>
           <DropdownMenuItem onSelect={() => void navigator.clipboard.writeText(new URL(href(item.id), window.location.origin).href)
             .then(() => toast({ title: 'Link copied' }), () => toast({ title: 'Could not copy the link', variant: 'destructive' }))}>
@@ -130,8 +124,7 @@ export function WorkspaceItemRow({ item, folders, grid, onOpen, onMove, onDragSt
               ? <DropdownMenuItem disabled={change.isPending} onSelect={() => change.mutate({ type: 'restore' })}><RotateCcw />Restore file</DropdownMenuItem>
               : <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => setDialog('trash')}><Trash2 />Move to trash</DropdownMenuItem>}
           </>}
-        </DropdownMenuContent>
-      </DropdownMenu>
+      </WorkspaceRowMenu>
       {dialog && <Dialog open onOpenChange={(open) => { if (!open && !change.isPending && !moving) setDialog(null); }}>
         <DialogContent>
           <DialogHeader>

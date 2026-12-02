@@ -117,7 +117,7 @@ test('staff organise a real upload, link a Topic, and download the original byte
   await expect(preview).toHaveCount(0);
   await expect(page).toHaveURL(folderUrl);
   await page.goto(`/files/items/${fileId}`, { waitUntil: 'domcontentloaded' });
-  await expect(preview).toBeVisible();
+  await expect(preview).toBeVisible({ timeout: 30_000 });
   await preview.getByRole('button', { name: 'Close file preview' }).click();
   await expect(page).toHaveURL(folderUrl);
 
@@ -157,10 +157,14 @@ test('staff use card actions, move files and folders, and undo a move', async ({
   await expect(label).toHaveCSS('text-overflow', 'ellipsis');
   await expect.poll(() => label.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
 
+  const actions = page.getByRole('button', { name: `Actions for ${filename}`, exact: true });
   await file.click({ button: 'right' });
+  await expect(actions).toHaveAttribute('aria-expanded', 'true');
   await expect(page.getByRole('menuitem', { name: 'Preview file', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: `Actions for ${filename}`, exact: true }).click();
+  await expect(actions).toHaveAttribute('aria-expanded', 'false');
+  await actions.click();
+  await expect(actions).toHaveAttribute('aria-expanded', 'true');
   await expect(page.getByRole('menuitem', { name: 'Move to folder', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
 

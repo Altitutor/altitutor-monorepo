@@ -29146,18 +29146,21 @@ export type Database = {
           file_id: string
           folder_id: string | null
           managed_upload: boolean
+          move_revision: number
           ready_at: string | null
         }
         Insert: {
           file_id: string
           folder_id?: string | null
           managed_upload?: boolean
+          move_revision?: number
           ready_at?: string | null
         }
         Update: {
           file_id?: string
           folder_id?: string | null
           managed_upload?: boolean
+          move_revision?: number
           ready_at?: string | null
         }
         Relationships: [
@@ -50309,6 +50312,15 @@ export type Database = {
       mobile_push_category: {
         Args: { p_scope: string; p_type: string }
         Returns: string
+      }
+      move_workspace_file: {
+        Args: {
+          p_expected_folder_id?: string
+          p_expected_move_revision?: number
+          p_folder_id?: string
+          p_id: string
+        }
+        Returns: number
       }
       normalize_ucat_catalog_text: { Args: { value: string }; Returns: string }
       notify_overdue_invoices: { Args: never; Returns: number }

@@ -52,6 +52,13 @@ async function createAlternateView(page: Page, name: string, layout: string, col
   await expect(page.getByRole('button', { name, exact: true })).toHaveAttribute('aria-pressed', 'true');
 }
 
+async function jumpToTimelineMonth(page: Page, date: string) {
+  await page.getByRole('button', { name: 'Jump to month', exact: true }).click();
+  const picker = page.getByRole('textbox', { name: 'Type a date', exact: true });
+  await picker.fill(date);
+  await picker.press('Enter');
+}
+
 test('staff create a database in Files, edit typed records together, and reopen a saved view', async ({ page, browser, baseURL }) => {
   const title = 'Database ' + randomUUID().slice(0, 8);
   await signInAsAdmin(page);
@@ -187,8 +194,50 @@ test('staff create a database in Files, edit typed records together, and reopen 
   await allRecords.click();
   await createAlternateView(page, 'Due timeline', 'Timeline', 'Date column', 'Due');
   const timeline = page.getByRole('region', { name: 'Timeline records', exact: true });
+  await jumpToTimelineMonth(page, '1 April 2027');
   await expect(timeline.getByRole('table', { name: 'Schedule for April 2027', exact: true }).getByRole('button', { name: 'Alpine', exact: true })).toBeVisible();
   await expect(timeline.getByText('17 Apr', { exact: true })).toBeVisible();
   await page.reload({ waitUntil: 'domcontentloaded' });
   await expect(timeline.getByRole('button', { name: 'Alpine', exact: true })).toBeVisible();
+});
+
+test('timeline finds scheduled records beyond the first table page and keeps its month while paging', async ({ page }) => {
+  await signInAsAdmin(page);
+  const databaseId = randomUUID();
+  const fieldId = randomUUID();
+  const viewId = randomUUID();
+  const endpoint = '/api/workspace-databases/' + databaseId;
+  const create = await page.request.post('/api/workspace-databases', { data: {
+    id: databaseId, name: 'Paginated timeline ' + databaseId.slice(0, 8), folderId: null, requestId: randomUUID(),
+  } });
+  expect(create.ok(), await create.text()).toBe(true);
+
+  async function change(operation: Record<string, string | number | object | null>) {
+    const response = await page.request.patch(endpoint, { data: { requestId: randomUUID(), operation } });
+    expect(response.ok(), await response.text()).toBe(true);
+  }
+
+  await change({ type: 'add-field', id: fieldId, name: 'Due', fieldType: 'date', options: [], expectedSchemaRevision: 1 });
+  await change({ type: 'save-view', id: viewId, name: 'Timeline', expectedSchemaRevision: 2,
+    config: { sort: null, filter: null, layout: { type: 'timeline', fieldId } } });
+
+  // The unfiltered first page contains only unscheduled records.
+  for (let batch = 0; batch < 10; batch++) {
+    await Promise.all(Array.from({ length: 10 }, () => change({ type: 'add-record', id: randomUUID() })));
+  }
+  const targetId = randomUUID();
+  await change({ type: 'add-record', id: targetId });
+  await change({ type: 'set-cell', recordId: targetId, fieldId, value: '2027-04-17', expectedRevision: 0 });
+
+  await page.goto(`/files/databases/${databaseId}?view=${viewId}`, { waitUntil: 'domcontentloaded' });
+  await jumpToTimelineMonth(page, '1 April 2027');
+  const timeline = page.getByRole('region', { name: 'Timeline records', exact: true });
+  const april = timeline.getByRole('table', { name: 'Schedule for April 2027', exact: true });
+  await expect(april.getByText('17 Apr', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Next records', exact: true }).click();
+  await expect(page.getByText('Page 2', { exact: true })).toBeVisible();
+  await expect(april).toBeVisible();
+  await expect(timeline.getByText('No scheduled records on this page.', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Previous records', exact: true }).click();
+  await expect(april.getByText('17 Apr', { exact: true })).toBeVisible();
 });
