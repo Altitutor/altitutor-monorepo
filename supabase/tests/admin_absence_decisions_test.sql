@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(23);
+SELECT plan(25);
 
 CREATE TEMP TABLE absence_case AS
 SELECT assignment.id, assignment.student_id
@@ -181,7 +181,7 @@ SELECT is((public.save_student_absence_decisions(
 
 SELECT ok((
   SELECT new_charge.depends_on_adjustment_id = original_credit.id
-    AND original_credit.depends_on_adjustment_id = former_credit.id
+    AND new_charge.additional_dependency_id = former_credit.id
   FROM billed_absence_case fixture
   JOIN public.sessions_students former ON former.session_id = fixture.first_replacement AND former.student_id = fixture.student_id
   JOIN public.sessions_students latest ON latest.session_id = fixture.latest_replacement AND latest.student_id = fixture.student_id
@@ -189,6 +189,32 @@ SELECT ok((
   JOIN public.session_billing_adjustments original_credit ON original_credit.sessions_students_id = fixture.original_assignment AND original_credit.kind = 'credit_note'
   JOIN public.session_billing_adjustments new_charge ON new_charge.sessions_students_id = latest.id AND new_charge.kind = 'session_charge'
 ), 'the replacement charge waits for credits on both previously invoiced sessions');
+
+CREATE TEMP TABLE dual_credit_adjustments AS
+SELECT original_credit.id AS original_credit_id, new_charge.id AS new_charge_id, new_charge.additional_dependency_id AS former_credit_id
+FROM billed_absence_case fixture
+JOIN public.sessions_students latest ON latest.session_id = fixture.latest_replacement AND latest.student_id = fixture.student_id
+JOIN public.session_billing_adjustments new_charge ON new_charge.sessions_students_id = latest.id AND new_charge.kind = 'session_charge'
+JOIN public.session_billing_adjustments original_credit ON original_credit.sessions_students_id = fixture.original_assignment AND original_credit.kind = 'credit_note';
+
+UPDATE public.session_billing_adjustments SET status = 'superseded'
+WHERE id = (SELECT original_credit_id FROM dual_credit_adjustments);
+UPDATE public.session_billing_adjustments SET next_attempt_at = now()
+WHERE id = (SELECT new_charge_id FROM dual_credit_adjustments);
+SELECT is((
+  SELECT count(*) FROM public.claim_session_billing_adjustments_by_ids(
+    ARRAY[(SELECT new_charge_id FROM dual_credit_adjustments)], 1)
+), 0::bigint, 'the former credit still blocks the new charge after the original credit is superseded');
+
+UPDATE public.session_billing_adjustments SET status = 'failed'
+WHERE id = (SELECT former_credit_id FROM dual_credit_adjustments);
+SELECT is((
+  SELECT issue FROM public.vadmin_reconciliation_session_billing_adjustments
+  WHERE adjustment_id = (SELECT new_charge_id FROM dual_credit_adjustments)
+), 'blocked_by_failed_dependency', 'a failed former replacement credit appears as a reconciliation blocker');
+UPDATE public.session_billing_adjustments SET status = 'pending'
+WHERE id IN (SELECT original_credit_id FROM dual_credit_adjustments UNION ALL SELECT former_credit_id FROM dual_credit_adjustments);
+
 
 INSERT INTO public.invoice_items (
   invoice_id, sessions_students_id, stripe_invoice_item_id, amount_cents, description,

@@ -6,6 +6,12 @@ ALTER TABLE public.sessions_students
     CHECK (absence_billing_treatment IS NULL OR
       (planned_absence AND absence_billing_treatment IN ('charge', 'credit')));
 
+-- A replacement charge can require separate credits on two assignments.
+ALTER TABLE public.session_billing_adjustments
+  ADD COLUMN additional_dependency_id uuid REFERENCES public.session_billing_adjustments(id) ON DELETE RESTRICT,
+  ADD CONSTRAINT session_billing_adjustments_additional_dependency_check
+    CHECK (additional_dependency_id IS NULL OR additional_dependency_id <> id);
+
 CREATE FUNCTION private.clear_absence_billing_treatment()
 RETURNS trigger LANGUAGE plpgsql SET search_path = ''
 AS $$
@@ -307,6 +313,111 @@ BEGIN
   RETURN v_adjustment_id;
 END;
 $$;
+
+CREATE OR REPLACE FUNCTION private.claim_session_billing_adjustments_matching(
+  p_limit integer,
+  p_adjustment_ids uuid[]
+)
+RETURNS SETOF public.session_billing_adjustments
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  UPDATE public.session_billing_adjustments
+  SET
+    status = 'retryable',
+    next_attempt_at = now(),
+    last_error = 'Recovered after the previous processing lease expired',
+    updated_at = now()
+  WHERE status = 'processing'
+    AND updated_at < now() - interval '30 minutes'
+    AND (p_adjustment_ids IS NULL OR id = ANY(p_adjustment_ids));
+
+  RETURN QUERY
+  WITH ready AS (
+    SELECT adjustment.id
+    FROM public.session_billing_adjustments adjustment
+    LEFT JOIN public.session_billing_adjustments dependency
+      ON dependency.id = adjustment.depends_on_adjustment_id
+    LEFT JOIN public.session_billing_adjustments additional_dependency
+      ON additional_dependency.id = adjustment.additional_dependency_id
+    WHERE adjustment.status IN ('pending', 'retryable')
+      AND adjustment.next_attempt_at <= now()
+      AND adjustment.attempt_count < adjustment.max_attempts
+      AND (p_adjustment_ids IS NULL OR adjustment.id = ANY(p_adjustment_ids))
+      AND (
+        adjustment.depends_on_adjustment_id IS NULL
+        OR dependency.status IN ('succeeded', 'superseded')
+      )
+      AND (
+        adjustment.additional_dependency_id IS NULL
+        OR additional_dependency.status IN ('succeeded', 'superseded')
+      )
+    ORDER BY adjustment.created_at, adjustment.id
+    FOR UPDATE OF adjustment SKIP LOCKED
+    LIMIT LEAST(GREATEST(p_limit, 1), 100)
+  )
+  UPDATE public.session_billing_adjustments adjustment
+  SET
+    status = 'processing',
+    attempt_count = adjustment.attempt_count + 1,
+    updated_at = now()
+  FROM ready
+  WHERE adjustment.id = ready.id
+  RETURNING adjustment.*;
+END;
+$$;
+
+CREATE OR REPLACE VIEW public.vadmin_reconciliation_session_billing_adjustments
+WITH (security_invoker = true)
+AS
+SELECT
+  adjustment.id AS adjustment_id,
+  adjustment.sessions_students_id,
+  ss.student_id,
+  ss.session_id,
+  s.start_at AS session_start_at,
+  adjustment.kind,
+  adjustment.status,
+  adjustment.amount_cents,
+  adjustment.currency,
+  adjustment.reason_category,
+  adjustment.reason_note,
+  adjustment.attempt_count,
+  adjustment.max_attempts,
+  adjustment.next_attempt_at,
+  adjustment.last_error,
+  CASE
+    WHEN adjustment.status = 'failed' THEN 'failed_adjustment'
+    WHEN dependency.status = 'failed' OR additional_dependency.status = 'failed'
+      THEN 'blocked_by_failed_dependency'
+    WHEN adjustment.status = 'retryable' THEN 'retryable_adjustment'
+    ELSE 'overdue_adjustment'
+  END AS issue,
+  adjustment.created_at,
+  adjustment.updated_at
+FROM public.session_billing_adjustments adjustment
+JOIN public.sessions_students ss ON ss.id = adjustment.sessions_students_id
+JOIN public.sessions s ON s.id = ss.session_id
+LEFT JOIN public.session_billing_adjustments dependency
+  ON dependency.id = adjustment.depends_on_adjustment_id
+LEFT JOIN public.session_billing_adjustments additional_dependency
+  ON additional_dependency.id = adjustment.additional_dependency_id
+WHERE adjustment.status = 'failed'
+  OR adjustment.status = 'retryable'
+  OR (
+    (dependency.status = 'failed' OR additional_dependency.status = 'failed')
+    AND adjustment.status IN ('pending', 'processing')
+  )
+  OR (
+    adjustment.status = 'pending'
+    AND adjustment.next_attempt_at < now()
+  )
+  OR (
+    adjustment.status = 'processing'
+    AND adjustment.updated_at < now() - interval '30 minutes'
+  );
 
 CREATE OR REPLACE VIEW public.vadmin_reconciliation_uninvoiced_sessions
 WITH (security_invoker = true)
@@ -803,6 +914,22 @@ BEGIN
       IF target_session.type <> 'HOMEWORK_HELP' AND selected_treatment <> 'credit' THEN
         RAISE EXCEPTION 'A regular replacement must waive the original charge' USING ERRCODE = '22023';
       END IF;
+      IF target_session.type <> 'HOMEWORK_HELP'
+         AND old_replacement.session_id IS DISTINCT FROM target_session_id
+         AND EXISTS (
+           SELECT 1 FROM public.domain_events event
+           CROSS JOIN LATERAL jsonb_array_elements_text(event.payload->'billing_adjustment_ids') AS adjustment_id(value)
+           JOIN public.session_billing_adjustments adjustment ON adjustment.id = adjustment_id.value::uuid
+           WHERE event.event_name = 'session.student_absence_billing_decided'
+             AND event.subject_id = original.session_id
+             AND event.payload->>'assignment_id' = original.id::text
+             AND adjustment.kind = 'credit_note'
+             AND adjustment.status IN ('pending', 'processing', 'retryable', 'failed')
+             AND adjustment.sessions_students_id <> original.id
+             AND adjustment.sessions_students_id IS DISTINCT FROM old_replacement.id
+         ) THEN
+        RAISE EXCEPTION 'A previous replacement credit must settle before booking another paid replacement' USING ERRCODE = '22023';
+      END IF;
       IF old_replacement.session_id IS NOT DISTINCT FROM target_session_id THEN
         replacement_id := old_replacement.id;
       ELSE
@@ -883,15 +1010,17 @@ BEGIN
     END IF;
     IF replacement_id IS NOT NULL AND old_replacement.id IS DISTINCT FROM replacement_id THEN
       SELECT kind INTO adjustment_kind FROM public.session_billing_adjustments WHERE id = original_adjustment_id;
-      IF adjustment_kind = 'credit_note' AND previous_replacement_credit_id IS NOT NULL THEN
-        UPDATE public.session_billing_adjustments
-        SET depends_on_adjustment_id = previous_replacement_credit_id
-        WHERE id = original_adjustment_id AND status IN ('pending', 'retryable');
-      END IF;
       adjustment_id := public.enqueue_session_billing_adjustment(
         replacement_id, logged_by_staff_id, reason_category, operation_reason,
         CASE WHEN adjustment_kind = 'credit_note' THEN original_adjustment_id ELSE previous_replacement_credit_id END);
-      IF adjustment_id IS NOT NULL THEN decision_ids := array_append(decision_ids, adjustment_id); END IF;
+      IF adjustment_id IS NOT NULL THEN
+        decision_ids := array_append(decision_ids, adjustment_id);
+        IF adjustment_kind = 'credit_note' AND previous_replacement_credit_id IS NOT NULL THEN
+          UPDATE public.session_billing_adjustments
+          SET additional_dependency_id = previous_replacement_credit_id
+          WHERE id = adjustment_id;
+        END IF;
+      END IF;
     END IF;
 
     PERFORM public.record_domain_event('session.student_absence_billing_decided', 'session', original.session_id,

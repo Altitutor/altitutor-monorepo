@@ -11780,6 +11780,7 @@ export type Database = {
       }
       session_billing_adjustments: {
         Row: {
+          additional_dependency_id: string | null
           amount_cents: number | null
           attempt_count: number
           completed_at: string | null
@@ -11805,6 +11806,7 @@ export type Database = {
           updated_at: string
         }
         Insert: {
+          additional_dependency_id?: string | null
           amount_cents?: number | null
           attempt_count?: number
           completed_at?: string | null
@@ -11830,6 +11832,7 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          additional_dependency_id?: string | null
           amount_cents?: number | null
           attempt_count?: number
           completed_at?: string | null
@@ -11855,6 +11858,20 @@ export type Database = {
           updated_at?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "session_billing_adjustments_additional_dependency_id_fkey"
+            columns: ["additional_dependency_id"]
+            isOneToOne: false
+            referencedRelation: "session_billing_adjustments"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "session_billing_adjustments_additional_dependency_id_fkey"
+            columns: ["additional_dependency_id"]
+            isOneToOne: false
+            referencedRelation: "vadmin_reconciliation_session_billing_adjustments"
+            referencedColumns: ["adjustment_id"]
+          },
           {
             foreignKeyName: "session_billing_adjustments_created_by_fkey"
             columns: ["created_by"]
@@ -48319,6 +48336,7 @@ export type Database = {
       claim_session_billing_adjustments: {
         Args: { p_limit?: number }
         Returns: {
+          additional_dependency_id: string | null
           amount_cents: number | null
           attempt_count: number
           completed_at: string | null
@@ -48353,6 +48371,7 @@ export type Database = {
       claim_session_billing_adjustments_by_ids: {
         Args: { p_adjustment_ids: string[]; p_limit?: number }
         Returns: {
+          additional_dependency_id: string | null
           amount_cents: number | null
           attempt_count: number
           completed_at: string | null
