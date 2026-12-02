@@ -52,6 +52,7 @@ import { useCurrentStaff } from '@/shared/hooks';
 import { useMobileMenu } from '@/shared/contexts/MobileMenuContext';
 import { Breadcrumb, AdminUrlSyncBoundary, Navbar } from '@/shared/components';
 import { useBreadcrumbs } from '@/shared/hooks/useBreadcrumbs';
+import { PanePageHeaderTarget, type PanePageTitle } from '@/shared/hooks/usePanePageHeader';
 import { adminSidebarWidth, useAdminShell } from '@/shared/contexts/AdminShellContext';
 import { SettingsNavMenu } from '@/features/settings/SettingsNavMenu';
 import { isSettingsRoute } from '@/features/settings/settings-nav';
@@ -741,8 +742,15 @@ function AdminLayoutContent({ children }: { children: React.ReactNode }) {
   const { isOpen: isMobileMenuOpen, close: closeMobileMenu } = useMobileMenu();
   const { isOpen: isCommandPaletteOpen, close: closeCommandPalette } =
     useCommandPalette();
-  const breadcrumbs = useBreadcrumbs();
   const pathname = usePathname();
+  const [editorTitle, setEditorTitle] = useState<PanePageTitle | null>(null);
+  const [editorStatusTarget, setEditorStatusTarget] = useState<HTMLDivElement | null>(null);
+  const visibleEditor = editorTitle?.pathname === pathname ? editorTitle : null;
+  const breadcrumbItems = useBreadcrumbs(visibleEditor?.folderId);
+  const breadcrumbs = visibleEditor
+    ? breadcrumbItems.map((item, index) => index === breadcrumbItems.length - 1 ? { ...item, label: visibleEditor.title } : item)
+    : breadcrumbItems;
+  const panePageHeader = useMemo(() => ({ setTitle: setEditorTitle, status: editorStatusTarget }), [editorStatusTarget]);
   const [leadingActionsTarget, setLeadingActionsTarget] = useState<HTMLDivElement | null>(null);
   const [actionsTarget, setActionsTarget] = useState<HTMLDivElement | null>(
     null,
@@ -804,6 +812,7 @@ function AdminLayoutContent({ children }: { children: React.ReactNode }) {
                       <Breadcrumb
                         items={breadcrumbs}
                         className="mb-0 min-w-0 flex-1"
+                        trailing={<div ref={setEditorStatusTarget} className="ml-1 shrink-0 empty:hidden" />}
                       />
                       <div
                         ref={setSecondaryActionsTarget}
@@ -817,7 +826,9 @@ function AdminLayoutContent({ children }: { children: React.ReactNode }) {
                   )}
                   <div className="flex min-h-0 flex-1 flex-col overflow-auto">
                     <AdminPageActionsTarget.Provider value={actionTargets}>
-                      <AdminUrlSyncBoundary>{children}</AdminUrlSyncBoundary>
+                      <PanePageHeaderTarget.Provider value={panePageHeader}>
+                        <AdminUrlSyncBoundary>{children}</AdminUrlSyncBoundary>
+                      </PanePageHeaderTarget.Provider>
                     </AdminPageActionsTarget.Provider>
                   </div>
                 </div>

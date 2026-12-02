@@ -1,5 +1,5 @@
 begin;
-select plan(33);
+select plan(51);
 
 insert into auth.users(id) values
   ('54600000-0000-4000-8000-000000000001'),
@@ -98,6 +98,52 @@ select is(pg_temp.change(115,'{"type":"restore","expectedStructureRevision":4}')
   'saved','restoring after folder retirement succeeds');
 select is(pg_temp.workbook()->>'folderId',null,'a restored workbook goes to Files root if its folder retired');
 select is(pg_temp.workbook()#>>'{sheets,0,cells,0,input}','=Plan!A1','trash and restore preserve the original formula');
+
+select is(pg_temp.workbook()#>>'{sheets,1,rowCount}','100','a new sheet starts with a navigable row count');
+select is(pg_temp.workbook()#>>'{sheets,1,columnCount}','26','a new sheet starts with a navigable column count');
+select is(pg_temp.change(120,jsonb_build_object(
+  'type','edit-cells','sheetId',pg_temp.workbook()#>>'{sheets,1,id}','expectedGridRevision',1,
+  'changes','[{"row":1,"column":1,"input":"4","expectedVersion":0},{"row":1,"column":2,"input":"5","expectedVersion":0}]'::jsonb
+))->>'status','saved','authored values are present before inserting');
+create temporary table workbook_insertion as select jsonb_build_object(
+  'type','insert-axis','sheetId',pg_temp.workbook()#>>'{sheets,1,id}','axis','row','at',1,'count',1,
+  'expectedWorkbookRevision',(pg_temp.workbook()->>'revision')::bigint,
+  'expectedStructureRevision',(pg_temp.workbook()->>'structureRevision')::bigint,
+  'formulas',jsonb_build_array(jsonb_build_object(
+    'sheetId',pg_temp.workbook()#>>'{sheets,0,id}','row',1,'column',1,'input','=Plan!A2'))
+) as body;
+select throws_ok($$select pg_temp.change(121,body||'{"formulas":[]}'::jsonb) from workbook_insertion$$,
+  '22023','Workbook formula coordinates did not match','insertion requires every currently authored formula');
+select is((select pg_temp.change(122,body)->>'status' from workbook_insertion),
+  'saved','row insertion commits grid and formula changes together');
+select is(pg_temp.workbook()#>>'{sheets,1,rowCount}','101','the inserted row expands the durable sheet extent');
+select is(pg_temp.workbook()#>>'{sheets,1,cells,0,row}','2','an existing cell shifts down');
+select is(pg_temp.workbook()#>>'{sheets,1,cells,1,input}','5','moving adjacent cells preserves both values');
+select is(pg_temp.workbook()#>>'{sheets,0,cells,0,input}','=Plan!A2','a formula on another sheet follows the shifted cell');
+select is((select pg_temp.change(122,body)->>'revision' from workbook_insertion),
+  pg_temp.workbook()->>'revision','retrying the same insertion returns the first result');
+select is(pg_temp.workbook()#>>'{sheets,1,rowCount}','101','retry does not insert a second row');
+select is(pg_temp.change(123,jsonb_build_object(
+  'type','edit-cells','sheetId',pg_temp.workbook()#>>'{sheets,1,id}','expectedGridRevision',1,
+  'changes','[{"row":1,"column":1,"input":"Stale corner","expectedVersion":0}]'::jsonb
+))->>'reason','structure','a coordinate edit from the old grid cannot overwrite the inserted row');
+create temporary table workbook_column_insertion as select jsonb_build_object(
+  'type','insert-axis','sheetId',pg_temp.workbook()#>>'{sheets,1,id}','axis','column','at',1,'count',2,
+  'expectedWorkbookRevision',(pg_temp.workbook()->>'revision')::bigint,
+  'expectedStructureRevision',(pg_temp.workbook()->>'structureRevision')::bigint,
+  'formulas',jsonb_build_array(jsonb_build_object(
+    'sheetId',pg_temp.workbook()#>>'{sheets,0,id}','row',1,'column',1,'input','=Plan!C2'))
+) as body;
+select is(pg_temp.cells(124,'[{"row":3,"column":1,"input":"Peer edit","expectedVersion":0}]')->>'status',
+  'saved','editing another grid still succeeds after an insertion');
+select is((select pg_temp.change(125,body)->>'reason' from workbook_column_insertion),
+  'structure','a peer cell edit fences a structurally correct but stale formula rewrite');
+select is((select pg_temp.change(126,body||jsonb_build_object('expectedWorkbookRevision',
+  (pg_temp.workbook()->>'revision')::bigint))->>'status' from workbook_column_insertion),
+  'saved','a current snapshot can insert columns');
+select is(pg_temp.workbook()#>>'{sheets,1,columnCount}','28','column extent persists across reads');
+select is(pg_temp.workbook()#>>'{sheets,1,cells,0,column}','3','existing cells move right');
+select is(pg_temp.workbook()#>>'{sheets,1,gridRevision}','3','each insertion advances the sheet coordinate revision');
 
 select set_config('realtime.topic','workspace-workbook:54600000-0000-4000-8000-000000000020',true);
 select is((select (payload - 'id')::text from realtime.messages where topic=(select realtime.topic())

@@ -9,3 +9,7 @@ export function workspaceFileHref(id: string) {
 export function workspaceFolderHref(id: string | null) {
   return id ? `/files/folders/${encodeURIComponent(id)}` : '/files';
 }
+
+export function workspaceWorkbookHref(id: string) {
+  return `/files/workbooks/${encodeURIComponent(id)}`;
+}

@@ -3,9 +3,10 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react';
 import Link from 'next/link';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, ChevronRight, File, FileText, Folder as FolderIcon, FolderPlus, Plus, Upload } from 'lucide-react';
+import { ChevronDown, ChevronRight, FileSpreadsheet, File, FileText, Folder as FolderIcon, FolderPlus, Plus, Upload } from 'lucide-react';
 import { Badge, Button, DataTableToolbar, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Input, entityReferenceDragProps, useToast } from '@altitutor/ui';
 import { useFolders } from '@/features/notes/api/queries';
+import { changeWorkbook, createWorkbook, getWorkbook } from '@/features/spreadsheets/api';
 import { useCreateFolder, useUpdateNote } from '@/features/notes/hooks/useNoteMutations';
 import type { Folder } from '@/features/notes/types';
 import { AdminPageActions } from '@/shared/components/AdminPageActions';
@@ -16,7 +17,7 @@ import { useUrlQueryParam } from '@/shared/hooks/useUrlQueryParam';
 import { useSupabaseRealtimeInvalidation } from '@/shared/hooks/useSupabaseRealtimeInvalidation';
 import { cn } from '@/shared/utils';
 import { changeWorkspaceFile, defaultWorkspaceSort, listWorkspaceItems, uploadWorkspaceFile, workspacePageSize, type WorkspaceItem, type WorkspaceSort } from '../api/files';
-import { filesWorkspaceKey, workspaceFileHref, workspaceFolderHref } from '../constants';
+import { filesWorkspaceKey, workspaceFileHref, workspaceFolderHref, workspaceWorkbookHref } from '../constants';
 import { FolderActions } from './FolderActions';
 
 const workspaceDragType = 'application/x-altitutor-workspace-item';
@@ -26,8 +27,8 @@ type Layout = 'list' | 'grid';
 const itemNameOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
 function FilesItem({ item, grid, onOpen }: { item: WorkspaceItem; grid: boolean; onOpen: (item: WorkspaceItem) => void }) {
-  const Icon = item.kind === 'document' ? FileText : File;
-  const drag = entityReferenceDragProps({ id: item.id, type: item.kind === 'document' ? 'note' : 'workspace-file', label: item.name });
+  const Icon = item.kind === 'document' ? FileText : item.kind === 'workbook' ? FileSpreadsheet : File;
+  const drag = item.kind === 'workbook' ? undefined : entityReferenceDragProps({ id: item.id, type: item.kind === 'document' ? 'note' : 'workspace-file', label: item.name });
   const updated = item.updated_at ? new Date(item.updated_at).toLocaleDateString() : null;
   return (
     <button
@@ -39,8 +40,9 @@ function FilesItem({ item, grid, onOpen }: { item: WorkspaceItem; grid: boolean;
       onClick={() => onOpen(item)}
       {...(!item.deleted_at && {
         ...drag,
+        draggable: true,
         onDragStart: (event: DragEvent<HTMLButtonElement>) => {
-          drag.onDragStart(event);
+          drag?.onDragStart(event);
           event.dataTransfer.effectAllowed = 'copyMove';
           event.dataTransfer.setData(workspaceDragType, JSON.stringify({ id: item.id, kind: item.kind }));
         },
@@ -49,7 +51,7 @@ function FilesItem({ item, grid, onOpen }: { item: WorkspaceItem; grid: boolean;
       <Icon className="size-4 shrink-0 text-muted-foreground" />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate text-sm font-medium" title={item.name}>{item.name}</span>
-        {grid && <span className="text-xs text-muted-foreground">{item.is_agent_skill ? 'Agent skill' : item.kind === 'document' ? 'Document' : 'File'}</span>}
+        {grid && <span className="text-xs text-muted-foreground">{item.is_agent_skill ? 'Agent skill' : item.kind === 'document' ? 'Document' : item.kind === 'workbook' ? 'Spreadsheet' : 'File'}</span>}
       </span>
       {!grid && item.is_agent_skill && <Badge variant="secondary">Agent skill</Badge>}
       {!grid && updated && <span className="hidden shrink-0 text-xs text-muted-foreground sm:block">{updated}</span>}
@@ -72,7 +74,7 @@ function folderDropProps(folderId: string | null, onMove: MoveItem) {
       try {
         const item: unknown = JSON.parse(payload);
         if (item && typeof item === 'object' && 'id' in item && typeof item.id === 'string' &&
-          'kind' in item && (item.kind === 'file' || item.kind === 'document')) {
+          'kind' in item && (item.kind === 'file' || item.kind === 'document' || item.kind === 'workbook')) {
           onMove({ id: item.id, kind: item.kind }, folderId);
         }
       } catch {
@@ -166,6 +168,10 @@ export function FilesWorkspace({ folderId = null }: { folderId?: string | null }
   const moveNote = useUpdateNote();
   const createFolder = useCreateFolder();
   const [dialog, setDialog] = useState<'document' | 'folder' | null>(null);
+  const [nativeDraft, setNativeDraft] = useState<{ id: string; requestId: string } | null>(null);
+  const [nativeName, setNativeName] = useState('');
+  const [creatingNative, setCreatingNative] = useState(false);
+  const [nativeError, setNativeError] = useState<string | null>(null);
   const [folderName, setFolderName] = useState('');
   const [search, setSearch] = useUrlQueryParam('search');
   const [layout, setLayout] = useUrlQueryParam('layout', 'list');
@@ -184,14 +190,21 @@ export function FilesWorkspace({ folderId = null }: { folderId?: string | null }
   }, [search]);
 
   function open(item: WorkspaceItem) {
-    router.push(item.kind === 'document' ? `/documents/${item.id}` : workspaceFileHref(item.id));
+    if (item.kind === 'workbook') router.push(workspaceWorkbookHref(item.id));
+    else router.push(item.kind === 'document' ? `/documents/${item.id}` : workspaceFileHref(item.id));
   }
 
   function move(item: ItemIdentity, destination: string | null) {
     void (async () => {
       try {
         if (item.kind === 'document') await moveNote.mutateAsync({ id: item.id, updates: { folder_id: destination }, silent: true });
-        else await changeWorkspaceFile(item.id, { type: 'move', folderId: destination });
+        else if (item.kind === 'workbook') {
+          const current = await getWorkbook(item.id);
+          const result = await changeWorkbook(item.id, {
+            type: 'move', folderId: destination, expectedStructureRevision: current.structureRevision, requestId: crypto.randomUUID(),
+          });
+          if (result.status === 'conflict') throw new Error('This spreadsheet changed. Try moving it again.');
+        } else await changeWorkspaceFile(item.id, { type: 'move', folderId: destination });
         await cache.invalidateQueries({ queryKey: filesWorkspaceKey });
         toast({ title: 'Moved to folder' });
       } catch (error) {
@@ -218,6 +231,11 @@ export function FilesWorkspace({ folderId = null }: { folderId?: string | null }
       <AdminPageActions>
         <AdminPageActionButton icon={<Upload />} label="Upload files" onClick={() => uploadInput.current?.click()} />
         <AdminPageActionButton icon={<Plus />} createShortcut label="Create document" onClick={() => setDialog('document')} />
+        <AdminPageActionButton icon={<FileSpreadsheet />} label="Create spreadsheet" onClick={() => {
+          setNativeName('');
+          setNativeError(null);
+          setNativeDraft({ id: crypto.randomUUID(), requestId: crypto.randomUUID() });
+        }} />
         <AdminPageActionButton icon={<FolderPlus />} label="New folder" onClick={() => setDialog('folder')} />
       </AdminPageActions>
       <input ref={uploadInput} type="file" multiple aria-label="Upload files" className="sr-only" tabIndex={-1} onChange={(event) => {
@@ -228,7 +246,7 @@ export function FilesWorkspace({ folderId = null }: { folderId?: string | null }
       }} />
       <div className="shrink-0 px-4 py-2" data-pane-toolbar>
         <DataTableToolbar
-          viewTarget="files-workspace" searchPlaceholder="Search files, documents and topics…"
+          viewTarget="files-workspace" searchPlaceholder="Search files, documents, spreadsheets and topics…"
           view={{
             value: layout, options: [{ value: 'list', label: 'List' }, { value: 'grid', label: 'Grid' }], onChange: setLayout,
             onPresetApply: (settings) => {
@@ -261,6 +279,31 @@ export function FilesWorkspace({ folderId = null }: { folderId?: string | null }
           : <WorkspaceRows {...{ folderId, folders, sort, trash }} layout={layout === 'grid' ? 'grid' : 'list'}
               search={searchTerm} onOpen={open} onMove={move} ancestors={folderId ? new Set([folderId]) : undefined} />}
       </div>
+      {nativeDraft && <Dialog open onOpenChange={(open) => { if (!open && !creatingNative) setNativeDraft(null); }}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>New spreadsheet</DialogTitle><DialogDescription>Create a native spreadsheet in this folder.</DialogDescription></DialogHeader>
+          <form className="space-y-4" onSubmit={async (event) => {
+            event.preventDefault();
+            if (!nativeName.trim() || creatingNative) return;
+            setCreatingNative(true);
+            setNativeError(null);
+            try {
+              await createWorkbook({ id: nativeDraft.id, title: nativeName.trim(), folderId });
+              await cache.invalidateQueries({ queryKey: filesWorkspaceKey });
+              setNativeDraft(null);
+              router.push(workspaceWorkbookHref(nativeDraft.id));
+            } catch (error) {
+              setNativeError(error instanceof Error ? error.message : 'Could not create the spreadsheet.');
+            } finally {
+              setCreatingNative(false);
+            }
+          }}>
+            <Input aria-label="Spreadsheet name" required maxLength={160} disabled={creatingNative} value={nativeName} onChange={(event) => setNativeName(event.target.value)} />
+            {nativeError && <p role="alert" className="text-sm text-destructive">{nativeError}</p>}
+            <Button type="submit" disabled={!nativeName.trim() || creatingNative}>Create spreadsheet</Button>
+          </form>
+        </DialogContent>
+      </Dialog>}
       {dialog === 'document' && <NewDocumentDialog open folderId={folderId} onClose={() => setDialog(null)} />}
       {dialog === 'folder' && <Dialog open onOpenChange={(open) => { if (!open && !createFolder.isPending) setDialog(null); }}>
         <DialogContent>

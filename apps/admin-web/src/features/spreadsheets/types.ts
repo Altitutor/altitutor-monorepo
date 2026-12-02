@@ -18,6 +18,9 @@ export type WorkbookSheet = {
   id: string;
   name: string;
   position: number;
+  rowCount: number;
+  columnCount: number;
+  gridRevision: number;
   cells: WorkbookCell[];
 };
 
@@ -33,9 +36,19 @@ export type WorkbookSnapshot = {
 
 export type WorkbookCellChange = Omit<WorkbookCell, 'version'> & { expectedVersion: number };
 
-type WorkbookStructureChange = {
+export type WorkbookFormulaCell = Pick<WorkbookCell, 'row' | 'column'> & { sheetId: string; input: string };
+
+export type WorkbookAxisInsertion = {
+  sheetId: string;
+  axis: 'row' | 'column';
+  at: number;
+  count: number;
+};
+
+export type WorkbookStructureChange = {
   expectedStructureRevision: number;
 } & (
+  | ({ type: 'insert-axis'; expectedWorkbookRevision: number; formulas: WorkbookFormulaCell[] } & WorkbookAxisInsertion)
   | { type: 'add-sheet'; name: string }
   | { type: 'rename-sheet'; sheetId: string; name: string }
   | { type: 'delete-sheet'; sheetId: string }
@@ -45,7 +58,7 @@ type WorkbookStructureChange = {
 );
 
 export type WorkbookChange = { requestId: string } & (
-  | { type: 'edit-cells'; sheetId: string; changes: WorkbookCellChange[] }
+  | { type: 'edit-cells'; sheetId: string; expectedGridRevision: number; changes: WorkbookCellChange[] }
   | WorkbookStructureChange
 );
 

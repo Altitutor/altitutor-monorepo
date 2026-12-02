@@ -19,19 +19,35 @@ export const createWorkbookRequest = z.strictObject({
   folderId: z.guid().nullable(),
 });
 
+const rowNumber = z.int().min(1).max(workbookLimits.rows);
+const columnNumber = z.int().min(1).max(workbookLimits.columns);
+const cellInput = z.string().min(1).max(workbookLimits.inputBytes)
+  .refine((input) => !input.includes('\0') && new TextEncoder().encode(input).length <= workbookLimits.inputBytes);
+
 export const patchWorkbookRequest = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('edit-cells'),
     requestId,
     sheetId: z.guid(),
+    expectedGridRevision: z.int().positive().optional(),
     changes: z.array(z.strictObject({
-      row: z.int().min(1).max(workbookLimits.rows),
-      column: z.int().min(1).max(workbookLimits.columns),
-      input: z.string().min(1).max(workbookLimits.inputBytes)
-        .refine((input) => !input.includes('\0') && new TextEncoder().encode(input).length <= workbookLimits.inputBytes)
-        .nullable(),
+      row: rowNumber,
+      column: columnNumber,
+      input: cellInput.nullable(),
       expectedVersion: z.int().nonnegative(),
     })).min(1).max(workbookLimits.cellsPerChange),
+  }),
+  z.strictObject({
+    ...structure,
+    type: z.literal('insert-axis'),
+    sheetId: z.guid(),
+    axis: z.enum(['row', 'column']),
+    at: rowNumber,
+    count: z.int().positive().max(100),
+    expectedWorkbookRevision: z.int().positive(),
+    formulas: z.array(z.strictObject({
+      sheetId: z.guid(), row: rowNumber, column: columnNumber, input: cellInput.refine((value) => value.startsWith('=')),
+    })).max(workbookLimits.trackedCells),
   }),
   z.strictObject({ ...structure, type: z.literal('add-sheet'), name: sheetName }),
   z.strictObject({ ...structure, type: z.literal('rename-sheet'), sheetId: z.guid(), name: sheetName }),
@@ -103,6 +119,7 @@ const workbookConflictMessages = new Set([
   'Restore this workbook before editing',
   'Clear workbook formulas before renaming or deleting a sheet',
   'A workbook can have up to 20 sheets',
+  'This sheet has reached its row or column limit',
   'Keep at least one sheet in the workbook',
   'This workbook is already active',
 ]);

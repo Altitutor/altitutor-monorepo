@@ -6,7 +6,7 @@ export type WorkspaceFile = Database['public']['Views']['vadmin_workspace_files'
 export type WorkspaceItem = Database['public']['Views']['vadmin_workspace_items']['Row'] & {
   id: string;
   name: string;
-  kind: 'file' | 'document';
+  kind: 'file' | 'document' | 'workbook';
 };
 export type WorkspaceTopicLink = {
   topic_id: string;
@@ -49,7 +49,7 @@ export async function listWorkspaceItems(
   let query = getSupabaseClient().from('vadmin_workspace_items')
     .select('id,kind,name,folder_id,created_at,updated_at,deleted_at,mimetype,size_bytes,is_agent_skill');
 
-  if (trash) query = query.eq('kind', 'file').not('deleted_at', 'is', null);
+  if (trash) query = query.in('kind', ['file', 'workbook']).not('deleted_at', 'is', null);
   else query = query.is('deleted_at', null);
 
   if (!trash && (folderId || !search)) {
@@ -62,7 +62,7 @@ export async function listWorkspaceItems(
     .order('kind').order('id').range(offset, offset + workspacePageSize - 1).abortSignal(signal);
   if (error) throw new Error(error.message);
   return (data ?? []).flatMap((row) =>
-    row.id && row.name && (row.kind === 'file' || row.kind === 'document')
+    row.id && row.name && (row.kind === 'file' || row.kind === 'document' || row.kind === 'workbook')
       ? [{ ...row, id: row.id, name: row.name, kind: row.kind, search_vector: null }]
       : [],
   );
