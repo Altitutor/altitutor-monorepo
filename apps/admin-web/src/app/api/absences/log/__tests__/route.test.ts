@@ -103,7 +103,7 @@ describe('POST /api/absences/log', () => {
 
   const independentDecision = {
     mode: 'log',
-    student_id: '10000000-0000-4000-8000-000000000001',
+    student_id: '10000000-0000-0000-0000-000000000001',
     original_sessions_students_id: '10000000-0000-4000-8000-000000000002',
     target_session_id: '10000000-0000-4000-8000-000000000003',
     billing_treatment: 'charge',

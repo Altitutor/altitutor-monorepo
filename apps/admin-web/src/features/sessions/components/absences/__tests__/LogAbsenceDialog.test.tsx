@@ -87,6 +87,7 @@ it('requires review and sends a Homework Help replacement independently of the o
   expect(mockMutate).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Save absence' }));
   expect(await screen.findByText('Billing queued for retry')).toBeInTheDocument();
+  expect(screen.getByText('Free Homework Help')).toBeInTheDocument();
   expect(mockMutate).toHaveBeenCalledWith({
     operations: [expect.objectContaining({
       mode: 'log', student_id: 'student-1', original_sessions_students_id: 'assignment-1',

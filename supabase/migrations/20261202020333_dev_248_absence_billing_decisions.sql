@@ -17,6 +17,8 @@ BEGIN
 END;
 $$;
 
+REVOKE ALL ON FUNCTION private.clear_absence_billing_treatment() FROM PUBLIC, anon, authenticated;
+
 CREATE TRIGGER clear_absence_billing_treatment
 BEFORE UPDATE OF planned_absence ON public.sessions_students
 FOR EACH ROW EXECUTE FUNCTION private.clear_absence_billing_treatment();
@@ -106,6 +108,203 @@ BEGIN
     v_session_active, v_billing_type, v_was_trial, v_actual_was_trial,
     v_attended, v_planned_absence, v_treatment
   );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.enqueue_session_billing_adjustment(
+  p_sessions_students_id uuid,
+  p_created_by uuid,
+  p_reason_category text,
+  p_reason_note text DEFAULT NULL,
+  p_depends_on_adjustment_id uuid DEFAULT NULL
+)
+RETURNS uuid
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_is_chargeable boolean;
+  v_source_line public.invoice_items%ROWTYPE;
+  v_source_credit public.credit_notes%ROWTYPE;
+  v_kind public.session_billing_adjustment_kind;
+  v_source_id uuid;
+  v_idempotency_key text;
+  v_adjustment_id uuid;
+  v_next_attempt_at timestamptz;
+BEGIN
+  IF p_reason_category NOT IN (
+    'approved_absence', 'extended_absence', 'admin_discretion',
+    'attendance_correction', 'late_enrolment', 'unplanned_attendance',
+    'treatment_change', 'system_reconciliation'
+  ) THEN
+    RAISE EXCEPTION 'Invalid billing adjustment reason category: %', p_reason_category;
+  END IF;
+
+  PERFORM 1
+  FROM public.sessions_students
+  WHERE id = p_sessions_students_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Session student assignment not found: %', p_sessions_students_id;
+  END IF;
+
+  v_is_chargeable := public.session_student_is_chargeable(p_sessions_students_id);
+
+  SELECT ii.*
+  INTO v_source_line
+  FROM public.invoice_items ii
+  JOIN public.invoices i ON i.id = ii.invoice_id
+  WHERE ii.sessions_students_id = p_sessions_students_id
+    AND ii.line_kind IN ('session_charge', 'restoration_charge')
+    AND ii.is_fee = false
+    AND ii.is_subsidy = false
+    AND ii.deleted_at IS NULL
+    AND i.deleted_at IS NULL
+    AND i.status IN ('draft', 'open', 'paid')
+  ORDER BY ii.created_at DESC, ii.id DESC
+  LIMIT 1;
+
+  IF v_source_line.id IS NOT NULL THEN
+    SELECT cn.*
+    INTO v_source_credit
+    FROM public.credit_notes cn
+    WHERE cn.source_invoice_item_id = v_source_line.id
+      AND cn.status <> 'void'
+    ORDER BY cn.created_at DESC, cn.id DESC
+    LIMIT 1;
+  END IF;
+
+  IF NOT v_is_chargeable AND v_source_line.id IS NOT NULL
+     AND v_source_credit.id IS NULL AND v_source_line.amount_cents > 0 THEN
+    v_kind := 'credit_note';
+    v_source_id := v_source_line.id;
+  ELSIF v_is_chargeable AND v_source_line.id IS NULL THEN
+    v_kind := 'session_charge';
+    v_source_id := p_sessions_students_id;
+  ELSIF v_is_chargeable AND v_source_credit.id IS NOT NULL
+     AND NOT EXISTS (
+       SELECT 1
+       FROM public.invoice_items restoration
+       JOIN public.invoices restoration_invoice ON restoration_invoice.id = restoration.invoice_id
+       WHERE restoration.restores_credit_note_id = v_source_credit.id
+         AND restoration.deleted_at IS NULL
+         AND restoration_invoice.deleted_at IS NULL
+         AND restoration_invoice.status IN ('draft', 'open', 'paid')
+     ) THEN
+    v_kind := 'restoration_charge';
+    v_source_id := v_source_credit.id;
+  ELSE
+    UPDATE public.session_billing_adjustments
+    SET
+      status = 'superseded',
+      completed_at = now(),
+      last_error = 'Superseded because the current session obligation is already satisfied'
+    WHERE sessions_students_id = p_sessions_students_id
+      AND status IN ('pending', 'retryable')
+      AND stripe_credit_note_command IS NULL;
+
+    RETURN NULL;
+  END IF;
+
+  v_idempotency_key := concat(
+    'session-billing:', p_sessions_students_id::text, ':', v_kind::text, ':', v_source_id::text
+  );
+
+  UPDATE public.session_billing_adjustments
+  SET
+    status = 'superseded',
+    completed_at = now(),
+    last_error = 'Superseded by a newer session billing obligation'
+  WHERE sessions_students_id = p_sessions_students_id
+    AND status IN ('pending', 'retryable')
+      AND stripe_credit_note_command IS NULL
+    AND idempotency_key <> v_idempotency_key;
+
+  v_next_attempt_at := CASE
+      WHEN v_kind = 'session_charge' THEN GREATEST(
+        now(),
+        COALESCE(
+          (
+            SELECT private.session_billing_cutoff_at(s.start_at)
+            FROM public.sessions s
+            JOIN public.sessions_students ss ON ss.session_id = s.id
+            WHERE ss.id = p_sessions_students_id
+          ),
+          now()
+        )
+      )
+      ELSE now()
+    END;
+
+  INSERT INTO public.session_billing_adjustments (
+    sessions_students_id,
+    kind,
+    source_invoice_item_id,
+    source_credit_note_id,
+    depends_on_adjustment_id,
+    amount_cents,
+    currency,
+    reason_category,
+    reason_note,
+    idempotency_key,
+    created_by,
+    next_attempt_at
+  )
+  VALUES (
+    p_sessions_students_id,
+    v_kind,
+    CASE WHEN v_kind = 'credit_note' THEN v_source_line.id END,
+    CASE WHEN v_kind = 'restoration_charge' THEN v_source_credit.id END,
+    p_depends_on_adjustment_id,
+    CASE
+      WHEN v_kind = 'credit_note' THEN v_source_line.amount_cents + COALESCE((
+        SELECT sum(fee.amount_cents)::integer
+        FROM public.invoice_items fee
+        WHERE fee.invoice_id = v_source_line.invoice_id
+          AND fee.sessions_students_id = p_sessions_students_id
+          AND fee.is_fee = true
+          AND fee.deleted_at IS NULL
+          AND v_source_line.line_kind = 'session_charge'
+      ), 0)
+      WHEN v_kind = 'restoration_charge' THEN v_source_line.amount_cents
+      ELSE NULL
+    END,
+    CASE
+      WHEN v_kind = 'credit_note' THEN COALESCE(
+        (SELECT currency FROM public.invoices WHERE id = v_source_line.invoice_id),
+        'AUD'
+      )
+      WHEN v_kind = 'restoration_charge' THEN v_source_credit.currency
+      ELSE 'AUD'
+    END,
+    p_reason_category,
+    NULLIF(trim(p_reason_note), ''),
+    v_idempotency_key,
+    p_created_by,
+    v_next_attempt_at
+  )
+  ON CONFLICT (idempotency_key) DO UPDATE
+  SET
+    reason_note = COALESCE(EXCLUDED.reason_note, public.session_billing_adjustments.reason_note),
+    depends_on_adjustment_id = COALESCE(
+      EXCLUDED.depends_on_adjustment_id,
+      public.session_billing_adjustments.depends_on_adjustment_id
+    )
+  RETURNING id INTO v_adjustment_id;
+
+  -- Reopen the same obligation if it was superseded before any credit note
+  -- could have been sent. Version 1 saves the immutable command before sending it.
+  UPDATE public.session_billing_adjustments
+  SET status = 'pending', attempt_count = 0, next_attempt_at = v_next_attempt_at,
+    completed_at = NULL, last_error = NULL,
+    depends_on_adjustment_id = p_depends_on_adjustment_id
+  WHERE id = v_adjustment_id AND status = 'superseded'
+    AND stripe_credit_note_command IS NULL
+    AND (attempt_count = 0 OR kind <> 'credit_note' OR stripe_credit_note_request_version = 1);
+
+  RETURN v_adjustment_id;
 END;
 $$;
 
@@ -474,6 +673,7 @@ DECLARE
   adjustment_id uuid;
   adjustment_kind public.session_billing_adjustment_kind;
   previous_replacement_credit_id uuid;
+  decision_ids uuid[];
   result_ids uuid[] := ARRAY[]::uuid[];
 BEGIN
   IF jsonb_typeof(operations) IS DISTINCT FROM 'array'
@@ -555,10 +755,18 @@ BEGIN
          AND previous_treatment = selected_treatment
          AND old_replacement.session_id IS NOT DISTINCT FROM target_session_id) THEN
       result_ids := result_ids || ARRAY(
-        SELECT id FROM public.session_billing_adjustments
-        WHERE sessions_students_id IN (original.id, old_replacement.id)
-          AND status IN ('pending', 'processing', 'retryable', 'failed')
-        ORDER BY id
+        SELECT adjustment.id FROM public.session_billing_adjustments adjustment
+        WHERE adjustment.status IN ('pending', 'processing', 'retryable', 'failed')
+          AND (adjustment.sessions_students_id IN (original.id, old_replacement.id)
+            OR adjustment.id IN (
+              SELECT value::uuid
+              FROM public.domain_events event
+              CROSS JOIN LATERAL jsonb_array_elements_text(event.payload->'billing_adjustment_ids')
+              WHERE event.event_name = 'session.student_absence_billing_decided'
+                AND event.subject_id = original.session_id
+                AND event.payload->>'assignment_id' = original.id::text
+            ))
+        ORDER BY adjustment.id
       );
       CONTINUE;
     END IF;
@@ -584,6 +792,7 @@ BEGIN
       RAISE EXCEPTION 'Billing is currently processing for this absence. Try again shortly.' USING ERRCODE = '22023';
     END IF;
 
+    decision_ids := ARRAY[]::uuid[];
     replacement_id := NULL;
     previous_replacement_credit_id := NULL;
     IF target_session_id IS NOT NULL THEN
@@ -657,7 +866,7 @@ BEGIN
           adjustment_id := public.enqueue_session_billing_adjustment(
             old_replacement.id, logged_by_staff_id, 'treatment_change', operation_reason);
           IF adjustment_id IS NOT NULL THEN
-            result_ids := array_append(result_ids, adjustment_id);
+            decision_ids := array_append(decision_ids, adjustment_id);
             SELECT id INTO previous_replacement_credit_id FROM public.session_billing_adjustments
             WHERE id = adjustment_id AND kind = 'credit_note';
           END IF;
@@ -667,24 +876,32 @@ BEGIN
       END IF;
     END IF;
 
-    PERFORM public.record_domain_event('session.student_absence_billing_decided', 'session', original.session_id,
-      jsonb_build_array(public.domain_event_entity('student', original.student_id, 'related')),
-      jsonb_build_object('previous_treatment', previous_treatment, 'treatment', CASE WHEN decision_mode <> 'clear' THEN selected_treatment END,
-        'reason_category', reason_category, 'reason', operation_reason, 'replacement_session_id', target_session_id),
-      now(), logged_by_staff_id, p_dispatch_automations => false);
-
     original_adjustment_id := public.enqueue_session_billing_adjustment(
       original.id, logged_by_staff_id, CASE WHEN decision_mode = 'log' THEN reason_category ELSE 'treatment_change' END, operation_reason);
     IF original_adjustment_id IS NOT NULL THEN
-      result_ids := array_append(result_ids, original_adjustment_id);
+      decision_ids := array_append(decision_ids, original_adjustment_id);
     END IF;
     IF replacement_id IS NOT NULL AND old_replacement.id IS DISTINCT FROM replacement_id THEN
       SELECT kind INTO adjustment_kind FROM public.session_billing_adjustments WHERE id = original_adjustment_id;
+      IF adjustment_kind = 'credit_note' AND previous_replacement_credit_id IS NOT NULL THEN
+        UPDATE public.session_billing_adjustments
+        SET depends_on_adjustment_id = previous_replacement_credit_id
+        WHERE id = original_adjustment_id AND status IN ('pending', 'retryable');
+      END IF;
       adjustment_id := public.enqueue_session_billing_adjustment(
         replacement_id, logged_by_staff_id, reason_category, operation_reason,
         CASE WHEN adjustment_kind = 'credit_note' THEN original_adjustment_id ELSE previous_replacement_credit_id END);
-      IF adjustment_id IS NOT NULL THEN result_ids := array_append(result_ids, adjustment_id); END IF;
+      IF adjustment_id IS NOT NULL THEN decision_ids := array_append(decision_ids, adjustment_id); END IF;
     END IF;
+
+    PERFORM public.record_domain_event('session.student_absence_billing_decided', 'session', original.session_id,
+      jsonb_build_array(public.domain_event_entity('student', original.student_id, 'related')),
+      jsonb_build_object('assignment_id', original.id, 'previous_treatment', previous_treatment,
+        'treatment', CASE WHEN decision_mode <> 'clear' THEN selected_treatment END,
+        'reason_category', reason_category, 'reason', operation_reason, 'replacement_session_id', target_session_id,
+        'billing_adjustment_ids', decision_ids),
+      now(), logged_by_staff_id, p_dispatch_automations => false);
+    result_ids := result_ids || decision_ids;
   END LOOP;
 
   PERFORM set_config('request.jwt.claim.sub', COALESCE(old_actor, ''), true);

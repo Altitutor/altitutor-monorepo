@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(14);
+SELECT plan(23);
 
 CREATE TEMP TABLE absence_case AS
 SELECT assignment.id, assignment.student_id
@@ -112,6 +112,133 @@ SELECT is(
   )->>'success')::boolean,
   true, 'undo restores the original assignment without a legacy flag requirement'
 );
+
+
+-- Regular replacement changes may require both old invoice lines to be credited.
+CREATE TEMP TABLE billed_absence_case AS
+SELECT source.type, source.subject_id, source.billing_type, fixture.student_id,
+  'a2480000-0000-4000-8000-000000000011'::uuid AS original_session,
+  'a2480000-0000-4000-8000-000000000012'::uuid AS first_replacement,
+  'a2480000-0000-4000-8000-000000000013'::uuid AS latest_replacement,
+  'a2480000-0000-4000-8000-000000000014'::uuid AS original_assignment,
+  'a2480000-0000-4000-8000-000000000015'::uuid AS invoice_id
+FROM absence_case fixture
+CROSS JOIN LATERAL (
+  SELECT type, subject_id, billing_type FROM public.sessions
+  WHERE billing_type IS NOT NULL AND subject_id IS NOT NULL AND type <> 'TRIAL_SESSION'
+  LIMIT 1
+) source;
+
+INSERT INTO public.sessions (id, type, class_id, subject_id, start_at, end_at, status, billing_type)
+SELECT session_id, fixture.type, selected_class, fixture.subject_id,
+  now() + (day || ' days')::interval, now() + (day || ' days 1 hour')::interval, 'ACTIVE', fixture.billing_type
+FROM billed_absence_case fixture
+CROSS JOIN LATERAL (VALUES
+  (fixture.original_session, '20000000-0000-0000-0000-000000000001'::uuid, 2),
+  (fixture.first_replacement, '20000000-0000-0000-0000-000000000002'::uuid, 3),
+  (fixture.latest_replacement, '20000000-0000-0000-0000-000000000002'::uuid, 4)
+) fixture_session(session_id, selected_class, day);
+
+INSERT INTO public.sessions_students (id, session_id, student_id)
+SELECT original_assignment, original_session, student_id FROM billed_absence_case;
+
+CREATE TEMP TABLE billed_absence_requests AS
+SELECT jsonb_build_array(jsonb_build_object(
+  'student_id', student_id, 'original_sessions_students_id', original_assignment,
+  'billing_treatment', 'credit', 'mode', 'log', 'target_session_id', first_replacement
+)) AS book_first, jsonb_build_array(jsonb_build_object(
+  'student_id', student_id, 'original_sessions_students_id', original_assignment,
+  'billing_treatment', 'credit', 'mode', 'edit', 'target_session_id', latest_replacement
+)) AS switch, jsonb_build_array(jsonb_build_object(
+  'student_id', student_id, 'original_sessions_students_id', original_assignment,
+  'billing_treatment', 'credit', 'mode', 'edit'
+)) AS detach
+FROM billed_absence_case;
+
+SELECT is((public.save_student_absence_decisions(
+  (SELECT book_first FROM billed_absence_requests), '00000000-0000-0000-0000-000000000001', 'admin_discretion'
+)->>'success')::boolean, true, 'the first regular replacement can be booked');
+
+INSERT INTO public.invoices (
+  id, student_id, stripe_invoice_id, invoice_date, amount_due_cents, amount_paid_cents, currency, status
+)
+SELECT invoice_id, student_id, 'in_dev248_two_lines', current_date, 14000, 0, 'AUD', 'draft'
+FROM billed_absence_case;
+
+INSERT INTO public.invoice_items (
+  invoice_id, sessions_students_id, stripe_invoice_item_id, amount_cents, description,
+  is_subsidy, is_fee, line_kind, session_id, student_id
+)
+SELECT fixture.invoice_id, ss.id, 'ii_dev248_' || ss.id, 7000, 'Dev 248 fixture', false, false,
+  'session_charge', ss.session_id, ss.student_id
+FROM billed_absence_case fixture
+JOIN public.sessions_students ss ON ss.student_id = fixture.student_id
+  AND ss.session_id IN (fixture.original_session, fixture.first_replacement);
+
+SELECT is((public.save_student_absence_decisions(
+  (SELECT switch FROM billed_absence_requests), '00000000-0000-0000-0000-000000000001', 'admin_discretion'
+)->>'success')::boolean, true, 'switching between invoiced regular replacements succeeds');
+
+SELECT ok((
+  SELECT new_charge.depends_on_adjustment_id = original_credit.id
+    AND original_credit.depends_on_adjustment_id = former_credit.id
+  FROM billed_absence_case fixture
+  JOIN public.sessions_students former ON former.session_id = fixture.first_replacement AND former.student_id = fixture.student_id
+  JOIN public.sessions_students latest ON latest.session_id = fixture.latest_replacement AND latest.student_id = fixture.student_id
+  JOIN public.session_billing_adjustments former_credit ON former_credit.sessions_students_id = former.id AND former_credit.kind = 'credit_note'
+  JOIN public.session_billing_adjustments original_credit ON original_credit.sessions_students_id = fixture.original_assignment AND original_credit.kind = 'credit_note'
+  JOIN public.session_billing_adjustments new_charge ON new_charge.sessions_students_id = latest.id AND new_charge.kind = 'session_charge'
+), 'the replacement charge waits for credits on both previously invoiced sessions');
+
+INSERT INTO public.invoice_items (
+  invoice_id, sessions_students_id, stripe_invoice_item_id, amount_cents, description,
+  is_subsidy, is_fee, line_kind, session_id, student_id
+)
+SELECT fixture.invoice_id, ss.id, 'ii_dev248_' || ss.id, 7000, 'Dev 248 fixture', false, false,
+  'session_charge', ss.session_id, ss.student_id
+FROM billed_absence_case fixture
+JOIN public.sessions_students ss ON ss.student_id = fixture.student_id AND ss.session_id = fixture.latest_replacement;
+
+CREATE TEMP TABLE detach_reply AS SELECT public.save_student_absence_decisions(
+  (SELECT detach FROM billed_absence_requests), '00000000-0000-0000-0000-000000000001', 'admin_discretion'
+) AS result;
+
+SELECT ok((SELECT (result->>'success')::boolean FROM detach_reply), 'an invoiced replacement can be detached');
+SELECT ok((
+  SELECT result->'billing_adjustment_ids' ? a.id::text
+  FROM billed_absence_case fixture
+  JOIN public.sessions_students former ON former.session_id = fixture.latest_replacement AND former.student_id = fixture.student_id
+  JOIN public.session_billing_adjustments a ON a.sessions_students_id = former.id AND a.kind = 'credit_note'
+  CROSS JOIN LATERAL (SELECT public.save_student_absence_decisions(
+    (SELECT detach FROM billed_absence_requests), '00000000-0000-0000-0000-000000000001', 'admin_discretion'
+  ) AS result) retry
+), 'an identical save retry still returns the detached replacement credit');
+
+UPDATE public.session_billing_adjustments
+SET status = 'processing', attempt_count = 1
+WHERE sessions_students_id = (SELECT original_assignment FROM billed_absence_case) AND kind = 'credit_note';
+UPDATE public.session_billing_adjustments
+SET stripe_credit_note_request_version = 1
+WHERE sessions_students_id = (SELECT original_assignment FROM billed_absence_case) AND kind = 'credit_note';
+UPDATE public.session_billing_adjustments
+SET status = 'retryable'
+WHERE sessions_students_id = (SELECT original_assignment FROM billed_absence_case) AND kind = 'credit_note';
+
+SELECT is((public.save_student_absence_decisions(
+  (SELECT jsonb_set(detach, '{0,billing_treatment}', '"charge"') FROM billed_absence_requests),
+  '00000000-0000-0000-0000-000000000001', 'admin_discretion', 'Retain charge'
+)->>'success')::boolean, true, 'an administrator can retain the original draft charge');
+SELECT is((SELECT status::text FROM public.session_billing_adjustments
+  WHERE sessions_students_id = (SELECT original_assignment FROM billed_absence_case) AND kind = 'credit_note'
+), 'superseded', 'keeping the charge supersedes a credit that never sent a Stripe request');
+SELECT is((public.save_student_absence_decisions(
+  (SELECT detach FROM billed_absence_requests),
+  '00000000-0000-0000-0000-000000000001', 'admin_discretion', 'Waive charge again'
+)->>'success')::boolean, true, 'an administrator can waive the original draft charge again');
+SELECT ok((SELECT status = 'pending' AND attempt_count = 0 AND depends_on_adjustment_id IS NULL
+  FROM public.session_billing_adjustments
+  WHERE sessions_students_id = (SELECT original_assignment FROM billed_absence_case) AND kind = 'credit_note'
+), 'the already recorded credit reopens without resetting an old dependency or duplicating the obligation');
 
 SELECT * FROM finish();
 ROLLBACK;

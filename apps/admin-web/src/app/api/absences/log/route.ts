@@ -8,9 +8,10 @@ import { createClient as createUserClient } from '@/shared/lib/supabase/server-s
 const REASON_CATEGORIES = new Set(['approved_absence', 'extended_absence', 'admin_discretion']);
 const BILLING_RETRY_WARNING = 'Absence saved; billing queued for retry.';
 
+// PostgreSQL accepts existing UUIDs regardless of version and variant bits.
 const decisionFields = {
-  student_id: z.uuid(),
-  original_sessions_students_id: z.uuid(),
+  student_id: z.guid(),
+  original_sessions_students_id: z.guid(),
   expected_updated_at: z.iso.datetime({ offset: true }).nullable().optional(),
   reason_note: z.string().trim().max(1000).optional(),
   policy_override: z.boolean().optional(),
@@ -20,7 +21,7 @@ const independentDecisions = z.array(z.discriminatedUnion('mode', [
     ...decisionFields,
     mode: z.enum(['log', 'edit']),
     billing_treatment: z.enum(['charge', 'credit']),
-    target_session_id: z.uuid().nullable(),
+    target_session_id: z.guid().nullable(),
   }),
   z.object({ ...decisionFields, mode: z.literal('clear') }),
 ])).min(1).max(100);

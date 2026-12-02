@@ -14,6 +14,7 @@ export type AbsenceFinancialEvidence = {
   credit: Credit | undefined;
   adjustment: Adjustment | undefined;
   treatment: 'charge' | 'credit' | undefined;
+  replacementAssignmentId: string | undefined;
 };
 export const absenceEvidenceKey = ['absence-financial-evidence'] as const;
 
@@ -33,7 +34,7 @@ export function useAbsenceFinancialEvidence(ids: string[]) {
         supabase.from('session_billing_adjustments').select('sessions_students_id,kind,status')
           .in('sessions_students_id', assignmentIds).in('status', ['pending', 'processing', 'retryable', 'failed'])
           .order('created_at', { ascending: false }).order('id', { ascending: false }),
-        supabase.from('sessions_students').select('id,absence_billing_treatment').in('id', assignmentIds),
+        supabase.from('sessions_students').select('id,absence_billing_treatment,rescheduled_sessions_students_id').in('id', assignmentIds),
       ]);
       if (lines.error) throw lines.error;
       if (adjustments.error) throw adjustments.error;
@@ -50,15 +51,17 @@ export function useAbsenceFinancialEvidence(ids: string[]) {
       if (credits.error) throw credits.error;
       const invoiceById = new Map(invoices.data.map((invoice) => [invoice.id, invoice]));
       const creditByLine = new Map(credits.data.map((credit) => [credit.source_invoice_item_id, credit]));
-      const treatmentById = new Map(assignments.data.map((assignment) => [assignment.id, assignment.absence_billing_treatment]));
+      const assignmentById = new Map(assignments.data.map((assignment) => [assignment.id, assignment]));
       return Object.fromEntries(assignmentIds.map((id) => {
         const line = lines.data.find((item) => item.sessions_students_id === id && invoiceById.has(item.invoice_id));
-        const treatment = treatmentById.get(id);
+        const assignment = assignmentById.get(id);
+        const treatment = assignment?.absence_billing_treatment;
         return [id, {
           line,
           invoice: line ? invoiceById.get(line.invoice_id) : undefined,
           credit: line ? creditByLine.get(line.id) : undefined,
           adjustment: adjustments.data.find((row) => row.sessions_students_id === id),
+          replacementAssignmentId: assignment?.rescheduled_sessions_students_id ?? undefined,
           treatment: treatment === 'charge' || treatment === 'credit' ? treatment : undefined,
         }];
       }));

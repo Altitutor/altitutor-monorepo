@@ -107,7 +107,8 @@ function ActiveAbsenceDialog({
   const recommendation = recommendedTreatment(notice);
   const steps = initialSessionId ? sessionSteps : allSteps;
   const stepIndex = steps.indexOf(step);
-  const editing = chosen.length === 1 && chosen[0].plannedAbsence;
+  const affectedSessions = saved?.sessions ?? chosen;
+  const editing = affectedSessions.length === 1 && affectedSessions[0].plannedAbsence;
   const title = editing ? 'Manage absence' : 'Log absence';
   const invalidTargets = new Set(allTargets).size !== allTargets.length;
   const isPending = submitting || mutation.isPending;
@@ -377,21 +378,27 @@ function ActiveAbsenceDialog({
           <>
             <section className="space-y-2" aria-label="Recorded invoice effects">
               <h3 className="font-semibold">Recorded invoice effects</h3>
-              {saved.sessions.map((session) => (
-                <div key={session.id} className="space-y-1 rounded-md border p-3 text-sm">
+              {saved.sessions.map((session) => {
+                const targetId = saved.decisions.find(({ sessionId }) => sessionId === session.id)?.targetSessionId;
+                const target = !saved.cleared && targetId ? saved.replacements.get(targetId) : undefined;
+                return <div key={session.id} className="space-y-1 rounded-md border p-3 text-sm">
                   <p>{absenceSessionLabel(session)}</p>
                   <AbsenceInvoiceEffect assignmentId={session.sessionsStudentsId} cleared={saved.cleared}
                     attended={saved.attendedSessionIds.has(session.id)} />
-                  {session.replacement && session.replacementAssignmentId &&
-                    (saved.cleared || session.replacement.id !== saved.decisions.find(({ sessionId }) => sessionId === session.id)?.targetSessionId) && (
+                  {target && <div className="space-y-1 border-t pt-2">
+                    <p>Replacement · {absenceSessionLabel(target)}</p>
+                    {target.type === 'HOMEWORK_HELP' ? <p className="text-xs text-muted-foreground">Free Homework Help</p> :
+                      <RecordedReplacementEffect originalAssignmentId={session.sessionsStudentsId} />}
+                  </div>}
+                  {session.replacement && session.replacementAssignmentId && (saved.cleared || session.replacement.id !== targetId) && (
                     <div className="space-y-1 border-t pt-2">
                       <p>Previous replacement · {absenceSessionLabel(session.replacement)}</p>
                       <AbsenceInvoiceEffect assignmentId={session.replacementAssignmentId} previousReplacement
                         attended={saved.attendedSessionIds.has(session.replacement.id)} />
                     </div>
                   )}
-                </div>
-              ))}
+                </div>;
+              })}
             </section>
             {!saved.cleared && <AbsenceMessageScreen selectedStudent={student ?? null} decisions={saved.decisions} selectedSessionsArray={saved.sessions}
               rescheduledSessionsMap={saved.replacements} billingWarning={saved.warning} billingStatus={saved.status} />}
@@ -424,4 +431,12 @@ function ActiveAbsenceDialog({
       </AlertDialog>
     </>
   );
+}
+
+function RecordedReplacementEffect({ originalAssignmentId }: { originalAssignmentId: string }) {
+  const query = useAbsenceFinancialEvidence([originalAssignmentId]);
+  const replacementId = query.data?.[originalAssignmentId]?.replacementAssignmentId;
+  if (query.isError) return <span className="text-xs text-muted-foreground">Replacement invoice effect unavailable</span>;
+  if (!replacementId) return <span className="text-xs text-muted-foreground">Loading replacement invoice effect…</span>;
+  return <AbsenceInvoiceEffect assignmentId={replacementId} attended={false} replacement />;
 }
