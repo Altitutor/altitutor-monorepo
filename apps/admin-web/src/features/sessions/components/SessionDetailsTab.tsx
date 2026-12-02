@@ -10,6 +10,7 @@ import { MoreVertical, MessageSquare, AlertTriangle, RotateCcw, Trash2, Pencil }
 import { formatSessionLongDate } from '../utils/session-helpers';
 import { formatSessionTimeRangeForDisplay, type SessionTimeInput } from '@altitutor/shared';
 import { AbsenceTreatmentCell } from './AbsenceTreatmentCell';
+import { AbsenceInvoiceEffect } from './AbsenceInvoiceEffect';
 import type { ProcessedStudentData } from '../utils/sessionDataProcessing';
 import { AttendanceCell } from './AttendanceCell';
 import { StudentAvatar } from './StudentAvatar';
@@ -75,6 +76,7 @@ type SessionDetailsTabProps = {
   onMessageStaff: (staffId: string, openInNewPane?: boolean) => void;
   onOpenTopic: (topicId: string) => void;
   onOpenFile: (fileId: string) => void;
+  showAbsenceEffects?: boolean;
   onLogAbsenceStudent?: (studentId: string) => void;
   onLogAbsenceStaff?: (staffId: string) => void;
   onUndoLogAbsenceStudent?: (payload: {
@@ -136,6 +138,7 @@ export function SessionDetailsTab({
   onMessageStaff,
   onOpenTopic,
   onOpenFile,
+  showAbsenceEffects = false,
   onLogAbsenceStudent,
   onLogAbsenceStaff,
   onUndoLogAbsenceStudent,
@@ -320,6 +323,12 @@ export function SessionDetailsTab({
                                 if (!badge) return <span className="text-xs text-muted-foreground">-</span>;
                                 return badge;
                               })()}
+                              {showAbsenceEffects && data.plannedAbsence && data.sessionsStudentsId && (
+                                <div className="mt-1">
+                                  <AbsenceInvoiceEffect assignmentId={data.sessionsStudentsId}
+                                    attended={data.actualStatus === 'attended'} />
+                                </div>
+                              )}
                             </TableCell>
                           </>
                         ) : (
@@ -350,7 +359,7 @@ export function SessionDetailsTab({
                                 Message
                               </DropdownMenuItem>
                               <DropdownMenuSeparator />
-                              {allowAbsenceLogging &&
+                              {allowAbsenceLogging && !showAbsenceEffects &&
                               (data.absenceTreatment === 'credit' || data.absenceTreatment === 'replacement') &&
                               data.sessionsStudentsId &&
                               onUndoLogAbsenceStudent ? (
@@ -372,7 +381,7 @@ export function SessionDetailsTab({
                                   Undo Log Absence
                                 </DropdownMenuItem>
                               ) : null}
-                              {allowAbsenceLogging && !data.plannedAbsence && sessionId && onLogAbsenceStudent ? (
+                              {allowAbsenceLogging && (!data.plannedAbsence || showAbsenceEffects) && sessionId && onLogAbsenceStudent ? (
                                 <DropdownMenuItem
                                   onClick={(e) => {
                                     e.stopPropagation();
@@ -380,7 +389,7 @@ export function SessionDetailsTab({
                                   }}
                                 >
                                   <AlertTriangle className="h-4 w-4 mr-2" />
-                                  Log Absence
+                                  {data.plannedAbsence ? 'Manage absence' : 'Log Absence'}
                                 </DropdownMenuItem>
                               ) : null}
                               <DropdownMenuItem

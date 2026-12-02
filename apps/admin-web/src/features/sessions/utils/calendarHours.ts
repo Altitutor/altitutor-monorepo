@@ -10,9 +10,10 @@ export function adelaideCalendarEndMinutes(start: string, end: string) {
 
 export function calendarHours(
   intervals: Iterable<{ startMinutes?: number; endMinutes?: number }>,
+  fitToEvents = false,
 ) {
-  let firstHour = 9;
-  let lastHour = 21;
+  let firstHour = fitToEvents ? Infinity : 9;
+  let lastHour = fitToEvents ? -Infinity : 21;
   for (const { startMinutes, endMinutes } of intervals) {
     if (startMinutes !== undefined && Number.isFinite(startMinutes)) {
       firstHour = Math.max(0, Math.min(firstHour, Math.floor(startMinutes / 60)));
@@ -20,6 +21,10 @@ export function calendarHours(
     if (endMinutes !== undefined && Number.isFinite(endMinutes)) {
       lastHour = Math.min(24, Math.max(lastHour, Math.ceil(endMinutes / 60)));
     }
+  }
+  if (firstHour >= lastHour) {
+    firstHour = 9;
+    lastHour = 21;
   }
   return {
     firstHour,

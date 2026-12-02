@@ -6,6 +6,7 @@ const mockGetSession = jest.fn();
 const mockStaffMaybeSingle = jest.fn();
 const mockRpc = jest.fn();
 const mockFetch = jest.fn();
+const mockBillingStatuses = jest.fn();
 
 jest.mock('next/server', () => ({
   NextResponse: {
@@ -35,7 +36,10 @@ jest.mock('@/shared/lib/supabase/server-ssr', () => ({
 }));
 
 jest.mock('@supabase/supabase-js', () => ({
-  createClient: () => ({ rpc: mockRpc }),
+  createClient: () => ({
+    rpc: mockRpc,
+    from: () => ({ select: () => ({ in: mockBillingStatuses }) }),
+  }),
 }));
 
 const creditOperation = {
@@ -57,7 +61,7 @@ describe('POST /api/absences/log', () => {
   });
 
   beforeEach(() => {
-    jest.clearAllMocks();
+    jest.resetAllMocks();
     global.fetch = mockFetch;
     process.env.NEXT_PUBLIC_SUPABASE_URL = 'http://supabase.test';
     process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role-test-key';
@@ -95,6 +99,56 @@ describe('POST /api/absences/log', () => {
         adjustments: { claimed: 1, succeeded: 1, failed: 0 },
       }),
     });
+  });
+
+  const independentDecision = {
+    mode: 'log',
+    student_id: '10000000-0000-0000-0000-000000000001',
+    original_sessions_students_id: '10000000-0000-4000-8000-000000000002',
+    target_session_id: '10000000-0000-4000-8000-000000000003',
+    billing_treatment: 'charge',
+  };
+
+  function independentRequest() {
+    return {
+      json: async () => ({ operations: [independentDecision], reasonCategory: 'admin_discretion' }),
+    } as Request;
+  }
+
+  it('submits independently chosen billing and replacement to the service-only command', async () => {
+    mockRpc.mockResolvedValueOnce({ data: { success: true, billing_adjustment_ids: [] }, error: null });
+
+    const response = await POST(independentRequest());
+
+    expect(response.status).toBe(200);
+    expect(mockRpc).toHaveBeenCalledWith('save_student_absence_decisions', expect.objectContaining({
+      operations: [independentDecision], logged_by_staff_id: 'staff-1',
+    }));
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['processing', 'queued'],
+    ['succeeded', 'processed'],
+  ])('reports an unclaimed adjustment with persisted status %s as %s', async (status, expected) => {
+    mockRpc.mockResolvedValueOnce({
+      data: { success: true, billing_adjustment_ids: ['existing-adjustment'] },
+      error: null,
+    });
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        ok: true,
+        adjustmentsOnly: true,
+        adjustments: { claimed: 0, succeeded: 0, failed: 0 },
+      }),
+    });
+    mockBillingStatuses.mockResolvedValueOnce({ data: [{ status }], error: null });
+
+    const response = await POST(independentRequest());
+
+    expect(mockBillingStatuses).toHaveBeenCalledWith('id', ['existing-adjustment']);
+    await expect(response.json()).resolves.toMatchObject({ success: true, billing: { status: expected } });
   });
 
   it('submits credit and reschedule decisions together through the billing-aware command', async () => {

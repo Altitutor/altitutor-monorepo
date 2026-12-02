@@ -515,6 +515,7 @@ function SessionDetailView({ id }: { id: string }) {
                 </div>
               ) : null
             }
+            showAbsenceEffects
             studentsData={studentsData}
             staffData={staffData}
             tutorLog={tutorLog}

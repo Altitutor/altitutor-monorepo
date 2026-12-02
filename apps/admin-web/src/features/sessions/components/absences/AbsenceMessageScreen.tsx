@@ -53,6 +53,13 @@ export function buildAbsenceDetails(
       actionText = '';
     }
 
+    if (decision.originalBillingTreatment) {
+      const intent = decision.originalBillingTreatment === 'charge'
+        ? 'the original session charge is retained'
+        : 'the original session charge was marked for waiver';
+      actionText = decision.action === 'reschedule' ? `${actionText}. ${intent}` : intent;
+    }
+
     const who = studentName ? ` (${studentName})` : '';
     lines.push(`- ${sessionDateTime} ${subjectShort}${who}: ${actionText}`);
   }
