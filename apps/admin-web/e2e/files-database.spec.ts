@@ -194,20 +194,22 @@ test('staff create a database in Files, edit typed records together, and reopen 
   const unfilteredPage = (url: URL) => url.pathname.startsWith('/api/workspace-databases/')
     && url.searchParams.has('offset') && !url.searchParams.has('view') && !url.searchParams.has('record');
   let resumeRefresh = () => {};
+  let refreshStarted = () => {};
   const holdRefresh = new Promise<void>((resolve) => { resumeRefresh = resolve; });
+  const refresh = new Promise<void>((resolve) => { refreshStarted = resolve; });
   await page.route(unfilteredPage, async (route) => {
+    refreshStarted();
     await holdRefresh;
-    await route.continue();
+    await route.fallback();
   });
   try {
-    const refresh = page.waitForRequest((request) => unfilteredPage(new URL(request.url())));
     await allRecords.click();
     await refresh;
     await expect(page.getByRole('button', { name: 'Add view', exact: true })).toBeDisabled();
     await expect(cellButton(page, 'Name', 1)).toBeEnabled();
   } finally {
     resumeRefresh();
-    await page.unroute(unfilteredPage);
+    await page.unrouteAll({ behavior: 'wait' });
   }
   await createAlternateView(page, 'Due timeline', 'Timeline', 'Date column', 'Due');
   const timeline = page.getByRole('region', { name: 'Timeline records', exact: true });

@@ -7,14 +7,13 @@ import { RenameFolderDialog } from '@/features/notes/components/RenameFolderDial
 import { useDeleteFolder } from '@/features/notes/hooks/useNoteMutations';
 import type { Folder } from '@/features/notes/types';
 import { canMoveToFolder, type WorkspaceMoveItem } from '../moves';
-import { WorkspaceRowMenu } from './WorkspaceRowMenu';
+import { useWorkspaceRowMenu, WorkspaceRowMenu } from './WorkspaceRowMenu';
 
-export function FolderActions({ folder, folders, grid, open, onOpenChange, onMove }: {
+export function FolderActions({ folder, folders, grid, rowMenu, onMove }: {
   folder: Folder;
   folders: Folder[];
   grid: boolean;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
+  rowMenu: Pick<ReturnType<typeof useWorkspaceRowMenu>, 'menu' | 'setMenu'>;
   onMove: (item: WorkspaceMoveItem, destination: string | null) => Promise<boolean>;
 }) {
   const [dialog, setDialog] = useState<'rename' | 'move' | null>(null);
@@ -26,7 +25,7 @@ export function FolderActions({ folder, folders, grid, open, onOpenChange, onMov
 
   return (
     <>
-      <WorkspaceRowMenu name={folder.name} grid={grid} open={open} onOpenChange={onOpenChange}>
+      <WorkspaceRowMenu name={folder.name} grid={grid} {...rowMenu}>
           <DropdownMenuItem onSelect={() => setDialog('rename')}><Pencil />Rename folder</DropdownMenuItem>
           <DropdownMenuItem onSelect={() => setDialog('move')}><FolderInput />Move folder</DropdownMenuItem>
           <DropdownMenuItem className="text-destructive focus:text-destructive" disabled={remove.isPending} onSelect={() => {

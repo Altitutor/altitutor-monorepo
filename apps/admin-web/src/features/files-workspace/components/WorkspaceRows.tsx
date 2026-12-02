@@ -12,7 +12,8 @@ import { filesWorkspaceKey, workspaceFolderHref } from '../constants';
 import type { WorkspaceDrag } from '../hooks/useWorkspaceDrag';
 import type { WorkspaceMoveItem } from '../moves';
 import { FolderActions } from './FolderActions';
-import { WorkspaceItemRow, workspaceContextMenu } from './WorkspaceItemRow';
+import { WorkspaceItemRow } from './WorkspaceItemRow';
+import { useWorkspaceRowMenu } from './WorkspaceRowMenu';
 
 export type WorkspaceLayout = 'list' | 'grid';
 type Interaction = {
@@ -31,7 +32,7 @@ function FolderRow({ folder, folders, layout, sort, interactions, ancestors }: {
   ancestors: ReadonlySet<string>;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
+  const { menu, setMenu, contextProps } = useWorkspaceRowMenu();
   const grid = layout === 'grid';
   const { drag, onMove } = interactions;
   const hoverTarget = drag.target === folder.id;
@@ -49,7 +50,7 @@ function FolderRow({ folder, folders, layout, sort, interactions, ancestors }: {
         grid ? 'overflow-hidden border bg-card shadow-sm' : 'gap-1 px-2',
       )}
         {...drag.dropProps(folder.id)}
-        {...workspaceContextMenu(() => setMenuOpen(true))}>
+        {...contextProps}>
         {!grid && <Button type="button" size="icon" variant="ghost" className="size-7 shrink-0" aria-expanded={expanded}
           aria-label={`${expanded ? 'Collapse' : 'Expand'} ${folder.name}`} onClick={() => setExpanded(!expanded)}>
           {expanded ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
@@ -67,7 +68,7 @@ function FolderRow({ folder, folders, layout, sort, interactions, ancestors }: {
             {grid && <span className="block text-xs font-normal text-muted-foreground" aria-hidden>Folder</span>}
           </span>
         </Link>
-        <FolderActions folder={folder} folders={folders} grid={grid} open={menuOpen} onOpenChange={setMenuOpen} onMove={onMove} />
+        <FolderActions folder={folder} folders={folders} grid={grid} rowMenu={{ menu, setMenu }} onMove={onMove} />
       </div>
       {expanded && !grid && <div className="ml-6 border-l pl-2">
         <WorkspaceRows folderId={folder.id} folders={folders} layout="list" sort={sort} search="" trash={false}

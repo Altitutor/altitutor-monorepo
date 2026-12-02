@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react';
+import { useState, type DragEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUpRight, Copy, Database, Download, File, FileSpreadsheet, FileText, FolderInput, Pencil, RotateCcw, Trash2 } from 'lucide-react';
 import {
@@ -16,7 +16,7 @@ import {
   workspaceFormResponsesHref, workspaceWorkbookHref, type WorkspaceItemKind,
 } from '../constants';
 import type { WorkspaceMoveItem } from '../moves';
-import { WorkspaceRowMenu } from './WorkspaceRowMenu';
+import { useWorkspaceRowMenu, WorkspaceRowMenu } from './WorkspaceRowMenu';
 
 export const itemPresentation = {
   file: { icon: File, label: 'File', href: workspaceFileHref },
@@ -25,22 +25,6 @@ export const itemPresentation = {
   workbook: { icon: FileSpreadsheet, label: 'Spreadsheet', href: workspaceWorkbookHref },
   'form-responses': { icon: Database, label: 'Form responses', href: workspaceFormResponsesHref },
 } satisfies Record<WorkspaceItemKind, { icon: typeof File; label: string; href: (id: string) => string }>;
-
-export function workspaceContextMenu(open: () => void) {
-  return {
-    onContextMenu: (event: MouseEvent) => {
-      event.preventDefault();
-      event.stopPropagation();
-      open();
-    },
-    onKeyDown: (event: KeyboardEvent) => {
-      if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
-        event.preventDefault();
-        open();
-      }
-    },
-  };
-}
 
 export function WorkspaceItemRow({ item, folders, grid, onOpen, onMove, onDragStart }: {
   item: WorkspaceItem;
@@ -52,7 +36,7 @@ export function WorkspaceItemRow({ item, folders, grid, onOpen, onMove, onDragSt
 }) {
   const cache = useQueryClient();
   const { toast } = useToast();
-  const [menuOpen, setMenuOpen] = useState(false);
+  const { menu, setMenu, contextProps } = useWorkspaceRowMenu();
   const [dialog, setDialog] = useState<'move' | 'rename' | 'trash' | null>(null);
   const [name, setName] = useState(item.name);
   const [moving, setMoving] = useState(false);
@@ -62,7 +46,7 @@ export function WorkspaceItemRow({ item, folders, grid, onOpen, onMove, onDragSt
   const detail = useQuery({
     queryKey: workspaceFileKey(item.id),
     queryFn: ({ signal }) => fetchWorkspaceFile(item.id, signal),
-    enabled: menuOpen && item.kind === 'file' && !item.deleted_at,
+    enabled: !!menu && item.kind === 'file' && !item.deleted_at,
     staleTime: 60_000,
   });
   const change = useMutation({
@@ -80,7 +64,7 @@ export function WorkspaceItemRow({ item, folders, grid, onOpen, onMove, onDragSt
 
   return (
     <li className={cn('group relative flex min-w-0 items-center rounded-md', grid && 'overflow-hidden border bg-card shadow-sm')}
-      {...workspaceContextMenu(() => setMenuOpen(true))}>
+      {...contextProps}>
       <button type="button" aria-label={item.name}
         className={cn(
           'flex w-full min-w-0 items-center gap-3 rounded-md text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
@@ -105,7 +89,7 @@ export function WorkspaceItemRow({ item, folders, grid, onOpen, onMove, onDragSt
         {!grid && item.is_agent_skill && <Badge variant="secondary" className="shrink-0">Agent skill</Badge>}
         {!grid && item.updated_at && <span className="hidden shrink-0 text-xs text-muted-foreground sm:block">{new Date(item.updated_at).toLocaleDateString()}</span>}
       </button>
-      <WorkspaceRowMenu name={item.name} grid={grid} open={menuOpen} onOpenChange={setMenuOpen}>
+      <WorkspaceRowMenu name={item.name} grid={grid} menu={menu} setMenu={setMenu}>
           <DropdownMenuItem onSelect={() => onOpen(item)}><ArrowUpRight />{item.kind === 'file' ? 'Preview file' : 'Open'}</DropdownMenuItem>
           <DropdownMenuItem onSelect={() => void navigator.clipboard.writeText(new URL(href(item.id), window.location.origin).href)
             .then(() => toast({ title: 'Link copied' }), () => toast({ title: 'Could not copy the link', variant: 'destructive' }))}>

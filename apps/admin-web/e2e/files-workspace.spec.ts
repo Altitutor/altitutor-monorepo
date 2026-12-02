@@ -158,11 +158,19 @@ test('staff use card actions, move files and folders, and undo a move', async ({
   await expect.poll(() => label.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
 
   const actions = page.getByRole('button', { name: `Actions for ${filename}`, exact: true });
+  const contextMenu = page.locator('[data-files-row-context-menu]').and(page.getByRole('menu', {
+    name: `Actions for ${filename}`, exact: true,
+  }));
   await file.click({ button: 'right' });
-  await expect(actions).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.getByRole('menuitem', { name: 'Preview file', exact: true })).toBeVisible();
-  await page.keyboard.press('Escape');
+  await expect(contextMenu.getByRole('menuitem', { name: 'Preview file', exact: true })).toBeVisible();
   await expect(actions).toHaveAttribute('aria-expanded', 'false');
+  await page.keyboard.press('Escape');
+  await expect(contextMenu).toHaveCount(0);
+  await file.press('Shift+F10');
+  await expect(contextMenu.getByRole('menuitem', { name: 'Move to folder', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(contextMenu).toHaveCount(0);
+  await expect(file).toBeFocused();
   await actions.click();
   await expect(actions).toHaveAttribute('aria-expanded', 'true');
   await expect(page.getByRole('menuitem', { name: 'Move to folder', exact: true })).toBeVisible();
