@@ -97,6 +97,25 @@ describe('POST /api/absences/log', () => {
     });
   });
 
+  it('submits independently chosen billing and replacement to the service-only command', async () => {
+    const decision = {
+      mode: 'log',
+      student_id: '10000000-0000-4000-8000-000000000001',
+      original_sessions_students_id: '10000000-0000-4000-8000-000000000002',
+      target_session_id: '10000000-0000-4000-8000-000000000003',
+      billing_treatment: 'charge',
+    };
+    mockRpc.mockResolvedValueOnce({ data: { success: true, billing_adjustment_ids: [] }, error: null });
+    const response = await POST(new Request('http://localhost/api/absences/log', {
+      method: 'POST', body: JSON.stringify({ operations: [decision], reasonCategory: 'admin_discretion' }),
+    }));
+    expect(response.status).toBe(200);
+    expect(mockRpc).toHaveBeenCalledWith('save_student_absence_decisions', expect.objectContaining({
+      operations: [decision], logged_by_staff_id: 'staff-1',
+    }));
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
   it('submits credit and reschedule decisions together through the billing-aware command', async () => {
     const operations = [creditOperation, rescheduleOperation];
 

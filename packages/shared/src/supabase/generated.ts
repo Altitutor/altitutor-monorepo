@@ -12995,6 +12995,7 @@ export type Database = {
       }
       sessions_students: {
         Row: {
+          absence_billing_treatment: string | null
           created_at: string
           created_by: string | null
           credited_at: string | null
@@ -13014,6 +13015,7 @@ export type Database = {
           was_trial: boolean
         }
         Insert: {
+          absence_billing_treatment?: string | null
           created_at?: string
           created_by?: string | null
           credited_at?: string | null
@@ -13033,6 +13035,7 @@ export type Database = {
           was_trial?: boolean
         }
         Update: {
+          absence_billing_treatment?: string | null
           created_at?: string
           created_by?: string | null
           credited_at?: string | null
@@ -48869,14 +48872,24 @@ export type Database = {
           name: string
         }[]
       }
-      derive_session_absence_billing_treatment: {
-        Args: {
-          p_is_credited: boolean
-          p_is_rescheduled: boolean
-          p_planned_absence: boolean
-        }
-        Returns: string
-      }
+      derive_session_absence_billing_treatment:
+        | {
+            Args: {
+              p_is_credited: boolean
+              p_is_rescheduled: boolean
+              p_planned_absence: boolean
+            }
+            Returns: string
+          }
+        | {
+            Args: {
+              p_explicit_treatment: string
+              p_is_credited: boolean
+              p_is_rescheduled: boolean
+              p_planned_absence: boolean
+            }
+            Returns: string
+          }
       discard_ucat_exam_attempt: {
         Args: {
           p_attempt_id: string
@@ -50707,6 +50720,15 @@ export type Database = {
           p_topic_ids: string[]
         }
         Returns: number
+      }
+      save_student_absence_decisions: {
+        Args: {
+          logged_by_staff_id: string
+          operations: Json
+          reason_category: string
+          reason_note?: string
+        }
+        Returns: Json
       }
       save_student_subsidy: {
         Args: {

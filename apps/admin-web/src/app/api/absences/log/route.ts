@@ -1,4 +1,5 @@
 import { captureApiError } from '@/lib/sentry/capture-api-error';
+import { z } from 'zod';
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import type { Database, Json } from '@altitutor/shared';
@@ -6,6 +7,24 @@ import { createClient as createUserClient } from '@/shared/lib/supabase/server-s
 
 const REASON_CATEGORIES = new Set(['approved_absence', 'extended_absence', 'admin_discretion']);
 const BILLING_RETRY_WARNING = 'Absence saved; billing queued for retry.';
+
+const decisionFields = {
+  student_id: z.uuid(),
+  original_sessions_students_id: z.uuid(),
+  expected_updated_at: z.iso.datetime({ offset: true }).nullable().optional(),
+  reason_note: z.string().trim().max(1000).optional(),
+  policy_override: z.boolean().optional(),
+};
+const independentDecisions = z.array(z.discriminatedUnion('mode', [
+  z.object({
+    ...decisionFields,
+    mode: z.enum(['log', 'edit']),
+    billing_treatment: z.enum(['charge', 'credit']),
+    target_session_id: z.uuid().nullable(),
+  }),
+  z.object({ ...decisionFields, mode: z.literal('clear') }),
+])).min(1).max(100);
+
 
 type BillingRunnerResult = {
   ok?: boolean;
@@ -79,10 +98,18 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'operations array is required' }, { status: 400 });
     }
 
-    const actions = operations.map((operation) =>
-      operation && typeof operation === 'object' ? (operation as { action?: unknown }).action : null,
+    const hasIndependentDecisions = operations.some((operation: unknown) =>
+      operation && typeof operation === 'object' && 'mode' in operation,
     );
-    if (actions.length === 0 || actions.some((action) => action !== 'credit' && action !== 'reschedule')) {
+    const parsedDecisions = hasIndependentDecisions ? independentDecisions.safeParse(operations) : null;
+    if (parsedDecisions && !parsedDecisions.success) {
+      return NextResponse.json({ error: 'Invalid absence or billing decision' }, { status: 400 });
+    }
+
+    if (!parsedDecisions && (operations.length === 0 || operations.some((operation: unknown) => {
+      if (!operation || typeof operation !== 'object' || !('action' in operation)) return true;
+      return operation.action !== 'credit' && operation.action !== 'reschedule';
+    }))) {
       return NextResponse.json({ error: 'Every operation must be a credit or reschedule action' }, { status: 400 });
     }
 
@@ -106,17 +133,18 @@ export async function POST(request: Request) {
       },
     });
 
-    // Call the RPC function
-    // operations is JSONB array, validate it's an array and cast to Json
-    const { data, error } = await supabase.rpc('log_student_absences_with_billing', {
-      operations: operations as Json,
+    const args = {
+      operations: (parsedDecisions?.data ?? operations) as Json,
       logged_by_staff_id: staff.id,
       reason_category: reasonCategory,
       reason_note: typeof reasonNote === 'string' ? reasonNote : undefined,
-    });
+    };
+    const { data, error } = parsedDecisions
+      ? await supabase.rpc('save_student_absence_decisions', args)
+      : await supabase.rpc('log_student_absences_with_billing', args);
 
     if (error) {
-      console.error('Error calling log_student_absences_with_billing RPC:', error);
+      console.error('Unable to save student absence decisions:', error);
       captureApiError(error, '/api/absences/log');
       return NextResponse.json({ error: error.message || 'Failed to log absences' }, { status: 500 });
     }

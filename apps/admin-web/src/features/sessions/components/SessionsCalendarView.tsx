@@ -20,6 +20,7 @@ import { utcToAdelaideDate } from '@/features/bookings/utils/dateTimeHelpers';
 type CalendarSource = Pick<import('../hooks/useSessionsTable').UseSessionsTableReturn,'classesById'|'subjectsById'|'sessionStaff'|'sessionStudents'|'tutorLogs'> & {sessions:Tables<'sessions'>[]};
 type Props = {
   source?: CalendarSource;
+  compact?: boolean;
   roundEvents?: InterviewRoundCalendarEvent[];
   expandToSessions?: boolean;
   focusedStudentId?: string;
@@ -44,7 +45,7 @@ function parseDateParam(value?: string): Date | null {
   return isValid(parsed) ? parsed : null;
 }
 
-export function SessionsCalendarView({ expandToSessions = true, focusedStudentId, onOpenSession, renderSessionActions, initialDate, initialViewMode, daysVisible, source, roundEvents: providedRounds, visibleProperties, onRangeChange, preview }: Props) {
+export function SessionsCalendarView({ expandToSessions = true, focusedStudentId, onOpenSession, renderSessionActions, initialDate, initialViewMode, daysVisible, source, roundEvents: providedRounds, visibleProperties, onRangeChange, preview, compact = false }: Props) {
   const parsedInitialDate = useMemo(() => parseDateParam(initialDate), [initialDate]);
   const [anchor, setAnchor] = useState<Date>(parsedInitialDate ?? new Date());
   const [selectedRoundId, setSelectedRoundId] = useState<string | null>(null);
@@ -61,7 +62,7 @@ export function SessionsCalendarView({ expandToSessions = true, focusedStudentId
   const data = source ?? fetchedData;
   const from = format(rangeStart,'yyyy-MM-dd');
   const to = format(rangeEnd,'yyyy-MM-dd');
-  const { data: fetchedRounds = [] } = useInterviewRoundEvents(from, to);
+  const { data: fetchedRounds = [] } = useInterviewRoundEvents(from, to, providedRounds === undefined);
   const roundEvents = providedRounds ?? filterInterviewRoundEvents(fetchedRounds, {});
   const selectedRound = roundEvents.find((round) => round.id === selectedRoundId) ?? null;
   useEffect(() => onRangeChange?.(from,to),[from,to,onRangeChange]);
@@ -99,7 +100,7 @@ export function SessionsCalendarView({ expandToSessions = true, focusedStudentId
         : [],
     ),
     ...previewSegments.values(),
-  ] : []);
+  ] : [], compact);
   const slotHeight = 75; // px per hour
 
   const getDaySessions = (d: Date): Tables<'sessions'>[] => {
@@ -165,7 +166,9 @@ export function SessionsCalendarView({ expandToSessions = true, focusedStudentId
       >
         <div
           className="grid gap-0 min-h-full relative bg-background"
-          style={{ gridTemplateColumns: `minmax(80px, 100px) repeat(${days.length}, minmax(150px, 1fr))` }}
+          style={{ gridTemplateColumns: compact
+            ? `60px repeat(${days.length}, minmax(105px, 1fr))`
+            : `minmax(80px, 100px) repeat(${days.length}, minmax(150px, 1fr))` }}
         >
           {/* Headers */}
           <div className="sticky top-0 z-20 p-2 text-center font-medium bg-background border-b border-r text-xs">Time</div>

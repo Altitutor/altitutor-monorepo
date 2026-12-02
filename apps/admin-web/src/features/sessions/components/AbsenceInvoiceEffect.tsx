@@ -1,0 +1,43 @@
+'use client';
+
+import Link from 'next/link';
+import { EntityActionChip } from '@/shared/components/EntityActionChip';
+import { formatCurrency } from '@/shared/utils/pricing';
+import { useAbsenceFinancialEvidence } from '../hooks/useIndependentAbsenceData';
+import { openAdminInvoiceModal } from '../utils/openAdminInvoiceModal';
+
+export function AbsenceInvoiceEffect({
+  assignmentId, attended,
+}: {
+  assignmentId: string;
+  attended: boolean;
+}) {
+  const query = useAbsenceFinancialEvidence([assignmentId]);
+  const evidence = query.data?.[assignmentId];
+  if (query.isError) return <span className="text-xs text-muted-foreground">Invoice effect unavailable</span>;
+  if (!evidence) return <span className="text-xs text-muted-foreground">Loading invoice effect…</span>;
+  if (!evidence.treatment) return null;
+  if (evidence.adjustment?.status === 'failed') {
+    return <Link className="text-xs underline" href="/billing/adjustments">Billing needs review</Link>;
+  }
+  if (evidence.adjustment) {
+    return <span className="text-xs text-muted-foreground">
+      {evidence.adjustment.kind === 'session_charge' && evidence.adjustment.status === 'pending' ? 'Billing scheduled' : 'Billing queued'}
+    </span>;
+  }
+  const { invoice, line, credit, treatment } = evidence;
+  const documentLabel = credit ? 'View credit note' : line?.line_kind === 'restoration_charge' ? 'View restoration invoice' : undefined;
+  if (documentLabel && invoice) {
+    return (
+      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+        <EntityActionChip entityType="invoice" entityId={invoice.id} label={documentLabel} onClick={() => openAdminInvoiceModal(invoice.id)} />
+        <span>{formatCurrency(credit?.amount_cents ?? line?.amount_cents ?? 0, invoice.currency)}</span>
+      </div>
+    );
+  }
+  return <span className="text-xs text-muted-foreground">
+    {attended && treatment === 'credit' ? 'Original payable · attended' :
+      treatment === 'charge' ? 'Original charge retained' :
+      invoice ? 'No credit note recorded' : 'Original charge skipped'}
+  </span>;
+}

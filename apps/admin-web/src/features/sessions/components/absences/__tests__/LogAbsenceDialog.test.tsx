@@ -2,204 +2,126 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react';
 import { LogAbsenceDialog } from '../LogAbsenceDialog';
 
-const mutateAsync = jest.fn();
-
-const mockStudent = {
-  id: 'student-1',
-  first_name: 'Alex',
-  last_name: 'Student',
+const mockMutate = jest.fn();
+const mockStudent = { id: 'student-1', first_name: 'Alex', last_name: 'Student' };
+const mockSession = { id: 'session-1', sessionsStudentsId: 'assignment-1', assignmentUpdatedAt: '2026-12-01T12:00:00Z' };
+const mockHomework = { id: 'homework-1', type: 'HOMEWORK_HELP', long_name: 'Homework Help' };
+const mockSavedSession = {
+  ...mockSession, originalBillingTreatment: 'charge', plannedAbsence: true, replacement: mockHomework,
 };
+let mockExisting = false;
 
-const mockSession = {
-  id: 'session-1',
-  sessionsStudentsId: 'assignment-1',
-};
-
-jest.mock('../../../hooks', () => ({
-  useStudentFutureSessions: () => ({ data: [mockSession], isLoading: false }),
-  useLogAbsences: () => ({ mutateAsync }),
+jest.mock('../../../hooks/useAbsences', () => ({
+  useStudentFutureSessions: () => ({ data: mockExisting ? [] : [mockSession], isLoading: false }),
+  useLogAbsences: () => ({ mutateAsync: mockMutate }),
 }));
-
 jest.mock('../../../hooks/useAbsenceInitialData', () => ({
-  useMissingStudentSession: () => ({ data: null }),
+  useMissingStudentSession: () => ({ data: mockExisting ? mockSavedSession : null }),
   useInitialStudentForAbsence: () => ({ data: mockStudent }),
 }));
-
+jest.mock('../../../hooks/useIndependentAbsenceData', () => ({
+  useAbsenceFinancialEvidence: () => ({ data: { 'assignment-1': {} }, isSuccess: true }),
+  useAbsenceReplacementOptions: () => ({ sessions: [mockHomework], loading: false, error: null }),
+}));
 jest.mock('@/features/students/hooks', () => ({
-  useStudentsSearchForAbsence: () => ({
-    data: { students: [], total: 0 },
-    isLoading: false,
-  }),
+  useStudentsSearchForAbsence: () => ({ data: { students: [mockStudent] } }),
 }));
-
-jest.mock('@/shared/components', () => ({
+jest.mock('@/shared/components/dialog-shell', () => ({
   AdminDialogShell: ({
-    children,
-    footer,
-    title,
-    subtitle,
-    closeDisabled,
-    onClose,
+    children, footer, title, subtitle, closeDisabled, onClose,
   }: {
-    children: ReactNode;
-    footer: ReactNode;
-    title: string;
-    subtitle: string;
-    closeDisabled?: boolean;
-    onClose: () => void;
+    children: ReactNode; footer: ReactNode; title: string; subtitle: string; closeDisabled?: boolean; onClose(): void;
   }) => (
-    <div>
-      <button disabled={closeDisabled} onClick={onClose}>Close</button>
-      <h1>{title}</h1>
-      <p>{subtitle}</p>
-      {children}
-      {footer}
+    <div><button type="button" disabled={closeDisabled} onClick={onClose}>Close</button>
+      <h1>{title}</h1><p>{subtitle}</p>{children}{footer}
     </div>
   ),
 }));
-
-jest.mock('@/shared/components/StudentCard', () => ({
-  StudentCard: () => <div>Student</div>,
+jest.mock('@/shared/components/EntityActionChip', () => ({
+  EntityActionChip: ({ label }: { label: string }) => <span>{label}</span>,
 }));
-
-jest.mock('../AbsenceSessionSelector', () => ({
-  AbsenceSessionSelector: () => <div>Sessions</div>,
-}));
-
-jest.mock('../AbsenceBulkActionSelector', () => ({
-  AbsenceBulkActionSelector: ({
-    onDecisionsChange,
-  }: {
-    onDecisionsChange: (decisions: Array<{ sessionId: string; action: 'credit' }>) => void;
-  }) => (
-    <button onClick={() => onDecisionsChange([{ sessionId: 'session-1', action: 'credit' }])}>
-      Choose credit
-    </button>
+jest.mock('../../SessionSelect', () => ({
+  SessionSelect: ({ onValueChange }: { onValueChange(value: typeof mockHomework): void }) => (
+    <button type="button" onClick={() => onValueChange(mockHomework)}>Choose Homework Help</button>
   ),
 }));
-
+jest.mock('../AbsenceReview', () => ({ AbsenceReview: () => <p>Calendar and invoice review</p> }));
 jest.mock('../AbsenceMessageScreen', () => ({
-  AbsenceMessageScreen: ({
-    billingWarning,
-    billingStatus,
-  }: {
-    billingWarning?: string;
-    billingStatus?: string;
-  }) => (
-    <div>
-      Message {billingWarning}
-      <span data-testid="billing-status">{billingStatus}</span>
-    </div>
-  ),
+  AbsenceMessageScreen: ({ billingWarning }: { billingWarning?: string }) => <p>{billingWarning ?? 'Absence saved'}</p>,
+}));
+jest.mock('@altitutor/ui', () => ({
+  ...jest.requireActual('@altitutor/ui'),
+  Select: ({ children, value, onValueChange }: { children: ReactNode; value: string; onValueChange(next: string): void }) =>
+    <select value={value} onChange={(event) => onValueChange(event.target.value)}>{children}</select>,
+  SelectTrigger: () => null,
+  SelectContent: ({ children }: { children: ReactNode }) => children,
+  SelectItem: ({ children, value }: { children: ReactNode; value: string }) => <option value={value}>{children}</option>,
 }));
 
-describe('LogAbsenceDialog', () => {
-  beforeEach(() => {
-    mutateAsync.mockReset();
-    mutateAsync.mockResolvedValue({ success: true });
-  });
+function open() {
+  render(<LogAbsenceDialog isOpen onClose={jest.fn()} staffId="staff-1" initialStudentId="student-1" initialSessionId="session-1" />);
+}
 
-  it('shows only an optional internal note and submits a stable internal reason category', async () => {
-    render(
-      <LogAbsenceDialog
-        isOpen
-        onClose={jest.fn()}
-        staffId="staff-1"
-        initialStudentId="student-1"
-        initialSessionId="session-1"
-      />,
-    );
+function pickHomeworkAndReview() {
+  expect(screen.getByRole('radio', { name: 'Book a replacement' })).toBeChecked();
+  fireEvent.click(screen.getByRole('button', { name: 'Choose Homework Help' }));
+  const billing = screen.getAllByRole('combobox')[1];
+  fireEvent.change(billing, { target: { value: 'charge' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+  expect(screen.getByText('Calendar and invoice review')).toBeInTheDocument();
+}
 
-    await screen.findByRole('heading', { name: 'Process Absences' });
+beforeEach(() => {
+  mockExisting = false;
+  mockMutate.mockReset().mockResolvedValue({ success: true });
+});
 
-    expect(screen.queryByText('Approved absence')).not.toBeInTheDocument();
-    expect(screen.queryByText('Extended absence')).not.toBeInTheDocument();
-    expect(screen.queryByText('Admin discretion')).not.toBeInTheDocument();
-
-    fireEvent.change(screen.getByLabelText('Internal note (optional)'), {
-      target: { value: 'Parent called before class' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Choose credit' }));
-
-    await waitFor(() => expect(screen.getByRole('button', { name: /Confirm All Actions/ })).toBeEnabled());
-    fireEvent.click(screen.getByRole('button', { name: /Confirm All Actions/ }));
-
-    await waitFor(() => {
-      expect(mutateAsync).toHaveBeenCalledWith({
-        operations: [
-          {
-            student_id: 'student-1',
-            original_sessions_students_id: 'assignment-1',
-            action: 'credit',
-            target_session_id: undefined,
-          },
-        ],
-        staffId: 'staff-1',
-        reason: {
-          category: 'approved_absence',
-          note: 'Parent called before class',
-        },
-      });
-    });
-  });
-
-  it('shows staff when billing was queued for retry after the absence was saved', async () => {
-    mutateAsync.mockResolvedValueOnce({
-      success: true,
-      billing: { status: 'queued' },
-      warning: 'Absence saved; billing queued for retry.',
-    });
-
-    render(
-      <LogAbsenceDialog
-        isOpen
-        onClose={jest.fn()}
-        staffId="staff-1"
-        initialStudentId="student-1"
-        initialSessionId="session-1"
-      />,
-    );
-
-    await screen.findByRole('heading', { name: 'Process Absences' });
-    fireEvent.click(screen.getByRole('button', { name: 'Choose credit' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: /Confirm All Actions/ })).toBeEnabled());
-    fireEvent.click(screen.getByRole('button', { name: /Confirm All Actions/ }));
-
-    expect(await screen.findByText(/Absence saved; billing queued for retry\./)).toBeInTheDocument();
-    expect(screen.getByTestId('billing-status')).toHaveTextContent('queued');
+it('requires review and sends a Homework Help replacement independently of the original charge', async () => {
+  mockMutate.mockResolvedValueOnce({ success: true, billing: { status: 'queued' }, warning: 'Billing queued for retry' });
+  open();
+  pickHomeworkAndReview();
+  expect(mockMutate).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Save absence' }));
+  expect(await screen.findByText('Billing queued for retry')).toBeInTheDocument();
+  expect(mockMutate).toHaveBeenCalledWith({
+    operations: [expect.objectContaining({
+      mode: 'log', student_id: 'student-1', original_sessions_students_id: 'assignment-1',
+      target_session_id: 'homework-1', billing_treatment: 'charge', expected_updated_at: mockSession.assignmentUpdatedAt,
+    })],
+    staffId: 'staff-1',
+    reason: { category: 'approved_absence' },
   });
 });
 
+it('requires a reason when changing existing billing and retains the replacement', async () => {
+  mockExisting = true;
+  open();
+  expect(screen.getByRole('heading', { name: 'Manage absence' })).toBeInTheDocument();
+  fireEvent.change(screen.getAllByRole('combobox')[1], { target: { value: 'credit' } });
+  expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Reason for change or override'), { target: { value: 'Reviewed exception' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+  await waitFor(() => expect(mockMutate).toHaveBeenCalled());
+  expect(mockMutate.mock.calls[0][0].operations[0]).toMatchObject({
+    mode: 'edit', target_session_id: 'homework-1', billing_treatment: 'credit', reason_note: 'Reviewed exception',
+  });
+});
 
-it('shows progress and prevents repeat submissions while billing is processing', async () => {
-  mutateAsync.mockReset();
-  let finish!: (result: { success: boolean }) => void;
-  mutateAsync.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
-  render(<LogAbsenceDialog isOpen onClose={jest.fn()} staffId="staff-1" initialStudentId="student-1" initialSessionId="session-1" />);
-  await screen.findByRole('heading', { name: 'Process Absences' });
-  fireEvent.click(screen.getByRole('button', { name: 'Choose credit' }));
-  fireEvent.click(screen.getByRole('button', { name: /Confirm All Actions/ }));
-  expect(screen.getByRole('button', { name: /Processing absences/ })).toBeDisabled();
-  expect(screen.getByRole('status')).toHaveTextContent('Saving absences and applying billing changes');
-  expect(screen.getByRole('button', { name: 'Previous' })).toBeDisabled();
+it('guards a pending submission and allows retry after a failed request', async () => {
+  let finish!: (value: { success: boolean; error?: string }) => void;
+  mockMutate.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+  open();
+  pickHomeworkAndReview();
+  const save = screen.getByRole('button', { name: 'Save absence' });
+  fireEvent.click(save);
+  expect(screen.getByRole('button', { name: 'Saving…' })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Close' })).toBeDisabled();
-  expect(screen.getByLabelText('Internal note (optional)')).toBeDisabled();
-  fireEvent.click(screen.getByRole('button', { name: /Processing absences/ }));
-  expect(mutateAsync).toHaveBeenCalledTimes(1);
-  await act(async () => finish({ success: true }));
-  expect(await screen.findByText('Message')).toBeInTheDocument();
-});
-
-
-it('releases the submission lock and allows retry after a failed request', async () => {
-  mutateAsync.mockReset();
-  mutateAsync.mockRejectedValueOnce(new Error('Billing request failed'));
-  render(<LogAbsenceDialog isOpen onClose={jest.fn()} staffId="staff-1" initialStudentId="student-1" initialSessionId="session-1" />);
-  await screen.findByRole('heading', { name: 'Process Absences' });
-  fireEvent.click(screen.getByRole('button', { name: 'Choose credit' }));
-  fireEvent.click(screen.getByRole('button', { name: /Confirm All Actions/ }));
-  expect(await screen.findByText('Billing request failed')).toBeInTheDocument();
-  expect(screen.queryByRole('status')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Go Back' }));
-  expect(screen.getByRole('button', { name: /Confirm All Actions/ })).toBeEnabled();
+  fireEvent.click(save);
+  expect(mockMutate).toHaveBeenCalledTimes(1);
+  await act(async () => finish({ success: false, error: 'Billing is currently processing' }));
+  expect(screen.getByRole('alert')).toHaveTextContent('Billing is currently processing');
+  fireEvent.click(screen.getByRole('button', { name: 'Save absence' }));
+  expect(await screen.findByText('Absence saved')).toBeInTheDocument();
+  expect(mockMutate).toHaveBeenCalledTimes(2);
 });
