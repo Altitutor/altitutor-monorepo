@@ -1,5 +1,12 @@
 BEGIN;
-SELECT plan(30);
+SELECT plan(35);
+
+-- The local API seed grants more table access than production. Match production
+-- for this test transaction to exercise the authenticated cancellation.
+REVOKE UPDATE ON public.automation_message_deliveries FROM authenticated;
+SELECT ok(NOT has_any_column_privilege(
+  'authenticated', 'public.automation_message_deliveries', 'UPDATE'
+), 'Authenticated staff cannot lock automation delivery rows');
 
 INSERT INTO public.contacts (id, phone_e164, email, contact_type) VALUES
   ('f9600000-0000-4000-8000-000000000001', '+61400996901', 'scheduled-recipient@example.test', 'OTHER'),
@@ -32,6 +39,32 @@ $$, '23502', NULL, 'Broken attachment metadata aborts enqueue');
 SELECT is((SELECT count(*) FROM public.messages
   WHERE conversation_id = 'f9600000-0000-4000-8000-000000000004' AND body = 'Incomplete attachment'),
   0::bigint, 'Attachment failure leaves no message for cron to dispatch');
+SELECT set_config('scheduled_text_test.cancel', public.create_scheduled_admin_text(
+  'f9600000-0000-4000-8000-000000000005', 'Text to cancel', '+61400996902',
+  now() + interval '1 hour', '+61400996903'
+)::text, true);
+RESET ROLE;
+UPDATE public.messages SET scheduled_at = now() - interval '1 minute'
+WHERE id = current_setting('scheduled_text_test.cancel')::uuid;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', '{"role":"authenticated","sub":"10000000-0000-0000-0000-000000000001"}', true);
+WITH canceled AS (
+  UPDATE public.messages SET status = 'CANCELED'
+  WHERE id = current_setting('scheduled_text_test.cancel')::uuid AND status = 'SCHEDULED'
+  RETURNING id
+)
+SELECT is((SELECT count(*) FROM canceled), 0::bigint, 'A Student cannot cancel an admin text');
+SELECT set_config('request.jwt.claims', '{"role":"authenticated","sub":"00000000-0000-0000-0000-000000000001"}', true);
+WITH canceled AS (
+  UPDATE public.messages SET status = 'CANCELED'
+  WHERE id = current_setting('scheduled_text_test.cancel')::uuid AND status = 'SCHEDULED'
+  RETURNING id
+)
+SELECT is((SELECT id FROM canceled), current_setting('scheduled_text_test.cancel')::uuid,
+  'An active Admin can cancel a scheduled text without delivery ledger write privileges');
+SELECT is((SELECT scheduled_message_at FROM public.conversations WHERE id = 'f9600000-0000-4000-8000-000000000005'),
+  NULL::timestamptz, 'Canceling the only scheduled text clears the conversation projection');
+
 SELECT set_config('scheduled_text_test.message', public.create_scheduled_admin_text(
   'f9600000-0000-4000-8000-000000000004', 'Scheduled via Admin', 'scheduled-recipient@example.test',
   now() + interval '1 hour', '+61400996903',
@@ -153,6 +186,10 @@ SELECT is((
   SELECT count(*) FROM net.http_request_queue
   WHERE convert_from(body, 'UTF8')::jsonb->>'messageId' = 'f9600000-0000-4000-8000-000000000007'
 ), 0::bigint, 'Cron leaves a future text out of the request queue');
+SELECT is((
+  SELECT count(*) FROM net.http_request_queue
+  WHERE convert_from(body, 'UTF8')::jsonb->>'messageId' = current_setting('scheduled_text_test.cancel')
+), 0::bigint, 'Cron leaves a canceled text out of the request queue even after its due time');
 INSERT INTO private.scheduled_text_dispatch_requests (request_id) VALUES (-556);
 INSERT INTO net._http_response (id, status_code) VALUES (-556, 403);
 DO $$ BEGIN PERFORM private.dispatch_scheduled_admin_texts(); END $$;
