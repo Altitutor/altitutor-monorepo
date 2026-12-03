@@ -4,6 +4,11 @@ on:
   push:
     branches: [develop, main]
   workflow_dispatch:
+    inputs:
+      resume_overdue_scheduled_texts:
+        description: Enable the new production text scheduler after reviewing its overdue messages
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -241,6 +246,21 @@ jobs:
       - name: Lint remote schema (post-push)
         run: supabase db lint --linked --level error --fail-on error
 
+      - name: Synchronize scheduled text dispatcher authentication
+        if: ${{ contains(github.event.head_commit.message, '[skip-functions]') == false }}
+        run: |
+          migration_db_url="$(node supabase/scripts/migration-database-url.mjs supabase/.temp/pooler-url)"
+          dispatch_secret="$(PGPASSWORD="$SUPABASE_DB_PASSWORD" psql "$migration_db_url" \
+            --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align \
+            --command="SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'scheduled_text_dispatch_secret'")"
+          if [[ ! "$dispatch_secret" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "Scheduled text dispatcher secret is missing or invalid." >&2
+            exit 1
+          fi
+          echo "::add-mask::$dispatch_secret"
+          supabase secrets set --project-ref "$SUPABASE_PROJECT_ID" \
+            SCHEDULED_TEXT_DISPATCH_SECRET="$dispatch_secret"
+
       - name: Deploy edge functions (if any)
         if: ${{ contains(github.event.head_commit.message, '[skip-functions]') == false }}
         run: |
@@ -255,6 +275,16 @@ jobs:
               supabase functions deploy --no-verify-jwt "$fn" --project-ref "$SUPABASE_PROJECT_ID"
             done
           fi
+
+      - name: Schedule admin text dispatcher
+        if: ${{ contains(github.event.head_commit.message, '[skip-functions]') == false }}
+        env:
+          ALLOW_OVERDUE_TEXTS: ${{ github.ref_name != 'main' || inputs.resume_overdue_scheduled_texts == true }}
+        run: |
+          migration_db_url="$(node supabase/scripts/migration-database-url.mjs supabase/.temp/pooler-url)"
+          PGPASSWORD="$SUPABASE_DB_PASSWORD" psql "$migration_db_url" --set=ON_ERROR_STOP=1 \
+            --set=allow_overdue="$ALLOW_OVERDUE_TEXTS" \
+            --file=supabase/scripts/activate-scheduled-text-dispatch.sql
 
       - name: Schedule mobile push dispatcher
         run: |

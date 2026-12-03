@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(27);
+SELECT plan(30);
 
 INSERT INTO public.contacts (id, phone_e164, email, contact_type) VALUES
   ('f9600000-0000-4000-8000-000000000001', '+61400996901', 'scheduled-recipient@example.test', 'OTHER'),
@@ -137,6 +137,28 @@ UPDATE public.messages SET status = 'DELIVERED', status_updated_at = now()
 WHERE id = 'f9600000-0000-4000-8000-000000000009';
 SELECT is((SELECT last_message_id FROM public.conversations WHERE id = 'f9600000-0000-4000-8000-000000000005'),
   'f9600000-0000-4000-8000-000000000010'::uuid, 'Late ordinary delivery updates preserve the newer inbound conversation tip');
+
+-- The test transaction rolls back the pg_net queue before it can send anything.
+SELECT set_config('app.settings.supabase_url', 'https://scheduled-dispatch.example.test', true);
+INSERT INTO public.messages (id, conversation_id, direction, status, body, from_number_e164, to_number_e164, scheduled_at)
+VALUES ('f9600000-0000-4000-8000-000000000011', 'f9600000-0000-4000-8000-000000000005',
+  'OUTBOUND', 'SCHEDULED', 'Due for cron', '+61400996903', '+61400996902', now() - interval '1 minute');
+DO $$ BEGIN PERFORM private.dispatch_scheduled_admin_texts(); END $$;
+SELECT is((
+  SELECT count(*) FROM net.http_request_queue
+  WHERE convert_from(body, 'UTF8')::jsonb->>'messageId' = 'f9600000-0000-4000-8000-000000000011'
+    AND headers ? 'x-scheduled-text-dispatch' AND NOT headers ? 'Authorization'
+), 1::bigint, 'Cron sends the scoped credential on a due scheduled text');
+SELECT is((
+  SELECT count(*) FROM net.http_request_queue
+  WHERE convert_from(body, 'UTF8')::jsonb->>'messageId' = 'f9600000-0000-4000-8000-000000000007'
+), 0::bigint, 'Cron leaves a future text out of the request queue');
+INSERT INTO private.scheduled_text_dispatch_requests (request_id) VALUES (-556);
+INSERT INTO net._http_response (id, status_code) VALUES (-556, 403);
+DO $$ BEGIN PERFORM private.dispatch_scheduled_admin_texts(); END $$;
+SELECT is((
+  SELECT count(*) FROM private.scheduled_text_dispatch_requests WHERE request_id = -556
+), 0::bigint, 'Cron consumes a rejected response after counting it as a dispatch failure');
 
 SELECT * FROM finish();
 ROLLBACK;

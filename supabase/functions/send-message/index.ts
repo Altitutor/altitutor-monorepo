@@ -17,10 +17,15 @@ const cors = {
 };
 
 async function authorize(request: Request): Promise<number> {
+  const scheduledCredential = request.headers.get("x-scheduled-text-dispatch");
+  if (scheduledCredential !== null) {
+    const secret = Deno.env.get("SCHEDULED_TEXT_DISPATCH_SECRET");
+    return secret && scheduledCredential === secret ? 200 : 401;
+  }
   const token = /^Bearer (.+)$/i.exec(request.headers.get("Authorization") ?? "")?.[1];
-  if (!token) return 401;
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (serviceKey && token === serviceKey) return 200;
+  if (serviceKey && (token === serviceKey || request.headers.get("apikey") === serviceKey)) return 200;
+  if (!token) return 401;
   const url = Deno.env.get("SUPABASE_URL");
   const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
   if (!url || !anonKey) return 503;
@@ -262,6 +267,7 @@ serveWithSentry("send-message", async (req: Request, sentry) => {
   let messageId: string | undefined;
   let canMarkFailed = false;
   let dispatchLoaded = false;
+  const scheduledRequest = req.headers.has("x-scheduled-text-dispatch");
 
   try {
     const access = await authorize(req);
@@ -292,6 +298,9 @@ serveWithSentry("send-message", async (req: Request, sentry) => {
 
     // Load all required data
     const data = await loadMessageSendData(supabase, messageId);
+    if (scheduledRequest && !data.message.scheduled_at) {
+      return Response.json({ error: "Scheduled text required" }, { headers: cors, status: 403 });
+    }
     dispatchLoaded = true;
     console.log("[send-message] Loaded data", {
       messageId: data.message.id,
@@ -374,7 +383,7 @@ serveWithSentry("send-message", async (req: Request, sentry) => {
     console.error("[send-message] Error", msg);
 
     // Best effort: if we have messageId (captured before error), mark message as failed
-    if (messageId && (canMarkFailed || !dispatchLoaded)) {
+    if (messageId && (canMarkFailed || (!scheduledRequest && !dispatchLoaded))) {
       try {
         const supabase = createSupabaseClient();
         if (canMarkFailed) {
