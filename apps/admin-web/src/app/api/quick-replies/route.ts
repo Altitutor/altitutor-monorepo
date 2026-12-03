@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getAdminAiClient } from "@/features/admin-ai/server/settings";
 import { effectiveQuickReplySettings, quickReplyChannel } from "@/features/quick-replies/settings";
 import { formatQuickReply } from "@/features/quick-replies/voice";
-import { getQuickReplySettings } from "@/features/quick-replies/server/settings";
+import { getQuickReplySettings, resolveQuickReplyProfile } from "@/features/quick-replies/server/settings";
 import { emptySuggestions, reviewSuggestions } from "@/features/quick-replies/suggestions";
 import { loadQuickReplyContext } from "@/features/quick-replies/server/context";
 import { reconcileFollowThrough } from "@/features/quick-replies/server/follow-through";
@@ -57,12 +57,13 @@ export async function POST(request: Request) {
     if (settingsRevision && configuration.revision !== settingsRevision) {
       return NextResponse.json({ error: "Quick reply settings changed." }, { status: 409, headers });
     }
-    const { enabled, model } = configuration[channel];
+    const { enabled, modelProfileId } = configuration[channel];
     if (!enabled) return NextResponse.json(emptySuggestions, { headers });
-    const context = await loadQuickReplyContext(db, target);
+    const selection = await resolveQuickReplyProfile(db, modelProfileId).catch(() => null);
+    const context = await loadQuickReplyContext(db, target, Boolean(selection));
     if (!context) return NextResponse.json(emptySuggestions, { headers });
     const scope = JSON.stringify([target.kind, target.id]);
-    const interpretation = await interpretThread(context, draft, { channel, model }, (input, generate) => generateOnce(scope, input, generate));
+    const interpretation = await interpretThread(context, draft, { channel, selection }, (input, generate) => generateOnce(scope, input, generate));
     const suggestions = reviewSuggestions(context, interpretation);
     const awaitingReply = context.messages.at(-1)?.direction === "inbound";
     suggestions.reply = !draft && includeReply && awaitingReply && suggestions.reply
