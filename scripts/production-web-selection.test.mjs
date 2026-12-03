@@ -23,6 +23,15 @@ test("selects just the changed web app", () => {
   assert.deepEqual(apps(planProductionWebRelease(work)), ["tutor-web"]);
 });
 
+test("engineering Markdown does not trigger additional production web builds", () => {
+  const docs = ["CONTEXT.md", "README.md", "docs/adr/0001-example.md", "docs/agents/validation-delivery.md"];
+  assert.deepEqual(apps(planProductionWebRelease({ ...work, changedFiles: () => docs })), []);
+  assert.deepEqual(apps(planProductionWebRelease({
+    ...work,
+    changedFiles: () => [...work.changedFiles(), ...docs],
+  })), ["tutor-web"]);
+});
+
 test("selects no web build for independent native changes", () => {
   assert.deepEqual(apps(planProductionWebRelease({
     ...work,
@@ -47,6 +56,8 @@ test("selects all apps for shared, database, release tooling or unknown inputs",
     "scripts/sync-email-assets.mjs",
     "pnpm-lock.yaml",
     "unknown-build-input.txt",
+    "docs/agents/example.json",
+    "docs/unclassified.md",
   ]) {
     assert.deepEqual(apps(planProductionWebRelease({
       ...work,

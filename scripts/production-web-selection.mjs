@@ -32,6 +32,10 @@ export function planProductionWebRelease({
 
   const affected = new Set();
   for (const file of files) {
+    // These engineering documents are outside the deployed web content.
+    if (file === "CONTEXT.md" || file === "README.md" || /^docs\/(?:adr|agents)\/.+\.md$/u.test(file)) {
+      continue;
+    }
     const web = PRODUCTION_WEB.find(({ app }) => file.startsWith(`apps/${app}/`));
     if (web) {
       affected.add(web.app);
