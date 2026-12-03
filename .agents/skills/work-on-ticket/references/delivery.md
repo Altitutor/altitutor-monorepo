@@ -1,5 +1,27 @@
 # Linear progression and develop delivery
 
+## Linear workpad
+
+For manual tickets, maintain one short, editable **Workpad** section in the
+issue description. At claim, record the owner, UTC claim time and next action.
+Add the branch, checkout or PR once known. Update it when ownership, the
+candidate under verification, or the next action changes materially. For paused
+work, include the specific blocker or pending decision and the resume condition.
+Keep the issue's scope and acceptance criteria in the issue body.
+
+Use Linear status and history for transitions and link the canonical GitHub
+records for the PR, checks, queue and merge. Use comments for material decisions,
+changed verification results, blockers or a delivery summary when the workpad
+and linked records do not capture the durable evidence. Record each item once.
+Keep the required experiential evidence in Linear and link to it from the
+workpad if it needs a separate comment or attachment.
+
+Keep routine commands, process logs and resource inventory in the task's
+runtime manifests or ownership record. If another session needs them to resume
+or clean up safely, record the exact identifiers or a durable pointer in the
+workpad. Preserve required approval and recovery evidence. At delivery, replace
+the active claim with the outcome, evidence links and any remaining action.
+
 ## Link and reconcile status
 
 Use the connected Linear tools under `docs/agents/issue-tracker.md`. A matching
@@ -27,10 +49,9 @@ otherwise make the corresponding Linear update yourself and read it back:
 | All merge gates below satisfied; invocation's develop authorization recorded for this PR/head | Merging |
 | Verified merged into develop | In QA |
 
-Record which transitions were native versus manual. Resolve actual state names
-from the team if they differ. Apply transitions only to the work delivered by
-this PR; an unresolved acceptance criterion leaves its ticket open. `Done`
-belongs to the separately verified main-inclusion rule, not a develop merge.
+Resolve actual state names from the team if they differ. Apply transitions
+only to the work delivered by this PR. Leave tickets with unresolved acceptance
+criteria open. Use `Done` after verified main inclusion.
 
 ## Review and shipping gate
 
@@ -64,9 +85,8 @@ or checks remain, then mark ready and reconcile In Review.
 
 Invocation of this skill is Matthew's authorization for this workflow's
 develop merge once decisions, acceptance criteria, review and checks are
-complete. Record that authorization with the PR/base/head and risk in Linear;
-it supersedes older general instructions to ask again for each develop merge
-within this invocation's selected scope. Respect any newer, ticket-specific
+complete. Add one line to the workpad with that authorization, PR/base/head
+and merge risk. This authorization applies to the selected tickets. Respect any newer, ticket-specific
 hold or outstanding human decision. An answered design question clears that
 question only; verify the final implementation's acceptance before merging.
 
@@ -83,10 +103,10 @@ or substantive changes
 with corresponding checks/review. Use normal protected-branch permissions;
 report the concrete missing review/check/permission if GitHub rejects delivery.
 
-Read the merged PR and issue states back. Publish merge SHA, exact checks,
-acceptance evidence and any remaining QA; reconcile In QA. Continue through
-cleanup before reporting delivery. Develop delivery remains separate from main,
-deployment and production verification.
+Read the merged PR and issue states back, then reconcile In QA. Link the merge
+and exact checks and capture acceptance evidence and remaining QA in the
+delivery update. Continue through cleanup before reporting delivery. Develop
+delivery remains separate from main, deployment and production verification.
 
 ## Cleanup
 
@@ -129,10 +149,10 @@ insufficient. Use existing lifecycle tools during this ticket run.
    resources belonging to other tasks stay outside this cleanup.
 5. **Verify and record.** Read back worktree registration and pool state; verify
    recorded resource paths/processes against the captured shutdown receipts.
-   Record stopped/removed resources and each retained path with its reason,
-   owner and next action in Linear; include the commands/results and
-   delivered PR/head/merge. Treat a guard refusal as a cleanup blocker, keeping
-   the resource and reporting cleanup pending alongside successful delivery.
+   Summarize successful cleanup in the delivery update. For every retained
+   resource, record its path or identifier, reason, owner and next action in the
+   workpad. Link recovery evidence when needed. Treat a guard refusal as a
+   cleanup blocker, keeping the resource and reporting cleanup pending.
    The repository's Git default can be `main`: a pruning tool's refusal is not
    permission to bypass its guards for work delivered to `develop`. Retry this
    task's recorded incomplete cleanup on resume before allocating replacements.

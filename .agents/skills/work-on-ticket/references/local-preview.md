@@ -12,28 +12,28 @@ Inspect the current repository and worktrees; preserve existing changes and
 claims. Fetch `origin/develop`. When acquiring a Treehouse lease, read
 `treehouse get --help` for the installed
 version. Reuse the repository's existing durable pool. If access or isolation
-requires another pool, choose a permitted durable location and record its root
-and reason in Linear. Keep source checkouts outside OS temporary directories;
-resume an existing checkout in place rather than moving it or replacing its
-lease. Use a durable noninteractive lease with this chat's identity:
+requires another pool, choose a permitted durable location and keep its root
+and reason with the checkout ownership record. Keep source checkouts outside OS
+temporary directories. Resume an existing checkout in place and retain its lease. Use a durable noninteractive lease with this chat's identity:
 
 ```sh
 treehouse get --lease --json --base develop -b codex/dev-123-short-topic --lease-holder "<chat-id>:DEV-123"
 ```
 
 For a coherent group, include each ID in the branch, for example
-`codex/dev-123-dev-124-short-topic`. Record the pool root, checkout path, branch,
-lease ID and holder in the Linear workpad. Verify its top level, checked-out
+`codex/dev-123-dev-124-short-topic`. Keep the pool root, checkout path, branch,
+lease ID and holder in the ownership record. Verify its top level, checked-out
 branch and base SHA against freshly fetched `origin/develop` before
 editing. Run all further tools with that working directory: a `cd` in one shell
 call does not move later tool calls. If Treehouse is unavailable, create an
 ordinary local Git worktree on that base and record its lifecycle instead.
 
-As resources are created, extend that workpad with their ownership references:
-runtime/control/log paths, tracked process sessions, agent-owned browser
-sessions/profiles, and temporary artifact directories. Use the existing runtime
-manifests as proof; keep credentials out of the workpad. Group ad-hoc artifacts
-in one task-owned directory and record test-generated directories separately.
+Keep runtime/control/log paths, tracked process sessions, owned browser
+sessions/profiles, and artifact directories with the existing runtime manifests
+or checkout ownership record. Put recovery details in the workpad only when
+needed to resume or clean up safely. Keep credentials out of Linear. Group
+ad-hoc artifacts in one task-owned directory and record test-generated
+directories separately.
 
 ## Isolate the runtime
 

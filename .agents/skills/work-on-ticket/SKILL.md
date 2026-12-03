@@ -29,8 +29,9 @@ connected workspace/team, then fetch every selected issue's full description,
 comments, relations, and attachments. Resolve stale claims and blockers before
 taking over. Preserve completed/canceled work and the documented Icebox policy.
 
-Record scope, acceptance criteria, owner, UTC claim time, branch/worktree and
-next action in Linear. Group tickets only when they form one coherent change;
+Confirm scope and checkable acceptance criteria in the issue. Claim the work
+using the [Linear workpad](references/delivery.md#linear-workpad) for the rest
+of the run. Group tickets only when they form one coherent change;
 otherwise give each its own worktree/branch and delivery gates. **Ready:** every
 selected ticket has a known disposition and the active work is claimed.
 
@@ -41,7 +42,7 @@ identifies Codex Cloud, use its runtime guidance and confirm the selected
 environment with Cloud Environment status if available. For local execution,
 inspect the current repository, worktrees and available tools. If the host is
 unclear, establish where commands and interactive tools run before provisioning.
-Record the executor and checkout identity in Linear.
+Add the executor and verified checkout identity to the workpad.
 
 Follow [local-preview.md](references/local-preview.md) for checkout ownership,
 isolated runtime setup and human previews on either host. Classify whether the
@@ -85,8 +86,8 @@ Run focused tests, lint and type checks for the changed behavior before each
 coherent implementation commit. Resolve failures, then commit only this work
 with the issue reference. Use the validation profiles and evidence rules in
 [`validation-delivery.md`](../../../docs/agents/validation-delivery.md) for shared
-changes, integration updates and full local reproduction. Publish the exact
-candidate and validation scope in Linear.
+changes, integration updates and full local reproduction. Pin the candidate
+and link the available validation evidence when handing it off.
 
 **Ready:** the agreed behavior is implemented, meaningful checks pass, and the
 commits cover only the selected work.
