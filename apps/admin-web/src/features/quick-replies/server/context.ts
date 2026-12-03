@@ -229,7 +229,7 @@ async function readEnquiry(db: AdminClient, source: Source | null, thread: Threa
   return { eligible: true, journeyId, trialBooked: journeyId ? await hasBookedTrial(db, journeyId) : false };
 }
 
-export async function loadQuickReplyContext(db: AdminClient, target: ThreadTarget) {
+export async function loadQuickReplyContext(db: AdminClient, target: ThreadTarget, includeProcedures: boolean) {
   const thread = target.kind === "email" ? await emailThread(target) : await messageThread(db, target);
   if (!thread) return null;
   const incoming = thread.messages.findLast(({ direction }) => direction === "inbound");
@@ -241,7 +241,7 @@ export async function loadQuickReplyContext(db: AdminClient, target: ThreadTarge
   const [sessions, enquiry, procedures] = await Promise.all([
     studentSessions(db, students, at),
     readEnquiry(db, source, thread, students),
-    process.env.ADMIN_QUICK_REPLIES_OPENAI_API_KEY ? readQuickReplyProcedures(db) : [],
+    includeProcedures ? readQuickReplyProcedures(db) : [],
   ]);
   const proximity = (value: string) => Math.abs(Date.parse(value) - at.valueOf());
   sessions.sort((a, b) => proximity(a.startsAt) - proximity(b.startsAt) || a.id.localeCompare(b.id));

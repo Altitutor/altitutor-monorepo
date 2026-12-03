@@ -1,8 +1,9 @@
 /** @jest-environment node */
 import { createOpenAI } from '@ai-sdk/openai';
-import { isStepCount, tool, ToolLoopAgent } from 'ai';
+import { isStepCount, Output, streamText, tool, ToolLoopAgent } from 'ai';
 import { z } from 'zod';
 import { codexResponsesFetch } from '../codex-model';
+import { interpretationSchema } from '@/features/quick-replies/suggestions';
 
 jest.mock('server-only', () => ({}));
 
@@ -81,4 +82,25 @@ it('passes Luna Max through the ChatGPT Responses connector', async () => {
   expect(answer.join('')).toBe('Ready');
   const body: unknown = JSON.parse(String(fetch.mock.calls[0]?.[1]?.body));
   expect(body).toMatchObject({ model: 'gpt-6-luna', reasoning: { effort: 'max' } });
+});
+
+it('reads structured quick replies through the stateless ChatGPT stream', async () => {
+  const output = { reply: 'Which subject?', action: null, followThrough: [] };
+  const message = { type: 'message', id: 'msg_suggestion' };
+  const fetch = jest.spyOn(globalThis, 'fetch').mockResolvedValue(events(
+    { type: 'response.output_item.added', output_index: 0, item: message },
+    { type: 'response.output_text.delta', output_index: 0, item_id: message.id, delta: JSON.stringify(output) },
+    { type: 'response.output_item.done', output_index: 0, item: message },
+    { type: 'response.completed', response: {} },
+  ));
+  const response = streamText({
+    model: createOpenAI({ apiKey: 'synthetic', fetch: codexResponsesFetch('Suggest a reply.') }).responses('gpt-6-luna'),
+    prompt: 'Fictional school enquiry',
+    output: Output.object({ schema: interpretationSchema }),
+  });
+  await expect(response.output).resolves.toEqual(output);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toMatchObject({
+    stream: true, store: false, text: { format: { type: 'json_schema' } },
+  });
 });

@@ -1,12 +1,13 @@
 /**
  * @jest-environment node
  */
-import { generateText } from "ai";
+import { generateText, streamText } from "ai";
+import { createAdminAiModel } from "@/features/admin-ai/server/model";
 import { interpretThread } from "../interpret";
 
 jest.mock("server-only", () => ({}));
-jest.mock("ai", () => ({ generateText: jest.fn(), Output: { object: (input: object) => input } }));
-jest.mock("@ai-sdk/openai", () => ({ createOpenAI: () => ({ responses: (model: string) => model }) }));
+jest.mock("ai", () => ({ generateText: jest.fn(), streamText: jest.fn(), Output: { object: (input: object) => input } }));
+jest.mock("@/features/admin-ai/server/model", () => ({ createAdminAiModel: jest.fn() }));
 
 const student = { id: "student", name: "Alice Reader" };
 const context: Parameters<typeof interpretThread>[0] = {
@@ -30,26 +31,32 @@ const context: Parameters<typeof interpretThread>[0] = {
   meetingOptions: [],
   enquiry: null,
 };
-const settings = { channel: "messages", model: "gpt-6-luna" } as const;
+const profile = {
+  id: "10000000-0000-4000-8000-000000000020",
+  name: "Shared Luna",
+  model: "gpt-6-luna",
+  temperature: 0.3,
+  max_completion_tokens: 700,
+  provider: {
+    id: "10000000-0000-4000-8000-000000000021", name: "OpenAI", base_url: "https://api.openai.com/v1",
+    provider_kind: "chat_completions", is_enabled: true, secret_env_var_name: "OPENAI_API_KEY",
+  },
+};
+const selection = { profile, kind: "openai" } as const;
+const settings = { channel: "messages", selection } as const;
 const direct: Parameters<typeof interpretThread>[3] = (_input, request) => request();
+const sdkModel = {} as NonNullable<Awaited<ReturnType<typeof createAdminAiModel>>>;
 
-let previous: string | undefined;
-beforeEach(() => { previous = process.env.ADMIN_QUICK_REPLIES_OPENAI_API_KEY; });
-afterEach(() => {
-  if (previous === undefined) delete process.env.ADMIN_QUICK_REPLIES_OPENAI_API_KEY;
-  else process.env.ADMIN_QUICK_REPLIES_OPENAI_API_KEY = previous;
-  jest.clearAllMocks();
-});
+beforeEach(() => jest.mocked(createAdminAiModel).mockResolvedValue(sdkModel));
+afterEach(() => jest.clearAllMocks());
 
 it("resolves tomorrow as an Adelaide calendar date across daylight-saving rollover", async () => {
-  delete process.env.ADMIN_QUICK_REPLIES_OPENAI_API_KEY;
-  const result = await interpretThread(context, "", settings, direct);
+  const result = await interpretThread(context, "", { ...settings, selection: null }, direct);
   expect(result.action).toMatchObject({ studentId: student.id, sessionId: "monday" });
   expect(generateText).not.toHaveBeenCalled();
 });
 
 it("uses one bounded structured call and leaves recipient addresses out of the model input", async () => {
-  process.env.ADMIN_QUICK_REPLIES_OPENAI_API_KEY = "fixture-value";
   const output = { reply: null, action: null, followThrough: [] };
   jest.mocked(generateText).mockResolvedValue({ output } as Awaited<ReturnType<typeof generateText>>);
   const result = await interpretThread({
@@ -61,7 +68,7 @@ it("uses one bounded structured call and leaves recipient addresses out of the m
   expect(generateText).toHaveBeenCalledTimes(1);
   const request = jest.mocked(generateText).mock.calls[0][0];
   expect(request).toMatchObject({
-    model: "gpt-6-luna", maxRetries: 0, maxOutputTokens: 500,
+    model: sdkModel, maxRetries: 0, maxOutputTokens: 500,
     providerOptions: { openai: { store: false, reasoningEffort: "none" } },
   });
   expect(request.tools).toBeUndefined();
@@ -70,7 +77,6 @@ it("uses one bounded structured call and leaves recipient addresses out of the m
 
 
 it("leaves an unqualified model-selected sibling unresolved", async () => {
-  process.env.ADMIN_QUICK_REPLIES_OPENAI_API_KEY = "fixture-value";
   const output = {
     reply: null, action: { kind: "absence", studentId: student.id, sessionId: "monday" }, followThrough: [],
   };
@@ -82,15 +88,40 @@ it("leaves an unqualified model-selected sibling unresolved", async () => {
 });
 
 it("keys generations by model and channel voice and asks for email paragraphs", async () => {
-  process.env.ADMIN_QUICK_REPLIES_OPENAI_API_KEY = "fixture-value";
   const output = { reply: null, action: null, followThrough: [] };
   jest.mocked(generateText).mockResolvedValue({ output } as Awaited<ReturnType<typeof generateText>>);
   const cache = jest.fn(direct);
   await interpretThread(context, "", settings, cache);
-  await interpretThread(context, "", { channel: "mail", model: "gpt-6.1-terra" }, cache);
+  const mailProfile = { ...profile, id: "10000000-0000-4000-8000-000000000022", model: "gpt-6.1-terra" };
+  await interpretThread(context, "", { channel: "mail", selection: { ...selection, profile: mailProfile } }, cache);
   const [messageRequest, mailRequest] = jest.mocked(generateText).mock.calls.map(([request]) => request);
   expect(messageRequest.system).toContain("short, conversational text reply");
   expect(mailRequest.system).toContain("email body with short paragraphs");
-  expect(mailRequest.model).toBe("gpt-6.1-terra");
+  expect(createAdminAiModel).toHaveBeenLastCalledWith(mailProfile, "openai", mailRequest.system);
   expect(cache.mock.calls[0][0]).not.toBe(cache.mock.calls[1][0]);
+});
+
+
+it("uses stateless streaming for a ChatGPT connection", async () => {
+  const output = { reply: "Which subject?", action: null, followThrough: [] };
+  jest.mocked(streamText).mockReturnValue({ output: Promise.resolve(output) } as unknown as ReturnType<typeof streamText>);
+  const result = await interpretThread(context, "", { ...settings, selection: { profile, kind: "codex" } }, direct);
+  expect(result).toEqual(output);
+  expect(createAdminAiModel).toHaveBeenCalledWith(profile, "codex", expect.stringContaining("conversational"));
+  expect(streamText).toHaveBeenCalledWith(expect.objectContaining({
+    model: sdkModel, system: undefined, maxOutputTokens: undefined,
+    providerOptions: { openai: { store: false, reasoningEffort: "none" } },
+  }));
+  expect(generateText).not.toHaveBeenCalled();
+});
+
+it("supplies the output schema in the OpenRouter prompt when the adapter uses JSON mode", async () => {
+  const output = { reply: "Which subject?", action: null, followThrough: [] };
+  jest.mocked(generateText).mockResolvedValue({ output } as Awaited<ReturnType<typeof generateText>>);
+  const result = await interpretThread(context, "", { ...settings, selection: { profile, kind: "openrouter" } }, direct);
+  expect(result).toEqual(output);
+  expect(generateText).toHaveBeenCalledWith(expect.objectContaining({
+    temperature: profile.temperature,
+    system: expect.stringContaining('"followThrough"'),
+  }));
 });

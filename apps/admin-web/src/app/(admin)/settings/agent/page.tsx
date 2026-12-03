@@ -17,26 +17,28 @@ export default async function AiSettingsPage() {
 
   const connectedCodexProviders = await getConnectedCodexProviders();
 
+  const modelOptions = profiles.flatMap(({ id, name, model, provider }) => {
+    const kind = getChatProviderKind(provider);
+    if (!kind) return [];
+    const unavailable = kind === 'codex'
+      ? (connectedCodexProviders.has(provider.id) ? null : 'Connect ChatGPT')
+      : (getChatApiKey(kind) ? null : 'API key required');
+    return [{ id, label: `${name} · ${provider.name}`, unavailable, reasoningOptions: agentReasoningOptions(kind, model) }];
+  });
+
   return (
     <div className="max-w-3xl space-y-6 p-6">
       <SettingsPageHeader title="Agent" />
       <AiSettingsForm
         settings={settings}
-        profiles={profiles.flatMap(({ id, name, model, provider }) => {
-          const kind = getChatProviderKind(provider);
-          if (!kind) return [];
-          const unavailable = kind === 'codex'
-            ? (connectedCodexProviders.has(provider.id) ? null : 'Connect ChatGPT')
-            : (getChatApiKey(kind) ? null : 'API key required');
-          return [{ id, label: `${name} · ${provider.name}`, unavailable, reasoningOptions: agentReasoningOptions(kind, model) }];
-        })}
+        profiles={modelOptions}
       />
       <p className="text-sm text-muted-foreground">
         Connect ChatGPT or manage model profiles in{' '}
         <Link className="underline" href="/settings/ai-models">Model providers</Link>.
       </p>
       {quickReplies ? (
-        <QuickReplySettingsForm settings={quickReplies} aiAvailable={Boolean(process.env.ADMIN_QUICK_REPLIES_OPENAI_API_KEY?.trim())} />
+        <QuickReplySettingsForm settings={quickReplies} profiles={modelOptions} />
       ) : (
         <p className="text-sm text-muted-foreground" role="status">Quick reply settings are temporarily unavailable.</p>
       )}
