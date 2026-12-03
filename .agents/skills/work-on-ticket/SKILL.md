@@ -1,6 +1,6 @@
 ---
 name: work-on-ticket
-description: Take selected Linear tickets from isolated local development through human feedback, verification, and a develop merge.
+description: Take selected Linear tickets from isolated local or Codex Cloud development through human feedback, verification, and a develop merge.
 disable-model-invocation: true
 ---
 
@@ -9,7 +9,7 @@ disable-model-invocation: true
 Run only when the user invokes this skill. Accept one or more Linear IDs or URLs,
 for example `$work-on-ticket DEV-123 DEV-124`.
 
-Invocation authorizes work on those tickets: local worktree/branch creation,
+Invocation authorizes work on those tickets: isolated checkout/branch creation,
 owned local database fixtures, commits, pushes, PR publication, Linear updates,
 ticket-owned cleanup, and a `develop` merge after the gates below. It authorizes
 following the routed skills, including user-invoked `grill-with-docs` and
@@ -36,14 +36,23 @@ selected ticket has a known disposition and the active work is claimed.
 
 ## 2. Isolate
 
-Follow [local-preview.md](references/local-preview.md) to lease a new worktree
-from current `origin/develop`, check out an issue-named branch, and start the
-required apps with the repository's isolated environment command. Use that path
-for every subsequent command. Link each ticket to the branch/PR and follow the
-status protocol in [delivery.md](references/delivery.md).
+Identify the executor from the active task's environment metadata. When it
+identifies Codex Cloud, use its runtime guidance and confirm the selected
+environment with Cloud Environment status if available. For local execution,
+inspect the current repository, worktrees and available tools. If the host is
+unclear, establish where commands and interactive tools run before provisioning.
+Record the executor and checkout identity in Linear.
 
-**Ready:** checkout identity is verified, selected apps answer on allocated URLs,
-and their connection settings point to the owned, migrated and seeded local DB.
+Follow [local-preview.md](references/local-preview.md) for checkout ownership,
+isolated runtime setup and human previews on either host. Classify whether the
+change affects user-facing behavior, including through APIs, data or permissions.
+Start the required apps and fixtures for user-facing journeys and whenever
+reproduction, integration or human feedback requires them. Follow the status
+protocol in [delivery.md](references/delivery.md).
+
+**Ready:** the checkout and base are verified. When an app runtime is required,
+its services answer on the allocated URLs and use the owned, migrated and seeded
+backend. Record any setup blocker and the checks it prevents.
 
 ## 3. Resolve the work
 
@@ -98,12 +107,16 @@ or a successful automated test does not answer a human question.
 
 ## 6. Verify and deliver
 
-Follow [delivery.md](references/delivery.md): assess merge risk, complete any
-missing review and required validation-plan gates, and require successful GitHub
-CI for the tested integration before merging the selected PR into `develop`.
-Use `gh-axi` for GitHub operations and
-`chrome-devtools-axi` for real-browser verification, reading their installed
-skills and current CLI help when first used.
+Apply the [experiential verification gate](references/experiential-verification.md)
+to the final candidate before declaring it ready for delivery or progressing to
+In Review. Record non-applicability and integration evidence for changes without
+user-facing impact. Recheck affected journeys if implementation or integration
+changes invalidate earlier evidence.
+
+Follow [delivery.md](references/delivery.md) for review, required validation and
+successful GitHub CI before merging the selected PR into `develop`. Use
+`gh-axi` when installed, following its skill and current help. Otherwise use the
+available authorized GitHub tooling with the same review, check and queue gates.
 
 **Ready:** the exact reviewed head is merged, merge SHA and acceptance/check
 evidence are in Linear, and tickets reflect develop delivery (`In QA`). Main

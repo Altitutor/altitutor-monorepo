@@ -23,7 +23,7 @@ otherwise make the corresponding Linear update yourself and read it back:
 | Claimed and actively diagnosing/implementing; draft or failing/pending checks | In Progress |
 | A specific human decision/test answer is needed | Awaiting Input |
 | User answered and work resumed | In Progress |
-| Final implementation/review complete; current-head checks pass | In Review |
+| Final implementation and review complete, experiential gate disposition recorded, and current-head checks pass | In Review |
 | All merge gates below satisfied; invocation's develop authorization recorded for this PR/head | Merging |
 | Verified merged into develop | In QA |
 
@@ -71,13 +71,15 @@ hold or outstanding human decision. An answered design question clears that
 question only; verify the final implementation's acceptance before merging.
 
 Refresh the PR and `develop`: require the expected repository, base `develop`,
-reviewed source head, completed human checkpoints, successful required CI,
-required GitHub approvals, and merge eligibility. Follow the queue admission
+reviewed source head, completed human checkpoints, the recorded experiential
+verification disposition, successful required CI, required GitHub approvals,
+and merge eligibility. Follow the queue admission
 and recovery procedure in the validation policy. When the native queue is
 enabled, enqueue the verified source head and require its merge-group checks;
 the group integration SHA is distinct from the reviewed source SHA. Otherwise
 use the documented single-owner fallback and a normal head-bound merge through
-`gh-axi`, following current CLI help. Resolve conflicts or substantive changes
+authorized GitHub tooling that supports the required checks. Resolve conflicts
+or substantive changes
 with corresponding checks/review. Use normal protected-branch permissions;
 report the concrete missing review/check/permission if GitHub rejects delivery.
 
