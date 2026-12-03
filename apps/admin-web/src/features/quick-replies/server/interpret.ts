@@ -129,13 +129,16 @@ export async function interpretThread(
     ? `${instructions}\n${voice}\nReturn a JSON object matching this schema: ${JSON.stringify(z.toJSONSchema(interpretationSchema))}`
     : `${instructions}\n${voice}`;
   const maxOutputTokens = Math.min(profile.max_completion_tokens, 500);
-  const reasoningEffort = agentReasoningOptions(kind, profile.model).includes("none") ? "none" : undefined;
+  const reasoningEffort = agentReasoningOptions(kind, profile.model)[0];
   const cacheInput = JSON.stringify([
     profile.id, profile.provider.id, kind, profile.model, profile.temperature, maxOutputTokens, system, input,
   ]);
   const interpreted = await cache(cacheInput, async () => {
     const model = await createAdminAiModel(profile, kind, system);
     if (!model) throw new Error("The quick reply model is unavailable.");
+    const providerOptions: Parameters<typeof generateText>[0]["providerOptions"] = kind === "openrouter"
+      ? { openrouter: { provider: { data_collection: "deny", zdr: true, require_parameters: true } } }
+      : { openai: { store: false, reasoningEffort } };
     const options = {
       model,
       output: Output.object({ schema: interpretationSchema }),
@@ -144,9 +147,8 @@ export async function interpretThread(
       maxOutputTokens: kind === "codex" ? undefined : maxOutputTokens,
       maxRetries: 0,
       abortSignal: AbortSignal.timeout(12_000),
-      ...(kind === "openrouter"
-        ? { temperature: profile.temperature }
-        : { providerOptions: { openai: { store: false, reasoningEffort } } }),
+      temperature: kind === "openrouter" ? profile.temperature : undefined,
+      providerOptions,
     };
     // The ChatGPT/Codex connection provides a streaming Responses endpoint.
     if (kind === "codex") {

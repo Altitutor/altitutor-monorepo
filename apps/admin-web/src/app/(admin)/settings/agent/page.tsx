@@ -38,7 +38,11 @@ export default async function AiSettingsPage() {
         <Link className="underline" href="/settings/ai-models">Model providers</Link>.
       </p>
       {quickReplies ? (
-        <QuickReplySettingsForm settings={quickReplies} profiles={modelOptions} />
+        <QuickReplySettingsForm
+          settings={quickReplies}
+          profiles={modelOptions}
+          staffModelProfileId={settings.model_profile_id}
+        />
       ) : (
         <p className="text-sm text-muted-foreground" role="status">Quick reply settings are temporarily unavailable.</p>
       )}

@@ -33,9 +33,10 @@ function ModelSelect({ name, label, selection, inheritLabel, profiles }: {
   );
 }
 
-export function QuickReplySettingsForm({ settings, profiles }: {
+export function QuickReplySettingsForm({ settings, profiles, staffModelProfileId }: {
   settings: QuickReplySettings;
   profiles: ModelOption[];
+  staffModelProfileId: string | null;
 }) {
   const queryClient = useQueryClient();
   const [{ message }, action, pending] = useActionState<QuickReplySettingsSaveState, FormData>(async (previous, form) => {
@@ -43,6 +44,11 @@ export function QuickReplySettingsForm({ settings, profiles }: {
     await queryClient.invalidateQueries({ queryKey: quickReplySettingsKey });
     return result;
   }, { revision: settings.revision, message: "" });
+
+  const staffModel = profiles.find(({ id }) => id === staffModelProfileId);
+  const staffDefaultLabel = staffModel
+    ? `Use Staff Chat default · ${staffModel.label}${staffModel.unavailable ? ` · ${staffModel.unavailable}` : ""}`
+    : staffModelProfileId ? "Use Staff Chat default · Model unavailable" : "Use Staff Chat default · No model selected";
 
   return (
     <form
@@ -66,7 +72,7 @@ export function QuickReplySettingsForm({ settings, profiles }: {
           <Label htmlFor="quick-replies-enabled">Enable quick replies</Label>
           <Switch id="quick-replies-enabled" name="enabled" defaultChecked={settings.enabled} />
         </div>
-        <ModelSelect name="default_model_profile_id" label="Default model" selection={settings.default_model_profile_id} inheritLabel="Use Staff Chat default" profiles={profiles} />
+        <ModelSelect name="default_model_profile_id" label="Default model" selection={settings.default_model_profile_id} inheritLabel={staffDefaultLabel} profiles={profiles} />
         <div className="space-y-3 border-t pt-4">
           <div className="flex items-center justify-between gap-4">
             <Label htmlFor="mail-quick-replies-enabled">Enable in Mail</Label>

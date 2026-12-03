@@ -3,8 +3,8 @@ alter table public.admin_quick_reply_settings
   add column mail_model_profile_id uuid references public.ucat_ai_generation_model_profiles(id) on delete set null,
   add column messages_model_profile_id uuid references public.ucat_ai_generation_model_profiles(id) on delete set null;
 
--- Preserve unambiguous matches on the original provider. Unmapped selections
--- inherit the configured default. Retain the old columns for rolling deploys.
+-- Preserve unambiguous overrides on the original provider. The implicit Luna
+-- default and unmapped selections inherit. Retain the old columns for rolling deploys.
 with legacy_profiles as (
   select profile.model, (array_agg(profile.id))[1] as id
   from public.ucat_ai_generation_model_profiles as profile
@@ -17,6 +17,6 @@ with legacy_profiles as (
   having count(*) = 1
 )
 update public.admin_quick_reply_settings as settings
-set default_model_profile_id = (select id from legacy_profiles where model = settings.default_model),
+set default_model_profile_id = (select id from legacy_profiles where model = settings.default_model and settings.default_model <> 'gpt-6-luna'),
     mail_model_profile_id = (select id from legacy_profiles where model = settings.mail_model),
     messages_model_profile_id = (select id from legacy_profiles where model = settings.messages_model);

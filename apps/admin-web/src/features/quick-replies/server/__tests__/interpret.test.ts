@@ -122,6 +122,7 @@ it("supplies the output schema in the OpenRouter prompt when the adapter uses JS
   expect(result).toEqual(output);
   expect(generateText).toHaveBeenCalledWith(expect.objectContaining({
     temperature: profile.temperature,
+    providerOptions: { openrouter: { provider: { data_collection: "deny", zdr: true, require_parameters: true } } },
     system: expect.stringContaining('"followThrough"'),
   }));
 });
