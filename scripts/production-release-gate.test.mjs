@@ -109,6 +109,17 @@ test("Vercel reuses type checks only after full production verification", async 
   }
 });
 
+test("Vercel caches workspace dependencies through Turbo and builds each Next.js app directly", async () => {
+  for (const app of APPS) {
+    const config = JSON.parse(await readFile(new URL(`../apps/${app}/vercel.json`, import.meta.url), "utf8"));
+    assert.equal(
+      config.buildCommand,
+      `cd ../.. && pnpm exec turbo run build --filter=${app}^... && pnpm --filter=${app} run build`,
+      app,
+    );
+  }
+});
+
 test("every main push runs the migration gate before Vercel production deploys", async () => {
   const workflow = await readFile(workflowPath, "utf8");
   const trigger = workflow.slice(workflow.indexOf("on:"), workflow.indexOf("permissions:"));

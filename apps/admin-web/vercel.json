@@ -1,6 +1,6 @@
 {
   "installCommand": "cd ../.. && pnpm install --frozen-lockfile",
-  "buildCommand": "cd ../.. && pnpm turbo run build --filter=admin-web",
+  "buildCommand": "cd ../.. && pnpm exec turbo run build --filter=admin-web^... && pnpm --filter=admin-web run build",
   "devCommand": "cd ../.. && pnpm turbo run dev --filter=admin-web",
   "git": {
     "deploymentEnabled": false
