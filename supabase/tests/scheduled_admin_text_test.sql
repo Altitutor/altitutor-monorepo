@@ -141,12 +141,12 @@ SELECT is((SELECT last_message_id FROM public.conversations WHERE id = 'f9600000
 -- The test transaction rolls back the pg_net queue before it can send anything.
 SELECT set_config('app.settings.supabase_url', 'https://scheduled-dispatch.example.test', true);
 INSERT INTO public.messages (id, conversation_id, direction, status, body, from_number_e164, to_number_e164, scheduled_at)
-VALUES ('f9600000-0000-4000-8000-000000000011', 'f9600000-0000-4000-8000-000000000005',
+VALUES ('f9600000-0000-4000-8000-000000000099', 'f9600000-0000-4000-8000-000000000005',
   'OUTBOUND', 'SCHEDULED', 'Due for cron', '+61400996903', '+61400996902', now() - interval '1 minute');
 DO $$ BEGIN PERFORM private.dispatch_scheduled_admin_texts(); END $$;
 SELECT is((
   SELECT count(*) FROM net.http_request_queue
-  WHERE convert_from(body, 'UTF8')::jsonb->>'messageId' = 'f9600000-0000-4000-8000-000000000011'
+  WHERE convert_from(body, 'UTF8')::jsonb->>'messageId' = 'f9600000-0000-4000-8000-000000000099'
     AND headers ? 'x-scheduled-text-dispatch' AND NOT headers ? 'Authorization'
 ), 1::bigint, 'Cron sends the scoped credential on a due scheduled text');
 SELECT is((
