@@ -77,6 +77,12 @@ export const settingsSections = [
     title: "Scheduling",
     items: [
       {
+        title: "Venue timezone",
+        description: "Set the default timezone for new schedules and portal calendars",
+        href: "/settings/scheduling",
+        icon: Clock,
+      },
+      {
         title: "Opening Hours",
         description: "Manage business opening hours by day of the week",
         href: "/settings/opening-hours",

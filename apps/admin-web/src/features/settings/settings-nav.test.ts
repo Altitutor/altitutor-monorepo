@@ -39,6 +39,7 @@ describe('settings navigation', () => {
       {
         title: 'Scheduling',
         items: [
+          { title: 'Venue timezone', href: '/settings/scheduling' },
           { title: 'Opening Hours', href: '/settings/opening-hours' },
           { title: 'Blockout Dates', href: '/settings/blockouts' },
           { title: 'Booking Settings', href: '/settings/booking' },

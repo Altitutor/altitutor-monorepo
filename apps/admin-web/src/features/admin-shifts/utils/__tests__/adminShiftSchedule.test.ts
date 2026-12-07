@@ -17,6 +17,7 @@ function revision(
     startTime: '09:00',
     endTime: '10:00',
     status: 'ACTIVE',
+    timezone: 'Australia/Adelaide',
     effectiveFrom,
     effectiveTo,
   };
@@ -29,7 +30,7 @@ describe('Admin shift schedule timeline', () => {
       revision('upcoming', '2026-11-18', '2026-12-31'),
     ];
 
-    expect(partitionAdminShiftScheduleTimeline(timeline, '2026-11-04')).toEqual({
+    expect(partitionAdminShiftScheduleTimeline(timeline, new Date('2026-11-04T00:00:00Z'))).toEqual({
       current: timeline[0],
       upcoming: [timeline[1]],
     });
@@ -41,7 +42,7 @@ describe('Admin shift schedule timeline', () => {
       revision('current', '2026-11-18', '2026-12-31'),
     ];
 
-    expect(partitionAdminShiftScheduleTimeline(timeline, '2026-11-18').current).toBe(timeline[1]);
+    expect(partitionAdminShiftScheduleTimeline(timeline, new Date('2026-11-18T00:00:00Z')).current).toBe(timeline[1]);
   });
 
   it('starts a change today when the current timetable is already in force', () => {
@@ -73,6 +74,7 @@ describe('Admin shift schedule timeline', () => {
       startDate: '2026-01-01',
       endDate: '2026-12-31',
       effectiveFrom: '2026-11-18',
+      timezone: 'Australia/Brisbane',
     })).toEqual({
       admin_shift_id: 'shift-1',
       day_of_week: 2,
@@ -82,7 +84,7 @@ describe('Admin shift schedule timeline', () => {
       start_date: '2026-01-01',
       end_date: '2026-12-31',
       effective_from: '2026-11-18',
-      timezone: 'Australia/Adelaide',
+      timezone: 'Australia/Brisbane',
     });
   });
 });

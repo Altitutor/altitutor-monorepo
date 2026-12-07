@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { Tables } from '@altitutor/shared';
+import { DEFAULT_VENUE_TIMEZONE, schedulingDateKey, type Tables } from '@altitutor/shared';
 import { Badge } from '@altitutor/ui';
 import { SearchableSelect } from '@altitutor/ui';
 import { DurationPicker, TimePicker, addMinutesToTime, durationMinutesBetween, shiftStartKeepingDuration } from '@altitutor/ui';
@@ -20,7 +20,6 @@ import {
 } from '../../../hooks/useAdminShiftsQuery';
 import type { AdminShiftSchedulePlan, AdminShiftScheduleProposal, StoredAdminShiftSchedule } from '../../../types/schedule';
 import {
-  adelaideCalendarDate,
   buildAdminShiftScheduleProposal,
   partitionAdminShiftScheduleTimeline,
   resolveAdminShiftBounds,
@@ -70,9 +69,9 @@ interface AdminShiftInfoTabProps {
   onReviewStateChange?: (state: { label: string; busy: boolean }) => void;
 }
 
-function adelaideSessionLabel(iso: string): string {
+function sessionLabel(iso: string, timezone: string): string {
   return new Date(iso).toLocaleString('en-AU', {
-    timeZone: 'Australia/Adelaide',
+    timeZone: timezone,
     weekday: 'short',
     day: 'numeric',
     month: 'short',
@@ -85,8 +84,10 @@ function adelaideSessionLabel(iso: string): string {
 function SessionChangeList({
   title,
   rows,
+  timezone,
 }: {
   title: string;
+  timezone: string;
   rows: Array<{ start_at: string; end_at: string }>;
 }) {
   if (rows.length === 0) return null;
@@ -95,7 +96,7 @@ function SessionChangeList({
       <h4 className="text-sm font-medium">{title}</h4>
       <ul className="max-h-48 space-y-1 overflow-auto rounded-md border p-3 text-sm">
         {rows.map((row) => (
-          <li key={`${row.start_at}-${row.end_at}`}>{adelaideSessionLabel(row.start_at)}</li>
+          <li key={`${row.start_at}-${row.end_at}`}>{sessionLabel(row.start_at, timezone)}</li>
         ))}
       </ul>
     </div>
@@ -131,9 +132,13 @@ export function AdminShiftInfoTab({
   onReviewStateChange,
 }: AdminShiftInfoTabProps) {
   const { data: scheduleTimeline, isLoading: isScheduleLoading } = useAdminShiftSchedule(adminShiftData.id, true);
+  const latest = scheduleTimeline?.at(-1);
+  const timezone = latest?.timezone ?? DEFAULT_VENUE_TIMEZONE;
+  const now = new Date();
+  const today = schedulingDateKey(now, timezone);
   const previewMutation = usePreviewAdminShiftSchedule();
   const applyMutation = useApplyAdminShiftSchedule();
-  const [effectiveFrom, setEffectiveFrom] = useState(adelaideCalendarDate());
+  const [effectiveFrom, setEffectiveFrom] = useState(today);
   const [proposal, setProposal] = useState<AdminShiftScheduleProposal | null>(null);
   const [plan, setPlan] = useState<AdminShiftSchedulePlan | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -151,8 +156,7 @@ export function AdminShiftInfoTab({
 
   useEffect(() => {
     if (!isEditing || isScheduleLoading || scheduleTimeline === undefined) return;
-    const bounds = resolveAdminShiftBounds(adminShiftData);
-    const latest = scheduleTimeline[scheduleTimeline.length - 1];
+    const bounds = resolveAdminShiftBounds(adminShiftData, timezone);
     form.reset({
       dayOfWeek: latest?.dayOfWeek ?? adminShiftData.day_of_week ?? 1,
       startTime: latest?.startTime ?? adminShiftData.start_time ?? '',
@@ -161,11 +165,11 @@ export function AdminShiftInfoTab({
       sessionStartDate: bounds.startDate,
       sessionEndDate: bounds.endDate,
     });
-    setEffectiveFrom(resolveAdminShiftEffectiveFrom(bounds.startDate, latest?.effectiveFrom));
+    setEffectiveFrom(resolveAdminShiftEffectiveFrom(bounds.startDate, latest?.effectiveFrom, today));
     setProposal(null);
     setPlan(null);
     setError(null);
-  }, [adminShiftData, form, isEditing, isScheduleLoading, scheduleTimeline]);
+  }, [adminShiftData, form, isEditing, isScheduleLoading, latest, scheduleTimeline, timezone, today]);
 
   useEffect(() => {
     onReviewStateChange?.({
@@ -187,6 +191,7 @@ export function AdminShiftInfoTab({
       startDate: data.sessionStartDate,
       endDate: data.sessionEndDate,
       effectiveFrom,
+      today,
     });
     if (validationError) {
       setError(validationError);
@@ -201,6 +206,7 @@ export function AdminShiftInfoTab({
       startDate: data.sessionStartDate,
       endDate: data.sessionEndDate,
       effectiveFrom,
+      timezone,
     });
     try {
       setPlan(await previewMutation.mutateAsync(nextProposal));
@@ -222,10 +228,9 @@ export function AdminShiftInfoTab({
   };
 
   const busy = isLoading || isScheduleLoading || previewMutation.isPending || applyMutation.isPending;
-  const today = adelaideCalendarDate();
   const { current: currentSchedule, upcoming: upcomingSchedules } = partitionAdminShiftScheduleTimeline(
     scheduleTimeline,
-    today
+    now
   );
 
   if (isEditing) {
@@ -397,14 +402,17 @@ export function AdminShiftInfoTab({
               </p>
             </div>
             <SessionChangeList
+              timezone={timezone}
               title="Sessions from this date"
               rows={plan.occurrences.filter((occurrence) => occurrence.action === 'CREATE' || occurrence.action === 'PRESERVE')}
             />
             <SessionChangeList
+              timezone={timezone}
               title="Sessions removed"
               rows={plan.removals.filter((removal) => removal.action === 'CANCEL')}
             />
             <SessionChangeList
+              timezone={timezone}
               title="Sessions kept"
               rows={plan.removals.filter((removal) => removal.action === 'PROTECTED')}
             />
@@ -435,7 +443,7 @@ export function AdminShiftInfoTab({
     );
   }
 
-  const bounds = resolveAdminShiftBounds(adminShiftData);
+  const bounds = resolveAdminShiftBounds(adminShiftData, timezone);
   return (
     <div className="space-y-6 pb-6 flex-1 overflow-y-auto px-1 pt-4">
       <div className="flex items-center justify-between">
@@ -483,6 +491,7 @@ export function AdminShiftInfoTab({
                   status: adminShiftData.status === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE',
                   effectiveFrom: bounds.startDate,
                   effectiveTo: bounds.endDate,
+                  timezone,
                 }}
               />
             ) : null}

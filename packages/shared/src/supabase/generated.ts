@@ -683,6 +683,7 @@ export type Database = {
           start_time: string
           status: string
           superseded_at: string | null
+          timezone: string
         }
         Insert: {
           admin_shift_id: string
@@ -696,6 +697,7 @@ export type Database = {
           start_time: string
           status: string
           superseded_at?: string | null
+          timezone?: string
         }
         Update: {
           admin_shift_id?: string
@@ -709,6 +711,7 @@ export type Database = {
           start_time?: string
           status?: string
           superseded_at?: string | null
+          timezone?: string
         }
         Relationships: [
           {
@@ -11864,6 +11867,24 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      scheduling_settings: {
+        Row: {
+          singleton: boolean
+          updated_at: string
+          venue_timezone: string
+        }
+        Insert: {
+          singleton?: boolean
+          updated_at?: string
+          venue_timezone: string
+        }
+        Update: {
+          singleton?: boolean
+          updated_at?: string
+          venue_timezone?: string
+        }
+        Relationships: []
       }
       session_billing_adjustments: {
         Row: {
@@ -29146,6 +29167,7 @@ export type Database = {
           auth_user_id: string
           created_at: string
           preferences: Json
+          scheduling_timezone: string | null
           updated_at: string
         }
         Insert: {
@@ -29153,6 +29175,7 @@ export type Database = {
           auth_user_id: string
           created_at?: string
           preferences?: Json
+          scheduling_timezone?: string | null
           updated_at?: string
         }
         Update: {
@@ -29160,6 +29183,7 @@ export type Database = {
           auth_user_id?: string
           created_at?: string
           preferences?: Json
+          scheduling_timezone?: string | null
           updated_at?: string
         }
         Relationships: []
@@ -31095,6 +31119,18 @@ export type Database = {
         }
         Relationships: []
       }
+      vscheduling_venue_timezone: {
+        Row: {
+          venue_timezone: string | null
+        }
+        Insert: {
+          venue_timezone?: string | null
+        }
+        Update: {
+          venue_timezone?: string | null
+        }
+        Relationships: []
+      }
       vstaff_flashcard_topics: {
         Row: {
           description: string | null
@@ -32975,6 +33011,21 @@ export type Database = {
           size_bytes: number | null
           storage_path: string | null
           updated_at: string | null
+        }
+        Relationships: []
+      }
+      vstudent_scheduling_timezone_preferences: {
+        Row: {
+          app_key: string | null
+          scheduling_timezone: string | null
+        }
+        Insert: {
+          app_key?: string | null
+          scheduling_timezone?: string | null
+        }
+        Update: {
+          app_key?: string | null
+          scheduling_timezone?: string | null
         }
         Relationships: []
       }
@@ -40884,6 +40935,18 @@ export type Database = {
           target_entity?: string | null
           updated_at?: string | null
           user_id?: string | null
+        }
+        Relationships: []
+      }
+      vtutor_scheduling_timezone_preferences: {
+        Row: {
+          scheduling_timezone: string | null
+        }
+        Insert: {
+          scheduling_timezone?: string | null
+        }
+        Update: {
+          scheduling_timezone?: string | null
         }
         Relationships: []
       }
@@ -50600,6 +50663,7 @@ export type Database = {
         Args: { p_session_id: string }
         Returns: boolean
       }
+      is_scheduling_timezone: { Args: { p_timezone: string }; Returns: boolean }
       is_student: { Args: never; Returns: boolean }
       is_student_peer_visible: {
         Args: { p_account_class: string; p_student_id: string }
@@ -51304,6 +51368,7 @@ export type Database = {
         }
         Returns: string
       }
+      scheduling_venue_timezone: { Args: never; Returns: string }
       search_classes_admin: {
         Args: {
           p_ascending?: boolean
