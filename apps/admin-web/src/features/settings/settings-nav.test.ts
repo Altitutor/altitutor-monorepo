@@ -40,7 +40,6 @@ describe('settings navigation', () => {
         title: 'Scheduling',
         items: [
           { title: 'Venue timezone', href: '/settings/scheduling' },
-          { title: 'Opening Hours', href: '/settings/opening-hours' },
           { title: 'Blockout Dates', href: '/settings/blockouts' },
           { title: 'Booking Settings', href: '/settings/booking' },
         ],
@@ -108,7 +107,7 @@ describe('settings navigation', () => {
     ).toEqual(['Financial', 'UCAT', 'System']);
     expect(visibleTitles('billing')).toEqual(['Billing Settings', 'UCAT billing', 'Policies']);
     expect(visibleTitles('printer')).toEqual(['Office print']);
-    expect(visibleTitles('OPENING')).toEqual(['Opening Hours']);
+    expect(visibleTitles('OPENING')).toEqual([]);
     expect(filterSettingsSections(settingsSections, '   ')).toBe(settingsSections);
     expect(filterSettingsSections(settingsSections, 'zzzz-no-match')).toEqual([]);
   });

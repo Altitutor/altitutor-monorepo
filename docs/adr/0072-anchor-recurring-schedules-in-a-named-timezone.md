@@ -13,3 +13,5 @@ The Calendar timezone is a presentation preference for a signed-in portal. Match
 Booking availability and exact slot revalidation use the same venue calendar. Dated previews show both times when the timezones differ and show both dates when an occurrence crosses midnight between zones.
 
 Trial, Subsidy and Drafting bookings require a staffed Admin Shift covering the full appointment and the configured buffer at both shift edges. The edge buffer defaults to 15 minutes and the gap between bookings has its own setting. Drafting keeps its staff capability, Subject assignment and blockout requirements. Guests select slots in venue time and see their device time on review when it differs. Booking confirmations identify the venue timezone.
+
+The Business Hours call-forwarding rule uses the full interval of an active, staffed Admin Shift. On Call routing applies outside those intervals. The voice handler switches to shift coverage before the deploy retires the Opening Hours settings and reporting view. Historical Opening Hours values move to a private rollback archive.

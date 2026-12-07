@@ -162,6 +162,22 @@ jobs:
             echo "UCAT_RESEND_CONTACT_SYNC_ENABLED must be true or false." >&2
             exit 1
           esac
+      - name: Cut over inbound calls before retiring Opening Hours
+        env:
+          SKIP_FUNCTIONS: ${{ contains(github.event.head_commit.message, '[skip-functions]') }}
+        run: |
+          migration_db_url="$(node supabase/scripts/migration-database-url.mjs supabase/.temp/pooler-url)"
+          legacy_hours="$(PGPASSWORD="$SUPABASE_DB_PASSWORD" psql "$migration_db_url" \
+            --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align \
+            --command="SELECT to_regclass('public.opening_hours') IS NOT NULL")"
+          if [[ "$legacy_hours" == t ]]; then
+            if [[ "$SKIP_FUNCTIONS" == true ]]; then
+              echo "Inbound calls must switch to staffed shifts before the Opening Hours migration." >&2
+              exit 1
+            fi
+            supabase functions deploy --no-verify-jwt twilio-voice-inbound --project-ref "$SUPABASE_PROJECT_ID"
+          fi
+
       - name: Push migrations
         timeout-minutes: 35
         # --include-all applies local migrations inserted before the remote's

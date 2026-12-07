@@ -83,12 +83,6 @@ export const settingsSections = [
         icon: Clock,
       },
       {
-        title: "Opening Hours",
-        description: "Manage business opening hours by day of the week",
-        href: "/settings/opening-hours",
-        icon: Clock,
-      },
-      {
         title: "Blockout Dates",
         description: "Manage staff unavailability dates and times",
         href: "/settings/blockouts",

@@ -1,5 +1,12 @@
 BEGIN;
 SELECT no_plan();
+SELECT ok(to_regclass('public.opening_hours') IS NULL
+  AND to_regclass('admin_reporting.opening_hours') IS NULL,
+  'opening hours is retired from the operational and reporting schemas');
+SELECT ok(NOT has_table_privilege('authenticated', 'private.retired_opening_hours', 'SELECT')
+  AND NOT has_table_privilege('service_role', 'private.retired_opening_hours', 'SELECT'),
+  'the legacy rows are only available to the database owner for recovery');
+
 UPDATE public.booking_settings SET setting_value = '0' WHERE setting_key = 'shift_edge_buffer_minutes';
 SELECT set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
@@ -10,9 +17,6 @@ INSERT INTO public.staff(id, user_id, first_name, last_name, role, status)
 VALUES
   ('bc211000-0000-4000-8000-000000000011', 'bc211000-0000-4000-8000-000000000001', 'Shift', 'One', 'ADMINSTAFF', 'ACTIVE'),
   ('bc211000-0000-4000-8000-000000000012', 'bc211000-0000-4000-8000-000000000002', 'Shift', 'Two', 'TUTOR', 'ACTIVE');
-DELETE FROM public.opening_hours;
-INSERT INTO public.opening_hours(day_of_week, start_time, end_time, is_active)
-SELECT day, '09:00'::time, '17:00'::time, true FROM generate_series(0, 6) day;
 UPDATE public.booking_settings SET setting_value = '0' WHERE setting_key = 'booking_buffer_minutes';
 
 CREATE FUNCTION pg_temp.booking_time(minutes integer) RETURNS timestamptz
@@ -76,8 +80,7 @@ SELECT throws_ok($$SELECT pg_temp.book_case('mixed-overflow', 'SUBSIDY_INTERVIEW
   'P0001', 'No staff available for this slot', 'mixed bookings cannot exceed combined capacity');
 
 UPDATE public.sessions SET status = 'INACTIVE' WHERE id IN (SELECT (result->>'session_id')::uuid FROM booked);
-DELETE FROM public.opening_hours;
-SELECT is(cardinality(pg_temp.free_staff(600)), 2, 'staffed shift windows work without configured opening hours');
+SELECT is(cardinality(pg_temp.free_staff(600)), 2, 'staffed shift windows supply capacity directly');
 SELECT is((SELECT count(*) FROM public.get_available_slots(
   current_date + 200, current_date + 200, 'TRIAL_SESSION', NULL, 30, false
 )), 4::bigint, 'the shift offers only complete duration-sized slots');

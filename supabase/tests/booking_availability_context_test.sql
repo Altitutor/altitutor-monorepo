@@ -113,9 +113,6 @@ SELECT throws_ok($$SELECT public.get_booking_available_slots(current_date+250,cu
   NULL,45,false,NULL,(SELECT id FROM other_user_hold))$$,'P0001','Reservation expired, not found or forbidden',
   'calendar context cannot exclude another user''s hold');
 
-DELETE FROM public.opening_hours;
-INSERT INTO public.opening_hours(day_of_week,start_time,end_time,is_active)
-SELECT day,'09:00'::time,'17:00'::time,true FROM generate_series(0,6) day;
 UPDATE public.staff SET drafting_availability=true,availability_monday=true,availability_tuesday=true,
   availability_wednesday=true,availability_thursday=true,availability_friday=true,availability_saturday_am=true,
   availability_saturday_pm=true,availability_sunday_am=true,availability_sunday_pm=true

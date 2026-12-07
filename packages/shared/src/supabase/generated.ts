@@ -9454,36 +9454,6 @@ export type Database = {
         }
         Relationships: []
       }
-      opening_hours: {
-        Row: {
-          created_at: string | null
-          day_of_week: number
-          end_time: string
-          id: string
-          is_active: boolean | null
-          start_time: string
-          updated_at: string | null
-        }
-        Insert: {
-          created_at?: string | null
-          day_of_week: number
-          end_time: string
-          id?: string
-          is_active?: boolean | null
-          start_time: string
-          updated_at?: string | null
-        }
-        Update: {
-          created_at?: string | null
-          day_of_week?: number
-          end_time?: string
-          id?: string
-          is_active?: boolean | null
-          start_time?: string
-          updated_at?: string | null
-        }
-        Relationships: []
-      }
       owned_numbers: {
         Row: {
           alphanumeric_sender_id: string | null
