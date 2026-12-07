@@ -1,6 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { createOpenAI } from '@ai-sdk/openai';
-import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { createAgentUIStreamResponse, isStepCount, ToolLoopAgent } from 'ai';
 import { z } from 'zod';
 import { agentReasoningOptions, reasoningEffortSchema } from '@/features/admin-ai/reasoning';
@@ -9,7 +7,7 @@ import { readAgentPaneTarget } from '@/features/admin-ai/navigation';
 import { agentReference } from '@/features/admin-ai/server/tool-references';
 import { readAgentToolParts } from '@/features/admin-ai/chat-content';
 import { resolveAgentMentions } from '@/features/admin-ai/server/references';
-import { createCodexChatModel } from '@/features/admin-ai/server/codex-model';
+import { createAdminAiModel } from '@/features/admin-ai/server/model';
 import { getAdminAiClient, getChatApiKey, getChatProfiles, getChatProviderKind, getChatSettings } from '@/features/admin-ai/server/settings';
 import { getAgentWriteContext, getEnabledAgentWrites, proposeAgentWrite } from '@/features/admin-ai/server/write-proposals';
 import { adminChatTools } from '@/features/admin-ai/server/tools';
@@ -110,11 +108,7 @@ export async function POST(request: Request) {
     ...(writeContext.length ? ['Recent write outcomes from Altitutor: ' + JSON.stringify(writeContext)] : []),
     settings.system_prompt,
   ].join('\n\n');
-  const model = kind === 'codex'
-    ? await createCodexChatModel(profile.provider.id, profile.model, instructions).catch(() => null)
-    : kind === 'openai'
-      ? createOpenAI({ apiKey }).responses(profile.model)
-      : createOpenAICompatible({ name: 'openrouter', baseURL: 'https://openrouter.ai/api/v1', apiKey }).chatModel(profile.model);
+  const model = await createAdminAiModel(profile, kind, instructions);
   if (!model) {
     return new Response('Could not use the ChatGPT connection. Check or reconnect it in Model providers.', { status: 503 });
   }

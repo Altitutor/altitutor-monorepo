@@ -1,5 +1,5 @@
 {
-  "buildCommand": "cd ../.. && pnpm turbo run build --filter=ucat-web",
+  "buildCommand": "cd ../.. && pnpm exec turbo run build --filter=ucat-web^... && pnpm --filter=ucat-web run build",
   "devCommand": "cd ../.. && pnpm turbo run dev --filter=ucat-web",
   "git": {
     "deploymentEnabled": false

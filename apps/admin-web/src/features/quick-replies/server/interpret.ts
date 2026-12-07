@@ -1,8 +1,11 @@
 import "server-only";
-import { createOpenAI } from "@ai-sdk/openai";
-import { generateText, Output } from "ai";
+import { createAdminAiModel } from "@/features/admin-ai/server/model";
+import { agentReasoningOptions } from "@/features/admin-ai/reasoning";
+import { generateText, Output, streamText } from "ai";
+import { z } from "zod";
 import { adelaideCalendarDate, interpretationSchema, type Interpretation } from "../suggestions";
-import type { QuickReplyChannel, QuickReplyModel } from "../settings";
+import type { QuickReplyChannel } from "../settings";
+import type { resolveQuickReplyProfile } from "./settings";
 import { quickReplyVoice } from "../voice";
 import type { loadQuickReplyContext } from "./context";
 
@@ -102,12 +105,11 @@ const maxPayload = 10_500;
 export async function interpretThread(
   context: Context,
   draft: string,
-  { channel, model }: { channel: QuickReplyChannel; model: QuickReplyModel },
+  { channel, selection }: { channel: QuickReplyChannel; selection: Awaited<ReturnType<typeof resolveQuickReplyProfile>> },
   cache: (input: string, generate: () => Promise<Interpretation>) => Promise<Interpretation | null>,
 ): Promise<Interpretation> {
   if (!context.messages.length) return noInterpretation;
-  const key = process.env.ADMIN_QUICK_REPLIES_OPENAI_API_KEY?.trim();
-  if (!key) return fallback(context, draft);
+  if (!selection) return fallback(context, draft);
 
   const messages = context.messages.slice(-7).map(({ id, direction, at, text }) => ({ id, direction, at, text: text.slice(0, 530) }));
   const input = JSON.stringify({
@@ -121,20 +123,44 @@ export async function interpretThread(
   });
   if (input.length > maxPayload) return fallback(context, draft);
 
-  const system = `${instructions}\n${quickReplyVoice(channel)}`;
-  const interpreted = await cache(JSON.stringify([model, system, input]), async () => {
-    const provider = createOpenAI({ apiKey: key });
-    const result = await generateText({
-      model: provider.responses(model),
+  const { profile, kind } = selection;
+  const voice = quickReplyVoice(channel);
+  const system = kind === "openrouter"
+    ? `${instructions}\n${voice}\nReturn a JSON object matching this schema: ${JSON.stringify(z.toJSONSchema(interpretationSchema))}`
+    : `${instructions}\n${voice}`;
+  const maxOutputTokens = Math.min(profile.max_completion_tokens, 500);
+  const reasoningEffort = agentReasoningOptions(kind, profile.model)[0];
+  const cacheInput = JSON.stringify([
+    profile.id, profile.provider.id, kind, profile.model, profile.temperature, maxOutputTokens, system, input,
+  ]);
+  const interpreted = await cache(cacheInput, async () => {
+    const model = await createAdminAiModel(profile, kind, system);
+    if (!model) throw new Error("The quick reply model is unavailable.");
+    const providerOptions: Parameters<typeof generateText>[0]["providerOptions"] = kind === "openrouter"
+      ? { openrouter: { provider: { data_collection: "deny", zdr: true, require_parameters: true } } }
+      : { openai: { store: false, reasoningEffort } };
+    const options = {
+      model,
       output: Output.object({ schema: interpretationSchema }),
-      system,
+      system: kind === "codex" ? undefined : system,
       prompt: input,
-      maxOutputTokens: 500,
+      maxOutputTokens: kind === "codex" ? undefined : maxOutputTokens,
       maxRetries: 0,
       abortSignal: AbortSignal.timeout(12_000),
-      providerOptions: { openai: { store: false, reasoningEffort: "none" } },
-    });
-    return result.output;
+      temperature: kind === "openrouter" ? profile.temperature : undefined,
+      providerOptions,
+    };
+    // The ChatGPT/Codex connection provides a streaming Responses endpoint.
+    if (kind === "codex") {
+      const result = streamText({
+        ...options,
+        onError() {
+          // Provider errors can include the prompt. Let the reservation fall back without logging it.
+        },
+      });
+      return result.output;
+    }
+    return (await generateText(options)).output;
   });
   return interpreted ? disambiguateStudent(context, draft, interpreted) : fallback(context, draft);
 }

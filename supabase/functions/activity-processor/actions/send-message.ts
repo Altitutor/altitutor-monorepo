@@ -1,4 +1,4 @@
-import type { SupabaseClient } from 'jsr:@supabase/supabase-js@2';
+import { FunctionsHttpError, type SupabaseClient } from 'jsr:@supabase/supabase-js@2';
 import { resolveMessageRecipients } from '../recipients.ts';
 import { filterLiveStudentMessageTargets } from '../live-student-targets.ts';
 import { filterTutorLogTextTargets } from '../log-text-choices.ts';
@@ -210,7 +210,7 @@ export async function executeSendMessage(
 
         deliveryId = existingDelivery.id;
         if (existingDelivery.terminal_failure) continue;
-        if (existingDelivery.status === 'QUEUED' || existingDelivery.status === 'SKIPPED') {
+        if (['QUEUED', 'SKIPPED', 'SENT', 'DELIVERED', 'UNDELIVERED', 'DELIVERY_FAILED'].includes(existingDelivery.status)) {
           continue;
         }
         if (existingDelivery.attempt_count >= 8) {
@@ -238,7 +238,7 @@ export async function executeSendMessage(
 
           // A provider-accepted message must never be sent again merely because
           // the processor failed before updating its own delivery ledger.
-          if (['SENDING', 'SENT', 'DELIVERED'].includes(existingMessage.status)) {
+          if (['SENDING', 'SENT', 'DELIVERED', 'READ', 'UNDELIVERED'].includes(existingMessage.status)) {
             await supabase
               .from('automation_message_deliveries')
               .update({ status: 'QUEUED', last_error: null })
@@ -494,13 +494,16 @@ export async function executeSendMessage(
           continue;
         }
       }
-      const msg = contactErr instanceof Error ? contactErr.message : 'Unknown error';
+      const msg = contactErr instanceof FunctionsHttpError
+        ? `send-message returned HTTP ${contactErr.context.status}`
+        : contactErr instanceof Error ? contactErr.message : 'Unknown error';
       errors.push({ contactId, error: msg });
       if (deliveryId) {
         await supabase
           .from('automation_message_deliveries')
           .update({ status: 'FAILED', last_error: msg })
-          .eq('id', deliveryId);
+          .eq('id', deliveryId)
+          .in('status', ['PROCESSING', 'QUEUED', 'FAILED']);
       }
       // Continue with next contact
     }

@@ -35,7 +35,7 @@ if (!sendHandler) {
 function fixture(
   rejectedRecipients: number,
   providerCode = 21211,
-  options: { recovery?: boolean; loseProviderResponse?: boolean } = {},
+  options: { recovery?: boolean; loseProviderResponse?: boolean; stripWorkerBearer?: boolean; rejectWorkerKey?: boolean } = {},
 ) {
   const db: Record<string, Row[]> = {
     automation_executions: [{
@@ -139,6 +139,8 @@ function fixture(
       throw new Error("Unexpected network boundary");
     }
     if (url.pathname === "/functions/v1/send-message") {
+      if (options.stripWorkerBearer) req.headers.delete("authorization");
+      if (options.rejectWorkerKey) req.headers.set("apikey", "synthetic-anon-key");
       const response = await sendHandler!(req);
       edgeStatuses.push(response.status);
       return response;
@@ -282,10 +284,10 @@ Deno.test("unchanged 21211 destination stops retrying without repeating its acce
     globalThis.fetch = fetchBefore;
   }
 });
-Deno.test("valid pairs retain delivery behavior", async () => {
+Deno.test("automation sends when the gateway retains only the service API key", async () => {
   const fetchBefore = globalThis.fetch;
   try {
-    const { db, client, providerAttempts } = fixture(0);
+    const { db, client, providerAttempts } = fixture(0, 21211, { stripWorkerBearer: true });
     await processExecution(client, "execution");
     assertEquals(providerAttempts, [1, 1]);
     assertEquals(db.messages.map((row) => row.status), ["SENDING", "SENDING"]);
@@ -293,6 +295,31 @@ Deno.test("valid pairs retain delivery behavior", async () => {
     globalThis.fetch = fetchBefore;
   }
 });
+Deno.test("rejected automation credentials exhaust retries without sending", async () => {
+  const fetchBefore = globalThis.fetch;
+  try {
+    const { db, client, providerAttempts } = fixture(0, 21211, {
+      stripWorkerBearer: true,
+      rejectWorkerKey: true,
+    });
+    for (let i = 0; i < 8; i++) {
+      try {
+        await processExecution(client, "execution");
+      } catch { /* rejected worker credential */ }
+    }
+    assertEquals(providerAttempts, [0, 0]);
+    assertEquals(db.messages.length, 2);
+    assertEquals(db.messages.map((row) => row.status), ["QUEUED", "QUEUED"]);
+    assertEquals(db.automation_message_deliveries.map((row) => row.last_error), [
+      "send-message returned HTTP 401",
+      "send-message returned HTTP 401",
+    ]);
+    assertEquals(db.automation_message_deliveries.map((row) => row.attempt_count), [8, 8]);
+  } finally {
+    globalThis.fetch = fetchBefore;
+  }
+});
+
 Deno.test("a retry after contact replacement cannot automatically replay terminal old content", async () => {
   const fetchBefore = globalThis.fetch;
   try {
@@ -374,6 +401,7 @@ Deno.test("new automation can reach a corrected destination without recovering o
 
 Deno.test("scheduled text is held until due and repeated sends claim it once", async () => {
   const fetchBefore = globalThis.fetch;
+  Deno.env.set("SCHEDULED_TEXT_DISPATCH_SECRET", "synthetic-scheduler-secret");
   try {
     const { db, providerAttempts } = fixture(0);
     db.conversations.push({
@@ -393,9 +421,13 @@ Deno.test("scheduled text is held until due and repeated sends claim it once", a
 
     const send = () => sendHandler!(new Request("http://synthetic.invalid/functions/v1/send-message", {
       method: "POST",
-      headers: { Authorization: "Bearer synthetic-key" },
+      headers: { "x-scheduled-text-dispatch": "synthetic-scheduler-secret" },
       body: JSON.stringify({ messageId: "scheduled-message" }),
     }));
+    const scheduledAt = db.messages[0].scheduled_at;
+    db.messages[0].scheduled_at = null;
+    assertEquals((await send()).status, 403);
+    db.messages[0].scheduled_at = scheduledAt;
     assertEquals((await send()).status, 200);
     assertEquals(providerAttempts, [0, 0]);
     assertEquals(db.messages[0].status, "SCHEDULED");
@@ -406,6 +438,7 @@ Deno.test("scheduled text is held until due and repeated sends claim it once", a
     assertEquals(providerAttempts, [1, 0]);
     assertEquals(db.messages[0].status, "SENDING");
   } finally {
+    Deno.env.delete("SCHEDULED_TEXT_DISPATCH_SECRET");
     globalThis.fetch = fetchBefore;
   }
 });
@@ -425,5 +458,28 @@ Deno.test("send-message denies missing and non-admin caller authorization", asyn
     assertEquals(providerAttempts, [0, 0]);
   } finally {
     globalThis.fetch = fetchBefore;
+  }
+});
+
+Deno.test("send-message accepts the scheduler secret and the runtime service API key", async () => {
+  Deno.env.set("SCHEDULED_TEXT_DISPATCH_SECRET", "synthetic-scheduler-secret");
+  try {
+    for (
+      const [headers, expected] of [
+        [new Headers({ "x-scheduled-text-dispatch": "synthetic-scheduler-secret" }), 400],
+        [new Headers({ apikey: "synthetic-key" }), 400],
+        [new Headers({ apikey: "synthetic-anon-key" }), 401],
+        [new Headers({ "x-scheduled-text-dispatch": "incorrect", apikey: "synthetic-key" }), 401],
+      ] as const
+    ) {
+      const response = await sendHandler!(new Request("http://synthetic.invalid", {
+        method: "POST",
+        headers,
+        body: "{}",
+      }));
+      assertEquals(response.status, expected);
+    }
+  } finally {
+    Deno.env.delete("SCHEDULED_TEXT_DISPATCH_SECRET");
   }
 });

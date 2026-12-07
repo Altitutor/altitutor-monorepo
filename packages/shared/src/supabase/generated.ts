@@ -588,35 +588,87 @@ export type Database = {
       admin_quick_reply_settings: {
         Row: {
           default_model: string
+          default_model_profile_id: string | null
           enabled: boolean
           id: boolean
           mail_enabled: boolean
           mail_model: string | null
+          mail_model_profile_id: string | null
           messages_enabled: boolean
           messages_model: string | null
+          messages_model_profile_id: string | null
           revision: string
         }
         Insert: {
           default_model?: string
+          default_model_profile_id?: string | null
           enabled?: boolean
           id?: boolean
           mail_enabled?: boolean
           mail_model?: string | null
+          mail_model_profile_id?: string | null
           messages_enabled?: boolean
           messages_model?: string | null
+          messages_model_profile_id?: string | null
           revision?: string
         }
         Update: {
           default_model?: string
+          default_model_profile_id?: string | null
           enabled?: boolean
           id?: boolean
           mail_enabled?: boolean
           mail_model?: string | null
+          mail_model_profile_id?: string | null
           messages_enabled?: boolean
           messages_model?: string | null
+          messages_model_profile_id?: string | null
           revision?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "admin_quick_reply_settings_default_model_profile_id_fkey"
+            columns: ["default_model_profile_id"]
+            isOneToOne: false
+            referencedRelation: "ucat_ai_generation_model_profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "admin_quick_reply_settings_default_model_profile_id_fkey"
+            columns: ["default_model_profile_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_ai_generation_model_profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "admin_quick_reply_settings_mail_model_profile_id_fkey"
+            columns: ["mail_model_profile_id"]
+            isOneToOne: false
+            referencedRelation: "ucat_ai_generation_model_profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "admin_quick_reply_settings_mail_model_profile_id_fkey"
+            columns: ["mail_model_profile_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_ai_generation_model_profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "admin_quick_reply_settings_messages_model_profile_id_fkey"
+            columns: ["messages_model_profile_id"]
+            isOneToOne: false
+            referencedRelation: "ucat_ai_generation_model_profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "admin_quick_reply_settings_messages_model_profile_id_fkey"
+            columns: ["messages_model_profile_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_ai_generation_model_profiles"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       admin_shift_schedule_revisions: {
         Row: {

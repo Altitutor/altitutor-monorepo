@@ -1,7 +1,7 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 SET LOCAL search_path = public, extensions;
-SELECT plan(28);
+SELECT plan(31);
 INSERT INTO public.staff(id, first_name, last_name, role, status)
 VALUES ('de253000-0000-4000-8000-000000000001','Recovery','Admin','ADMINSTAFF','ACTIVE');
 INSERT INTO public.students(id, first_name, last_name, phone, status)
@@ -22,6 +22,17 @@ VALUES ('de253000-0000-4000-8000-000000000050','de253000-0000-4000-8000-00000000
 INSERT INTO public.automation_message_deliveries(id,execution_id,action_id,contact_id,message_id)
 SELECT 'de253000-0000-4000-8000-000000000060','de253000-0000-4000-8000-000000000030','de253000-0000-4000-8000-000000000020',contact_id,'de253000-0000-4000-8000-000000000050'
 FROM public.conversations WHERE id='de253000-0000-4000-8000-000000000040';
+INSERT INTO public.messages(id,conversation_id,direction,body,to_number_e164,status)
+VALUES ('de253000-0000-4000-8000-000000000051','de253000-0000-4000-8000-000000000040','OUTBOUND','Delivery fixture','+61400999253','QUEUED');
+INSERT INTO public.automation_message_deliveries(id,execution_id,action_id,contact_id,student_id,message_id)
+SELECT 'de253000-0000-4000-8000-000000000061','de253000-0000-4000-8000-000000000030','de253000-0000-4000-8000-000000000020',contact_id,'de253000-0000-4000-8000-000000000002','de253000-0000-4000-8000-000000000051'
+FROM public.conversations WHERE id='de253000-0000-4000-8000-000000000040';
+UPDATE public.messages SET status='SENT' WHERE id='de253000-0000-4000-8000-000000000051';
+SELECT is((SELECT status FROM public.automation_message_deliveries WHERE id='de253000-0000-4000-8000-000000000061'),'SENT','provider send updates automation delivery');
+UPDATE public.messages SET status='DELIVERED' WHERE id='de253000-0000-4000-8000-000000000051';
+SELECT is((SELECT status FROM public.automation_message_deliveries WHERE id='de253000-0000-4000-8000-000000000061'),'DELIVERED','provider delivery updates automation delivery');
+UPDATE public.automation_message_deliveries SET status='QUEUED' WHERE id='de253000-0000-4000-8000-000000000061';
+SELECT is((SELECT status FROM public.automation_message_deliveries WHERE id='de253000-0000-4000-8000-000000000061'),'DELIVERED','late dispatcher acknowledgment preserves delivery outcome');
 UPDATE public.messages SET status='FAILED',error_code=21211 WHERE id='de253000-0000-4000-8000-000000000050';
 SELECT is((SELECT terminal_failure FROM public.automation_message_deliveries WHERE id='de253000-0000-4000-8000-000000000060'),true,'21211 is a durable terminal delivery failure');
 SELECT is((SELECT recipient_student_id FROM public.automation_message_deliveries WHERE id='de253000-0000-4000-8000-000000000060'),'de253000-0000-4000-8000-000000000002'::uuid,'intended identity is snapshotted before contact replacement');

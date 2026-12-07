@@ -4,12 +4,12 @@
 import { GET, POST } from "../route";
 import { getAdminAiClient } from "@/features/admin-ai/server/settings";
 import { loadQuickReplyContext } from "@/features/quick-replies/server/context";
-import { getQuickReplySettings } from "@/features/quick-replies/server/settings";
+import { getQuickReplySettings, resolveQuickReplyProfile } from "@/features/quick-replies/server/settings";
 import { reconcileFollowThrough } from "@/features/quick-replies/server/follow-through";
 import { interpretThread } from "@/features/quick-replies/server/interpret";
 
 jest.mock("@/features/admin-ai/server/settings", () => ({ getAdminAiClient: jest.fn() }));
-jest.mock("@/features/quick-replies/server/settings", () => ({ getQuickReplySettings: jest.fn() }));
+jest.mock("@/features/quick-replies/server/settings", () => ({ getQuickReplySettings: jest.fn(), resolveQuickReplyProfile: jest.fn().mockResolvedValue(null) }));
 jest.mock("@/features/quick-replies/server/context", () => ({ loadQuickReplyContext: jest.fn() }));
 jest.mock("@/features/quick-replies/server/interpret", () => ({ interpretThread: jest.fn() }));
 jest.mock("@/features/quick-replies/server/generations", () => ({ generateOnce: jest.fn() }));
@@ -20,11 +20,11 @@ const messagesTarget = { kind: "contact", id: "10000000-0000-4000-8000-000000000
 const settings = {
   revision: "10000000-0000-4000-8000-000000000012",
   enabled: true,
-  default_model: "gpt-6-luna",
+  default_model_profile_id: "10000000-0000-4000-8000-000000000014",
   mail_enabled: true,
-  mail_model: null,
+  mail_model_profile_id: null,
   messages_enabled: true,
-  messages_model: "gpt-6.1-terra",
+  messages_model_profile_id: "10000000-0000-4000-8000-000000000015",
 } as const;
 const context = {
   source: { kind: "email" as const, id: "incoming" },
@@ -83,7 +83,8 @@ it("uses the verified message as the source for an action and keeps the response
 
 it("uses a typed draft for the action without generating a replacement draft or follow-through card", async () => {
   const response = await POST(request({ target, includeReply: true, draft: "I'll book the trial." }));
-  expect(interpretThread).toHaveBeenCalledWith(context, "I'll book the trial.", { channel: "mail", model: "gpt-6-luna" }, expect.any(Function));
+  expect(resolveQuickReplyProfile).toHaveBeenCalledWith(expect.anything(), settings.default_model_profile_id);
+  expect(interpretThread).toHaveBeenCalledWith(context, "I'll book the trial.", { channel: "mail", selection: null }, expect.any(Function));
   await expect(response.json()).resolves.toMatchObject({ reply: null, followThrough: [] });
 });
 
@@ -107,13 +108,13 @@ it("turns off both channels before reading threads or reconciling promises", asy
   expect(interpretThread).not.toHaveBeenCalled();
 });
 
-it("keeps Messages live with its selected model when Mail alone is disabled", async () => {
+it("resolves only the Messages override when Mail alone is disabled", async () => {
   jest.mocked(getQuickReplySettings).mockResolvedValue({ ...settings, mail_enabled: false });
   const configuration = await GET();
   await expect(configuration.json()).resolves.toEqual({
     revision: settings.revision,
-    mail: { enabled: false, model: "gpt-6-luna" },
-    messages: { enabled: true, model: "gpt-6.1-terra" },
+    mail: { enabled: false, modelProfileId: settings.default_model_profile_id },
+    messages: { enabled: true, modelProfileId: settings.messages_model_profile_id },
   });
   const disabled = await POST(request({ target, includeReply: true }));
   await expect(disabled.json()).resolves.toMatchObject({ reply: null, action: null });
@@ -122,8 +123,10 @@ it("keeps Messages live with its selected model when Mail alone is disabled", as
   });
   const enabled = await POST(request({ target: messagesTarget, includeReply: true }));
   await expect(enabled.json()).resolves.toMatchObject({ reply: "Thanks for reaching out! How can we help?" });
+  expect(resolveQuickReplyProfile).toHaveBeenCalledTimes(1);
+  expect(resolveQuickReplyProfile).toHaveBeenCalledWith(expect.anything(), settings.messages_model_profile_id);
   expect(interpretThread).toHaveBeenCalledTimes(1);
-  expect(interpretThread).toHaveBeenCalledWith(context, "", { channel: "messages", model: "gpt-6.1-terra" }, expect.any(Function));
+  expect(interpretThread).toHaveBeenCalledWith(context, "", { channel: "messages", selection: null }, expect.any(Function));
 });
 
 it("fails closed if quick reply settings cannot be read", async () => {

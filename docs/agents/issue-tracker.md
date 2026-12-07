@@ -60,16 +60,22 @@ Do not recreate an Obsidian, local Markdown or chat-only backlog.
 
 Resolve or create the canonical issue before implementation. Explicit requests
 can authorize new work; routine scope clarification belongs in that same issue.
-Record the user's requested outcome, scope and decisions, then a claim containing
-owner, UTC timestamp, branch/worktree, candidate SHA and next action. Check active
-claims and preserve other agents' work. Reread immediately before edits and keep
-human changes and prior evidence.
+Record the user's requested outcome and scope. Check active claims, reread
+immediately before edits and preserve human changes, other agents' work and
+prior evidence.
 
-Publish material progress as dated Linear comments and keep the description's
-current disposition accurate. Before finishing or pausing, persist the completed
-work, exact commands/results and limits, candidate commit/PR, remaining step and
-owner, and resume condition. Attach useful sanitized screenshots and evidence;
-local paths or collapsed chat history alone are not a portable handoff.
+For manual `work-on-ticket` runs, follow the skill's
+[Linear workpad](../../.agents/skills/work-on-ticket/references/delivery.md#linear-workpad)
+for claims, progress and delivery notes. Scheduled runs and other workflows
+retain their own reporting requirements.
+
+For work outside manual `work-on-ticket`, record decisions and a claim containing
+owner, UTC timestamp, branch/worktree, candidate SHA and next action. Publish
+material progress as dated Linear comments and keep the description's current
+disposition accurate. Before finishing or pausing, persist the completed work,
+exact commands/results and limits, candidate commit/PR, remaining step and owner,
+and resume condition. Attach useful sanitized screenshots and evidence. Local
+paths or collapsed chat history alone are insufficient for a portable handoff.
 
 A human review request needs the concrete question, expected behavior, evidence,
 a pinned commit/version and a usable review/preview link. Record preview URL,
