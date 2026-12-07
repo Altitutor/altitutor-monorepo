@@ -89,7 +89,7 @@ export function DatabaseReferenceInput({ field, value, onChange, disabled, confi
   const workspaceMatches: DatabaseEntityReference[] = entityType === 'file' ? (files.data ?? []).map((file) => ({
     id: file.id, label: file.name.slice(0, 200), kind: file.kind === 'document' ? 'note' : 'workspace-file',
   })) : [];
-  const directMatches: DatabaseEntityReference[] = legacy ? [] : excludeDoneEntities(mentions.results)
+  const directMatches: DatabaseEntityReference[] = legacy || mentions.query !== query ? [] : excludeDoneEntities(mentions.results)
     .filter((candidate) => candidate.type === entityType)
     .map((candidate) => ({
       id: candidate.id, label: getEntityDisplayText(candidate).title.trim().slice(0, 200) || field.name,
@@ -98,7 +98,7 @@ export function DatabaseReferenceInput({ field, value, onChange, disabled, confi
   const matches = [...new Map([...directMatches, ...workspaceMatches].map((item) => [item.id, item])).values()]
     .filter(({ id }) => id !== selected && !references.some((reference) => reference.id === id));
   const activeIndex = Math.min(active, matches.length - 1);
-  const loading = (!legacy && mentions.isLoading) || (entityType === 'file' && files.isFetching);
+  const loading = (!legacy && (mentions.query !== query || mentions.isLoading)) || (entityType === 'file' && files.isFetching);
 
   function setValue(next: DatabaseCellValue) {
     if (confirmMultiple && multiple) setDraft(next);
@@ -127,9 +127,11 @@ export function DatabaseReferenceInput({ field, value, onChange, disabled, confi
       const next = (activeIndex + step + matches.length) % matches.length;
       setActive(next);
       document.getElementById(`${suggestionId}-${next}`)?.scrollIntoView({ block: 'nearest' });
-    } else if (event.key === 'Enter' && showSuggestions && matches[activeIndex]) {
+    } else if (event.key === 'Enter' && showSuggestions) {
       event.preventDefault();
-      select(matches[activeIndex]);
+      event.stopPropagation();
+      const match = matches[activeIndex];
+      if (match) select(match);
     }
   }
 

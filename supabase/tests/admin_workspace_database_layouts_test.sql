@@ -1,5 +1,5 @@
 begin;
-select plan(48);
+select plan(52);
 
 select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
 set local role authenticated;
@@ -123,6 +123,14 @@ select is(pg_temp.layout_read(p_config => '{
 }')->'records', '[]'::jsonb, 'different column conditions are ANDed');
 select throws_ok($$select pg_temp.layout_read(p_config => '{"sort":null,"filter":null,"conditions":[{"fieldKey":"invalid","operator":"any","values":["x"]}]}')$$,
   '22023', 'Choose a valid field, operator and filter values', 'rejects malformed conditions at direct RPC boundary');
+
+select is(pg_temp.layout_change('{"type":"trash-field","id":"75400000-0000-4000-8000-000000000004"}')->>'status',
+  'saved', 'retires a field referenced by the saved display settings');
+select is(pg_temp.layout_read()#>'{views,1,config,visibleColumns}', '[]'::jsonb,
+  'deleting a field clears its saved visibility');
+select is(pg_temp.layout_read()#>'{views,1,config,groupBy}', 'null'::jsonb, 'deleting a field clears its saved grouping');
+select is(pg_temp.layout_change('{"type":"update-view","id":"75400000-0000-4000-8000-000000000006","config":{"sort":null,"filter":null}}')->>'status',
+  'saved', 'legacy changes still work after deleted display and filter refs are removed');
 
 select * from finish();
 rollback;

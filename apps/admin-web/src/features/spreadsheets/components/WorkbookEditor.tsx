@@ -3,14 +3,14 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  ArrowDown, ArrowDownToLine, ArrowRight, Check, CircleCheck, Clipboard, CloudOff, Copy, Eraser,
+  ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUp, Check, CircleCheck, Clipboard, CloudOff, Copy, Eraser,
   Link2, Loader2, MoreHorizontal, Pencil, Plus, RotateCcw, Scissors, Trash2, Upload,
 } from 'lucide-react';
 import {
   Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
   DropdownMenuItem, DropdownMenuSeparator, Input, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger,
 } from '@altitutor/ui';
-import { filesWorkspaceKey } from '@/features/files-workspace/constants';
+import { filesWorkspaceKey, workspaceWorkbookHref } from '@/features/files-workspace/constants';
 import { WorkspaceItemProperties } from '@/features/files-workspace/components/WorkspaceItemProperties';
 import { EntityPropertiesLayout, EntityPropertiesToggle } from '@/shared/components/EntityPropertiesLayout';
 import { PageActionsMenu } from '@/shared/components/PageActionsMenu';
@@ -19,7 +19,7 @@ import { usePanePageHeader } from '@/shared/hooks/usePanePageHeader';
 import { useSupabasePrivateWorkspaceInvalidation } from '@/shared/hooks/useSupabaseRealtimeInvalidation';
 import { changeWorkbook, getWorkbook } from '../api';
 import { emptyCellFormat, formatsEqual, patchCellFormat, type WorkbookCellFormat } from '../cell-format';
-import { readDelimitedCells, workbookCsvField } from '../delimited';
+import { readDelimitedCells, workbookCsvField, workbookTsvField } from '../delimited';
 import { prepareWorkbookFill, prepareWorkbookFormulaChange } from '../formulas/prepareWorkbookFormulaChange';
 import { useWorkbookCalculation } from '../formulas/useWorkbookCalculation';
 import { useWorkbookFormulaSuggestions } from '../formulas/useWorkbookFormulaSuggestions';
@@ -467,11 +467,12 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
     const valueAt = (position: CellAddress) => authored
       ? cells.get(workbookCellKey(position))?.input ?? ''
       : values[workbookCellKey(position)] ?? '';
-    if (selected.firstRow === selected.lastRow && selected.firstColumn === selected.lastColumn) return valueAt(range.anchor);
-    const field = (value: string) => /["\t\r\n]/u.test(value) ? '"' + value.replaceAll('"', '""') + '"' : value;
+    if (selected.firstRow === selected.lastRow && selected.firstColumn === selected.lastColumn) {
+      return workbookTsvField(valueAt(range.anchor), true);
+    }
     return Array.from({ length: selected.lastRow - selected.firstRow + 1 }, (_, row) =>
       Array.from({ length: selected.lastColumn - selected.firstColumn + 1 }, (_, column) =>
-        field(valueAt({ row: selected.firstRow + row, column: selected.firstColumn + column }))).join('\t')).join('\n');
+        workbookTsvField(valueAt({ row: selected.firstRow + row, column: selected.firstColumn + column }))).join('\t')).join('\n');
   }
 
   function inputsInRange(range: CellRange) {
@@ -584,7 +585,7 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
     ? <CircleCheck className="size-4 text-emerald-600" /> : <CloudOff className="size-4" />;
   async function copyLink() {
     try {
-      await navigator.clipboard.writeText(window.location.href);
+      await navigator.clipboard.writeText(new URL(workspaceWorkbookHref(id), window.location.origin).href);
       setMessage('Link copied.');
     } catch { setMessage('Could not copy the link.'); }
   }
@@ -858,10 +859,12 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
               <>
                 <DropdownMenuItem disabled={structuralDisabled || axisSize + axisCount > axisLimit}
                   onSelect={() => insertAxis(axis, axisStart, axisCount)}>
+                  {axis === 'row' ? <ArrowUp /> : <ArrowLeft />}
                   Insert {axis}{axisCount > 1 ? 's' : ''} {axis === 'row' ? 'above' : 'left'}
                 </DropdownMenuItem>
                 <DropdownMenuItem disabled={structuralDisabled || axisSize + axisCount > axisLimit}
                   onSelect={() => insertAxis(axis, axisEnd + 1, axisCount)}>
+                  {axis === 'row' ? <ArrowDown /> : <ArrowRight />}
                   Insert {axis}{axisCount > 1 ? 's' : ''} {axis === 'row' ? 'below' : 'right'}
                 </DropdownMenuItem>
                 <DropdownMenuItem disabled={structuralDisabled || axisSize <= axisCount}

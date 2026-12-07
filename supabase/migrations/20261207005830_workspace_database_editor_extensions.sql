@@ -173,7 +173,7 @@ begin
         or jsonb_typeof(column_settings->'options') is distinct from 'array'
         or (column_type in ('entity','entities')) is distinct from (column_entity is not null)
         or (column_entity is not null and column_entity not in ('email', 'message', 'student', 'staff', 'parent', 'class',
-          'session', 'subject', 'task', 'issue', 'project', 'topic', 'file', 'note', 'invoice', 'adminShift', 'tutorLog'))
+          'session', 'subject', 'task', 'issue', 'project', 'topic', 'file', 'note', 'invoice'))
         or (column_type = 'formula') is distinct from (column_formula is not null) then
         raise exception 'Choose valid column settings' using errcode = '22023';
       end if;

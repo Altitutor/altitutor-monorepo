@@ -294,11 +294,18 @@ begin
         cross join lateral (
           select coalesce(workspace_database_data.calculate_value(p_id,r.id,condition_field.formula), condition_cell.value) as value
         ) condition_value
-        where not workspace_database_data.matches_view_condition(condition_value.value,
+        cross join lateral (
+          select case when condition_field.type in ('select','multiselect') and condition->>'operator' in ('any','all','none')
+            then (select jsonb_agg(option) from jsonb_array_elements_text(condition->'values') as choices(option)
+                  where option = any(condition_field.options))
+            else condition->'values' end as candidates
+        ) current_choices
+        where current_choices.candidates is not null
+          and not workspace_database_data.matches_view_condition(condition_value.value,
           case when condition_field.type in ('entity','entities','file') and condition_value.value <> 'null'::jsonb
             then workspace_database_data.column_text(condition_value.value, condition_field.type)
             else condition_value.value#>>'{}' end,
-          condition->>'operator', condition->'values'
+          condition->>'operator', current_choices.candidates
         )
       )
       and case filter_operator
@@ -348,7 +355,31 @@ declare
   item public.workspace_databases;
 begin
   if operation is null or operation not in ('save-view', 'rename-view', 'update-view') then
-    return workspace_database_data.change_database_before_view_guards(p_id, p_request_id, p_operation);
+    response := workspace_database_data.change_database_before_view_guards(p_id, p_request_id, p_operation);
+    if operation = 'trash-field' and response->>'status' = 'saved' then
+      target_id := (p_operation->>'id')::uuid;
+      update workspace_database_data.views v
+      set config = v.config
+        || case when lower(v.config->>'groupBy') = target_id::text then '{"groupBy":null}'::jsonb else '{}'::jsonb end
+        || case when v.config ? 'visibleColumns' then jsonb_build_object('visibleColumns', coalesce((
+          select jsonb_agg(column_id order by position)
+          from jsonb_array_elements_text(v.config->'visibleColumns') with ordinality as columns(column_id, position)
+          where lower(column_id) <> target_id::text
+        ), '[]'::jsonb)) else '{}'::jsonb end
+        || case when v.config ? 'conditions' then jsonb_build_object('conditions', coalesce((
+          select jsonb_agg(condition order by position)
+          from jsonb_array_elements(v.config->'conditions') with ordinality as filters(condition, position)
+          where lower(condition->>'fieldKey') <> target_id::text
+        ), '[]'::jsonb)) else '{}'::jsonb end
+      where v.database_id = p_id and (
+        lower(v.config->>'groupBy') = target_id::text
+        or exists (select 1 from jsonb_array_elements_text(v.config->'visibleColumns') as columns(column_id)
+          where lower(column_id) = target_id::text)
+        or exists (select 1 from jsonb_array_elements(v.config->'conditions') as condition
+          where lower(condition->>'fieldKey') = target_id::text)
+      );
+    end if;
+    return response;
   end if;
 
   perform admin_operations.assert_actor();

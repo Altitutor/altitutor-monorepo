@@ -55,3 +55,8 @@ export function workbookCsvField(value: string) {
   const safe = !numeric && /^[\s\uFEFF]*[=+\-@\t\r\n]/u.test(value) ? `'${value}` : value;
   return /[",\r\n]/u.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
 }
+
+export function workbookTsvField(value: string, singleCell = false) {
+  const needsQuotes = /[\t\r\n]/u.test(value) || (!singleCell && value.includes('"'));
+  return needsQuotes ? `"${value.replaceAll('"', '""')}"` : value;
+}

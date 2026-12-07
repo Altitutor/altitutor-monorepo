@@ -1,5 +1,5 @@
 begin;
-select plan(37);
+select plan(39);
 select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
 set local role authenticated;
 
@@ -12,6 +12,10 @@ $$;
 
 select is(public.workspace_database_create('55500000-0000-4000-8000-000000000001','Database editor',null,gen_random_uuid())->>'status',
   'saved','creates a native database');
+select throws_ok($$select pg_temp.editor_change('{"type":"insert-field","id":"55500000-0000-4000-8000-000000000050","name":"Shift","column":{"fieldType":"entity","entityType":"adminShift","options":[]},"anchor":null,"expectedSchemaRevision":1}')$$,
+  '22023','Choose valid column settings','rejects a new Admin Shift column at the RPC boundary');
+select throws_ok($$select pg_temp.editor_change('{"type":"insert-field","id":"55500000-0000-4000-8000-000000000050","name":"Tutor log","column":{"fieldType":"entity","entityType":"tutorLog","options":[]},"anchor":null,"expectedSchemaRevision":1}')$$,
+  '22023','Choose valid column settings','rejects a new Tutor Log column at the RPC boundary');
 select is(pg_temp.editor_read()#>>'{database,createdBy,id}', '00000000-0000-0000-0000-000000000001', 'the creator is available');
 select is(pg_temp.editor_change(jsonb_build_object('type','insert-field','id','55500000-0000-4000-8000-000000000002','name','Students',
   'column',jsonb_build_object('fieldType','entities','entityType','student','options',jsonb_build_array()),

@@ -76,7 +76,7 @@ export const databaseColumnSettings = z.strictObject({
   entityType: databaseEntityType.nullable(),
   options: z.array(fieldOption).max(100),
   formula: databaseFormula.optional(),
-});
+}).refine(({ entityType }) => entityType !== 'adminShift' && entityType !== 'tutorLog');
 
 const schema = { expectedSchemaRevision: version };
 export const databaseOperation = z.discriminatedUnion('type', [
