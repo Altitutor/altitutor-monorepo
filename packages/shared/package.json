@@ -17,6 +17,10 @@
       "types": "./dist/auth/server/index.d.ts",
       "default": "./dist/auth/server/index.js"
     },
+    "./scheduling-instants": {
+      "types": "./dist/scheduling-instants.d.ts",
+      "default": "./dist/scheduling-instants.js"
+    },
     "./interviews/server": {
       "types": "./dist/interviews/server/index.d.ts",
       "default": "./dist/interviews/server/index.js"
@@ -75,6 +79,7 @@
   },
   "dependencies": {
     "@altitutor/ucat-response-contract": "workspace:*",
+    "@js-temporal/polyfill": "0.5.1",
     "@supabase/supabase-js": "2.118.0",
     "date-fns": "^4.1.0"
   }

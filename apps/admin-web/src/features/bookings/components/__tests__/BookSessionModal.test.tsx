@@ -4,6 +4,14 @@ import { ManualMeetingModal } from "../ManualMeetingModal";
 
 const mockOriginalSession = jest.fn();
 const mockDurationSetting = jest.fn();
+const mockCalendarTimezone = jest.fn();
+
+jest.mock("@/features/scheduling/hooks/useVenueTimezone", () => ({
+  useVenueTimezone: () => ({ data: "Australia/Adelaide" }),
+}));
+jest.mock("@/features/scheduling/hooks/useCalendarTimezone", () => ({
+  useCalendarTimezone: () => ({ data: mockCalendarTimezone() }),
+}));
 
 jest.mock("@/shared/hooks", () => ({
   useCurrentStaff: () => ({ data: null }),
@@ -73,6 +81,7 @@ beforeAll(() => {
 });
 beforeEach(() => {
   mockOriginalSession.mockReset();
+  mockCalendarTimezone.mockReturnValue(null);
   mockDurationSetting.mockResolvedValue(60);
   global.fetch = jest.fn(async (_url: string, init?: RequestInit) => ({
     ok: true,
@@ -312,4 +321,36 @@ it("applies a configured duration after it loads", async () => {
       "75",
     ),
   );
+});
+
+it("keeps the same appointment when switching between two dates and clocks", async () => {
+  mockCalendarTimezone.mockReturnValue("Australia/Brisbane");
+  mockOriginalSession.mockResolvedValue({
+    session: {
+      start_at: "2026-11-02T13:45:00Z",
+      end_at: "2026-11-02T14:45:00Z",
+      subject: null,
+    },
+    sessionsStudents: [],
+    sessionsParents: [],
+    sessionsStaff: [],
+  });
+  renderWithProviders(
+    <ManualMeetingModal
+      isOpen
+      onClose={jest.fn()}
+      sessionType="ADMIN_MEETING"
+      originalSessionId="00000000-0000-4000-8000-000000000009"
+    />,
+  );
+  await waitFor(() => expect(screen.getByRole("button", { name: "Next" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  const start = screen.getByRole("button", { name: "Start time" });
+  expect(start).toHaveTextContent("12:15 am");
+  fireEvent.click(screen.getByRole("button", { name: "Australia/Brisbane" }));
+  expect(start).toHaveTextContent("11:45 pm");
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  expect(screen.getByText("11:45pm, Mon 2 Nov")).toBeVisible();
+  expect(screen.getByText("12:15am, Tue 3 Nov")).toBeVisible();
+  expect(screen.getByText("60 minutes")).toBeVisible();
 });
