@@ -27,10 +27,11 @@ export function WorkspaceRowProperties({ createdAt, updatedAt, topics = [], visi
           +{topics.length - (grid ? 2 : 1)}
         </Badge>}
       </span>}
-      {details.map(({ key, label, value }) => value && <time key={key} dateTime={value} title={`${label}: ${workspaceDateTitle(value)}`}
-        className={cn('shrink-0 whitespace-nowrap tabular-nums', !grid && 'ml-auto text-right')}>
-        {workspaceDateLabel(value)}
-      </time>)}
+      {details.map(({ key, label, value }) => value && <span key={key}
+        className={cn('shrink-0 whitespace-nowrap', !grid && 'ml-auto text-right')}>
+        {details.length > 1 && <span className="mr-1">{key === 'created_at' ? 'Added' : 'Modified'}</span>}
+        <time dateTime={value} title={`${label}: ${workspaceDateTitle(value)}`} className="tabular-nums">{workspaceDateLabel(value)}</time>
+      </span>)}
     </span>
   );
 }

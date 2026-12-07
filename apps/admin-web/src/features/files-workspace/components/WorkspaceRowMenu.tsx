@@ -60,9 +60,9 @@ export function WorkspaceRowMenu({ name, grid, menu, setMenu, onCopy, onDownload
         setMenu((current) => open ? { kind: 'ellipsis' } : current?.kind === 'ellipsis' ? null : current);
       }}>
         <div className={cn(
-          'pointer-events-none absolute right-2 z-10 opacity-0 transition-opacity group-hover/file-row:pointer-events-auto group-hover/file-row:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 group-has-[:focus-visible]/file-row:opacity-100 motion-reduce:transition-none [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100',
+          'pointer-events-none invisible absolute right-2 z-10 group-hover/file-row:pointer-events-auto group-hover/file-row:visible focus-within:pointer-events-auto focus-within:visible group-has-[:focus-visible]/file-row:visible [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:visible [&_[role=group]]:!bg-popover [&_[role=group]]:shadow-sm',
           grid ? 'top-2' : 'top-1/2 -translate-y-1/2',
-          menu?.kind === 'ellipsis' && 'pointer-events-auto opacity-100',
+          menu?.kind === 'ellipsis' && 'pointer-events-auto visible',
         )}>
           <EmailActionGroup label={`Quick actions for ${name}`}>
             <EmailIconButton label={`Copy link to ${name}`} className="size-7" onClick={onCopy}><Copy className="size-3.5" /></EmailIconButton>

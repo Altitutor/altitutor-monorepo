@@ -33,6 +33,8 @@ export type EntityType =
   | "file"
   | "file-preview"
   | "workspace-file"
+  | "workbook"
+  | "database"
   | "issue"
   | "task"
   | "project"
@@ -68,6 +70,8 @@ const primaryRoutes: Record<string, string> = {
   topic: "topics",
   "admin-shift": "admin-shifts",
   "workspace-file": "files/items",
+  workbook: "files/workbooks",
+  database: "files/databases",
 };
 export function useEntityNavigation(): EntityNavigationType {
   const { router } = usePaneNavigation();

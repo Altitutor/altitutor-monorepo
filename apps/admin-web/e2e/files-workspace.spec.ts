@@ -224,14 +224,19 @@ test('Files catalog exposes display properties, a raster thumbnail, and reversib
   await expect(file.locator('time')).toHaveText(/\d{1,2}:\d{2} [ap]m/i);
 
   await page.getByRole('button', { name: 'Files actions', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
-  const settings = page.getByRole('dialog', { name: 'Files settings' });
-  await expect(settings.getByRole('button', { name: 'Name', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await expect(settings.getByRole('button', { name: 'Date modified', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await settings.getByRole('button', { name: 'Date added', exact: true }).click();
-  await settings.getByRole('button', { name: 'Grid', exact: true }).click();
+  await expect(page.getByRole('menuitem', { name: 'Settings', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('menuitem', { name: 'Show deleted files', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Display options', exact: true }).click();
+  const display = page.getByRole('dialog', { name: 'Display options' });
+  await expect(display.getByRole('button', { name: 'Name', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(display.getByRole('button', { name: 'Date modified', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await display.getByRole('button', { name: 'Date added', exact: true }).click();
+  await display.getByRole('button', { name: 'Grid', exact: true }).click();
   await page.keyboard.press('Escape');
   await expect(file.locator('time')).toHaveCount(2);
+  await expect(file.getByText('Added', { exact: true })).toBeVisible();
+  await expect(file.getByText('Modified', { exact: true })).toBeVisible();
   await expect.poll(() => file.locator('img').evaluate((node: HTMLImageElement) => node.naturalWidth)).toBe(1);
 
   await file.hover();
@@ -264,7 +269,6 @@ test('Files catalog exposes display properties, a raster thumbnail, and reversib
   await page.getByRole('option', { name: 'Last modified', exact: true }).click();
   await expect(page.getByRole('list', { name: 'Today', exact: true }).getByRole('button', { name: fileName, exact: true })).toBeVisible();
 
-  const display = page.getByRole('dialog', { name: 'Display options' });
   await display.getByRole('button', { name: 'Add filter' }).click();
   await page.getByRole('combobox', { name: 'Search filters' }).fill('Any linked topic');
   await page.getByRole('option', { name: 'Linked topic → Any linked topic' }).click();
@@ -272,4 +276,70 @@ test('Files catalog exposes display properties, a raster thumbnail, and reversib
   await page.keyboard.press('Escape');
   await display.getByRole('button', { name: 'Clear all filters' }).click();
   await expect(file).toBeVisible();
+});
+
+test('staff rename and move inline and open the same file from a Topic and Files', async ({ page }) => {
+  const suffix = randomUUID().slice(0, 8);
+  const original = `Inline original ${suffix}.txt`;
+  const renamed = `Inline renamed ${suffix}.txt`;
+  const folderName = `Inline folder ${suffix}`;
+  await signIn(page);
+  await page.goto('/files', { waitUntil: 'domcontentloaded' });
+  await createFolder(page, folderName);
+  const destination = page.getByRole('link', { name: folderName, exact: true });
+  await expect(destination).toBeVisible();
+
+  await page.locator('input[type=file][aria-label="Upload files"]').setInputFiles({
+    name: original, mimeType: 'text/plain', buffer: Buffer.from('Inline Files controls'),
+  });
+  const uploaded = page.getByRole('button', { name: original, exact: true });
+  await uploaded.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Rename', exact: true }).click();
+  const input = page.getByRole('textbox', { name: `Rename ${original}` });
+  await expect(input).toBeFocused();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await input.fill('Cancelled title');
+  await input.press('Escape');
+  await uploaded.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Rename', exact: true }).click();
+  await input.fill(renamed);
+  await input.press('Enter');
+  const file = page.getByRole('button', { name: renamed, exact: true });
+  await expect(file).toBeVisible();
+
+  await file.click({ button: 'right' });
+  const move = page.getByRole('menuitem', { name: 'Move to folder', exact: true });
+  await move.hover();
+  await page.getByPlaceholder('Search destination folders…').fill(folderName);
+  await page.getByRole('option', { name: folderName, exact: true }).click();
+  await expect(file).toHaveCount(0);
+  await destination.click();
+  await file.click();
+  const preview = page.getByRole('dialog', { name: renamed, exact: true });
+  await expect(preview).toBeVisible();
+  const properties = preview.getByRole('complementary', { name: 'Properties' });
+  await properties.getByRole('button', { name: 'Link topic' }).click();
+  await properties.getByRole('combobox', { name: 'Select subject' }).click();
+  await page.getByPlaceholder('Search subjects...').fill('Mathematical Methods');
+  await page.getByRole('option', { name: /Mathematical Methods/ }).first().click();
+  await properties.getByRole('combobox', { name: 'Select topic' }).click();
+  await page.getByRole('option', { name: /Functions and Graphs/ }).click();
+  await expect(properties.getByRole('link', { name: /Open linked Topic/ })).toBeVisible();
+  await preview.getByRole('button', { name: 'File actions' }).click();
+  await page.getByRole('menuitem', { name: 'Show in topic', exact: true }).click();
+  await expect(page).toHaveURL(/\/topics\//);
+
+  await page.locator('#topic-files').getByRole('button', { name: renamed, exact: true }).click();
+  await expect(preview.getByRole('region', { name: 'File preview' })).toBeVisible();
+  await expect(preview.getByRole('button', { name: 'Download file' })).toBeVisible();
+  await preview.getByRole('button', { name: 'File actions' }).click();
+  await page.getByRole('menuitem', { name: 'Show in Files', exact: true }).click();
+  await expect(page).toHaveURL(/\/files\/folders\/[^?]+\?reveal=/);
+  await expect(page.locator('[data-files-revealed]')).toContainText(renamed);
+
+  await page.keyboard.press('ControlOrMeta+k');
+  const palette = page.getByRole('dialog', { name: 'Command palette' });
+  await palette.getByRole('searchbox', { name: 'Search commands and entities' }).fill(renamed);
+  await palette.getByRole('option').getByText(renamed, { exact: true }).click();
+  await expect(preview).toBeVisible();
 });

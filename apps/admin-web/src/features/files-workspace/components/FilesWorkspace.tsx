@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useRouter as useNextRouter } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, FileText, Folder as FolderIcon, FolderPlus, Plus, Settings, Trash2, Upload } from 'lucide-react';
+import { ChevronDown, FileText, Folder as FolderIcon, FolderPlus, Plus, Trash2, Upload } from 'lucide-react';
 import {
   Button, DataTableToolbar, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, Input,
@@ -20,7 +20,7 @@ import { NewDocumentDialog } from '@/shared/shortcuts/NewDocumentDialog';
 import { usePaneNavigation } from '@/shared/hooks/usePaneNavigation';
 import { useUrlQueryParam } from '@/shared/hooks/useUrlQueryParam';
 import { useSupabaseRealtimeInvalidation } from '@/shared/hooks/useSupabaseRealtimeInvalidation';
-import { fetchWorkspaceFile, listWorkspaceFilterTopics, uploadWorkspaceFile, workspaceFileKey, workspacePageSize, type WorkspaceItem } from '../api/files';
+import { listWorkspaceFilterTopics, uploadWorkspaceFile, workspacePageSize, type WorkspaceItem } from '../api/files';
 import {
   anyLinkedTopic, defaultWorkspaceProperties, defaultWorkspaceSort, noLinkedTopics, readWorkspaceFilters,
   workspaceGroup, workspaceGroupOptions, workspaceProperties, workspaceSortField, type WorkspaceGroup,
@@ -28,7 +28,7 @@ import {
 import { filesWorkspaceKey, workspaceFolderHref } from '../constants';
 import { useWorkspaceDrag } from '../hooks/useWorkspaceDrag';
 import { useWorkspaceMoves } from '../hooks/useWorkspaceMoves';
-import { FileWorkspaceDetail } from './FileWorkspaceDetail';
+import { FileWorkspaceDetail, useWorkspaceFile } from './FileWorkspaceDetail';
 import { itemPresentation } from './WorkspaceItemRow';
 import { WorkspaceRows, type WorkspaceLayout } from './WorkspaceRows';
 
@@ -77,19 +77,14 @@ export function FilesWorkspace({ folderId: listingFolderId = null, linkedFileId 
   const { router, pathname, searchParams } = usePaneNavigation();
   const nextRouter = useNextRouter();
   const previewId = linkedFileId ?? searchParams.get('preview');
-  const preview = useQuery({
-    queryKey: workspaceFileKey(previewId ?? ''),
-    queryFn: ({ signal }) => fetchWorkspaceFile(previewId ?? '', signal),
-    staleTime: 60_000,
-    enabled: !!previewId,
-  });
+  const preview = useWorkspaceFile(previewId);
   const folderId = linkedFileId ? preview.data?.file.folder_id ?? null : listingFolderId;
   const linkedFileTrashed = !!linkedFileId && !!preview.data?.file.deleted_at;
   useSupabaseRealtimeInvalidation({ table: 'forms', queryKey: filesWorkspaceKey });
   const createFolder = useCreateFolder();
   const move = useWorkspaceMoves();
   const drag = useWorkspaceDrag(folders, move);
-  const [dialog, setDialog] = useState<'document' | 'folder' | 'settings' | null>(null);
+  const [dialog, setDialog] = useState<'document' | 'folder' | null>(null);
   const [nativeDraft, setNativeDraft] = useState<{ kind: NativeCreateKind; id: string; requestId: string } | null>(null);
   const [nativeName, setNativeName] = useState('');
   const [creatingNative, setCreatingNative] = useState(false);
@@ -166,7 +161,6 @@ export function FilesWorkspace({ folderId: listingFolderId = null, linkedFileId 
     <div className="flex h-full min-h-0 flex-col">
       <AdminPageActions>
         <PageActionsMenu label="Files actions">
-          <DropdownMenuItem onSelect={() => setDialog('settings')}><Settings className="size-4" />Settings</DropdownMenuItem>
           <DropdownMenuItem onSelect={() => setTrash(trash ? '' : 'true')}>
             <Trash2 className="size-4" />{trash ? 'Hide deleted files' : 'Show deleted files'}
           </DropdownMenuItem>
@@ -256,7 +250,7 @@ export function FilesWorkspace({ folderId: listingFolderId = null, linkedFileId 
         {foldersError ? <Button variant="outline" onClick={() => void refetchFolders()}>Retry loading folders</Button>
           : foldersPending ? <p role="status" className="p-3 text-sm text-muted-foreground">Loading folders…</p>
           : !trash && folderId && !folder ? <p className="p-3 text-sm text-muted-foreground">Folder unavailable.</p>
-          : <WorkspaceRows {...{ folderId, folders, retiredFolders, trash, layout }}
+          : <WorkspaceRows {...{ folderId, folders, retiredFolders, trash, layout }} revealId={searchParams.get('reveal')}
               settings={{ sort, group, filters: readWorkspaceFilters(filters), visible }}
               search={searchTerm} interactions={{ onOpen: open, onMove: move, drag }} ancestors={folderId ? new Set([folderId]) : undefined} />}
       </div>
@@ -294,28 +288,6 @@ export function FilesWorkspace({ folderId: listingFolderId = null, linkedFileId 
         </DialogContent>
       </Dialog>}
       {dialog === 'document' && <NewDocumentDialog open folderId={folderId} onClose={() => setDialog(null)} />}
-      {dialog === 'settings' && <Dialog open onOpenChange={(open) => { if (!open) setDialog(null); }}>
-        <DialogContent>
-          <DialogHeader><DialogTitle>Files settings</DialogTitle><DialogDescription>Choose how files appear in this workspace.</DialogDescription></DialogHeader>
-          <div className="space-y-4">
-            <div className="space-y-2">
-              <p className="text-sm font-medium">Layout</p>
-              <div className="flex flex-wrap gap-2" role="group" aria-label="Files layout">
-                {layoutOptions.map(({ value, label }) => <Button key={value} size="sm" variant={layout === value ? 'secondary' : 'outline'}
-                  aria-pressed={layout === value} onClick={() => setLayout(value)}>{label}</Button>)}
-              </div>
-            </div>
-            <div className="space-y-2">
-              <p className="text-sm font-medium">Properties</p>
-              <div className="flex flex-wrap gap-2" role="group" aria-label="Visible properties">
-                {workspaceProperties.map(({ key, label }) => <Button key={key} size="sm" variant={visible.includes(key) ? 'secondary' : 'outline'}
-                  aria-pressed={visible.includes(key)} onClick={() => setVisible((current) =>
-                    current.includes(key) ? current.filter((value) => value !== key) : [...current, key])}>{label}</Button>)}
-              </div>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>}
       {previewId && <FileWorkspaceDetail key={previewId} id={previewId} query={preview} onClose={closePreview} />}
       {dialog === 'folder' && <Dialog open onOpenChange={(open) => { if (!open && !createFolder.isPending) setDialog(null); }}>
         <DialogContent>

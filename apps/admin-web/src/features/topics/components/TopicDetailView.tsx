@@ -551,7 +551,7 @@ export function TopicDetailView({
               <Separator className="my-4" />
 
               {/* Files Section */}
-              <div>
+              <div id="topic-files">
                 <div className="flex items-center justify-between mb-3">
                   <h3 className="text-lg font-semibold">Files</h3>
                   <Button

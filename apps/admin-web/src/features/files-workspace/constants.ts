@@ -22,6 +22,12 @@ export function workspaceFolderHref(id: string | null) {
   return id ? `/files/folders/${encodeURIComponent(id)}` : '/files';
 }
 
+export function workspaceRevealFileHref(fileId: string, folderId: string | null, deleted = false) {
+  const query = new URLSearchParams({ reveal: fileId });
+  if (deleted) query.set('trash', 'true');
+  return `${workspaceFolderHref(folderId)}?${query}`;
+}
+
 export function workspaceDatabaseHref(id: string) {
   return `/files/databases/${encodeURIComponent(id)}`;
 }

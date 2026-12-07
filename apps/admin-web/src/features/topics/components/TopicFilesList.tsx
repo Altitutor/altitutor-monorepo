@@ -2,6 +2,7 @@
 
 import type { Enums } from '@altitutor/shared';
 import { FileCard } from '@/shared/components/files/FileCard';
+import { TopicFilePreviewModal } from './TopicFilePreviewModal';
 import { getFileTypeLabel } from '@/shared/utils/file-type-icons';
 import { groupFilesByType, getTopicFileDisplayRows, type TopicFileWithFile } from '../utils/fileDisplay';
 
@@ -28,6 +29,8 @@ function TopicResourceCard({ file, topicName, onEdit }: {
       fileId={file.file.id}
       topicName={topicName}
       onEdit={onEdit}
+      renderPreview={(onClose) => <TopicFilePreviewModal isOpen fileId={file.file.id} topicFileId={file.id}
+        onClose={onClose} onEdit={onEdit} />}
     />
   );
 }

@@ -1,11 +1,41 @@
 import { restoreBusinessRecord } from '@/features/deleted-records/api';
 import { deleteWorkItem, readWorkItem } from '@/features/work-item-editing/api';
+import { notesApi } from '@/features/notes/api/notes';
 import { changeWorkbook, getWorkbook } from '@/features/spreadsheets/api';
 import { workbookCsvField } from '@/features/spreadsheets/delimited';
 import { changeDatabase, getDatabase } from '@/features/workspace-databases/api';
 import { workspaceDatabasePageSize, type DatabaseCellValue } from '@/features/workspace-databases/contract';
 import type { FormResponseCursor, FormResponseTable } from '@/features/workspace-databases/form-responses';
 import { changeWorkspaceFile, downloadWorkspaceFile, workspaceRequest, type WorkspaceItem } from './files';
+
+export async function renameCatalogItem(item: WorkspaceItem, name: string) {
+  const { kind, id } = item;
+  switch (kind) {
+    case 'file':
+      await changeWorkspaceFile(id, { type: 'rename', name });
+      return;
+    case 'document': {
+      const note = await notesApi.get(id);
+      if (!note || note.deleted_at) throw new Error('This document is unavailable.');
+      await notesApi.update(id, { title: name }, note.admin_revision);
+      return;
+    }
+    case 'database': {
+      const { database } = await getDatabase(id);
+      const result = await changeDatabase(id, { type: 'rename-database', name, expectedSchemaRevision: database.schemaRevision }, crypto.randomUUID());
+      if (result.status === 'conflict') throw new Error('The database just changed. Try again.');
+      return;
+    }
+    case 'workbook': {
+      const workbook = await getWorkbook(id);
+      const result = await changeWorkbook(id, { type: 'rename', title: name, requestId: crypto.randomUUID(), expectedStructureRevision: workbook.structureRevision });
+      if (result.status === 'conflict') throw new Error('The spreadsheet just changed. Try again.');
+      return;
+    }
+    case 'form-responses':
+      throw new Error('Rename the source form in Forms.');
+  }
+}
 
 export async function changeCatalogTrash(item: WorkspaceItem, type: 'trash' | 'restore') {
   const { kind, id } = item;
@@ -55,7 +85,7 @@ function csv(rows: string[][]) {
 
 function cellText(value: DatabaseCellValue | undefined): string {
   if (value == null) return '';
-  if (Array.isArray(value)) return value.map(({ label }) => label).join(', ');
+  if (Array.isArray(value)) return value.map((option) => typeof option === 'string' ? option : option.label).join(', ');
   return typeof value === 'object' ? value.label : String(value);
 }
 

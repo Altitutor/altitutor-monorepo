@@ -1,17 +1,19 @@
 'use client';
 
 import { useState } from 'react';
-import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUpRight } from 'lucide-react';
-import { SearchableSelect, useToast } from '@altitutor/ui';
+import { File } from 'lucide-react';
+import { Button, SearchableSelect, useToast } from '@altitutor/ui';
 import { getSupabaseClient } from '@/shared/lib/supabase/client';
 import { changeWorkspaceFile } from '../api/files';
-import { filesWorkspaceKey, workspaceFileHref } from '../constants';
+import { filesWorkspaceKey } from '../constants';
+import { FileWorkspaceDetail, useWorkspaceFile } from './FileWorkspaceDetail';
 
 export function WorkspaceTopicFiles({ topicId, subjectId }: { topicId: string; subjectId: string }) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [search, setSearch] = useState('');
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const preview = useWorkspaceFile(previewId);
   const cache = useQueryClient();
   const { toast } = useToast();
 
@@ -50,9 +52,9 @@ export function WorkspaceTopicFiles({ topicId, subjectId }: { topicId: string; s
       {links.data?.length ? (
         <ul className="space-y-2">
           {links.data.map(({ file_id, files }) => <li key={file_id}>
-            <Link href={workspaceFileHref(file_id)} className="inline-flex items-center gap-1 text-sm hover:underline">
-              {files.filename}<ArrowUpRight className="size-3" />
-            </Link>
+            <Button type="button" variant="ghost" size="sm" onClick={() => setPreviewId(file_id)}>
+              <File className="size-4" />{files.filename}
+            </Button>
           </li>)}
         </ul>
       ) : null}
@@ -63,6 +65,7 @@ export function WorkspaceTopicFiles({ topicId, subjectId }: { topicId: string; s
         placeholder="Link existing file" ariaLabel="Link existing file" searchPlaceholder="Search by filename…"
         loading={candidates.isFetching} disabled={linkFile.isPending}
         emptyMessage={candidates.isError ? 'Could not load files' : 'No matching files'} />
+      {previewId && <FileWorkspaceDetail key={previewId} id={previewId} query={preview} fromTopic onClose={() => setPreviewId(null)} />}
     </div>
   );
 }

@@ -2,10 +2,12 @@
 
 import { useEffect, useId, useState } from 'react';
 import Link from 'next/link';
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, Folder as FolderIcon } from 'lucide-react';
 import { Button } from '@altitutor/ui';
 import type { Folder } from '@/features/notes/types';
+import { foldersApi } from '@/features/notes/api/folders';
+import { foldersKeys } from '@/features/notes/api/queryKeys';
 import { requestPane } from '@/shared/components/pane-workspace/pane-routing';
 import { cn } from '@/shared/utils';
 import { listWorkspaceItems, workspacePageSize, type WorkspaceItem } from '../api/files';
@@ -19,6 +21,7 @@ import { FolderActions } from './FolderActions';
 import { itemPresentation, WorkspaceItemRow } from './WorkspaceItemRow';
 import { useWorkspaceRowMenu } from './WorkspaceRowMenu';
 import { WorkspaceRowProperties } from './WorkspaceRowProperties';
+import { WorkspaceInlineName } from './WorkspaceInlineName';
 
 export type WorkspaceLayout = 'list' | 'grid';
 type Interaction = {
@@ -40,6 +43,8 @@ function FolderRow({ folder, folders, layout, settings, interactions, ancestors 
   ancestors: ReadonlySet<string>;
 }) {
   const [{ expanded, opened }, setExpansion] = useState({ expanded: false, opened: false });
+  const [renaming, setRenaming] = useState(false);
+  const cache = useQueryClient();
   const contentsId = useId();
   const { menu, setMenu, contextProps } = useWorkspaceRowMenu();
   const grid = layout === 'grid';
@@ -84,12 +89,16 @@ function FolderRow({ folder, folders, layout, settings, interactions, ancestors 
           onClick={() => setExpansion((current) => ({ expanded: !current.expanded, opened: true }))}>
           <ChevronDown className={cn('size-4 transition-transform duration-200 motion-reduce:transition-none', !expanded && '-rotate-90')} />
         </Button>}
-        {active ? <Link href={destination} aria-label={folder.name} className={linkClass}
+        {renaming ? <WorkspaceInlineName name={folder.name} maxLength={160} onClose={() => setRenaming(false)} onSave={async (name) => {
+          await foldersApi.update(folder.id, { name }, folder.admin_revision);
+          await cache.invalidateQueries({ queryKey: foldersKeys.all });
+        }} /> : active ? <Link href={destination} aria-label={folder.name} className={linkClass}
           onNavigate={(event) => { if (requestPane('navigate', destination, 'primary')) event.preventDefault(); }}
           draggable onDragStart={(event) => drag.startDrag(event, { id: folder.id, kind: 'folder', folderId: folder.parent_id })}>
           {content}
         </Link> : <div className={linkClass}>{content}</div>}
-        <FolderActions folder={folder} folders={folders} grid={grid} rowMenu={{ menu, setMenu }} onMove={onMove} />
+        {!renaming && <FolderActions folder={folder} folders={folders} grid={grid} rowMenu={{ menu, setMenu }}
+          onMove={onMove} onRename={() => setRenaming(true)} />}
       </div>
       {!grid && active && <div id={contentsId} className={cn(
         'grid transition-[grid-template-rows] duration-200 ease-out motion-reduce:transition-none',
@@ -107,7 +116,7 @@ function FolderRow({ folder, folders, layout, settings, interactions, ancestors 
 }
 
 export function WorkspaceRows({
-  folderId, folders, retiredFolders = [], layout, settings, search, trash, interactions, ancestors = new Set(),
+  folderId, folders, retiredFolders = [], layout, settings, search, trash, interactions, revealId, ancestors = new Set(),
 }: {
   folderId: string | null;
   folders: Folder[];
@@ -117,16 +126,26 @@ export function WorkspaceRows({
   search: string;
   trash: boolean;
   interactions: Interaction;
+  revealId?: string | null;
   ancestors?: ReadonlySet<string>;
 }) {
   const { sort, group, filters, visible } = settings;
   const rows = useInfiniteQuery({
-    queryKey: [...filesWorkspaceKey, 'items', folderId, search, trash, sort, group, filters],
+    queryKey: [...filesWorkspaceKey, 'items', folderId, search, trash, sort, filters],
     initialPageParam: 0,
-    queryFn: ({ pageParam, signal }) => listWorkspaceItems({ folderId, search, trash, sort, group, filters, offset: pageParam }, signal),
+    queryFn: ({ pageParam, signal }) => listWorkspaceItems({ folderId, search, trash, sort, filters, offset: pageParam }, signal),
     getNextPageParam: (page, _pages, offset) => page.length === workspacePageSize ? offset + workspacePageSize : undefined,
   });
+  const reveal = useQuery({
+    queryKey: [...filesWorkspaceKey, 'reveal', folderId, trash, revealId],
+    enabled: !!revealId && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(revealId),
+    queryFn: ({ signal }) => listWorkspaceItems({
+      folderId, trash, sort, search: '', offset: 0, exactFileId: revealId ?? undefined,
+    }, signal),
+  });
   const entries = rows.data?.pages.flat() ?? [];
+  const revealed = reveal.data?.[0];
+  if (revealed && !entries.some((item) => item.kind === 'file' && item.id === revealed.id)) entries.unshift(revealed);
   const searchText = search.toLowerCase();
   const canShowFolders = (!filters.kinds.length || filters.kinds.includes('folder'))
     && (filters.includeUnlinked || (!filters.includeLinked && !filters.topicIds.length));
@@ -135,6 +154,14 @@ export function WorkspaceRows({
     && (trash || (searchText && !folderId) || folder.parent_id === folderId)
     && (!searchText || folder.name.toLowerCase().includes(searchText)),
   ) : [];
+  folderRows.sort((a, b) => {
+    const left = a[sort.field];
+    const right = b[sort.field];
+    if (left == null || right == null) return left == null ? Number(right != null) : -1;
+    const comparison = sort.field === 'name' ? itemNameOrder.compare(left, right) : Date.parse(left) - Date.parse(right);
+    return sort.direction === 'asc' ? comparison : -comparison;
+  });
+  // The catalog already arrives in stable server order across pages.
   const sections = new Map<string, CatalogEntry[]>();
   const allRows: CatalogEntry[] = [
     ...folderRows.map((folder) => ({ kind: 'folder' as const, folder })),
@@ -153,14 +180,6 @@ export function WorkspaceRows({
   function renderSection(label: string) {
     const list = sections.get(label) ?? [];
     if (group && !list.length) return null;
-    list.sort((a, b) => {
-      if (!group && a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1;
-      const left = (a.kind === 'folder' ? a.folder : a.item)[sort.field];
-      const right = (b.kind === 'folder' ? b.folder : b.item)[sort.field];
-      if (left == null || right == null) return left == null ? Number(right != null) : -1;
-      const compare = sort.field === 'name' ? itemNameOrder.compare(left, right) : left.localeCompare(right);
-      return sort.direction === 'asc' ? compare : -compare;
-    });
     return <section key={label} className={group ? 'mb-4' : undefined}>
       {group && <h3 className="px-2 py-2 text-xs font-medium text-muted-foreground">{label}</h3>}
       <ul aria-label={group ? label : grid ? 'Files grid' : 'Files list'}
@@ -168,6 +187,7 @@ export function WorkspaceRows({
         {list.map((entry) => entry.kind === 'folder'
           ? <FolderRow key={`folder:${entry.folder.id}`} folder={entry.folder} {...{ folders, layout, settings, interactions, ancestors }} />
           : <WorkspaceItemRow key={`${entry.item.kind}:${entry.item.id}`} item={entry.item} {...{ folders, grid, visible }}
+              revealed={entry.item.kind === 'file' && entry.item.id === revealId}
               onOpen={interactions.onOpen} onMove={interactions.onMove} onDragStart={interactions.drag.startDrag} />)}
       </ul>
     </section>;

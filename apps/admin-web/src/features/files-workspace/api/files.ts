@@ -1,7 +1,7 @@
 import type { Database } from '@altitutor/shared';
 import { getSupabaseClient } from '@/shared/lib/supabase/client';
 import { filesWorkspaceKey, isWorkspaceItemKind, type WorkspaceItemKind } from '../constants';
-import { readWorkspaceFilters, type WorkspaceFilters, type WorkspaceGroup, type WorkspaceSort, type WorkspaceTopicLabel } from '../catalog';
+import { readWorkspaceFilters, type WorkspaceFilters, type WorkspaceSort, type WorkspaceTopicLabel } from '../catalog';
 
 export { defaultWorkspaceSort, type WorkspaceSort } from '../catalog';
 
@@ -45,10 +45,10 @@ export const workspacePageSize = 75;
 export const workspaceFileKey = (id: string) => [...filesWorkspaceKey, 'file', id] as const;
 
 export async function listWorkspaceItems(
-  options: { folderId: string | null; search: string; trash: boolean; sort: WorkspaceSort; group?: WorkspaceGroup | null; filters?: WorkspaceFilters; offset: number },
+  options: { folderId: string | null; search: string; trash: boolean; sort: WorkspaceSort; filters?: WorkspaceFilters; offset: number; exactFileId?: string },
   signal: AbortSignal,
 ): Promise<WorkspaceItem[]> {
-  const { folderId, search, trash, sort, group, filters = readWorkspaceFilters({}), offset } = options;
+  const { folderId, search, trash, sort, filters = readWorkspaceFilters({}), offset, exactFileId } = options;
   const kinds = filters.kinds.filter(isWorkspaceItemKind);
   if (filters.kinds.length && !kinds.length) return [];
   let query = getSupabaseClient().from('vadmin_workspace_items').select(
@@ -57,6 +57,7 @@ export async function listWorkspaceItems(
 
   if (trash) query = query.not('deleted_at', 'is', null);
   else query = query.is('deleted_at', null);
+  if (exactFileId) query = query.eq('kind', 'file').eq('id', exactFileId);
 
   if (!trash && (folderId || !search)) {
     query = folderId ? query.eq('folder_id', folderId) : query.is('folder_id', null);
@@ -71,7 +72,6 @@ export async function listWorkspaceItems(
     query = query.overlaps('topic_ids', filters.topicIds);
   }
   if (search) query = query.textSearch('search_vector', search, { type: 'websearch', config: 'english' });
-  if (group) query = query.order(group, { ascending: group === 'kind', nullsFirst: false });
 
   const { data, error } = await query
     .order(sort.field, { ascending: sort.direction === 'asc', nullsFirst: false })

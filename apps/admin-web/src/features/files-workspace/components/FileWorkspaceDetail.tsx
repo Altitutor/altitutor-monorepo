@@ -4,31 +4,43 @@ import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'rea
 import Image from 'next/image';
 import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
-import { ArrowUpRight, Copy, Download, File, Link2, Pencil, Printer, RotateCcw, Trash2, X } from 'lucide-react';
+import { ArrowUpRight, Copy, Download, File, FolderOpen, Link2, Pencil, Printer, RotateCcw, Trash2, X } from 'lucide-react';
 import {
-  Badge, Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
+  Badge, Button, DialogDescription, DialogHeader,
   DropdownMenuItem, DropdownMenuSeparator, Input, SearchableSelect, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, useToast,
 } from '@altitutor/ui';
-import type { Tables } from '@altitutor/shared';
+import { parseExternalVideoEmbed, type Tables } from '@altitutor/shared';
 import { useFolders } from '@/features/notes/api/queries';
 import { OfficePrintConfirmDialog } from '@/features/office-print';
 import { SubjectSelectPopover } from '@/features/subjects/components/SubjectSelectPopover';
 import { topicsApi } from '@/features/topics/api';
+import { AdminDialogShell } from '@/shared/components/dialog-shell';
+import { usePanePageHeader } from '@/shared/hooks/usePanePageHeader';
 import { PageActionsMenu } from '@/shared/components/PageActionsMenu';
 import { EntitySidebarCard, EntitySidebarCards } from '@/shared/components/EntitySidebarCard';
+import { printPdf } from '@/shared/utils/fileOperations';
 import { EntityPropertiesLayout, EntityPropertiesToggle } from '@/shared/components/EntityPropertiesLayout';
-import { changeWorkspaceFile, downloadWorkspaceFile, type WorkspaceFileChange, type WorkspaceFileDetail } from '../api/files';
-import { filesWorkspaceKey, workspaceFileHref } from '../constants';
+import { changeWorkspaceFile, downloadWorkspaceFile, fetchWorkspaceFile, workspaceFileKey, type WorkspaceFileChange, type WorkspaceFileDetail } from '../api/files';
+import { filesWorkspaceKey, workspaceFileHref, workspaceRevealFileHref } from '../constants';
+import { WorkspaceShowInTopic } from './WorkspaceItemRow';
 import { useWorkspaceMoves } from '../hooks/useWorkspaceMoves';
+
+function isPdf(file: WorkspaceFileDetail['file']) {
+  return file.mimetype === 'application/pdf' || /\.pdf$/i.test(file.filename ?? '');
+}
 
 function FilePreview({ detail }: { detail: WorkspaceFileDetail }) {
   const { file, previewUrl, downloadUrl, externalUrl } = detail;
   const title = file.filename || 'File';
   if (file.deleted_at) return <p className="text-sm text-muted-foreground">Restore this file to open it.</p>;
-  if (previewUrl && file.mimetype === 'application/pdf') {
+  const video = externalUrl && parseExternalVideoEmbed(externalUrl);
+  if (video) return <iframe src={video.embedUrl} title={title}
+    className="aspect-video w-full rounded-lg border bg-background"
+    allow="accelerometer; autoplay; encrypted-media; picture-in-picture; fullscreen" allowFullScreen />;
+  if (previewUrl && isPdf(file)) {
     return <iframe src={previewUrl} title={`Preview of ${title}`} className="h-full min-h-[28rem] w-full rounded-lg border bg-background" />;
   }
-  if (previewUrl && /^image\/(png|jpeg|gif|webp|avif)$/i.test(file.mimetype ?? '')) {
+  if (previewUrl && file.mimetype?.toLowerCase().startsWith('image/')) {
     return <div className="relative min-h-72 w-full self-stretch">
       <Image src={previewUrl} fill unoptimized alt={title} className="object-contain" />
     </div>;
@@ -176,10 +188,22 @@ function FileProperties({ detail, busy, change }: {
   );
 }
 
-export function FileWorkspaceDetail({ id, query, onClose }: {
+export function useWorkspaceFile(id: string | null) {
+  return useQuery({
+    queryKey: workspaceFileKey(id ?? ''),
+    queryFn: ({ signal }) => fetchWorkspaceFile(id ?? '', signal),
+    staleTime: 60_000,
+    enabled: !!id,
+  });
+}
+
+export function FileWorkspaceDetail({ id, query, onClose, fromTopic, onEditTopicResource, showInPaneHistory }: {
   id: string;
   query: UseQueryResult<WorkspaceFileDetail>;
   onClose: () => void;
+  fromTopic?: boolean;
+  onEditTopicResource?: () => void;
+  showInPaneHistory?: boolean;
 }) {
   const cache = useQueryClient();
   const { toast } = useToast();
@@ -201,13 +225,23 @@ export function FileWorkspaceDetail({ id, query, onClose }: {
   });
   const detail = query.data;
   const title = detail?.file.filename || 'File preview';
-  const printable = !!detail && !detail.file.deleted_at && !!detail.downloadUrl && (detail.file.mimetype === 'application/pdf' || /\.pdf$/i.test(title));
+  const paneHeader = usePanePageHeader({ title: showInPaneHistory ? detail?.file.filename ?? undefined : undefined });
+  const printable = !!detail && !detail.file.deleted_at && !!detail.downloadUrl && isPdf(detail.file);
+  const pdfPreviewUrl = printable ? detail.previewUrl : null;
   const shortcuts = useEffectEvent((event: KeyboardEvent) => {
-    const root = previewContent.current;
-    if (!root || printOpen || event.defaultPrevented || event.repeat || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+    const root = previewContent.current?.closest('[role=dialog][data-state=open]');
+    if (!root || printOpen || event.defaultPrevented || event.repeat || event.isComposing || event.altKey || event.shiftKey
       || (event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable=true],[role=combobox],[role=menu][data-state=open]'))) return;
     const activeDialog = [...root.ownerDocument.querySelectorAll('[role=dialog][data-state=open],[role=alertdialog][data-state=open]')].at(-1);
     if (activeDialog !== root) return;
+    if (event.ctrlKey || event.metaKey) {
+      if (event.key.toLowerCase() === 'p' && pdfPreviewUrl) {
+        event.preventDefault();
+        event.stopPropagation();
+        printPdf(pdfPreviewUrl);
+      }
+      return;
+    }
     if (event.key.toLowerCase() === 'p' && printable) {
       event.preventDefault();
       event.stopPropagation();
@@ -227,10 +261,13 @@ export function FileWorkspaceDetail({ id, query, onClose }: {
     return () => document.removeEventListener('keydown', listener, true);
   }, []);
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent ref={previewContent} hideCloseButton primaryShortcut={false} className="flex h-[85dvh] flex-col gap-0 overflow-hidden p-0 sm:h-[82dvh] sm:w-[calc(100%_-_2rem)] sm:max-w-6xl">
-        <DialogTitle className="sr-only">{title}</DialogTitle>
+    <>
+      {showInPaneHistory && paneHeader}
+      <AdminDialogShell open onClose={onClose} title={title} hideHeader showExpand={false}
+        contentClassName="h-[85dvh] sm:h-[82dvh] sm:w-[calc(100%_-_2rem)] md:max-w-6xl"
+        bodyClassName="flex min-h-0 flex-1 flex-col p-0" dialogContentProps={{ hideCloseButton: true, primaryShortcut: false }}>
         <DialogDescription className="sr-only">Preview and manage this file.</DialogDescription>
+        <div ref={previewContent} className="flex min-h-0 flex-1 flex-col">
         <EntityPropertiesLayout id={`workspace-file-properties-${id}`} narrowAt={890}
           sidebar={detail && <FileProperties key={id} detail={detail} busy={mutation.isPending || placement.isPending} change={async (operation) => {
             if (operation.type === 'move') return placement.mutateAsync({ folderId: operation.folderId, previous: detail.file.folder_id });
@@ -255,6 +292,12 @@ export function FileWorkspaceDetail({ id, query, onClose }: {
               {detail.downloadUrl && <DropdownMenuItem disabled={download.isPending} onSelect={() => download.mutate()}>
                 <Download className="size-4" />Download
               </DropdownMenuItem>}
+              {detail.externalUrl && <DropdownMenuItem asChild>
+                <a href={detail.externalUrl} target="_blank" rel="noopener noreferrer"><ArrowUpRight />Open source</a>
+              </DropdownMenuItem>}
+              {pdfPreviewUrl && <DropdownMenuItem onSelect={() => printPdf(pdfPreviewUrl)}>
+                <Printer className="size-4" />Print from browser
+              </DropdownMenuItem>}
               {printable && <DropdownMenuItem onSelect={() => setPrintOpen(true)}>
                 <Printer className="size-4" />Office Print
               </DropdownMenuItem>}
@@ -262,6 +305,15 @@ export function FileWorkspaceDetail({ id, query, onClose }: {
                 .then(() => toast({ title: 'Link copied' }), () => toast({ title: 'Could not copy the link', variant: 'destructive' }))}>
                 <Copy className="size-4" />Copy link
               </DropdownMenuItem>
+              {fromTopic && <DropdownMenuItem asChild>
+                <Link href={workspaceRevealFileHref(id, detail.file.folder_id, !!detail.file.deleted_at)}>
+                  <FolderOpen />Show in Files
+                </Link>
+              </DropdownMenuItem>}
+              {!fromTopic && <WorkspaceShowInTopic topics={detail.links.map(({ topics }) => ({
+                id: topics.id, name: topics.name ?? 'Topic', subjectId: topics.subject_id ?? undefined,
+              }))} />}
+              {onEditTopicResource && <DropdownMenuItem onSelect={onEditTopicResource}><Pencil />Edit topic resource</DropdownMenuItem>}
               {(detail.file.deleted_at || !detail.hasTeachingLinks) && <>
                 <DropdownMenuSeparator />
                 {detail.file.deleted_at ? <DropdownMenuItem disabled={mutation.isPending} onSelect={() => mutation.mutate({ type: 'restore' })}>
@@ -283,8 +335,9 @@ export function FileWorkspaceDetail({ id, query, onClose }: {
             <FilePreview detail={detail} />
         </section>}
         </EntityPropertiesLayout>
-      </DialogContent>
+        </div>
+      </AdminDialogShell>
       {printable && <OfficePrintConfirmDialog open={printOpen} onOpenChange={setPrintOpen} fileId={id} filename={title} />}
-    </Dialog>
+    </>
   );
 }
