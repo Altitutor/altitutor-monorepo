@@ -19,6 +19,10 @@ const mockSearchParams = new URLSearchParams({
   time: "2099-01-01T00:00:00.000Z/2099-01-01T00:45:00.000Z",
 });
 
+jest.mock("@/features/bookings/hooks/useBookingVenueTimezone", () => ({
+  useBookingVenueTimezone: () => ({ data: "Australia/Adelaide" }),
+}));
+
 jest.mock("next/navigation", () => ({
   useRouter: () => mockRouter,
   useSearchParams: () => mockSearchParams,

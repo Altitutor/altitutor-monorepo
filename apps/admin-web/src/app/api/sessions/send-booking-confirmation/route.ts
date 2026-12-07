@@ -6,7 +6,6 @@ import { sendOperationalEmail } from '@/features/email/server/operational';
 import { buildBookingConfirmationEmail } from '@altitutor/email';
 import { getBookingConfirmationMessage } from '@/features/messages/api/systemTemplates';
 import { getBookingConfirmationUrl } from '@/shared/utils/invites';
-import { format } from 'date-fns';
 
 export async function POST(request: NextRequest) {
   try {
@@ -144,18 +143,25 @@ export async function POST(request: NextRequest) {
     const bookingUrl = getBookingConfirmationUrl(bookingToken);
     const studentName = `${student.first_name} ${student.last_name}`;
 
-    // Format session date and time
     let sessionDate: string | undefined;
     let sessionTime: string | undefined;
     if (session.start_at) {
-      const startDate = new Date(session.start_at);
-      sessionDate = format(startDate, 'EEEE, dd MMMM yyyy');
-      if (session.end_at) {
-        const endDate = new Date(session.end_at);
-        sessionTime = `${format(startDate, 'h:mm a')} - ${format(endDate, 'h:mm a')}`;
-      } else {
-        sessionTime = format(startDate, 'h:mm a');
-      }
+      const { data: venue, error: timezoneError } = await supabaseAdmin
+        .from('vscheduling_venue_timezone')
+        .select('venue_timezone')
+        .single();
+      if (timezoneError || !venue.venue_timezone) throw new Error('Unable to load the venue timezone.');
+
+      const timezone = venue.venue_timezone;
+      const start = new Date(session.start_at);
+      sessionDate = new Intl.DateTimeFormat('en-AU', {
+        timeZone: timezone, dateStyle: 'full',
+      }).format(start);
+      const formatter = new Intl.DateTimeFormat('en-AU', {
+        timeZone: timezone, timeStyle: 'short',
+      });
+      const time = session.end_at ? formatter.formatRange(start, new Date(session.end_at)) : formatter.format(start);
+      sessionTime = `${time} (${timezone.replaceAll('_', ' ')})`;
     }
 
     const errors: string[] = [];

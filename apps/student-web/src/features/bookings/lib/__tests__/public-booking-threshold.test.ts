@@ -18,4 +18,11 @@ describe('isWithinMinAdvanceThreshold', () => {
     const sameDaySession = '2026-07-14T23:30:00.000Z';
     expect(isWithinMinAdvanceThreshold(sameDaySession, 0, now)).toBe(false);
   });
+
+  it('evaluates the cutoff in the configured venue timezone across midnight', () => {
+    const now = new Date('2026-12-07T13:45:00Z');
+    const appointment = '2026-12-08T02:30:00Z';
+    expect(isWithinMinAdvanceThreshold(appointment, 1, now, 'Australia/Adelaide')).toBe(true);
+    expect(isWithinMinAdvanceThreshold(appointment, 1, now, 'Australia/Brisbane')).toBe(false);
+  });
 });

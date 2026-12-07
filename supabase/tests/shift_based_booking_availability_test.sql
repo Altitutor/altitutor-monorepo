@@ -1,5 +1,6 @@
 BEGIN;
 SELECT no_plan();
+UPDATE public.booking_settings SET setting_value = '0' WHERE setting_key = 'shift_edge_buffer_minutes';
 SELECT set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 INSERT INTO auth.users(id) VALUES
@@ -204,20 +205,42 @@ SELECT lives_ok($$SELECT public.create_admin_trial_booking(
 )$$, 'authenticated manual admin booking remains an intentional shift override');
 SELECT set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
-INSERT INTO public.opening_hours(day_of_week, start_time, end_time, is_active)
-SELECT day, '09:00'::time, '17:00'::time, true FROM generate_series(0, 6) day;
 UPDATE public.staff SET drafting_availability = true,
   availability_monday = true, availability_tuesday = true, availability_wednesday = true,
   availability_thursday = true, availability_friday = true,
   availability_saturday_am = true, availability_saturday_pm = true,
   availability_sunday_am = true, availability_sunday_pm = true
 WHERE id = 'bc211000-0000-4000-8000-000000000011';
-SELECT ok(EXISTS (SELECT 1 FROM public.get_available_slots(
-  current_date + 200, current_date + 200, 'DRAFTING', NULL, 30, false
-) WHERE start_at = pg_temp.booking_time(540)), 'drafting still uses weekly availability outside admin shifts');
-SELECT ok(NOT EXISTS (SELECT 1 FROM public.get_available_slots(
-  current_date + 200, current_date + 200, 'DRAFTING', NULL, 30, false
-) WHERE start_at = pg_temp.booking_time(600)), 'drafting still honors staff blockouts');
+SELECT is(pg_temp.free_staff(540, 'DRAFTING'), NULL::uuid[],
+  'weekly availability alone cannot create a Drafting slot');
+SELECT is(pg_temp.free_staff(600, 'DRAFTING'), NULL::uuid[],
+  'Drafting still honors staff blockouts inside the shift');
+
+UPDATE public.sessions SET status = 'INACTIVE'
+WHERE id = (SELECT (result->>'session_id')::uuid FROM booked WHERE name = 'move-subsidy');
+DELETE FROM public.booking_staff_unavailability
+WHERE staff_id = 'bc211000-0000-4000-8000-000000000011';
+UPDATE public.booking_settings SET setting_value = '15' WHERE setting_key = 'shift_edge_buffer_minutes';
+SELECT is(
+  (SELECT array_agg(start_at ORDER BY start_at) FROM public.get_available_slots(
+    current_date + 200, current_date + 200, 'DRAFTING', NULL, 30, false)),
+  ARRAY[pg_temp.booking_time(615), pg_temp.booking_time(645), pg_temp.booking_time(675)],
+  'Drafting starts at the buffered edge and fits each complete duration inside the shift');
+SELECT is(
+  (SELECT array_agg(start_at ORDER BY start_at) FROM public.get_available_slots(
+    current_date + 200, current_date + 200, 'SUBSIDY_INTERVIEW', NULL, 30, false)),
+  ARRAY[pg_temp.booking_time(615), pg_temp.booking_time(645), pg_temp.booking_time(675)],
+  'the shift-edge buffer also applies to interviews');
+SELECT is(public.get_booking_available_staff(pg_temp.booking_time(614), pg_temp.booking_time(644), 'DRAFTING'),
+  ARRAY[]::uuid[], 'exact revalidation rejects a Drafting slot that starts inside the buffer');
+SELECT is(public.get_booking_available_staff(pg_temp.booking_time(676), pg_temp.booking_time(706), 'DRAFTING'),
+  ARRAY[]::uuid[], 'exact revalidation rejects a Drafting slot that ends inside the buffer');
+SELECT is(public.get_booking_available_staff(pg_temp.booking_time(675), pg_temp.booking_time(705), 'DRAFTING'),
+  ARRAY['bc211000-0000-4000-8000-000000000011']::uuid[],
+  'an appointment ending exactly on the buffered edge is allowed for the drafting-enabled staff member');
+SELECT is(public.get_booking_available_staff(pg_temp.booking_time(675), pg_temp.booking_time(705), 'DRAFTING',
+  'bc211000-0000-4000-8000-000000000099'), ARRAY[]::uuid[],
+  'a staffed shift does not bypass Drafting subject eligibility');
 
 SELECT * FROM finish();
 ROLLBACK;

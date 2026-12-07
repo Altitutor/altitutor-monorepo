@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { BookingTimeSummary } from '@/features/bookings/components/BookingTimeSummary';
 import { BookingFlow } from '@/features/bookings/components/BookingFlow';
 import { TimeSlotPicker } from '@/features/bookings/components/TimeSlotPicker';
 import { TrialContactForm } from '@/features/bookings/components/TrialContactForm';
@@ -438,30 +439,11 @@ export default function BookTrialPage() {
                     </>
                   )}
                   
-                  <div className="text-sm font-medium text-muted-foreground">Date:</div>
+                  <div className="text-sm font-medium text-muted-foreground">When</div>
                   <div className="text-sm">
-                    {new Date(selectedSlot.startAt).toLocaleDateString('en-AU', {
-                      weekday: 'long',
-                      year: 'numeric',
-                      month: 'long',
-                      day: 'numeric',
-                      timeZone: 'Australia/Adelaide',
-                    })}
+                    <BookingTimeSummary startAt={selectedSlot.startAt} endAt={selectedSlot.endAt} showDeviceTime />
                   </div>
-                  
-                  <div className="text-sm font-medium text-muted-foreground">Time:</div>
-                  <div className="text-sm">
-                    {new Date(selectedSlot.startAt).toLocaleTimeString('en-AU', {
-                      hour: 'numeric',
-                      minute: '2-digit',
-                      timeZone: 'Australia/Adelaide',
-                    })} - {new Date(selectedSlot.endAt).toLocaleTimeString('en-AU', {
-                      hour: 'numeric',
-                      minute: '2-digit',
-                      timeZone: 'Australia/Adelaide',
-                    })}
-                  </div>
-                  
+
                   <div className="text-sm font-medium text-muted-foreground">Duration:</div>
                   <div className="text-sm">
                     {durationMinutes} minutes

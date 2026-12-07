@@ -11,3 +11,5 @@ A recurring schedule stores a named timezone with its weekday and wall-clock rul
 The Calendar timezone is a presentation preference for a signed-in portal. Matching web and mobile apps share it, and an unset preference follows the Venue timezone. This is the presentation-only timezone covered by ADR 0021. UCAT usage and Flashcard study days use their separate domain settings.
 
 Booking availability and exact slot revalidation use the same venue calendar. Dated previews show both times when the timezones differ and show both dates when an occurrence crosses midnight between zones.
+
+Trial, Subsidy and Drafting bookings require a staffed Admin Shift covering the full appointment and the configured buffer at both shift edges. The edge buffer defaults to 15 minutes and the gap between bookings has its own setting. Drafting keeps its staff capability, Subject assignment and blockout requirements. Guests select slots in venue time and see their device time on review when it differs. Booking confirmations identify the venue timezone.

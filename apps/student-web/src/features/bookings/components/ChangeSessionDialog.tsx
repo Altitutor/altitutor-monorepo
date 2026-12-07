@@ -11,6 +11,7 @@ import {
   DialogTitle,
   useToast,
 } from '@altitutor/ui';
+import { BookingTimeSummary } from './BookingTimeSummary';
 import { TimeSlotPicker } from './TimeSlotPicker';
 import { useSessionDurationMinutes, useMinAdvanceBookingDays } from '../hooks/useBookingSettings';
 import { studentBtnOutline, studentBtnPrimary } from '@/shared/lib/student-visual';
@@ -27,30 +28,6 @@ interface ChangeSessionDialogProps {
   currentStartAt?: string;
   currentEndAt?: string;
   onChanged: (next: { start_at: string; end_at: string }) => void;
-}
-
-function formatAdelaideDate(iso: string): string {
-  return new Date(iso).toLocaleDateString('en-AU', {
-    weekday: 'long',
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric',
-    timeZone: 'Australia/Adelaide',
-  });
-}
-
-function formatAdelaideTimeRange(startAt: string, endAt: string): string {
-  const start = new Date(startAt).toLocaleTimeString('en-AU', {
-    hour: 'numeric',
-    minute: '2-digit',
-    timeZone: 'Australia/Adelaide',
-  });
-  const end = new Date(endAt).toLocaleTimeString('en-AU', {
-    hour: 'numeric',
-    minute: '2-digit',
-    timeZone: 'Australia/Adelaide',
-  });
-  return `${start} - ${end}`;
 }
 
 export function ChangeSessionDialog({
@@ -211,19 +188,14 @@ export function ChangeSessionDialog({
                   <>
                     <div className="text-sm font-medium text-muted-foreground">Current:</div>
                     <div className="text-sm text-muted-foreground">
-                      {formatAdelaideDate(currentStartAt)}
-                      <br />
-                      {formatAdelaideTimeRange(currentStartAt, currentEndAt)}
+                      <BookingTimeSummary startAt={currentStartAt} endAt={currentEndAt} />
                     </div>
                   </>
                 )}
 
-                <div className="text-sm font-medium text-muted-foreground">New date:</div>
-                <div className="text-sm">{formatAdelaideDate(selectedSlot.startAt)}</div>
-
-                <div className="text-sm font-medium text-muted-foreground">New time:</div>
+                <div className="text-sm font-medium text-muted-foreground">New time</div>
                 <div className="text-sm">
-                  {formatAdelaideTimeRange(selectedSlot.startAt, selectedSlot.endAt)}
+                  <BookingTimeSummary startAt={selectedSlot.startAt} endAt={selectedSlot.endAt} showDeviceTime />
                 </div>
 
                 <div className="text-sm font-medium text-muted-foreground">Duration:</div>

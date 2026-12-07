@@ -3482,7 +3482,7 @@
   {
     "name": "opening_hours",
     "area": "offering",
-    "description": "Recorded opening hours. Historical completeness depends on when capture began. Business opening hours by day of week (0=Sunday, 6=Saturday). Multiple time ranges per day are supported to allow lunch breaks and other gaps. Gaps between ranges automatically create break periods where no bookings can be made.",
+    "description": "Configured weekly opening hours for Business Hours and On Call phone routing (0=Sunday, 6=Saturday). Use Admin Shift sessions and staff assignments for appointment availability.",
     "fields": {
       "id": {
         "type": "uuid",

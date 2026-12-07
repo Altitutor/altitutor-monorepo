@@ -1,5 +1,6 @@
 BEGIN;
 SELECT no_plan();
+UPDATE public.booking_settings SET setting_value = '0' WHERE setting_key = 'shift_edge_buffer_minutes';
 SELECT set_config('request.jwt.claims','{"role":"service_role"}',true);
 
 INSERT INTO auth.users(id) VALUES ('bc213000-0000-4000-8000-000000000001');

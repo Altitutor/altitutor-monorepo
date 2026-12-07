@@ -1,5 +1,6 @@
 BEGIN;
 SELECT no_plan();
+UPDATE public.booking_settings SET setting_value = '0' WHERE setting_key = 'shift_edge_buffer_minutes';
 
 -- Exercise the public booking RPC with real phone/contact triggers and staff
 -- assignment. Every fixture and booking is rolled back at the end of the test.

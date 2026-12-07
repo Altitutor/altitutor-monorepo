@@ -253,14 +253,14 @@ export function formatDate(timestamp: string): string {
   }
 }
 
-// Format a session timestamp as a compact Adelaide date and time.
-export function formatDateTime(timestamp: string): string {
+// Format a session timestamp as a compact venue date and time.
+export function formatDateTime(timestamp: string, timezone = 'Australia/Adelaide'): string {
   try {
     const date = new Date(timestamp);
     if (isNaN(date.getTime())) return '';
 
     const formatter = new Intl.DateTimeFormat('en-AU', {
-      timeZone: 'Australia/Adelaide',
+      timeZone: timezone,
       weekday: 'short',
       day: 'numeric',
       month: 'short',
@@ -723,6 +723,18 @@ export async function extractTemplateVariables(
   entityData: EntityDataLike | null | undefined
 ): Promise<Record<string, unknown>> {
   const variables: Record<string, unknown> = getActivityEventVariables(activityEvent);
+  let sessionTimezone: string | undefined;
+  if (activityEvent.session_id || activityEvent.entity_type === 'sessions') {
+    const { data, error } = await supabase.from('vscheduling_venue_timezone')
+      .select('venue_timezone').maybeSingle();
+    if (error || typeof data?.venue_timezone !== 'string') throw new Error('Unable to load the venue timezone.');
+    sessionTimezone = data.venue_timezone;
+  }
+  const sessionTime = (timestamp: string) => {
+    const formatted = formatDateTime(timestamp, sessionTimezone);
+    return formatted && sessionTimezone ? `${formatted} (${sessionTimezone.replaceAll('_', ' ')})` : formatted;
+  };
+
   
   // Load sender name from performed_by staff
   if (activityEvent.performed_by) {
@@ -937,13 +949,13 @@ export async function extractTemplateVariables(
       variables['session.type_label'] = sessionData.type
         ? String(sessionData.type).toLowerCase().replaceAll('_', ' ')
         : '';
-      variables['session.start_at'] = sessionData.start_at ? formatDateTime(sessionData.start_at) : '';
-      variables['session.end_at'] = sessionData.end_at ? formatDateTime(sessionData.end_at) : '';
+      variables['session.start_at'] = sessionData.start_at ? sessionTime(sessionData.start_at) : '';
+      variables['session.end_at'] = sessionData.end_at ? sessionTime(sessionData.end_at) : '';
       
       // Also support without "session." prefix for backward compatibility
       variables['sessions.type'] = sessionData.type || '';
-      variables['sessions.start_at'] = sessionData.start_at ? formatDateTime(sessionData.start_at) : '';
-      variables['sessions.end_at'] = sessionData.end_at ? formatDateTime(sessionData.end_at) : '';
+      variables['sessions.start_at'] = sessionData.start_at ? sessionTime(sessionData.start_at) : '';
+      variables['sessions.end_at'] = sessionData.end_at ? sessionTime(sessionData.end_at) : '';
       
       // Get subject from class if class_id is available
       if (sessionData.class_id) {
@@ -1059,8 +1071,8 @@ export async function extractTemplateVariables(
     // For sessions
     if (activityEvent.entity_type === 'sessions' && entityData) {
       variables['entity.type'] = entityData.type || '';
-      variables['entity.start_at'] = entityData.start_at ? formatDateTime(entityData.start_at) : '';
-      variables['entity.end_at'] = entityData.end_at ? formatDateTime(entityData.end_at) : '';
+      variables['entity.start_at'] = entityData.start_at ? sessionTime(entityData.start_at) : '';
+      variables['entity.end_at'] = entityData.end_at ? sessionTime(entityData.end_at) : '';
       
       // Load subject from class if class_id is available
       if (entityData.class_id) {
