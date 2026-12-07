@@ -1,4 +1,5 @@
 import type { Area, CompletionContext, Model, getTokens } from '@ironcalc/wasm';
+import { workbookNumberFormats, type WorkbookCellFormat } from '../cell-format';
 import { rangeBounds, type CellAddress, type CellRange } from '../selection';
 import type { WorkbookFormulaCell, WorkbookFormulaOperation } from '../types';
 
@@ -7,7 +8,7 @@ export type FormulaWorkbook = {
   sheets: {
     id: string;
     name: string;
-    cells: { row: number; column: number; input: string | null }[];
+    cells: { row: number; column: number; input: string | null; format?: WorkbookCellFormat }[];
   }[];
 };
 
@@ -39,8 +40,28 @@ export function populateModel(
     if (model.getWorksheetsProperties()[index]?.name !== name) model.renameSheet(index, name);
   });
   workbook.sheets.forEach(({ cells }, sheet) => {
-    for (const { row, column, input } of cells) {
-      if (input !== null && input !== '') model.setUserInput(sheet, row, column, input);
+    for (const { row, column, input, format } of cells) {
+      if (input !== null && input !== '') {
+        model.setUserInput(sheet, row, column, format?.kind === 'text' && !input.startsWith("'") ? "'" + input : input);
+      }
+    }
+  });
+}
+
+export function applyWorkbookFormatting(model: Pick<Model, 'updateRangeStyle'>, workbook: FormulaWorkbook) {
+  workbook.sheets.forEach(({ cells }, sheet) => {
+    for (const { row, column, format } of cells) {
+      if (!format) continue;
+      const area = { sheet, row, column, height: 1, width: 1 };
+      const pattern = workbookNumberFormats.find(({ id }) => id === format.kind)?.pattern;
+      if (pattern) model.updateRangeStyle(area, 'num_fmt', pattern);
+      if (format.fill) model.updateRangeStyle(area, 'fill.color', format.fill);
+      if (format.color) model.updateRangeStyle(area, 'font.color', format.color);
+      if (format.align) model.updateRangeStyle(area, 'alignment.horizontal', format.align);
+      if (format.bold) model.updateRangeStyle(area, 'font.b', 'true');
+      if (format.italic) model.updateRangeStyle(area, 'font.i', 'true');
+      if (format.underline) model.updateRangeStyle(area, 'font.u', 'true');
+      if (format.strike) model.updateRangeStyle(area, 'font.strike', 'true');
     }
   });
 }
@@ -49,6 +70,7 @@ export function calculateWorkbook(WorkbookModel: typeof Model, workbook: Formula
   const model = new WorkbookModel(workbook.title, 'en', 'UTC', 'en');
   try {
     populateModel(model, workbook);
+    applyWorkbookFormatting(model, workbook);
     model.resumeEvaluation();
     model.evaluate();
 
@@ -90,8 +112,8 @@ export function transformWorkbookFormulas(
     const removed = workbook.sheets[activeSheet].name;
     // The engine displays a missing tab as #REF!, but retains its original name in
     // the formula. Persist a real error so creating that name later cannot relink it.
-    return workbook.sheets.flatMap(({ id, cells }, index) => index === activeSheet ? [] : cells.flatMap(({ row, column, input }) => {
-      if (!input?.startsWith('=')) return [];
+    return workbook.sheets.flatMap(({ id, cells }, index) => index === activeSheet ? [] : cells.flatMap(({ row, column, input, format }) => {
+      if (format?.kind === 'text' || !input?.startsWith('=')) return [];
       const rewritten = removeSheetReferences(tokens, input, removed);
       return rewritten === input ? [] : [{ sheetId: id, row, column, input: rewritten }];
     }));
@@ -99,8 +121,8 @@ export function transformWorkbookFormulas(
   const model = new WorkbookModel(workbook.title, 'en', 'UTC', 'en');
   try {
     populateModel(model, workbook);
-    const before = workbook.sheets.flatMap(({ id, cells }, sheet) => cells.flatMap(({ row, column, input }) =>
-      input?.startsWith('=') ? [{ sheetId: id, sheet, row, column, canonical: model.getCellContent(sheet, row, column) }] : [],
+    const before = workbook.sheets.flatMap(({ id, cells }, sheet) => cells.flatMap(({ row, column, input, format }) =>
+      format?.kind !== 'text' && input?.startsWith('=') ? [{ sheetId: id, sheet, row, column, canonical: model.getCellContent(sheet, row, column) }] : [],
     ));
     if (operation.type === 'rename-sheet') model.renameSheet(activeSheet, operation.name);
     else if (operation.type === 'insert-axis') {

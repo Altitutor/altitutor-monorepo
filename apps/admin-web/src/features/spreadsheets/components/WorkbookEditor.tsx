@@ -3,8 +3,8 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  ArrowDown, ArrowDownToLine, ArrowRight, Check, CircleCheck, Clipboard, CloudOff, Columns3, Copy, Eraser,
-  Link2, Loader2, MoreHorizontal, Pencil, Plus, RotateCcw, Rows3, Scissors, Trash2, Upload,
+  ArrowDown, ArrowDownToLine, ArrowRight, Check, CircleCheck, Clipboard, CloudOff, Copy, Eraser,
+  Link2, Loader2, MoreHorizontal, Pencil, Plus, RotateCcw, Scissors, Trash2, Upload,
 } from 'lucide-react';
 import {
   Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -18,6 +18,7 @@ import { useAuthStore } from '@/shared/lib/supabase/auth';
 import { usePanePageHeader } from '@/shared/hooks/usePanePageHeader';
 import { useSupabasePrivateWorkspaceInvalidation } from '@/shared/hooks/useSupabaseRealtimeInvalidation';
 import { changeWorkbook, getWorkbook } from '../api';
+import { emptyCellFormat, formatsEqual, patchCellFormat, type WorkbookCellFormat } from '../cell-format';
 import { readDelimitedCells, workbookCsvField } from '../delimited';
 import { prepareWorkbookFill, prepareWorkbookFormulaChange } from '../formulas/prepareWorkbookFormulaChange';
 import { useWorkbookCalculation } from '../formulas/useWorkbookCalculation';
@@ -31,6 +32,7 @@ import {
 } from '../selection';
 import { WorkbookGrid } from './WorkbookGrid';
 import { WorkbookContextMenu, WorkbookIconButton, WorkbookNameField } from './WorkbookControls';
+import { WorkbookToolbar } from './WorkbookToolbar';
 
 type DialogMode = 'rename-sheet' | 'delete-sheet' | 'trash';
 type DialogTarget = { sheetId: string; expectedStructureRevision: number } & (
@@ -111,6 +113,7 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
   const [message, setMessage] = useState<string | null>(null);
   const [dialog, setDialog] = useState<DialogTarget | null>(null);
   const [menu, setMenu] = useState<WorkbookMenu | null>(null);
+  const [findSheetId, setFindSheetId] = useState<string>();
   const menuOrigin = useRef<HTMLElement | null>(null);
   const copiedValue = useRef<{ raw: string; displayed: string } | null>(null);
   const [exportingExcel, setExportingExcel] = useState(false);
@@ -155,7 +158,10 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
       const key = workbookCellKey({ row, column });
       return [[key, calculation.cells[sheet.id]?.[key] ?? input]];
     })) : noValues, [sheet, calculation.cells]);
-  const currentInput = cells.get(workbookCellKey(address))?.input ?? '';
+  const currentCell = cells.get(workbookCellKey(address));
+  const currentInput = currentCell?.input ?? '';
+  const draftIsText = draft && workbook?.sheets.find(({ id }) => id === draft.sheetId)?.cells
+    .find((cell) => workbookCellKey(cell) === workbookCellKey(draft.address))?.format?.kind === 'text';
   const dirty = Boolean(draft && draft.value !== draft.initial);
   const structuralDisabled = disabled || dirty;
   const unsaved = dirty || attempt.isPending || paused;
@@ -195,6 +201,26 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
       return;
     }
     save(change);
+  }
+
+  function changeFormat(patch: WorkbookCellFormat) {
+    if (structuralDisabled || requestActive.current) return;
+    const { firstRow, lastRow, firstColumn, lastColumn } = rangeBounds(selection);
+    if ((lastRow - firstRow + 1) * (lastColumn - firstColumn + 1) > workbookLimits.cellsPerChange) {
+      setMessage('Format up to 5,000 cells at a time.');
+      return;
+    }
+    const changes: WorkbookCellChange[] = [];
+    for (let row = firstRow; row <= lastRow; row++) {
+      for (let column = firstColumn; column <= lastColumn; column++) {
+        const cell = cells.get(workbookCellKey({ row, column }));
+        const format = patchCellFormat(cell?.format ?? emptyCellFormat, patch);
+        if (!formatsEqual(cell?.format, format)) {
+          changes.push({ row, column, input: cell?.input ?? null, format, expectedVersion: cell?.version ?? 0 });
+        }
+      }
+    }
+    editCells(changes);
   }
 
   function applyDraft(offset?: CellAddress) {
@@ -242,7 +268,7 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
   const suggestions = useWorkbookFormulaSuggestions(calculation.requestCompletion, updateDraft);
 
   function getFormulaSpan() {
-    if (!draft || disabled || !draft.value.startsWith('=')) return null;
+    if (!draft || draftIsText || disabled || !draft.value.startsWith('=')) return null;
     const input = draft.inline ? inlineEditor.current : formulaEditor.current;
     if (!input) return null;
     const start = input.selectionStart ?? draft.value.length;
@@ -454,7 +480,6 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
       && cell.column >= selected.firstColumn && cell.column <= selected.lastColumn) ?? [];
   }
 
-  const selectedInputs = inputsInRange(selection);
   function clearSelection(range = selection) {
     if (structuralDisabled || requestActive.current) return;
     editCells(inputsInRange(range).map(({ row, column, version }) => ({ row, column, input: null, expectedVersion: version })));
@@ -573,12 +598,6 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
     ),
     actions: workbook ? (
       <>
-        <div role="group" aria-label="Workbook sharing and export" className="flex shrink-0 items-center rounded-full border">
-          <WorkbookIconButton label="Export CSV" className="size-8 rounded-l-full rounded-r-none border-r"
-            disabled={calculation.status !== 'calculated'} onClick={exportCsv}><ArrowDownToLine className="size-4" /></WorkbookIconButton>
-          <WorkbookIconButton label="Copy link" className="size-8 rounded-r-full rounded-l-none"
-            onClick={() => void copyLink()}><Link2 className="size-4" /></WorkbookIconButton>
-        </div>
         <PageActionsMenu label="Workbook actions">
           {workbook.deletedAt ? (
             <DropdownMenuItem disabled={attempt.isPending || paused}
@@ -587,7 +606,12 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
             </DropdownMenuItem>
           ) : (
             <>
+              <DropdownMenuItem onSelect={() => void copyLink()}><Link2 className="size-4" /> Copy link</DropdownMenuItem>
+              <DropdownMenuSeparator />
               <DropdownMenuItem disabled={structuralDisabled} onSelect={() => csvInput.current?.click()}><Upload className="size-4" /> Import CSV</DropdownMenuItem>
+              <DropdownMenuItem disabled={calculation.status !== 'calculated'} onSelect={exportCsv}>
+                <ArrowDownToLine className="size-4" /> Export CSV
+              </DropdownMenuItem>
               <DropdownMenuItem disabled={exportingExcel || attempt.isPending} onSelect={() => void downloadExcel()}>
                 <ArrowDownToLine className="size-4" /> Download Excel (.xlsx)
               </DropdownMenuItem>
@@ -641,16 +665,13 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
         </div>
       ) : (
         <>
-          <div role="toolbar" aria-label="Spreadsheet tools" className="flex shrink-0 flex-wrap items-center gap-1 border-b px-3 py-2">
-            <WorkbookIconButton label="Insert row above" className="size-8" disabled={structuralDisabled || sheet.rowCount === workbookLimits.rows}
-              onClick={() => insertAxis('row', address.row)}><Rows3 className="size-4" /></WorkbookIconButton>
-            <WorkbookIconButton label="Insert column left" className="size-8" disabled={structuralDisabled || sheet.columnCount === workbookLimits.columns}
-              onClick={() => insertAxis('column', address.column)}><Columns3 className="size-4" /></WorkbookIconButton>
-            <WorkbookIconButton label={selectedInputs.length > 1 ? 'Clear cells' : 'Clear cell'} className="size-8"
-              disabled={structuralDisabled || !selectedInputs.length}
-              onClick={() => clearSelection()}><Eraser className="size-4" /></WorkbookIconButton>
-            <span className="ml-auto text-xs text-muted-foreground">{sheet.rowCount} rows × {sheet.columnCount} columns</span>
-          </div>
+          <WorkbookToolbar key={`workbook-toolbar-${sheet.id}`} format={currentCell?.format ?? emptyCellFormat} disabled={structuralDisabled}
+            searchOpen={findSheetId === sheet.id} onSearchOpen={() => setFindSheetId(sheet.id)} onSearchClose={() => setFindSheetId(undefined)}
+            changeFormat={changeFormat} cells={sheet.cells} values={values} selectMatch={(cell) => {
+              if (!applyDraft()) return false;
+              setSelection(singleCell(cell));
+              return true;
+            }} />
           <div className="flex shrink-0 items-center gap-2 border-b bg-muted/30 px-3 py-2">
             <form onSubmit={(event) => {
               event.preventDefault();
@@ -673,7 +694,7 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
                 onChange={(event) => {
                   if (draft) updateDraft(event.target.value);
                   else startDraft(address, false, event.target.value);
-                  suggestions.update(event.currentTarget, 'bar');
+                  if (!draftIsText && currentCell?.format?.kind !== 'text') suggestions.update(event.currentTarget, 'bar');
                 }}
                 onKeyDown={(event) => {
                   suggestions.onKeyDown(event);
@@ -702,14 +723,14 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
           </p>}
           {suggestions.popup}
           <WorkbookGrid key={sheet.id} sheetName={sheet.name} rowCount={sheet.rowCount} columnCount={sheet.columnCount}
-            values={values} selection={selection} disabled={disabled} viewport={gridElement}
+            values={values} cells={cells} selection={selection} disabled={disabled} viewport={gridElement}
             editor={inlineEditor} formulaEditor={formulaEditor} formulaReferenceHintId={formulaReferenceHintId}
             referenceRange={pickedRange?.sheetId === sheet.id ? pickedRange.range : undefined}
             inlineDraft={draft?.inline && draft.sheetId === sheet.id ? draft : null}
             inlineSuggestionProps={suggestions.inputProps('inline')}
             onDraftChange={(input) => {
               updateDraft(input.value);
-              suggestions.update(input, 'inline');
+              if (!draftIsText) suggestions.update(input, 'inline');
             }}
             onFormulaKey={suggestions.onKeyDown} onFormulaBlur={suggestions.dismiss}
             onCommit={applyDraft} onCancel={cancelDraft}
@@ -728,8 +749,6 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
             }}
             onPaste={(text) => pasteCells(text, '\t')} onCopy={() => copyRange()} />
           <div className="flex shrink-0 items-center gap-1 border-t bg-muted/20 px-3 py-2">
-            <WorkbookIconButton label="Add sheet" className="size-8"
-              disabled={structuralDisabled || workbook.sheets.length >= workbookLimits.sheets} onClick={addSheet}><Plus className="size-4" /></WorkbookIconButton>
             <nav ref={sheetTabs} aria-label="Workbook sheets" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
               {workbook.sheets.map((tab) => (
                 <div key={tab.id} className={`group flex shrink-0 items-center rounded-md ${tab.id === sheet.id ? 'bg-muted' : ''}`}>
@@ -744,17 +763,19 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
                       if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
                       event.preventDefault();
                       const bounds = event.currentTarget.getBoundingClientRect();
-                      openSheetMenu(tab, event.currentTarget, { x: bounds.left, y: bounds.bottom });
+                      openSheetMenu(tab, event.currentTarget, { x: bounds.left, y: bounds.top });
                     }}
                     onClick={() => activateSheet(tab.id)}>{tab.name}</Button>
                   <Button type="button" size="icon" variant="ghost" aria-label={`Actions for ${tab.name}`}
-                    className="mr-1 size-6 shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+                    className="mr-1 size-6 shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100"
                     onClick={(event) => {
                       const bounds = event.currentTarget.getBoundingClientRect();
-                      openSheetMenu(tab, event.currentTarget, { x: bounds.left, y: bounds.bottom });
+                      openSheetMenu(tab, event.currentTarget, { x: bounds.left, y: bounds.top });
                     }}><MoreHorizontal className="size-4" /></Button>
                 </div>
               ))}
+              <WorkbookIconButton label="Add sheet" className="size-8 shrink-0"
+                disabled={structuralDisabled || workbook.sheets.length >= workbookLimits.sheets} onClick={addSheet}><Plus className="size-4" /></WorkbookIconButton>
             </nav>
           </div>
         </>
@@ -814,7 +835,7 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
         }
         void file.text().then((text) => pasteCells(text, ',')).catch(() => setMessage('Could not open that CSV.'));
       }} />
-      <WorkbookContextMenu point={menu?.point ?? null} close={() => setMenu(null)} restoreFocus={restoreMenuFocus}
+      <WorkbookContextMenu point={menu?.point ?? null} side={menu?.target === 'sheet' ? 'top' : 'bottom'} close={() => setMenu(null)} restoreFocus={restoreMenuFocus}
         label={menu?.target === 'sheet' ? `Actions for ${menu.sheet.name}` : `Actions for ${menu?.target ?? 'cell'}`}>
         {menu?.target === 'sheet' && (
           <>

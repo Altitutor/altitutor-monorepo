@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useEffectEvent, useId, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type RefObject } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { cn } from '@/shared/utils';
+import type { WorkbookCellFormat } from '../cell-format';
+import type { WorkbookCell } from '../types';
 import {
   cellCommitOffset, cellLabel, columnLabel, extendFillRange, formulaReferenceShortcuts, headerSelection, rangeBounds, singleCell, workbookCellKey,
   type CellAddress, type CellRange, type WorkbookMenuTarget,
@@ -16,6 +18,7 @@ type WorkbookGridProps = {
   rowCount: number;
   columnCount: number;
   values: Readonly<Record<string, string>>;
+  cells: ReadonlyMap<string, WorkbookCell>;
   selection: CellRange;
   referenceRange?: CellRange;
   viewport: RefObject<HTMLDivElement | null>;
@@ -46,6 +49,18 @@ const rowHeaderSize = 44;
 const columnHeaderSize = 28;
 const rowSize = 31;
 const columnSize = 120;
+const selectedAxis = 'aria-selected:bg-[color-mix(in_srgb,hsl(var(--primary))_15%,hsl(var(--muted)))] aria-selected:text-primary';
+
+function cellTextStyle(format?: WorkbookCellFormat) {
+  if (!format) return undefined;
+  return {
+    color: format.color ?? (format.fill ? '#0F172A' : undefined),
+    fontWeight: format.bold ? 700 : undefined,
+    fontStyle: format.italic ? 'italic' : undefined,
+    textDecorationLine: [format.underline && 'underline', format.strike && 'line-through'].filter(Boolean).join(' ') || undefined,
+    textAlign: format.align,
+  };
+}
 
 function edgeScroll(pointer: number, start: number, end: number) {
   const edge = 32;
@@ -72,7 +87,7 @@ function referenceOutline(cell: CellAddress, bounds: ReturnType<typeof rangeBoun
 }
 
 export function WorkbookGrid({
-  sheetName, rowCount, columnCount, values, selection, referenceRange, viewport, editor, formulaEditor, formulaReferenceHintId, disabled, inlineDraft,
+  sheetName, rowCount, columnCount, values, cells, selection, referenceRange, viewport, editor, formulaEditor, formulaReferenceHintId, disabled, inlineDraft,
   inlineSuggestionProps, onDraftChange, onFormulaKey, onFormulaBlur, onCommit, onCancel, onPaste, onCopy,
   onSelect, onReference, onReferenceKey, shouldKeepDraft, onEdit, onClear, onFill, onMenu,
 }: WorkbookGridProps) {
@@ -326,7 +341,7 @@ export function WorkbookGrid({
           {visibleColumns.map((column) => (
             <div key={column.key} role="columnheader" aria-colindex={column.index + 2}
               aria-selected={column.index + 1 >= bounds.firstColumn && column.index + 1 <= bounds.lastColumn}
-              className={cn('absolute inset-y-0 flex cursor-pointer items-center justify-center border-b border-r aria-selected:bg-primary/15 aria-selected:text-primary')}
+              className={cn('absolute inset-y-0 flex cursor-pointer items-center justify-center border-b border-r', selectedAxis)}
               style={{ left: column.start, width: column.size }}
               onMouseDown={(event) => {
                 if (event.button !== 0) return;
@@ -343,7 +358,7 @@ export function WorkbookGrid({
             className="absolute inset-x-0" style={{ top: row.start, height: row.size }}>
             <div role="rowheader" aria-colindex={1}
               aria-selected={row.index + 1 >= bounds.firstRow && row.index + 1 <= bounds.lastRow}
-              className="sticky left-0 z-10 flex h-full cursor-pointer items-center justify-center border-b border-r bg-muted text-xs text-muted-foreground aria-selected:bg-accent aria-selected:text-primary"
+              className={cn('sticky left-0 z-10 flex h-full cursor-pointer items-center justify-center border-b border-r bg-muted text-xs text-muted-foreground', selectedAxis)}
               style={{ width: rowHeaderSize }}
               onMouseDown={(event) => {
                 if (event.button !== 0) return;
@@ -358,6 +373,8 @@ export function WorkbookGrid({
               const key = workbookCellKey(current);
               const selected = current.row >= bounds.firstRow && current.row <= bounds.lastRow
                 && current.column >= bounds.firstColumn && current.column <= bounds.lastColumn;
+              const format = cells.get(key)?.format;
+              const textStyle = cellTextStyle(format);
               const active = workbookCellKey(address) === key;
               const referenced = referenceBounds && current.row >= referenceBounds.firstRow && current.row <= referenceBounds.lastRow
                 && current.column >= referenceBounds.firstColumn && current.column <= referenceBounds.lastColumn;
@@ -373,7 +390,7 @@ export function WorkbookGrid({
                     referenced && 'bg-primary/15', referenceOutline(current, referenceBounds, referenced),
                     filled && 'bg-primary/10 outline-1 outline-dashed -outline-offset-1 outline-primary/50',
                     fillHandle && 'overflow-visible', editing && 'overflow-visible p-0')}
-                  style={{ left: column.start, width: column.size }}
+                  style={{ left: column.start, width: column.size, backgroundColor: format?.fill }}
                   title={values[key]}
                   onMouseDown={(event) => {
                     if (editing || event.button !== 0) return;
@@ -401,7 +418,7 @@ export function WorkbookGrid({
                       ref={focusEditor}
                       aria-keyshortcuts={formulaReferenceShortcuts}
                       aria-describedby={formulaReferenceHintId} {...inlineSuggestionProps}
-                      className="h-full w-full min-w-0 bg-background px-2 outline-none" readOnly={disabled}
+                      className="h-full w-full min-w-0 bg-transparent px-2 outline-none" style={textStyle} readOnly={disabled}
                       onClick={(event) => event.stopPropagation()}
                       onDoubleClick={(event) => event.stopPropagation()}
                       onChange={(event) => onDraftChange(event.currentTarget)}
@@ -426,7 +443,7 @@ export function WorkbookGrid({
                           focusGrid();
                         }
                       }} />
-                  ) : <span className="block min-w-0 truncate">{values[key]}</span>}
+                  ) : <span className="block w-full min-w-0 truncate" style={textStyle}>{values[key]}</span>}
                   {fillHandle && (
                     <button type="button" tabIndex={-1} aria-label="Fill handle"
                       className="absolute right-0 bottom-0 z-[2] size-2 cursor-crosshair rounded-[1px] border border-background bg-primary"

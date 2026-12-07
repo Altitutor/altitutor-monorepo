@@ -565,7 +565,7 @@ export function ToolbarAddFilter(props: ToolbarFiltersProps) {
             ))}
             {fields.length ? (
               <DropdownMenuLabel className="text-xs text-muted-foreground">
-                Question answers
+                {props.conditions?.label ?? "Question answers"}
               </DropdownMenuLabel>
             ) : null}
             {fields.map((field) => (

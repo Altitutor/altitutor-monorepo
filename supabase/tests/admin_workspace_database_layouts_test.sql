@@ -1,5 +1,5 @@
 begin;
-select plan(41);
+select plan(48);
 
 select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
 set local role authenticated;
@@ -98,6 +98,31 @@ select is(pg_temp.layout_read('75400000-0000-4000-8000-000000000006', p_config =
 select is(pg_temp.layout_change('{"type":"update-view","id":"75400000-0000-4000-8000-000000000006","config":{"layout":{"type":"table"},"sort":null,"filter":null}}')->>'status',
   'saved', 'an explicit Table conversion updates the saved layout');
 select is(pg_temp.layout_read()#>>'{views,1,config,layout,type}', 'table', 'explicit Table overrides the saved Timeline');
+
+select is(pg_temp.layout_change('{
+  "type":"update-view","id":"75400000-0000-4000-8000-000000000006","name":"Selected May records",
+  "config":{"layout":{"type":"table"},"sort":{"fieldId":"75400000-0000-4000-8000-000000000004","direction":"desc"},
+    "groupBy":"75400000-0000-4000-8000-000000000004","filter":null,
+    "visibleColumns":["75400000-0000-4000-8000-000000000004"],"conditions":[
+      {"fieldKey":"75400000-0000-4000-8000-000000000004","operator":"contains","values":["2027-05"]},
+      {"fieldKey":"75400000-0000-4000-8000-00000000a002","operator":"none","values":["12"]}
+    ]
+  }
+}')->>'status', 'saved', 'updates the name and standard display settings in one revision');
+select is(pg_temp.layout_read()#>>'{views,1,name}', 'Selected May records', 'the updated view name is persisted');
+select is(pg_temp.layout_read()#>>'{views,1,config,groupBy}', '75400000-0000-4000-8000-000000000004', 'grouping is persisted');
+select is(pg_temp.layout_read()#>'{views,1,config,visibleColumns}', '["75400000-0000-4000-8000-000000000004"]'::jsonb,
+  'card properties are persisted');
+select is(pg_temp.layout_read('75400000-0000-4000-8000-000000000006')#>>'{records,0,id}',
+  '75400000-0000-4000-8001-000000000102', 'saved conditions are applied before pagination');
+select is(pg_temp.layout_read(p_config => '{
+  "sort":null,"filter":null,"conditions":[
+    {"fieldKey":"75400000-0000-4000-8000-000000000004","operator":"contains","values":["2027-05"]},
+    {"fieldKey":"75400000-0000-4000-8000-00000000a002","operator":"equals","values":["12"]}
+  ]
+}')->'records', '[]'::jsonb, 'different column conditions are ANDed');
+select throws_ok($$select pg_temp.layout_read(p_config => '{"sort":null,"filter":null,"conditions":[{"fieldKey":"invalid","operator":"any","values":["x"]}]}')$$,
+  '22023', 'Choose a valid field, operator and filter values', 'rejects malformed conditions at direct RPC boundary');
 
 select * from finish();
 rollback;

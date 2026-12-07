@@ -1,17 +1,18 @@
 'use client';
 
 import { useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuTrigger, Input,
   Tooltip, TooltipContent, TooltipTrigger } from '@altitutor/ui';
 import { Pencil } from 'lucide-react';
 
-export function WorkbookIconButton({ label, children, className, disabled, onClick }: {
-  label: string; children: ReactNode; className?: string; disabled?: boolean; onClick: () => void;
+export function WorkbookIconButton({ label, children, className, disabled, pressed, onClick }: {
+  label: string; children: ReactNode; className?: string; disabled?: boolean; pressed?: boolean; onClick: () => void;
 }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button type="button" variant="ghost" size="icon" aria-label={label} className={className}
+        <Button type="button" variant="ghost" size="icon" aria-label={label} aria-pressed={pressed} className={className}
           disabled={disabled} onClick={onClick}>{children}</Button>
       </TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>
@@ -19,19 +20,23 @@ export function WorkbookIconButton({ label, children, className, disabled, onCli
   );
 }
 
-export function WorkbookContextMenu({ point, label, children, close, restoreFocus }: {
-  point: { x: number; y: number } | null; label: string; children: ReactNode;
+export function WorkbookContextMenu({ point, side, label, children, close, restoreFocus }: {
+  point: { x: number; y: number } | null;
+  side: 'top' | 'bottom'; label: string; children: ReactNode;
   close: () => void; restoreFocus: () => void;
 }) {
   return (
     <DropdownMenu modal={false} open={!!point} onOpenChange={(open) => { if (!open) close(); }}>
-      <DropdownMenuTrigger asChild>
-        <span tabIndex={-1} aria-hidden className="pointer-events-none fixed size-px"
-          style={point ? { left: point.x, top: point.y } : undefined} />
-      </DropdownMenuTrigger>
+      {point && createPortal(
+        <DropdownMenuTrigger asChild>
+          <span tabIndex={-1} aria-hidden className="pointer-events-none fixed size-0"
+            style={{ left: point.x, top: point.y }} />
+        </DropdownMenuTrigger>, document.body,
+      )}
       {point && (
-        <DropdownMenuContent aria-labelledby={undefined} aria-label={label} align="start"
-          className="min-w-44 [&_svg]:size-4" onCloseAutoFocus={(event) => {
+        <DropdownMenuContent aria-labelledby={undefined} aria-label={label} align="start" side={side} sideOffset={0} collisionPadding={8}
+          className="max-h-[var(--radix-dropdown-menu-content-available-height)] min-w-44 overflow-y-auto data-[state=open]:animate-none data-[state=closed]:animate-none [&_svg]:size-4"
+          onCloseAutoFocus={(event) => {
             event.preventDefault();
             restoreFocus();
           }}>

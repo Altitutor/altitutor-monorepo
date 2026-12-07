@@ -2,15 +2,17 @@
 
 import { useRef, useState } from 'react';
 import { AlertCircle, Pencil } from 'lucide-react';
-import { Checkbox, Input, Popover, PopoverContent, PopoverTrigger, SearchableSelect, SmartDatePickerPopover } from '@altitutor/ui';
+import { Checkbox, Input, Popover, PopoverContent, PopoverTrigger, SmartDatePickerPopover } from '@altitutor/ui';
 import { cn } from '@/shared/utils';
-import type { DatabaseCellValue, WorkspaceDatabaseCell, WorkspaceDatabaseField } from '../contract';
+import type { CreateDatabaseSelectOption, DatabaseCellValue, WorkspaceDatabaseCell, WorkspaceDatabaseField } from '../contract';
 import { databaseCellWriteKey, type DatabaseCellWrites } from '../hooks/useDatabaseCellWrites';
-import { DatabaseReferenceChips, DatabaseReferenceInput, databaseReferences, isDatabaseReferenceField } from './DatabaseReferenceInput';
+import { DatabaseReferenceChips, DatabaseReferenceInput, isDatabaseReferenceField } from './DatabaseReferenceInput';
+import { DatabaseOptionPill, DatabaseSelectPicker, databaseSelectedOptions } from './DatabaseSelectOptions';
 
 export function formatDatabaseValue(value: DatabaseCellValue | undefined) {
   if (value == null) return '';
-  if (typeof value === 'object') return databaseReferences(value).map(({ label }) => label).join(', ');
+  if (Array.isArray(value)) return value.map((item) => typeof item === 'string' ? item : item.label).join(', ');
+  if (typeof value === 'object') return value.label;
   return typeof value === 'boolean' ? (value ? 'Yes' : 'No') : String(value);
 }
 
@@ -77,26 +79,30 @@ function TextCellEditor({ field, rawDraft, label, onDraft, onSubmit, onCancel }:
   );
 }
 
-export function DatabaseCellEditor({ recordId, field, cell, edits, readOnly, rowLabel }: {
+export function DatabaseCellEditor({ recordId, field, cell, edits, readOnly, rowLabel, schemaRevision, onCreateOption }: {
   recordId: string;
   field: WorkspaceDatabaseField;
   cell?: WorkspaceDatabaseCell;
   edits: DatabaseCellWrites;
   readOnly: boolean;
   rowLabel?: string;
+  schemaRevision?: number;
+  onCreateOption?: (operation: CreateDatabaseSelectOption) => void;
 }) {
-  const [editing, setEditing] = useState<{ expectedRevision: number; initial: DatabaseCellValue; raw: string } | null>(null);
+  const [editing, setEditing] = useState<{ expectedRevision: number; initial: DatabaseCellValue; raw: string; schemaRevision?: number } | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const write = edits.writes[databaseCellWriteKey(recordId, field.id)];
   const value = write?.state === 'draft' ? write.raw : write ? write.value : cell?.value ?? null;
   const blocked = !!write && write.state !== 'draft';
   const locked = readOnly || !edits.canEdit || field.type === 'formula';
   const label = rowLabel ? `${field.name}, ${rowLabel}` : field.name;
-  const badge = field.type === 'select' && typeof value === 'string' && value;
+  const selectField = field.type === 'select' || field.type === 'multiselect';
+  const selectedOptions = selectField ? databaseSelectedOptions(value) : [];
   const displayed = (
     <>
       <span className="flex min-w-0 items-center gap-1.5">
-        {badge ? <span className="truncate rounded-sm bg-accent px-1.5 text-xs font-medium text-accent-foreground">{badge}</span>
+        {selectedOptions.length
+          ? selectedOptions.map((option) => <DatabaseOptionPill key={option} option={option} color={field.optionColors?.[option]} />)
           : <span className="truncate" title={formatDatabaseValue(value)}>{formatDatabaseValue(value) || <span className="text-muted-foreground">—</span>}</span>}
       </span>
       {write && write.state !== 'saving' && <AlertCircle className="ml-auto size-3.5 shrink-0 text-destructive" aria-label="Edit needs attention" />}
@@ -111,15 +117,15 @@ export function DatabaseCellEditor({ recordId, field, cell, edits, readOnly, row
   function start() {
     if (locked || blocked) return;
     if (write?.state === 'draft') {
-      setEditing({ expectedRevision: write.expectedRevision, initial: write.initial, raw: write.raw });
+      setEditing({ expectedRevision: write.expectedRevision, initial: write.initial, raw: write.raw, schemaRevision });
       return;
     }
     const initial = cell?.value ?? null;
-    setEditing({ expectedRevision: cell?.revision ?? 0, initial, raw: formatDatabaseValue(initial) });
+    setEditing({ expectedRevision: cell?.revision ?? 0, initial, raw: formatDatabaseValue(initial), schemaRevision });
   }
 
   function save(next: DatabaseCellValue, focusCell = false) {
-    if (editing && next !== editing.initial) edits.edit(recordId, field.id, next, editing.expectedRevision);
+    if (editing && JSON.stringify(next) !== JSON.stringify(editing.initial)) edits.edit(recordId, field.id, next, editing.expectedRevision);
     else if (write?.state === 'draft') edits.dismiss(write);
     setEditing(null);
     if (focusCell) requestAnimationFrame(() => button.current?.focus());
@@ -136,21 +142,17 @@ export function DatabaseCellEditor({ recordId, field, cell, edits, readOnly, row
   }
 
   if (isDatabaseReferenceField(field)) {
-    return (
-      <div className="flex min-h-8 min-w-0 flex-wrap items-center gap-1 px-1.5 py-1">
+    return editing ? (
+      <DatabaseReferenceInput field={{ ...field, name: label }} value={editing.initial} onChange={(next) => save(next, true)}
+        autoFocus onCancel={() => { setEditing(null); requestAnimationFrame(() => button.current?.focus()); }} confirmMultiple />
+    ) : (
+      <div className="group/reference flex min-h-8 min-w-0 flex-wrap items-center gap-1 px-1.5 py-1">
         {value !== null && <DatabaseReferenceChips field={field} value={value} />}
-        {locked && value === null && <span className="text-sm text-muted-foreground">—</span>}
-        {!locked && <Popover open={!!editing} onOpenChange={(open) => { if (open) start(); else setEditing(null); }}>
-          <PopoverTrigger asChild>
-            <button type="button" ref={button} aria-label={`Edit ${label}`} disabled={blocked} data-database-edit-cell
-              className="rounded p-1 text-muted-foreground hover:bg-muted focus-visible:outline focus-visible:outline-ring">
-              <Pencil className="size-3.5" />
-            </button>
-          </PopoverTrigger>
-          <PopoverContent side="bottom" align="start" className="w-[22rem] max-w-[calc(100vw-2rem)]">
-            <DatabaseReferenceInput field={{ ...field, name: label }} value={editing?.initial ?? value} onChange={save} confirmMultiple />
-          </PopoverContent>
-        </Popover>}
+        {value === null && <span className="text-sm text-muted-foreground">—</span>}
+        {!locked && <button type="button" ref={button} aria-label={`Edit ${label}`} disabled={blocked} data-database-edit-cell
+          className="rounded p-1 text-muted-foreground opacity-0 hover:bg-muted focus-visible:opacity-100 focus-visible:outline focus-visible:outline-ring group-hover/reference:opacity-100 [@media(hover:none)]:opacity-100"
+          onClick={start}><Pencil className="size-3.5" /></button>}
+        {write && write.state !== 'saving' && <AlertCircle className="size-3.5 shrink-0 text-destructive" aria-label="Edit needs attention" />}
       </div>
     );
   }
@@ -166,23 +168,23 @@ export function DatabaseCellEditor({ recordId, field, cell, edits, readOnly, row
     );
   }
 
-  if (editing && field.type === 'select') {
-    const options = field.options.map((option) => ({ id: option, label: option, value: option }));
+  if (selectField) {
+    const revision = editing?.schemaRevision;
     return (
-      <SearchableSelect
-        items={options}
-        value={options.find((option) => option.value === editing.initial) ?? null}
-        getItemId={(option) => option.id}
-        getItemLabel={(option) => option.label}
-        onValueChange={(option) => save(option?.value ?? null, true)}
-        onOpenChange={(open) => { if (!open) setEditing(null); }}
-        ariaLabel={label}
-        placeholder="Empty"
-        allowClear
-        clearLabel="Clear value"
-        fullWidth
-        open
-      />
+      <Popover open={!!editing} onOpenChange={(open) => { if (open) start(); else setEditing(null); }}>
+        <PopoverTrigger asChild>
+          <button type="button" ref={button} aria-label={`Edit ${label}`} className={className} disabled={blocked} data-database-edit-cell>{displayed}</button>
+        </PopoverTrigger>
+        {editing && <PopoverContent side="bottom" align="start" className="w-72 max-w-[calc(100vw-2rem)] p-0">
+          <DatabaseSelectPicker field={field} initial={editing.initial} onSave={(next) => save(next, true)}
+            onCreate={onCreateOption && revision !== undefined ? (option, next, color) => {
+              onCreateOption({ type: 'create-select-option', id: field.id, recordId, option, color, value: next,
+                expectedRevision: editing.expectedRevision, expectedSchemaRevision: revision });
+              setEditing(null);
+              requestAnimationFrame(() => button.current?.focus());
+            } : undefined} />
+        </PopoverContent>}
+      </Popover>
     );
   }
 

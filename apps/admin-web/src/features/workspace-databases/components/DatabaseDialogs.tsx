@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from 'react';
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input, Label, SearchableSelect } from '@altitutor/ui';
 import { useFolders } from '@/features/notes/api/queries';
-import { databaseFormula, type DatabaseFormula, type WorkspaceDatabaseField, type WorkspaceDatabaseRecord } from '../contract';
+import { databaseFormula, type CreateDatabaseSelectOption, type DatabaseFormula, type WorkspaceDatabaseField, type WorkspaceDatabaseRecord } from '../contract';
 import type { DatabaseCellWrites } from '../hooks/useDatabaseCellWrites';
 import { DatabaseCellEditor, formatDatabaseValue } from './DatabaseCellEditor';
 import { AdminDialogShell } from '@/shared/components/dialog-shell';
@@ -142,7 +142,7 @@ export function ConfirmDatabaseActionDialog({ title, description, action, onConf
   );
 }
 
-export function DatabaseRecordDialog({ number, record, fields, edits, loading, hasError, readOnly, busy, error, onRecordAction, onClose }: {
+export function DatabaseRecordDialog({ number, record, fields, edits, loading, hasError, readOnly, busy, error, schemaRevision, onCreateOption, onRecordAction, onClose }: {
   number?: number;
   record?: WorkspaceDatabaseRecord;
   fields: WorkspaceDatabaseField[];
@@ -152,6 +152,8 @@ export function DatabaseRecordDialog({ number, record, fields, edits, loading, h
   readOnly: boolean;
   busy: boolean;
   error?: string;
+  schemaRevision?: number;
+  onCreateOption?: (operation: CreateDatabaseSelectOption) => void;
   onRecordAction: (record: WorkspaceDatabaseRecord) => void;
   onClose: () => void;
 }) {
@@ -179,7 +181,7 @@ export function DatabaseRecordDialog({ number, record, fields, edits, loading, h
             <div key={field.id} className="grid grid-cols-[minmax(6rem,1fr)_minmax(0,2fr)] items-center gap-2 rounded border px-2 py-1">
               <span className="min-w-0 break-words text-sm font-medium">{field.name}</span>
               <DatabaseCellEditor recordId={record.id} field={field} cell={record.cells[field.id]} edits={edits}
-                readOnly={readOnly || !!record.deletedAt} />
+                readOnly={readOnly || !!record.deletedAt} schemaRevision={schemaRevision} onCreateOption={onCreateOption} />
             </div>
           ))}
           {!fields.length && <p className="text-sm text-muted-foreground">Add a column to enter a value.</p>}

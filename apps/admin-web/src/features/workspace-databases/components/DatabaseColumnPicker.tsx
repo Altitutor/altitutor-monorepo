@@ -6,11 +6,11 @@ import { adminMentionGroupByType } from '@/shared/utils/adminMentionGroups';
 import type { DatabaseColumnSettings, DatabaseEntityType, DatabaseFieldType, WorkspaceDatabaseField } from '../contract';
 
 export const databaseFieldLabels: Record<DatabaseFieldType, string> = {
-  text: 'Text', number: 'Number', date: 'Date', checkbox: 'Checkbox', select: 'Single select',
+  text: 'Text', number: 'Number', date: 'Date', checkbox: 'Checkbox', select: 'Single select', multiselect: 'Multi select',
   url: 'URL', file: 'File', formula: 'Formula',
 };
 
-const simpleIcons = { text: Type, number: Hash, date: CalendarDays, checkbox: CircleCheck, select: List, url: Link2, formula: Calculator };
+const simpleIcons = { text: Type, number: Hash, date: CalendarDays, checkbox: CircleCheck, select: List, multiselect: List, url: Link2, formula: Calculator };
 
 const entityLabels: Record<DatabaseEntityType, readonly [string, string]> = {
   student: ['Student', 'Students'], staff: ['Staff member', 'Staff members'], parent: ['Parent', 'Parents'],
@@ -29,13 +29,14 @@ const columnTypes: ColumnType[] = [
     settings: {
       fieldType: type as DatabaseFieldType,
       entityType: null,
-      options: type === 'select' ? ['Option 1'] : [],
+      options: [],
       formula: type === 'formula' ? {
         operator: 'add', left: { kind: 'constant', value: 0 }, right: { kind: 'constant', value: 0 },
       } : undefined,
     },
   }]),
-  ...(Object.keys(adminMentionGroupByType) as DatabaseEntityType[]).flatMap((entityType) =>
+  ...(Object.keys(adminMentionGroupByType) as DatabaseEntityType[])
+    .filter((entityType) => entityType !== 'adminShift' && entityType !== 'tutorLog').flatMap((entityType) =>
     (['entity', 'entities'] as const).map((fieldType, index): ColumnType => ({
       id: `${fieldType}:${entityType}`,
       label: entityLabels[entityType][index] ?? entityType,

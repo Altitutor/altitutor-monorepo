@@ -4,11 +4,11 @@ import { useRef, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronDown, Copy, List, Maximize2, Pencil, Plus, Settings2, Trash2 } from 'lucide-react';
 import {
   Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
-  Popover, PopoverAnchor, PopoverContent, PopoverTrigger, Textarea,
+  Popover, PopoverAnchor, PopoverContent, PopoverTrigger,
 } from '@altitutor/ui';
-import type { DatabaseColumnSettings, WorkspaceDatabaseField, WorkspaceDatabaseRecord } from '../contract';
+import type { CreateDatabaseSelectOption, DatabaseColumnSettings, WorkspaceDatabaseField, WorkspaceDatabaseRecord } from '../contract';
 import type { DatabaseCellWrites } from '../hooks/useDatabaseCellWrites';
-import { DatabaseCellEditor } from './DatabaseCellEditor';
+import { DatabaseCellEditor, formatDatabaseValue } from './DatabaseCellEditor';
 import { databaseColumnLabel, DatabaseColumnIcon, DatabaseColumnPicker } from './DatabaseColumnPicker';
 import { InlineDatabaseName } from './InlineDatabaseName';
 
@@ -18,6 +18,10 @@ type TableProps = {
   fields: WorkspaceDatabaseField[];
   records: WorkspaceDatabaseRecord[];
   pageOffset: number;
+  groupField?: WorkspaceDatabaseField;
+  visibleColumnIds?: string[];
+  onCreateOption?: (operation: CreateDatabaseSelectOption) => void;
+  onEditOptions: (field: WorkspaceDatabaseField, schemaRevision: number) => void;
   edits: DatabaseCellWrites;
   readOnly: boolean;
   canEditSchema: boolean;
@@ -35,29 +39,15 @@ type TableProps = {
   onSort: (field: WorkspaceDatabaseField, direction: 'asc' | 'desc') => void;
 };
 
-function ColumnOptions({ field, onSave, disabled }: { field: WorkspaceDatabaseField; onSave: (options: string[]) => void; disabled: boolean }) {
-  const [raw, setRaw] = useState(field.options.join('\n'));
-  const options = raw.split('\n').map((option) => option.trim()).filter(Boolean);
-  const valid = options.length > 0 && options.length <= 100 && new Set(options).size === options.length
-    && options.every((option) => option.length <= 100);
-  return (
-    <form className="grid gap-2 p-3" onSubmit={(event) => { event.preventDefault(); if (valid && !disabled) onSave(options); }}>
-      <Textarea aria-label="Options, one per line" placeholder="Options, one per line" autoFocus rows={4} value={raw}
-        onChange={(event) => setRaw(event.target.value)} maxLength={10_100} />
-      <Button type="submit" size="sm" className="justify-self-end" disabled={!valid || disabled}>Apply</Button>
-    </form>
-  );
-}
-
 type ColumnActions = Pick<TableProps, 'canEditSchema' | 'readOnly' | 'schemaRevision' | 'onAddField' | 'onChangeField'
-  | 'onMoveField' | 'onConfigureField' | 'onRenameField' | 'onRemoveField' | 'onSort'>;
+  | 'onMoveField' | 'onConfigureField' | 'onRenameField' | 'onRemoveField' | 'onSort' | 'onEditOptions'>;
 
 function ColumnHeader({ field, index, length, canEditSchema, readOnly, schemaRevision, onAddField, onChangeField,
-  onMoveField, onConfigureField, onRenameField, onRemoveField, onSort }: ColumnActions & {
+  onMoveField, onConfigureField, onRenameField, onRemoveField, onSort, onEditOptions }: ColumnActions & {
   field: WorkspaceDatabaseField; index: number; length: number;
 }) {
   const [renameRevision, setRenameRevision] = useState<number>();
-  const [picker, setPicker] = useState<{ kind: 'before' | 'after' | 'change' | 'options'; revision: number }>();
+  const [picker, setPicker] = useState<{ kind: 'before' | 'after' | 'change'; revision: number }>();
   const afterMenu = useRef<() => void>(null);
   const editable = canEditSchema && !readOnly;
   const selectPicker = (kind: NonNullable<typeof picker>['kind']) => {
@@ -92,7 +82,8 @@ function ColumnHeader({ field, index, length, canEditSchema, readOnly, schemaRev
                     <DropdownMenuItem disabled={!editable} onSelect={() => { afterMenu.current = () => setRenameRevision(schemaRevision); }}><Pencil className="size-4" /> Rename column</DropdownMenuItem>
                     <DropdownMenuItem disabled={!editable || field.usedByFormula || field.type === 'formula' || (field.type === 'text' && field.hasValues)}
                       onSelect={() => selectPicker('change')}><Settings2 className="size-4" /> Change type</DropdownMenuItem>
-                    {field.type === 'select' && <DropdownMenuItem disabled={!editable} onSelect={() => selectPicker('options')}>
+                    {(field.type === 'select' || field.type === 'multiselect') && <DropdownMenuItem disabled={!editable}
+                      onSelect={() => { afterMenu.current = () => onEditOptions(field, schemaRevision); }}>
                       <List className="size-4" /> Edit options</DropdownMenuItem>}
                     {field.type === 'formula' && <DropdownMenuItem disabled={!editable} onSelect={() => onConfigureField(field)}>
                       <Settings2 className="size-4" /> Configure formula</DropdownMenuItem>}
@@ -115,19 +106,14 @@ function ColumnHeader({ field, index, length, canEditSchema, readOnly, schemaRev
           </div>
         </PopoverAnchor>
         {picker && <PopoverContent align="start" className="w-64 p-0">
-          {picker.kind === 'options'
-            ? <ColumnOptions field={field} disabled={!editable} onSave={(options) => {
-                onChangeField(field, { fieldType: 'select', entityType: null, options }, picker.revision);
-                setPicker(undefined);
-              }} />
-            : <DatabaseColumnPicker changing={picker.kind === 'change' ? field : undefined} onSelect={(settings, label) => {
-                if (!editable) return;
-                if (picker.kind === 'change') onChangeField(field, settings, picker.revision);
-                if (picker.kind === 'before' || picker.kind === 'after') {
-                  onAddField(settings, label, { fieldId: field.id, side: picker.kind }, picker.revision);
-                }
-                setPicker(undefined);
-              }} />}
+          <DatabaseColumnPicker changing={picker.kind === 'change' ? field : undefined} onSelect={(settings, label) => {
+            if (!editable) return;
+            if (picker.kind === 'change') onChangeField(field, settings, picker.revision);
+            if (picker.kind === 'before' || picker.kind === 'after') {
+              onAddField(settings, label, { fieldId: field.id, side: picker.kind }, picker.revision);
+            }
+            setPicker(undefined);
+          }} />
         </PopoverContent>}
       </Popover>
     </th>
@@ -199,43 +185,59 @@ function RecordCell({ children, editable, canChangeRow, onOpen, onDuplicate, onD
   );
 }
 
-export function DatabaseRecordsTable({ fields, records, pageOffset, edits, busy, onOpen, onDuplicate, onDeleteRecord, ...columnActions }: TableProps) {
+export function DatabaseRecordsTable({
+  fields, records, pageOffset, groupField, visibleColumnIds, edits, busy, onOpen, onDuplicate, onDeleteRecord,
+  onCreateOption, ...columnActions
+}: TableProps) {
   const { readOnly, canEditSchema, schemaRevision, onAddField } = columnActions;
+  const visible = visibleColumnIds ? fields.filter(({ id }) => visibleColumnIds.includes(id)) : fields;
+  const groups = new Map<string, { record: WorkspaceDatabaseRecord; number: number }[]>();
+  records.forEach((record, index) => {
+    const label = groupField ? formatDatabaseValue(record.cells[groupField.id]?.value) : '';
+    const group = groups.get(label) ?? [];
+    group.push({ record, number: pageOffset + index + 1 });
+    groups.set(label, group);
+  });
   return (
     <div className="min-h-0 min-w-0 flex-1 overflow-auto">
       <table className="w-full table-auto border-separate border-spacing-0 text-left text-sm">
         <thead className="sticky top-0 z-10 bg-muted">
           <tr>
             <th scope="col" className="sticky left-0 z-10 w-16 border-b border-r bg-muted px-3 py-2 text-center text-xs font-medium text-muted-foreground" aria-label="Record number">#</th>
-            {fields.map((field, index) => <ColumnHeader key={field.id} field={field} index={index} length={fields.length} {...columnActions} />)}
+            {visible.map((field) => <ColumnHeader key={field.id} field={field} index={fields.indexOf(field)} length={fields.length} {...columnActions} />)}
             <th scope="col" className="w-full min-w-28 border-b px-1.5 py-1 font-medium">
               {!readOnly && <AddColumn disabled={!canEditSchema} schemaRevision={schemaRevision} onAdd={onAddField} />}
             </th>
           </tr>
         </thead>
-        <tbody>
-          {records.map((record, index) => {
-            const number = pageOffset + index + 1;
-            const open = () => onOpen(record.id, number);
-            const canChangeRow = !readOnly && !busy && edits.canEdit && !Object.values(edits.writes).some((write) => write.recordId === record.id);
-            return (
-              <tr key={record.id} className="group hover:bg-muted/20">
-                <th scope="row" className="sticky left-0 z-[2] border-b border-r bg-background px-1 py-0.5 text-center font-normal text-muted-foreground group-hover:bg-muted">
-                  <Button type="button" variant="ghost" size="sm" className="h-7 w-full px-1 text-xs tabular-nums" aria-label={`Open record ${number}`} onClick={open}>
-                    {number}<Maximize2 className="ml-1 size-3 opacity-60" />
-                  </Button>
-                </th>
-                {fields.map((field) => (
-                  <RecordCell key={field.id} editable={!readOnly && edits.canEdit && field.type !== 'formula'}
-                    canChangeRow={canChangeRow} onOpen={open} onDuplicate={() => onDuplicate(record)} onDelete={() => onDeleteRecord(record)}>
-                    <DatabaseCellEditor recordId={record.id} field={field} cell={record.cells[field.id]} edits={edits} readOnly={readOnly} rowLabel={`record ${number}`} />
-                  </RecordCell>
-                ))}
-                <td className="border-b" />
-              </tr>
-            );
-          })}
-        </tbody>
+        {[...groups].map(([group, rows]) => (
+            <tbody key={group}>
+              {groupField && <tr><th scope="rowgroup" colSpan={visible.length + 2}
+                className="border-b bg-muted/50 px-3 py-1.5 text-xs font-semibold">{group || 'Unassigned'}</th></tr>}
+              {rows.map(({ record, number }) => {
+                const open = () => onOpen(record.id, number);
+                const canChangeRow = !readOnly && !busy && edits.canEdit && !Object.values(edits.writes).some((write) => write.recordId === record.id);
+                return (
+                  <tr key={record.id} className="group hover:bg-muted/20">
+                    <th scope="row" className="group/row-number sticky left-0 z-[2] min-w-16 border-b border-r bg-background px-1 py-0.5 text-center font-normal text-muted-foreground group-hover:bg-muted">
+                      <Button type="button" variant="ghost" size="sm" className="relative h-7 w-full px-4 text-xs tabular-nums" aria-label={`Open record ${number}`} onClick={open}>
+                        {number}
+                        <Maximize2 className="absolute right-1 size-3 opacity-0 group-hover/row-number:opacity-100 group-focus-within/row-number:opacity-100 [@media(hover:none)]:opacity-100" />
+                      </Button>
+                    </th>
+                    {visible.map((field) => (
+                      <RecordCell key={field.id} editable={!readOnly && edits.canEdit && field.type !== 'formula'}
+                        canChangeRow={canChangeRow} onOpen={open} onDuplicate={() => onDuplicate(record)} onDelete={() => onDeleteRecord(record)}>
+                        <DatabaseCellEditor recordId={record.id} field={field} cell={record.cells[field.id]} edits={edits} readOnly={readOnly} rowLabel={`record ${number}`}
+                          schemaRevision={schemaRevision} onCreateOption={canEditSchema ? onCreateOption : undefined} />
+                      </RecordCell>
+                    ))}
+                    <td className="border-b" />
+                  </tr>
+                );
+              })}
+            </tbody>
+          ))}
       </table>
       {!records.length && <p className="px-4 py-8 text-sm text-muted-foreground">No matching records.</p>}
     </div>

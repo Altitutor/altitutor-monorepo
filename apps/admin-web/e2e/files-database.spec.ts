@@ -51,17 +51,20 @@ async function createColumn(page: Page, name: string, type: string) {
 }
 
 async function createAlternateView(page: Page, name: string, layout: string, field?: string) {
-  await page.getByRole('button', { name: 'Add view', exact: true }).click();
-  await page.getByRole('option', { name: field ? `${layout} · ${field}` : layout, exact: true }).click();
-  await expect(page.getByRole('button', { name: layout, exact: true })).toHaveAttribute('aria-pressed', 'true');
-  if (name !== layout) {
-    await page.getByRole('button', { name: 'Saved view actions', exact: true }).click();
-    await page.getByRole('menuitem', { name: 'Rename view', exact: true }).click();
-    const input = page.getByRole('textbox', { name: 'View name', exact: true });
-    await input.fill(name);
-    await input.press('Enter');
-    await expect(page.getByRole('button', { name, exact: true })).toHaveAttribute('aria-pressed', 'true');
+  const addView = page.getByRole('button', { name: 'New view', exact: true });
+  await expect(addView).toBeEnabled();
+  await addView.click();
+  const dialog = page.getByRole('dialog', { name: 'New view', exact: true });
+  await dialog.getByRole('textbox', { name: 'View name', exact: true }).fill(name);
+  await dialog.getByRole('button', { name: layout, exact: true }).click();
+  if (field) {
+    await dialog.getByRole('button', { name: 'Choose Group by', exact: true }).click();
+    await page.getByRole('option', { name: field, exact: true }).click();
+    await dialog.getByRole('button', { name: 'Choose Group by', exact: true }).click();
   }
+  await dialog.getByRole('button', { name: 'Save view', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('button', { name, exact: true })).toHaveAttribute('aria-pressed', 'true');
 }
 
 async function jumpToTimelineMonth(page: Page, date: string) {
@@ -102,9 +105,14 @@ test('staff create a database in Files, edit typed records together, and reopen 
 
   await createColumn(page, 'Status', 'Single select');
   await columnAction(page, 'Status', 'Edit options');
-  await page.getByRole('textbox', { name: 'Options, one per line', exact: true }).fill('New\nReviewing\nDone');
-  await page.getByRole('button', { name: 'Apply', exact: true }).click();
-  await expect(header.getByText('Saved', { exact: true })).toBeVisible();
+  const options = page.getByRole('dialog', { name: 'Edit options', exact: true });
+  for (const [index, label] of ['New', 'Reviewing', 'Done'].entries()) {
+    await options.getByRole('button', { name: 'Add option', exact: true }).click();
+    await options.getByRole('textbox', { name: 'Option ' + (index + 1) + ' name', exact: true }).fill(label);
+  }
+  await options.getByRole('button', { name: 'Save options', exact: true }).click();
+  await expect(options).toHaveCount(0);
+  await expect(header.getByRole('status', { name: 'Saved', exact: true })).toBeVisible();
 
   const addRecord = page.getByRole('button', { name: 'Add record', exact: true });
   await addRecord.click();
@@ -113,7 +121,7 @@ test('staff create a database in Files, edit typed records together, and reopen 
   await addRecord.click();
   await enterRecordName(page, 2, 'Bayside');
   await chooseRecordStatus(page, 2, 'Reviewing');
-  await expect(header.getByText('Saved', { exact: true })).toBeVisible();
+  await expect(header.getByRole('status', { name: 'Saved', exact: true })).toBeVisible();
 
   const peerContext = await browser.newContext({ baseURL });
   try {
@@ -134,11 +142,14 @@ test('staff create a database in Files, edit typed records together, and reopen 
   await expect(record.getByRole('button', { name: 'Edit Status', exact: true })).toHaveText('Done');
   await record.getByRole('button', { name: 'Done', exact: true }).click();
 
-  await page.getByRole('button', { name: 'Sort', exact: true }).click();
-  const sort = page.getByRole('dialog', { name: 'Sort records', exact: true });
-  await sort.getByRole('button', { name: 'Name', exact: true }).click();
-  await sort.getByRole('button', { name: 'Descending', exact: true }).click();
-  await page.keyboard.press('Escape');
+  const display = page.getByRole('button', { name: 'Display options', exact: true });
+  await display.click();
+  const sort = page.getByRole('button', { name: 'Choose Sort', exact: true });
+  await sort.click();
+  await page.getByRole('option', { name: 'Name', exact: true }).click();
+  await sort.click();
+  await page.getByRole('button', { name: 'Sort descending', exact: true }).click();
+  await display.click();
   await expect(cellButton(page, 'Name', 1)).toHaveText('Bayside');
 
   await page.getByRole('button', { name: 'Search', exact: true }).click();
@@ -150,27 +161,33 @@ test('staff create a database in Files, edit typed records together, and reopen 
   await search.press('Escape');
   await expect(cellButton(page, 'Name', 1)).toHaveText('Bayside');
 
-  await page.getByRole('button', { name: 'Filter', exact: true }).click();
-  await chooseOption(page, 'Filter column', 'Status');
-  await chooseOption(page, 'Filter value', 'Done');
-  await page.getByRole('button', { name: 'Apply', exact: true }).click();
+  await display.click();
+  await page.getByRole('button', { name: 'Add filter', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Status', exact: true }).hover();
+  await page.getByRole('option', { name: 'Done', exact: true }).click();
+  await page.keyboard.press('Escape');
+  if (await display.getAttribute('aria-expanded') === 'true') await display.click();
   await expect(cellButton(page, 'Name', 1)).toHaveText('Alpine');
   await expect(page.getByRole('button', { name: 'Open record 2', exact: true })).toHaveCount(0);
 
   await createAlternateView(page, 'Review', 'Table');
   const savedView = page.getByRole('button', { name: 'Review', exact: true });
   await page.getByRole('button', { name: 'All records', exact: true }).click();
-  await expect(cellButton(page, 'Name', 1)).toHaveText('Alpine');
-  await expect(page.getByRole('button', { name: 'Open record 2', exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Filter', exact: true }).click();
-  await page.getByRole('button', { name: 'Clear filter', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Open record 2', exact: true })).toBeVisible();
 
   await breadcrumb.getByRole('link', { name: 'Files', exact: true }).click();
   await page.getByRole('list', { name: 'Files list', exact: true }).getByText(title, { exact: true }).click();
   await expect(page).toHaveURL(databaseUrl);
   await savedView.click();
-  await expect(page.getByRole('button', { name: 'Open record 2', exact: true })).toBeVisible();
+  await expect(cellButton(page, 'Name', 1)).toHaveText('Alpine');
+  await expect(page.getByRole('button', { name: 'Open record 2', exact: true })).toHaveCount(0);
+  await savedView.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Edit view', exact: true }).click();
+  const editView = page.getByRole('dialog', { name: 'Edit view', exact: true });
+  await expect(editView.getByRole('group', { name: 'Status filter', exact: true })).toBeVisible();
+  await editView.getByRole('textbox', { name: 'View name', exact: true }).fill('Completed review');
+  await editView.getByRole('button', { name: 'Save view', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Completed review', exact: true })).toHaveAttribute('aria-pressed', 'true');
 
   const allRecords = page.getByRole('button', { name: 'All records', exact: true });
   await allRecords.click();
@@ -195,14 +212,14 @@ test('staff create a database in Files, edit typed records together, and reopen 
   await date.fill('17 April 2027');
   await date.press('Enter');
   await expect(cellButton(page, 'Due', 1)).toHaveText('2027-04-17');
-  await expect(header.getByText('Saved', { exact: true })).toBeVisible();
+  await expect(header.getByRole('status', { name: 'Saved', exact: true })).toBeVisible();
 
   await createAlternateView(page, 'Status board', 'Board', 'Status');
   const board = page.getByRole('region', { name: 'Board records', exact: true });
-  await expect(board.getByRole('region', { name: 'Done', exact: true }).getByRole('button', { name: 'Alpine', exact: true })).toBeVisible();
+  await expect(board.getByRole('region', { name: 'Done column', exact: true }).getByRole('button', { name: 'Alpine', exact: true })).toBeVisible();
   await board.getByRole('button', { name: 'Move Alpine', exact: true }).click();
   await page.getByRole('menuitem', { name: 'New', exact: true }).click();
-  await expect(board.getByRole('region', { name: 'New', exact: true }).getByRole('button', { name: 'Alpine', exact: true })).toBeVisible();
+  await expect(board.getByRole('region', { name: 'New column', exact: true }).getByRole('button', { name: 'Alpine', exact: true })).toBeVisible();
 
   const unfilteredPage = (url: URL) => url.pathname.startsWith('/api/workspace-databases/')
     && url.searchParams.has('offset') && !url.searchParams.has('view') && !url.searchParams.has('record');
@@ -218,8 +235,7 @@ test('staff create a database in Files, edit typed records together, and reopen 
   try {
     await allRecords.click();
     await refresh;
-    await expect(page.getByRole('button', { name: 'Add view', exact: true })).toBeDisabled();
-    await expect(cellButton(page, 'Name', 1)).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'New view', exact: true })).toBeDisabled();
   } finally {
     resumeRefresh();
     await page.unrouteAll({ behavior: 'wait' });
@@ -307,7 +323,7 @@ test('database authoring supports reference chips, safe conversion, and contextu
   await expect(checkbox).toBeChecked();
 
   await cellButton(page, 'Students', 1).click();
-  const search = page.getByRole('textbox', { name: 'Students, record 1', exact: true });
+  const search = page.getByRole('combobox', { name: 'Students, record 1', exact: true });
   await search.fill('Alice Williams');
   await page.getByText('Alice Williams', { exact: true }).click();
   await search.fill('Bob Taylor');

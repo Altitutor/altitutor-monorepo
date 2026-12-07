@@ -1,6 +1,6 @@
 /** @jest-environment node */
 
-import { readWorkbookRequest } from '../request';
+import { patchWorkbookRequest, readWorkbookRequest } from '../request';
 
 jest.mock('server-only', () => ({}));
 jest.mock('@/shared/lib/supabase/server-ssr', () => ({ createClient: jest.fn() }));
@@ -35,4 +35,28 @@ describe('workbook command request origin', () => {
     await expect(readWorkbookRequest(command({ origin: 'http://localhost:3010' }), 4096))
       .resolves.toEqual({ body: { title: 'Plan' } });
   });
+});
+
+describe('workbook formatting request', () => {
+  const patch = {
+    requestId: '2f281e0a-6c5f-4c19-b34f-a356a2a37fbc',
+    type: 'edit-cells',
+    sheetId: '55e49406-870f-40d7-8470-26d17b990d6b',
+    expectedGridRevision: 1,
+  };
+  const cell = { row: 1, column: 1, input: null, expectedVersion: 0 };
+
+  it('accepts a formatted blank cell and preserves compatibility with older edits', () => {
+    expect(patchWorkbookRequest.safeParse({ ...patch, changes: [cell] }).success).toBe(true);
+    const format = { kind: 'percent', fill: '#FEF08A', bold: true };
+    expect(patchWorkbookRequest.parse({ ...patch, changes: [{ ...cell, format }] }))
+      .toMatchObject({ changes: [{ format }] });
+  });
+
+  it.each([{ fill: 'transparent' }, { bold: false }, { arbitrary: true }])(
+    'rejects unsupported style data %o',
+    (format) => {
+      expect(patchWorkbookRequest.safeParse({ ...patch, changes: [{ ...cell, format }] }).success).toBe(false);
+    },
+  );
 });

@@ -1,19 +1,19 @@
 'use client';
 
-import { useState, type DragEvent } from 'react';
 import { addMonths, eachDayOfInterval, endOfMonth, format, parseISO } from 'date-fns';
 import { CalendarDays, ChevronLeft, ChevronRight, Ellipsis } from 'lucide-react';
-import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, SmartDatePickerPopover } from '@altitutor/ui';
-import { cn } from '@/shared/utils';
+import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, KanbanBoard, SmartDatePickerPopover } from '@altitutor/ui';
 import type { DatabaseViewLayout, WorkspaceDatabaseField, WorkspaceDatabaseRecord } from '../contract';
 import { databaseCellWriteKey, type DatabaseCellWrites } from '../hooks/useDatabaseCellWrites';
 import { DatabaseCellEditor, formatDatabaseValue } from './DatabaseCellEditor';
+import { DatabaseOptionPill } from './DatabaseSelectOptions';
 
 type ViewEntry = { record: WorkspaceDatabaseRecord; name: string; number: number };
 type AlternateProps = {
   layout: Exclude<DatabaseViewLayout, { type: 'table' }>;
   groupField: WorkspaceDatabaseField;
   fields: WorkspaceDatabaseField[];
+  visibleColumnIds: string[];
   records: WorkspaceDatabaseRecord[];
   loading: boolean;
   timelineMonth: string;
@@ -29,17 +29,6 @@ function placementString(record: WorkspaceDatabaseRecord, fieldId: string, edits
   return typeof value === 'string' ? value : null;
 }
 
-function groupEntries(entries: ViewEntry[], fieldId: string, edits: DatabaseCellWrites) {
-  const byValue = new Map<string | null, ViewEntry[]>();
-  for (const entry of entries) {
-    const value = placementString(entry.record, fieldId, edits);
-    const group = byValue.get(value) ?? [];
-    group.push(entry);
-    byValue.set(value, group);
-  }
-  return byValue;
-}
-
 function RecordLink({ entry, onOpen }: { entry: ViewEntry; onOpen: AlternateProps['onOpen'] }) {
   return (
     <button type="button" className="block min-w-0 flex-1 truncate rounded px-1 py-1 text-left text-sm font-medium hover:underline focus-visible:outline focus-visible:outline-ring"
@@ -49,70 +38,57 @@ function RecordLink({ entry, onOpen }: { entry: ViewEntry; onOpen: AlternateProp
   );
 }
 
-function DatabaseBoard({ entries, groupField, loading, edits, onOpen }: Pick<AlternateProps, 'groupField' | 'loading' | 'edits' | 'onOpen'> & { entries: ViewEntry[] }) {
-  const [drag, setDrag] = useState<{ id: string; revision: number }>();
-  const [active, setActive] = useState<string | null>();
-  const byValue = groupEntries(entries, groupField.id, edits);
-  const groups = [null, ...groupField.options];
-  const groupName = (value: string | null) => value ?? 'Unassigned';
+function DatabaseBoard({ entries, groupField, cardFields, loading, edits, onOpen }:
+  Pick<AlternateProps, 'groupField' | 'loading' | 'edits' | 'onOpen'> & { entries: ViewEntry[]; cardFields: WorkspaceDatabaseField[] }) {
+  const options = [null, ...groupField.options];
+  const columnName = (value: string | null) => value ?? 'Unassigned';
   const canMove = (record: WorkspaceDatabaseRecord) => edits.canEdit && !edits.writes[databaseCellWriteKey(record.id, groupField.id)];
-  const moveRecord = (record: WorkspaceDatabaseRecord, value: string | null, revision: number) => {
-    if (canMove(record) && (record.cells[groupField.id]?.value ?? null) !== value) edits.edit(record.id, groupField.id, value, revision);
-  };
-
-  function startDrag(event: DragEvent, record: WorkspaceDatabaseRecord) {
-    if (!canMove(record)) return;
-    event.dataTransfer.effectAllowed = 'move';
-    event.dataTransfer.setData('text/plain', record.id);
-    setDrag({ id: record.id, revision: record.cells[groupField.id]?.revision ?? 0 });
+  function moveRecord(record: WorkspaceDatabaseRecord, value: string | null, original = record) {
+    if (!canMove(record)) return false;
+    edits.edit(record.id, groupField.id, value, original.cells[groupField.id]?.revision ?? 0);
   }
 
   return (
-    <div role="region" aria-label="Board records" aria-busy={loading} className="min-h-0 min-w-0 flex-1 overflow-auto p-4">
-      {loading && <p role="status" className="mb-2 text-sm text-muted-foreground">Loading records…</p>}
-      <div className="flex min-w-max items-start gap-3">
-        {groups.map((value) => {
-          const groupEntries = byValue.get(value) ?? [];
-          return (
-            <section key={value === null ? 'unassigned' : `group:${value}`} aria-label={groupName(value)}
-              className={cn('w-56 shrink-0 rounded-lg border bg-muted/40 p-2 sm:w-64', !!drag && active === value && 'border-primary')}
-              onDragOver={(event) => { if (drag) { event.preventDefault(); setActive(value); event.dataTransfer.dropEffect = 'move'; } }}
-              onDrop={(event) => {
-                if (!drag) return;
-                event.preventDefault();
-                const entry = entries.find(({ record }) => record.id === drag.id);
-                if (entry) moveRecord(entry.record, value, drag.revision);
-                setDrag(undefined);
-                setActive(undefined);
-              }}>
-              <h2 className="flex min-w-0 items-center justify-between gap-2 px-1.5 py-1 text-sm font-semibold">
-                <span className="truncate">{groupName(value)}</span><span className="text-xs text-muted-foreground">{groupEntries.length}</span>
-              </h2>
-              <div className="mt-2 grid min-h-12 gap-2">
-                {groupEntries.map((entry) => (
-                  <article key={entry.record.id} draggable={canMove(entry.record)}
-                    className="flex min-w-0 items-center gap-1 rounded-md border bg-background px-1.5 py-1.5"
-                    onDragStart={(event) => startDrag(event, entry.record)} onDragEnd={() => { setDrag(undefined); setActive(undefined); }}>
-                    <RecordLink entry={entry} onOpen={onOpen} />
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button type="button" variant="ghost" size="icon" className="size-7 shrink-0" disabled={!canMove(entry.record)}
-                          aria-label={`Move ${entry.name}`}><Ellipsis className="size-4" /></Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        {groups.filter((next) => next !== value).map((next) => (
-                          <DropdownMenuItem key={next === null ? 'unassigned' : `group:${next}`}
-                            onSelect={() => moveRecord(entry.record, next, entry.record.cells[groupField.id]?.revision ?? 0)}>{groupName(next)}</DropdownMenuItem>
-                        ))}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </article>
-                ))}
-              </div>
-            </section>
-          );
-        })}
-      </div>
+    <div role="region" aria-label="Board records" aria-busy={loading} className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <KanbanBoard hideToolbar items={entries} getItemId={({ record }) => record.id} activeColumnKey={groupField.id}
+        columnDefs={[{
+          key: groupField.id,
+          label: groupField.name,
+          getValue: ({ record }) => placementString(record, groupField.id, edits) ?? '',
+          options: options.map((value) => ({ value: value ?? '', label: columnName(value) })),
+          onValueChange: ({ record }, key, original) => moveRecord(record, options.find((value) => (value ?? '') === key) ?? null, original.record),
+        }]}
+        rightPills={[]} hideEmptyColumns={false} isLoading={loading} emptyMessage="No records"
+        renderCard={(entry) => (
+          <div className="min-w-0 space-y-1.5">
+            <RecordLink entry={entry} onOpen={onOpen} />
+            {cardFields.map((field) => {
+              const value = entry.record.cells[field.id]?.value;
+              if (value == null || value === '') return null;
+              return <div key={field.id} className="flex flex-wrap items-center gap-1.5 px-1 text-xs">
+                <span className="text-muted-foreground">{field.name}</span>
+                {field.type === 'select' || field.type === 'multiselect'
+                  ? (Array.isArray(value) ? value : [value]).filter((option): option is string => typeof option === 'string').map((option) =>
+                    <DatabaseOptionPill key={option} option={option} color={field.optionColors?.[option]} />)
+                  : <span className="min-w-0 break-all">{formatDatabaseValue(value)}</span>}
+              </div>;
+            })}
+          </div>
+        )}
+        renderActions={(entry) => (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button type="button" variant="ghost" size="icon" className="size-7 shrink-0"
+                disabled={!canMove(entry.record)} aria-label={`Move ${entry.name}`}><Ellipsis className="size-4" /></Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {options.filter((value) => value !== placementString(entry.record, groupField.id, edits)).map((value) => (
+                <DropdownMenuItem key={value ?? ''} onSelect={() => moveRecord(entry.record, value)}>{columnName(value)}</DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+      />
     </div>
   );
 }
@@ -180,12 +156,13 @@ function DatabaseTimeline({ entries, groupField, loading, edits, onOpen, timelin
   );
 }
 
-export function DatabaseAlternateViews({ layout, groupField, fields, records, loading, pageOffset, edits, onOpen, timelineMonth, onMonthChange }: AlternateProps) {
+export function DatabaseAlternateViews({ layout, groupField, fields, visibleColumnIds, records, loading, pageOffset, edits, onOpen, timelineMonth, onMonthChange }: AlternateProps) {
   const nameField = fields.find((field) => field.type === 'text');
   const entries = records.map((record, index) => {
     const number = pageOffset + index + 1;
     return { record, number, name: formatDatabaseValue(nameField ? record.cells[nameField.id]?.value : null) || `Record ${number}` };
   });
   const props = { entries, groupField, loading, edits, onOpen };
-  return layout.type === 'board' ? <DatabaseBoard {...props} /> : <DatabaseTimeline {...props} timelineMonth={timelineMonth} onMonthChange={onMonthChange} pageOffset={pageOffset} />;
+  const cardFields = fields.filter(({ id }) => id !== nameField?.id && visibleColumnIds.includes(id));
+  return layout.type === 'board' ? <DatabaseBoard {...props} cardFields={cardFields} /> : <DatabaseTimeline {...props} timelineMonth={timelineMonth} onMonthChange={onMonthChange} pageOffset={pageOffset} />;
 }

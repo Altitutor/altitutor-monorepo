@@ -1,3 +1,5 @@
+import type { WorkbookCellFormat } from './cell-format';
+
 export const workbookLimits = {
   rows: 1000,
   columns: 100,
@@ -11,6 +13,7 @@ export type WorkbookCell = {
   row: number;
   column: number;
   input: string | null;
+  format?: WorkbookCellFormat;
   version: number;
 };
 

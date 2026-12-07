@@ -1,5 +1,5 @@
 begin;
-select plan(20);
+select plan(37);
 select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
 set local role authenticated;
 
@@ -48,5 +48,48 @@ select ok(not has_function_privilege('workspace_database_data.change_database_be
   'staff cannot bypass the checked mutation wrapper');
 select ok(not has_function_privilege('workspace_database_data.read_database_before_editor_extensions(uuid,integer,uuid,boolean,text,jsonb,uuid)', 'execute'),
   'staff cannot call previous read delegate directly');
+-- Option definition and assignment are one guarded change.
+select is(pg_temp.editor_change('{"type":"insert-field","id":"55500000-0000-4000-8000-000000000005","name":"Tags",
+  "column":{"fieldType":"multiselect","entityType":null,"options":["Urgent","Routine"]},"anchor":null,"expectedSchemaRevision":5}')->>'status',
+  'saved','creates a multiselect column');
+select throws_ok($$select pg_temp.editor_change('{"type":"set-cell","recordId":"55500000-0000-4000-8000-000000000003",
+  "fieldId":"55500000-0000-4000-8000-000000000005","value":["Urgent","Urgent"],"expectedRevision":0}')$$,
+  '22023','Choose valid, distinct column options','multiselect rejects repeated option labels');
+select is(pg_temp.editor_change('{"type":"create-select-option","id":"55500000-0000-4000-8000-000000000005",
+  "recordId":"55500000-0000-4000-8000-000000000003","option":"Later","color":"blue","value":["Urgent","Later"],
+  "expectedRevision":1,"expectedSchemaRevision":6}')->>'target','cell','inline creation refuses stale cell revisions');
+select is(pg_temp.editor_read()#>'{fields,2,options}','["Urgent","Routine"]'::jsonb,'a cell conflict creates no option');
+select is(pg_temp.editor_change('{"type":"create-select-option","id":"55500000-0000-4000-8000-000000000005",
+  "recordId":"55500000-0000-4000-8000-000000000003","option":"Later","color":"blue","value":["Urgent","Later"],
+  "expectedRevision":0,"expectedSchemaRevision":5}')->>'target','schema','inline creation refuses stale schema revisions');
+select is(pg_temp.editor_change('{"type":"create-select-option","id":"55500000-0000-4000-8000-000000000005",
+  "recordId":"55500000-0000-4000-8000-000000000003","option":"Later","color":"blue","value":["Urgent","Later"],
+  "expectedRevision":0,"expectedSchemaRevision":6}')->>'status','saved','creates and selects the typed option atomically');
+select is(pg_temp.editor_read()#>>'{fields,2,optionColors,Later}','blue','the created option color is persisted');
+select is(pg_temp.editor_read('55500000-0000-4000-8000-000000000003')#>'{records,0,cells,55500000-0000-4000-8000-000000000005,value}',
+  '["Urgent","Later"]'::jsonb,'retains current selections when creating a multiselect option');
+select is(pg_temp.editor_change('{"type":"save-view","id":"55500000-0000-4000-8000-000000000006","name":"Tags view",
+  "config":{"sort":null,"filter":{"fieldId":"55500000-0000-4000-8000-000000000005","operator":"equals","value":["Urgent","Later"]},
+    "conditions":[{"fieldKey":"55500000-0000-4000-8000-000000000005","operator":"any","values":["Urgent","Later"]},
+      {"fieldKey":"55500000-0000-4000-8000-000000000005","operator":"none","values":["Later"]}]},"expectedSchemaRevision":7}')->>'status',
+  'saved','saves legacy and current choice filters');
+select is(pg_temp.editor_change('{"type":"edit-select-options","id":"55500000-0000-4000-8000-000000000005","expectedSchemaRevision":8,
+  "options":[{"previousLabel":"Urgent","label":"Priority","color":"red"},{"previousLabel":"Routine","label":"Routine","color":"green"},
+    {"previousLabel":null,"label":"New","color":"pink"}]}')->>'status','saved','renames, removes, adds and recolors options');
+select is(pg_temp.editor_read()#>'{fields,2,optionColors}','{"Priority":"red","Routine":"green","New":"pink"}'::jsonb,'saved colors follow option edits');
+select is(pg_temp.editor_read('55500000-0000-4000-8000-000000000003')#>'{records,0,cells,55500000-0000-4000-8000-000000000005,value}',
+  '["Priority"]'::jsonb,'selected labels follow edits and deleted labels are cleared');
+select is(pg_temp.editor_read()#>'{views,0,config,filter,value}','["Priority"]'::jsonb,'legacy filters follow changed labels');
+select is(pg_temp.editor_read()#>'{views,0,config,conditions}',
+  '[{"fieldKey":"55500000-0000-4000-8000-000000000005","operator":"any","values":["Priority"]}]'::jsonb,
+  'saved choice conditions follow renamed labels and drop conditions with no remaining options');
+select is(pg_temp.editor_change('{"type":"insert-field","id":"55500000-0000-4000-8000-000000000007","name":"Status",
+  "column":{"fieldType":"select","entityType":null,"options":[]},"anchor":null,"expectedSchemaRevision":9}')->>'status','saved','creates an empty single-select column');
+select is(pg_temp.editor_change('{"type":"create-select-option","id":"55500000-0000-4000-8000-000000000007",
+  "recordId":"55500000-0000-4000-8000-000000000003","option":"Active","color":"teal","value":"Active",
+  "expectedRevision":0,"expectedSchemaRevision":10}')->>'status','saved','creates and selects a single colored option atomically');
+select is(pg_temp.editor_read('55500000-0000-4000-8000-000000000003')#>>'{records,0,cells,55500000-0000-4000-8000-000000000007,value}',
+  'Active','single-select stores a scalar label');
+
 select * from finish();
 rollback;

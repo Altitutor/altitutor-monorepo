@@ -56,8 +56,8 @@ test('staff create and reopen a spreadsheet, edit formulas together, and insert 
   await expect(breadcrumb.getByText(originalTitle, { exact: true })).toBeVisible();
   await header.getByRole('button', { name: 'Workbook actions', exact: true }).click();
   await expect(page.getByRole('menuitem', { name: 'Import CSV', exact: true })).toBeVisible();
-  await expect(header.getByRole('button', { name: 'Export CSV' })).toBeVisible();
-  await expect(header.getByRole('button', { name: 'Copy link' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Export CSV', exact: true })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Copy link', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
 
   const sidebar = header.getByRole('button', { name: 'Right sidebar', exact: true });
@@ -101,7 +101,8 @@ test('staff create and reopen a spreadsheet, edit formulas together, and insert 
   await expect(workbookCell(page, 'A1')).toHaveAttribute('aria-selected', 'true');
   await expect(grid).toBeFocused();
   await grid.press('Tab');
-  await expect(page.getByRole('button', { name: 'Add sheet', exact: true })).toBeFocused();
+  const sheetNavigation = page.getByRole('navigation', { name: 'Workbook sheets' });
+  await expect(sheetNavigation.getByRole('button', { name: 'Sheet 1', exact: true })).toBeFocused();
 
   await dragCells(page, workbookCell(page, 'B2'), workbookCell(page, 'A1'));
   for (const address of ['A1', 'B1', 'A2', 'B2']) {
@@ -134,7 +135,11 @@ test('staff create and reopen a spreadsheet, edit formulas together, and insert 
   await workbookCell(page, 'E4').dblclick();
   const suggestionInput = page.getByLabel('Edit E4', { exact: true });
   await suggestionInput.fill('=SU');
-  await expect(page.getByRole('listbox', { name: 'Formula suggestions' }).getByRole('option', { name: 'SUM', exact: true })).toBeVisible();
+  const sumSuggestion = page.getByRole('listbox', { name: 'Formula suggestions' }).getByRole('option', { name: 'SUM', exact: true });
+  await expect(sumSuggestion).toBeVisible();
+  await sumSuggestion.hover();
+  await expect(page.getByRole('tooltip')).toContainText('SUM(number1, [number2], …)');
+  await expect(page.getByRole('tooltip')).toContainText('Adds numbers');
   await suggestionInput.press('Tab');
   await expect(suggestionInput).toHaveValue('=SUM(');
   await suggestionInput.fill('=SUM(1,1)');
@@ -222,12 +227,12 @@ test('staff create and reopen a spreadsheet, edit formulas together, and insert 
 
   const rows = Number(await grid.getAttribute('aria-rowcount'));
   const columns = Number(await grid.getAttribute('aria-colcount'));
-  await workbookCell(page, 'A1').click();
-  await page.getByRole('button', { name: 'Insert row above', exact: true }).click();
+  await grid.getByRole('rowheader', { name: '1', exact: true }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Insert row above', exact: true }).click();
   await expect(grid).toHaveAttribute('aria-rowcount', String(rows + 1));
   await expect(workbookCell(page, 'C2')).toHaveText('25', { timeout: 15_000 });
-  await workbookCell(page, 'A2').click();
-  await page.getByRole('button', { name: 'Insert column left', exact: true }).click();
+  await grid.getByRole('columnheader', { name: 'A', exact: true }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Insert column left', exact: true }).click();
   await expect(grid).toHaveAttribute('aria-colcount', String(columns + 1));
   await expect(workbookCell(page, 'B2')).toHaveText('12');
   await expect(workbookCell(page, 'D2')).toHaveText('25', { timeout: 15_000 });
@@ -280,4 +285,77 @@ test('staff create and reopen a spreadsheet, edit formulas together, and insert 
   await expect(workbookCell(page, 'B1', 'Sheet 2')).toHaveText('25');
   await workbookCell(page, 'B1', 'Sheet 2').click();
   await expect(page.getByRole('textbox', { name: 'Formula or value', exact: true })).toHaveValue("='Source Data'!D2");
+});
+
+test('workbook formatting persists, Find selects cells, and menus stay anchored', async ({ page }) => {
+  await signInAsAdmin(page);
+  const id = randomUUID();
+  const response = await page.request.post('/api/workbooks', {
+    data: { id, title: 'Formatting ' + id.slice(0, 8), folderId: null },
+  });
+  expect(response.status()).toBe(201);
+  await page.goto('/files/workbooks/' + id, { waitUntil: 'domcontentloaded' });
+  const status = page.getByRole('status', { name: 'Saved', exact: true });
+  const toolbar = page.getByRole('toolbar', { name: 'Spreadsheet tools' });
+  const cell = workbookCell(page, 'A1');
+  await editWorkbookCell(page, 'A1', '0.125');
+  await expect(status).toBeVisible();
+  await cell.click();
+  const activeColumn = page.getByRole('columnheader', { name: 'A', exact: true });
+  const activeRow = page.getByRole('rowheader', { name: '1', exact: true });
+  const activeColumnColor = await activeColumn.evaluate((column) => getComputedStyle(column).backgroundColor);
+  await expect(activeRow).toHaveCSS('background-color', activeColumnColor);
+  await toolbar.getByRole('button', { name: 'Cell format', exact: true }).click();
+  await page.getByRole('menuitemradio', { name: 'Percentage', exact: true }).click();
+  await expect(cell).toHaveText('12.50%');
+  await expect(status).toBeVisible();
+  await toolbar.getByRole('button', { name: 'Cell fill', exact: true }).click();
+  await page.getByRole('menuitemradio', { name: 'Yellow', exact: true }).click();
+  await expect(cell).toHaveCSS('background-color', 'rgb(254, 240, 138)');
+  await expect(status).toBeVisible();
+  await toolbar.getByRole('button', { name: 'Bold', exact: true }).click();
+  await expect(cell.locator('span')).toHaveCSS('font-weight', '700');
+  await expect(status).toBeVisible();
+
+  await toolbar.getByRole('button', { name: 'Find in sheet', exact: true }).click();
+  await toolbar.getByRole('searchbox', { name: 'Find in sheet', exact: true }).fill('12.50%');
+  await expect(cell).toHaveAttribute('aria-selected', 'true');
+  await expect(toolbar.getByRole('status')).toHaveText('1 of 1');
+  await toolbar.getByRole('searchbox').press('Escape');
+  await expect(toolbar.getByRole('searchbox')).toHaveCount(0);
+  await page.reload();
+  await expect(cell).toHaveText('12.50%');
+  await expect(cell).toHaveCSS('background-color', 'rgb(254, 240, 138)');
+  await expect(cell.locator('span')).toHaveCSS('font-weight', '700');
+
+  const bounds = await cell.boundingBox();
+  if (!bounds) throw new Error('A1 must be visible to open its menu.');
+  const point = { x: bounds.x + 12, y: bounds.y + 12 };
+  await page.mouse.click(point.x, point.y, { button: 'right' });
+  const menu = page.getByRole('menu', { name: 'Actions for cell', exact: true });
+  await expect(menu.getByRole('menuitem', { name: 'Copy', exact: true })).toBeVisible();
+  await expect.poll(async () => {
+    const anchored = await menu.boundingBox();
+    return anchored ? Math.max(Math.abs(anchored.x - point.x), Math.abs(anchored.y - point.y)) : Infinity;
+  }).toBeLessThanOrEqual(1);
+  await page.keyboard.press('Escape');
+
+  const tabs = page.getByRole('navigation', { name: 'Workbook sheets' });
+  const sheet = tabs.getByRole('button', { name: 'Sheet 1', exact: true });
+  const add = tabs.getByRole('button', { name: 'Add sheet', exact: true });
+  await expect(add).toBeVisible();
+  const sheetLeft = (await sheet.boundingBox())?.x;
+  const addLeft = (await add.boundingBox())?.x;
+  expect(addLeft).toBeGreaterThan(sheetLeft ?? Infinity);
+  await sheet.hover();
+  const sheetActions = tabs.getByRole('button', { name: 'Actions for Sheet 1', exact: true });
+  const triggerBounds = await sheetActions.boundingBox();
+  if (!triggerBounds) throw new Error('Sheet actions must be visible.');
+  await sheetActions.click();
+  const sheetMenu = page.getByRole('menu', { name: 'Actions for Sheet 1', exact: true });
+  await expect(sheetMenu.getByRole('menuitem', { name: 'Rename sheet', exact: true })).toBeVisible();
+  await expect.poll(async () => {
+    const above = await sheetMenu.boundingBox();
+    return above ? above.y + above.height : Infinity;
+  }).toBeLessThanOrEqual(triggerBounds.y + 1);
 });
