@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useMutation } from "@tanstack/react-query";
 import { motion } from "motion/react";
 import { UcatPageHeader } from "@/features/layout";
+import { AppPageSkeleton } from "@/features/layout/components/app-page-skeleton";
 import { usePracticeFilters } from "@/features/practice/hooks/use-practice-filters";
 import {
   STEM_FILTERS_STEP_COPY,
@@ -222,6 +223,24 @@ export function PracticePage() {
       setConflictActive(null);
     },
   });
+
+  if (filters.loadFailed) {
+    return (
+      <div className="space-y-6">
+        <UcatPageHeader title="Practice" />
+        <p role="alert" className="text-sm text-muted-foreground">
+          We couldn’t load the practice filters.
+        </p>
+        <Button type="button" onClick={filters.retryFilters}>
+          Try again
+        </Button>
+      </div>
+    );
+  }
+
+  if (filters.isLoading) {
+    return <AppPageSkeleton variant="detail" />;
+  }
 
   const actionButton = (
     <Button

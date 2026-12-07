@@ -121,31 +121,31 @@ export function usePracticeFilters(options: UsePracticeFiltersOptions = {}) {
   >("set");
   const sectionNumber = SECTION_KEY_TO_NUMBER[input.section];
 
-  const { data: sections = [] } = useQuery({
+  const sectionsQuery = useQuery({
     queryKey: ["ucat", "sections", "all"],
     queryFn: fetchSections,
   });
 
-  const { data: categories = [] } = useQuery({
+  const categoriesQuery = useQuery({
     queryKey: ["ucat", "categories", "all"],
     queryFn: fetchCategories,
   });
 
   const selectedSection = useMemo(
     () =>
-      sections.find((section) => section.section_number === sectionNumber) ??
+      sectionsQuery.data?.find(
+        (section) => section.section_number === sectionNumber,
+      ) ??
       null,
-    [sectionNumber, sections],
+    [sectionNumber, sectionsQuery.data],
   );
 
   const sectionCategories = useMemo(
     () =>
-      selectedSection
-        ? categories.filter(
-            (category) => category.ucat_section_id === selectedSection.id,
-          )
-        : [],
-    [categories, selectedSection],
+      categoriesQuery.data?.filter(
+        (category) => category.ucat_section_id === selectedSection?.id,
+      ) ?? [],
+    [categoriesQuery.data, selectedSection],
   );
 
   const { data: matchingCount } = useQuery({
@@ -165,7 +165,7 @@ export function usePracticeFilters(options: UsePracticeFiltersOptions = {}) {
       };
       return data.totalMatchingQuestions;
     },
-    enabled: Boolean(selectedSection?.id),
+    enabled: Boolean(selectedSection?.id && categoriesQuery.data),
   });
 
   const examTimeEstimateSeconds = useMemo(
@@ -347,6 +347,12 @@ export function usePracticeFilters(options: UsePracticeFiltersOptions = {}) {
   return {
     input,
     setInput,
+    isLoading: sectionsQuery.isPending || categoriesQuery.isPending,
+    loadFailed: sectionsQuery.isLoadingError || categoriesQuery.isLoadingError,
+    retryFilters: () => {
+      void sectionsQuery.refetch();
+      void categoriesQuery.refetch();
+    },
     selectedSection,
     sectionTimePerQuestionSeconds,
     sectionCategories,
