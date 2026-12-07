@@ -1,5 +1,5 @@
 begin;
-select plan(64);
+select plan(82);
 
 insert into auth.users(id) values
   ('54600000-0000-4000-8000-000000000001'),
@@ -186,6 +186,64 @@ select is((select pg_temp.change(134,body)->>'revision' from workbook_sheet_rena
   'a retry returns the original rename receipt without applying it twice');
 select throws_ok($$select pg_temp.change(134,body||'{"name":"Different"}'::jsonb) from workbook_sheet_rename$$,
   '22023','Workbook request key reused','the rename receipt cannot be replayed with a different name');
+
+
+create temporary table workbook_column_deletion as select jsonb_build_object(
+  'type','delete-axis','sheetId',pg_temp.workbook()#>>'{sheets,1,id}','axis','column','at',2,'count',1,
+  'expectedWorkbookRevision',(pg_temp.workbook()->>'revision')::bigint,
+  'expectedStructureRevision',(pg_temp.workbook()->>'structureRevision')::bigint,
+  'formulas',jsonb_build_array(jsonb_build_object(
+    'sheetId',pg_temp.workbook()#>>'{sheets,0,id}','row',1,'column',1,'input',format('=%L!B2','Bob''s Q4')))
+) as body;
+select is(pg_temp.cells(140,'[{"row":5,"column":1,"input":"Peer edit while deleting","expectedVersion":0}]')->>'status',
+  'saved','a peer can save while deletion is being prepared');
+select is((select pg_temp.change(141,body)->>'reason' from workbook_column_deletion), 'structure',
+  'a newer peer edit fences an old deletion snapshot');
+update workbook_column_deletion set body = body || jsonb_build_object('expectedWorkbookRevision',(pg_temp.workbook()->>'revision')::bigint);
+select is((select pg_temp.change(142,body)->>'status' from workbook_column_deletion), 'saved',
+  'column deletion and formula rewrite commit together');
+select is(pg_temp.workbook()#>>'{sheets,1,columnCount}','27','deleted column reduces the grid extent');
+select is(pg_temp.workbook()#>>'{sheets,1,cells,0,column}','2','cells to the right move left');
+select is(pg_temp.workbook()#>>'{sheets,0,cells,0,input}',format('=%L!B2','Bob''s Q4'),
+  'the dependent formula references the moved cell');
+select is((select pg_temp.change(142,body)->>'revision' from workbook_column_deletion),pg_temp.workbook()->>'revision',
+  'retrying deletion replays its original receipt');
+
+select is(pg_temp.change(143,jsonb_build_object(
+  'type','delete-sheet','sheetId',pg_temp.workbook()#>>'{sheets,1,id}',
+  'expectedWorkbookRevision',(pg_temp.workbook()->>'revision')::bigint,
+  'expectedStructureRevision',(pg_temp.workbook()->>'structureRevision')::bigint,
+  'formulas',jsonb_build_array(jsonb_build_object(
+    'sheetId',pg_temp.workbook()#>>'{sheets,0,id}','row',1,'column',1,'input','=#REF!'))
+))->>'status','saved','deleting a referenced sheet stores a permanent formula error');
+select is(pg_temp.workbook()#>>'{sheets,0,cells,0,input}','=#REF!',
+  'the deleted reference cannot relink if a tab later reuses its name');
+create function pg_temp.cell_at(p_row integer, p_column integer) returns jsonb language sql stable as $$
+  select cell from jsonb_array_elements(pg_temp.workbook()#>'{sheets,0,cells}') cell
+  where (cell->>'row')::integer = p_row and (cell->>'column')::integer = p_column;
+$$;
+
+select is(pg_temp.cells(150,'[{"row":25,"column":10,"input":null,"format":{"kind":"percent","bold":true,"fill":"#FEF08A"},"expectedVersion":0}]')
+  #>>'{cells,0,format,kind}', 'percent', 'formatting can track a blank cell');
+select is(pg_temp.cells(150,'[{"row":25,"column":10,"input":null,"format":{"kind":"percent","bold":true,"fill":"#FEF08A"},"expectedVersion":0}]')
+  #>>'{cells,0,format,fill}', '#FEF08A', 'replayed writes report the original formatting');
+select is(pg_temp.cells(151,'[{"row":25,"column":10,"input":"0.125","expectedVersion":0}]')
+  #>>'{cells,0,format,fill}', '#FEF08A', 'stale editors see the newer format in the conflict');
+select is(pg_temp.cells(152,jsonb_build_array(jsonb_build_object('row',25,'column',10,'input','0.125',
+  'expectedVersion',(pg_temp.cell_at(25,10)->>'version')::bigint)))->>'status',
+  'saved', 'an input-only edit can use the current formatted cell version');
+select is(pg_temp.cell_at(25,10)#>>'{format,kind}', 'percent', 'an input-only edit preserves existing formatting');
+select throws_ok($$select pg_temp.cells(153,'[{"row":25,"column":11,"input":null,"format":{"fill":"transparent"},"expectedVersion":0}]')$$,
+  '22023', 'Specify each cell address, input, and expected version', 'only supported color values can be stored');
+select is(pg_temp.change(154,jsonb_build_object('type','insert-axis','sheetId',pg_temp.workbook()#>>'{sheets,0,id}',
+  'axis','row','at',25,'count',1,'expectedStructureRevision',(pg_temp.workbook()->>'structureRevision')::bigint,
+  'expectedWorkbookRevision',(pg_temp.workbook()->>'revision')::bigint,'formulas','[]'::jsonb))->>'status',
+  'saved', 'inserting a row above saved formatting succeeds');
+select is(pg_temp.cell_at(26,10)#>>'{format,fill}', '#FEF08A', 'formatting moves to the new row with its cell');
+select is(pg_temp.change(155,jsonb_build_object('type','delete-axis','sheetId',pg_temp.workbook()#>>'{sheets,0,id}',
+  'axis','row','at',25,'count',1,'expectedStructureRevision',(pg_temp.workbook()->>'structureRevision')::bigint,
+  'expectedWorkbookRevision',(pg_temp.workbook()->>'revision')::bigint,'formulas','[]'::jsonb))->>'status',
+  'saved', 'deleting the inserted row preserves the workbook layout');
 
 select set_config('realtime.topic','workspace-workbook:54600000-0000-4000-8000-000000000020',true);
 select is((select (payload - 'id')::text from realtime.messages where topic=(select realtime.topic())

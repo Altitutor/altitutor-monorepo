@@ -35,13 +35,14 @@ async function dragCells(page: Page, from: Locator, to: Locator) {
 }
 
 test('staff create and reopen a spreadsheet, edit formulas together, and insert rows and columns', async ({ page, browser, baseURL }) => {
-  const title = 'Workbook ' + randomUUID().slice(0, 8);
+  const originalTitle = 'Workbook ' + randomUUID().slice(0, 8);
+  const title = originalTitle + ' renamed';
   await signInAsAdmin(page);
   await page.goto('/files', { waitUntil: 'domcontentloaded' });
-  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Create spreadsheet', exact: true }).click();
   const create = page.getByRole('dialog', { name: 'New spreadsheet', exact: true });
-  await create.getByRole('textbox', { name: 'Spreadsheet name', exact: true }).fill(title);
+  await create.getByRole('textbox', { name: 'Spreadsheet name', exact: true }).fill(originalTitle);
   const created = page.waitForResponse((response) =>
     new URL(response.url()).pathname === '/api/workbooks' && response.request().method() === 'POST');
   await create.getByRole('button', { name: 'Create spreadsheet', exact: true }).click();
@@ -52,10 +53,11 @@ test('staff create and reopen a spreadsheet, edit formulas together, and insert 
   const header = page.locator('[data-admin-page-header]');
   const breadcrumb = page.getByRole('navigation', { name: 'Breadcrumb', exact: true });
   await expect(breadcrumb).toHaveCount(1);
-  await expect(breadcrumb.getByText(title, { exact: true })).toBeVisible();
-  await expect(page.locator('[data-admin-main]').getByText(title, { exact: true })).toHaveCount(1);
+  await expect(breadcrumb.getByText(originalTitle, { exact: true })).toBeVisible();
   await header.getByRole('button', { name: 'Workbook actions', exact: true }).click();
-  await expect(page.getByRole('menuitem', { name: 'Rename workbook', exact: true })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Import CSV', exact: true })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Export CSV', exact: true })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Copy link', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
 
   const sidebar = header.getByRole('button', { name: 'Right sidebar', exact: true });
@@ -64,6 +66,12 @@ test('staff create and reopen a spreadsheet, edit formulas together, and insert 
   await expect(properties).toHaveCount(0);
   await sidebar.click();
   await expect(properties.getByText('Spreadsheet', { exact: true })).toBeVisible();
+  await properties.getByRole('button', { name: 'Edit workbook name' }).click();
+  const inlineName = properties.getByRole('textbox', { name: 'Workbook name' });
+  await expect(inlineName).toHaveValue(originalTitle);
+  await inlineName.fill(title);
+  await inlineName.press('Enter');
+  await expect(breadcrumb.getByText(title, { exact: true })).toBeVisible();
   await sidebar.click();
   await expect(properties).toHaveCount(0);
 
@@ -80,20 +88,21 @@ test('staff create and reopen a spreadsheet, edit formulas together, and insert 
   await editWorkbookCell(page, 'A4', 'Right', { key: 'Tab' });
   await expect(workbookCell(page, 'B4')).toHaveAttribute('aria-selected', 'true');
   await expect(workbookCell(page, 'A4')).toHaveText('Right');
-  await expect(header.getByText('Saved', { exact: true })).toBeVisible();
+  await expect(header.getByRole('status', { name: 'Saved', exact: true })).toBeVisible();
   await editWorkbookCell(page, 'B4', 'Left', { key: 'Shift+Tab' });
   await expect(workbookCell(page, 'A4')).toHaveAttribute('aria-selected', 'true');
   await expect(workbookCell(page, 'B4')).toHaveText('Left');
-  await expect(header.getByText('Saved', { exact: true })).toBeVisible();
+  await expect(header.getByRole('status', { name: 'Saved', exact: true })).toBeVisible();
   await editWorkbookCell(page, 'A4', 'Up', { key: 'Shift+Enter' });
   await expect(workbookCell(page, 'A3')).toHaveAttribute('aria-selected', 'true');
   await expect(workbookCell(page, 'A4')).toHaveText('Up');
-  await expect(header.getByText('Saved', { exact: true })).toBeVisible();
+  await expect(header.getByRole('status', { name: 'Saved', exact: true })).toBeVisible();
   await editWorkbookCell(page, 'A1', '12', { key: 'Shift+Tab' });
   await expect(workbookCell(page, 'A1')).toHaveAttribute('aria-selected', 'true');
   await expect(grid).toBeFocused();
   await grid.press('Tab');
-  await expect(page.getByRole('button', { name: 'Add sheet', exact: true })).toBeFocused();
+  const sheetNavigation = page.getByRole('navigation', { name: 'Workbook sheets' });
+  await expect(sheetNavigation.getByRole('button', { name: 'Sheet 1', exact: true })).toBeFocused();
 
   await dragCells(page, workbookCell(page, 'B2'), workbookCell(page, 'A1'));
   for (const address of ['A1', 'B1', 'A2', 'B2']) {
@@ -115,6 +124,40 @@ test('staff create and reopen a spreadsheet, edit formulas together, and insert 
   await expect(rightEdge).toHaveAttribute('aria-selected', 'true');
   await expect(grid).toHaveAttribute('aria-activedescendant', await rightEdge.getAttribute('id') ?? '');
   await page.keyboard.press('Home');
+
+  await grid.getByRole('columnheader', { name: 'B', exact: true }).click();
+  await expect(workbookCell(page, 'B7')).toHaveAttribute('aria-selected', 'true');
+  await expect(grid.getByRole('columnheader', { name: 'B', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await grid.getByRole('rowheader', { name: '4', exact: true }).click();
+  await expect(workbookCell(page, 'E4')).toHaveAttribute('aria-selected', 'true');
+  await expect(grid.getByRole('rowheader', { name: '4', exact: true })).toHaveAttribute('aria-selected', 'true');
+
+  await workbookCell(page, 'E4').dblclick();
+  const suggestionInput = page.getByLabel('Edit E4', { exact: true });
+  await suggestionInput.fill('=SU');
+  const sumSuggestion = page.getByRole('listbox', { name: 'Formula suggestions' }).getByRole('option', { name: 'SUM', exact: true });
+  await expect(sumSuggestion).toBeVisible();
+  await sumSuggestion.hover();
+  await expect(page.getByRole('tooltip')).toContainText('SUM(number1, [number2], …)');
+  await expect(page.getByRole('tooltip')).toContainText('Adds numbers');
+  await suggestionInput.press('Tab');
+  await expect(suggestionInput).toHaveValue('=SUM(');
+  await suggestionInput.fill('=SUM(1,1)');
+  await suggestionInput.press('Enter');
+  await expect(workbookCell(page, 'E4')).toHaveText('2');
+  await expect(header.getByRole('status', { name: 'Saved', exact: true })).toBeVisible();
+  await editWorkbookCell(page, 'E4', '2');
+  await expect(header.getByRole('status', { name: 'Saved', exact: true })).toBeVisible();
+  await editWorkbookCell(page, 'E5', '4');
+  await expect(workbookCell(page, 'E5')).toHaveText('4');
+  await dragCells(page, workbookCell(page, 'E4'), workbookCell(page, 'E5'));
+  await dragCells(page, workbookCell(page, 'E5').getByRole('button', { name: 'Fill handle' }), workbookCell(page, 'E7'));
+  await expect(workbookCell(page, 'E7')).toHaveText('8');
+  await grid.getByRole('rowheader', { name: '6', exact: true }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Delete row', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Delete row' }).getByRole('button', { name: 'Delete row' }).click();
+  await expect(workbookCell(page, 'E6')).toHaveText('8');
+  await expect(header.getByRole('status', { name: 'Saved', exact: true })).toBeVisible();
 
   const firstCell = workbookCell(page, 'A1');
   const start = await firstCell.boundingBox();
@@ -142,7 +185,7 @@ test('staff create and reopen a spreadsheet, edit formulas together, and insert 
   await formula.press('Enter');
   await expect(workbookCell(page, 'C2')).toHaveAttribute('aria-selected', 'true');
   await expect(workbookCell(page, 'C1')).toHaveText('20', { timeout: 15_000 });
-  await expect(header.getByText('Saved', { exact: true })).toBeVisible();
+  await expect(header.getByRole('status', { name: 'Saved', exact: true })).toBeVisible();
 
   await workbookCell(page, 'D1').dblclick();
   const inlineFormula = page.getByRole('textbox', { name: 'Edit D1', exact: true });
@@ -167,7 +210,7 @@ test('staff create and reopen a spreadsheet, edit formulas together, and insert 
   await formula.press('Enter');
   await expect(workbookCell(page, 'D2')).toHaveAttribute('aria-selected', 'true');
   await expect(workbookCell(page, 'D1')).toHaveText('12', { timeout: 15_000 });
-  await expect(header.getByText('Saved', { exact: true })).toBeVisible();
+  await expect(header.getByRole('status', { name: 'Saved', exact: true })).toBeVisible();
 
   const peerContext = await browser.newContext({ baseURL });
   try {
@@ -184,12 +227,12 @@ test('staff create and reopen a spreadsheet, edit formulas together, and insert 
 
   const rows = Number(await grid.getAttribute('aria-rowcount'));
   const columns = Number(await grid.getAttribute('aria-colcount'));
-  await workbookCell(page, 'A1').click();
-  await page.getByRole('button', { name: 'Insert row above', exact: true }).click();
+  await grid.getByRole('rowheader', { name: '1', exact: true }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Insert row above', exact: true }).click();
   await expect(grid).toHaveAttribute('aria-rowcount', String(rows + 1));
   await expect(workbookCell(page, 'C2')).toHaveText('25', { timeout: 15_000 });
-  await workbookCell(page, 'A2').click();
-  await page.getByRole('button', { name: 'Insert column left', exact: true }).click();
+  await grid.getByRole('columnheader', { name: 'A', exact: true }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Insert column left', exact: true }).click();
   await expect(grid).toHaveAttribute('aria-colcount', String(columns + 1));
   await expect(workbookCell(page, 'B2')).toHaveText('12');
   await expect(workbookCell(page, 'D2')).toHaveText('25', { timeout: 15_000 });
@@ -197,7 +240,7 @@ test('staff create and reopen a spreadsheet, edit formulas together, and insert 
   await page.getByRole('button', { name: 'Add sheet', exact: true }).click();
   await editWorkbookCell(page, 'A1', 'Planning', { sheet: 'Sheet 2' });
   await expect(workbookCell(page, 'A1', 'Sheet 2')).toHaveText('Planning');
-  await expect(header.getByText('Saved', { exact: true })).toBeVisible();
+  await expect(header.getByRole('status', { name: 'Saved', exact: true })).toBeVisible();
 
   await breadcrumb.getByRole('link', { name: 'Files', exact: true }).click();
   await page.getByRole('list', { name: 'Files list', exact: true }).getByText(title, { exact: true }).click();
@@ -232,7 +275,7 @@ test('staff create and reopen a spreadsheet, edit formulas together, and insert 
   await expect(workbookCell(page, 'B2', 'Sheet 2')).toHaveAttribute('aria-selected', 'true');
   await expect(workbookCell(page, 'B1', 'Sheet 2')).toHaveText('25');
   await page.getByRole('button', { name: 'Sheet 1', exact: true }).click();
-  await page.getByRole('button', { name: 'Sheet actions', exact: true }).click();
+  await sourceSheet.click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Rename sheet', exact: true }).click();
   const rename = page.getByRole('dialog', { name: 'Rename sheet', exact: true });
   await rename.getByRole('textbox', { name: 'Sheet name', exact: true }).fill('Source Data');
@@ -242,4 +285,77 @@ test('staff create and reopen a spreadsheet, edit formulas together, and insert 
   await expect(workbookCell(page, 'B1', 'Sheet 2')).toHaveText('25');
   await workbookCell(page, 'B1', 'Sheet 2').click();
   await expect(page.getByRole('textbox', { name: 'Formula or value', exact: true })).toHaveValue("='Source Data'!D2");
+});
+
+test('workbook formatting persists, Find selects cells, and menus stay anchored', async ({ page }) => {
+  await signInAsAdmin(page);
+  const id = randomUUID();
+  const response = await page.request.post('/api/workbooks', {
+    data: { id, title: 'Formatting ' + id.slice(0, 8), folderId: null },
+  });
+  expect(response.status()).toBe(201);
+  await page.goto('/files/workbooks/' + id, { waitUntil: 'domcontentloaded' });
+  const status = page.getByRole('status', { name: 'Saved', exact: true });
+  const toolbar = page.getByRole('toolbar', { name: 'Spreadsheet tools' });
+  const cell = workbookCell(page, 'A1');
+  await editWorkbookCell(page, 'A1', '0.125');
+  await expect(status).toBeVisible();
+  await cell.click();
+  const activeColumn = page.getByRole('columnheader', { name: 'A', exact: true });
+  const activeRow = page.getByRole('rowheader', { name: '1', exact: true });
+  const activeColumnColor = await activeColumn.evaluate((column) => getComputedStyle(column).backgroundColor);
+  await expect(activeRow).toHaveCSS('background-color', activeColumnColor);
+  await toolbar.getByRole('button', { name: 'Cell format', exact: true }).click();
+  await page.getByRole('menuitemradio', { name: 'Percentage', exact: true }).click();
+  await expect(cell).toHaveText('12.50%');
+  await expect(status).toBeVisible();
+  await toolbar.getByRole('button', { name: 'Cell fill', exact: true }).click();
+  await page.getByRole('menuitemradio', { name: 'Yellow', exact: true }).click();
+  await expect(cell).toHaveCSS('background-color', 'rgb(254, 240, 138)');
+  await expect(status).toBeVisible();
+  await toolbar.getByRole('button', { name: 'Bold', exact: true }).click();
+  await expect(cell.locator('span')).toHaveCSS('font-weight', '700');
+  await expect(status).toBeVisible();
+
+  await toolbar.getByRole('button', { name: 'Find in sheet', exact: true }).click();
+  await toolbar.getByRole('searchbox', { name: 'Find in sheet', exact: true }).fill('12.50%');
+  await expect(cell).toHaveAttribute('aria-selected', 'true');
+  await expect(toolbar.getByRole('status')).toHaveText('1 of 1');
+  await toolbar.getByRole('searchbox').press('Escape');
+  await expect(toolbar.getByRole('searchbox')).toHaveCount(0);
+  await page.reload();
+  await expect(cell).toHaveText('12.50%');
+  await expect(cell).toHaveCSS('background-color', 'rgb(254, 240, 138)');
+  await expect(cell.locator('span')).toHaveCSS('font-weight', '700');
+
+  const bounds = await cell.boundingBox();
+  if (!bounds) throw new Error('A1 must be visible to open its menu.');
+  const point = { x: bounds.x + 12, y: bounds.y + 12 };
+  await page.mouse.click(point.x, point.y, { button: 'right' });
+  const menu = page.getByRole('menu', { name: 'Actions for cell', exact: true });
+  await expect(menu.getByRole('menuitem', { name: 'Copy', exact: true })).toBeVisible();
+  await expect.poll(async () => {
+    const anchored = await menu.boundingBox();
+    return anchored ? Math.max(Math.abs(anchored.x - point.x), Math.abs(anchored.y - point.y)) : Infinity;
+  }).toBeLessThanOrEqual(1);
+  await page.keyboard.press('Escape');
+
+  const tabs = page.getByRole('navigation', { name: 'Workbook sheets' });
+  const sheet = tabs.getByRole('button', { name: 'Sheet 1', exact: true });
+  const add = tabs.getByRole('button', { name: 'Add sheet', exact: true });
+  await expect(add).toBeVisible();
+  const sheetLeft = (await sheet.boundingBox())?.x;
+  const addLeft = (await add.boundingBox())?.x;
+  expect(addLeft).toBeGreaterThan(sheetLeft ?? Infinity);
+  await sheet.hover();
+  const sheetActions = tabs.getByRole('button', { name: 'Actions for Sheet 1', exact: true });
+  const triggerBounds = await sheetActions.boundingBox();
+  if (!triggerBounds) throw new Error('Sheet actions must be visible.');
+  await sheetActions.click();
+  const sheetMenu = page.getByRole('menu', { name: 'Actions for Sheet 1', exact: true });
+  await expect(sheetMenu.getByRole('menuitem', { name: 'Rename sheet', exact: true })).toBeVisible();
+  await expect.poll(async () => {
+    const above = await sheetMenu.boundingBox();
+    return above ? above.y + above.height : Infinity;
+  }).toBeLessThanOrEqual(triggerBounds.y + 1);
 });

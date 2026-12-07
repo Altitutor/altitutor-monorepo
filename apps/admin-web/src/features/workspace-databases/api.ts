@@ -32,13 +32,14 @@ export function createDatabase(input: z.infer<typeof createWorkspaceDatabase>) {
 
 export function getDatabase(
   id: string,
-  { offset = 0, viewId, trash = false, search, config, month, recordId, signal }: {
+  { offset = 0, viewId, trash = false, search, config, month, browse = false, recordId, signal }: {
     offset?: number;
     viewId?: string | null;
     trash?: boolean;
     search?: string;
     config?: DatabaseViewConfig;
     month?: string;
+    browse?: boolean;
     recordId?: string;
     signal?: AbortSignal;
   } = {},
@@ -49,6 +50,7 @@ export function getDatabase(
   if (search) query.set('search', search);
   if (config) query.set('config', JSON.stringify(config));
   if (month) query.set('month', month);
+  if (browse) query.set('browse', 'true');
   if (recordId) query.set('record', recordId);
   return request<WorkspaceDatabaseSnapshot>(`${path}/${encodeURIComponent(id)}?${query}`, { signal });
 }

@@ -3,6 +3,7 @@ import 'server-only';
 import type { PostgrestError } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { createClient } from '@/shared/lib/supabase/server-ssr';
+import { workbookCustomNumberFormats, workbookTextAlignments } from '../cell-format';
 import { workbookLimits } from '../types';
 
 const title = z.string().trim().min(1).max(255).regex(/^[^\p{Cc}/\\]+$/u);
@@ -24,6 +25,18 @@ const columnNumber = z.int().min(1).max(workbookLimits.columns);
 const cellInput = z.string().min(1).max(workbookLimits.inputBytes)
   .refine((input) => !input.includes('\0') && new TextEncoder().encode(input).length <= workbookLimits.inputBytes);
 
+const workbookColor = z.string().regex(/^#[0-9A-F]{6}$/u);
+const cellFormat = z.strictObject({
+  kind: z.enum(workbookCustomNumberFormats).optional(),
+  fill: workbookColor.optional(),
+  color: workbookColor.optional(),
+  align: z.enum(workbookTextAlignments).optional(),
+  bold: z.literal(true).optional(),
+  italic: z.literal(true).optional(),
+  underline: z.literal(true).optional(),
+  strike: z.literal(true).optional(),
+});
+
 const formulaRewrite = {
   expectedWorkbookRevision: z.int().positive(),
   formulas: z.array(z.strictObject({
@@ -41,6 +54,7 @@ export const patchWorkbookRequest = z.discriminatedUnion('type', [
       row: rowNumber,
       column: columnNumber,
       input: cellInput.nullable(),
+      format: cellFormat.optional(),
       expectedVersion: z.int().nonnegative(),
     })).min(1).max(workbookLimits.cellsPerChange),
   }),
@@ -53,9 +67,17 @@ export const patchWorkbookRequest = z.discriminatedUnion('type', [
     count: z.int().positive().max(100),
     ...formulaRewrite,
   }),
+  z.strictObject({
+    ...structure, ...formulaRewrite, type: z.literal('delete-axis'),
+    sheetId: z.guid(), axis: z.enum(['row', 'column']), at: rowNumber,
+    count: z.int().positive().max(workbookLimits.rows),
+  }),
   z.strictObject({ ...structure, type: z.literal('add-sheet'), name: sheetName }),
   z.strictObject({ ...structure, ...formulaRewrite, type: z.literal('rename-sheet'), sheetId: z.guid(), name: sheetName }),
-  z.strictObject({ ...structure, type: z.literal('delete-sheet'), sheetId: z.guid() }),
+  z.strictObject({ ...structure, type: z.literal('delete-sheet'), sheetId: z.guid(),
+    expectedWorkbookRevision: formulaRewrite.expectedWorkbookRevision.optional(),
+    formulas: formulaRewrite.formulas.optional(),
+  }).refine(({ expectedWorkbookRevision, formulas }) => (expectedWorkbookRevision === undefined) === (formulas === undefined)),
   z.strictObject({ ...structure, type: z.literal('rename'), title }),
   z.strictObject({ ...structure, type: z.literal('move'), folderId: z.guid().nullable() }),
   z.strictObject({ ...structure, type: z.literal('trash') }),
@@ -130,6 +152,7 @@ const workbookConflictMessages = new Set([
   'A workbook can have up to 20 sheets',
   'This sheet has reached its row or column limit',
   'Keep at least one sheet in the workbook',
+  'Keep at least one row and one column in the sheet',
   'This workbook is already active',
 ]);
 

@@ -425,6 +425,20 @@ export function createPaletteSearchApi(db: SupabaseClient<Database>): {
             })),
           );
         }
+        case "workspace-file":
+        case "workbook":
+        case "database": {
+          let query = db.from("vadmin_workspace_items")
+            .select("id,name")
+            .eq("kind", type === "workspace-file" ? "file" : type)
+            .is("deleted_at", null)
+            .not("id", "is", null);
+          const term = search.trim();
+          if (term) query = query.ilike("name", `%${escapeIlikePattern(term)}%`);
+          const items = await rows(query.order("name").order("id").range(offset, offset + take));
+          return finish(items.flatMap((item) => item.id
+            ? [{ type, id: item.id, title: item.name || "Untitled" }] : []));
+        }
         case "file": {
           let query = db
             .from("topics_files")

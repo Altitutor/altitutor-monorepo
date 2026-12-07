@@ -1,5 +1,5 @@
 import init, { Model } from '@ironcalc/wasm-xlsx';
-import { populateModel, type FormulaWorkbook } from '../formulas/model';
+import { applyWorkbookFormatting, populateModel, type FormulaWorkbook } from '../formulas/model';
 
 globalThis.addEventListener('message', async ({ data: workbook }: MessageEvent<FormulaWorkbook>) => {
   let model: Model | undefined;
@@ -7,6 +7,7 @@ globalThis.addEventListener('message', async ({ data: workbook }: MessageEvent<F
     await init();
     model = new Model(workbook.title, 'en', 'UTC', 'en');
     populateModel(model, workbook);
+    applyWorkbookFormatting(model, workbook);
     model.resumeEvaluation();
     model.evaluate();
 

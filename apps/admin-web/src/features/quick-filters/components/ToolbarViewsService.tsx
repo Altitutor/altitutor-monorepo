@@ -16,7 +16,7 @@ import { useUnreadConversationCount, useAssignedConversationCount } from '@/feat
 import { ConfiguredViewCount, ViewCount } from "./configured-view-count";
 import { AdminDialogShell } from "@/shared/components/dialog-shell";
 
-function AdminViewDialog({
+export function AdminViewDialog({
   open,
   onClose,
   title,

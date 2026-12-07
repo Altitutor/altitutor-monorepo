@@ -82,10 +82,13 @@ export interface DataTableToolbarProps {
   viewContent?: import("./toolbar-filters").ToolbarFilterEditor;
   seedScope?: string;
   includeSavedView?: (view: SavedView) => boolean;
+  /** A page can retain its display preferences on navigation and still apply explicitly selected views. */
+  autoApplyDefaultView?: boolean;
   defaultViewSettings?: DisplaySettings;
   countViewMatches?: (settings: DisplaySettings) => number | null;
   allowEmptyColumns?: boolean;
   groupByRequired?: boolean;
+  groupByRequiredForLayout?: (layout: string | undefined) => boolean;
   state: DataTableState & { committedViewHref?: string; defaultViewSettings?: DisplaySettings };
   onSearchChange: (value: string) => void;
   onFiltersChange: (filters: Record<string, unknown[]>) => void;
@@ -93,6 +96,8 @@ export interface DataTableToolbarProps {
   onGroupByChange: (field: string | null) => void;
   onVisibleColumnsChange: (columns: string[]) => void;
   onQuickFilterApply: (qf: QuickFilter) => void;
+  onSavedViewApply?: (view: SavedView) => void;
+  activeViewId?: string;
   onReset: () => void;
 
   filterDefinitions?: DataTableFilterDefinition[];
@@ -100,6 +105,7 @@ export interface DataTableToolbarProps {
   displayChoiceFilter?: { key: string; label: string; layout: string };
   sortOptions?: DataTableSortOption[];
   groupByOptions?: DataTableGroupByOption[];
+  groupByOptionsForLayout?: (layout: string | undefined) => DataTableGroupByOption[];
   columnDefinitions?: DataTableColumnDefinition[];
   /** Default visible columns; when omitted, derived from columnDefinitions.visibleByDefault when set */
   defaultVisibleColumns?: string[];
@@ -176,7 +182,7 @@ export function DataTableToolbar(props: DataTableToolbarProps) {
     view,
     viewContent,
     allowEmptyColumns = false,
-    groupByRequired = false,
+    groupByRequired: staticGroupByRequired = false,
     onSearchChange,
     onFiltersChange,
     onSortChange,
@@ -186,7 +192,7 @@ export function DataTableToolbar(props: DataTableToolbarProps) {
     filterDefinitions: allFilterDefinitions = [],
     displayChoiceFilter,
     sortOptions = [],
-    groupByOptions = [],
+    groupByOptions: staticGroupByOptions = [],
     columnDefinitions = [],
     defaultVisibleColumns,
     quickFilters = [],
@@ -212,6 +218,8 @@ export function DataTableToolbar(props: DataTableToolbarProps) {
     searchFromViewGroups,
     columnViewGroups = [],
   } = props;
+  const groupByRequired = props.groupByRequiredForLayout?.(view?.value) ?? staticGroupByRequired;
+  const groupByOptions = props.groupByOptionsForLayout?.(view?.value) ?? staticGroupByOptions;
   const displayChoiceDefinition =
     displayChoiceFilter && (!view || view.value === displayChoiceFilter.layout)
       ? allFilterDefinitions.find(({ key }) => key === displayChoiceFilter.key)
@@ -557,6 +565,7 @@ export function DataTableToolbar(props: DataTableToolbarProps) {
     defaultsRef.current,
   );
   const applySavedView = (saved: SavedView) => {
+    if (props.onSavedViewApply) return props.onSavedViewApply(saved);
     const settings = readViewSettings(saved.config, defaultsRef.current);
     onQuickFilterApply({ ...saved, config: encodeViewConfig(settings) });
     conditionFilters?.onChange(settings.conditions ?? []);
@@ -894,10 +903,12 @@ export function DataTableToolbar(props: DataTableToolbarProps) {
             <ToolbarSavedViews
               hideShortcutHints={compact}
               committedViewHref={state.committedViewHref}
+              activeViewId={props.activeViewId}
               views={quickFilters}
               target={viewTarget ?? quickFilters[0]?.target_entity}
               seedScope={props.seedScope}
               includeSavedView={props.includeSavedView}
+              autoApplyDefaultView={props.autoApplyDefaultView}
               countViewMatches={props.countViewMatches}
               current={currentSettings}
               defaults={defaultsRef.current}
@@ -941,7 +952,14 @@ export function DataTableToolbar(props: DataTableToolbarProps) {
                       ? {
                           ...view,
                           value: draft.layout ?? view.value,
-                          onChange: (layout) => onChange({ ...draft, layout }),
+                          onChange: (layout) => {
+                            const groups = props.groupByOptionsForLayout?.(layout);
+                            const requiresGroup = props.groupByRequiredForLayout?.(layout);
+                            const groupBy = !groups || groups.some(({ key }) => key === draft.groupBy)
+                              ? draft.groupBy
+                              : requiresGroup ? groups[0]?.key ?? null : null;
+                            onChange({ ...draft, layout, groupBy });
+                          },
                           onPresetApply: undefined,
                         }
                       : undefined

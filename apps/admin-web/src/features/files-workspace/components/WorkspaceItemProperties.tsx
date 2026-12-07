@@ -12,7 +12,7 @@ export function WorkspaceItemProperties({
   folderId,
   fields,
 }: {
-  name: string;
+  name: ReactNode;
   type: string;
   folderId: string | null;
   fields: { label: string; value: ReactNode }[];

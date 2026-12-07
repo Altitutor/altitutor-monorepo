@@ -13,6 +13,8 @@ import { changeWorkspaceFile } from '../api/files';
 import { filesWorkspaceKey } from '../constants';
 import type { WorkspaceMoveItem } from '../moves';
 
+const activeUndoToasts = new Map<string, string>();
+
 function requireCurrentPlacement(
   currentFolder: string | null, expectedFolder: string | null, currentRevision: number, expectedRevision?: number,
 ) {
@@ -67,13 +69,13 @@ async function moveItem({ id, kind, folderId }: WorkspaceMoveItem, destination: 
 
 export function useWorkspaceMoves() {
   const cache = useQueryClient();
-  const { toast } = useToast();
+  const { toast, dismiss } = useToast();
   const pending = useRef(new Set<string>());
 
   async function move(item: WorkspaceMoveItem, destination: string | null, expectedRevision?: number) {
-    const toastId = `workspace-move:${item.kind}:${item.id}`;
-    if (item.folderId === destination || pending.current.has(toastId)) return false;
-    pending.current.add(toastId);
+    const itemKey = `workspace-move:${item.kind}:${item.id}`;
+    if (item.folderId === destination || pending.current.has(itemKey)) return false;
+    pending.current.add(itemKey);
     const undo = expectedRevision !== undefined;
     try {
       const moveRevision = await moveItem(item, destination, expectedRevision);
@@ -86,21 +88,34 @@ export function useWorkspaceMoves() {
         ...(item.kind === 'database' ? [cache.invalidateQueries({ queryKey: workspaceDatabaseKey(item.id) })] : []),
         ...(item.kind === 'workbook' ? [cache.invalidateQueries({ queryKey: ['workspace-workbook'] })] : []),
       ]);
-      toast(undo ? { id: toastId, title: 'Move undone' } : {
-        id: toastId,
-        title: destination ? 'Moved to folder' : 'Moved to Files root',
-        action: {
-          label: 'Undo',
-          onClick: () => { void move({ ...item, folderId: destination }, item.folderId, moveRevision); },
-        },
-      });
+      const previousToast = activeUndoToasts.get(itemKey);
+      if (previousToast) {
+        activeUndoToasts.delete(itemKey);
+        dismiss(previousToast);
+      }
+      if (undo) toast({ title: 'Move undone' });
+      else {
+        const toastId = `${itemKey}:${moveRevision}`;
+        activeUndoToasts.set(itemKey, toastId);
+        toast({
+          id: toastId,
+          title: destination ? 'Moved to folder' : 'Moved to Files root',
+          action: {
+            label: 'Undo',
+            onClick: () => { void move({ ...item, folderId: destination }, item.folderId, moveRevision); },
+          },
+          onDismiss: () => {
+            if (activeUndoToasts.get(itemKey) === toastId) activeUndoToasts.delete(itemKey);
+          },
+        });
+      }
       return true;
     } catch (error) {
-      toast({ id: toastId, title: undo ? 'Could not undo move' : 'Could not move item',
+      toast({ title: undo ? 'Could not undo move' : 'Could not move item',
         description: error instanceof Error ? error.message : undefined, variant: 'destructive' });
       return false;
     } finally {
-      pending.current.delete(toastId);
+      pending.current.delete(itemKey);
     }
   }
 

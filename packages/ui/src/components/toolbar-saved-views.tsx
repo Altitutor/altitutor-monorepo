@@ -49,14 +49,19 @@ export interface ToolbarViewsService {
   seedViews?: (target: string, views: SavedView[]) => Promise<void>;
   persistedViews?: SavedView[];
   configureBadges?: boolean;
+  /** Views provided by the screen are authoritative and shared with everyone who can access it. */
+  sharedViewsOnly?: boolean;
+  disabled?: boolean;
+  revision?: number;
   openInNewPane?: (view: SavedView, settings: DisplaySettings, currentHref?: string) => void;
   userId: string | null;
   filterUserId?: string;
   shareLabel?: string;
   save: (
     view: Omit<SavedView, "id" | "created_at" | "updated_at"> & { id?: string },
+    expectedRevision?: number,
   ) => Promise<SavedView>;
-  remove?: (id: string, view: SavedView) => Promise<void>;
+  remove?: (id: string, view: SavedView, expectedRevision?: number) => Promise<void>;
 }
 export function savedViewShowsBadge(config: QuickFilterConfig): boolean | undefined {
   const value = config.$show_badge?.[0];
@@ -147,6 +152,7 @@ export function ToolbarSavedViews({
   target,
   seedScope,
   includeSavedView,
+  autoApplyDefaultView = true,
   current,
   defaults,
   onApply,
@@ -154,13 +160,16 @@ export function ToolbarSavedViews({
   renderEditor,
   hideShortcutHints = false,
   committedViewHref,
+  activeViewId,
 }: {
   views: SavedView[];
   target?: string;
   seedScope?: string;
   includeSavedView?: (view: SavedView) => boolean;
+  autoApplyDefaultView?: boolean;
   hideShortcutHints?: boolean;
   committedViewHref?: string;
+  activeViewId?: string;
   current: DisplaySettings;
   defaults: DisplaySettings;
   onApply: (view: SavedView) => void;
@@ -181,7 +190,10 @@ export function ToolbarSavedViews({
     {},
   );
   const seedViews = service?.seedViews;
-  const [initialView] = React.useState(initialViewRequest);
+  const [initialView] = React.useState(() => {
+    const requested = initialViewRequest();
+    return !autoApplyDefaultView && requested === "default" ? undefined : requested;
+  });
   const initialSettings = React.useRef(current);
   const handledInitialView = React.useRef<string | undefined>(undefined);
   const seedKey = target ? JSON.stringify([target, seedScope, views.filter((view) => view.id.startsWith("builtin:")).map((view) => view.id)]) : "";
@@ -197,12 +209,13 @@ export function ToolbarSavedViews({
   }, [seedKey, seedViews, target]);
   const persisted = service?.persistedViews;
   const authoritative = Boolean(seedViews && persisted);
+  const controlled = authoritative || service?.sharedViewsOnly === true;
   const storedViews = new Map(
     (authoritative ? persisted!.filter((view) => view.target_entity === target) : views)
       .filter((view) => !view.id.startsWith("builtin:"))
       .map((view) => [view.id, view]),
   );
-  if (!authoritative) {
+  if (!controlled) {
     for (const view of Object.values(overrides)) storedViews.set(view.id, view);
   }
   const storedSeeds = new Map([...storedViews.values()].flatMap((view) => {
@@ -218,7 +231,7 @@ export function ToolbarSavedViews({
 
   const [selectedId, setSelectedId] = React.useState<string>();
   const match = useMatchingView(combined, current, defaults);
-  const selected = useMatchingView(combined.filter((view) => view.id === selectedId), current, defaults);
+  const selected = useMatchingView(combined.filter((view) => view.id === (activeViewId ?? selectedId)), current, defaults);
   const active = selected ?? match;
   const applyView = (view: SavedView) => {
     if (seedKey) handledInitialView.current = seedKey;
@@ -249,11 +262,13 @@ export function ToolbarSavedViews({
   const [deleting, setDeleting] = React.useState<SavedView>();
   const [duplicate, setDuplicate] = React.useState(false);
   const [showBadge, setShowBadge] = React.useState(false);
-  const canEdit = (view: SavedView) => Boolean(service && !view.id.startsWith("builtin:"));
+  const expectedRevision = React.useRef<number | undefined>(undefined);
+  const canEdit = (view: SavedView) => Boolean(service && !service.disabled && !view.id.startsWith("builtin:"));
   const canDelete = (view: SavedView) =>
     Boolean(service?.remove && canEdit(view) && (!service.protectFirstView || combined[0]?.id !== view.id));
 
   const edit = (view: SavedView | "new", asDuplicate = false) => {
+    expectedRevision.current = service?.revision;
     setEditing(view);
     setDuplicate(asDuplicate);
     setName(view === "new" ? "" : asDuplicate ? `${view.name} copy` : view.name);
@@ -271,7 +286,7 @@ export function ToolbarSavedViews({
         ...(editing === "new" || duplicate ? {} : { id: editing.id }),
         name: name.trim(),
         target_entity: target,
-        user_id: shared || (editing !== "new" && !duplicate && editing.config.$seed_key) ? null : service.userId,
+        user_id: service.sharedViewsOnly || shared || (editing !== "new" && !duplicate && editing.config.$seed_key) ? null : service.userId,
         config: {
           ...(editing !== "new" && !duplicate && editing.config.$seed_key ? {
             $seed_key: editing.config.$seed_key,
@@ -280,8 +295,8 @@ export function ToolbarSavedViews({
           ...encodeViewConfig(draft),
           ...(service.configureBadges ? { $show_badge: [showBadge] } : {}),
         },
-      });
-      if (!seedViews) setOverrides((previous) => ({ ...previous, [result.id]: result }));
+      }, expectedRevision.current);
+      if (!controlled) setOverrides((previous) => ({ ...previous, [result.id]: result }));
       setEditing(null);
       applyView(result);
     } catch (cause) {
@@ -297,8 +312,8 @@ export function ToolbarSavedViews({
     setSaving(true);
     setError(null);
     try {
-      await service.remove(deleting.id, deleting);
-      if (!seedViews) setRemovedIds((previous) => ({ ...previous, [deleting.id]: true }));
+      await service.remove(deleting.id, deleting, expectedRevision.current);
+      if (!controlled) setRemovedIds((previous) => ({ ...previous, [deleting.id]: true }));
       setOverrides((previous) => {
         const next = { ...previous };
         delete next[deleting.id];
@@ -374,8 +389,8 @@ export function ToolbarSavedViews({
               <DropdownMenuContent align="start">
                 {service.openInNewPane && <DropdownMenuItem onSelect={() => service.openInNewPane?.(view, readViewSettings(view.config, defaults, service.filterUserId ?? service.userId ?? undefined), committedViewHref)}>Open in new pane</DropdownMenuItem>}
                 <DropdownMenuItem disabled={!canEdit(view)} onSelect={() => edit(view)}>Edit view</DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => edit(view, true)}>Duplicate view</DropdownMenuItem>
-                <DropdownMenuItem disabled={!canDelete(view)} onSelect={() => { setError(null); setDeleting(view); }}>Delete view</DropdownMenuItem>
+                <DropdownMenuItem disabled={service.disabled} onSelect={() => edit(view, true)}>Duplicate view</DropdownMenuItem>
+                <DropdownMenuItem disabled={!canDelete(view)} onSelect={() => { expectedRevision.current = service.revision; setError(null); setDeleting(view); }}>Delete view</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           );
@@ -386,6 +401,7 @@ export function ToolbarSavedViews({
             size="sm"
             variant="ghost"
             className="h-8 rounded-full text-xs"
+            disabled={service.disabled}
             onClick={() => edit("new")}
           >
             <Plus className="mr-1 h-3.5 w-3.5" />
@@ -435,7 +451,7 @@ export function ToolbarSavedViews({
                 placeholder="Name this view"
               />
             </label>
-            {!(editing && editing !== "new" && !duplicate && editing.config.$seed_key) && <label className="flex items-center gap-2 text-sm">
+            {!service?.sharedViewsOnly && !(editing && editing !== "new" && !duplicate && editing.config.$seed_key) && <label className="flex items-center gap-2 text-sm">
               <Checkbox
                 checked={shared}
                 onCheckedChange={(checked) => setShared(checked === true)}

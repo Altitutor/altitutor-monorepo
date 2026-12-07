@@ -81,7 +81,7 @@ const DropdownMenuSubTrigger = React.forwardRef<
   return (<DropdownMenuPrimitive.SubTrigger
     ref={value => { node.current=value; assignMenuRef(ref,value) }}
     className={cn(
-      'flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none',
+      'flex cursor-default select-none items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none [&>svg]:shrink-0',
       navHoverStyles,
       inset && 'pl-8',
       className
@@ -149,7 +149,7 @@ const DropdownMenuItem = React.forwardRef<
   return (<DropdownMenuPrimitive.Item
     ref={value => { node.current=value; assignMenuRef(ref,value) }}
     className={cn(
-      'relative flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none transition-colors data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
+      'relative flex cursor-default select-none items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none transition-colors [&>svg]:shrink-0 data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
       navHoverStyles,
       inset && 'pl-8',
       className
@@ -168,7 +168,7 @@ const DropdownMenuCheckboxItem = React.forwardRef<
   return (<DropdownMenuPrimitive.CheckboxItem
     ref={value => { node.current=value; assignMenuRef(ref,value) }}
     className={cn(
-      'relative flex cursor-default select-none items-center rounded-sm py-1.5 pl-8 pr-2 text-sm outline-none transition-colors data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
+      'relative flex cursor-default select-none items-center gap-2 rounded-sm py-1.5 pl-8 pr-2 text-sm outline-none transition-colors [&>svg]:shrink-0 data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
       navHoverStyles,
       className
     )}
@@ -195,7 +195,7 @@ const DropdownMenuRadioItem = React.forwardRef<
   return (<DropdownMenuPrimitive.RadioItem
     ref={value => { node.current=value; assignMenuRef(ref,value) }}
     className={cn(
-      'relative flex cursor-default select-none items-center rounded-sm py-1.5 pl-8 pr-2 text-sm outline-none transition-colors data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
+      'relative flex cursor-default select-none items-center gap-2 rounded-sm py-1.5 pl-8 pr-2 text-sm outline-none transition-colors [&>svg]:shrink-0 data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
       navHoverStyles,
       className
     )}

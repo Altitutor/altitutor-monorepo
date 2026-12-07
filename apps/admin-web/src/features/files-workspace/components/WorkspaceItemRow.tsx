@@ -1,22 +1,29 @@
 'use client';
 
-import { useState, type DragEvent } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUpRight, Copy, Database, Download, File, FileSpreadsheet, FileText, FolderInput, Pencil, RotateCcw, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState, type DragEvent } from 'react';
+import Image from 'next/image';
+import Link from 'next/link';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { ArrowUpRight, Copy, Database, Download, File, FileSpreadsheet, FileText, Link2, Pencil, RotateCcw, Trash2 } from 'lucide-react';
 import {
   Badge, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
-  DropdownMenuItem, DropdownMenuSeparator,
-  Input, SearchableSelect, entityReferenceDragProps, useToast,
+  DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger,
+  entityReferenceDragProps, useToast,
 } from '@altitutor/ui';
 import type { Folder } from '@/features/notes/types';
 import { cn } from '@/shared/utils';
-import { changeWorkspaceFile, downloadWorkspaceFile, fetchWorkspaceFile, workspaceFileKey, type WorkspaceFileChange, type WorkspaceItem } from '../api/files';
+import { type WorkspaceItem } from '../api/files';
+import { changeCatalogTrash, downloadCatalogItem, renameCatalogItem } from '../api/catalog-actions';
+import { canPreviewWorkspaceImage } from '../catalog';
 import {
   filesWorkspaceKey, isMovableWorkspaceItemKind, workspaceDatabaseHref, workspaceFileHref,
   workspaceFormResponsesHref, workspaceWorkbookHref, type WorkspaceItemKind,
 } from '../constants';
 import type { WorkspaceMoveItem } from '../moves';
-import { useWorkspaceRowMenu, WorkspaceRowMenu } from './WorkspaceRowMenu';
+import { copyWorkspaceLink, useWorkspaceRowMenu, WorkspaceRowMenu } from './WorkspaceRowMenu';
+import { WorkspaceRowProperties } from './WorkspaceRowProperties';
+import { WorkspaceInlineName } from './WorkspaceInlineName';
+import { WorkspaceMoveMenu } from './WorkspaceMoveMenu';
 
 export const itemPresentation = {
   file: { icon: File, label: 'File', href: workspaceFileHref },
@@ -26,10 +33,12 @@ export const itemPresentation = {
   'form-responses': { icon: Database, label: 'Form responses', href: workspaceFormResponsesHref },
 } satisfies Record<WorkspaceItemKind, { icon: typeof File; label: string; href: (id: string) => string }>;
 
-export function WorkspaceItemRow({ item, folders, grid, onOpen, onMove, onDragStart }: {
+export function WorkspaceItemRow({ item, folders, grid, visible, revealed, onOpen, onMove, onDragStart }: {
   item: WorkspaceItem;
   folders: Folder[];
   grid: boolean;
+  visible: string[];
+  revealed?: boolean;
   onOpen: (item: WorkspaceItem) => void;
   onMove: (item: WorkspaceMoveItem, destination: string | null) => Promise<boolean>;
   onDragStart: (event: DragEvent<HTMLElement>, item: WorkspaceMoveItem) => void;
@@ -37,38 +46,49 @@ export function WorkspaceItemRow({ item, folders, grid, onOpen, onMove, onDragSt
   const cache = useQueryClient();
   const { toast } = useToast();
   const { menu, setMenu, contextProps } = useWorkspaceRowMenu();
-  const [dialog, setDialog] = useState<'move' | 'rename' | 'trash' | null>(null);
-  const [name, setName] = useState(item.name);
-  const [moving, setMoving] = useState(false);
+  const [confirmTrash, setConfirmTrash] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const row = useRef<HTMLLIElement>(null);
+  const [previewFailed, setPreviewFailed] = useState(false);
   const { icon: Icon, label, href } = itemPresentation[item.kind];
   const movableItem = !item.deleted_at && isMovableWorkspaceItemKind(item.kind)
     ? { id: item.id, kind: item.kind, folderId: item.folder_id } : null;
-  const detail = useQuery({
-    queryKey: workspaceFileKey(item.id),
-    queryFn: ({ signal }) => fetchWorkspaceFile(item.id, signal),
-    enabled: !!menu && item.kind === 'file' && !item.deleted_at,
-    staleTime: 60_000,
-  });
+  const canDownload = !item.deleted_at && (item.kind !== 'file' || item.has_stored_asset);
+  const showImage = item.kind === 'file' && canDownload && grid && !previewFailed
+    && canPreviewWorkspaceImage(item.mimetype, item.size_bytes);
+  useEffect(() => {
+    if (revealed) row.current?.scrollIntoView({ block: 'nearest' });
+  }, [revealed]);
+  const copyLink = () => void copyWorkspaceLink(href(item.id)).then(
+    () => toast({ title: 'Link copied' }),
+    () => toast({ title: 'Could not copy the link', variant: 'destructive' }),
+  );
   const change = useMutation({
-    mutationFn: (operation: WorkspaceFileChange) => changeWorkspaceFile(item.id, operation),
+    mutationFn: (operation: 'trash' | 'restore') => changeCatalogTrash(item, operation),
     onSuccess: async () => {
       await cache.invalidateQueries({ queryKey: filesWorkspaceKey });
-      setDialog(null);
+      setConfirmTrash(false);
     },
-    onError: (error) => toast({ title: 'Could not update the file', description: error.message, variant: 'destructive' }),
+    onError: (error) => toast({ title: `Could not update the ${label.toLowerCase()}`, description: error.message, variant: 'destructive' }),
   });
   const download = useMutation({
-    mutationFn: () => downloadWorkspaceFile(item.id),
+    mutationFn: () => downloadCatalogItem(item),
     onError: (error) => toast({ title: 'Could not download the file', description: error.message, variant: 'destructive' }),
   });
 
   return (
-    <li className={cn('group relative flex min-w-0 items-center rounded-md', grid && 'overflow-hidden border bg-card shadow-sm')}
+    <li ref={row} data-files-revealed={revealed || undefined}
+      className={cn('group/file-row relative flex min-w-0 items-stretch rounded-md', grid && 'overflow-hidden border bg-card shadow-sm',
+        revealed && 'bg-muted ring-2 ring-inset ring-primary/60')}
       {...contextProps}>
-      <button type="button" aria-label={item.name}
+      {renaming ? <WorkspaceInlineName name={item.name} maxLength={item.kind === 'file' ? 255 : 160}
+        onClose={() => setRenaming(false)} onSave={async (name) => {
+          await renameCatalogItem(item, name);
+          await cache.invalidateQueries({ queryKey: filesWorkspaceKey });
+        }} /> : <button type="button" aria-label={item.name}
         className={cn(
           'flex w-full min-w-0 items-center gap-3 rounded-md text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
-          grid ? 'flex-col items-stretch gap-0' : 'px-3 py-2 pr-11',
+          grid ? 'flex-col items-stretch gap-0' : 'px-3 py-2',
         )}
         draggable={!!movableItem}
         onDragStart={movableItem ? (event) => {
@@ -78,65 +98,67 @@ export function WorkspaceItemRow({ item, folders, grid, onOpen, onMove, onDragSt
           onDragStart(event, movableItem);
         } : undefined}
         onClick={() => onOpen(item)}>
-        <span className={cn('flex shrink-0 items-center justify-center text-muted-foreground',
-          grid && 'h-20 border-b bg-muted/40')}>
-          <Icon className={grid ? 'size-7' : 'size-4'} />
+        <span className={cn('relative flex shrink-0 items-center justify-center text-muted-foreground',
+          grid && 'h-24 overflow-hidden border-b bg-muted/40')}>
+          {showImage ? <Image alt="" src={`/api/files-workspace/${item.id}/thumbnail`} fill unoptimized loading="lazy" draggable={false}
+            className="object-cover" sizes="(min-width: 768px) 240px, 50vw" onError={() => setPreviewFailed(true)} />
+            : <Icon className={grid ? 'size-7' : 'size-4'} />}
         </span>
-        <span className={cn('flex min-w-0 flex-1 flex-col', grid && 'px-3 py-2.5 pr-11')}>
-          <span className="block min-w-0 truncate text-sm font-medium" title={item.name}>{item.name}</span>
+        <span className={cn('flex min-w-0 flex-1 flex-col', grid && 'px-3 py-2.5')}>
+          {visible.includes('name') && <span className="block min-w-0 truncate text-sm font-medium" title={item.name}>{item.name}</span>}
           {grid && <span className="truncate text-xs text-muted-foreground">{item.is_agent_skill ? 'Agent skill' : label}</span>}
+          {grid && <WorkspaceRowProperties createdAt={item.created_at} updatedAt={item.updated_at} topics={item.topics} {...{ visible, grid }} />}
         </span>
         {!grid && item.is_agent_skill && <Badge variant="secondary" className="shrink-0">Agent skill</Badge>}
-        {!grid && item.updated_at && <span className="hidden shrink-0 text-xs text-muted-foreground sm:block">{new Date(item.updated_at).toLocaleDateString()}</span>}
-      </button>
-      <WorkspaceRowMenu name={item.name} grid={grid} menu={menu} setMenu={setMenu}>
-          <DropdownMenuItem onSelect={() => onOpen(item)}><ArrowUpRight />{item.kind === 'file' ? 'Preview file' : 'Open'}</DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => void navigator.clipboard.writeText(new URL(href(item.id), window.location.origin).href)
-            .then(() => toast({ title: 'Link copied' }), () => toast({ title: 'Could not copy the link', variant: 'destructive' }))}>
-            <Copy />Copy link
-          </DropdownMenuItem>
-          {item.kind === 'file' && detail.data?.downloadUrl &&
-            <DropdownMenuItem disabled={download.isPending} onSelect={() => download.mutate()}><Download />Download</DropdownMenuItem>}
+        {!grid && <WorkspaceRowProperties createdAt={item.created_at} updatedAt={item.updated_at} topics={item.topics} {...{ visible, grid }} />}
+      </button>}
+      {!renaming && <WorkspaceRowMenu name={item.name} {...{ grid, menu, setMenu }} onCopy={copyLink}
+        onDownload={canDownload ? () => download.mutate() : undefined} downloading={download.isPending}>
+          {(!item.deleted_at || item.kind === 'file') &&
+            <DropdownMenuItem onSelect={() => onOpen(item)}><ArrowUpRight />{item.kind === 'file' ? 'Preview file' : 'Open'}</DropdownMenuItem>}
+          <DropdownMenuItem onSelect={copyLink}><Copy />Copy link</DropdownMenuItem>
+          {canDownload && <DropdownMenuItem disabled={download.isPending} onSelect={() => download.mutate()}><Download />Download</DropdownMenuItem>}
+          <WorkspaceShowInTopic topics={item.topics} />
           {movableItem && <>
             <DropdownMenuSeparator />
-            {item.kind === 'file' && <DropdownMenuItem onSelect={() => { setName(item.name); setDialog('rename'); }}><Pencil />Rename</DropdownMenuItem>}
-            <DropdownMenuItem onSelect={() => setDialog('move')}><FolderInput />Move to folder</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => { setMenu(null); setRenaming(true); }}><Pencil />Rename</DropdownMenuItem>
+            <WorkspaceMoveMenu item={movableItem} folders={folders} onMove={onMove} onClose={() => setMenu(null)} />
           </>}
-          {item.kind === 'file' && (item.deleted_at || (detail.data && !detail.data.hasTeachingLinks)) && <>
-            <DropdownMenuSeparator />
-            {item.deleted_at
-              ? <DropdownMenuItem disabled={change.isPending} onSelect={() => change.mutate({ type: 'restore' })}><RotateCcw />Restore file</DropdownMenuItem>
-              : <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => setDialog('trash')}><Trash2 />Move to trash</DropdownMenuItem>}
-          </>}
-      </WorkspaceRowMenu>
-      {dialog && <Dialog open onOpenChange={(open) => { if (!open && !change.isPending && !moving) setDialog(null); }}>
+          <DropdownMenuSeparator />
+          {item.deleted_at
+            ? <DropdownMenuItem disabled={change.isPending} onSelect={() => change.mutate('restore')}><RotateCcw />Restore {label.toLowerCase()}</DropdownMenuItem>
+            : <DropdownMenuItem className="text-destructive focus:text-destructive" disabled={change.isPending} onSelect={() => {
+              if (item.can_trash) setConfirmTrash(true);
+              else toast({ title: 'This file is a teaching resource', description: 'Remove its teaching links before deleting it.' });
+            }}><Trash2 />Delete {label.toLowerCase()}</DropdownMenuItem>}
+      </WorkspaceRowMenu>}
+      {confirmTrash && <Dialog open onOpenChange={(open) => { if (!open && !change.isPending) setConfirmTrash(false); }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{dialog === 'move' ? 'Move to folder' : dialog === 'rename' ? 'Rename file' : 'Move file to trash'}</DialogTitle>
-            <DialogDescription className="break-words">{dialog === 'trash' ? 'You can restore this file from Files trash.' : item.name}</DialogDescription>
+            <DialogTitle>Delete {label.toLowerCase()}</DialogTitle>
+            <DialogDescription className="break-words">{item.kind === 'form-responses'
+                ? 'This removes the table from Files. The form and its submissions stay available in Forms.'
+                : 'You can restore this item from Files.'}</DialogDescription>
           </DialogHeader>
-          {dialog === 'move' && movableItem && <SearchableSelect items={folders} value={folders.find(({ id }) => id === item.folder_id) ?? null}
-            getItemId={(folder) => folder.id} getItemLabel={(folder) => folder.name} ariaLabel="Destination folder"
-            placeholder="Files root" allowClear clearLabel="Files root" disabled={moving} fullWidth
-            onValueChange={(folder) => {
-              setMoving(true);
-              void onMove(movableItem, folder?.id ?? null).then((saved) => {
-                if (saved) setDialog(null);
-              }).finally(() => setMoving(false));
-            }} />}
-          {dialog === 'rename' && <form className="space-y-3" onSubmit={(event) => {
-            event.preventDefault();
-            if (name.trim() && name.trim() !== item.name) change.mutate({ type: 'rename', name: name.trim() });
-          }}>
-            <Input aria-label="File name" value={name} maxLength={255} disabled={change.isPending} onChange={(event) => setName(event.target.value)} />
-            <DialogFooter><Button type="submit" disabled={change.isPending || !name.trim() || name.trim() === item.name}>Save name</Button></DialogFooter>
-          </form>}
-          {dialog === 'trash' && <DialogFooter>
-            <Button variant="outline" disabled={change.isPending} onClick={() => setDialog(null)}>Cancel</Button>
-            <Button variant="destructive" disabled={change.isPending} onClick={() => change.mutate({ type: 'trash' })}>Move to trash</Button>
-          </DialogFooter>}
+          <DialogFooter>
+            <Button variant="outline" disabled={change.isPending} onClick={() => setConfirmTrash(false)}>Cancel</Button>
+            <Button variant="destructive" disabled={change.isPending} onClick={() => change.mutate('trash')}>Delete {label.toLowerCase()}</Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>}
     </li>
   );
+}
+
+export function WorkspaceShowInTopic({ topics }: { topics: { id: string; name: string; subjectId?: string }[] }) {
+  if (!topics.length) return null;
+  const href = ({ id, subjectId }: typeof topics[number]) => subjectId
+    ? `/subjects/${subjectId}/topics/${id}#topic-files` : `/topics/${id}#topic-files`;
+  if (topics.length === 1) return <DropdownMenuItem asChild><Link href={href(topics[0]!)}><Link2 />Show in topic</Link></DropdownMenuItem>;
+  return <DropdownMenuSub>
+    <DropdownMenuSubTrigger className="gap-2"><Link2 />Show in topic</DropdownMenuSubTrigger>
+    <DropdownMenuSubContent>
+      {topics.map((topic) => <DropdownMenuItem key={topic.id} asChild><Link href={href(topic)}>{topic.name}</Link></DropdownMenuItem>)}
+    </DropdownMenuSubContent>
+  </DropdownMenuSub>;
 }

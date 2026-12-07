@@ -7,6 +7,7 @@ const fileName = z.string().trim().min(1).max(255).regex(/^[^\p{Cc}/\\]+$/u);
 const action = z.discriminatedUnion('type', [
   z.object({ type: z.literal('complete-upload') }),
   z.object({ type: z.literal('rename'), name: fileName }),
+  z.object({ type: z.literal('set-publication'), published: z.boolean(), expectedPublished: z.boolean() }),
   z.object({
     type: z.literal('move'), folderId: uuid.nullable(), expectedFolderId: uuid.nullable().optional(),
     expectedMoveRevision: z.int().nonnegative().optional(),
@@ -113,6 +114,14 @@ export async function PATCH(request: Request, { params }: RouteContext) {
   }
 
   switch (change.type) {
+    case 'set-publication': {
+      const { error } = await access.admin.rpc('set_workspace_file_student_publication', {
+        p_id: id, p_expected: change.expectedPublished, p_published: change.published,
+      });
+      if (error?.code === '40001') return filesError('Visibility changed in another session. Reopen the file and try again.', 409);
+      if (error) return filesError('Could not change the file’s visibility.', 409);
+      break;
+    }
     case 'rename': {
       const { error } = await access.db.from('files').update({ filename: change.name }).eq('id', id).is('deleted_at', null);
       if (error) return filesError('Could not rename the file.', 409);
