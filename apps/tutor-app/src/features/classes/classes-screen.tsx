@@ -38,21 +38,25 @@ export function ClassesScreen() {
   ), [earlierDays, laterDays, timezone, weekStart]);
   const sessions = useTutorCalendarSessions(range);
   const rounds = useTutorInterviewRounds();
-  const sessionItems = useMemo(() => (sessions.data ?? []).flatMap((session): CalendarItem[] => {
-    if (!session.session_id || !session.start_at) return [];
-    const calendarId = sessionCalendarId(session);
-    if (hidden.has(calendarId)) return [];
-    const isMeeting = calendarId === MEETINGS_CALENDAR_ID;
-    return [{
-      id: session.session_id,
-      title: sessionTitle(session),
-      start: session.start_at,
-      end: session.end_at,
-      color: isMeeting ? theme.success : session.subject_color,
-      cancelled: sessionIsCancelled(session),
-      kind: isMeeting ? 'meeting' : 'session',
-    }];
-  }), [hidden, sessions.data, theme.success]);
+  const sessionItems = useMemo(() => {
+    // The operational view can return one row for each assignment to a session.
+    const uniqueSessions = new Map(sessions.data?.map((session) => [session.session_id, session]));
+    return Array.from(uniqueSessions.values()).flatMap((session): CalendarItem[] => {
+      if (!session.session_id || !session.start_at) return [];
+      const calendarId = sessionCalendarId(session);
+      if (hidden.has(calendarId)) return [];
+      const isMeeting = calendarId === MEETINGS_CALENDAR_ID;
+      return [{
+        id: session.session_id,
+        title: sessionTitle(session),
+        start: session.start_at,
+        end: session.end_at,
+        color: isMeeting ? theme.success : session.subject_color,
+        cancelled: sessionIsCancelled(session),
+        kind: isMeeting ? 'meeting' : 'session',
+      }];
+    });
+  }, [hidden, sessions.data, theme.success]);
 
   const interviewItems = useMemo(() => {
     if (hidden.has(INTERVIEWS_CALENDAR_ID)) return [];
