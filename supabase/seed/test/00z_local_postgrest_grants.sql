@@ -173,3 +173,16 @@ GRANT SELECT ON public.vstudent_ucat_apple_subscriptions TO authenticated, servi
 -- Preserve DEV-546's read-only workbook metadata after the blanket local grants.
 REVOKE ALL ON public.workspace_workbooks FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT ON public.workspace_workbooks TO authenticated;
+
+-- Preserve DEV-443's read-only billing, referral and tutor pay facades after local grants.
+REVOKE INSERT, UPDATE, DELETE ON TABLE
+  public.vstudent_billing,
+  public.vstudent_subscriptions,
+  public.vstudent_ucat_referral_access_gifts,
+  public.vstudent_ucat_referral_bill_rewards,
+  public.vstudent_ucat_referral_codes,
+  public.vstudent_ucat_referrals,
+  public.vtutor_pay_tiers,
+  public.vtutor_pay_tier_requirements,
+  public.vtutor_staff_tier_promotions
+FROM PUBLIC, anon, authenticated;
