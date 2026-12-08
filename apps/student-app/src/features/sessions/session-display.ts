@@ -32,25 +32,8 @@ export function sessionTypeLabel(sessionType: string | null | undefined): string
   return sessionType ?? 'Session';
 }
 
-const adelaideDate = new Intl.DateTimeFormat('en-AU', {
-  timeZone: 'Australia/Adelaide',
-  weekday: 'short',
-  day: 'numeric',
-  month: 'short',
-  year: 'numeric',
-});
-
-const adelaideTime = new Intl.DateTimeFormat('en-AU', {
-  timeZone: 'Australia/Adelaide',
-  hour: 'numeric',
-  minute: '2-digit',
-});
-
-export function formatAdelaideSessionDate(value: string): string {
-  return adelaideDate.format(new Date(value));
-}
-
-export function formatAdelaideSessionTime(start: string, end?: string | null): string {
-  const startLabel = adelaideTime.format(new Date(start));
-  return end ? `${startLabel} – ${adelaideTime.format(new Date(end))}` : startLabel;
+export function formatSessionDate(value: string, timezone: string): string {
+  return new Intl.DateTimeFormat('en-AU', {
+    timeZone: timezone, weekday: 'short', day: 'numeric', month: 'short', year: 'numeric',
+  }).format(new Date(value));
 }

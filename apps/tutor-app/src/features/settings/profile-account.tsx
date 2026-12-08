@@ -1,13 +1,17 @@
+import { CalendarTimezoneField } from '@altitutor/native-calendar';
 import { useState } from 'react';
 import { Text, TextInput, type TextStyle } from 'react-native';
 
 import { NativeAction } from '@/components/native-action';
 import { Card, ErrorBlock, Label, SectionTitle } from '@/components/tutor-ui';
+import { useSchedulingTimezones, useUpdateSchedulingTimezone } from '@/hooks/use-scheduling-timezones';
 import { useTheme } from '@/hooks/use-theme';
 import { supabase } from '@/lib/supabase';
 
 export function ProfileAccount({ inputStyle }: { inputStyle: TextStyle }) {
   const theme = useTheme();
+  const { query: calendar, venueTimezone } = useSchedulingTimezones();
+  const saveTimezone = useUpdateSchedulingTimezone();
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const [saving, setSaving] = useState(false);
@@ -42,6 +46,11 @@ export function ProfileAccount({ inputStyle }: { inputStyle: TextStyle }) {
 
   return (
     <>
+      <Card>
+        {calendar.data ? <CalendarTimezoneField current={calendar.data.calendarTimezone} venueTimezone={venueTimezone} theme={theme} saving={saveTimezone.isPending} onSave={(timezone) => saveTimezone.mutate(timezone)} /> : null}
+        {calendar.isPending ? <Label>Loading calendar timezone…</Label> : null}
+        {calendar.error || saveTimezone.error ? <ErrorBlock message={(saveTimezone.error ?? calendar.error)?.message ?? 'Unable to load the calendar timezone.'} /> : null}
+      </Card>
       <SectionTitle>Change password</SectionTitle>
       <Card>
         <Label>New password</Label>

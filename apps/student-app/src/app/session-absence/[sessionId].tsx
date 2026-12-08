@@ -1,10 +1,12 @@
+import { calendarTimeRange, calendarVenueTime } from '@altitutor/native-calendar/model';
+import { useSchedulingTimezones } from '@/hooks/use-scheduling-timezones';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useRef, useState } from 'react';
 
 import { NativeAction } from '@/components/native-action';
 import { Card, EmptyBlock, ErrorBlock, KeyValueRow, LoadingBlock, SectionTitle, StudentScreen, TappableRow, Value } from '@/components/student-ui';
 import { canLogSessionAbsence, useLogSessionAbsence, useReplacementSessions, type ReplacementSession } from '@/features/sessions/absence';
-import { formatAdelaideSessionDate, formatAdelaideSessionTime, sessionDisplayTitle } from '@/features/sessions/session-display';
+import { formatSessionDate, sessionDisplayTitle } from '@/features/sessions/session-display';
 import { SessionSheetHeader } from '@/features/sessions/session-sheet-header';
 import { useProfile, useSessionDetail } from '@/hooks/use-student-data';
 
@@ -15,13 +17,15 @@ function SessionConfirmationCard({ label, title, start, end, room }: {
   end: string | null;
   room: string | null;
 }) {
+  const clocks = useSchedulingTimezones();
   return (
     <>
       <SectionTitle>{label}</SectionTitle>
       <Card>
         <Value>{title}</Value>
-        <KeyValueRow label="Date"><Value align="right">{formatAdelaideSessionDate(start)}</Value></KeyValueRow>
-        <KeyValueRow label="Time"><Value align="right">{formatAdelaideSessionTime(start, end)}</Value></KeyValueRow>
+        <KeyValueRow label="Date"><Value align="right">{formatSessionDate(start, clocks.timezone)}</Value></KeyValueRow>
+        <KeyValueRow label="Time"><Value align="right">{calendarTimeRange({ start: start, end: end }, clocks.timezone)}</Value></KeyValueRow>
+                {clocks.venueTimezone !== clocks.timezone ? <KeyValueRow label="Venue time"><Value align="right">{calendarVenueTime({ start: start, end: end }, clocks)?.replace(/^Venue /, "")}</Value></KeyValueRow> : null}
         {room ? <KeyValueRow label="Room"><Value align="right">{room}</Value></KeyValueRow> : null}
       </Card>
     </>
@@ -29,6 +33,7 @@ function SessionConfirmationCard({ label, title, start, end, room }: {
 }
 
 export default function SessionAbsenceScreen() {
+  const clocks = useSchedulingTimezones();
   const { sessionId } = useLocalSearchParams<{ sessionId: string }>();
   const router = useRouter();
   const session = useSessionDetail(sessionId);
@@ -93,8 +98,8 @@ export default function SessionAbsenceScreen() {
               {replacements.data.map((row) => (
                 <TappableRow
                   key={row.id}
-                  title={formatAdelaideSessionDate(row.start)}
-                  detail={[formatAdelaideSessionTime(row.start, row.end), row.title ?? originalTitle, row.room].filter(Boolean).join(' · ')}
+                  title={formatSessionDate(row.start, clocks.timezone)}
+                  detail={[calendarTimeRange({ start: row.start, end: row.end }, clocks.timezone), row.title ?? originalTitle, row.room].filter(Boolean).join(' · ')}
                   onPress={() => setReplacement(row)}
                 />
               ))}

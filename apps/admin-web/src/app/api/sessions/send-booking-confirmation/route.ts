@@ -1,3 +1,4 @@
+import { bookingNotificationDateTime } from '@altitutor/shared';
 import { captureApiError } from '@/lib/sentry/capture-api-error';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/shared/lib/supabase/server-ssr';
@@ -152,16 +153,9 @@ export async function POST(request: NextRequest) {
         .single();
       if (timezoneError || !venue.venue_timezone) throw new Error('Unable to load the venue timezone.');
 
-      const timezone = venue.venue_timezone;
-      const start = new Date(session.start_at);
-      sessionDate = new Intl.DateTimeFormat('en-AU', {
-        timeZone: timezone, dateStyle: 'full',
-      }).format(start);
-      const formatter = new Intl.DateTimeFormat('en-AU', {
-        timeZone: timezone, timeStyle: 'short',
-      });
-      const time = session.end_at ? formatter.formatRange(start, new Date(session.end_at)) : formatter.format(start);
-      sessionTime = `${time} (${timezone.replaceAll('_', ' ')})`;
+      const times = bookingNotificationDateTime(session.start_at, session.end_at, venue.venue_timezone);
+      sessionDate = times.sessionDate;
+      sessionTime = times.sessionTime;
     }
 
     const errors: string[] = [];

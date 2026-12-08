@@ -1,14 +1,18 @@
 import { NextResponse } from 'next/server';
-import { createClient } from '@/shared/lib/supabase/server-ssr';
+import { createStudentRequestClient, getStudentRequestToken } from '@/shared/lib/supabase/request-client';
 import { getServerSupabaseAdmin } from '@/shared/lib/supabase/server';
 import { parseCalendarTimezonePreference } from '@altitutor/shared';
 
 const appKey = 'student-web';
 
-async function authorize() {
-  const client = await createClient();
-  const { data: { user } } = await client.auth.getUser();
-  if (!user) return { error: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) };
+async function authorize(request: Request) {
+  const token = getStudentRequestToken(request);
+  if (request.headers.has('authorization') && !token) {
+    return { error: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) };
+  }
+  const client = await createStudentRequestClient(request);
+  const { data: { user } } = await client.auth.getUser(token);
+  if (!user || user.is_anonymous) return { error: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) };
 
   const { data: allowed, error } = await client.rpc('is_student');
   if (error) {
@@ -19,8 +23,8 @@ async function authorize() {
   return { client, userId: user.id };
 }
 
-export async function GET() {
-  const access = await authorize();
+export async function GET(request: Request) {
+  const access = await authorize(request);
   if (access.error) return access.error;
 
   const { data, error } = await access.client.from('vstudent_scheduling_timezone_preferences')
@@ -38,7 +42,7 @@ export async function GET() {
 }
 
 export async function PUT(request: Request) {
-  const access = await authorize();
+  const access = await authorize(request);
   if (access.error) return access.error;
 
   const value = parseCalendarTimezonePreference(await request.json().catch(() => undefined));

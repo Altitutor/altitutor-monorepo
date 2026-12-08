@@ -1,3 +1,5 @@
+import { calendarTimeRange, calendarVenueTime } from '@altitutor/native-calendar/model';
+import { useSchedulingTimezones } from '@/hooks/use-scheduling-timezones';
 import { useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Linking } from 'react-native';
@@ -5,11 +7,12 @@ import { Linking } from 'react-native';
 import { NativeAction } from '@/components/native-action';
 import { Card, EmptyBlock, ErrorBlock, KeyValueRow, Label, LoadingBlock, StudentScreen, Value } from '@/components/student-ui';
 import { interviewTime, useCalendarInterview } from '@/features/sessions/interview-calendar';
-import { formatAdelaideSessionDate, formatAdelaideSessionTime } from '@/features/sessions/session-display';
+import { formatSessionDate } from '@/features/sessions/session-display';
 import { SessionSheetHeader } from '@/features/sessions/session-sheet-header';
 import { studentWebUrl } from '@/lib/student-web';
 
 export default function InterviewScreen() {
+  const clocks = useSchedulingTimezones();
   const { interviewId } = useLocalSearchParams<{ interviewId: string }>();
   const query = useCalendarInterview(interviewId);
   const [openError, setOpenError] = useState(false);
@@ -41,10 +44,11 @@ export default function InterviewScreen() {
         {round ? (
           <>
             <Card>
-              <KeyValueRow label="Date"><Value align="right">{time ? formatAdelaideSessionDate(time.start) : 'To be confirmed'}</Value></KeyValueRow>
-              {time ? (
-                <KeyValueRow label="Time"><Value align="right">{formatAdelaideSessionTime(time.start, time.end)}</Value></KeyValueRow>
-              ) : null}
+              <KeyValueRow label="Date"><Value align="right">{time ? formatSessionDate(time.start, clocks.timezone) : 'To be confirmed'}</Value></KeyValueRow>
+              {time ? (<>
+                <KeyValueRow label="Time"><Value align="right">{calendarTimeRange({ start: time.start, end: time.end }, clocks.timezone)}</Value></KeyValueRow>
+                {clocks.venueTimezone !== clocks.timezone ? <KeyValueRow label="Venue time"><Value align="right">{calendarVenueTime({ start: time.start, end: time.end }, clocks)?.replace(/^Venue /, "")}</Value></KeyValueRow> : null}
+              </>) : null}
               <KeyValueRow label="Delivery"><Value align="right">{round.delivery === 'online' ? 'Online' : 'In person'}</Value></KeyValueRow>
               <KeyValueRow label="Stations"><Value align="right">{round.stationCount}</Value></KeyValueRow>
             </Card>

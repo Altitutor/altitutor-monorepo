@@ -6,6 +6,9 @@ import {
   adelaideDateKey,
   adelaideWeek,
   calendarItemMinutes,
+  calendarDateKey,
+  calendarDateRange,
+  calendarVenueTime,
   calendarSwipeDirection,
   calendarWeekStripDays,
   parseCalendarDate,
@@ -99,4 +102,17 @@ test('an overnight event occupies both day columns and stops at its true end', (
   assert.deepEqual(calendarItemMinutes(item, '2026-12-02'), { startMin: 0, endMin: 30 });
   assert.equal(calendarItemMinutes(item, '2026-12-03'), null);
   assert.equal(calendarItemMinutes({ ...item, end: '2026-12-01T13:30:00Z' }, '2026-12-02'), null);
+});
+
+
+test('the account date positions an event and retains the different venue date', () => {
+  const timezone = 'America/Los_Angeles';
+  const item = { start: '2026-12-07T16:30:00.000Z', end: '2026-12-07T17:30:00.000Z' };
+  const day = parseCalendarDate('2026-12-07', timezone)!;
+  assert.equal(calendarDateKey(day, timezone), '2026-12-07');
+  assert.deepEqual(calendarDateRange(day, 1, timezone), {
+    from: '2026-12-07T08:00:00.000Z', to: '2026-12-08T08:00:00.000Z',
+  });
+  assert.deepEqual(calendarItemMinutes(item, '2026-12-07', timezone), { startMin: 510, endMin: 570 });
+  assert.match(calendarVenueTime(item, { timezone, venueTimezone: 'Australia/Adelaide' }) ?? '', /Venue Tue.*8 Dec.*3:00.*4:00/);
 });

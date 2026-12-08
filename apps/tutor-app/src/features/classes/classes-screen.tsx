@@ -1,6 +1,6 @@
 import { INTERVIEWS_CALENDAR_ID, MEETINGS_CALENDAR_ID, ScheduleCalendar, sessionCalendarId, useCalendarFilters, type CalendarJump } from '@altitutor/native-calendar';
 import {
-  addAdelaideDays, adelaideMinutes, calendarViewOptions, startOfAdelaideWeek, type CalendarItem, type CalendarMode,
+  shiftCalendarDay, calendarMinutes, calendarViewOptions, calendarWeekStart, calendarDateRange, type CalendarItem, type CalendarMode,
 } from '@altitutor/native-calendar/model';
 import { useRouter } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
@@ -10,9 +10,10 @@ import { ChoiceMenu } from '@/components/choice-menu';
 import { HeaderActions } from '@/components/header-actions';
 import { ErrorBlock } from '@/components/tutor-ui';
 import { useTheme } from '@/hooks/use-theme';
+import { useSchedulingTimezones } from '@/hooks/use-scheduling-timezones';
 
 import { useTutorCalendarSessions } from './queries';
-import { adelaideDayRange, sessionIsCancelled, sessionTitle } from './session-model';
+import { sessionIsCancelled, sessionTitle } from './session-model';
 import { asInterviewCalendarItem, useTutorInterviewRounds } from './tutor-interview-calendar';
 
 const DEFAULT_MINUTE = 9 * 60;
@@ -20,18 +21,21 @@ const DEFAULT_MINUTE = 9 * 60;
 export function ClassesScreen() {
   const router = useRouter();
   const theme = useTheme();
+  const clocks = useSchedulingTimezones();
+  const { timezone } = clocks;
   const { hidden } = useCalendarFilters();
   const [mode, setMode] = useState<CalendarMode>(1);
   const [anchor, setAnchor] = useState(() => new Date());
   const [agendaWindow, setAgendaWindow] = useState({ earlier: 0, later: 0 });
   const [jump, setJump] = useState<CalendarJump>({ key: 0, minute: DEFAULT_MINUTE });
-  const weekStart = startOfAdelaideWeek(anchor).getTime();
+  const weekStart = calendarWeekStart(anchor, timezone).getTime();
   const earlierDays = mode === 'list' ? agendaWindow.earlier : 0;
   const laterDays = mode === 'list' ? agendaWindow.later : 0;
-  const range = useMemo(() => adelaideDayRange(
-    addAdelaideDays(new Date(weekStart), -21 - earlierDays),
+  const range = useMemo(() => calendarDateRange(
+    shiftCalendarDay(new Date(weekStart), -21 - earlierDays, timezone),
     63 + earlierDays + laterDays,
-  ), [earlierDays, laterDays, weekStart]);
+    timezone,
+  ), [earlierDays, laterDays, timezone, weekStart]);
   const sessions = useTutorCalendarSessions(range);
   const rounds = useTutorInterviewRounds();
   const sessionItems = useMemo(() => (sessions.data ?? []).flatMap((session): CalendarItem[] => {
@@ -60,12 +64,12 @@ export function ClassesScreen() {
     });
   }, [hidden, range, rounds.data]);
 
-  const shift = useCallback((days: number) => setAnchor((current) => addAdelaideDays(current, days)), []);
+  const shift = useCallback((days: number) => setAnchor((current) => shiftCalendarDay(current, days, timezone)), [timezone]);
   const showToday = () => {
     const now = new Date();
     setAnchor(now);
     setAgendaWindow({ earlier: 0, later: 0 });
-    setJump((current) => ({ key: current.key + 1, minute: adelaideMinutes(now) }));
+    setJump((current) => ({ key: current.key + 1, minute: calendarMinutes(now, timezone) }));
   };
 
   return (
@@ -83,6 +87,7 @@ export function ClassesScreen() {
       {rounds.isError ? <ErrorBlock message={rounds.error.message} /> : null}
       <ScheduleCalendar
         theme={theme}
+        clocks={clocks}
         anchor={anchor}
         mode={mode}
         items={[...sessionItems, ...interviewItems]}

@@ -1,9 +1,11 @@
+import { calendarTimeRange, calendarVenueTime } from '@altitutor/native-calendar/model';
+import { useSchedulingTimezones } from '@/hooks/use-scheduling-timezones';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 
 import { NativeAction } from '@/components/native-action';
 import { Card, EmptyBlock, ErrorBlock, KeyValueRow, LoadingBlock, StudentScreen, Value } from '@/components/student-ui';
 import { canLogSessionAbsence } from '@/features/sessions/absence';
-import { formatAdelaideSessionDate, formatAdelaideSessionTime, sessionDisplayTitle, sessionTypeLabel } from '@/features/sessions/session-display';
+import { formatSessionDate, sessionDisplayTitle, sessionTypeLabel } from '@/features/sessions/session-display';
 import { SessionLogFiles } from '@/features/sessions/session-log-files';
 import { readSessionPeople, SessionPeopleRow } from '@/features/sessions/session-people';
 import { SessionSheetHeader } from '@/features/sessions/session-sheet-header';
@@ -17,6 +19,7 @@ function attendanceLabel(plannedAbsence: boolean | null, markedAbsent: boolean |
 }
 
 export default function SessionModalScreen() {
+  const clocks = useSchedulingTimezones();
   const router = useRouter();
   const { sessionId, cancelledAt } = useLocalSearchParams<{ sessionId: string; cancelledAt?: string }>();
   const session = useSessionDetail(sessionId);
@@ -32,14 +35,15 @@ export default function SessionModalScreen() {
       <StudentScreen title={subject} largeTitle={false}>
         {session.isPending ? <LoadingBlock label="Loading session..." /> : null}
         {session.isError ? <ErrorBlock message={session.error.message} /> : null}
-        {session.isSuccess && !detail ? <EmptyBlock>{cancellationDate ? `This session was cancelled. It was scheduled for ${formatAdelaideSessionDate(cancellationDate)} at ${formatAdelaideSessionTime(cancellationDate, null)}.` : 'Session not found.'}</EmptyBlock> : null}
+        {session.isSuccess && !detail ? <EmptyBlock>{cancellationDate ? `This session was cancelled. It was scheduled for ${formatSessionDate(cancellationDate, clocks.timezone)} at ${calendarTimeRange({ start: cancellationDate, end: null }, clocks.timezone)}.` : 'Session not found.'}</EmptyBlock> : null}
         {detail ? (
           <>
             <Card>
-              <KeyValueRow label="Date"><Value align="right">{detail.start_at ? formatAdelaideSessionDate(detail.start_at) : 'To be confirmed'}</Value></KeyValueRow>
-              {detail.start_at ? (
-                <KeyValueRow label="Time"><Value align="right">{formatAdelaideSessionTime(detail.start_at, detail.end_at)}</Value></KeyValueRow>
-              ) : null}
+              <KeyValueRow label="Date"><Value align="right">{detail.start_at ? formatSessionDate(detail.start_at, clocks.timezone) : 'To be confirmed'}</Value></KeyValueRow>
+              {detail.start_at ? (<>
+                <KeyValueRow label="Time"><Value align="right">{calendarTimeRange({ start: detail.start_at, end: detail.end_at }, clocks.timezone)}</Value></KeyValueRow>
+                {clocks.venueTimezone !== clocks.timezone ? <KeyValueRow label="Venue time"><Value align="right">{calendarVenueTime({ start: detail.start_at, end: detail.end_at }, clocks)?.replace(/^Venue /, "")}</Value></KeyValueRow> : null}
+              </>) : null}
               <KeyValueRow label="Room"><Value align="right">{detail.room ?? 'To be confirmed'}</Value></KeyValueRow>
               <KeyValueRow label="Type"><Value align="right">{sessionTypeLabel(detail.session_type)}</Value></KeyValueRow>
               <KeyValueRow label="Attendance"><Value align="right">{attendanceLabel(detail.planned_absence, attendance.data)}</Value></KeyValueRow>

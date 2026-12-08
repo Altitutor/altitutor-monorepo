@@ -15,6 +15,8 @@ import {
   AlertDialogTitle,
   InterviewMedia,
   Button,
+  CalendarEventTimes,
+  useCalendarTimezones,
   Tooltip,
   TooltipContent,
   TooltipProvider,
@@ -163,6 +165,7 @@ function OnlineInterviewRoom({
   onExit: () => void;
   waitingSeconds: number | null;
 }) {
+  const timezones = useCalendarTimezones();
   const stage = studentStageBadge(round);
   const info = studentInfoCard(round);
   const showClock = studentShowsReadingClock(round) && seconds !== null;
@@ -300,14 +303,10 @@ function OnlineInterviewRoom({
                 {info.variant === "instructions" &&
                   round.phase === "waiting" &&
                   round.scheduledAt && (
-                    <p className="text-sm">
-                      Scheduled for{" "}
-                      {new Date(round.scheduledAt).toLocaleString(undefined, {
-                        dateStyle: "medium",
-                        timeStyle: "short",
-                      })}
-                      . Your tutor starts the round.
-                    </p>
+                    <div className="text-sm">
+                      <CalendarEventTimes start={round.scheduledAt} end={round.scheduledAt} timezones={timezones} showDate />
+                      <p>Your tutor starts the round.</p>
+                    </div>
                   )}
                 {round.phase === "completed" && (
                   <Button asChild variant="outline">

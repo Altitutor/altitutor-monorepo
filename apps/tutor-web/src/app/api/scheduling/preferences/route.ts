@@ -7,8 +7,9 @@ const appKey = 'tutor-web';
 
 async function authorize(request: NextRequest) {
   const client = await createClient(request);
-  const { data: { user } } = await client.auth.getUser();
-  if (!user) return { error: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) };
+  const token = request.headers.get('authorization')?.match(/^Bearer\s+(\S+)$/i)?.[1];
+  const { data: { user } } = await client.auth.getUser(token);
+  if (!user || user.is_anonymous || (request.headers.has('authorization') && !token)) return { error: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) };
 
   const { data: allowed, error } = await client.rpc('is_tutor');
   if (error) {

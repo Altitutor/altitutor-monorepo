@@ -1,3 +1,5 @@
+import { calendarVenueTime } from '@altitutor/native-calendar/model';
+import { useSchedulingTimezones } from '@/hooks/use-scheduling-timezones';
 import { useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Linking } from 'react-native';
@@ -10,6 +12,7 @@ import { sessionDate, sessionTime } from './session-model';
 import { asInterviewCalendarItem, useTutorInterviewRounds } from './tutor-interview-calendar';
 
 export default function TutorInterviewScreen() {
+  const clocks = useSchedulingTimezones();
   const { interviewId } = useLocalSearchParams<{ interviewId: string }>();
   const rounds = useTutorInterviewRounds();
   const [openError, setOpenError] = useState(false);
@@ -34,9 +37,10 @@ export default function TutorInterviewScreen() {
       {round ? (
         <>
           <Card divided>
-            <KeyValueRow label="Date"><Value align="right">{appointment ? sessionDate(appointment.start) : 'To be confirmed'}</Value></KeyValueRow>
+            <KeyValueRow label="Date"><Value align="right">{appointment ? sessionDate(appointment.start, clocks.timezone) : 'To be confirmed'}</Value></KeyValueRow>
             {appointment ? (
-              <KeyValueRow label="Time"><Value align="right">{sessionTime(appointment.start, appointment.end)}</Value></KeyValueRow>
+              <><KeyValueRow label="Time"><Value align="right">{sessionTime(appointment.start, appointment.end, clocks.timezone)}</Value></KeyValueRow>
+              {clocks.venueTimezone !== clocks.timezone ? <KeyValueRow label="Venue time"><Value align="right">{calendarVenueTime(appointment, clocks)?.replace(/^Venue /, "")}</Value></KeyValueRow> : null}</>
             ) : null}
             <KeyValueRow label="Delivery"><Value align="right">{round.delivery === 'online' ? 'Online' : 'In person'}</Value></KeyValueRow>
             <KeyValueRow label="Stations"><Value align="right">{round.stationCount}</Value></KeyValueRow>

@@ -77,3 +77,14 @@ export function schedulingCalendarSegment(start: string, end: string, date: stri
   const endMinutes = to >= dayEnd ? 1440 : schedulingMinutes(end, timezone);
   return { startMinutes, endMinutes: Math.max(startMinutes + 1, endMinutes) };
 }
+
+export function bookingNotificationDateTime(start: string, end: string | null, timezone: string) {
+  const date = new Date(start);
+  const sessionDate = new Intl.DateTimeFormat('en-AU', {
+    timeZone: timezone, dateStyle: 'full',
+  }).format(date);
+  const range = end ? schedulingRangeLabel(start, end, timezone) : new Intl.DateTimeFormat('en-AU', {
+    timeZone: timezone, timeStyle: 'short',
+  }).format(date);
+  return { sessionDate, sessionTime: `${range} (${timezone.replaceAll('_', ' ')})` };
+}

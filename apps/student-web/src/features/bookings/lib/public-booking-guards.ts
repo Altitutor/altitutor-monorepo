@@ -172,28 +172,4 @@ export function getBookingConfirmationUrl(publicToken: string): string {
   return `${baseUrl.replace(/\/$/, '')}/b/${publicToken}`;
 }
 
-export function formatSessionDateTime(startAt: string, endAt: string, timezone: string): {
-  sessionDate: string;
-  sessionTime: string;
-} {
-  const start = new Date(startAt);
-  const end = new Date(endAt);
-  const sessionDate = start.toLocaleDateString('en-AU', {
-    weekday: 'long',
-    day: '2-digit',
-    month: 'long',
-    year: 'numeric',
-    timeZone: timezone,
-  });
-  const startTime = start.toLocaleTimeString('en-AU', {
-    hour: 'numeric',
-    minute: '2-digit',
-    timeZone: timezone,
-  });
-  const endTime = end.toLocaleTimeString('en-AU', {
-    hour: 'numeric',
-    minute: '2-digit',
-    timeZone: timezone,
-  });
-  return { sessionDate, sessionTime: `${startTime} - ${endTime} (${timezone.replaceAll("_", " ")})` };
-}
+export { bookingNotificationDateTime as formatSessionDateTime } from '@altitutor/shared';

@@ -17,6 +17,10 @@
       "types": "./dist/auth/server/index.d.ts",
       "default": "./dist/auth/server/index.js"
     },
+    "./scheduling-timezone": {
+      "types": "./dist/utils/scheduling-timezone.d.ts",
+      "default": "./dist/utils/scheduling-timezone.js"
+    },
     "./scheduling-instants": {
       "types": "./dist/scheduling-instants.d.ts",
       "default": "./dist/scheduling-instants.js"

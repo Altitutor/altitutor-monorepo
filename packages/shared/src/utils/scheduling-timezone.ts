@@ -1,14 +1,21 @@
 export const DEFAULT_VENUE_TIMEZONE = 'Australia/Adelaide';
 
+const dateKeyFormatters = new Map<string, Intl.DateTimeFormat>();
+
 export function schedulingDateKey(instant: Date, timezone: string): string {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: timezone,
-    calendar: 'iso8601',
-    numberingSystem: 'latn',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(instant);
+  let formatter = dateKeyFormatters.get(timezone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone: timezone,
+      calendar: 'iso8601',
+      numberingSystem: 'latn',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    });
+    dateKeyFormatters.set(timezone, formatter);
+  }
+  const parts = formatter.formatToParts(instant);
   const year = parts.find(({ type }) => type === 'year')?.value;
   const month = parts.find(({ type }) => type === 'month')?.value;
   const day = parts.find(({ type }) => type === 'day')?.value;

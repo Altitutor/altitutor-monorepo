@@ -1,3 +1,5 @@
+import { calendarVenueTime } from '@altitutor/native-calendar/model';
+import { useSchedulingTimezones } from '@/hooks/use-scheduling-timezones';
 import { hasSessionStarted } from '@altitutor/shared';
 import { formatTutorLogStaffAttendanceLabel } from '@altitutor/shared/pay-tiers';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -43,6 +45,7 @@ function Roster({ title, people, attendance, idField, sessionType }: {
 const planTypes = new Set(['CLASS', 'DRAFTING', 'EXAM_COURSE', 'TRIAL_SESSION']);
 
 export function SessionDetailScreen() {
+  const clocks = useSchedulingTimezones();
   const router = useRouter();
   const { sessionId } = useLocalSearchParams<{ sessionId: string }>();
   const query = useSession(sessionId);
@@ -69,7 +72,8 @@ export function SessionDetailScreen() {
           <Card>
             <KeyValueRow label="When">
               <Value align="right">
-                {session.start_at ? `${sessionDate(session.start_at)} · ` : ''}{sessionTime(session.start_at, session.end_at)}
+                {session.start_at ? `${sessionDate(session.start_at, clocks.timezone)} · ` : ''}{sessionTime(session.start_at, session.end_at, clocks.timezone)}{session.start_at && clocks.venueTimezone !== clocks.timezone ? `
+${calendarVenueTime({ start: session.start_at, end: session.end_at }, clocks)}` : ''}
               </Value>
             </KeyValueRow>
             <KeyValueRow label="Room"><Value align="right">{session.class_room || 'To be confirmed'}</Value></KeyValueRow>

@@ -7,7 +7,8 @@ import { Card, EmptyBlock, ErrorBlock, LoadingBlock, SectionTitle, TappableRow, 
 import { getDayUpdates, listCalendarSessions } from '@/features/classes/api';
 import { operationsKey, useUnloggedSessions } from '@/features/classes/queries';
 import { SessionRows } from '@/features/classes/session-list';
-import { adelaideDateKey, adelaideDayRange } from '@/features/classes/session-model';
+import { calendarDateKey, calendarDateRange } from '@altitutor/native-calendar/model';
+import { useSchedulingTimezones } from '@/hooks/use-scheduling-timezones';
 import { useTheme } from '@/hooks/use-theme';
 import { withHaptic } from '@/lib/haptics';
 import { useAuth } from '@/providers/auth-provider';
@@ -17,11 +18,12 @@ import { DashboardDatePicker } from './dashboard-date-picker';
 export function DashboardHome() {
   const router = useRouter();
   const theme = useTheme();
+  const { timezone } = useSchedulingTimezones();
   const [currentDate, setCurrentDate] = useState(() => new Date());
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
   const date = selectedDate ?? currentDate;
-  const isToday = adelaideDateKey(date) === adelaideDateKey(currentDate);
-  const range = adelaideDayRange(date);
+  const isToday = calendarDateKey(date, timezone) === calendarDateKey(currentDate, timezone);
+  const range = calendarDateRange(date, 1, timezone);
   useFocusEffect(useCallback(() => {
     setCurrentDate(new Date());
     const subscription = AppState.addEventListener('change', (state) => {
@@ -57,8 +59,8 @@ export function DashboardHome() {
         <Text accessibilityRole="header" style={{ flex: 1, color: theme.text, fontSize: 29, fontWeight: '700' }}>
           Hi, {profile?.first_name?.trim() || 'Tutor'}
         </Text>
-        <DashboardDatePicker date={date} onChange={(value) => {
-          setSelectedDate(adelaideDateKey(value) === adelaideDateKey(currentDate) ? null : value);
+        <DashboardDatePicker date={date} timezone={timezone} onChange={(value) => {
+          setSelectedDate(calendarDateKey(value, timezone) === calendarDateKey(currentDate, timezone) ? null : value);
         }} />
       </View>
       <SectionTitle>{isToday ? 'Today’s sessions' : 'Sessions'}</SectionTitle>

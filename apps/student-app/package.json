@@ -5,6 +5,7 @@
   "dependencies": {
     "@altitutor/native-calendar": "workspace:*",
     "@altitutor/shared": "workspace:*",
+    "@altitutor/ucat-response-contract": "workspace:*",
     "@expo/dom-webview": "~57.0.1",
     "@expo/ui": "~57.0.20",
     "@react-native-async-storage/async-storage": "^2.2.0",

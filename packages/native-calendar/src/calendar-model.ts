@@ -1,3 +1,6 @@
+import { schedulingDayBounds } from '@altitutor/shared/scheduling-instants';
+import { DEFAULT_VENUE_TIMEZONE, schedulingDateKey } from '@altitutor/shared/scheduling-timezone';
+
 export type CalendarSpan = 1 | 3 | 7;
 export type CalendarMode = CalendarSpan | 'list';
 
@@ -29,111 +32,137 @@ export function sessionCalendarId(session: { session_type?: string | null; class
   return MEETINGS_CALENDAR_ID;
 }
 
-const TIME_ZONE = 'Australia/Adelaide';
-const DATE_KEY_FORMAT = new Intl.DateTimeFormat('en-CA', {
-  timeZone: TIME_ZONE,
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-});
 const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/;
 const DAY_MINUTES = 24 * 60;
-const MINUTES_FORMAT = new Intl.DateTimeFormat('en-US', {
-  timeZone: TIME_ZONE,
-  hourCycle: 'h23',
-  hour: '2-digit',
-  minute: '2-digit',
-});
-const TIME_FORMAT = new Intl.DateTimeFormat('en-AU', {
-  timeZone: TIME_ZONE,
-  hour: 'numeric',
-  minute: '2-digit',
-  hour12: true,
-});
 
-export function adelaideDateKey(date: Date): string {
-  return DATE_KEY_FORMAT.format(date);
+export type CalendarClocks = { timezone: string; venueTimezone: string };
+
+export function calendarDateKey(date: Date, timezone = DEFAULT_VENUE_TIMEZONE): string {
+  return schedulingDateKey(date, timezone);
 }
 
-export function calendarTime(value: string): string {
-  return TIME_FORMAT.format(new Date(value));
+export function calendarTime(value: string, timezone = DEFAULT_VENUE_TIMEZONE): string {
+  return new Intl.DateTimeFormat('en-AU', {
+    timeZone: timezone, hour: 'numeric', minute: '2-digit', hour12: true,
+  }).format(new Date(value));
 }
 
-export function calendarTimeRange(item: Pick<CalendarItem, 'start' | 'end'>): string {
-  const start = calendarTime(item.start);
-  return item.end ? `${start} – ${calendarTime(item.end)}` : start;
+export function calendarTimeRange(item: Pick<CalendarItem, 'start' | 'end'>, timezone = DEFAULT_VENUE_TIMEZONE): string {
+  const start = calendarTime(item.start, timezone);
+  return item.end ? `${start} – ${calendarTime(item.end, timezone)}` : start;
 }
 
-function dateOnAdelaideDay(key: string): Date {
-  return new Date(`${key}T12:00:00+10:30`);
+export function calendarVenueTime(item: Pick<CalendarItem, 'start' | 'end'>, { timezone, venueTimezone }: CalendarClocks) {
+  if (timezone === venueTimezone) return null;
+  const date = new Intl.DateTimeFormat('en-AU', {
+    timeZone: venueTimezone, weekday: 'short', day: 'numeric', month: 'short',
+  }).format(new Date(item.start));
+  const endIsAnotherDay = item.end && calendarDateKey(new Date(item.start), venueTimezone) !== calendarDateKey(new Date(item.end), venueTimezone);
+  if (endIsAnotherDay && item.end) {
+    const endDate = new Intl.DateTimeFormat('en-AU', {
+      timeZone: venueTimezone, weekday: 'short', day: 'numeric', month: 'short',
+    }).format(new Date(item.end));
+    return `Venue ${date}, ${calendarTime(item.start, venueTimezone)} – ${endDate}, ${calendarTime(item.end, venueTimezone)}`;
+  }
+  return `Venue ${date}, ${calendarTimeRange(item, venueTimezone)}`;
 }
 
-export function parseCalendarDate(value: string | undefined): Date | null {
+function dateOnCalendarDay(key: string, timezone: string): Date {
+  const { start, end } = schedulingDayBounds(key, timezone);
+  return new Date((Date.parse(start) + Date.parse(end)) / 2);
+}
+
+export function parseCalendarDate(value: string | undefined, timezone = DEFAULT_VENUE_TIMEZONE): Date | null {
   if (!value) return null;
-  const date = DAY_KEY.test(value) ? dateOnAdelaideDay(value) : new Date(value);
-  if (Number.isNaN(date.getTime())) return null;
-  return DAY_KEY.test(value) && adelaideDateKey(date) !== value ? null : date;
+  try {
+    const date = DAY_KEY.test(value) ? dateOnCalendarDay(value, timezone) : new Date(value);
+    if (Number.isNaN(date.getTime())) return null;
+    return DAY_KEY.test(value) && calendarDateKey(date, timezone) !== value ? null : date;
+  } catch {
+    return null;
+  }
 }
 
-export function addAdelaideDays(date: Date, days: number): Date {
-  const [year, month, day] = adelaideDateKey(date).split('-').map(Number);
+export function shiftCalendarDay(date: Date, days: number, timezone = DEFAULT_VENUE_TIMEZONE): Date {
+  const [year, month, day] = calendarDateKey(date, timezone).split('-').map(Number);
   const shifted = new Date(Date.UTC(year, month - 1, day + days));
-  return dateOnAdelaideDay(shifted.toISOString().slice(0, 10));
+  return dateOnCalendarDay(shifted.toISOString().slice(0, 10), timezone);
 }
 
-export function adelaideWeekday(date: Date): number {
-  const [year, month, day] = adelaideDateKey(date).split('-').map(Number);
+export function calendarWeekday(date: Date, timezone = DEFAULT_VENUE_TIMEZONE): number {
+  const [year, month, day] = calendarDateKey(date, timezone).split('-').map(Number);
   return new Date(Date.UTC(year, month - 1, day)).getUTCDay();
 }
 
-export function startOfAdelaideWeek(date: Date): Date {
-  const weekday = adelaideWeekday(date);
-  const mondayOffset = weekday === 0 ? -6 : 1 - weekday;
-  return addAdelaideDays(date, mondayOffset);
+export function calendarWeekStart(date: Date, timezone = DEFAULT_VENUE_TIMEZONE): Date {
+  const weekday = calendarWeekday(date, timezone);
+  return shiftCalendarDay(date, weekday === 0 ? -6 : 1 - weekday, timezone);
 }
 
-export function adelaideWeek(date: Date): Date[] {
-  const monday = startOfAdelaideWeek(date);
-  return Array.from({ length: 7 }, (_, index) => addAdelaideDays(monday, index));
+export function calendarWeek(date: Date, timezone = DEFAULT_VENUE_TIMEZONE): Date[] {
+  const monday = calendarWeekStart(date, timezone);
+  return Array.from({ length: 7 }, (_, index) => shiftCalendarDay(monday, index, timezone));
 }
 
-export function visibleCalendarDays(anchor: Date, span: CalendarSpan): Date[] {
-  if (span === 7) return adelaideWeek(anchor);
-  return Array.from({ length: span }, (_, index) => addAdelaideDays(anchor, index));
+export function visibleCalendarDays(anchor: Date, span: CalendarSpan, timezone = DEFAULT_VENUE_TIMEZONE): Date[] {
+  if (span === 7) return calendarWeek(anchor, timezone);
+  return Array.from({ length: span }, (_, index) => shiftCalendarDay(anchor, index, timezone));
 }
 
-export function calendarWeekStripDays(anchor: Date, span: 1 | 3): Date[] {
-  const monday = startOfAdelaideWeek(anchor);
-  const earliestDayKeepingSelectionVisible = addAdelaideDays(anchor, span - 7);
+export function calendarWeekStripDays(anchor: Date, span: 1 | 3, timezone = DEFAULT_VENUE_TIMEZONE): Date[] {
+  const monday = calendarWeekStart(anchor, timezone);
+  const earliestDayKeepingSelectionVisible = shiftCalendarDay(anchor, span - 7, timezone);
   const first = monday > earliestDayKeepingSelectionVisible ? monday : earliestDayKeepingSelectionVisible;
-  return Array.from({ length: 7 }, (_, index) => addAdelaideDays(first, index));
+  return Array.from({ length: 7 }, (_, index) => shiftCalendarDay(first, index, timezone));
 }
 
-export function calendarDayNumber(date: Date): number {
-  const [year, month, day] = adelaideDateKey(date).split('-').map(Number);
+export function calendarDayNumber(date: Date, timezone = DEFAULT_VENUE_TIMEZONE): number {
+  const [year, month, day] = calendarDateKey(date, timezone).split('-').map(Number);
   return Date.UTC(year, month - 1, day) / (24 * 60 * 60 * 1000);
 }
 
-export function adelaideMinutes(value: Date): number {
-  const parts = MINUTES_FORMAT.formatToParts(value);
-  const hour = Number(parts.find((part) => part.type === 'hour')?.value);
-  const minute = Number(parts.find((part) => part.type === 'minute')?.value);
-  return ((hour === 24 ? 0 : hour) * 60) + minute;
+const minuteFormatters = new Map<string, Intl.DateTimeFormat>();
+
+export function calendarMinutes(value: Date, timezone = DEFAULT_VENUE_TIMEZONE): number {
+  let formatter = minuteFormatters.get(timezone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone: timezone, hourCycle: 'h23', hour: '2-digit', minute: '2-digit',
+    });
+    minuteFormatters.set(timezone, formatter);
+  }
+  const parts = formatter.formatToParts(value);
+  return Number(parts.find(({ type }) => type === 'hour')?.value) % 24 * 60
+    + Number(parts.find(({ type }) => type === 'minute')?.value);
 }
 
-export function calendarItemMinutes({ start, end }: { start: string; end: string | null }, day?: string) {
+export function calendarDateRange(date: Date, days = 1, timezone = DEFAULT_VENUE_TIMEZONE) {
+  const from = schedulingDayBounds(calendarDateKey(date, timezone), timezone).start;
+  const end = shiftCalendarDay(date, days, timezone);
+  return { from, to: schedulingDayBounds(calendarDateKey(end, timezone), timezone).start };
+}
+
+// Compatibility for consumers whose calendar explicitly uses the former default.
+export const adelaideDateKey = (date: Date) => calendarDateKey(date);
+export const addAdelaideDays = (date: Date, days: number) => shiftCalendarDay(date, days);
+export const adelaideWeekday = (date: Date) => calendarWeekday(date);
+export const startOfAdelaideWeek = (date: Date) => calendarWeekStart(date);
+export const adelaideWeek = (date: Date) => calendarWeek(date);
+export const adelaideMinutes = (date: Date) => calendarMinutes(date);
+
+export function calendarItemMinutes({ start, end }: { start: string; end: string | null }, day?: string, timezone = DEFAULT_VENUE_TIMEZONE) {
   const startDate = new Date(start);
-  const startDay = adelaideDateKey(startDate);
+  const startDay = calendarDateKey(startDate, timezone);
   const endDate = end ? new Date(end) : null;
-  const endDay = endDate ? adelaideDateKey(endDate) : startDay;
+  const endDay = endDate ? calendarDateKey(endDate, timezone) : startDay;
   const target = day ?? startDay;
   if (target < startDay || target > endDay) return null;
 
-  const startMin = target === startDay ? adelaideMinutes(startDate) : 0;
+  const startMin = target === startDay ? calendarMinutes(startDate, timezone) : 0;
   if (!endDate) return { startMin, endMin: Math.min(DAY_MINUTES, startMin + 60) };
   if (target !== endDay) return { startMin, endMin: DAY_MINUTES };
 
-  const endMin = adelaideMinutes(endDate);
+  const endMin = calendarMinutes(endDate, timezone);
   if (target !== startDay && endMin === 0) return null;
   return { startMin, endMin: Math.max(startMin + 1, endMin) };
 }

@@ -1,3 +1,4 @@
+import { AppState } from 'react-native';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { requireOptionalNativeModule } from 'expo';
@@ -22,6 +23,12 @@ const sheet = {
 
 function RootLayout() {
   const [queryClient] = useState(() => new QueryClient());
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void queryClient.invalidateQueries({ queryKey: ['scheduling-timezones'] });
+    });
+    return () => subscription.remove();
+  }, [queryClient]);
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>

@@ -253,6 +253,12 @@ export function formatDate(timestamp: string): string {
   }
 }
 
+export async function readSchedulingVenueTimezone(supabase: SupabaseClient): Promise<string> {
+  const { data, error } = await supabase.from('vscheduling_venue_timezone').select('venue_timezone').maybeSingle();
+  if (error || typeof data?.venue_timezone !== 'string') throw new Error('Unable to load the venue timezone.');
+  return data.venue_timezone;
+}
+
 // Format a session timestamp as a compact venue date and time.
 export function formatDateTime(timestamp: string, timezone = 'Australia/Adelaide'): string {
   try {
@@ -336,14 +342,13 @@ export function formatClassName(classData: ClassDataLike, subject: SubjectLike |
 }
 
 // Format session date/time as "ddd, dd-mmm hh:mm" (e.g., "Mon, 15-Jan 2:30 PM")
-export function formatSessionDateTime(timestamp: string): string {
+export function formatSessionDateTime(timestamp: string, timezone: string): string {
   try {
     const date = new Date(timestamp);
     if (isNaN(date.getTime())) return '';
     
-    // Format in Adelaide timezone
     const formatter = new Intl.DateTimeFormat('en', {
-      timeZone: 'Australia/Adelaide',
+      timeZone: timezone,
       weekday: 'short',      // "Mon"
       day: '2-digit',        // "15"
       month: 'short',         // "Jan"
@@ -371,7 +376,8 @@ export async function formatEntityName(
   supabase: SupabaseClient,
   entityType: string,
   entityData: EntityDataLike | null | undefined,
-  activityEvent: ActivityEventLike
+  activityEvent: ActivityEventLike,
+  venueTimezone?: string,
 ): Promise<string> {
   if (!entityData) return '';
   
@@ -443,7 +449,7 @@ export async function formatEntityName(
       
       // Add formatted start_at (ddd, dd-mmm hh:mm format)
       if (entityData.start_at) {
-        const formattedDateTime = formatSessionDateTime(entityData.start_at);
+        const formattedDateTime = formatSessionDateTime(entityData.start_at, venueTimezone ?? await readSchedulingVenueTimezone(supabase));
         if (formattedDateTime) {
           parts.push(formattedDateTime);
         }
@@ -498,7 +504,7 @@ export async function formatEntityName(
           .maybeSingle();
         
         if (sessionData) {
-          return await formatEntityName(supabase, 'sessions', sessionData, activityEvent);
+          return await formatEntityName(supabase, 'sessions', sessionData, activityEvent, venueTimezone);
         }
       }
       return `Tutor Log ${entityData.id?.slice(0, 8) || ''}`;
@@ -725,10 +731,7 @@ export async function extractTemplateVariables(
   const variables: Record<string, unknown> = getActivityEventVariables(activityEvent);
   let sessionTimezone: string | undefined;
   if (activityEvent.session_id || activityEvent.entity_type === 'sessions') {
-    const { data, error } = await supabase.from('vscheduling_venue_timezone')
-      .select('venue_timezone').maybeSingle();
-    if (error || typeof data?.venue_timezone !== 'string') throw new Error('Unable to load the venue timezone.');
-    sessionTimezone = data.venue_timezone;
+    sessionTimezone = await readSchedulingVenueTimezone(supabase);
   }
   const sessionTime = (timestamp: string) => {
     const formatted = formatDateTime(timestamp, sessionTimezone);
@@ -1103,7 +1106,8 @@ export async function extractTemplateVariables(
         supabase,
         activityEvent.entity_type || '',
         entityData,
-        activityEvent
+        activityEvent,
+        sessionTimezone,
       );
       variables['entity_name'] = entityName;
     } catch (error) {

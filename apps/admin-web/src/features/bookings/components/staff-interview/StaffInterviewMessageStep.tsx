@@ -1,7 +1,9 @@
 "use client";
 
 import { useMemo, useState, useEffect } from "react";
-import { format } from "date-fns";
+import { bookingNotificationDateTime } from "@altitutor/shared";
+import { Button } from "@altitutor/ui";
+import { useVenueTimezone } from "@/features/scheduling/hooks/useVenueTimezone";
 import { useSessionWithTutorLog } from "@/features/sessions/hooks/useSessionsQuery";
 import { useCurrentStaff } from "@/shared/hooks";
 import { getBookingConfirmationUrl } from "@/shared/utils/invites";
@@ -73,21 +75,17 @@ export function StaffInterviewMessageStep({
     [recipients, additionalRecipients],
   );
 
+  const venue = useVenueTimezone();
   const [defaultDraft, setDefaultDraft] = useState("");
   useEffect(() => {
     if (!sessionData || allRecipients.length === 0) return;
     const session =
       (sessionData as { session?: { start_at?: string; end_at?: string } })
         .session ?? (sessionData as { start_at?: string; end_at?: string });
-    const sessionDate = session?.start_at
-      ? format(new Date(session.start_at), "EEEE, dd MMMM yyyy")
-      : undefined;
-    const sessionTime =
-      session?.start_at && session?.end_at
-        ? `${format(new Date(session.start_at), "h:mm a")} - ${format(new Date(session.end_at), "h:mm a")}`
-        : session?.start_at
-          ? format(new Date(session.start_at), "h:mm a")
-          : undefined;
+    if (session?.start_at && !venue.data) return;
+    const { sessionDate, sessionTime } = session?.start_at && venue.data
+      ? bookingNotificationDateTime(session.start_at, session.end_at ?? null, venue.data)
+      : {};
     const bookingUrl = getBookingConfirmationUrl(sessionId);
     const firstName = allRecipients[0]?.label?.split(" ")[0] || "there";
     const senderName = getSenderNameFromStaff(currentStaff);
@@ -108,12 +106,21 @@ export function StaffInterviewMessageStep({
     return () => {
       cancelled = true;
     };
-  }, [sessionData, sessionId, allRecipients, currentStaff]);
+  }, [sessionData, sessionId, allRecipients, currentStaff, venue.data]);
 
-  if (isLoading) {
+  if (isLoading || venue.isPending) {
     return (
       <div className="py-8 text-center text-muted-foreground">
         Loading session staff...
+      </div>
+    );
+  }
+
+  if (venue.isError && !venue.data) {
+    return (
+      <div role="alert" className="space-y-2 py-8 text-center text-sm">
+        <p>Unable to load the venue timezone for the booking message.</p>
+        <Button type="button" variant="outline" size="sm" onClick={() => void venue.refetch()}>Retry</Button>
       </div>
     );
   }

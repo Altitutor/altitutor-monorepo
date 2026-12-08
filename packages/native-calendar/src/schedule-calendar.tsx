@@ -4,11 +4,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { DayBoard, type CalendarChoiceMenu, type CalendarJump } from './calendar-day-board';
 import { withHaptic } from './calendar-haptics';
-import type { CalendarItem, CalendarMode } from './calendar-model';
-import { CalendarThemeProvider, useCalendarTheme, type CalendarTheme } from './calendar-theme';
+import type { CalendarClocks, CalendarItem, CalendarMode } from './calendar-model';
+import { CalendarThemeProvider, useCalendarClocks, useCalendarTheme, type CalendarTheme } from './calendar-theme';
 import { SessionList, WeekStrip } from './class-calendar';
-
-const monthLabel = new Intl.DateTimeFormat('en-AU', { timeZone: 'Australia/Adelaide', month: 'long', year: 'numeric' });
 
 type CalendarProps = {
   anchor: Date;
@@ -27,9 +25,9 @@ type CalendarProps = {
   onFilters: () => void;
 };
 
-export function ScheduleCalendar({ theme, ...props }: CalendarProps & { theme: CalendarTheme }) {
+export function ScheduleCalendar({ theme, clocks, ...props }: CalendarProps & { theme: CalendarTheme; clocks?: CalendarClocks }) {
   return (
-    <CalendarThemeProvider theme={theme}>
+    <CalendarThemeProvider theme={theme} clocks={clocks}>
       <CalendarContent {...props} />
     </CalendarThemeProvider>
   );
@@ -40,6 +38,8 @@ function CalendarContent({
   onSelectDay, onLoadEarlier, onLoadLater, onToday, onFilters,
 }: CalendarProps) {
   const theme = useCalendarTheme();
+  const { timezone } = useCalendarClocks();
+  const monthLabel = new Intl.DateTimeFormat('en-AU', { timeZone: timezone, month: 'long', year: 'numeric' });
   const insets = useSafeAreaInsets();
   const page = mode === 7 ? 7 : 1;
 

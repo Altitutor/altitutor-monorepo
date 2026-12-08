@@ -152,3 +152,5 @@ export { TimezoneSettingForm } from "./components/timezone-setting-form";
 export { CalendarTimezoneSettings } from "./components/calendar-timezone-settings";
 export * from "./hooks/use-calendar-timezone";
 export * from "./components/calendar-event-times";
+
+export { ScheduleClockFields, useScheduleClock } from "./components/schedule-clock-fields";

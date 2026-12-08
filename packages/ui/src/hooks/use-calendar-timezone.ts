@@ -36,13 +36,19 @@ export function useCalendarTimezone(enabled = true) {
 }
 
 export function useCalendarTimezones(enabled = true) {
-  const { data } = useQuery({
+  const query = useQuery({
     queryKey: calendarTimezoneQueryKey,
     queryFn: loadCalendarTimezones,
     enabled,
   });
-  const venueTimezone = data?.venueTimezone ?? DEFAULT_VENUE_TIMEZONE;
-  return { timezone: data?.calendarTimezone ?? venueTimezone, venueTimezone };
+  const venueTimezone = query.data?.venueTimezone ?? DEFAULT_VENUE_TIMEZONE;
+  return {
+    timezone: query.data?.calendarTimezone ?? venueTimezone,
+    venueTimezone,
+    ready: Boolean(query.data?.venueTimezone),
+    isError: query.isError,
+    retry: query.refetch,
+  };
 }
 
 export function updateCalendarTimezonesCache(

@@ -30,6 +30,7 @@
     "checkall:preflight": "node scripts/validation-preflight.mjs full"
   },
   "devDependencies": {
+    "@altitutor/shared": "workspace:*",
     "@typescript-eslint/eslint-plugin": "^8.72.1",
     "@typescript-eslint/parser": "^8.72.1",
     "eslint": "^10.13.0",

@@ -1,9 +1,10 @@
+import { AppState } from 'react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { requireOptionalNativeModule } from 'expo';
 import { channel } from 'expo-updates';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { BrandSplash } from '@/components/brand-splash';
@@ -12,6 +13,12 @@ import { ThemePreferenceProvider, useThemePreference } from '@/providers/theme-p
 
 function RootLayout() {
   const [queries] = useState(() => new QueryClient());
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void queries.invalidateQueries({ queryKey: ['scheduling-timezones'] });
+    });
+    return () => subscription.remove();
+  }, [queries]);
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <QueryClientProvider client={queries}>

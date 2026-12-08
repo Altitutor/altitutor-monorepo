@@ -1,7 +1,14 @@
 import React from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { InterviewCatalog, InterviewCommand } from "@altitutor/shared";
 import { InterviewRoundDialog } from "../InterviewRoundSetup";
+
+function renderWithCalendar(element: React.ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  client.setQueryData(["scheduling", "calendar-timezone"], { calendarTimezone: null, venueTimezone: "Australia/Adelaide" });
+  return render(<QueryClientProvider client={client}>{element}</QueryClientProvider>);
+}
 
 const mockCreate = jest.fn(async (_command: InterviewCommand) => ({
   id: "round-1",
@@ -90,7 +97,7 @@ beforeAll(() => {
 });
 
 it("requires a separate review stage before creating a round and preserves setup when going back", async () => {
-  render(<InterviewRoundDialog open onClose={jest.fn()} catalog={catalog} />);
+  renderWithCalendar(<InterviewRoundDialog open onClose={jest.fn()} catalog={catalog} />);
   fireEvent.change(screen.getByRole("combobox", { name: "Interview" }), {
     target: { value: "interview-1" },
   });
@@ -136,7 +143,7 @@ it("requires a separate review stage before creating a round and preserves setup
 it("restores the last settings and schedule without reusing the name or participants", async () => {
   localStorage.setItem("interview-round-defaults:tutor-1", JSON.stringify({ interviewId: "interview-1", delivery: "online", mode: "exam",
     recordingEnabled: false, rotationAllowanceSeconds: 300, scheduledAt: "2030-11-18T05:30:00Z", schedule: "later" }));
-  render(<InterviewRoundDialog open onClose={jest.fn()} catalog={catalog} />);
+  renderWithCalendar(<InterviewRoundDialog open onClose={jest.fn()} catalog={catalog} />);
   expect(screen.getByRole("combobox", { name: "Interview" })).toHaveValue("interview-1");
   expect(screen.getByRole("combobox", { name: "Delivery" })).toHaveValue("online");
   expect(screen.getByRole("combobox", { name: "Mode" })).toHaveValue("exam");
@@ -153,7 +160,7 @@ it("restores the last settings and schedule without reusing the name or particip
 });
 
 it("edits a listed round using its setup and version without needing assessment bodies", async () => {
-  render(<InterviewRoundDialog open onClose={jest.fn()} catalog={catalog} existingRound={{
+  renderWithCalendar(<InterviewRoundDialog open onClose={jest.fn()} catalog={catalog} existingRound={{
     id: "summary-round", version: 7, interviewId: "interview-1", name: "Monday practice", delivery: "online", mode: "exam", recordingEnabled: true,
     rotationAllowanceSeconds: 120, scheduledAt: "2030-11-18T05:30:00Z", studentIds: ["student-1"],
     assignments: [{ stationId: "station-1", tutorId: "tutor-1" }], startedAt: null, phase: "waiting",

@@ -2,21 +2,16 @@ import { DateTimePicker } from '@expo/ui/community/datetime-picker';
 import { useState } from 'react';
 import { Pressable, Text, useWindowDimensions } from 'react-native';
 
-import { adelaideDateKey } from '@/features/classes/session-model';
+import { calendarDateKey, parseCalendarDate } from '@altitutor/native-calendar/model';
 import { useTheme } from '@/hooks/use-theme';
 import { haptic } from '@/lib/haptics';
 
-const dateLabel = new Intl.DateTimeFormat('en-AU', {
-  day: 'numeric',
-  month: 'short',
-  timeZone: 'Australia/Adelaide',
-});
-
-export function DashboardDatePicker({ date, onChange }: { date: Date; onChange: (date: Date) => void }) {
+export function DashboardDatePicker({ date, timezone, onChange }: { date: Date; timezone: string; onChange: (date: Date) => void }) {
   const theme = useTheme();
+  const dateLabel = new Intl.DateTimeFormat('en-AU', { timeZone: timezone, day: 'numeric', month: 'short' });
   const { fontScale } = useWindowDimensions();
   const [androidOpen, setAndroidOpen] = useState(false);
-  const [year, month, day] = adelaideDateKey(date).split('-').map(Number);
+  const [year, month, day] = calendarDateKey(date, timezone).split('-').map(Number);
 
   function selectDate(value: Date) {
     setAndroidOpen(false);
@@ -25,7 +20,9 @@ export function DashboardDatePicker({ date, onChange }: { date: Date; onChange: 
     const selected = process.env.EXPO_OS === 'android'
       ? Date.UTC(value.getUTCFullYear(), value.getUTCMonth(), value.getUTCDate(), 2)
       : Date.UTC(value.getFullYear(), value.getMonth(), value.getDate(), 2);
-    onChange(new Date(selected));
+    const dayKey = new Date(selected).toISOString().slice(0, 10);
+    const chosen = parseCalendarDate(dayKey, timezone);
+    if (chosen) onChange(chosen);
   }
 
   const picker = (
