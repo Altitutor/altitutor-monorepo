@@ -1,4 +1,4 @@
-import { sanitizeSubjectCoverEvent } from '@altitutor/shared';
+import { sanitizeNotificationRealtimeEvent, sanitizeSubjectCoverEvent } from '@altitutor/shared';
 import { sentryWebCompatibilityOptions } from "@altitutor/shared";
 import { sanitizeInterviewCallEvent, resolveSentryCollection } from "@altitutor/shared";
 import * as Sentry from "@sentry/nextjs";
@@ -30,7 +30,8 @@ Sentry.init({
     if (!collection.errors && event.type !== "feedback") return null;
     const filtered = filterExpectedTutorWebError(event, hint);
     const safe = filtered ? sanitizeInterviewCallEvent(filtered) : null;
-    return safe ? sanitizeSubjectCoverEvent(safe) : null;
+    const sanitized = safe ? sanitizeSubjectCoverEvent(safe) : null;
+    return sanitized ? sanitizeNotificationRealtimeEvent(sanitized) : null;
   },
   tracesSampleRate: collection.errors ? 0.1 : 0,
   replaysSessionSampleRate: 0,

@@ -55,6 +55,7 @@ export * from './interviews';
 export * from './interviews/media';
 
 export * from "./observability/interview-call-reporting";
+export * from "./observability/notification-realtime-diagnostics";
 
 export * from "./validation/iso-datetime";
 
