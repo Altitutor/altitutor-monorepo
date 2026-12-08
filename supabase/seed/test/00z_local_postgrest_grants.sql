@@ -94,6 +94,9 @@ REVOKE ALL ON public.vtutor_session_student_candidates, public.vtutor_session_st
 GRANT SELECT ON public.vtutor_session_student_candidates, public.vtutor_session_staff_candidates,
   public.vtutor_dashboard_new_class_students, public.vtutor_office_print_settings TO authenticated;
 
+-- Preserve the UCAT notification read boundary after broad fixture grants.
+REVOKE INSERT, UPDATE, DELETE ON TABLE public.vucat_notifications FROM authenticated;
+
 -- Preserve DEV-442's read-only portal facades after broad fixture grants.
 REVOKE INSERT, UPDATE, DELETE ON TABLE
   public.vstudent_notifications,
