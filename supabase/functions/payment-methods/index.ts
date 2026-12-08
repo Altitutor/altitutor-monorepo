@@ -24,6 +24,29 @@ function json(resp: unknown, status = 200) {
   });
 }
 
+// Stripe retains API v1 idempotency keys for at least 24 hours. Leave a
+// margin so a request started near the cutoff cannot outlast that window.
+const CUSTOMER_CREATE_RETRY_WINDOW_MS = 23 * 60 * 60 * 1000;
+
+async function createReservedStripeCustomer(
+  stripe: Stripe,
+  params: Stripe.CustomerCreateParams,
+  reservationId: string,
+): Promise<Stripe.Customer | null> {
+  const idempotencyKey = `student-payment-customer:${reservationId}`;
+  for (const delayMs of [0, 100, 250, 500]) {
+    if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
+    try {
+      return await stripe.customers.create(params, { idempotencyKey, maxNetworkRetries: 2 });
+    } catch (error) {
+      if (!(error instanceof Stripe.errors.StripeError) || error.code !== 'idempotency_key_in_use') {
+        throw error;
+      }
+    }
+  }
+  return null;
+}
+
 type PersistSetupIntentOutcome =
   | { verified: true }
   | { verified: false; retryable: boolean; code: string };
@@ -190,7 +213,7 @@ serveWithSentry('payment-methods', async (req: Request, sentry) => {
       .eq('user_id', user.id)
       .maybeSingle();
     
-    isAdminStaff = staff && staff.role === 'ADMINSTAFF' && staff.status === 'ACTIVE';
+    isAdminStaff = staff?.role === 'ADMINSTAFF' && staff.status === 'ACTIVE';
 
     // Get student record for non-admin users
     if (!isAdminStaff) {
@@ -286,53 +309,56 @@ serveWithSentry('payment-methods', async (req: Request, sentry) => {
 
     // Handle different actions
     if (action === 'create_setup_intent') {
-      // Get or create students_billing record
-      const { data: billing, error: billingErr } = await supabaseService
-        .from('students_billing')
-        .select('student_id, stripe_customer_id')
-        .eq('student_id', targetStudentId)
-        .maybeSingle();
+      const { data: reservation, error: prepareError } = await supabaseService
+        .rpc('service_prepare_student_payment_customer', {
+          p_student_id: targetStudentId,
+          p_email: email || targetStudent.email,
+          p_name: name || `${targetStudent.first_name} ${targetStudent.last_name}`,
+        })
+        .single<{
+          stripe_customer_id: string | null;
+          reservation_id: string | null;
+          customer_email: string | null;
+          customer_name: string | null;
+          reserved_at: string | null;
+        }>();
 
-      let customerId: string;
+      if (prepareError || !reservation) {
+        console.error('[payment-methods] Failed to prepare billing record', prepareError);
+        return json({ error: 'Failed to create billing record' }, 500);
+      }
 
-      if (billing?.stripe_customer_id) {
-        // Customer already exists
-        customerId = billing.stripe_customer_id;
-      } else {
-        // Create new Stripe customer
-        const customerEmail = email || targetStudent.email;
-        const customerName = name || `${targetStudent.first_name} ${targetStudent.last_name}`;
-        
-        const customer = await stripe.customers.create({
-          email: customerEmail,
-          name: customerName,
-          metadata: {
-            student_id: targetStudentId,
-          },
-        });
-        customerId = customer.id;
-
-        // Insert or update students_billing record
-        if (billing) {
-          const { error: updateErr } = await supabaseService
-            .from('students_billing')
-            .update({ stripe_customer_id: customerId })
-            .eq('student_id', targetStudentId);
-          
-          if (updateErr) {
-            console.error('[payment-methods] Failed to update billing record', updateErr);
-            return json({ error: 'Failed to update billing record' }, 500);
-          }
-        } else {
-          const { error: insertErr } = await supabaseService
-            .from('students_billing')
-            .insert({ student_id: targetStudentId, stripe_customer_id: customerId });
-          
-          if (insertErr) {
-            console.error('[payment-methods] Failed to create billing record', insertErr);
-            return json({ error: 'Failed to create billing record' }, 500);
-          }
+      let customerId = reservation.stripe_customer_id;
+      if (!customerId) {
+        const { reservation_id, customer_email, customer_name, reserved_at } = reservation;
+        if (!reservation_id || customer_name === null || !reserved_at) {
+          return json({ error: 'Failed to create billing record' }, 500);
         }
+        if (Date.now() >= Date.parse(reserved_at) + CUSTOMER_CREATE_RETRY_WINDOW_MS) {
+          console.error('[payment-methods] Stripe Customer setup needs reconciliation', reservation_id);
+          return json({ error: 'Payment setup needs support' }, 503);
+        }
+
+        const customer = await createReservedStripeCustomer(stripe, {
+          email: customer_email ?? undefined,
+          name: customer_name,
+          metadata: { student_id: targetStudentId },
+        }, reservation_id);
+        if (!customer) {
+          return json({ error: 'Payment setup is in progress. Try again shortly.' }, 503);
+        }
+
+        const { data: linkedCustomerId, error: linkError } = await supabaseService
+          .rpc('service_complete_student_payment_customer', {
+            p_student_id: targetStudentId,
+            p_reservation_id: reservation_id,
+            p_stripe_customer_id: customer.id,
+          });
+        if (linkError || typeof linkedCustomerId !== 'string') {
+          console.error('[payment-methods] Failed to link Stripe Customer', linkError);
+          return json({ error: 'Failed to create billing record' }, 500);
+        }
+        customerId = linkedCustomerId;
       }
 
       // Create a SetupIntent for card verification (no charge)
@@ -393,7 +419,7 @@ serveWithSentry('payment-methods', async (req: Request, sentry) => {
       }
 
       // Update Stripe's default payment method
-      const { data: billing, error: billingError } = await supabaseService
+      const { data: billing } = await supabaseService
         .from('students_billing')
         .select('stripe_customer_id')
         .eq('student_id', targetStudentId)
