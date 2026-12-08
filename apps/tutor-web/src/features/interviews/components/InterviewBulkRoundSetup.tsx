@@ -1,11 +1,10 @@
 "use client";
 
-import { isInterviewReadyForScheduling } from "@altitutor/shared";
+import { interviewRoundDurationMinutes, isInterviewReadyForScheduling, schedulingDateKey, schedulingRangeLabel } from "@altitutor/shared";
 
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { format, addDays, parseISO } from "date-fns";
-import { interviewRoundDurationMinutes } from "@altitutor/shared";
 import type {
   InterviewAssignment,
   InterviewCatalog,
@@ -85,9 +84,7 @@ function BulkRoundEditor({
   const interview = interviews.find((item) => item.id === interviewId);
   const [start] = useState(() => defaults?.scheduledAt ? new Date(defaults.scheduledAt) : nextInterviewRoundSchedule());
   const clock = useScheduleClock(start.toISOString());
-  const [sessionDate, setSessionDate] = useState<string | null>(
-    format(start, "yyyy-MM-dd"),
-  );
+  const [sessionDate, setSessionDate] = useState<string | null>(null);
   const [name, setName] = useState(interview?.name ?? "Interview");
   const [delivery, setDelivery] =
     useState<InterviewRoundSetup["delivery"]>(defaults?.delivery ?? "in_person");
@@ -125,16 +122,15 @@ function BulkRoundEditor({
       )
     : 0;
   const locked = command.isPending || submission.pending;
-  const rangeDate =
-    sessionDate && !Number.isNaN(Date.parse(sessionDate))
-      ? parseISO(sessionDate)
-      : start;
+  const { timezone, venueTimezone } = clock.timezones;
+  const selectedSessionDate = sessionDate ?? schedulingDateKey(start, timezone);
+  const rangeDate = parseISO(selectedSessionDate);
   const from = format(addDays(rangeDate, -30), "yyyy-MM-dd");
   const to = format(addDays(rangeDate, 30), "yyyy-MM-dd");
   const sessions = useQuery({
-    queryKey: ["interviews", "session-options", catalog.actorId, from, to],
-    queryFn: () => sessionsApi.getSessionsInDateRange(from, to),
-    enabled: step === 1,
+    queryKey: ["interviews", "session-options", catalog.actorId, from, to, timezone],
+    queryFn: () => sessionsApi.getSessionsInDateRange(from, to, timezone),
+    enabled: step === 1 && clock.timezones.ready,
   });
   const sessionOptions = (sessions.data ?? []).filter(
     (session) =>
@@ -446,7 +442,7 @@ function BulkRoundEditor({
                 <div className="mb-4 max-w-sm">
                   <InterviewField label="Session date">
                     <SmartDatePickerField
-                      value={sessionDate}
+                      value={selectedSessionDate}
                       onChange={(value) => {
                         setSessionDate(value);
                         setSessionId(null);
@@ -459,10 +455,14 @@ function BulkRoundEditor({
                     <InterviewSelect
                       label="Session"
                       value={sessionId}
-                      options={sessionOptions.map((session) => ({
-                        id: session.session_id!,
-                        label: `${session.long_name ?? "Interview session"} · ${session.start_at ? format(parseISO(session.start_at), "d MMM yyyy, h:mm a") : "Unscheduled"}`,
-                      }))}
+                      options={sessionOptions.map((session) => {
+                        const title = session.long_name ?? "Interview session";
+                        if (!session.start_at) return { id: session.session_id!, label: `${title} · Unscheduled` };
+                        const end = session.end_at ?? session.start_at;
+                        const accountTime = schedulingRangeLabel(session.start_at, end, timezone, true);
+                        const venueTime = timezone === venueTimezone ? "" : ` · Venue ${schedulingRangeLabel(session.start_at, end, venueTimezone, true)}`;
+                        return { id: session.session_id!, label: `${title} · ${accountTime}${venueTime}` };
+                      })}
                       onChange={setSessionId}
                     />
                   </div>
