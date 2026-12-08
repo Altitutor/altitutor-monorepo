@@ -1,141 +1,124 @@
-import React, { type ReactNode } from 'react';
-import { renderHook, waitFor } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { getSupabaseClient } from '@/shared/lib/supabase/client';
-import { paymentMethodsApi } from '../../api/payment-methods';
-import { usePaymentMethods } from '../usePaymentMethods';
-import type { BillingData } from '../../api/payment-methods';
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import type { PropsWithChildren } from 'react';
+import { paymentMethodsApi, type BillingData, type PaymentMethodData } from '../../api/payment-methods';
+import { useDeletePaymentMethod, usePaymentMethods, useSetDefaultPaymentMethod } from '../usePaymentMethods';
 
-jest.mock('@/shared/lib/supabase/client', () => ({
-  getSupabaseClient: jest.fn(),
-}));
+let mockUserId = 'user-1';
+const mockToast = jest.fn();
 
 jest.mock('@/shared/lib/supabase/auth', () => ({
-  useAuthStore: () => ({
-    user: { id: 'user-1' },
-    loading: false,
-  }),
+  useAuthStore: () => ({ user: { id: mockUserId }, loading: false }),
 }));
-
 jest.mock('@altitutor/ui', () => ({
-  useToast: () => ({ toast: jest.fn() }),
+  useToast: () => ({ toast: mockToast }),
 }));
-
 jest.mock('../../api/payment-methods', () => ({
   paymentMethodsApi: {
     getPaymentMethods: jest.fn(),
+    setDefaultPaymentMethod: jest.fn(),
+    deletePaymentMethod: jest.fn(),
   },
 }));
 
-const mockGetSupabaseClient = getSupabaseClient as jest.MockedFunction<
-  typeof getSupabaseClient
->;
-const mockGetPaymentMethods = paymentMethodsApi.getPaymentMethods as jest.MockedFunction<
-  typeof paymentMethodsApi.getPaymentMethods
->;
-
-const studentId = '1dbb99eb-b551-44f8-a383-7b0b8ce8a652';
-
-const billingData: BillingData = {
-  student_id: studentId,
-  stripe_customer_id: 'cus_test',
-  created_at: '2026-01-01T00:00:00.000Z',
-  updated_at: '2026-01-01T00:00:00.000Z',
-  payment_methods: [],
+const mockedApi = jest.mocked(paymentMethodsApi);
+const card: PaymentMethodData = {
+  id: 'card-1',
+  stripe_payment_method_id: 'pm_synthetic',
+  is_default: false,
+  card_brand: 'visa',
+  card_last4: '4242',
+  card_exp_month: 1,
+  card_exp_year: 2030,
+  card_country: null,
+  created_at: '2026-01-01',
+};
+const billing: BillingData = {
+  student_id: 'student-1',
+  stripe_customer_id: 'cus_synthetic',
+  created_at: null,
+  updated_at: null,
+  payment_methods: [card],
   default_payment_method: null,
 };
 
-type PostgresChangesBinding = {
-  type: 'postgres_changes';
-  subscribed: boolean;
-  on: (type: string) => PostgresChangesBinding;
-  subscribe: () => PostgresChangesBinding;
-};
-
-/**
- * Mirrors supabase-js RealtimeClient: named channels are reused, and
- * postgres_changes bindings cannot be added after subscribe().
- */
-function createRealtimeClientMock() {
-  const channels = new Map<string, PostgresChangesBinding>();
-
-  const createChannel = (name: string): PostgresChangesBinding => {
-    const channel: PostgresChangesBinding = {
-      type: 'postgres_changes',
-      subscribed: false,
-      on(type: string) {
-        if (type === 'postgres_changes' && channel.subscribed) {
-          throw new Error(
-            `cannot add \`${type}\` callbacks for realtime:${name} after \`subscribe()\`.`,
-          );
-        }
-        return channel;
-      },
-      subscribe() {
-        channel.subscribed = true;
-        return channel;
-      },
-    };
-    return channel;
-  };
-
-  return {
-    channel(name: string) {
-      const existing = channels.get(name);
-      if (existing) return existing;
-      const created = createChannel(name);
-      channels.set(name, created);
-      return created;
-    },
-    removeChannel(channel: PostgresChangesBinding) {
-      for (const [name, existing] of channels) {
-        if (existing === channel) {
-          channels.delete(name);
-        }
-      }
-    },
-  };
-}
-
-function createWrapper() {
-  const queryClient = new QueryClient({
+function createClient() {
+  const client = new QueryClient({
     defaultOptions: {
-      queries: { retry: false, gcTime: 0 },
+      queries: { retry: false, staleTime: Infinity, refetchOnMount: false, refetchOnWindowFocus: false },
     },
   });
-  const Wrapper = ({ children }: { children: ReactNode }) => (
-    <React.StrictMode>
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-    </React.StrictMode>
+  const wrapper = ({ children }: PropsWithChildren) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
-  Wrapper.displayName = 'PaymentMethodsTestWrapper';
-  return Wrapper;
+  return { client, wrapper };
 }
 
-describe('usePaymentMethods realtime subscription', () => {
+describe('student payment methods', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockGetPaymentMethods.mockResolvedValue(billingData);
-    mockGetSupabaseClient.mockReturnValue(
-      createRealtimeClientMock() as unknown as ReturnType<typeof getSupabaseClient>,
-    );
+    mockUserId = 'user-1';
+    mockedApi.getPaymentMethods.mockResolvedValue(billing);
   });
 
-  it('does not add postgres_changes callbacks after subscribe when two billing subscribers mount', async () => {
-    const { result } = renderHook(
-      () => {
-        const preWarm = usePaymentMethods();
-        const paymentMethodCard = usePaymentMethods();
-        return { preWarm, paymentMethodCard };
-      },
-      { wrapper: createWrapper() },
-    );
+  afterEach(() => focusManager.setFocused(undefined));
 
-    await waitFor(() => {
-      expect(result.current.preWarm.isSuccess).toBe(true);
-      expect(result.current.paymentMethodCard.isSuccess).toBe(true);
+  it('refreshes fresh cached data on entry and when the window regains focus', async () => {
+    const { client, wrapper } = createClient();
+    client.setQueryData(['payment-methods', mockUserId], { ...billing, payment_methods: [] });
+
+    const { result } = renderHook(() => usePaymentMethods(), { wrapper });
+    await waitFor(() => expect(result.current.data?.payment_methods).toEqual([card]));
+
+    mockedApi.getPaymentMethods.mockResolvedValue({ ...billing, payment_methods: [] });
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
     });
 
-    expect(result.current.preWarm.data?.student_id).toBe(studentId);
+    await waitFor(() => expect(result.current.data?.payment_methods).toEqual([]));
+    expect(mockedApi.getPaymentMethods).toHaveBeenCalledTimes(2);
+  });
+
+  it('uses a separate cache when the signed-in student changes', async () => {
+    const { wrapper } = createClient();
+    const { result, rerender } = renderHook(() => usePaymentMethods(), { wrapper });
+    await waitFor(() => expect(result.current.data?.payment_methods).toEqual([card]));
+
+    mockedApi.getPaymentMethods.mockResolvedValue({ ...billing, student_id: 'student-2', payment_methods: [] });
+    mockUserId = 'user-2';
+    rerender();
+    expect(result.current.data).toBeUndefined();
+
+    await waitFor(() => expect(result.current.data?.student_id).toBe('student-2'));
+  });
+
+  it('uses the existing default and remove actions and refetches the scoped list after each', async () => {
+    const { wrapper } = createClient();
+    const { result } = renderHook(() => ({
+      billing: usePaymentMethods(),
+      setDefault: useSetDefaultPaymentMethod(),
+      remove: useDeletePaymentMethod(),
+    }), { wrapper });
+    await waitFor(() => expect(result.current.billing.data?.payment_methods).toEqual([card]));
+
+    const updatedCard = { ...card, is_default: true };
+    mockedApi.setDefaultPaymentMethod.mockResolvedValue(undefined);
+    mockedApi.getPaymentMethods.mockResolvedValue({
+      ...billing, payment_methods: [updatedCard], default_payment_method: updatedCard,
+    });
+    await act(async () => result.current.setDefault.mutateAsync(card.id));
+    expect(mockedApi.setDefaultPaymentMethod).toHaveBeenCalledWith(card.id);
+    await waitFor(() => expect(result.current.billing.data?.default_payment_method).toEqual(updatedCard));
+
+    // Model an allowed non-default removal. The server remains responsible for the guard.
+    mockedApi.getPaymentMethods.mockResolvedValue(billing);
+    await act(async () => result.current.billing.refetch());
+    mockedApi.deletePaymentMethod.mockResolvedValue(undefined);
+    mockedApi.getPaymentMethods.mockResolvedValue({ ...billing, payment_methods: [] });
+    await act(async () => result.current.remove.mutateAsync(card.id));
+    expect(mockedApi.deletePaymentMethod).toHaveBeenCalledWith(card.id);
+    await waitFor(() => expect(result.current.billing.data?.payment_methods).toEqual([]));
+    expect(mockedApi.getPaymentMethods).toHaveBeenCalledTimes(4);
   });
 });

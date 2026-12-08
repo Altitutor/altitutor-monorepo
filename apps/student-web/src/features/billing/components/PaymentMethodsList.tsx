@@ -91,7 +91,6 @@ export function PaymentMethodsList({ paymentMethods, onAddPaymentMethod }: Payme
               isSettingDefault={settingDefault}
               onSetDefault={handleSetDefault}
               onDelete={handleDeleteClick}
-              showActions={!method.id.startsWith('temp-')}
             />
           );
         })}
