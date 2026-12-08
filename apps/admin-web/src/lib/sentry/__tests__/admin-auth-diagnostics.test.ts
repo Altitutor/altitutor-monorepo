@@ -390,6 +390,21 @@ it.each([
   ).toBeUndefined();
 });
 
+it("keeps production builds inert on other hosts", () => {
+  const hostname = browser.location.hostname;
+  browser.location.hostname = "admin-preview.example";
+  try {
+    expect(
+      createAdminAuthDiagnostics({
+        url: "https://database.example",
+        anonymousKey: "synthetic-key",
+      }),
+    ).toBeUndefined();
+  } finally {
+    browser.location.hostname = hostname;
+  }
+});
+
 it("redacts inherited telemetry and hostile request data while preserving fetch responses and failures", async () => {
   const failure = new Error("private-network-error");
   let reject = false;

@@ -6,8 +6,13 @@ import { useRouter } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import { getSupabaseClient } from '@/shared/lib/supabase/client';
 import { notificationsKeys } from '../api/queryKeys';
-import type { Database } from '@altitutor/shared';
+import { createNotificationRealtimeDiagnostics, type Database } from '@altitutor/shared';
+import { captureEvent } from '@sentry/nextjs';
 import type { SupabaseClient } from '@supabase/supabase-js';
+
+const notificationDiagnostics = process.env.NEXT_PUBLIC_NOTIFICATIONS_REALTIME_DIAGNOSTICS === 'true'
+  ? createNotificationRealtimeDiagnostics('admin-web', captureEvent)
+  : null;
 
 /**
  * Hook to subscribe to notifications changes in real-time
@@ -66,12 +71,11 @@ export function useNotificationsRealtime(staffId: string) {
           queryClient.invalidateQueries({ queryKey: notificationsKeys.notifications(staffId) });
           queryClient.invalidateQueries({ queryKey: notificationsKeys.unreadCount(staffId) });
         }
-      )
-      .subscribe((status: string) => {
-        if (status === 'SUBSCRIPTION_ERROR') {
-          console.error('[useNotificationsRealtime] Subscription error');
-        }
-      });
+      );
+
+    const diagnostics = notificationDiagnostics?.(staffId);
+    if (diagnostics) channel.on('system', {}, diagnostics.onSystem);
+    channel.subscribe(diagnostics?.onChannelStatus);
 
     return () => {
       supabase.removeChannel(channel);

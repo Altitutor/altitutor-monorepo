@@ -15485,6 +15485,66 @@ export type Database = {
           },
         ]
       }
+      student_payment_customer_setups: {
+        Row: {
+          created_at: string
+          email: string | null
+          id: string
+          name: string
+          student_id: string
+        }
+        Insert: {
+          created_at?: string
+          email?: string | null
+          id?: string
+          name: string
+          student_id: string
+        }
+        Update: {
+          created_at?: string
+          email?: string | null
+          id?: string
+          name?: string
+          student_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "student_payment_customer_setups_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: true
+            referencedRelation: "students"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "student_payment_customer_setups_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: true
+            referencedRelation: "vadmin_reconciliation_students_without_payment_method"
+            referencedColumns: ["student_id"]
+          },
+          {
+            foreignKeyName: "student_payment_customer_setups_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_profile"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "student_payment_customer_setups_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: true
+            referencedRelation: "vtutor_students"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "student_payment_customer_setups_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: true
+            referencedRelation: "vtutor_ucat_student_progress_summary"
+            referencedColumns: ["student_id"]
+          },
+        ]
+      }
       student_payment_methods: {
         Row: {
           card_brand: string
@@ -51531,9 +51591,27 @@ export type Database = {
         }
         Returns: Json
       }
+      service_complete_student_payment_customer: {
+        Args: {
+          p_reservation_id: string
+          p_stripe_customer_id: string
+          p_student_id: string
+        }
+        Returns: string
+      }
       service_is_public_link_revoked: {
         Args: { p_purpose: string; p_token: string }
         Returns: boolean
+      }
+      service_prepare_student_payment_customer: {
+        Args: { p_email: string; p_name: string; p_student_id: string }
+        Returns: {
+          customer_email: string
+          customer_name: string
+          reservation_id: string
+          reserved_at: string
+          stripe_customer_id: string
+        }[]
       }
       service_ucat_apply_verified_assessment_repair: {
         Args: {
