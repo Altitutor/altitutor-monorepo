@@ -339,11 +339,31 @@ serveWithSentry('payment-methods', async (req: Request, sentry) => {
           return json({ error: 'Payment setup needs support' }, 503);
         }
 
-        const customer = await createReservedStripeCustomer(stripe, {
-          email: customer_email ?? undefined,
-          name: customer_name,
-          metadata: { student_id: targetStudentId },
-        }, reservation_id);
+        let customer: Stripe.Customer | null;
+        try {
+          customer = await createReservedStripeCustomer(stripe, {
+            email: customer_email ?? undefined,
+            name: customer_name,
+            metadata: { student_id: targetStudentId },
+          }, reservation_id);
+        } catch (error) {
+          // Stripe rejected the email before creating a Customer. A corrected
+          // request may start a new operation. Keep the reservation for errors
+          // where Stripe may have processed the create.
+          if (!(error instanceof Stripe.errors.StripeInvalidRequestError) || error.code !== 'email_invalid') {
+            throw error;
+          }
+          const { error: releaseError } = await supabaseService
+            .from('student_payment_customer_setups')
+            .delete()
+            .eq('student_id', targetStudentId)
+            .eq('id', reservation_id);
+          if (releaseError) {
+            console.error('[payment-methods] Failed to release rejected Customer setup', releaseError);
+            return json({ error: 'Failed to create billing record' }, 500);
+          }
+          return json({ error: 'The payment email address is invalid' }, 400);
+        }
         if (!customer) {
           return json({ error: 'Payment setup is in progress. Try again shortly.' }, 503);
         }
