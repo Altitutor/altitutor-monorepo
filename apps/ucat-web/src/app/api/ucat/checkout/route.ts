@@ -22,6 +22,7 @@ import {
 import {
   buildUcatCheckoutReturnPath,
   parseUcatCheckoutRequest,
+  UCAT_APPLE_CHECKOUT_PENDING,
   type UcatCheckoutRequest,
 } from "@/lib/ucat/subscription-plan";
 import { isStandardUcatTrialEligible } from "@/lib/ucat/subscription-trial";
@@ -396,11 +397,28 @@ export async function POST(request: NextRequest) {
       p_referral: Boolean(referralGift),
     },
   );
-  if (holdError || !checkoutHold)
-    return NextResponse.json(
-      { error: holdError?.message ?? "Could not prepare checkout." },
-      { status: 409 },
-    );
+  if (holdError || !checkoutHold) {
+    const error = holdError?.message ?? "Could not prepare checkout.";
+    if (
+      holdError?.code === "P0001" &&
+      error === "Cancel your open checkout before changing your selection."
+    ) {
+      const { data: appleHold, error: lookupError } = await supabaseAdmin
+        .from("ucat_checkout_holds")
+        .select("student_id")
+        .eq("student_id", student.id)
+        .like("selection_key", "apple:%")
+        .is("checkout_session_id", null)
+        .maybeSingle();
+      if (appleHold && !lookupError) {
+        return NextResponse.json(
+          { error, code: UCAT_APPLE_CHECKOUT_PENDING },
+          { status: 409 },
+        );
+      }
+    }
+    return NextResponse.json({ error }, { status: 409 });
+  }
   if (checkoutHold.checkout_session_id) {
     try {
       const previous = await stripe.checkout.sessions.retrieve(

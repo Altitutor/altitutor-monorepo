@@ -10,6 +10,7 @@ const mockClaim = jest.fn();
 const mockHistory = jest.fn();
 const mockOffer = jest.fn();
 const mockFrom = jest.fn();
+const mockGetUser = jest.fn();
 let student = {
   id: "student-1",
   email: "founder@example.test",
@@ -35,7 +36,7 @@ jest.mock("server-only", () => ({}));
 jest.mock("@/lib/supabase/server", () => ({
   getSupabaseServerClient: async () => ({
     auth: {
-      getUser: async () => ({ data: { user: { id: "user-1" } }, error: null }),
+      getUser: () => mockGetUser(),
     },
   }),
 }));
@@ -76,8 +77,8 @@ jest.mock("stripe", () => ({
   })),
 }));
 
-function result(data: unknown) {
-  const response = { data, error: null };
+function result(data: unknown, error: { message: string } | null = null) {
+  const response = { data, error };
   const query = {
     select: jest.fn(),
     eq: jest.fn(),
@@ -89,6 +90,7 @@ function result(data: unknown) {
     insert: jest.fn(),
     delete: jest.fn(),
     is: jest.fn(),
+    like: jest.fn(),
     maybeSingle: jest.fn(async () => response),
     then: (resolve: (value: typeof response) => unknown) =>
       Promise.resolve(response).then(resolve),
@@ -104,6 +106,7 @@ function result(data: unknown) {
     query.insert,
     query.delete,
     query.is,
+    query.like,
   ])
     method.mockReturnValue(query);
   return query;
@@ -125,6 +128,7 @@ describe("founder discount checkout", () => {
   const originalKey = process.env.STRIPE_SECRET_KEY;
   beforeEach(() => {
     jest.clearAllMocks();
+    mockGetUser.mockResolvedValue({ data: { user: { id: "user-1" } }, error: null });
     process.env.STRIPE_SECRET_KEY = "sk_test_local";
     student = {
       id: "student-1",
@@ -172,6 +176,78 @@ describe("founder discount checkout", () => {
   afterAll(() => {
     if (originalKey === undefined) delete process.env.STRIPE_SECRET_KEY;
     else process.env.STRIPE_SECRET_KEY = originalKey;
+  });
+
+  describe("checkout hold conflict", () => {
+    const error = "Cancel your open checkout before changing your selection.";
+
+    function rejectReservation(message: string) {
+      mockRpc.mockImplementation(async (name: string) => ({
+        data: null,
+        error:
+          name === "reserve_ucat_checkout" ? { code: "P0001", message } : null,
+      }));
+    }
+
+    function setConflict(lookup: ReturnType<typeof result>) {
+      rejectReservation(error);
+      const defaultFrom = mockFrom.getMockImplementation();
+      mockFrom.mockImplementation((table: string) =>
+        table === "ucat_checkout_holds" ? lookup : defaultFrom?.(table),
+      );
+    }
+
+    it("returns a minimal recovery code for the authenticated student's Apple hold", async () => {
+      const lookup = result({ student_id: "student-1" });
+      setConflict(lookup);
+
+      const response = await POST(request());
+      expect(response.status).toBe(409);
+      expect(await response.json()).toEqual({
+        error,
+        code: "APPLE_CHECKOUT_PENDING",
+      });
+      expect(lookup.eq).toHaveBeenCalledWith("student_id", "student-1");
+      expect(lookup.like).toHaveBeenCalledWith("selection_key", "apple:%");
+      expect(lookup.is).toHaveBeenCalledWith("checkout_session_id", null);
+      expect(mockRpc.mock.calls.map(([name]) => name)).toEqual([
+        "expire_ucat_referral_gifts",
+        "reserve_ucat_checkout",
+      ]);
+      expect(mockCreate).not.toHaveBeenCalled();
+      expect(mockRetrieve).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["no matching Apple hold", null],
+      ["a failed lookup", { message: "Database unavailable" }],
+    ])("keeps the generic conflict for %s", async (_case, lookupError) => {
+      setConflict(result(null, lookupError));
+
+      const response = await POST(request());
+      expect(response.status).toBe(409);
+      expect(await response.json()).toEqual({ error });
+    });
+
+    it("does not query holds for an unauthenticated request", async () => {
+      mockGetUser.mockResolvedValue({ data: { user: null }, error: null });
+
+      const response = await POST(request());
+      expect(response.status).toBe(401);
+      expect(await response.json()).toEqual({ error: "Unauthorized" });
+      expect(mockFrom).not.toHaveBeenCalled();
+      expect(mockRpc).not.toHaveBeenCalled();
+    });
+
+    it("does not look up Apple holds for unrelated reservation errors", async () => {
+      const message = "You already have an Apple subscription.";
+      rejectReservation(message);
+
+      const response = await POST(request());
+      expect(response.status).toBe(409);
+      expect(await response.json()).toEqual({ error: message });
+      expect(mockFrom).not.toHaveBeenCalledWith("ucat_checkout_holds");
+    });
   });
 
   it("puts the discount and durable attribution on Stripe, using a stable retry key", async () => {

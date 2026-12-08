@@ -28,6 +28,7 @@ import {
 } from "@altitutor/ui";
 import { Button } from "@/components/ui/button";
 import {
+  AppleCheckoutPendingError,
   createUcatCheckoutSession,
   CheckoutSetupRequiredError,
 } from "@/features/subscription/api/create-checkout";
@@ -178,7 +179,11 @@ export function CheckoutPage() {
   const [paymentReady, setPaymentReady] = useState(false);
   const [checkoutSubmitting, setCheckoutSubmitting] = useState(false);
   const [changingInterval, setChangingInterval] = useState(false);
-  const [checkoutSetupRequired, setCheckoutSetupRequired] = useState(false);
+  const [checkoutRecovery, setCheckoutRecovery] = useState<
+    "setup-required" | "apple-pending" | null
+  >(null);
+  const checkoutSetupRequired = checkoutRecovery === "setup-required";
+  const appleCheckoutPending = checkoutRecovery === "apple-pending";
   const [referralGiftApplied, setReferralGiftApplied] = useState(false);
   const [offerTrialDays, setOfferTrialDays] = useState(0);
   const [standardTrialDays, setStandardTrialDays] = useState<number | null>(
@@ -228,7 +233,11 @@ export function CheckoutPage() {
         setStandardTrialDays(session.trialEligible ? session.trialDays : 0);
       })
       .catch((error: unknown) => {
-        setCheckoutSetupRequired(error instanceof CheckoutSetupRequiredError);
+        if (error instanceof CheckoutSetupRequiredError) {
+          setCheckoutRecovery("setup-required");
+        } else if (error instanceof AppleCheckoutPendingError) {
+          setCheckoutRecovery("apple-pending");
+        }
         setCheckoutError(
           error instanceof Error
             ? error.message
@@ -342,30 +351,34 @@ export function CheckoutPage() {
         <button
           type="button"
           onClick={async () => {
-            try {
-              await cancelCurrentCheckout();
-            } catch (error) {
-              setCheckoutError(
-                error instanceof Error
-                  ? error.message
-                  : "Could not close checkout.",
-              );
-              return;
+            if (!appleCheckoutPending) {
+              try {
+                await cancelCurrentCheckout();
+              } catch (error) {
+                setCheckoutError(
+                  error instanceof Error
+                    ? error.message
+                    : "Could not close checkout.",
+                );
+                return;
+              }
+              trackSubscriptionJourneyEvent({
+                eventType: "change_plan_clicked",
+                journeyContext: context,
+                planTier: tier,
+                billingInterval: interval,
+                checkoutSessionId: checkoutSessionId ?? undefined,
+              });
             }
-            trackSubscriptionJourneyEvent({
-              eventType: "change_plan_clicked",
-              journeyContext: context,
-              planTier: tier,
-              billingInterval: interval,
-              checkoutSessionId: checkoutSessionId ?? undefined,
-            });
             if (context === "signup_onboarding") {
               // Bust the App Router client cache for /signup/complete (plan step
               // is client-only until remount) and land on plan via existing handler.
               router.push(
-                pathWithReturnIntent("/signup/complete", returnTo, {
-                  checkout: "canceled",
-                }),
+                pathWithReturnIntent(
+                  "/signup/complete",
+                  returnTo,
+                  appleCheckoutPending ? undefined : { checkout: "canceled" },
+                ),
               );
             } else if (window.history.length > 1) {
               router.back();
@@ -380,15 +393,19 @@ export function CheckoutPage() {
 
         <div className="mt-8 grid gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(360px,0.86fr)] lg:items-start">
           <section>
-            <span className="text-xs font-bold uppercase tracking-[0.22em] text-primary">
-              Complete your subscription
-            </span>
+            {!appleCheckoutPending && (
+              <span className="text-xs font-bold uppercase tracking-[0.22em] text-primary">
+                Complete your subscription
+              </span>
+            )}
             <h1 className="mt-3 text-3xl font-bold sm:text-4xl">
-              Pay securely
+              {appleCheckoutPending ? "Checkout recovery" : "Pay securely"}
             </h1>
-            <p className="mt-2 text-muted-foreground">
-              Your payment details are collected and processed by Stripe.
-            </p>
+            {!appleCheckoutPending && (
+              <p className="mt-2 text-muted-foreground">
+                Your payment details are collected and processed by Stripe.
+              </p>
+            )}
             <div className="mt-7">
               {!stripeKey ? (
                 <p className="rounded-xl bg-amber-500/10 p-4 text-sm text-amber-200">
@@ -398,16 +415,35 @@ export function CheckoutPage() {
                 <CheckoutFieldsSkeleton />
               ) : checkoutError ? (
                 <div className="space-y-3 rounded-xl bg-destructive/10 p-4 text-sm">
-                  <p role="alert" className="text-destructive">
-                    {checkoutError}
-                  </p>
+                  {appleCheckoutPending ? (
+                    <div role="alert" className="space-y-2">
+                      <p className="font-semibold text-destructive">
+                        Unfinished Apple checkout
+                      </p>
+                      <p>
+                        Open the Altitutor UCAT iOS app, sign in to the same
+                        account, and go to <strong>Settings → Plan</strong>.
+                      </p>
+                      <p>
+                        If you completed payment, choose{" "}
+                        <strong>Restore purchases</strong> first. A pending
+                        purchase or approval can still complete through Apple.
+                        Choose <strong>Clear cancelled checkout</strong> only if
+                        you cancelled with Apple and have no pending approval.
+                      </p>
+                    </div>
+                  ) : (
+                    <p role="alert" className="text-destructive">
+                      {checkoutError}
+                    </p>
+                  )}
                   <Button
                     variant="outline"
                     onClick={() => window.location.reload()}
                   >
                     Retry checkout
                   </Button>
-                  {!checkoutSetupRequired && (
+                  {!checkoutSetupRequired && !appleCheckoutPending && (
                     <Button
                       variant="outline"
                       onClick={() => {
