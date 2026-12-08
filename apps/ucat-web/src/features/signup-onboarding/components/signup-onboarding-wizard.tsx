@@ -543,6 +543,7 @@ export function SignupOnboardingWizard({
                   initialFirstName={details.firstName}
                   initialLastName={details.lastName}
                   initialPhone={details.phone}
+                  returnTo={returnTo}
                   onComplete={(savedDetails) => {
                     setDetails(savedDetails);
                     if (passwordAlreadyAuthenticated) {

@@ -2,18 +2,32 @@ import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { SignupCompleteDetailsStep } from "@/features/signup-onboarding/components/steps/details-step";
 import { subscribeToUcatNewsletter } from "@/features/auth/api/newsletter";
+import { navigateAfterAuth } from "@/features/auth/lib/navigate-after-auth";
+
+const signOutMock = jest.fn();
+
+jest.mock("@/lib/supabase/client", () => ({
+  getSupabaseBrowserClient: () => ({ auth: { signOut: signOutMock } }),
+}));
+
+jest.mock("@/features/auth/lib/navigate-after-auth", () => ({
+  navigateAfterAuth: jest.fn(),
+}));
 
 jest.mock("@altitutor/ui", () => ({
   PhoneInput: ({
+    id,
     value,
     onChange,
     disabled,
   }: {
+    id?: string;
     value: string;
     onChange: (value: string) => void;
     disabled?: boolean;
   }) => (
     <input
+      id={id}
       aria-label="Phone"
       value={value}
       onChange={(event) => onChange(event.target.value)}
@@ -33,9 +47,11 @@ const fetchMock = jest.fn();
 function renderStep({
   onComplete = jest.fn(),
   setError = jest.fn(),
+  returnTo,
 }: {
   onComplete?: jest.Mock;
   setError?: jest.Mock;
+  returnTo?: string;
 } = {}) {
   render(
     <SignupCompleteDetailsStep
@@ -43,6 +59,7 @@ function renderStep({
       initialFirstName="Taylor"
       initialLastName="Student"
       initialPhone=""
+      returnTo={returnTo}
       onComplete={onComplete}
       error={null}
       setError={setError}
@@ -59,6 +76,44 @@ describe("SignupCompleteDetailsStep", () => {
       json: async () => ({ success: true }),
     });
     global.fetch = fetchMock;
+    signOutMock.mockResolvedValue({ error: null });
+  });
+
+  it("offers local sign-out after a phone conflict and keeps the form available on failure", async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      json: async () => ({
+        code: "PHONE_NOT_SAVED",
+        error: "We couldn’t save this phone number. Try another number or leave it blank.",
+      }),
+    });
+    signOutMock.mockResolvedValueOnce({ error: new Error("Unavailable") });
+    renderStep({ returnTo: "/dashboard?tab=practice" });
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Phone" }), {
+      target: { value: "0491570156" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    const signIn = await screen.findByRole("button", { name: "Sign in" });
+    fireEvent.click(signIn);
+
+    expect(
+      await screen.findByText("Couldn’t open sign-in. Please try again."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Phone" })).toHaveValue("0491570156");
+    expect(screen.getByRole("button", { name: "Next" })).toBeEnabled();
+    expect(navigateAfterAuth).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit phone number" }));
+    expect(screen.getByRole("textbox", { name: "Phone" })).toHaveFocus();
+
+    fireEvent.click(signIn);
+    await waitFor(() =>
+      expect(navigateAfterAuth).toHaveBeenCalledWith(
+        "/login?redirect=%2Fdashboard%3Ftab%3Dpractice",
+      ),
+    );
+    expect(signOutMock).toHaveBeenCalledWith({ scope: "local" });
   });
 
   it("renders the primary action as a filled animated pill", () => {
