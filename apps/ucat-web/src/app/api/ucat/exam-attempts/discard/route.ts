@@ -4,6 +4,7 @@ import { supabaseAdmin } from "@/lib/supabase/admin";
 import { discardExamAttempt } from "@/lib/ucat/exam-attempt/service";
 import type { ExamAttemptKind } from "@/lib/ucat/exam-attempt/types";
 import { captureApiError } from "@/lib/sentry/capture-api-error";
+import { scheduleDiscardDiagnostic } from "@/lib/ucat/exam-attempt/discard-diagnostics";
 
 export async function POST(request: NextRequest) {
   const supabase = await getSupabaseServerClient();
@@ -56,6 +57,15 @@ export async function POST(request: NextRequest) {
       body.kind,
       body.attemptId,
     );
+    if (!discarded) {
+      scheduleDiscardDiagnostic(
+        supabaseAdmin,
+        request.headers.get("referer"),
+        student.id,
+        body.kind,
+        body.attemptId,
+      );
+    }
     return NextResponse.json({ success: true, discarded });
   } catch (error) {
     captureApiError(error, "/api/ucat/exam-attempts/discard");
