@@ -15,11 +15,17 @@ describe('student phone conflicts', () => {
     delete (globalThis as { fetch?: unknown }).fetch;
   });
 
-  it('explains a duplicate phone on Student creation without exposing record identifiers', async () => {
+  it.each([
+    studentPhoneConflict,
+    {
+      code: 'P0001',
+      message: 'Phone number [redacted] is already associated with another student (ID: [redacted])',
+    },
+  ])('explains a duplicate phone on Student creation without exposing record identifiers (%#)', async (error) => {
     const query = {
       insert: jest.fn().mockReturnThis(),
       select: jest.fn().mockReturnThis(),
-      single: jest.fn().mockResolvedValue({ data: null, error: studentPhoneConflict }),
+      single: jest.fn().mockResolvedValue({ data: null, error }),
     };
     jest.mocked(getSupabaseClient).mockReturnValue({ from: () => query } as unknown as ReturnType<typeof getSupabaseClient>);
 
