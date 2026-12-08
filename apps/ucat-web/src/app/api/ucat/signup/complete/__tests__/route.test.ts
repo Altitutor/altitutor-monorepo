@@ -15,11 +15,13 @@ jest.mock("@/lib/supabase/admin", () => ({
 const mockedServerClient = jest.mocked(getSupabaseServerClient);
 const mockedAdminFrom = jest.mocked(supabaseAdmin!.from);
 let insertedStudent: Record<string, unknown> | null;
+let insertErrorMessage: string;
 
 describe("POST /api/ucat/signup/complete", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     insertedStudent = null;
+    insertErrorMessage = "User has an active staff record";
     mockedServerClient.mockResolvedValue({
       auth: {
         getUser: jest.fn(async () => ({
@@ -56,7 +58,7 @@ describe("POST /api/ucat/signup/complete", () => {
           insertedStudent = payload;
           return {
             data: null,
-            error: { message: "User has an active staff record" },
+            error: { message: insertErrorMessage },
           };
         }),
       } as never;
@@ -85,6 +87,31 @@ describe("POST /api/ucat/signup/complete", () => {
           "This email is already linked to an Altitutor staff account. Please use a different email address for your student account.",
       });
       expect(consoleError).toHaveBeenCalled();
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
+  it.each([
+    "Phone number +61491570156 is already associated with another student (ID: synthetic-id)",
+    "Phone number [redacted] is already associated with a parent (ID: [redacted])",
+    "Phone number [redacted] is already associated with a staff member (ID: [redacted])",
+  ])("returns neutral guidance for a phone conflict", async (message) => {
+    insertErrorMessage = message;
+    const consoleError = jest
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+
+    try {
+      const response = await POST({
+        json: async () => ({ firstName: "Taylor", lastName: "Tester" }),
+      } as unknown as NextRequest);
+
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toEqual({
+        error: "We couldn’t save this phone number. Try another number or leave it blank.",
+        code: "PHONE_NOT_SAVED",
+      });
     } finally {
       consoleError.mockRestore();
     }

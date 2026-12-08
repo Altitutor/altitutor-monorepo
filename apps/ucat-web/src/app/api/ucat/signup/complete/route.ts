@@ -23,9 +23,6 @@ function dbErrorMessage(message: string): string {
   if (message.includes("Invalid phone number format")) {
     return "Please enter a valid Australian mobile number.";
   }
-  if (message.includes("already associated with")) {
-    return "This phone number is already linked to another account.";
-  }
   if (
     message.includes("ucat_signup_step") &&
     message.includes("does not exist")
@@ -36,6 +33,16 @@ function dbErrorMessage(message: string): string {
     return message;
   }
   return "Failed to save your details. Please try again.";
+}
+
+function studentWriteErrorResponse(message: string) {
+  const body = message.includes("already associated with")
+    ? {
+        code: "PHONE_NOT_SAVED",
+        error: "We couldn’t save this phone number. Try another number or leave it blank.",
+      }
+    : { error: dbErrorMessage(message) };
+  return NextResponse.json(body, { status: 400 });
 }
 
 function omitSignupStep<T extends { ucat_signup_step?: number }>(
@@ -190,10 +197,7 @@ export async function POST(request: NextRequest) {
 
     if (updateError) {
       console.error("[signup complete] Failed to update student:", updateError);
-      return NextResponse.json(
-        { error: dbErrorMessage(updateError.message) },
-        { status: 400 },
-      );
+      return studentWriteErrorResponse(updateError.message);
     }
     studentId = existing.id;
   } else {
@@ -216,10 +220,7 @@ export async function POST(request: NextRequest) {
 
       if (linkError) {
         console.error("[signup complete] Failed to link student:", linkError);
-        return NextResponse.json(
-          { error: dbErrorMessage(linkError.message) },
-          { status: 400 },
-        );
+        return studentWriteErrorResponse(linkError.message);
       }
       studentId = byEmail.id;
     } else {
@@ -242,10 +243,7 @@ export async function POST(request: NextRequest) {
           "[signup complete] Failed to create student:",
           insertError,
         );
-        return NextResponse.json(
-          { error: dbErrorMessage(insertError.message) },
-          { status: 400 },
-        );
+        return studentWriteErrorResponse(insertError.message);
       }
       studentId = newStudentId;
     }

@@ -10,6 +10,11 @@ import {
 import { cn } from "@/lib/utils";
 import { UCAT_SIGNUP_PRIMARY_ACTION } from "@/lib/ucat-surface-motion";
 import { subscribeToUcatNewsletter } from "@/features/auth/api/newsletter";
+import { navigateAfterAuth } from "@/features/auth/lib/navigate-after-auth";
+import { clearPasswordAuthHandoff } from "@/features/auth/lib/password-auth-handoff";
+import { takePendingLoginEmail } from "@/features/auth/lib/pending-login-email";
+import { pathWithReturnIntent } from "@/features/auth/lib/return-intent";
+import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
 const { typography: typo } = MARKETING_TOKENS;
 
@@ -27,6 +32,7 @@ type SignupCompleteDetailsStepProps = {
   initialFirstName: string;
   initialLastName: string;
   initialPhone: string;
+  returnTo?: string;
   onComplete: (details: {
     email: string;
     pendingEmail: string;
@@ -43,6 +49,7 @@ export function SignupCompleteDetailsStep({
   initialFirstName,
   initialLastName,
   initialPhone,
+  returnTo,
   onComplete,
   error,
   setError,
@@ -51,12 +58,19 @@ export function SignupCompleteDetailsStep({
   const [lastName, setLastName] = useState(initialLastName);
   const [phone, setPhone] = useState(initialPhone);
   const [phoneError, setPhoneError] = useState<string | null>(null);
+  const [phoneConflict, setPhoneConflict] = useState<string | null>(null);
+  const [signInError, setSignInError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isSigningOut, setIsSigningOut] = useState(false);
+  const isBusy = isSubmitting || isSigningOut;
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (isBusy) return;
     setError(null);
     setPhoneError(null);
+    setPhoneConflict(null);
+    setSignInError(null);
 
     if (!firstName.trim() || !lastName.trim()) {
       setError("First name and last name are required.");
@@ -99,8 +113,15 @@ export function SignupCompleteDetailsStep({
         body: JSON.stringify(payload),
       });
 
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = (await res.json().catch(() => ({}))) as {
+        code?: string;
+        error?: string;
+      };
       if (!res.ok) {
+        if (data.code === "PHONE_NOT_SAVED" && data.error) {
+          setPhoneConflict(data.error);
+          return;
+        }
         setError(data.error ?? "Failed to save details. Please try again.");
         return;
       }
@@ -118,6 +139,24 @@ export function SignupCompleteDetailsStep({
       setError("Something went wrong. Please try again.");
     } finally {
       setIsSubmitting(false);
+    }
+  }
+
+  async function handleSignIn() {
+    setSignInError(null);
+    setIsSigningOut(true);
+    try {
+      const { error } = await getSupabaseBrowserClient().auth.signOut({
+        scope: "local",
+      });
+      if (error) throw error;
+
+      clearPasswordAuthHandoff();
+      takePendingLoginEmail();
+      navigateAfterAuth(pathWithReturnIntent("/login", returnTo));
+    } catch {
+      setSignInError("Couldn’t open sign-in. Please try again.");
+      setIsSigningOut(false);
     }
   }
 
@@ -142,7 +181,7 @@ export function SignupCompleteDetailsStep({
             value={firstName}
             onChange={(e) => setFirstName(e.target.value)}
             placeholder="Jane"
-            disabled={isSubmitting}
+            disabled={isBusy}
             className={`w-full rounded-xl border border-border bg-background/70 px-4 py-3 text-foreground placeholder:text-muted-foreground/60 outline-none transition-[border-color,box-shadow] duration-200 focus:border-primary/50 focus:ring-2 focus:ring-primary/20 disabled:opacity-50 dark:focus:border-accent/50 dark:focus:ring-accent/20 ${typo.secondarySans}`}
           />
         </div>
@@ -161,7 +200,7 @@ export function SignupCompleteDetailsStep({
             value={lastName}
             onChange={(e) => setLastName(e.target.value)}
             placeholder="Smith"
-            disabled={isSubmitting}
+            disabled={isBusy}
             className={`w-full rounded-xl border border-border bg-background/70 px-4 py-3 text-foreground placeholder:text-muted-foreground/60 outline-none transition-[border-color,box-shadow] duration-200 focus:border-primary/50 focus:ring-2 focus:ring-primary/20 disabled:opacity-50 dark:focus:border-accent/50 dark:focus:ring-accent/20 ${typo.secondarySans}`}
           />
         </div>
@@ -181,7 +220,7 @@ export function SignupCompleteDetailsStep({
           autoComplete="email"
           value={confirmedEmail}
           readOnly
-          disabled={isSubmitting}
+          disabled={isBusy}
           className={`w-full cursor-not-allowed rounded-xl border border-border bg-muted/60 px-4 py-3 text-muted-foreground outline-none disabled:opacity-50 ${typo.secondarySans}`}
         />
         <p className={`text-xs text-muted-foreground ${typo.secondarySans}`}>
@@ -198,17 +237,56 @@ export function SignupCompleteDetailsStep({
           Phone <span className="text-muted-foreground">(optional)</span>
         </label>
         <PhoneInput
+          id="complete-phone"
           value={phone}
           onChange={(value) => {
+            if (value === phone) return;
             setPhone(value);
-            if (phoneError) setPhoneError(null);
+            setPhoneError(null);
+            setPhoneConflict(null);
+            setSignInError(null);
           }}
           placeholder="4xx xxx xxx"
-          disabled={isSubmitting}
+          disabled={isBusy}
           error={phoneError ?? undefined}
           countrySelectClassName={signupPhoneCountryClassName}
           className={cn(signupPhoneInputClassName, typo.secondarySans)}
         />
+        {phoneConflict ? (
+          <div className={cn("space-y-2 text-sm", typo.secondarySans)}>
+            <p role="alert" className="text-destructive">
+              {phoneConflict}
+            </p>
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={(event) => {
+                event.currentTarget.form
+                  ?.querySelector<HTMLInputElement>("#complete-phone")
+                  ?.focus();
+              }}
+              className="font-medium text-primary underline underline-offset-2 disabled:opacity-50"
+            >
+              Edit phone number
+            </button>
+            <p className="text-muted-foreground">
+              Already have an account?{" "}
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => void handleSignIn()}
+                className="font-medium text-primary underline underline-offset-2 disabled:opacity-50"
+              >
+                {isSigningOut ? "Opening sign-in…" : "Sign in"}
+              </button>
+            </p>
+            {signInError ? (
+              <p role="alert" className="text-destructive">
+                {signInError}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
       {error ? (
@@ -221,7 +299,7 @@ export function SignupCompleteDetailsStep({
 
       <button
         type="submit"
-        disabled={isSubmitting}
+        disabled={isBusy}
         className={cn(UCAT_SIGNUP_PRIMARY_ACTION, typo.headingSans)}
       >
         {isSubmitting ? "Saving…" : "Next"}
