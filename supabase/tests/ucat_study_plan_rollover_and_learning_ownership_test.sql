@@ -1,6 +1,6 @@
 BEGIN;
 SET LOCAL TIME ZONE 'Australia/Adelaide';
-SELECT plan(14);
+SELECT plan(18);
 
 CREATE TEMP TABLE chosen_lesson AS
 SELECT id
@@ -179,6 +179,68 @@ SELECT is(
   ),
   FALSE,
   'reconciliation ignores a task that was replaced before ownership was claimed'
+);
+
+SELECT public.start_ucat_learning_module(
+  '10000000-0000-0000-0000-000000000002',
+  (SELECT id FROM chosen_lesson),
+  'ec000000-0000-4000-8000-000000000001'
+);
+
+UPDATE public.ucat_student_learning_module_progress
+SET completion_percent = 50
+WHERE student_id = '10000000-0000-0000-0000-000000000002'
+  AND learning_module_id = (SELECT id FROM chosen_lesson);
+
+UPDATE public.ucat_student_study_plan_generations
+SET superseded_at = now()
+WHERE id = 'eb000000-0000-4000-8000-000000000001';
+
+CREATE TEMP TABLE progress_before_catalog_revisit AS
+SELECT to_jsonb(progress) AS snapshot
+FROM public.ucat_student_learning_module_progress progress
+WHERE student_id = '10000000-0000-0000-0000-000000000002'
+  AND learning_module_id = (SELECT id FROM chosen_lesson);
+
+CREATE TEMP TABLE task_before_catalog_revisit AS
+SELECT to_jsonb(task) AS snapshot
+FROM public.ucat_student_study_plan_tasks task
+WHERE id = 'ec000000-0000-4000-8000-000000000001';
+
+SELECT is(
+  public.start_ucat_learning_module(
+    '10000000-0000-0000-0000-000000000002',
+    (SELECT id FROM chosen_lesson),
+    NULL
+  ),
+  '{"status":"started","created":false}'::JSONB,
+  'Learn resumes incomplete progress from a superseded generation'
+);
+
+SELECT is(
+  (SELECT to_jsonb(progress) FROM public.ucat_student_learning_module_progress progress
+   WHERE student_id = '10000000-0000-0000-0000-000000000002'
+     AND learning_module_id = (SELECT id FROM chosen_lesson)),
+  (SELECT snapshot FROM progress_before_catalog_revisit),
+  'the independent resume preserves saved progress and historical task ownership'
+);
+
+SELECT is(
+  (SELECT to_jsonb(task) FROM public.ucat_student_study_plan_tasks task
+   WHERE id = 'ec000000-0000-4000-8000-000000000001'),
+  (SELECT snapshot FROM task_before_catalog_revisit),
+  'the independent resume leaves the historical task unchanged'
+);
+
+SELECT throws_ok(
+  $$SELECT public.start_ucat_learning_module(
+    '10000000-0000-0000-0000-000000000002',
+    (SELECT id FROM chosen_lesson),
+    'ec000000-0000-4000-8000-000000000001'
+  )$$,
+  '22023',
+  'invalid_study_plan_learning_task',
+  'explicit launches from the superseded generation remain rejected'
 );
 
 DELETE FROM public.ucat_student_study_plan_generations
