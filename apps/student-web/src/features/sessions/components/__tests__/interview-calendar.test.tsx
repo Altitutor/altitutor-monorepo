@@ -2,7 +2,7 @@ import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { format, startOfWeek, endOfWeek } from "date-fns";
-import type { StudentInterviewRoundSummary } from "@altitutor/shared";
+import { schedulingDateKey, schedulingDayBounds, type StudentInterviewRoundSummary } from "@altitutor/shared";
 import { StudentTodaySessionsCalendarView } from "../StudentTodaySessionsCalendarView";
 import { StudentSessionsCalendarView } from "../StudentSessionsCalendarView";
 import { useAuthStore } from "@/shared/lib/supabase/auth";
@@ -12,6 +12,8 @@ function seedRounds(client: QueryClient, rounds: unknown[]) {
   client.setQueryData(["interviews", "rounds", undefined, "current"], { rounds, history: [] });
   client.setQueryData(["interviews", "rounds", undefined, "history", "[]"], []);
 }
+
+const venueTimezone = "Australia/Adelaide";
 
 Object.assign(globalThis, { React });
 jest.mock("next/navigation", () => ({
@@ -23,7 +25,8 @@ it("shows the student their online interview and links to its guarded room", () 
   const client = new QueryClient({
     defaultOptions: { queries: { staleTime: Infinity, retry: false } },
   });
-  const today = new Date(new Date().setHours(10, 0, 0, 0));
+  const date = schedulingDateKey(new Date(), venueTimezone);
+  const today = new Date(Date.parse(schedulingDayBounds(date, venueTimezone).start) + 10 * 60 * 60_000);
   client.setQueryData(
     [
       "student",
@@ -95,7 +98,8 @@ function renderToday(overrides: Partial<StudentInterviewRoundSummary>, hasAccess
   const client = new QueryClient({
     defaultOptions: { queries: { staleTime: Infinity, retry: false } },
   });
-  const today = new Date(new Date().setHours(23, 40, 0, 0));
+  const date = "2026-10-28";
+  const today = new Date(Date.parse(schedulingDayBounds(date, venueTimezone).end) - 20 * 60_000);
   client.setQueryData(["interviews", "access", undefined], { hasAccess });
   seedRounds(client, [
       {
@@ -117,7 +121,7 @@ function renderToday(overrides: Partial<StudentInterviewRoundSummary>, hasAccess
   const view = render(
     <QueryClientProvider client={client}>
       <StudentTodaySessionsCalendarView
-        date={format(today, "yyyy-MM-dd")}
+        date={date}
         sessions={[]}
       />
     </QueryClientProvider>,

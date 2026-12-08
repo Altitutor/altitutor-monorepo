@@ -39,6 +39,9 @@ importers:
       '@altitutor/shared':
         specifier: workspace:*
         version: link:packages/shared
+      '@altitutor/ucat-response-contract':
+        specifier: workspace:*
+        version: link:packages/ucat-response-contract
       '@typescript-eslint/eslint-plugin':
         specifier: ^8.72.1
         version: 8.72.1(@typescript-eslint/parser@8.72.1(eslint@10.13.0(jiti@1.21.7)(supports-color@8.1.1))(supports-color@8.1.1)(typescript@6.0.3))(eslint@10.13.0(jiti@1.21.7)(supports-color@8.1.1))(supports-color@8.1.1)(typescript@6.0.3)
@@ -533,9 +536,6 @@ importers:
       '@altitutor/shared':
         specifier: workspace:*
         version: file:packages/shared(@opentelemetry/api@1.9.1)(react@19.2.3)
-      '@altitutor/ucat-response-contract':
-        specifier: workspace:*
-        version: link:../../packages/ucat-response-contract
       '@expo/dom-webview':
         specifier: ~57.0.1
         version: 57.0.1(expo@57.0.25)(react-native@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.2.15)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3)
@@ -963,9 +963,6 @@ importers:
       '@altitutor/shared':
         specifier: workspace:*
         version: file:packages/shared(@opentelemetry/api@1.9.1)(react@19.2.3)
-      '@altitutor/ucat-response-contract':
-        specifier: workspace:*
-        version: link:../../packages/ucat-response-contract
       '@expo/ui':
         specifier: ~57.0.20
         version: 57.0.20(@babel/core@7.29.7(supports-color@8.1.1))(@types/react-dom@19.2.3(@types/react@19.2.15))(@types/react@19.2.15)(expo@57.0.25)(react-dom@19.2.3(react@19.2.3))(react-native-worklets@0.10.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(react-native@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.2.15)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3)(supports-color@8.1.1))(react-native@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.2.15)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3)
