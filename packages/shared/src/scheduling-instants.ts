@@ -33,3 +33,47 @@ export function possibleSchedulingInstants(wallTime: WallTime, timezone: string)
 export function schedulingUtcOffset(instant: string, timezone: string): string {
   return Temporal.Instant.from(instant).toZonedDateTimeISO(timezone).offset;
 }
+
+/** Calendar dates are wall dates in the display timezone. */
+export function schedulingDayBounds(date: string, timezone: string) {
+  const day = Temporal.PlainDate.from(date);
+  const start = day.toZonedDateTime(timezone).toInstant();
+  const next = day.add({ days: 1 }).toZonedDateTime(timezone).toInstant();
+  return {
+    start: start.toString({ fractionalSecondDigits: 3 }),
+    end: next.toString({ fractionalSecondDigits: 3 }),
+  };
+}
+
+export function schedulingMinutes(instant: string, timezone: string): number {
+  const date = new Date(instant);
+  if (!Number.isFinite(date.getTime())) return 0;
+  const time = Temporal.Instant.from(date.toISOString()).toZonedDateTimeISO(timezone);
+  return time.hour * 60 + time.minute;
+}
+
+export function schedulingRangeLabel(start: string, end: string, timezone: string, showDate = false): string {
+  const from = new Date(start);
+  const to = new Date(end);
+  if (!Number.isFinite(from.getTime()) || !Number.isFinite(to.getTime()) || to < from) return '';
+  const crossesDate = wallTimeOf(from.toISOString(), timezone).date !== wallTimeOf(to.toISOString(), timezone).date;
+  return new Intl.DateTimeFormat('en-AU', {
+    timeZone: timezone,
+    ...(showDate || crossesDate ? { weekday: 'short', month: 'short', day: 'numeric' } : {}),
+    hour: 'numeric',
+    minute: '2-digit',
+  }).formatRange(from, to);
+}
+
+export function schedulingCalendarSegment(start: string, end: string, date: string, timezone: string) {
+  const bounds = schedulingDayBounds(date, timezone);
+  const from = Date.parse(start);
+  const to = Date.parse(end);
+  const dayStart = Date.parse(bounds.start);
+  const dayEnd = Date.parse(bounds.end);
+  if (!(from < dayEnd && to > dayStart && from < to)) return null;
+
+  const startMinutes = from <= dayStart ? 0 : schedulingMinutes(start, timezone);
+  const endMinutes = to >= dayEnd ? 1440 : schedulingMinutes(end, timezone);
+  return { startMinutes, endMinutes: Math.max(startMinutes + 1, endMinutes) };
+}

@@ -26,6 +26,7 @@ export interface UseSessionsTableProps {
   exhaustPages?: boolean;
   rangeStart?: string;
   rangeEnd?: string;
+  timezone?: string;
   hideStudentFilter?: boolean;
   initialStudentFilters?: string[];
   onResetDates?: () => void;
@@ -89,6 +90,7 @@ export function useSessionsTable({
   exhaustPages = false,
   rangeStart,
   rangeEnd,
+  timezone,
   hideStudentFilter = false,
   initialStudentFilters = [],
   studentSearchQuery = '',
@@ -157,6 +159,7 @@ export function useSessionsTable({
   } = useSessionsWithDetails({
     rangeStart: effectiveRangeStart || undefined,
     rangeEnd: effectiveRangeEnd || undefined,
+    timezone,
     includeInactive: filters.reconciliation?.includes('billing-adjustments') === true,
     search: search,
     studentId: apiStudentId,

@@ -17,7 +17,7 @@ import { Input } from '@altitutor/ui';
 import { Loader2, CheckCircle2 } from 'lucide-react';
 import { useToast } from '@altitutor/ui';
 import { authApi } from '@/features/auth/api';
-import { CalendarTimezoneSettings } from '@/features/scheduling/components/CalendarTimezoneSettings';
+import { CalendarTimezoneSettings } from '@altitutor/ui';
 import type { Tables } from '@altitutor/shared';
 
 type StaffProfile = Tables<'staff'>;

@@ -1,8 +1,8 @@
 'use client';
 
 import { useQueryClient } from '@tanstack/react-query';
-import { calendarTimezoneQueryKey, updateCalendarTimezone, useCalendarTimezone } from '../hooks/useCalendarTimezone';
-import { TimezoneSettingForm } from './TimezoneSettingForm';
+import { calendarTimezoneQueryKey, updateCalendarTimezone, updateCalendarTimezonesCache, useCalendarTimezone } from '../hooks/use-calendar-timezone';
+import { TimezoneSettingForm } from './timezone-setting-form';
 
 export function CalendarTimezoneSettings() {
   const queryClient = useQueryClient();
@@ -15,13 +15,14 @@ export function CalendarTimezoneSettings() {
     <TimezoneSettingForm
       current={current}
       label="Your calendar timezone"
-      description="Show scheduled events in your preferred timezone in Admin."
+      description="Show scheduled events in your preferred timezone."
       saveLabel="Save calendar timezone"
       successMessage="Calendar timezone saved."
       allowVenueDefault
       onSave={async (timezone) => {
         const saved = await updateCalendarTimezone(timezone);
-        queryClient.setQueryData(calendarTimezoneQueryKey, saved);
+        queryClient.setQueryData(calendarTimezoneQueryKey,
+          (cached: Parameters<typeof updateCalendarTimezonesCache>[0]) => updateCalendarTimezonesCache(cached, { calendarTimezone: saved }));
       }}
     />
   );

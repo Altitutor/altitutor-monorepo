@@ -24,6 +24,7 @@ export * from "./notifications/student";
 export * from "./utils/quick-filters";
 export * from "./utils/session-format";
 export * from "./utils/scheduling-timezone";
+export { schedulingCalendarSegment, schedulingDayBounds, schedulingMinutes, schedulingRangeLabel } from "./scheduling-instants";
 export * from "./utils/ilike";
 export * from "./utils/development-server-url";
 export * from "./utils/focus";

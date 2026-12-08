@@ -2,8 +2,8 @@
 
 import { useRef, useState } from 'react';
 import { format } from 'date-fns';
-import { Alert, AlertDescription, Button, useToast } from '@altitutor/ui';
-import type { Tables } from '@altitutor/shared';
+import { Alert, AlertDescription, Button, useCalendarTimezones, useToast } from '@altitutor/ui';
+import { schedulingDateKey, type Tables } from '@altitutor/shared';
 import { Loader2, X } from 'lucide-react';
 import { AdminDialogShell } from '@/shared/components/dialog-shell';
 import { StudentCard } from '@/shared/components/StudentCard';
@@ -19,8 +19,8 @@ interface AddToHomeworkHelpDialogProps {
   student: Tables<'students'>;
 }
 
-function startOfWeek() {
-  const date = new Date();
+function startOfWeek(timezone: string) {
+  const date = new Date(`${schedulingDateKey(new Date(), timezone)}T12:00:00`);
   date.setDate(date.getDate() - ((date.getDay() + 6) % 7));
   date.setHours(0, 0, 0, 0);
   return date;
@@ -32,8 +32,10 @@ export function AddToHomeworkHelpDialog(props: AddToHomeworkHelpDialogProps) {
 }
 
 function HomeworkHelpWizard({ onClose, student }: AddToHomeworkHelpDialogProps) {
-  const [weekStart, setWeekStart] = useState(startOfWeek);
-  const [firstWeek] = useState(startOfWeek);
+  const { timezone } = useCalendarTimezones();
+  const [selectedWeek, setWeekStart] = useState<Date | null>(null);
+  const firstWeek = startOfWeek(timezone);
+  const weekStart = selectedWeek ?? firstWeek;
   const [selected, setSelected] = useState<Map<string, Tables<'sessions'>>>(new Map());
   const [step, setStep] = useState<'select' | 'review'>('select');
   const [isSaving, setIsSaving] = useState(false);
@@ -47,6 +49,7 @@ function HomeworkHelpWizard({ onClose, student }: AddToHomeworkHelpDialogProps) 
     types: ['HOMEWORK_HELP'],
     rangeStart: format(weekStart, 'yyyy-MM-dd'),
     rangeEnd: format(weekEnd, 'yyyy-MM-dd'),
+    timezone,
     orderBy: 'start_at',
     ascending: true,
   });
@@ -80,10 +83,10 @@ function HomeworkHelpWizard({ onClose, student }: AddToHomeworkHelpDialogProps) 
     setError('');
     try {
       // Recheck availability before adding, including changes made since review.
-      const first = format(new Date(selectedSessions[0].start_at!), 'yyyy-MM-dd');
+      const first = schedulingDateKey(new Date(selectedSessions[0].start_at!), timezone);
       const last = new Date(selectedSessions[selectedSessions.length - 1].start_at!);
       const fresh = await sessionsApi.getAllSessionsWithDetails({
-        types: ['HOMEWORK_HELP'], rangeStart: first, rangeEnd: format(last, 'yyyy-MM-dd'),
+        types: ['HOMEWORK_HELP'], rangeStart: first, rangeEnd: schedulingDateKey(last, timezone), timezone,
       });
       const completed = new Set<string>();
       const failures: string[] = [];

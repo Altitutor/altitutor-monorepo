@@ -1,5 +1,7 @@
 'use client';
 
+import { CalendarEventTimes, type CalendarTimezones } from '@altitutor/ui';
+
 import React, { useState, useEffect } from 'react';
 import { Users } from 'lucide-react';
 import {
@@ -44,6 +46,7 @@ interface StudentSessionsCardProps {
   /** When set, prepended inline on the same row as the time (e.g. dashboard cards). */
   dateLabel?: string | null;
   onClick?: () => void;
+  timezones?: CalendarTimezones;
   isCalendarView?: boolean;
   cardHeight?: number;
   cardWidth?: number;
@@ -57,6 +60,7 @@ export function StudentSessionsCard({
   students = [],
   dateLabel,
   onClick,
+  timezones,
   isCalendarView = false,
   cardHeight,
   cardWidth,
@@ -143,7 +147,7 @@ export function StudentSessionsCard({
       }
       className={cn(
         'relative h-full w-full overflow-hidden rounded-xl border-0 bg-card shadow-[0_6px_24px_rgb(0,0,0,0.05)] transition-all duration-300 ease-out dark:shadow-[0_6px_24px_rgb(0,0,0,0.35)]',
-        shouldUseCompact ? 'p-1.5' : 'p-3',
+        isCalendarView && timezones ? 'px-1.5 py-0.5' : shouldUseCompact ? 'p-1.5' : 'p-3',
         defaultBorderClass,
         onClick ? cn('group cursor-pointer hover:bg-muted/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring', clickableCardHoverCn) : '',
         isGreyedOut && 'opacity-50',
@@ -182,17 +186,21 @@ export function StudentSessionsCard({
                   </TooltipProvider>
                 )}
               </div>
-              <p className="mt-1 truncate text-xs text-muted-foreground">
-                {isCalendarView ? (
-                  formatSessionType(session.session_type)
-                ) : (
-                  <>
-                    {dateLabel ? `${dateLabel} · ` : ''}
-                    {timeRange}
-                    {formatSessionType(session.session_type) && ` • ${formatSessionType(session.session_type)}`}
-                  </>
-                )}
-              </p>
+              {isCalendarView && timezones && session.start_at && session.end_at ? (
+                <CalendarEventTimes start={session.start_at} end={session.end_at} timezones={timezones} />
+              ) : (
+                <p className="mt-1 truncate text-xs text-muted-foreground">
+                  {isCalendarView ? (
+                    formatSessionType(session.session_type)
+                  ) : (
+                    <>
+                      {dateLabel ? `${dateLabel} · ` : ''}
+                      {timeRange}
+                      {formatSessionType(session.session_type) && ` • ${formatSessionType(session.session_type)}`}
+                    </>
+                  )}
+                </p>
+              )}
             </div>
             {onClick && !shouldUseCompact ? <ClickableCardRevealChevron size="sm" /> : null}
           </div>

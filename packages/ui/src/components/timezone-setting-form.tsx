@@ -2,7 +2,10 @@
 
 import { useMutation } from '@tanstack/react-query';
 import { useId, useState } from 'react';
-import { Button, Label, SearchableSelect, SearchableSelectFieldTrigger } from '@altitutor/ui';
+import { Button } from './button';
+import { Label } from './label';
+import { SearchableSelect } from './searchable-select';
+import { SearchableSelectFieldTrigger } from './searchable-select-field-trigger';
 
 const supportedTimezones = [...Intl.supportedValuesOf('timeZone'), 'UTC'];
 const timezoneLabel = (timezone: string) => timezone.replaceAll('_', ' ');

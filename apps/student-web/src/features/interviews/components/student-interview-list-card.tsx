@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import Link from "next/link";
 import type { LucideIcon } from "lucide-react";
 import { ClickableCardIcon, ClickableCardRevealChevron, clickableCardFocusRingCn, clickableCardHoverCn } from "@altitutor/ui";
@@ -6,7 +7,7 @@ import { studentCardCn } from "@/shared/lib/student-visual";
 type CardAction = { href: string; onClick?: never } | { href?: never; onClick: () => void };
 
 export function StudentInterviewListCard({ href, onClick, icon, title, description }: {
-  icon: LucideIcon; title: string; description: string;
+  icon: LucideIcon; title: string; description: ReactNode;
 } & CardAction) {
   const className = studentCardCn(
     "group flex w-full items-center gap-4 p-5 text-left",

@@ -3,7 +3,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { getSupabaseClient } from '@/shared/lib/supabase/client';
 import { useVenueTimezone, venueTimezoneQueryKey } from '../hooks/useVenueTimezone';
-import { TimezoneSettingForm } from './TimezoneSettingForm';
+import { calendarTimezoneQueryKey, TimezoneSettingForm, updateCalendarTimezonesCache } from '@altitutor/ui';
 
 export function VenueTimezoneSettings() {
   const queryClient = useQueryClient();
@@ -27,6 +27,9 @@ export function VenueTimezoneSettings() {
         : 'Unable to save the venue timezone.');
     }
     queryClient.setQueryData(venueTimezoneQueryKey, data.venue_timezone);
+    const venueTimezone = data.venue_timezone;
+    if (venueTimezone) queryClient.setQueryData(calendarTimezoneQueryKey,
+      (cached: Parameters<typeof updateCalendarTimezonesCache>[0]) => updateCalendarTimezonesCache(cached, { venueTimezone }));
   };
 
   return (

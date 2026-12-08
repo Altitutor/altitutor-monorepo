@@ -2,7 +2,7 @@
 
 import React, { useState, type ReactNode } from "react";
 import Link from "next/link";
-import { format, isSameDay } from "date-fns";
+import { format } from "date-fns";
 import { MapPin, Video } from "lucide-react";
 import {
   Badge,
@@ -15,11 +15,13 @@ import {
   SheetTitle,
   InterviewRoundCalendarCard,
   TimedCalendar,
+  CalendarEventTimes,
+  type CalendarTimezones,
+  useCalendarTimezones,
 } from "@altitutor/ui";
-import { formatSessionDate, formatSessionTimeRangeForDisplay, type StudentInterviewRoundSummary } from "@altitutor/shared";
+import { schedulingDateKey, schedulingDayBounds, type StudentInterviewRoundSummary } from "@altitutor/shared";
 import { studentModalHairline, studentModalShell } from "@/shared/lib/student-visual";
 import { cn } from "@/shared/utils";
-import { formatTime } from "@/shared/utils/datetime";
 import type { StudentSessionWithStaff } from "@/shared/api/sessions";
 import { StudentSessionsCard } from "@/features/sessions/components/StudentSessionsCard";
 import { StudentInterviewListCard } from "./student-interview-list-card";
@@ -32,11 +34,6 @@ type Entry =
 
 function isMedicineInterviewSession(session: StudentSessionWithStaff) {
   return session.subject_name?.trim().toLowerCase() === "medicine interview";
-}
-
-function roundTime(round: StudentInterviewRoundSummary) {
-  const start = round.startedAt ?? round.scheduledAt;
-  return start ? format(new Date(start), "h:mm a") : "Start when your tutor is ready";
 }
 
 function roundAction(round: StudentInterviewRoundSummary) {
@@ -63,13 +60,15 @@ export function StudentInterviewCalendar({
   interviewsOnly?: boolean;
   calendarControls?: ReactNode;
 }) {
+  const timezones = useCalendarTimezones();
+  const { timezone } = timezones;
   const query = useInterviewCalendarRounds();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const round = query.data?.find((r) => r.id === selectedId);
   const today = new Date();
   const todayRounds = interviewsOnly ? (query.data ?? []).filter((item) => {
     const date = item.startedAt ?? item.scheduledAt;
-    return date ? isSameDay(new Date(date), today) : item.phase !== "completed";
+    return date ? schedulingDateKey(new Date(date), timezone) === schedulingDateKey(today, timezone) : item.phase !== "completed";
   }) : [];
   const calendarRounds = (query.data ?? []).filter((item) => !interviewsOnly || item.phase !== "completed");
   const calendarSessions = interviewsOnly ? sessions.filter(isMedicineInterviewSession) : sessions;
@@ -101,11 +100,10 @@ export function StudentInterviewCalendar({
     }),
   ];
   const hasVisibleEvents = dates.some((date) => {
-    const start = new Date(date).setHours(0, 0, 0, 0);
-    const end = new Date(date).setHours(24, 0, 0, 0);
+    const { start, end } = schedulingDayBounds(format(date, "yyyy-MM-dd"), timezone);
     return events.some(
       (event) =>
-        Date.parse(event.startAt) < end && Date.parse(event.endAt) > start,
+        Date.parse(event.startAt) < Date.parse(end) && Date.parse(event.endAt) > Date.parse(start),
     );
   });
   if (
@@ -124,10 +122,11 @@ export function StudentInterviewCalendar({
       {todayRounds.length > 0 && (
         <section className="space-y-3" aria-label="Today’s mock interviews">
           {todayRounds.map((item) => {
+            const start = item.startedAt ?? item.scheduledAt;
             const props = {
               icon: item.delivery === "online" ? Video : MapPin,
               title: item.name,
-              description: roundTime(item) + " · " + roundAction(item),
+              description: start ? <><CalendarEventTimes start={start} end={interviewEnd(item, start)} timezones={timezones} />{roundAction(item)}</> : "Start when your tutor is ready",
             };
             const href = item.phase === "completed" ? item.hasReleasedResults && interviewResultsHref(item.id) :
               item.delivery === "online" && interviewRoomHref(item.id);
@@ -153,12 +152,14 @@ export function StudentInterviewCalendar({
       )}
       <TimedCalendar<Entry>
         dates={dates}
+        timezone={timezone}
         events={events}
         renderEvent={(entry, size) =>
           entry.kind === "round" ? (
             <InterviewRoundCalendarCard
               name={entry.round.name}
               tooltipRange={entry}
+              timezones={timezones}
               onClick={() => setSelectedId(entry.round.id)}
             />
           ) : (
@@ -166,6 +167,7 @@ export function StudentInterviewCalendar({
               session={entry.session}
               staff={entry.session.staff}
               students={entry.session.students}
+              timezones={timezones}
               isCalendarView
               cardHeight={size.height}
               cardWidth={size.width}
@@ -187,7 +189,7 @@ export function StudentInterviewCalendar({
                 <SheetTitle>Interview Details</SheetTitle>
                 <SheetDescription className="text-lg font-medium">{round.name}</SheetDescription>
               </SheetHeader>
-              <InterviewSheetInformation round={round} />
+              <InterviewSheetInformation round={round} timezones={timezones} />
               <div className={cn(studentModalHairline, "my-6")} />
               {round.phase === "completed" ? (
                 round.hasReleasedResults ? (
@@ -208,15 +210,15 @@ export function StudentInterviewCalendar({
   );
 }
 
-function InterviewSheetInformation({ round }: { round: StudentInterviewRoundSummary }) {
+function InterviewSheetInformation({ round, timezones }: { round: StudentInterviewRoundSummary; timezones: CalendarTimezones }) {
   const start = round.scheduledAt ?? round.startedAt;
   const end = start ? interviewEnd(round, start) : null;
   return (
     <section className="space-y-4">
       <h3 className="text-2xl font-semibold">Interview Information</h3>
       <SessionInfoGrid
-        day={start ? formatSessionDate(start) : "—"}
-        time={formatSessionTimeRangeForDisplay({ start_at: start, end_at: end }, formatTime)}
+        day={start ? new Intl.DateTimeFormat("en-AU", { dateStyle: "full", timeZone: timezones.timezone }).format(new Date(start)) : "—"}
+        time={start && end ? <CalendarEventTimes start={start} end={end} timezones={timezones} /> : "—"}
         timeSubline={round.scheduledAt && <span className="text-xs text-muted-foreground">Estimated duration</span>}
         subjectNode={<Badge variant="secondary">Medicine Interview</Badge>}
       />

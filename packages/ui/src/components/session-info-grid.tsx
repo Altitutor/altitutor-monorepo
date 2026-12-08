@@ -4,7 +4,7 @@ export interface SessionInfoGridProps {
   /** Day display (e.g. "Friday 24/10/2025" or "—") */
   day: React.ReactNode;
   /** Time range display (e.g. "2:00 PM - 4:00 PM" or "—") */
-  time: string;
+  time: React.ReactNode;
   /** Optional line under time (e.g. session type badge) */
   timeSubline?: React.ReactNode;
   /** Subject cell content (e.g. Badge or "—"). Omit to hide Subject row. */

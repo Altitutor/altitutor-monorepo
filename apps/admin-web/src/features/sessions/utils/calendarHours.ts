@@ -1,11 +1,14 @@
-import { adelaideTimeToMinutes } from "@/shared/utils/datetime";
-import { utcToAdelaideDate } from "@/features/bookings/utils/dateTimeHelpers";
+import { DEFAULT_VENUE_TIMEZONE, schedulingDateKey, schedulingMinutes } from "@altitutor/shared";
+
+export function calendarEndMinutes(start: string, end: string, timezone: string) {
+  if (!end) return 0;
+  return start && schedulingDateKey(new Date(end), timezone) > schedulingDateKey(new Date(start), timezone)
+    ? 24 * 60
+    : schedulingMinutes(end, timezone);
+}
 
 export function adelaideCalendarEndMinutes(start: string, end: string) {
-  if (!end) return 0;
-  return start && utcToAdelaideDate(end) > utcToAdelaideDate(start)
-    ? 24 * 60
-    : adelaideTimeToMinutes(end);
+  return calendarEndMinutes(start, end, DEFAULT_VENUE_TIMEZONE);
 }
 
 export function calendarHours(
@@ -32,9 +35,9 @@ export function calendarHours(
   };
 }
 
-export function sessionCalendarHours(sessions: Array<{ start_at: string | null; end_at: string | null }>) {
+export function sessionCalendarHours(sessions: Array<{ start_at: string | null; end_at: string | null }>, timezone = DEFAULT_VENUE_TIMEZONE) {
   return calendarHours(sessions.map(({ start_at, end_at }) => ({
-    startMinutes: start_at ? adelaideTimeToMinutes(start_at) : undefined,
-    endMinutes: end_at ? adelaideCalendarEndMinutes(start_at ?? "", end_at) : undefined,
+    startMinutes: start_at ? schedulingMinutes(start_at, timezone) : undefined,
+    endMinutes: end_at ? calendarEndMinutes(start_at ?? "", end_at, timezone) : undefined,
   })));
 }

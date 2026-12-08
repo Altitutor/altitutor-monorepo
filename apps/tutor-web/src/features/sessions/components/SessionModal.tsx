@@ -1,5 +1,7 @@
 'use client';
 
+import { CalendarEventTimes, useCalendarTimezones } from '@altitutor/ui';
+
 import { SessionLessonPlanEditor } from './SessionLessonPlanEditor';
 import { useEffect } from 'react';
 import { useSharedLessonDocuments } from '../hooks/useSharedLessonDocuments';
@@ -25,7 +27,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@altitutor/ui';
-import { getSessionTitle, formatSessionDate } from '../utils/session-helpers';
+import { getSessionTitle } from '../utils/session-helpers';
 import { formatSessionTimeRangeForDisplay, hasSessionStarted } from '@altitutor/shared';
 import { AttendanceCell } from './AttendanceCell';
 import { formatSubjectDisplay, getSubjectColorStyle } from '@/shared/utils';
@@ -93,6 +95,7 @@ export function SessionModal({
   currentStaffIdForNotes,
   refreshTrigger,
 }: SessionModalProps) {
+  const timezones = useCalendarTimezones(isOpen);
   const sharedDocuments = useSharedLessonDocuments(sessionId, isOpen);
   const { data: notesData } = useSessionNotes(sessionId || '');
 
@@ -171,8 +174,8 @@ export function SessionModal({
             <div>
               <h3 className="text-lg font-semibold mb-4">Session Information</h3>
               <SessionInfoGrid
-                day={session.start_at ? formatSessionDate(session.start_at) : '—'}
-                time={formatSessionTimeRangeForDisplay(session, formatTime)}
+                day={session.start_at ? new Intl.DateTimeFormat("en-AU", { dateStyle: "full", timeZone: timezones.timezone }).format(new Date(session.start_at)) : "—"}
+                time={session.start_at && session.end_at ? <CalendarEventTimes start={session.start_at} end={session.end_at} timezones={timezones} /> : formatSessionTimeRangeForDisplay(session, formatTime)}
                 {...(isCheckIn
                   ? {}
                   : {

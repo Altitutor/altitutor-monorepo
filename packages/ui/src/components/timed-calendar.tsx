@@ -1,8 +1,9 @@
 "use client";
 
 import React from "react";
+import { schedulingDateKey, schedulingDayBounds, schedulingMinutes } from "@altitutor/shared";
 import { layoutCalendarColumns } from "../lib/calendar-layout";
-import { format, isSameDay, startOfDay, addDays } from "date-fns";
+import { format, startOfDay, addDays } from "date-fns";
 
 export interface TimedCalendarEvent<T> {
   id: string;
@@ -16,19 +17,27 @@ export function TimedCalendar<T>({
   dates,
   events,
   renderEvent,
+  timezone,
 }: {
   dates: Date[];
+  timezone?: string;
   events: TimedCalendarEvent<T>[];
   renderEvent: (
     value: T,
     size: { height: number; width: number },
   ) => React.ReactNode;
 }) {
+  const minutes = (date: Date) => timezone
+    ? schedulingMinutes(date.toISOString(), timezone)
+    : date.getHours() * 60 + date.getMinutes();
   const days = dates.map((date) => {
-    const start = startOfDay(date).getTime();
-    const end = addDays(startOfDay(date), 1).getTime();
+    const key = format(date, "yyyy-MM-dd");
+    const bounds = timezone ? schedulingDayBounds(key, timezone) : null;
+    const start = bounds ? Date.parse(bounds.start) : startOfDay(date).getTime();
+    const end = bounds ? Date.parse(bounds.end) : addDays(startOfDay(date), 1).getTime();
     return {
       date,
+      key,
       entries: events
         .flatMap((event) => {
           const from = Date.parse(event.startAt);
@@ -46,11 +55,11 @@ export function TimedCalendar<T>({
           return [
             {
               event,
-              start: clippedStart.getHours() * 60 + clippedStart.getMinutes(),
+              start: minutes(clippedStart),
               end:
                 until >= end
                   ? 1440
-                  : clippedEnd.getHours() * 60 + clippedEnd.getMinutes(),
+                  : Math.max(minutes(clippedStart) + 1, minutes(clippedEnd)),
             },
           ];
         })
@@ -69,6 +78,8 @@ export function TimedCalendar<T>({
     (_, i) => startHour + i,
   );
   const now = new Date();
+  const today = timezone ? schedulingDateKey(now, timezone) : format(now, "yyyy-MM-dd");
+  const nowMinutes = minutes(now);
   const slotHeight = 75;
   return (
     <div className="relative overflow-auto">
@@ -80,7 +91,7 @@ export function TimedCalendar<T>({
         }}
       >
         <div className="sticky top-0 z-20 border-b border-r bg-background p-2 text-center text-xs font-medium">
-          Time
+          {timezone ? timezone.replaceAll("_", " ") : "Time"}
         </div>
         {days.map(({ date }) => (
           <div
@@ -95,9 +106,10 @@ export function TimedCalendar<T>({
             <div className="sticky left-0 z-10 flex h-[75px] items-center justify-center border-b border-r bg-muted/30 text-sm">
               {format(new Date(2000, 0, 1, hour), "h a")}
             </div>
-            {days.map(({ date, entries: dayEntries }) => (
+            {days.map(({ date, key, entries: dayEntries }) => (
               <div
                 key={date.toISOString()}
+                data-calendar-date={key}
                 className="relative h-[75px] border-b border-r"
               >
                 {index === 0 && (
@@ -105,15 +117,14 @@ export function TimedCalendar<T>({
                     className="absolute inset-0"
                     style={{ height: hours.length * slotHeight }}
                   >
-                    {isSameDay(date, now) &&
-                      now.getHours() >= startHour &&
-                      now.getHours() < endHour && (
+                    {key === today &&
+                      nowMinutes >= startHour * 60 &&
+                      nowMinutes < endHour * 60 && (
                         <div
                           className="pointer-events-none absolute left-0 right-0 z-30 h-0.5 bg-red-500"
                           style={{
                             top:
-                              ((now.getHours() * 60 +
-                                now.getMinutes() -
+                              ((nowMinutes -
                                 startHour * 60) /
                                 60) *
                               slotHeight,

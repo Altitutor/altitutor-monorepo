@@ -1,5 +1,7 @@
 'use client';
 
+import { CalendarEventTimes, type CalendarTimezones } from '@altitutor/ui';
+
 import { EntityActionChip } from '@/shared/components/EntityActionChip';
 import { openEntityReference } from '@/shared/utils/entityReference';
 
@@ -41,6 +43,7 @@ interface SessionsCardProps {
   isSelecting?: boolean;
   isSelected?: boolean;
   compact?: boolean; // Compact mode for calendar views
+  timezones?: CalendarTimezones;
   isCalendarView?: boolean; // If true, subtitle shows only room (no date/time)
   // Smart sizing props
   cardHeight?: number; // Height in pixels
@@ -64,6 +67,7 @@ export function SessionsCard({
   isSelecting = false,
   isSelected = false,
   compact: forceCompact = false,
+  timezones,
   isCalendarView = false,
   cardHeight,
   cardWidth,
@@ -132,13 +136,13 @@ export function SessionsCard({
   const iconStrokeColor = getIconStrokeColor(subjectColorHex);
 
   return (
-    <CalendarDetailsTooltip referenceDrag={referenceDrag} subject={details?.subject ?? subject} sessionType={session.type} openEntity={persistedSession ? {href:`/sessions/${session.id}`,label:"Open session"} : undefined} enabled={isCalendarView} title={title ?? (session.long_name?.trim() || session.short_name?.trim() || subjectDisplay)} subtitle={<><span>{sessionDate ? format(sessionDate,'EEE d MMM') : ''}</span><span>{timeRange}</span></>} status={session.status} students={studentRoster} staff={staffRoster ?? staff} hasTutorLog={hasTutorLog} attendance>
+    <CalendarDetailsTooltip referenceDrag={referenceDrag} subject={details?.subject ?? subject} sessionType={session.type} openEntity={persistedSession ? {href:`/sessions/${session.id}`,label:"Open session"} : undefined} enabled={isCalendarView} title={title ?? (session.long_name?.trim() || session.short_name?.trim() || subjectDisplay)} subtitle={timezones && session.start_at && session.end_at ? <CalendarEventTimes start={session.start_at} end={session.end_at} timezones={timezones} showDate /> : <><span>{sessionDate ? format(sessionDate,'EEE d MMM') : ''}</span><span>{timeRange}</span></>} status={session.status} students={studentRoster} staff={staffRoster ?? staff} hasTutorLog={hasTutorLog} attendance>
     <div
       ref={cardRef}
       {...(!isCalendarView && referenceDrag && entityReferenceDragProps(referenceDrag))}
       className={cn(
         'group relative border rounded-lg transition-all h-full w-full overflow-hidden bg-card',
-        shouldUseCompact ? 'p-1.5' : 'p-3',
+        isCalendarView && timezones ? 'px-1.5 py-0.5' : shouldUseCompact ? 'p-1.5' : 'p-3',
         defaultBorderClass,
         isSelecting
           ? isSelected
@@ -199,21 +203,25 @@ export function SessionsCard({
                   <span className="text-xs text-muted-foreground">• {classData.level}</span>
                 )}
               </div>
-              <p className="mt-1 truncate text-xs text-muted-foreground">
-                {staffRoster && <span className="mr-2 tabular-nums">{staffRoster.length} staff</span>}
-                {isCalendarView ? (
-                  classData?.room ? `Room: ${classData.room}` : ''
-                ) : (
-                  <>
-                    {timeRange && (
-                      <>
-                        {dateDisplay ? `${dateDisplay} ` : ''}{timeRange}
-                        {classData?.room && ` • Room: ${classData.room}`}
-                      </>
-                    )}
-                  </>
-                )}
-              </p>
+              {isCalendarView && timezones && session.start_at && session.end_at ? (
+                <CalendarEventTimes start={session.start_at} end={session.end_at} timezones={timezones} />
+              ) : (
+                <p className="mt-1 truncate text-xs text-muted-foreground">
+                  {staffRoster && <span className="mr-2 tabular-nums">{staffRoster.length} staff</span>}
+                  {isCalendarView ? (
+                    classData?.room ? `Room: ${classData.room}` : ''
+                  ) : (
+                    <>
+                      {timeRange && (
+                        <>
+                          {dateDisplay ? `${dateDisplay} ` : ''}{timeRange}
+                          {classData?.room && ` • Room: ${classData.room}`}
+                        </>
+                      )}
+                    </>
+                  )}
+                </p>
+              )}
             </div>
           </div>
           

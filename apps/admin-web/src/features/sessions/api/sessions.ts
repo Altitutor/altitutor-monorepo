@@ -1,3 +1,4 @@
+import { schedulingDayBounds } from "@altitutor/shared";
 import type { Tables, TablesInsert, TablesUpdate } from '@altitutor/shared';
 import { getSupabaseClient } from '@/shared/lib/supabase/client';
 import type { Database } from '@altitutor/shared';
@@ -174,7 +175,7 @@ export const sessionsApi = {
    * Get sessions, attendees and staff through the optimized RPC, then enrich
    * invoice badges with batched reads of their financial adjustments.
    */
-  getAllSessionsWithDetails: async (args?: { rangeStart?: string; rangeEnd?: string; includeInactive?: boolean; search?: string; studentId?: string; staffId?: string; parentId?: string; classId?: string; adminShiftId?: string; types?: string[]; orderBy?: string; ascending?: boolean; matchingIds?: readonly string[]; loggedOnly?: boolean; exhaustPages?: boolean }): Promise<{
+  getAllSessionsWithDetails: async (args?: { rangeStart?: string; rangeEnd?: string; timezone?: string; includeInactive?: boolean; search?: string; studentId?: string; staffId?: string; parentId?: string; classId?: string; adminShiftId?: string; types?: string[]; orderBy?: string; ascending?: boolean; matchingIds?: readonly string[]; loggedOnly?: boolean; exhaustPages?: boolean }): Promise<{
     sessions: Tables<'sessions'>[]; 
     sessionStudents: Record<string, Array<Tables<'students'> & {
       planned_absence?: boolean;
@@ -218,14 +219,29 @@ export const sessionsApi = {
     const supabase = (getSupabaseClient() as SupabaseClient<Database>);
     
     try {
-      // Convert date strings to timestamptz for RPC
-      // Interpret dates as local timezone and convert to UTC
-      const rangeStart = args?.rangeStart ? dateStringToUtcStart(args.rangeStart) : null;
-      const rangeEnd = args?.rangeEnd ? dateStringToUtcEnd(args.rangeEnd) : null;
-      
-      // Determine status filter
+      // Convert calendar dates using the display clock when supplied.
+      const timezone = args?.timezone;
+      const rangeStart = args?.rangeStart
+        ? (timezone ? schedulingDayBounds(args.rangeStart, timezone).start : dateStringToUtcStart(args.rangeStart))
+        : undefined;
+      const rangeEnd = args?.rangeEnd
+        ? (timezone ? new Date(Date.parse(schedulingDayBounds(args.rangeEnd, timezone).end) - 1).toISOString() : dateStringToUtcEnd(args.rangeEnd))
+        : undefined;
       const statuses = args?.includeInactive ? ['ACTIVE', 'INACTIVE'] : ['ACTIVE'];
-      
+      let searchStart = rangeStart;
+      if (timezone && rangeStart) {
+        const { data: ongoing, error } = await supabase.from('sessions')
+          .select('start_at')
+          .lt('start_at', rangeStart)
+          .gt('end_at', rangeStart)
+          .in('status', args?.includeInactive ? ['ACTIVE', 'INACTIVE'] : ['ACTIVE'])
+          .order('start_at', { ascending: true })
+          .limit(1)
+          .maybeSingle();
+        if (error) throw error;
+        searchStart = ongoing?.start_at ?? rangeStart;
+      }
+
       // Prepare search term (trim if provided)
       const searchTerm = args?.search?.trim();
       
@@ -238,7 +254,7 @@ export const sessionsApi = {
       for (let offset = 0; matchingIds?.size !== 0; offset += pageSize) {
         const { data, error } = await supabase.rpc('search_sessions_admin', {
           p_search: searchTerm && searchTerm.length > 0 ? searchTerm : undefined,
-          p_range_start: rangeStart || undefined,
+          p_range_start: searchStart,
           p_range_end: rangeEnd || undefined,
           p_staff_id: args?.staffId || undefined,
           p_class_id: args?.classId || undefined,
@@ -258,6 +274,8 @@ export const sessionsApi = {
         const page = data as SearchSessionsRpcResponse;
         const rows = page.sessions ?? [];
         for (const session of rows) {
+          if (timezone && rangeStart && session.start_at && Date.parse(session.start_at) < Date.parse(rangeStart)
+            && (!session.end_at || Date.parse(session.end_at) <= Date.parse(rangeStart))) continue;
           const log = page.tutorLogs?.[session.id];
           if (matchingIds && !matchingIds.has(session.id)) continue;
           if (args?.loggedOnly && !log) continue;

@@ -30,7 +30,12 @@ export async function GET() {
     .maybeSingle();
 
   if (error) return NextResponse.json({ error: 'Unable to load the calendar timezone.' }, { status: 500 });
-  return NextResponse.json({ calendarTimezone: data?.scheduling_timezone ?? null });
+  const { data: venue, error: venueError } = await access.db
+    .from('vscheduling_venue_timezone').select('venue_timezone').single();
+  if (venueError || !venue?.venue_timezone) {
+    return NextResponse.json({ error: 'Unable to load the venue timezone.' }, { status: 500 });
+  }
+  return NextResponse.json({ calendarTimezone: data?.scheduling_timezone ?? null, venueTimezone: venue.venue_timezone });
 }
 
 export async function PUT(request: Request) {

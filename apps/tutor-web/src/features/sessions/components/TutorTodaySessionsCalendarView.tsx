@@ -1,17 +1,17 @@
 'use client';
 
 import { useState } from 'react';
-import { format, isSameDay, parseISO } from 'date-fns';
+import { format, parseISO } from 'date-fns';
 import { useTutorSessionDetailsBatch } from '../hooks/useSessionsQuery';
 import { useInterviewCalendarRounds } from '@/features/interviews/hooks/use-interviews';
 import { toScheduledRound, type ScheduledInterviewRound } from '@/features/interviews/lib/round-calendar';
 import { InterviewRoundCalendarCard, InterviewRoundInfoDialog } from '@/features/interviews/components/InterviewRoundInfoDialog';
 import { layoutCalendarColumns } from '@altitutor/ui/lib/calendar-layout';
 import { cn } from '@/shared/utils';
-import { adelaideTimeToMinutes } from '@/shared/utils/datetime';
+import { useCalendarTimezones } from '@altitutor/ui';
 import { useElementSize } from '@/shared/hooks/useElementSize';
 import { SessionCard } from './SessionCard';
-import { BUSINESS_TIMEZONE, type Database } from '@altitutor/shared';
+import { schedulingCalendarSegment, schedulingDateKey, schedulingMinutes, type Database } from '@altitutor/shared';
 import type { SessionStudent } from '../utils/session-helpers';
 
 type TutorSessionRow = Database['public']['Views']['vtutor_sessions']['Row'];
@@ -26,18 +26,22 @@ type Props = {
 export function TutorTodaySessionsCalendarView({ date, sessions, isLoading, onOpenSession }: Props) {
   const [dayColumnRef, dayColumnSize] = useElementSize<HTMLDivElement>();
   const [selectedRound, setSelectedRound] = useState<ScheduledInterviewRound | null>(null);
+  const timezones = useCalendarTimezones();
+  const { timezone } = timezones;
+  const minutes = (instant: string) => schedulingMinutes(instant, timezone);
+  const segment = (start: string, end: string) => schedulingCalendarSegment(start, end, date, timezone);
   const selectedDate = parseISO(date);
   const today = new Date();
-  const isViewingToday = isSameDay(selectedDate, today);
+  const isViewingToday = date === schedulingDateKey(today, timezone);
   const roundsQuery = useInterviewCalendarRounds();
   const dayRounds = (roundsQuery.data ?? []).flatMap((round) => {
     const scheduled = toScheduledRound(round, '');
-    return scheduled && isSameDay(new Date(scheduled.scheduledAt), selectedDate) ? [scheduled] : [];
+    return scheduled && segment(scheduled.scheduledAt, scheduled.endAt) ? [scheduled] : [];
   });
 
   const todaySessions = sessions.filter(
     (session): session is TutorSessionRow & { session_id: string; start_at: string } =>
-      Boolean(session.session_id && session.start_at && isSameDay(new Date(session.start_at), selectedDate))
+      Boolean(session.session_id && session.start_at && session.end_at && segment(session.start_at, session.end_at))
   );
 
   const detailIds = todaySessions.map((session) => session.session_id);
@@ -55,15 +59,15 @@ export function TutorTodaySessionsCalendarView({ date, sessions, isLoading, onOp
 
     todaySessions.forEach((session) => {
       if (session.start_at) {
-        earliestStart = Math.min(earliestStart, adelaideTimeToMinutes(session.start_at));
+        earliestStart = Math.min(earliestStart, segment(session.start_at, session.end_at ?? "")?.startMinutes ?? 0);
       }
       if (session.end_at) {
-        latestEnd = Math.max(latestEnd, adelaideTimeToMinutes(session.end_at));
+        latestEnd = Math.max(latestEnd, segment(session.start_at, session.end_at)?.endMinutes ?? 0);
       }
     });
     dayRounds.forEach((round) => {
-      earliestStart = Math.min(earliestStart, adelaideTimeToMinutes(round.scheduledAt));
-      latestEnd = Math.max(latestEnd, adelaideTimeToMinutes(round.endAt));
+      earliestStart = Math.min(earliestStart, segment(round.scheduledAt, round.endAt)?.startMinutes ?? 0);
+      latestEnd = Math.max(latestEnd, segment(round.scheduledAt, round.endAt)?.endMinutes ?? 0);
     });
 
     const startHour = Math.max(0, Math.floor(earliestStart / 60));
@@ -76,7 +80,7 @@ export function TutorTodaySessionsCalendarView({ date, sessions, isLoading, onOp
   };
 
   const { startHour, slots } = calculateTimeRange();
-  const currentMinutesFromStart = today.getHours() * 60 + today.getMinutes() - startHour * 60;
+  const currentMinutesFromStart = minutes(today.toISOString()) - startHour * 60;
   const totalMinutesInRange = slots.length * 60;
   const showTodayIndicator =
     isViewingToday && currentMinutesFromStart >= 0 && currentMinutesFromStart < totalMinutesInRange;
@@ -101,7 +105,7 @@ export function TutorTodaySessionsCalendarView({ date, sessions, isLoading, onOp
         style={{ gridTemplateColumns: 'minmax(80px, 100px) 1fr' }}
       >
         <div className="sticky top-0 z-20 border-b border-r bg-background p-2 text-center text-xs font-medium">
-          Time
+          {timezone.replaceAll("_", " ")}
         </div>
         <div className="sticky top-0 z-20 border-b border-r bg-blue-50 p-2 text-center text-sm font-medium text-blue-700 dark:bg-transparent dark:text-foreground">
           {format(selectedDate, 'EEE dd MMM')}
@@ -135,16 +139,16 @@ export function TutorTodaySessionsCalendarView({ date, sessions, isLoading, onOp
                         session.start_at && session.end_at
                           ? [{
                               id: session.session_id,
-                              start: adelaideTimeToMinutes(session.start_at),
-                              end: adelaideTimeToMinutes(session.end_at),
+                              start: segment(session.start_at, session.end_at ?? "")?.startMinutes ?? 0,
+                              end: segment(session.start_at, session.end_at)?.endMinutes ?? 0,
                               value: { kind: 'session' as const, session },
                             }]
                           : [],
                       ),
                       ...dayRounds.map((round) => ({
                         id: `round:${round.id}`,
-                        start: adelaideTimeToMinutes(round.scheduledAt),
-                        end: adelaideTimeToMinutes(round.endAt),
+                        start: segment(round.scheduledAt, round.endAt)?.startMinutes ?? 0,
+                        end: segment(round.scheduledAt, round.endAt)?.endMinutes ?? 0,
                         value: { kind: 'round' as const, round },
                       })),
                     ];
@@ -181,10 +185,11 @@ export function TutorTodaySessionsCalendarView({ date, sessions, isLoading, onOp
                           >
                             <InterviewRoundCalendarCard
                               name={entry.value.round.name}
+                              timezones={timezones}
                               tooltipRange={{
                                 start: entry.value.round.scheduledAt,
                                 end: entry.value.round.endAt,
-                                timeZone: BUSINESS_TIMEZONE,
+                                timeZone: timezone,
                               }}
                               onClick={() => setSelectedRound(entry.value.kind === 'round' ? entry.value.round : null)}
                             />
@@ -243,6 +248,7 @@ export function TutorTodaySessionsCalendarView({ date, sessions, isLoading, onOp
                               account_class: student.account_class,
                             }))}
                             onClick={() => onOpenSession?.(session.session_id)}
+                            timezones={timezones}
                             isCalendarView
                             cardHeight={cardHeight}
                             cardWidth={cardWidth}
