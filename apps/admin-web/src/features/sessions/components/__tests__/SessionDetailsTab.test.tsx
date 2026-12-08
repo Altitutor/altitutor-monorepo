@@ -6,6 +6,15 @@ import { renderWithProviders } from '@/shared/test-utils';
 import type { Tables } from '@altitutor/shared';
 import type { SessionDetailsSession } from '../../types';
 
+jest.mock('@altitutor/ui/hooks/use-calendar-timezone', () => ({
+  ...jest.requireActual('@altitutor/ui/hooks/use-calendar-timezone'),
+  useCalendarTimezones: () => ({
+    ready: true,
+    timezone: 'Australia/Adelaide',
+    venueTimezone: 'Australia/Adelaide',
+  }),
+}));
+
 function renderComponent(overrides: Partial<React.ComponentProps<typeof SessionDetailsTab>> = {}) {
   const onAddStudentToSession = jest.fn();
   const onAddStaffToSession = jest.fn();
