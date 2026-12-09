@@ -38,7 +38,6 @@ import { QuickReplyAction, QuickReplyFollowThrough, UseQuickReply, acceptQuickRe
 import { useConversationMeetingActions } from "@/features/messages/hooks/useConversationMeetingActions";
 import { useEmailCommand, useEmailThread, useMailbox } from "../api/client";
 import {
-  draftResponseSchema,
   type EmailMessage,
   type EmailThread,
 } from "../types";
@@ -53,6 +52,7 @@ import { useAccessoryPanelActions } from "@/shared/contexts/AccessoryPanelContex
 import { useAccessoryTitle } from "@/shared/hooks/useAccessoryTitle";
 import { AdminDialogShell } from "@/shared/components/dialog-shell";
 import { isEditableDraft } from "./drafts";
+import { useEmailDraftSession } from "../hooks/useEmailDraftEditor";
 import { EmailParticipant } from "./EmailParticipant";
 import { EmailAttachments } from "./EmailAttachments";
 import { EmailPendingMessage } from "./EmailPendingMessage";
@@ -192,13 +192,8 @@ export function EmailThreadView({
   const [collapsedEmails, setCollapsedEmails] = useState<Set<string>>(() => new Set());
   const [showActivity, setShowActivity] = useState(false);
   const [showMessages, setShowMessages] = useState(true);
-  const [draft, setDraft] = useState<EmailMessage | null>(null);
-  const [signature, setSignature] = useState<string>();
-  const [acceptedReply, setAcceptedReply] = useState<string>();
-  const [draftReady, setDraftReady] = useState<
-    Promise<{ message?: EmailMessage }> | undefined
-  >();
-  const [preparedDraftId, setPreparedDraftId] = useState<string>();
+  const draftSession = useEmailDraftSession(command);
+  const draft = draftSession.editor?.draft ?? null;
   const [dismissedDrafts, setDismissedDrafts] = useState<string[]>([]);
   const [focusDraftId, setFocusDraftId] = useState<string>();
   const draftCards = useRef(new Map<string, HTMLDivElement>());
@@ -315,7 +310,7 @@ export function EmailThreadView({
   useEffect(() => {
     if (!creating || !mailbox.data || started.current) return;
     started.current = true;
-    setDraft({
+    draftSession.open({
       id: `local:${threadId}`,
       threadId: "",
       subject: "",
@@ -327,22 +322,15 @@ export function EmailThreadView({
       draft: true,
       draftMode: "new",
       removed: false,
+    }, {
+      signature: mailbox.data.signature,
+      command: { action: "draft", mode: "new" },
+      onPrepared: (message) => {
+        if (scope) panel?.navigateTab(scope.tab.key, {
+          kind: "email", id: message.threadId, title: subjectRef.current,
+        });
+      },
     });
-    setSignature(mailbox.data.signature);
-    const ready = command
-      .mutateAsync({ action: "draft", mode: "new" })
-      .then((value) => {
-        const result = draftResponseSchema.parse(value);
-        setPreparedDraftId(result.message?.id);
-        if (result.message && scope)
-          panel?.navigateTab(scope.tab.key, {
-            kind: "email",
-            id: result.message.threadId,
-            title: subjectRef.current,
-          });
-        return result;
-      });
-    setDraftReady(ready);
     // One provider draft per compose tab, including Strict Mode effect replay.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [creating, mailbox.data]);
@@ -389,7 +377,6 @@ export function EmailThreadView({
         return;
       }
     }
-    setPreparedDraftId(undefined);
     const ownAddress = mailbox.data.mailboxAddress.toLowerCase();
     const recipients =
       mode === "forward"
@@ -409,7 +396,7 @@ export function EmailThreadView({
       mode === "forward"
         ? `\n\nForwarded message from ${original.sender}:\n${original.bodyText}`
         : "";
-    setDraft({
+    draftSession.open({
       ...original,
       id: `local:${crypto.randomUUID()}`,
       subject: `${mode === "forward" ? "Fwd" : "Re"}: ${original.subject.replace(/^(?:re|fwd):\s*/i, "")}`,
@@ -422,23 +409,12 @@ export function EmailThreadView({
       cc: [],
       bcc: [],
       hasAttachments: false,
+    }, {
+      signature: mailbox.data.signature,
+      acceptedReply: suggestion,
+      command: { action: "draft", messageId: original.id, mode,
+        ...(mode === "forward" ? { to: [] } : {}) },
     });
-    setSignature(mailbox.data.signature);
-    setAcceptedReply(suggestion);
-    setDraftReady(
-      command
-        .mutateAsync({
-          action: "draft",
-          messageId: original.id,
-          mode,
-          ...(mode === "forward" ? { to: [] } : {}),
-        })
-        .then((value) => {
-          const result = draftResponseSchema.parse(value);
-          setPreparedDraftId(result.message?.id);
-          return result;
-        }),
-    );
   }
 
   function resumeDraft(message: EmailMessage) {
@@ -449,11 +425,7 @@ export function EmailThreadView({
       return;
     }
     setFocusDraftId(undefined);
-    setPreparedDraftId(undefined);
-    setDraftReady(undefined);
-    setSignature(undefined);
-    setAcceptedReply(undefined);
-    setDraft(message);
+    draftSession.open(message);
   }
   useEffect(() => {
     const query = scope?.tab.query ?? "";
@@ -755,13 +727,10 @@ export function EmailThreadView({
   entries.sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));
   const sends = data?.sends ?? [];
   function closeDraft(outcome: EmailDraftCloseOutcome) {
-    const closedId = preparedDraftId ?? draft?.id;
-    if (closedId && (outcome === "removed" || !composeDialogTitle(draft?.draftMode))) {
-      setDismissedDrafts((all) => [...all, closedId]);
+    const closed = draftSession.finish(outcome);
+    if (closed && (outcome === "removed" || !composeDialogTitle(closed.mode))) {
+      setDismissedDrafts((all) => [...all, closed.id]);
     }
-    setDraft(null);
-    setDraftReady(undefined);
-    setPreparedDraftId(undefined);
     setDraftSubject("");
     if (creating) scope?.close();
     else void thread.refetch();
@@ -878,8 +847,7 @@ export function EmailThreadView({
           {liveDrafts
             .filter(
               (message) =>
-                message.id !== draft?.id &&
-                (!draft || message.id !== preparedDraftId),
+                !draftSession.owns(message.id),
             )
             .map((message) => {
               const pending = pendingSend(message.id);
@@ -994,13 +962,10 @@ export function EmailThreadView({
           <EmailComposer
             key={draft.id}
             registerForClose={registerDraftClose}
-            draft={draft}
+            {...draftSession.editor!}
             mailbox={mailbox.data}
-            signature={signature}
-            acceptedReply={acceptedReply}
             quickReplyThread={draft.replyToMessageId === suggestionTarget?.id && draft.draftMode !== "forward" ? quickReplyThread : null}
             quickSuggestions={quickSuggestions}
-            draftReady={draftReady}
             dialogTitle={composeDialogTitle(draft.draftMode)}
             onSubjectChange={setDraftSubject}
             onClose={closeDraft}

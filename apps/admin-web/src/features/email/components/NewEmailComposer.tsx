@@ -1,8 +1,7 @@
 "use client";
 
 import { useId } from "react";
-import { useEmailCommand } from "../api/client";
-import { draftResponseSchema, type MailboxData } from "../types";
+import { type MailboxData } from "../types";
 import { EmailComposer, type RegisterDraftClose } from "./EmailComposer";
 
 export function NewEmailComposer({
@@ -17,7 +16,6 @@ export function NewEmailComposer({
   registerForClose?: RegisterDraftClose;
 }) {
   const id = useId();
-  const command = useEmailCommand();
 
   return (
     <EmailComposer
@@ -38,9 +36,7 @@ export function NewEmailComposer({
       mailbox={mailbox}
       signature={mailbox.signature}
       disabledReason={mailbox.configured ? undefined : "Connect the Microsoft mailbox to compose email."}
-      prepareDraft={async () => draftResponseSchema.parse(
-        await command.mutateAsync({ action: "draft", mode: "new" }),
-      )}
+      createOnEdit
       registerForClose={registerForClose}
       onClose={onClose}
     />

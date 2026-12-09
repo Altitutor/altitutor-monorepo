@@ -1,0 +1,287 @@
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
+import { useEmailDraftEditor } from "../useEmailDraftEditor";
+import type { EmailMessage, MailboxData } from "../../types";
+
+const draft: EmailMessage = {
+  id: "provider-draft",
+  threadId: "thread",
+  subject: "Subject",
+  bodyText: "Original",
+  sender: "admin@example.test",
+  to: ["parent@example.test"],
+  cc: [],
+  bcc: [],
+  draft: true,
+  removed: false,
+  changeKey: "v1",
+};
+const mailbox: MailboxData = {
+  threads: [],
+  hasMore: false,
+  folders: [],
+  staff: [],
+  currentStaffId: "staff",
+  configured: true,
+  mailboxAddress: "admin@example.test",
+  mailboxEnvironment: "development",
+  signature: "",
+  templates: [],
+  sync: [],
+};
+const originalFetch = global.fetch;
+beforeEach(() => {
+  localStorage.clear();
+  Object.defineProperty(crypto, "randomUUID", {
+    configurable: true,
+    value: () => "fa250000-0000-4000-8000-000000000099",
+  });
+});
+afterEach(() => {
+  global.fetch = originalFetch;
+});
+function wrapper({ children }: { children: ReactNode }) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+}
+it("preserves editable text and blocks a repeat submission after an uncertain send", async () => {
+  let submissions = 0;
+  global.fetch = jest.fn(async (_url, init) => {
+    const command = JSON.parse(String(init?.body)) as { action: string };
+    if (command.action === "send") {
+      submissions++;
+      throw new Error("lost response");
+    }
+    return {
+      ok: true,
+      json: async () => ({
+        state: "saved",
+        message: { ...draft, changeKey: "v2" },
+      }),
+    } as Response;
+  });
+  const { result } = renderHook(
+    () => useEmailDraftEditor({ draft, mailbox, onClose: () => {} }),
+    { wrapper },
+  );
+  act(() => result.current.patch({ bodyText: "Keep this text" }));
+  await act(async () => {
+    await result.current.send();
+  });
+  expect(result.current.content.bodyText).toBe("Keep this text");
+  expect(result.current.blocked).toBe(true);
+  await act(async () => {
+    await result.current.send();
+  });
+  expect(submissions).toBe(1);
+});
+it("promotes a preparing draft without replacing text typed before Microsoft responds", async () => {
+  let complete!: (value: { message: EmailMessage }) => void;
+  const draftReady = new Promise<{ message: EmailMessage }>((resolve) => {
+    complete = resolve;
+  });
+  const saved: Array<{ id: string; content: { bodyText: string } }> = [];
+  global.fetch = jest.fn(async (_url, init) => {
+    const command = JSON.parse(String(init?.body));
+    saved.push(command);
+    return {
+      ok: true,
+      json: async () => ({
+        state: "saved",
+        message: { ...draft, changeKey: "v2" },
+      }),
+    } as Response;
+  });
+  const { result } = renderHook(
+    () =>
+      useEmailDraftEditor({
+        draft: { ...draft, id: "local:reply" },
+        mailbox,
+        draftReady,
+        onClose: () => {},
+      }),
+    { wrapper },
+  );
+  act(() =>
+    result.current.patch({
+      bodyText: "Typed during preparation",
+      subject: "Edited subject",
+    }),
+  );
+  expect(await result.current.save()).toBe(false);
+  await act(async () =>
+    complete({ message: { ...draft, subject: "Provider subject" } }),
+  );
+  await waitFor(() => expect(result.current.preparing).toBe(false));
+  expect(result.current.content.subject).toBe("Edited subject");
+  await act(async () => {
+    await result.current.save();
+  });
+  expect(saved[0]).toMatchObject({
+    id: "provider-draft",
+    content: { bodyText: "Typed during preparation" },
+  });
+});
+
+it("keeps a later edit dirty until it is saved against the advanced provider version", async () => {
+  let complete!: (value: Response) => void;
+  const requests: Array<{
+    content: { expectedChangeKey: string; bodyText: string };
+  }> = [];
+  global.fetch = jest.fn(async (_url, init) => {
+    requests.push(JSON.parse(String(init?.body)));
+    if (requests.length === 1)
+      return new Promise<Response>((resolve) => {
+        complete = resolve;
+      });
+    return {
+      ok: true,
+      json: async () => ({
+        state: "saved",
+        message: { ...draft, changeKey: "v3" },
+      }),
+    } as Response;
+  });
+  const { result } = renderHook(
+    () => useEmailDraftEditor({ draft, mailbox, onClose: () => {} }),
+    { wrapper },
+  );
+  act(() => result.current.patch({ bodyText: "First edit" }));
+  let saving!: Promise<boolean>;
+  act(() => {
+    saving = result.current.save();
+  });
+  await waitFor(() => expect(requests).toHaveLength(1));
+  act(() => result.current.patch({ bodyText: "Latest edit" }));
+  await act(async () => {
+    complete({
+      ok: true,
+      json: async () => ({
+        state: "saved",
+        message: { ...draft, changeKey: "v2" },
+      }),
+    } as Response);
+    expect(await saving).toBe(false);
+  });
+  expect(result.current.dirty).toBe(true);
+  await act(async () => {
+    expect(await result.current.save()).toBe(true);
+  });
+  expect(requests[1]).toMatchObject({
+    content: { expectedChangeKey: "v2", bodyText: "Latest edit" },
+  });
+  expect(result.current.dirty).toBe(false);
+});
+
+it("keeps conflicting text available and saves it only after the editor chooses a version", async () => {
+  let attempts = 0;
+  global.fetch = jest.fn(
+    async () =>
+      ({
+        ok: true,
+        json: async () =>
+          ++attempts === 1
+            ? {
+                state: "conflict",
+                message: {
+                  ...draft,
+                  bodyText: "Outlook edit",
+                  changeKey: "v2",
+                },
+              }
+            : { state: "saved", message: { ...draft, changeKey: "v3" } },
+      }) as Response,
+  );
+  const { result } = renderHook(
+    () => useEmailDraftEditor({ draft, mailbox, onClose: () => {} }),
+    { wrapper },
+  );
+  act(() => result.current.patch({ bodyText: "Portal edit" }));
+  await act(async () => {
+    expect(await result.current.save()).toBe(false);
+  });
+  expect(result.current.content.bodyText).toBe("Portal edit");
+  expect(result.current.conflict?.bodyText).toBe("Outlook edit");
+  act(() => result.current.chooseVersion(true));
+  await act(async () => {
+    expect(await result.current.save()).toBe(true);
+  });
+});
+
+it("waits for a save and queued attachment removal before releasing a closing draft", async () => {
+  let saved!: (value: Response) => void;
+  let removed!: (value: Response) => void;
+  let prepareClose!: () => Promise<boolean>;
+  const actions: string[] = [];
+  global.fetch = jest.fn(async (_url, init) => {
+    const command = JSON.parse(String(init?.body)) as { action: string };
+    actions.push(command.action);
+    if (actions.length === 1)
+      return new Promise<Response>((resolve) => {
+        saved = resolve;
+      });
+    if (command.action === "removeAttachment")
+      return new Promise<Response>((resolve) => {
+        removed = resolve;
+      });
+    return {
+      ok: true,
+      json: async () => ({
+        state: "saved",
+        message: { ...draft, changeKey: "v3" },
+      }),
+    } as Response;
+  });
+  const registerForClose = (_id: string, close: () => Promise<boolean>) => {
+    prepareClose = close;
+    return () => {};
+  };
+  const { result } = renderHook(
+    () =>
+      useEmailDraftEditor({
+        draft,
+        mailbox,
+        registerForClose,
+        onClose: () => {},
+      }),
+    { wrapper },
+  );
+  act(() => result.current.patch({ bodyText: "Save before closing" }));
+  let saving!: Promise<boolean>;
+  act(() => {
+    saving = result.current.save();
+  });
+  await waitFor(() => expect(actions).toEqual(["save"]));
+  act(() => result.current.removeAttachment("file-one", "file.pdf"));
+  let closing!: Promise<boolean>;
+  act(() => {
+    closing = prepareClose();
+  });
+  expect(actions).toEqual(["save"]);
+  await act(async () => {
+    saved({
+      ok: true,
+      json: async () => ({
+        state: "saved",
+        message: { ...draft, changeKey: "v2" },
+      }),
+    } as Response);
+    await saving;
+  });
+  await waitFor(() => expect(actions).toContain("removeAttachment"));
+  expect(actions).not.toContain("releaseDraft");
+  await act(async () => {
+    removed({
+      ok: true,
+      json: async () => ({
+        state: "saved",
+        message: { ...draft, changeKey: "v3" },
+      }),
+    } as Response);
+    expect(await closing).toBe(true);
+  });
+  expect(actions.at(-1)).toBe("releaseDraft");
+});
