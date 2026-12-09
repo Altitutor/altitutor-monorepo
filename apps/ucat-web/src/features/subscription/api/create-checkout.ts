@@ -1,6 +1,10 @@
-import type { UcatCheckoutRequest } from "@/lib/ucat/subscription-plan";
+import {
+  UCAT_APPLE_CHECKOUT_PENDING,
+  type UcatCheckoutRequest,
+} from "@/lib/ucat/subscription-plan";
 
 export class CheckoutSetupRequiredError extends Error {}
+export class AppleCheckoutPendingError extends Error {}
 
 /**
  * Creates a Stripe Checkout Session for UCAT subscription.
@@ -28,6 +32,9 @@ export async function createUcatCheckoutSession(
     const message = (body as { error?: string })?.error ?? res.statusText;
     if (body.code === "CHECKOUT_SETUP_REQUIRED") {
       throw new CheckoutSetupRequiredError(message);
+    }
+    if (res.status === 409 && body.code === UCAT_APPLE_CHECKOUT_PENDING) {
+      throw new AppleCheckoutPendingError(message);
     }
     throw new Error(message);
   }
