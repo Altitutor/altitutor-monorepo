@@ -1,11 +1,13 @@
 "use client";
 import { MoreVertical } from "lucide-react";
 import Link from "next/link";
-import { format } from "date-fns";
 import { BUSINESS_TIMEZONE } from "@altitutor/shared";
 import {
   Badge, DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem,
   Button,
+  CalendarEventTimes,
+  useCalendarTimezones,
+  type CalendarTimezones,
   formatInterviewCalendarRange,
   InterviewRoundCalendarCard as RoundCard,
 } from "@altitutor/ui";
@@ -26,15 +28,17 @@ const calendarPeople = (people: { id: string; name: string }[]) =>
 export function InterviewRoundCalendarCard({
   round,
   onOpen,
+  timezones,
 }: {
   round: InterviewRoundCalendarEvent;
   onOpen: () => void;
+  timezones?: CalendarTimezones;
 }) {
   return (
     <CalendarDetailsTooltip
       enabled
       title={round.name}
-      subtitle={formatInterviewCalendarRange({
+      subtitle={timezones ? <CalendarEventTimes start={round.scheduledAt} end={round.endAt} timezones={timezones} showDate /> : formatInterviewCalendarRange({
         start: round.scheduledAt,
         end: round.endAt,
         timeZone: BUSINESS_TIMEZONE,
@@ -48,7 +52,7 @@ export function InterviewRoundCalendarCard({
       }}
     >
       <div data-shortcut-record className="relative h-full [&>button]:pr-8">
-        <RoundCard name={round.name} onClick={onOpen} />
+        <RoundCard name={round.name} onClick={onOpen} timezones={timezones} tooltipRange={timezones ? { start: round.scheduledAt, end: round.endAt } : undefined} />
         <div className="absolute right-1 top-1">
           <DropdownMenu>
             <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="h-6 w-6" data-shortcut-menu aria-keyshortcuts="M" aria-label="Interview actions"><MoreVertical className="h-4 w-4" /></Button></DropdownMenuTrigger>
@@ -69,6 +73,7 @@ export function InterviewRoundInfoDialog({
   round: InterviewRoundCalendarEvent | null;
   onClose: () => void;
 }) {
+  const timezones = useCalendarTimezones(Boolean(round));
   return (
     <AdminDialogShell
       open={!!round}
@@ -100,10 +105,7 @@ export function InterviewRoundInfoDialog({
           </div>
           <section>
             <h3 className="font-medium">Time</h3>
-            <p className="text-sm text-muted-foreground">
-              {format(new Date(round.scheduledAt), "EEE d MMM yyyy · h:mm a")} –{" "}
-              {format(new Date(round.endAt), "h:mm a")}
-            </p>
+            <CalendarEventTimes start={round.scheduledAt} end={round.endAt} timezones={timezones} showDate />
           </section>
           <div className="grid gap-6 sm:grid-cols-2">
             {(["students", "tutors"] as const).map((kind) => (

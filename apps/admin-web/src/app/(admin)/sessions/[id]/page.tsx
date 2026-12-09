@@ -1,4 +1,6 @@
 "use client";
+
+import { useCalendarTimezones } from "@altitutor/ui";
 import { requestPane } from "@/shared/components/pane-workspace/pane-routing";
 import { PrimaryEntityBreadcrumb } from "@/shared/components/PrimaryEntityBreadcrumb";
 import { insetAdminPageHeaderClass } from "@/shared/components/adminPageHeaderStyle";
@@ -108,6 +110,7 @@ export default function SessionDetailPage(
 }
 
 function SessionDetailView({ id }: { id: string }) {
+  const { timezone, venueTimezone } = useCalendarTimezones();
   const router = useRouter();
   const openWindow = useChatStore((s) => s.openWindow);
   const { data: currentStaff } = useCurrentStaff();
@@ -343,6 +346,7 @@ function SessionDetailView({ id }: { id: string }) {
   const sessionDay = session.start_at
     ? new Date(session.start_at).toLocaleDateString("en-AU", {
         weekday: "long",
+        timeZone: timezone,
       })
     : "Unknown day";
 
@@ -458,12 +462,12 @@ function SessionDetailView({ id }: { id: string }) {
                       className="h-10 w-14 flex-col gap-0.5 py-1"
                       onClick={() => handleOpenSession(previousSiblingSession.id)}
                       aria-label={`Previous session in ${siblingScope}`}
-                      title={`Previous session: ${getSessionNavigationLabel(previousSiblingSession)}`}
+                      title={`Previous session: ${getSessionNavigationLabel(previousSiblingSession, timezone)}`}
                     >
                       <ChevronLeft className="h-4 w-4" />
                       <span className="text-[10px] font-normal leading-none text-muted-foreground">
                         {formatSessionNavigationDate(
-                          previousSiblingSession.start_at,
+                          previousSiblingSession.start_at, timezone,
                         )}
                       </span>
                     </Button>
@@ -477,7 +481,9 @@ function SessionDetailView({ id }: { id: string }) {
                           handleOpenSession(selectedSession.id);
                       }}
                       getItemId={(classSession) => classSession.id}
-                      getItemLabel={getSessionNavigationLabel}
+                      getItemLabel={(item) => getSessionNavigationLabel(item, timezone)}
+                      timezone={timezone}
+                      venueTimezone={venueTimezone}
                       emptyMessage={`No ${siblingScope} sessions found.`}
                       loading={siblingSessionsQuery.isLoading}
                       disabled={
@@ -491,7 +497,7 @@ function SessionDetailView({ id }: { id: string }) {
                           aria-label={`Select ${siblingScope} session`}
                         >
                           {session.start_at
-                            ? formatSessionLongDate(session.start_at)
+                            ? formatSessionLongDate(session.start_at, timezone)
                             : "—"}
                         </SearchableSelectFieldTrigger>
                       }
@@ -504,11 +510,11 @@ function SessionDetailView({ id }: { id: string }) {
                       className="h-10 w-14 flex-col gap-0.5 py-1"
                       onClick={() => handleOpenSession(nextSiblingSession.id)}
                       aria-label={`Next session in ${siblingScope}`}
-                      title={`Next session: ${getSessionNavigationLabel(nextSiblingSession)}`}
+                      title={`Next session: ${getSessionNavigationLabel(nextSiblingSession, timezone)}`}
                     >
                       <ChevronRight className="h-4 w-4" />
                       <span className="text-[10px] font-normal leading-none text-muted-foreground">
-                        {formatSessionNavigationDate(nextSiblingSession.start_at)}
+                        {formatSessionNavigationDate(nextSiblingSession.start_at, timezone)}
                       </span>
                     </Button>
                   ) : null}

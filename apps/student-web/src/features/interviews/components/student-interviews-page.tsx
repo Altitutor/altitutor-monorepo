@@ -3,7 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import { Calendar, ChevronRight, Video, MapPin } from "lucide-react";
-import { Badge, Button } from "@altitutor/ui";
+import { Badge, Button, CalendarEventTimes, useCalendarTimezones } from "@altitutor/ui";
 import type { StudentInterviewRoundSummary } from "@altitutor/shared";
 import { StudentSessionsCalendarView } from "@/features/sessions/components/StudentSessionsCalendarView";
 import { ResourcesBreadcrumb } from "@/features/resources/components/resources-breadcrumb";
@@ -16,6 +16,10 @@ import { InterviewError } from "./interview-error";
 import { StudentInterviewListCard } from "./student-interview-list-card";
 
 function RoundCard({ round, clickable = false }: { round: StudentInterviewRoundSummary; clickable?: boolean }) {
+  const timezones = useCalendarTimezones();
+  const time = round.scheduledAt ? (
+    <CalendarEventTimes start={round.scheduledAt} end={round.scheduledEndAt ?? round.scheduledAt} timezones={timezones} showDate />
+  ) : null;
   const completed = round.phase === "completed";
   const active =
     !completed &&
@@ -23,14 +27,11 @@ function RoundCard({ round, clickable = false }: { round: StudentInterviewRoundS
       !round.scheduledAt ||
       Date.parse(round.scheduledAt) <= Date.now());
   if (clickable && completed && round.hasReleasedResults) {
-    const time = round.scheduledAt ? new Date(round.scheduledAt).toLocaleString(undefined, {
-      dateStyle: "medium", timeStyle: "short",
-    }) : "Completed";
     return <StudentInterviewListCard
       href={interviewResultsHref(round.id)}
       icon={round.delivery === "online" ? Video : MapPin}
       title={round.name}
-      description={time + " · Results available"}
+      description={<>{time}Results available</>}
     />;
   }
   return (
@@ -54,12 +55,7 @@ function RoundCard({ round, clickable = false }: { round: StudentInterviewRoundS
           <div className="mt-3 flex flex-wrap gap-4 text-sm text-muted-foreground">
             <span className="flex items-center gap-1.5">
               <Calendar className="h-4 w-4" />
-              {round.scheduledAt
-                ? new Date(round.scheduledAt).toLocaleString(undefined, {
-                    dateStyle: "medium",
-                    timeStyle: "short",
-                  })
-                : "Start when your tutor is ready"}
+              {time ?? "Start when your tutor is ready"}
             </span>
             <span className="flex items-center gap-1.5">
               {round.delivery === "online" ? (

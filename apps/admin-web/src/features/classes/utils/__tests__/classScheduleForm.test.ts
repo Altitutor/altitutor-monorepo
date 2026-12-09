@@ -24,7 +24,7 @@ describe('Class schedule form', () => {
     ).toBe('Schedule rows on the same day cannot overlap.');
   });
 
-  it('builds the bounded Adelaide weekly planner proposal with separate rows', () => {
+  it('builds the weekly planner proposal in the selected schedule timezone', () => {
     expect(
       buildClassScheduleProposal({
         classId: '90000000-0000-0000-0000-000000000001',
@@ -34,6 +34,7 @@ describe('Class schedule form', () => {
         cohortLabel: ' Interview A ',
         startDate: '2026-09-01',
         endDate: '2026-09-30',
+        timezone: 'Australia/Brisbane',
         frequencyWeeks: 1,
         rows: [tuesday, { ...tuesday, id: '10000000-0000-0000-0000-000000000003', dayOfWeek: 3 }],
       })
@@ -41,7 +42,7 @@ describe('Class schedule form', () => {
       cohort_label: 'Interview A',
       billing_type: 'EXAM_COURSE',
       schedule_type: 'RECURRING',
-      timezone: 'Australia/Adelaide',
+      timezone: 'Australia/Brisbane',
       anchor_date: '2026-09-01',
       recurring_rows: [
         { day_of_week: 2, start_time: '13:00', end_time: '14:00', room: 'Room 1', position: 0 },
@@ -65,6 +66,7 @@ describe('Class schedule form', () => {
         startDate: '2026-09-01',
         endDate: '2026-12-31',
         effectiveFrom: resolveScheduleEffectiveFrom('2026-09-01', '2026-10-23'),
+        timezone: 'Australia/Brisbane',
         frequencyWeeks: 1,
         rows: [tuesday],
       })

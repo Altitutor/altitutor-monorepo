@@ -1,5 +1,8 @@
 'use client';
 
+import { useCalendarTimezones } from '@altitutor/ui';
+import { schedulingDateKey } from '@altitutor/shared';
+
 import { useMemo } from 'react';
 import { Button, SmartDatePickerField } from '@altitutor/ui';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
@@ -53,6 +56,8 @@ export function WeekViewCalendar({
   onWeekChange,
   minDate,
 }: WeekViewCalendarProps) {
+  const timezones = useCalendarTimezones();
+  const { timezone } = timezones;
   // Calculate the week days (Monday to Sunday)
   const weekDays = useMemo(() => {
     const days: Date[] = [];
@@ -71,19 +76,14 @@ export function WeekViewCalendar({
     return days;
   }, [currentWeekStart]);
 
-  // Group sessions by date (using local timezone, not UTC)
+  // Group sessions by their account calendar date.
   const sessionsByDate = useMemo(() => {
     const grouped = new Map<string, BaseSession[]>();
     
     sessions.forEach((session) => {
       if (!session.start_at) return;
       
-      const sessionDate = new Date(session.start_at);
-      // Use local date components instead of UTC to avoid timezone issues
-      const year = sessionDate.getFullYear();
-      const month = String(sessionDate.getMonth() + 1).padStart(2, '0');
-      const day = String(sessionDate.getDate()).padStart(2, '0');
-      const dateKey = `${year}-${month}-${day}`; // YYYY-MM-DD in local timezone
+      const dateKey = schedulingDateKey(new Date(session.start_at), timezone);
       
       if (!grouped.has(dateKey)) {
         grouped.set(dateKey, []);
@@ -92,7 +92,7 @@ export function WeekViewCalendar({
     });
     
     return grouped;
-  }, [sessions]);
+  }, [sessions, timezone]);
 
   // Check if we can go to previous week (Monday-based)
   const canGoPrevious = useMemo(() => {
@@ -242,6 +242,7 @@ export function WeekViewCalendar({
                         className={isSelected ? 'ring-2 ring-primary rounded-lg' : ''}
                       >
                         <StudentSessionsCard
+                                timezones={timezones}
                           session={studentSession as Parameters<typeof StudentSessionsCard>[0]['session']}
                           staff={[]}
                           students={[]}

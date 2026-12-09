@@ -1,5 +1,6 @@
 "use client";
 import type { Tables } from "@altitutor/shared";
+import { useCalendarTimezones } from "@altitutor/ui";
 import { SessionSelect } from "./SessionSelect";
 
 // Base session type that both StudentSession and RescheduleSession share
@@ -32,7 +33,7 @@ export function WeekViewCalendar({
   onWeekChange,
   minDate,
 }: WeekViewCalendarProps) {
-  // Existing callers query local calendar weeks; use that timezone to group sessions.
+  const { timezone, venueTimezone } = useCalendarTimezones();
   return (
     <SessionSelect
       items={sessions}
@@ -45,7 +46,8 @@ export function WeekViewCalendar({
       selectedIds={selectedSessionIds}
       onToggle={(row) => onToggleSession(row.id)}
       weekStart={currentWeekStart}
-      timezone={Intl.DateTimeFormat().resolvedOptions().timeZone}
+      timezone={timezone}
+      venueTimezone={venueTimezone}
       onWeekChange={onWeekChange}
       minDate={minDate}
       placeholder="Select sessions"

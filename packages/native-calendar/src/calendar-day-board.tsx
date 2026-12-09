@@ -13,17 +13,18 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
-import { useCalendarTheme } from './calendar-theme';
+import { useCalendarClocks, useCalendarTheme } from './calendar-theme';
 import { withHaptic } from './calendar-haptics';
 
 import {
-  adelaideDateKey,
-  adelaideMinutes,
-  addAdelaideDays,
+  calendarDateKey,
+  calendarMinutes,
+  shiftCalendarDay,
   calendarDayNumber,
   calendarItemMinutes,
   calendarTime,
   calendarTimeRange,
+  calendarVenueTime,
   layoutDayEvents,
   visibleCalendarDays,
   type CalendarItem,
@@ -39,9 +40,6 @@ const GRID_INSET = 10;
 const FOOTER_SPACE = 95;
 const MINUTE_MS = 60_000;
 const hours = Array.from({ length: 25 }, (_, hour) => hour);
-const dayNames = new Intl.DateTimeFormat('en-AU', { timeZone: 'Australia/Adelaide', weekday: 'short' });
-const dayDescription = new Intl.DateTimeFormat('en-AU', { timeZone: 'Australia/Adelaide', dateStyle: 'full' });
-
 export type CalendarJump = { key: number; minute: number };
 
 export type CalendarChoiceMenu = ComponentType<{
@@ -97,30 +95,34 @@ export function DayBoard({
   choiceMenu: CalendarChoiceMenu;
 }) {
   const theme = useCalendarTheme();
+  const clocks = useCalendarClocks();
+  const { timezone } = clocks;
+  const dayNames = new Intl.DateTimeFormat('en-AU', { timeZone: timezone, weekday: 'short' });
+  const dayDescription = new Intl.DateTimeFormat('en-AU', { timeZone: timezone, dateStyle: 'full' });
   const { width: windowWidth } = useWindowDimensions();
   const [boardWidth, setBoardWidth] = useState(0);
   const width = boardWidth || windowWidth;
   const columnWidth = Math.max(1, (width - TIME_RAIL_WIDTH) / span);
   const step = span === 7 ? 7 : 1;
-  const first = visibleCalendarDays(anchor, span)[0];
-  const index = calendarDayNumber(first);
+  const first = visibleCalendarDays(anchor, span, timezone)[0];
+  const index = calendarDayNumber(first, timezone);
   const now = useCalendarNow();
-  const today = adelaideDateKey(now);
+  const today = calendarDateKey(now, timezone);
   const firstTime = first.getTime();
   const days = useMemo(() => {
     const start = new Date(firstTime);
     return Array.from({ length: span + step * 2 }, (_, offset) => {
-      const date = addAdelaideDays(start, offset - step);
-      return { date, key: adelaideDateKey(date), visible: offset >= step && offset < step + span };
+      const date = shiftCalendarDay(start, offset - step, timezone);
+      return { date, key: calendarDateKey(date, timezone), visible: offset >= step && offset < step + span };
     });
-  }, [firstTime, span, step]);
+  }, [firstTime, span, step, timezone]);
   const eventsByDay = useMemo(() => new Map(days.map(({ key }) => [
     key,
     items.flatMap((item) => {
-      const minutes = calendarItemMinutes(item, key);
+      const minutes = calendarItemMinutes(item, key, timezone);
       return minutes ? [{ item, ...minutes, id: item.id }] : [];
     }),
-  ])), [days, items]);
+  ])), [days, items, timezone]);
 
   const { createPan, position } = useCalendarPager(index, step, columnWidth * step, onShift);
   const datesStyle = useCalendarPageStyle(position, index, step, columnWidth * step);
@@ -249,7 +251,7 @@ export function DayBoard({
         onClose={() => setOverflowItems([])}
         choices={overflowItems.map((item) => ({
           id: item.id,
-          label: `${calendarTimeRange(item)} · ${item.title}`,
+          label: `${[calendarTimeRange(item, timezone), calendarVenueTime(item, clocks), item.title].filter(Boolean).join(" · ")}`,
           onPress: () => onOpen(item),
         }))}
       />
@@ -364,7 +366,8 @@ function DayColumn({ hourHeight, layoutHourHeight, width, items: events, compact
 
 function CurrentTimeLine({ now, hourHeight }: { now: Date; hourHeight: SharedValue<number> }) {
   const { danger } = useCalendarTheme();
-  const minute = adelaideMinutes(now);
+  const { timezone } = useCalendarClocks();
+  const minute = calendarMinutes(now, timezone);
   const position = useAnimatedStyle(() => ({
     transform: [{ translateY: GRID_INSET + minute * hourHeight.get() / 60 }],
   }));
@@ -372,7 +375,7 @@ function CurrentTimeLine({ now, hourHeight }: { now: Date; hourHeight: SharedVal
   return (
     <Animated.View
       accessible
-      accessibilityLabel={`Current time, ${calendarTime(now.toISOString())}`}
+      accessibilityLabel={`Current time, ${calendarTime(now.toISOString(), timezone)}`}
       pointerEvents="none"
       style={[styles.currentTimeMarker, position]}>
       <View style={[styles.currentTimeDot, { backgroundColor: danger }]} />
@@ -420,40 +423,44 @@ function GridEvent({ item, startMin, endMin, left, width, hourHeight, compact, o
   onOpen: (item: CalendarItem) => void;
 }) {
   const theme = useCalendarTheme();
+  const clocks = useCalendarClocks();
+  const { timezone } = clocks;
+  const venue = calendarVenueTime(item, clocks);
   const position = useAnimatedStyle(() => {
     const hour = hourHeight.get();
     const top = GRID_INSET + startMin * hour / 60;
     return {
       transform: [{ translateY: top }],
-      height: Math.max(MIN_EVENT_HEIGHT, (endMin - startMin) * hour / 60 - 2),
+      height: Math.max(venue ? 39 : MIN_EVENT_HEIGHT, (endMin - startMin) * hour / 60 - 2),
     };
   });
   const color = item.color ?? theme.accent;
   const fontSize = compact ? 9 : 11;
   const timeStyle: TextStyle = { color: theme.textSecondary, fontSize, lineHeight: fontSize + 2, fontVariant: ['tabular-nums'] };
   const narrow = width < 34;
-  const formatTime = narrow ? numericalTime : compact ? shortTime : calendarTime;
+  const formatTime = (value: string) => narrow ? numericalTime(value, timezone) : compact ? shortTime(value, timezone) : calendarTime(value, timezone);
   const ends = item.end ? formatTime(item.end) : null;
   const starts = formatTime(item.start);
   return (
     <Animated.View style={[styles.eventPosition, position, { left, width }]}>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`${item.title}, ${calendarTimeRange(item)}${item.cancelled ? `, ${item.cancelledLabel ?? 'Cancelled'}` : ''}`}
+        accessibilityLabel={`${item.title}, ${[calendarTimeRange(item, timezone), venue].filter(Boolean).join(", ")}${item.cancelled ? `, ${item.cancelledLabel ?? 'Cancelled'}` : ''}`}
         onPress={withHaptic(() => onOpen(item))}
         style={[
           styles.event,
           { backgroundColor: theme.backgroundSelected, borderLeftColor: color, paddingHorizontal: narrow ? 0 : compact ? 2 : 5 },
           item.cancelled && styles.cancelled,
         ]}>
-        {compact ? (
+        {compact && !venue ? (
           <>
             <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.65} style={timeStyle}>{starts}</Text>
             {ends ? <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.65} style={timeStyle}>{ends}</Text> : null}
           </>
         ) : (
-          <Text numberOfLines={2} style={timeStyle}>{ends ? `${starts} – ${ends}` : starts}</Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.65} style={timeStyle}>{ends ? `${starts} – ${ends}` : starts}</Text>
         )}
+        {venue ? <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.65} style={timeStyle}>{compact ? `Venue ${shortTime(item.start, clocks.venueTimezone)}` : venue}</Text> : null}
         <Text
           numberOfLines={2}
           style={{ color: theme.text, fontSize: compact ? 10 : 12, fontWeight: '700', textDecorationLine: item.cancelled ? 'line-through' : 'none' }}>
@@ -464,13 +471,13 @@ function GridEvent({ item, startMin, endMin, left, width, hourHeight, compact, o
   );
 }
 
-function numericalTime(value: string) {
-  const minutes = adelaideMinutes(new Date(value));
+function numericalTime(value: string, timezone: string) {
+  const minutes = calendarMinutes(new Date(value), timezone);
   return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`;
 }
 
-function shortTime(value: string) {
-  return calendarTime(value).replace(/\s*(a|p)\.?m\.?$/i, (_match, half: string) => half.toLowerCase());
+function shortTime(value: string, timezone: string) {
+  return calendarTime(value, timezone).replace(/\s*(a|p)\.?m\.?$/i, (_match, half: string) => half.toLowerCase());
 }
 
 const styles = StyleSheet.create({

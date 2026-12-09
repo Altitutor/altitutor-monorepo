@@ -5,7 +5,7 @@ import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
 import { Supabase, type Tables, type TablesUpdate } from '@altitutor/shared';
-import { Label, SearchableSelect, SearchableSelectFieldTrigger, SmartDatePickerField, TimePicker, DurationPicker, addMinutesToTime, durationMinutesBetween, shiftStartKeepingDuration } from '@altitutor/ui';
+import { Label, SearchableSelect, SearchableSelectFieldTrigger, CalendarEventTimes, DurationPicker, ScheduleClockFields, useScheduleClock } from '@altitutor/ui';
 import { formatSessionType } from '@/shared/utils';
 import { SubjectSelectPopover } from '@/features/subjects/components/SubjectSelectPopover';
 import { ClassSelectPopover } from '@/features/classes/components/ClassSelectPopover';
@@ -19,47 +19,24 @@ const SESSION_TYPE_ITEMS = SESSION_TYPES.map((id) => ({ id, label: formatSession
 const sessionEditSchema = z
   .object({
     type: z.enum(SESSION_TYPES),
-    date: z.string().min(1, 'Date is required'),
-    startTime: z.string().min(1, 'Start time is required'),
-    endTime: z.string().min(1, 'Duration is required'),
     subjectId: z.string().optional().nullable(),
     classId: z.string().optional().nullable(),
-  })
-  .refine((data) => data.endTime > data.startTime, {
-    message: 'Duration must finish after the start time',
-    path: ['endTime'],
   })
   .refine((data) => data.type !== 'DRAFTING' || Boolean(data.subjectId), {
     message: 'Subject is required for drafting sessions',
     path: ['subjectId'],
   });
 
-export type SessionEditFormData = z.infer<typeof sessionEditSchema>;
-
-/** Extract date (YYYY-MM-DD) from ISO string */
-function toLocalDateString(iso: string | null | undefined): string {
-  if (!iso) return '';
-  const d = new Date(iso);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-
-/** Extract time (HH:mm) from ISO string */
-function toLocalTimeString(iso: string | null | undefined): string {
-  if (!iso) return '';
-  const d = new Date(iso);
-  const h = String(d.getHours()).padStart(2, '0');
-  const min = String(d.getMinutes()).padStart(2, '0');
-  return `${h}:${min}`;
-}
+export type SessionEditFormData = z.infer<typeof sessionEditSchema> & {
+  startAt: string;
+  endAt: string;
+};
 
 export function sessionEditUpdate(data: SessionEditFormData): TablesUpdate<'sessions'> {
   return {
     type: data.type,
-    start_at: new Date(`${data.date}T${data.startTime}`).toISOString(),
-    end_at: new Date(`${data.date}T${data.endTime}`).toISOString(),
+    start_at: data.startAt,
+    end_at: data.endAt,
     subject_id: data.type === 'CLASS' || data.type === 'DRAFTING' ? data.subjectId ?? null : null,
     class_id: data.type === 'CLASS' ? data.classId ?? null : null,
   };
@@ -79,16 +56,23 @@ export function SessionEditForm({
   const [selectedSubject, setSelectedSubject] = useState<Tables<'subjects'> | null>(null);
   const [selectedClass, setSelectedClass] = useState<MinimalClass | null>(null);
 
-  const defaultValues: SessionEditFormData = {
+  const schedule = useScheduleClock(session.start_at ?? null);
+  const originalDuration = session.start_at && session.end_at
+    ? Date.parse(session.end_at) - Date.parse(session.start_at)
+    : null;
+  const [duration, setDuration] = useState<number | null>(null);
+  const durationMs = duration === null ? originalDuration : duration * 60_000;
+  const endAt = schedule.instant && durationMs && durationMs > 0
+    ? new Date(Date.parse(schedule.instant) + durationMs).toISOString() : null;
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
+
+  const defaultValues: z.infer<typeof sessionEditSchema> = {
     type: sessionEditSchema.shape.type.safeParse(session.type).data ?? 'CLASS',
-    date: toLocalDateString(session.start_at),
-    startTime: toLocalTimeString(session.start_at),
-    endTime: toLocalTimeString(session.end_at),
     subjectId: session.subject?.id ?? session.class?.subject?.id ?? session.subject_id ?? null,
     classId: session.class_id ?? null,
   };
 
-  const form = useForm<SessionEditFormData>({
+  const form = useForm<z.infer<typeof sessionEditSchema>>({
     resolver: zodResolver(sessionEditSchema),
     defaultValues,
   });
@@ -120,9 +104,28 @@ export function SessionEditForm({
   return (
     <form
       id={formId}
-      onSubmit={form.handleSubmit(async (data) => { await onSubmit?.(data); })}
+      onSubmit={form.handleSubmit(async (data) => {
+        if (!schedule.instant || !endAt) {
+          setScheduleError('Choose a valid start time and duration.');
+          return;
+        }
+        setScheduleError(null);
+        await onSubmit?.({ ...data, startAt: schedule.instant, endAt });
+      })}
       className="space-y-4"
     >
+      <ScheduleClockFields clock={schedule} disabled={isUpdating} />
+      <PropertyForm className="items-center">
+        <Label htmlFor={`${formId}-duration`}>Duration</Label>
+        <DurationPicker
+          id={`${formId}-duration`}
+          value={duration ?? (originalDuration && originalDuration > 0 ? Math.round(originalDuration / 60_000) : null)}
+          onChange={setDuration}
+          disabled={isUpdating}
+        />
+      </PropertyForm>
+      {schedule.instant && endAt && <CalendarEventTimes start={schedule.instant} end={endAt} timezones={schedule.timezones} showDate />}
+      {scheduleError && <p role="alert" className="text-sm text-destructive">{scheduleError}</p>}
       <PropertyForm className="items-center">
         <Label htmlFor={`${formId}-type`}>Type</Label>
         <div>
@@ -146,80 +149,6 @@ export function SessionEditForm({
               />
             )}
           />
-        </div>
-        <Label htmlFor={`${formId}-date`}>Date</Label>
-        <div>
-          <Controller
-            control={form.control}
-            name="date"
-            render={({ field }) => (
-              <SmartDatePickerField
-                id={`${formId}-date`}
-                value={field.value}
-                onChange={(value) => field.onChange(value ?? '')}
-                onBlur={field.onBlur}
-                disabled={isUpdating}
-              />
-            )}
-          />
-          {form.formState.errors.date && (
-            <p className="text-sm text-destructive mt-0.5">{form.formState.errors.date.message}</p>
-          )}
-        </div>
-        <Label htmlFor={`${formId}-start-time`}>Start time</Label>
-        <div>
-          <Controller
-            control={form.control}
-            name="startTime"
-            render={({ field }) => (
-              <TimePicker
-                id={`${formId}-start-time`}
-                aria-label="Start time"
-                value={field.value}
-                onChange={(nextStart) => {
-                  const next = shiftStartKeepingDuration(field.value, form.getValues('endTime'), nextStart);
-                  if (!next) {
-                    form.setError('endTime', { message: 'Duration must finish on the same day' });
-                    return;
-                  }
-                  form.clearErrors('endTime');
-                  field.onChange(next.startTime);
-                  form.setValue('endTime', next.endTime, { shouldValidate: true });
-                }}
-                disabled={isUpdating}
-              />
-            )}
-          />
-          {form.formState.errors.startTime && (
-            <p className="text-sm text-destructive mt-0.5">{form.formState.errors.startTime.message}</p>
-          )}
-        </div>
-        <Label htmlFor={`${formId}-duration`}>Duration</Label>
-        <div>
-          <Controller
-            control={form.control}
-            name="endTime"
-            render={({ field }) => (
-              <DurationPicker
-                id={`${formId}-duration`}
-                aria-label="Duration"
-                value={durationMinutesBetween(form.watch('startTime'), field.value)}
-                onChange={(minutes) => {
-                  const endTime = addMinutesToTime(form.getValues('startTime'), minutes);
-                  if (!endTime) {
-                    form.setError('endTime', { message: 'Duration must finish on the same day' });
-                    return;
-                  }
-                  form.clearErrors('endTime');
-                  field.onChange(endTime);
-                }}
-                disabled={isUpdating}
-              />
-            )}
-          />
-          {form.formState.errors.endTime && (
-            <p className="text-sm text-destructive mt-0.5">{form.formState.errors.endTime.message}</p>
-          )}
         </div>
         {(formType === 'CLASS' || formType === 'DRAFTING') && (
           <>

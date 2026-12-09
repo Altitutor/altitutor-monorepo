@@ -1,3 +1,5 @@
+import { DEFAULT_VENUE_TIMEZONE } from '@altitutor/shared/scheduling-timezone';
+import type { CalendarClocks } from './calendar-model';
 import { createContext, use, type ReactNode } from 'react';
 
 export type CalendarTheme = {
@@ -14,8 +16,21 @@ export type CalendarTheme = {
 
 const CalendarThemeContext = createContext<CalendarTheme | null>(null);
 
-export function CalendarThemeProvider({ theme, children }: { theme: CalendarTheme; children: ReactNode }) {
-  return <CalendarThemeContext value={theme}>{children}</CalendarThemeContext>;
+const CalendarClocksContext = createContext<CalendarClocks>({
+  timezone: DEFAULT_VENUE_TIMEZONE,
+  venueTimezone: DEFAULT_VENUE_TIMEZONE,
+});
+
+export function CalendarThemeProvider({ theme, clocks, children }: { theme: CalendarTheme; clocks?: CalendarClocks; children: ReactNode }) {
+  return (
+    <CalendarThemeContext value={theme}>
+      {clocks ? <CalendarClocksContext value={clocks}>{children}</CalendarClocksContext> : children}
+    </CalendarThemeContext>
+  );
+}
+
+export function useCalendarClocks() {
+  return use(CalendarClocksContext);
 }
 
 export function useCalendarTheme(): CalendarTheme {

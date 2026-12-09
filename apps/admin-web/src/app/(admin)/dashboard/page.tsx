@@ -2,8 +2,8 @@
 
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { format } from 'date-fns';
-import { Button, Card, CardContent } from '@altitutor/ui';
+import { schedulingDateKey } from '@altitutor/shared';
+import { Button, Card, CardContent, useCalendarTimezones } from '@altitutor/ui';
 import { SlidersHorizontal } from 'lucide-react';
 import { AdminPageActions } from '@/shared/components/AdminPageActions';
 import { DashboardCardHeader } from '@/shared/components/DashboardCardHeader';
@@ -16,7 +16,6 @@ import { IssuesList } from '@/features/issues/components/IssuesList';
 import { ProjectsList } from '@/features/projects/components/ProjectsList';
 import { DashboardReconciliationCard } from '@/features/reconciliation/components/DashboardReconciliationCard';
 import { DashboardReportsCard } from '@/features/reports/components/DashboardReportsCard';
-import { utcToAdelaideDate } from '@/features/bookings/utils/dateTimeHelpers';
 import { DashboardLayoutDialog } from '@/features/dashboard/DashboardLayoutDialog';
 import { DEFAULT_DASHBOARD_LAYOUT, dashboardLayoutSchema, type DashboardWidget } from '@/features/dashboard/layout';
 
@@ -52,7 +51,8 @@ export default function DashboardPage() {
     },
   });
 
-  const date = format(utcToAdelaideDate(new Date().toISOString()), 'yyyy-MM-dd');
+  const { timezone } = useCalendarTimezones();
+  const date = schedulingDateKey(new Date(), timezone);
   const openCustomization = () => {
     save.reset();
     setDraft(layout);

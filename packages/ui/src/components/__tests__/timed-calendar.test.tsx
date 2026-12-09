@@ -40,3 +40,32 @@ it("stacks back-to-back trials beside a long shift in the same column", async ()
     await act(async () => root.unmount());
   }
 });
+
+it("places an event on its account date and shows the different venue date", async () => {
+  const { CalendarEventTimes } = await import("../calendar-event-times");
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const start = "2026-12-07T16:30:00.000Z";
+  const end = "2026-12-07T17:30:00.000Z";
+  const timezones = { timezone: "America/Los_Angeles", venueTimezone: "Australia/Adelaide" };
+  try {
+    await act(async () => {
+      root.render(
+        <TimedCalendar
+          timezone={timezones.timezone}
+          dates={[new Date(2026, 11, 7), new Date(2026, 11, 8)]}
+          events={[{ id: "session", startAt: start, endAt: end, value: "session" }]}
+          renderEvent={() => <CalendarEventTimes start={start} end={end} timezones={timezones} />}
+        />,
+      );
+    });
+    const event = container.querySelector<HTMLElement>('[data-calendar-event="session"]');
+    expect(event?.closest("[data-calendar-date]")?.getAttribute("data-calendar-date")).toBe("2026-12-07");
+    expect(event?.style.top).toBe("112.5px");
+    expect(event?.textContent).toMatch(/8:30.*9:30/);
+    expect(event?.textContent).toMatch(/Venue.*Tue.*8 Dec.*3.*4/);
+    expect(container.querySelectorAll('[data-calendar-event="session"]')).toHaveLength(1);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

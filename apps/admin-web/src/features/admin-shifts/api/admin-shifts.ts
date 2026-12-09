@@ -1,7 +1,7 @@
-import type { Json, Tables, TablesInsert, TablesUpdate, Database } from '@altitutor/shared';
+import { schedulingDateKey, type Json, type Tables, type TablesInsert, type TablesUpdate, type Database } from '@altitutor/shared';
 import { getSupabaseClient } from '@/shared/lib/supabase/client';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { adelaideCalendarDate, clockTime } from '../utils/adminShiftSchedule';
+import { clockTime } from '../utils/adminShiftSchedule';
 import type {
   AdminShiftSchedulePlan,
   AdminShiftScheduleProposal,
@@ -18,6 +18,7 @@ type ScheduleRevisionRow = {
   effective_from: string;
   effective_to: string;
   superseded_at: string | null;
+  timezone: string;
 };
 
 async function loadScheduleRevisions(adminShiftIds: string[]): Promise<ScheduleRevisionRow[]> {
@@ -25,18 +26,22 @@ async function loadScheduleRevisions(adminShiftIds: string[]): Promise<ScheduleR
   const supabase = getSupabaseClient() as SupabaseClient<Database>;
   const { data, error } = await supabase
     .from('admin_shift_schedule_revisions')
-    .select('id, admin_shift_id, day_of_week, start_time, end_time, status, effective_from, effective_to, superseded_at')
+    .select('id, admin_shift_id, day_of_week, start_time, end_time, status, effective_from, effective_to, superseded_at, timezone')
     .in('admin_shift_id', adminShiftIds)
     .is('superseded_at', null);
   if (error) throw error;
   return (data ?? []) as ScheduleRevisionRow[];
 }
 
-function revisionInForce(revisions: ScheduleRevisionRow[], today: string): ScheduleRevisionRow | undefined {
-  return revisions.find((revision) => revision.effective_from <= today && revision.effective_to >= today)
-    ?? revisions
-      .filter((revision) => revision.effective_from > today)
-      .sort((left, right) => left.effective_from.localeCompare(right.effective_from))[0]
+function revisionInForce(revisions: ScheduleRevisionRow[], now: Date): ScheduleRevisionRow | undefined {
+  const datedRevisions = revisions.map((revision) => ({
+    revision,
+    today: schedulingDateKey(now, revision.timezone),
+  }));
+  return datedRevisions.find(({ revision, today }) => revision.effective_from <= today && revision.effective_to >= today)?.revision
+    ?? datedRevisions
+      .filter(({ revision, today }) => revision.effective_from > today)
+      .sort((left, right) => left.revision.effective_from.localeCompare(right.revision.effective_from))[0]?.revision
     ?? [...revisions].sort((left, right) =>
       right.effective_to.localeCompare(left.effective_to)
       || right.effective_from.localeCompare(left.effective_from)
@@ -51,11 +56,11 @@ async function overlayInForceSchedules<T extends {
   status: string;
 }>(shifts: T[]): Promise<T[]> {
   const revisions = await loadScheduleRevisions(shifts.map((shift) => shift.id));
-  const today = adelaideCalendarDate();
+  const now = new Date();
   return shifts.map((shift) => {
     const current = revisionInForce(
       revisions.filter((revision) => revision.admin_shift_id === shift.id),
-      today
+      now
     );
     if (!current) return shift;
     return {
@@ -75,7 +80,7 @@ async function loadLiveScheduleRevisions(): Promise<ScheduleRevisionRow[]> {
   for (let from = 0; ; from += pageSize) {
     const { data, error } = await supabase
       .from('admin_shift_schedule_revisions')
-      .select('id, admin_shift_id, day_of_week, start_time, end_time, status, effective_from, effective_to, superseded_at')
+      .select('id, admin_shift_id, day_of_week, start_time, end_time, status, effective_from, effective_to, superseded_at, timezone')
       .is('superseded_at', null)
       .order('id', { ascending: true })
       .range(from, from + pageSize - 1);
@@ -88,7 +93,7 @@ async function loadLiveScheduleRevisions(): Promise<ScheduleRevisionRow[]> {
 
 async function shiftIdsForDisplayedSchedule(days: number[], statuses: string[]): Promise<string[] | null> {
   if (days.length === 0 && statuses.length === 0) return null;
-  const today = adelaideCalendarDate();
+  const now = new Date();
   const byShift = new Map<string, ScheduleRevisionRow[]>();
   for (const revision of await loadLiveScheduleRevisions()) {
     const group = byShift.get(revision.admin_shift_id) ?? [];
@@ -97,7 +102,7 @@ async function shiftIdsForDisplayedSchedule(days: number[], statuses: string[]):
   }
   const ids: string[] = [];
   for (const [adminShiftId, revisions] of byShift) {
-    const current = revisionInForce(revisions, today);
+    const current = revisionInForce(revisions, now);
     if (!current) continue;
     if (days.length > 0 && !days.includes(current.day_of_week)) continue;
     if (statuses.length > 0 && !statuses.includes(current.status)) continue;
@@ -116,6 +121,7 @@ function mapStoredSchedule(revision: ScheduleRevisionRow): StoredAdminShiftSched
     status,
     effectiveFrom: revision.effective_from,
     effectiveTo: revision.effective_to,
+    timezone: revision.timezone,
   };
 }
 

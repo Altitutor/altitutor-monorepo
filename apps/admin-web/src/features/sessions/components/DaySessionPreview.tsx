@@ -1,9 +1,9 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { addDays, format } from "date-fns";
-import { BUSINESS_TIMEZONE } from "@altitutor/shared";
-import { adelaideWallDateTimeToUtcIso, utcToAdelaideDate } from "@/features/bookings/utils/dateTimeHelpers";
+import { format } from "date-fns";
+import { schedulingDayBounds } from "@altitutor/shared";
+import { useCalendarTimezones } from "@altitutor/ui";
 import { getSupabaseClient } from "@/shared/lib/supabase/client";
 import { formatSessionType } from "@/shared/utils";
 import { useInterviewRoundEvents } from "../hooks/useInterviewRoundEvents";
@@ -11,13 +11,11 @@ import { SessionDay } from "./SessionDay";
 
 export function DaySessionPreview({ date }: { date: string }) {
   const day = new Date(`${date}T12:00:00`);
-  const previousDay = format(addDays(day, -1), "yyyy-MM-dd");
-  const nextDay = format(addDays(day, 1), "yyyy-MM-dd");
+  const { timezone, venueTimezone } = useCalendarTimezones();
   const sessions = useQuery({
-    queryKey: ["admin-day-session-preview", date],
+    queryKey: ["admin-day-session-preview", date, timezone],
     queryFn: async ({ signal }) => {
-      const start = adelaideWallDateTimeToUtcIso(date, "00:00");
-      const end = adelaideWallDateTimeToUtcIso(nextDay, "00:00");
+      const { start, end } = schedulingDayBounds(date, timezone);
       const { data, error } = await getSupabaseClient()
         .from("sessions")
         .select("id,short_name,long_name,type,start_at")
@@ -32,16 +30,14 @@ export function DaySessionPreview({ date }: { date: string }) {
     },
     staleTime: 30_000,
   });
-  // The round query receives local date bounds, so also read the adjacent days
-  // and then keep the events on the requested Adelaide business day.
-  const rounds = useInterviewRoundEvents(previousDay, nextDay);
+  const rounds = useInterviewRoundEvents(date, date, true, timezone);
   const items = [
     ...(sessions.data ?? []).map(session => ({
       id: session.id,
       label: session.short_name || session.long_name || formatSessionType(session.type),
       startsAt: session.start_at,
     })),
-    ...(rounds.data ?? []).filter(round => utcToAdelaideDate(round.scheduledAt) === date).map(round => ({
+    ...(rounds.data ?? []).map(round => ({
       id: `round:${round.id}`,
       label: round.name,
       startsAt: round.scheduledAt,
@@ -59,7 +55,7 @@ export function DaySessionPreview({ date }: { date: string }) {
         <p role="status" className="mb-2 text-xs text-muted-foreground">Loading sessions…</p>
       ) : null}
       {items.length || (!sessions.isPending && !rounds.isPending && !sessions.isError && !rounds.isError)
-        ? <SessionDay items={items} timezone={BUSINESS_TIMEZONE} />
+        ? <SessionDay items={items} timezone={timezone} venueTimezone={venueTimezone} />
         : null}
     </section>
   );

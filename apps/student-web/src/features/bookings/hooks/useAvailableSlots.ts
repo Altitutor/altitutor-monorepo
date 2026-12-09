@@ -2,11 +2,12 @@ import { useQuery } from '@tanstack/react-query';
 import { availabilityApi, type GetAvailableSlotsParams } from '../api/availability';
 import { splitDateRangeIntoWindows } from '../lib/availability-range';
 
-export function useAvailableSlots(params: GetAvailableSlotsParams, enabled: boolean = true) {
+export function useAvailableSlots(params: GetAvailableSlotsParams, enabled = true, venueTimezone?: string) {
   // Use individual values in query key instead of object to ensure stability
   // This prevents React Query from treating it as a new query when object reference changes
   const queryKey = [
     'available-slots',
+    venueTimezone,
     params.start_date,
     params.end_date,
     params.session_type,

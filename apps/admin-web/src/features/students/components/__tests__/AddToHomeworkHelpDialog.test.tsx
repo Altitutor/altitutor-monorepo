@@ -68,6 +68,10 @@ jest.mock("@/features/sessions/hooks/useSessionsQuery", () => ({
 jest.mock("@altitutor/ui", () => ({
   ...jest.requireActual<typeof import("@altitutor/ui")>("@altitutor/ui"),
   useToast: () => ({ toast: mockToast }),
+  useCalendarTimezones: () => {
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return { timezone, venueTimezone: timezone };
+  },
 }));
 
 function session(
@@ -169,6 +173,7 @@ it("keeps selections across weeks and adds nothing until the review is confirmed
     types: ["HOMEWORK_HELP"],
     rangeStart: "2026-10-06",
     rangeEnd: "2026-10-13",
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   });
   expect(mockAdd.mock.calls).toEqual([
     [{ sessionId: "first", studentId: "student" }],

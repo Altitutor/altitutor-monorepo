@@ -127,6 +127,8 @@ function fixture(eventName = "session.student_added", payload = {}) {
               subject_id: "session",
               payload,
             };
+          } else if (table === "vscheduling_venue_timezone") {
+            data = { venue_timezone: "Australia/Adelaide" };
           } else if (table === "domain_event_entities") {
             data = [{
               entity_type: "session",

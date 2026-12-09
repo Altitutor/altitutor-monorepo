@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from 'react';
-import { format, isSameDay, parseISO } from 'date-fns';
+import { format, parseISO } from 'date-fns';
 import { useSessionsWithDetails } from '../hooks/useSessionsQuery';
 import { useInterviewRoundEvents } from '../hooks/useInterviewRoundEvents';
 import type { Tables } from '@altitutor/shared';
@@ -13,7 +13,8 @@ type SessionsData = {
   sessionStaff?: Record<string, Array<Tables<'staff'> & { planned_absence?: boolean; is_swapped_in?: boolean }>>;
 };
 import { cn } from '@/shared/utils';
-import { adelaideTimeToMinutes } from '@/shared/utils/datetime';
+import { useCalendarTimezones } from '@altitutor/ui';
+import { schedulingCalendarSegment, schedulingDateKey, schedulingMinutes } from '@altitutor/shared';
 import { layoutCalendarColumns } from '../utils/calendarLayout';
 import { useElementSize } from '@/shared/hooks/useElementSize';
 import { SessionsCard } from './SessionsCard';
@@ -28,25 +29,34 @@ type Props = {
 export function TodaySessionsCalendarView({ date, onOpenSession }: Props) {
   const [dayColumnRef, dayColumnSize] = useElementSize<HTMLDivElement>();
   const [selectedRoundId, setSelectedRoundId] = useState<string | null>(null);
-  const selectedDate = date ? parseISO(date) : new Date();
-  const selectedDateStr = format(selectedDate, 'yyyy-MM-dd');
+  const timezones = useCalendarTimezones();
+  const { timezone } = timezones;
   const today = new Date();
-  const isViewingToday = isSameDay(selectedDate, today);
+  const todayKey = schedulingDateKey(today, timezone);
+  const selectedDateStr = date ?? todayKey;
+  const selectedDate = parseISO(selectedDateStr);
+  const isViewingToday = selectedDateStr === todayKey;
+  const segment = (start: string | null, end: string | null) =>
+    start && end ? schedulingCalendarSegment(start, end, selectedDateStr, timezone) : null;
+  const eventStart = (start: string | null, end: string | null) => segment(start, end)?.startMinutes ?? 0;
+  const clockMinutes = (instant: string) => schedulingMinutes(instant, timezone);
+  const endMinutesFor = (start: string | null, end: string | null) => segment(start, end)?.endMinutes ?? 0;
   
   const { data } = useSessionsWithDetails({ 
     rangeStart: selectedDateStr, 
     rangeEnd: selectedDateStr,
+    timezone,
     includeInactive: false // Only show active sessions in calendar view
   });
-  const roundsQuery = useInterviewRoundEvents(selectedDateStr, selectedDateStr);
-  const dayRounds = (roundsQuery.data ?? []).filter((round) => isSameDay(new Date(round.scheduledAt), selectedDate));
+  const roundsQuery = useInterviewRoundEvents(selectedDateStr, selectedDateStr, true, timezone);
+  const dayRounds = (roundsQuery.data ?? []).filter((round) => segment(round.scheduledAt, round.endAt));
   const selectedRound = dayRounds.find((round) => round.id === selectedRoundId) ?? null;
 
   const slotHeight = 75; // px per hour
 
   const getTodaySessions = (): Tables<'sessions'>[] => {
     const sessions = ((data?.sessions as Tables<'sessions'>[]) || [])
-      .filter((s: Tables<'sessions'>) => s.start_at && isSameDay(new Date(s.start_at), selectedDate));
+      .filter((s: Tables<'sessions'>) => segment(s.start_at, s.end_at));
     return sessions;
   };
 
@@ -64,17 +74,17 @@ export function TodaySessionsCalendarView({ date, onOpenSession }: Props) {
 
     todaySessions.forEach((s: Tables<'sessions'>) => {
       if (s.start_at) {
-        const startMinutes = adelaideTimeToMinutes(s.start_at);
+        const startMinutes = eventStart(s.start_at, s.end_at);
         earliestStart = Math.min(earliestStart, startMinutes);
       }
       if (s.end_at) {
-        const endMinutes = adelaideTimeToMinutes(s.end_at);
+        const endMinutes = endMinutesFor(s.start_at, s.end_at);
         latestEnd = Math.max(latestEnd, endMinutes);
       }
     });
     dayRounds.forEach((round) => {
-      earliestStart = Math.min(earliestStart, adelaideTimeToMinutes(round.scheduledAt));
-      latestEnd = Math.max(latestEnd, adelaideTimeToMinutes(round.endAt));
+      earliestStart = Math.min(earliestStart, eventStart(round.scheduledAt, round.endAt));
+      latestEnd = Math.max(latestEnd, endMinutesFor(round.scheduledAt, round.endAt));
     });
 
     // Snap to the hour containing the first session start; end at the hour boundary
@@ -93,16 +103,8 @@ export function TodaySessionsCalendarView({ date, onOpenSession }: Props) {
 
   const { startHour, slots } = calculateTimeRange();
 
-  // Helpers to compute block positions
-  // Use Adelaide timezone for consistent calculations
-  const minutesFromStart = (isoString: string) => {
-    const minutes = adelaideTimeToMinutes(isoString);
-    return minutes - (startHour * 60);
-  };
-
   // Current time indicator
-  // For current time indicator, use local time (user's current time)
-  const currentMinutesFromStart = (today.getHours() * 60 + today.getMinutes()) - (startHour * 60);
+  const currentMinutesFromStart = clockMinutes(today.toISOString()) - (startHour * 60);
   const totalMinutesInRange = slots.length * 60;
   const showTodayIndicator = isViewingToday && currentMinutesFromStart >= 0 && currentMinutesFromStart < totalMinutesInRange;
   const dayColumnWidth = dayColumnSize.width;
@@ -134,7 +136,7 @@ export function TodaySessionsCalendarView({ date, onOpenSession }: Props) {
       >
         {/* Headers */}
         <div className="sticky top-0 z-20 p-2 text-center font-medium bg-background border-b border-r text-xs">
-          Time
+          {timezone.replaceAll("_", " ")}
         </div>
         <div className="sticky top-0 z-20 p-2 text-center font-medium bg-background border-b border-r text-sm bg-blue-50 dark:bg-transparent text-blue-700 dark:text-foreground">
           {format(selectedDate, 'EEE dd MMM')}
@@ -172,13 +174,13 @@ export function TodaySessionsCalendarView({ date, onOpenSession }: Props) {
                       layoutCalendarColumns([
                         ...regularSessions.map((session) => ({
                           id: session.id,
-                          startMinutes: adelaideTimeToMinutes(session.start_at ?? ''),
-                          endMinutes: adelaideTimeToMinutes(session.end_at ?? ''),
+                          startMinutes: eventStart(session.start_at, session.end_at),
+                          endMinutes: endMinutesFor(session.start_at, session.end_at),
                         })),
                         ...dayRounds.map((round) => ({
                           id: `round:${round.id}`,
-                          startMinutes: adelaideTimeToMinutes(round.scheduledAt),
-                          endMinutes: adelaideTimeToMinutes(round.endAt),
+                          startMinutes: eventStart(round.scheduledAt, round.endAt),
+                          endMinutes: endMinutesFor(round.scheduledAt, round.endAt),
                         })),
                       ]).map((placement) => [placement.id, placement]),
                     );
@@ -197,13 +199,13 @@ export function TodaySessionsCalendarView({ date, onOpenSession }: Props) {
                         foundNewOverlap = false;
                         regularSessions.forEach((o: Tables<'sessions'>) => {
                           if (processed.has(o.id)) return;
-                          const oStart = adelaideTimeToMinutes(o.start_at ?? '');
-                          const oEnd = adelaideTimeToMinutes(o.end_at ?? '');
+                          const oStart = eventStart(o.start_at, o.end_at);
+                          const oEnd = endMinutesFor(o.start_at, o.end_at);
                           
                           // Check if o overlaps with ANY session already in the group
                           const overlapsWithGroup = group.some((groupSession: Tables<'sessions'>) => {
-                            const gStart = adelaideTimeToMinutes(groupSession.start_at ?? '');
-                            const gEnd = adelaideTimeToMinutes(groupSession.end_at ?? '');
+                            const gStart = eventStart(groupSession.start_at, groupSession.end_at);
+                            const gEnd = endMinutesFor(groupSession.start_at, groupSession.end_at);
                             // Events that end exactly when another starts should NOT overlap
                             // Use strict comparison: gStart < oEnd && gEnd > oStart
                             return gStart < oEnd && gEnd > oStart;
@@ -234,9 +236,9 @@ export function TodaySessionsCalendarView({ date, onOpenSession }: Props) {
                       const total = group.length;
                       const columnWidth = total > 1 ? 95 / total : 95;
                       group.forEach((s: Tables<'sessions'>, idx: number) => {
-                        const sStartMinutes = adelaideTimeToMinutes(s.start_at ?? '');
-                        const sEndMinutes = adelaideTimeToMinutes(s.end_at ?? '');
-                        const top = Math.max(0, (minutesFromStart(s.start_at ?? '') / 60) * slotHeight);
+                        const sStartMinutes = eventStart(s.start_at, s.end_at);
+                        const sEndMinutes = endMinutesFor(s.start_at, s.end_at);
+                        const top = Math.max(0, ((eventStart(s.start_at, s.end_at) - startHour * 60) / 60) * slotHeight);
                         const height = Math.max(30, ((sEndMinutes - sStartMinutes) / 60) * slotHeight);
                         const left = (idx * columnWidth) + 2.5;
                         
@@ -268,6 +270,7 @@ export function TodaySessionsCalendarView({ date, onOpenSession }: Props) {
                             onClick={() => onOpenSession && onOpenSession(s.id)}
                           >
                             <SessionsCard
+                              timezones={timezones}
                                   hasTutorLog={Boolean(data?.tutorLogs?.[s.id])}
                               session={s}
                               classData={cls}
@@ -293,9 +296,9 @@ export function TodaySessionsCalendarView({ date, onOpenSession }: Props) {
                         const total = placement?.columnCount ?? 1;
                         const column = placement?.column ?? 0;
                         const columnWidth = total > 1 ? 95 / total : 95;
-                        const sStartMinutes = adelaideTimeToMinutes(s.start_at ?? '');
-                        const sEndMinutes = adelaideTimeToMinutes(s.end_at ?? '');
-                        const top = Math.max(0, (minutesFromStart(s.start_at ?? '') / 60) * slotHeight);
+                        const sStartMinutes = eventStart(s.start_at, s.end_at);
+                        const sEndMinutes = endMinutesFor(s.start_at, s.end_at);
+                        const top = Math.max(0, ((eventStart(s.start_at, s.end_at) - startHour * 60) / 60) * slotHeight);
                         const height = Math.max(30, ((sEndMinutes - sStartMinutes) / 60) * slotHeight);
                         const left = column * columnWidth + 2.5;
                         
@@ -327,6 +330,7 @@ export function TodaySessionsCalendarView({ date, onOpenSession }: Props) {
                             onClick={() => onOpenSession && onOpenSession(s.id)}
                           >
                             <SessionsCard
+                              timezones={timezones}
                                   hasTutorLog={Boolean(data?.tutorLogs?.[s.id])}
                               session={s}
                               classData={cls}
@@ -348,9 +352,9 @@ export function TodaySessionsCalendarView({ date, onOpenSession }: Props) {
                       const total = placement?.columnCount ?? 1;
                       const column = placement?.column ?? 0;
                       const columnWidth = total > 1 ? 95 / total : 95;
-                      const startMinutes = adelaideTimeToMinutes(round.scheduledAt);
-                      const endMinutes = adelaideTimeToMinutes(round.endAt);
-                      const top = Math.max(0, (minutesFromStart(round.scheduledAt) / 60) * slotHeight);
+                      const startMinutes = eventStart(round.scheduledAt, round.endAt);
+                      const endMinutes = endMinutesFor(round.scheduledAt, round.endAt);
+                      const top = Math.max(0, ((eventStart(round.scheduledAt, round.endAt) - startHour * 60) / 60) * slotHeight);
                       const height = Math.max(30, ((endMinutes - startMinutes) / 60) * slotHeight);
                       const left = column * columnWidth + 2.5;
                       blocks.push(
@@ -366,7 +370,7 @@ export function TodaySessionsCalendarView({ date, onOpenSession }: Props) {
                             minHeight: '45px',
                           }}
                         >
-                          <InterviewRoundCalendarCard round={round} onOpen={() => setSelectedRoundId(round.id)} />
+                          <InterviewRoundCalendarCard timezones={timezones} round={round} onOpen={() => setSelectedRoundId(round.id)} />
                         </div>
                       );
                     });

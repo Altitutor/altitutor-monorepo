@@ -24,14 +24,12 @@ import { BookSessionNotifyStep } from "./BookSessionNotifyStep";
 import { StaffInterviewMessageStep } from "./staff-interview/StaffInterviewMessageStep";
 import { studentsApi } from "@/features/students/api/students";
 import { staffApi } from "@/features/staff/api/staff";
-import type { Tables } from "@altitutor/shared";
+import { DEFAULT_VENUE_TIMEZONE, schedulingDateKey, type Tables } from "@altitutor/shared";
+import { possibleSchedulingInstants, schedulingUtcOffset, wallTimeOf } from "@altitutor/shared/scheduling-instants";
+import { useCalendarTimezone } from "@/features/scheduling/hooks/useCalendarTimezone";
+import { useVenueTimezone } from "@/features/scheduling/hooks/useVenueTimezone";
 import type { CheckInModalPrefill } from "@/shared/contexts/QuickActionsContext";
 import { formatSessionType } from "@/shared/utils";
-import {
-  utcToAdelaideDate,
-  getTodayAdelaideDate,
-  adelaideWallDateTimePlusMinutesUtcIso,
-} from "../utils/dateTimeHelpers";
 import {
   createManualMeeting,
   getManualMeetingWarnings,
@@ -86,10 +84,10 @@ const pick = (person: {
 }): MeetingPerson => ({ id: person.id, label: personName(person) });
 const append = (people: MeetingPerson[], person: MeetingPerson) =>
   people.some((row) => row.id === person.id) ? people : [...people, person];
-export const formatMeetingStart = (value: string) => {
+export const formatMeetingStart = (value: string, timezone = DEFAULT_VENUE_TIMEZONE) => {
   const date = new Date(value);
   const time = new Intl.DateTimeFormat("en-AU", {
-    timeZone: "Australia/Adelaide",
+    timeZone: timezone,
     hour: "numeric",
     minute: "2-digit",
     hour12: true,
@@ -98,7 +96,7 @@ export const formatMeetingStart = (value: string) => {
     .replace(/\s/g, "")
     .toLowerCase();
   const day = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Australia/Adelaide",
+    timeZone: timezone,
     weekday: "short",
     day: "numeric",
     month: "short",
@@ -126,7 +124,14 @@ export function ManualMeetingModal(props: ManualMeetingModalProps) {
   const [students, setStudents] = useState<MeetingPerson[]>([]);
   const [parents, setParents] = useState<MeetingPerson[]>([]);
   const [staff, setStaff] = useState<MeetingPerson[]>([]);
-  const [date, setDate] = useState(getTodayAdelaideDate);
+  const venue = useVenueTimezone(isOpen);
+  const { data: preferredTimezone } = useCalendarTimezone(isOpen);
+  const venueTimezone = venue.data ?? DEFAULT_VENUE_TIMEZONE;
+  const calendarTimezone = preferredTimezone ?? venueTimezone;
+  const [inputClock, setInputClock] = useState<"venue" | "calendar">("venue");
+  const timezone = inputClock === "venue" ? venueTimezone : calendarTimezone;
+  const [retainedStart, setRetainedStart] = useState<string | null>(null);
+  const [date, setDate] = useState("");
   const [time, setTime] = useState("09:00");
   const [duration, setDuration] = useState(60);
   const [subject, setSubject] = useState<Tables<"subjects"> | null>(null);
@@ -160,7 +165,7 @@ export function ManualMeetingModal(props: ManualMeetingModalProps) {
       setHydratedOriginal(null);
       return;
     }
-    if (opened.current) return;
+    if (opened.current || !venue.data) return;
     opened.current = true;
     const initialTrial = trialPlan?.initial;
     durationEdited.current = Boolean(initialTrial);
@@ -168,13 +173,14 @@ export function ManualMeetingModal(props: ManualMeetingModalProps) {
     setCreatedId(null);
     setSubject(null);
     const start = initialTrial?.input.startAt;
-    setDate(start ? utcToAdelaideDate(start) : getTodayAdelaideDate());
-    setTime(start ? new Intl.DateTimeFormat("en-GB", {
-      timeZone: "Australia/Adelaide",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    }).format(new Date(start)) : "09:00");
+    const wall = start ? wallTimeOf(start, venueTimezone) : {
+      date: schedulingDateKey(new Date(), venueTimezone),
+      time: "09:00",
+    };
+    setInputClock("venue");
+    setRetainedStart(start ?? null);
+    setDate(wall.date);
+    setTime(wall.time);
     setDuration(initialTrial
       ? (Date.parse(initialTrial.input.endAt) - Date.parse(initialTrial.input.startAt)) / 60_000
       : defaultDuration);
@@ -195,11 +201,14 @@ export function ManualMeetingModal(props: ManualMeetingModalProps) {
     props.initialStaffPhone,
     includesFamily,
     trialPlan,
+    venue.data,
+    venueTimezone,
   ]);
   useEffect(() => {
     if (
       !isOpen ||
       !originalSessionId ||
+      !venue.data ||
       !original.data ||
       hydratedOriginal === originalSessionId
     )
@@ -235,22 +244,18 @@ export function ManualMeetingModal(props: ManualMeetingModalProps) {
     );
     setSubject(data.session.subject ?? null);
     if (data.session.start_at && data.session.end_at) {
-      setDate(utcToAdelaideDate(data.session.start_at));
-      setTime(
-        new Intl.DateTimeFormat("en-GB", {
-          timeZone: "Australia/Adelaide",
-          hour: "2-digit",
-          minute: "2-digit",
-          hour12: false,
-        }).format(new Date(data.session.start_at)),
-      );
+      const wall = wallTimeOf(data.session.start_at, venueTimezone);
+      setDate(wall.date);
+      setTime(wall.time);
+      setInputClock("venue");
+      setRetainedStart(data.session.start_at);
       setDuration(
         (new Date(data.session.end_at).getTime() -
           new Date(data.session.start_at).getTime()) /
           60000,
       );
     }
-  }, [isOpen, originalSessionId, original.data, sessionType, hydratedOriginal]);
+  }, [isOpen, originalSessionId, original.data, sessionType, hydratedOriginal, venue.data, venueTimezone]);
   useEffect(() => {
     if (isOpen && !originalSessionId && !durationEdited.current)
       setDuration(defaultDuration);
@@ -272,31 +277,37 @@ export function ManualMeetingModal(props: ManualMeetingModalProps) {
     queryFn: () => getMeetingFamilySuggestions(studentIds, parentIds),
     enabled: isOpen && includesFamily && !createdId,
   });
-  let input: ManualMeetingInput | null = null;
-  try {
-    if (date && time && duration > 0) {
-      const { startAt, endAt } = adelaideWallDateTimePlusMinutesUtcIso(
-        date,
-        time,
-        duration,
-      );
-      input = {
-        type: sessionType,
-        startAt,
-        endAt,
-        studentIds,
-        parentIds,
-        staffIds,
-        receiverStaffIds: staff
-          .filter((row) => row.receiver)
-          .map((row) => row.id),
-        subjectId: subject?.id ?? originalSubjectId ?? null,
-        originalSessionId,
-      };
+  const candidateStarts = useMemo(
+    () => possibleSchedulingInstants({ date, time }, timezone),
+    [date, time, timezone],
+  );
+  const retainedWall = retainedStart ? wallTimeOf(retainedStart, timezone) : null;
+  const startAt = retainedWall?.date === date && retainedWall.time === time
+    ? retainedStart
+    : candidateStarts.length === 1 ? candidateStarts[0] : null;
+
+  const changeInputClock = (clock: "venue" | "calendar") => {
+    if (clock === inputClock) return;
+    if (startAt) {
+      const next = wallTimeOf(startAt, clock === "venue" ? venueTimezone : calendarTimezone);
+      setDate(next.date);
+      setTime(next.time);
+      setRetainedStart(startAt);
     }
-  } catch {
-    /* Incomplete date/time fields are validated before proceeding. */
-  }
+    setInputClock(clock);
+  };
+
+  const input: ManualMeetingInput | null = venue.data && startAt && Number.isFinite(duration) && duration > 0 ? {
+    type: sessionType,
+    startAt,
+    endAt: new Date(Date.parse(startAt) + duration * 60_000).toISOString(),
+    studentIds,
+    parentIds,
+    staffIds,
+    receiverStaffIds: staff.filter((row) => row.receiver).map((row) => row.id),
+    subjectId: subject?.id ?? originalSubjectId ?? null,
+    originalSessionId,
+  } : null;
   const warnings = useQuery({
     queryKey: ["manual-meeting-warnings", input],
     queryFn: () => getManualMeetingWarnings(input!),
@@ -461,7 +472,7 @@ export function ManualMeetingModal(props: ManualMeetingModalProps) {
             <BookingNotifyMessageScreen
               successMessage={`${title} booked successfully`}
               recipients={recipients}
-              defaultDraft={`Hi, your ${title.toLowerCase()} is booked for ${date} at ${time} (Adelaide time).`}
+              defaultDraft={input ? `Hi, your ${title.toLowerCase()} is booked for ${formatMeetingStart(input.startAt, venueTimezone)} (${venueTimezone.replaceAll("_", " ")}).` : ""}
             />
           )
         ) : step === 0 ? (
@@ -617,19 +628,47 @@ export function ManualMeetingModal(props: ManualMeetingModalProps) {
         ) : step === 1 ? (
           <div className="space-y-5">
             <PropertyForm>
+              {calendarTimezone !== venueTimezone && (
+                <PropertyFormRow label="Enter time in">
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" variant={inputClock === "venue" ? "default" : "outline"}
+                      aria-pressed={inputClock === "venue"} onClick={() => changeInputClock("venue")}>
+                      {venueTimezone.replaceAll("_", " ")}
+                    </Button>
+                    <Button type="button" variant={inputClock === "calendar" ? "default" : "outline"}
+                      aria-pressed={inputClock === "calendar"} onClick={() => changeInputClock("calendar")}>
+                      {calendarTimezone.replaceAll("_", " ")}
+                    </Button>
+                  </div>
+                </PropertyFormRow>
+              )}
               <PropertyFormRow label="Date">
                 <SmartDatePickerField
                   value={date}
                   onChange={(value) => setDate(value ?? "")}
                 />
               </PropertyFormRow>
-              <PropertyFormRow label="Start time (Adelaide)">
+              <PropertyFormRow label={`Start time (${timezone.replaceAll("_", " ")})`}>
                 <TimePicker
                   aria-label="Start time"
                   value={time}
                   onChange={setTime}
                 />
               </PropertyFormRow>
+              {!venue.data && <p role={venue.isError ? "alert" : "status"} className="text-sm">
+                {venue.isError ? "Unable to load the venue timezone." : "Loading venue timezone…"}
+              </p>}
+              {date && time && !startAt && (candidateStarts.length === 2 ? (
+                <PropertyFormRow label="This time occurs twice">
+                  <div className="flex flex-wrap gap-2">
+                    {candidateStarts.map((instant) => (
+                      <Button key={instant} type="button" variant="outline" onClick={() => setRetainedStart(instant)}>
+                        UTC{schedulingUtcOffset(instant, timezone)}
+                      </Button>
+                    ))}
+                  </div>
+                </PropertyFormRow>
+              ) : <p role="alert" className="text-sm text-destructive">Choose a date and time that exists in this timezone.</p>)}
               <PropertyFormRow label="Duration">
                 <DurationPicker
                   aria-label="Duration"
@@ -675,8 +714,12 @@ export function ManualMeetingModal(props: ManualMeetingModalProps) {
             <dl className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-x-4 gap-y-3 text-sm [&>dt]:font-medium [&>dt]:text-muted-foreground [&>dd]:min-w-0 [&>dd]:break-words">
               <dt>Type</dt>
               <dd>{title}</dd>
-              <dt>Time (Adelaide)</dt>
-              <dd>{input ? formatMeetingStart(input.startAt) : "—"}</dd>
+              <dt>Time ({calendarTimezone.replaceAll("_", " ")})</dt>
+              <dd>{input ? formatMeetingStart(input.startAt, calendarTimezone) : "—"}</dd>
+              {venueTimezone !== calendarTimezone && <>
+                <dt>Venue time ({venueTimezone.replaceAll("_", " ")})</dt>
+                <dd>{input ? formatMeetingStart(input.startAt, venueTimezone) : "—"}</dd>
+              </>}
               <dt>Duration</dt>
               <dd>{duration} minutes</dd>
               {subject && (

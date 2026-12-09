@@ -26,8 +26,8 @@ interface CallRoutingRulesTableProps {
 }
 
 const RULE_TYPES: { id: CallRoutingRuleType; label: string; description: string }[] = [
-  { id: 'BUSINESS_HOURS', label: 'Business Hours', description: 'Forward calls during opening hours' },
-  { id: 'ON_CALL', label: 'On-Call', description: 'Forward calls to on-call staff when not during business hours' },
+  { id: 'BUSINESS_HOURS', label: 'Business Hours', description: 'Forward calls during a staffed Admin Shift' },
+  { id: 'ON_CALL', label: 'On-Call', description: 'Forward calls to on-call staff outside staffed Admin Shifts' },
   { id: 'DEFAULT', label: 'Default', description: 'Play message when no other rules match' },
 ];
 

@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { addDays, startOfWeek, endOfWeek, format } from "date-fns";
+import { addDays, startOfWeek, endOfWeek, format, parseISO } from "date-fns";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useStudentSessions } from "../hooks/useSessions";
 import { StudentInterviewCalendar } from "@/features/interviews/components/student-interview-calendar";
 import { SessionModal } from "./SessionModal";
-import { Button } from "@altitutor/ui";
+import { schedulingDateKey } from "@altitutor/shared";
+import { Button, useCalendarTimezones } from "@altitutor/ui";
 import { studentBtnOutline } from "@/shared/lib/student-visual";
 
 type StudentSessionsCalendarViewProps = {
@@ -20,7 +21,10 @@ export function StudentSessionsCalendarView({
   linkedSessionId = null,
   onLinkedSessionHandled,
 }: StudentSessionsCalendarViewProps = {}) {
-  const [anchor, setAnchor] = useState<Date>(new Date());
+  const { timezone } = useCalendarTimezones();
+  const [anchor, setAnchor] = useState<Date | null>(null);
+  const todayKey = schedulingDateKey(new Date(), timezone);
+  const calendarAnchor = useMemo(() => anchor ?? parseISO(todayKey), [anchor, todayKey]);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(
     null,
   );
@@ -33,17 +37,18 @@ export function StudentSessionsCalendarView({
     onLinkedSessionHandled?.();
   }, [linkedSessionId, onLinkedSessionHandled]);
   const weekStart = useMemo(
-    () => startOfWeek(anchor, { weekStartsOn: 1 }),
-    [anchor],
+    () => startOfWeek(calendarAnchor, { weekStartsOn: 1 }),
+    [calendarAnchor],
   );
   const weekEnd = useMemo(
-    () => endOfWeek(anchor, { weekStartsOn: 1 }),
-    [anchor],
+    () => endOfWeek(calendarAnchor, { weekStartsOn: 1 }),
+    [calendarAnchor],
   );
 
   const { data: sessions, isError } = useStudentSessions(
     format(weekStart, "yyyy-MM-dd"),
     format(weekEnd, "yyyy-MM-dd"),
+    timezone,
   );
 
   const days = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
@@ -71,14 +76,14 @@ export function StudentSessionsCalendarView({
               variant="outline"
               className={studentBtnOutline}
               aria-label="Previous week"
-              onClick={() => setAnchor(addDays(anchor, -7))}
+              onClick={() => setAnchor(addDays(calendarAnchor, -7))}
             >
               <ChevronLeft className="h-4 w-4" />
             </Button>
             <Button
               variant="outline"
               className={studentBtnOutline}
-              onClick={() => setAnchor(new Date())}
+              onClick={() => setAnchor(null)}
             >
               Today
             </Button>
@@ -86,7 +91,7 @@ export function StudentSessionsCalendarView({
               variant="outline"
               className={studentBtnOutline}
               aria-label="Next week"
-              onClick={() => setAnchor(addDays(anchor, 7))}
+              onClick={() => setAnchor(addDays(calendarAnchor, 7))}
             >
               <ChevronRight className="h-4 w-4" />
             </Button>

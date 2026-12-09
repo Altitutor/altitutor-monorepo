@@ -343,7 +343,13 @@
 - **Calendar cancellation tombstone** — A removed Class session retained temporarily only so subscribed calendar providers can observe its cancellation under the same event identity. It is absent from ordinary product views and is not an active or operational Class session.
   _Avoid_: Active session, visible cancelled session, permanent historical record
 
-- **Class schedule timezone** — The named timezone in which a Class schedule's dates and wall-clock times are defined. It defaults to Australia/Adelaide; each materialized Class session represents an absolute time across daylight-saving changes.
+- **Venue timezone** — The named timezone used for the venue calendar and as the default for newly authored schedules. It starts at Australia/Adelaide.
+  _Avoid_: Server timezone, fixed UTC offset
+
+- **Calendar timezone** — The named timezone a person uses to view scheduled events in their portal. The portal uses the Venue timezone until the person chooses an override.
+  _Avoid_: Browser timezone, Study day timezone
+
+- **Class schedule timezone** — The named timezone in which a Class schedule's dates and wall-clock times are defined. New schedules default to the Venue timezone. Each materialized Class session represents an absolute time across daylight-saving changes.
   _Avoid_: Browser timezone, fixed UTC offset, implicit server timezone
 
 - **Tutor onboarding** — The invite-completion journey that establishes a tutor's Tutor credentials, teaching preferences, availability, and Altitutor-specific employment evidence. It does not collect payroll identifiers.

@@ -7,6 +7,9 @@
     "./model": "./src/calendar-model.ts"
   },
   "sideEffects": false,
+  "dependencies": {
+    "@altitutor/shared": "workspace:*"
+  },
   "devDependencies": {
     "@types/react": "19.2.15"
   },

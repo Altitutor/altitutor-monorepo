@@ -7,15 +7,15 @@ import { useSessionsWithDetails } from '../hooks/useSessionsQuery';
 import { useInterviewRoundEvents } from '../hooks/useInterviewRoundEvents';
 import type { Tables } from '@altitutor/shared';
 import { cn } from '@/shared/utils/index';
-import { adelaideTimeToMinutes } from '@/shared/utils/datetime';
+import { CalendarEventTimes, useCalendarTimezones } from '@altitutor/ui';
+import { schedulingCalendarSegment, schedulingDateKey, schedulingMinutes } from '@altitutor/shared';
 import { layoutCalendarColumns } from '../utils/calendarLayout';
 import { SessionsCard } from './SessionsCard';
 import { InterviewRoundCalendarCard, InterviewRoundInfoDialog } from './InterviewRoundCalendarCard';
 import { filterInterviewRoundEvents, type InterviewRoundCalendarEvent } from '../utils/interviewRoundEvents';
-import { adelaideCalendarEndMinutes, calendarHours } from '../utils/calendarHours';
+import { calendarHours } from '../utils/calendarHours';
 import { isStudentAbsentInCalendar, shouldDimSessionInCalendar } from '../utils/attendanceDerivation';
 import { Button } from "@altitutor/ui";
-import { utcToAdelaideDate } from '@/features/bookings/utils/dateTimeHelpers';
 
 type CalendarSource = Pick<import('../hooks/useSessionsTable').UseSessionsTableReturn,'classesById'|'subjectsById'|'sessionStaff'|'sessionStudents'|'tutorLogs'> & {sessions:Tables<'sessions'>[]};
 type Props = {
@@ -46,8 +46,16 @@ function parseDateParam(value?: string): Date | null {
 }
 
 export function SessionsCalendarView({ expandToSessions = true, focusedStudentId, onOpenSession, renderSessionActions, initialDate, initialViewMode, daysVisible, source, roundEvents: providedRounds, visibleProperties, onRangeChange, preview, compact = false }: Props) {
+  const timezones = useCalendarTimezones();
+  const { timezone } = timezones;
+  const dayKey = (instant: string) => schedulingDateKey(new Date(instant), timezone);
+  const clockMinutes = (instant: string) => schedulingMinutes(instant, timezone);
+  const segment = (start: string | null, end: string | null, date: string) =>
+    start && end ? schedulingCalendarSegment(start, end, date, timezone) : null;
+  const today = dayKey(new Date().toISOString());
   const parsedInitialDate = useMemo(() => parseDateParam(initialDate), [initialDate]);
-  const [anchor, setAnchor] = useState<Date>(parsedInitialDate ?? new Date());
+  const [selectedAnchor, setAnchor] = useState<Date | null>(parsedInitialDate);
+  const anchor = useMemo(() => selectedAnchor ?? parseDateParam(today)!, [selectedAnchor, today]);
   const [selectedRoundId, setSelectedRoundId] = useState<string | null>(null);
   useEffect(() => {if(parsedInitialDate) setAnchor(parsedInitialDate)},[parsedInitialDate]);
   const dayCount = daysVisible ?? (initialViewMode === 'day' ? 1 : 7);
@@ -57,12 +65,13 @@ export function SessionsCalendarView({ expandToSessions = true, focusedStudentId
   const { data:fetchedData } = useSessionsWithDetails({
     rangeStart: format(rangeStart, 'yyyy-MM-dd'),
     rangeEnd: format(rangeEnd, 'yyyy-MM-dd'),
+    timezone,
     includeInactive: false // Only show active sessions in calendar view
   }, {enabled:!source});
   const data = source ?? fetchedData;
   const from = format(rangeStart,'yyyy-MM-dd');
   const to = format(rangeEnd,'yyyy-MM-dd');
-  const { data: fetchedRounds = [] } = useInterviewRoundEvents(from, to, providedRounds === undefined);
+  const { data: fetchedRounds = [] } = useInterviewRoundEvents(from, to, providedRounds === undefined, timezone);
   const roundEvents = providedRounds ?? filterInterviewRoundEvents(fetchedRounds, {});
   const selectedRound = roundEvents.find((round) => round.id === selectedRoundId) ?? null;
   useEffect(() => onRangeChange?.(from,to),[from,to,onRangeChange]);
@@ -72,47 +81,39 @@ export function SessionsCalendarView({ expandToSessions = true, focusedStudentId
     () => Array.from({ length: dayCount }, (_, index) => addDays(rangeStart, index)),
     [dayCount, rangeStart],
   );
-  const previewStartDay = preview ? utcToAdelaideDate(preview.startAt) : '';
-  const previewEndDay = preview ? utcToAdelaideDate(preview.endAt) : '';
+  const previewStartDay = preview ? dayKey(preview.startAt) : '';
+  const previewEndDay = preview ? dayKey(preview.endAt) : '';
   const previewSegments = new Map(days.flatMap((day) => {
     const key = format(day, 'yyyy-MM-dd');
     if (!preview || key < previewStartDay || key > previewEndDay) return [];
-    const startMinutes = key === previewStartDay ? adelaideTimeToMinutes(preview.startAt) : 0;
-    const endMinutes = key === previewEndDay ? adelaideTimeToMinutes(preview.endAt) : 1440;
+    const startMinutes = key === previewStartDay ? clockMinutes(preview.startAt) : 0;
+    const endMinutes = key === previewEndDay ? clockMinutes(preview.endAt) : 1440;
     return endMinutes > startMinutes ? [[key, { startMinutes, endMinutes }] as const] : [];
   }));
 
   // Time grid similar to classes timetable
   const calendarSessions = data?.sessions ?? [];
-  const displayedDays = new Set(days.map((day) => format(day, 'yyyy-MM-dd')));
   const { firstHour, slots } = calendarHours(expandToSessions ? [
-    ...calendarSessions.flatMap((session) =>
-      session.start_at && displayedDays.has(utcToAdelaideDate(session.start_at))
-        ? [{
-            startMinutes: adelaideTimeToMinutes(session.start_at),
-            endMinutes: session.end_at ? adelaideCalendarEndMinutes(session.start_at, session.end_at) : undefined,
-          }]
-        : [],
-    ),
-    ...roundEvents.flatMap((round) =>
-      displayedDays.has(utcToAdelaideDate(round.scheduledAt))
-        ? [{ startMinutes: adelaideTimeToMinutes(round.scheduledAt), endMinutes: adelaideCalendarEndMinutes(round.scheduledAt, round.endAt) }]
-        : [],
-    ),
+    ...days.flatMap((day) => {
+      const date = format(day, 'yyyy-MM-dd');
+      return [
+        ...calendarSessions.map((session) => segment(session.start_at, session.end_at, date)),
+        ...roundEvents.map((round) => segment(round.scheduledAt, round.endAt, date)),
+      ].filter((interval) => interval !== null);
+    }),
     ...previewSegments.values(),
   ] : [], compact);
   const slotHeight = 75; // px per hour
 
   const getDaySessions = (d: Date): Tables<'sessions'>[] => {
     const sessions = ((data?.sessions as Tables<'sessions'>[]) || [])
-      .filter((s: Tables<'sessions'>) => s.start_at && utcToAdelaideDate(s.start_at) === format(d, "yyyy-MM-dd"));
+      .filter((s: Tables<'sessions'>) => segment(s.start_at, s.end_at, format(d, "yyyy-MM-dd")));
     return sessions as Tables<'sessions'>[];
   };
 
   // Helpers to compute block positions
-  // Use Adelaide timezone for consistent calculations
   const minutesFromStart = (isoString: string) => {
-    const minutes = adelaideTimeToMinutes(isoString);
+    const minutes = clockMinutes(isoString);
     return minutes - (firstHour * 60);
   };
 
@@ -124,7 +125,6 @@ export function SessionsCalendarView({ expandToSessions = true, focusedStudentId
 
   // Current time indicator
   const now = new Date().toISOString();
-  const today = utcToAdelaideDate(now);
   const currentMinutesFromStart = minutesFromStart(now);
   const showTodayIndicator = currentMinutesFromStart >= 0 && currentMinutesFromStart < slots.length * 60;
 
@@ -139,7 +139,7 @@ export function SessionsCalendarView({ expandToSessions = true, focusedStudentId
   };
 
   const handleToday = () => {
-    setAnchor(new Date());
+    setAnchor(null);
   };
 
   return (
@@ -171,7 +171,7 @@ export function SessionsCalendarView({ expandToSessions = true, focusedStudentId
             : `minmax(80px, 100px) repeat(${days.length}, minmax(150px, 1fr))` }}
         >
           {/* Headers */}
-          <div className="sticky top-0 z-20 p-2 text-center font-medium bg-background border-b border-r text-xs">Time</div>
+          <div className="sticky top-0 z-20 p-2 text-center font-medium bg-background border-b border-r text-xs">{timezone.replaceAll("_", " ")}</div>
           {days.map((d) => {
             const isToday = format(d, "yyyy-MM-dd") === today;
             return (
@@ -212,6 +212,9 @@ export function SessionsCalendarView({ expandToSessions = true, focusedStudentId
                           </div>
                         )}
                         {(() => {
+                        const dayKey = format(d, 'yyyy-MM-dd');
+                        const eventStart = (start: string | null, end: string | null) => segment(start, end, dayKey)?.startMinutes ?? 0;
+                        const eventEnd = (start: string | null, end: string | null) => segment(start, end, dayKey)?.endMinutes ?? 0;
                         const daySessions = getDaySessions(d).sort((a: Tables<'sessions'>, b: Tables<'sessions'>) => new Date(a.start_at ?? 0).getTime() - new Date(b.start_at ?? 0).getTime());
                         // Dedupe by id (same session can appear in multiple days if it spans midnight)
                         const seenIds = new Set<string>();
@@ -224,19 +227,19 @@ export function SessionsCalendarView({ expandToSessions = true, focusedStudentId
                         // ADMIN_SHIFT sessions are long-duration availability windows and should not be grouped with regular sessions
                         const adminShiftSessions = deduped.filter((s: Tables<'sessions'>) => s.type === 'ADMIN_SHIFT');
                         const regularSessions = deduped.filter((s: Tables<'sessions'>) => s.type !== 'ADMIN_SHIFT');
-                        const dayRounds = roundEvents.filter((round) => utcToAdelaideDate(round.scheduledAt) === format(d, "yyyy-MM-dd"));
+                        const dayRounds = roundEvents.filter((round) => segment(round.scheduledAt, round.endAt, dayKey));
                         const dayPreview = previewSegments.get(format(d, 'yyyy-MM-dd'));
                         const dayPlacements = new Map(
                           layoutCalendarColumns([
                             ...regularSessions.flatMap((session) => session.start_at && session.end_at ? [{
                               id: session.id,
-                              startMinutes: adelaideTimeToMinutes(session.start_at),
-                              endMinutes: adelaideCalendarEndMinutes(session.start_at, session.end_at),
+                              startMinutes: eventStart(session.start_at, session.end_at),
+                              endMinutes: eventEnd(session.start_at, session.end_at),
                             }] : []),
                             ...dayRounds.map((round) => ({
                               id: `round:${round.id}`,
-                              startMinutes: adelaideTimeToMinutes(round.scheduledAt),
-                              endMinutes: adelaideCalendarEndMinutes(round.scheduledAt, round.endAt),
+                              startMinutes: eventStart(round.scheduledAt, round.endAt),
+                              endMinutes: eventEnd(round.scheduledAt, round.endAt),
                             })),
                             ...(dayPreview ? [{ id: 'meeting-preview', ...dayPreview }] : []),
                           ]).map((placement) => [placement.id, placement]),
@@ -257,13 +260,13 @@ export function SessionsCalendarView({ expandToSessions = true, focusedStudentId
                             foundNewOverlap = false;
                             regularSessions.forEach((o: Tables<'sessions'>) => {
                               if (processed.has(o.id)) return;
-                              const oStart = adelaideTimeToMinutes(o.start_at ?? '');
-                              const oEnd = adelaideCalendarEndMinutes(o.start_at ?? '', o.end_at ?? '');
+                              const oStart = eventStart(o.start_at, o.end_at);
+                              const oEnd = eventEnd(o.start_at, o.end_at);
 
                               // Check if o overlaps with ANY session already in the group
                               const overlapsWithGroup = group.some((groupSession: Tables<'sessions'>) => {
-                                const gStart = adelaideTimeToMinutes(groupSession.start_at ?? '');
-                                const gEnd = adelaideCalendarEndMinutes(groupSession.start_at ?? '', groupSession.end_at ?? '');
+                                const gStart = eventStart(groupSession.start_at, groupSession.end_at);
+                                const gEnd = eventEnd(groupSession.start_at, groupSession.end_at);
                                 // Events that end exactly when another starts should NOT overlap
                                 // Use strict comparison: gStart < oEnd && gEnd > oStart
                                 return gStart < oEnd && gEnd > oStart;
@@ -291,9 +294,6 @@ export function SessionsCalendarView({ expandToSessions = true, focusedStudentId
                         if (preview && dayPreview) {
                           const placement = dayPlacements.get('meeting-preview');
                           const width = 95 / (placement?.columnCount ?? 1);
-                          const timeLabel = (value: string) => new Intl.DateTimeFormat('en-AU', {
-                            timeZone: 'Australia/Adelaide', hour: 'numeric', minute: '2-digit', hour12: true,
-                          }).format(new Date(value));
                           blocks.push(
                             <div
                               key="meeting-preview"
@@ -308,7 +308,7 @@ export function SessionsCalendarView({ expandToSessions = true, focusedStudentId
                               }}
                             >
                               <p className="truncate font-semibold">Preview: {preview.title}</p>
-                              <p>{timeLabel(preview.startAt)} – {timeLabel(preview.endAt)}</p>
+                              <CalendarEventTimes start={preview.startAt} end={preview.endAt} timezones={timezones} />
                               {preview.description && <p className="truncate">{preview.description}</p>}
                             </div>,
                           );
@@ -319,9 +319,9 @@ export function SessionsCalendarView({ expandToSessions = true, focusedStudentId
                           const total = group.length;
                           const columnWidth = total > 1 ? 95 / total : 95;
                           group.forEach((s: Tables<'sessions'>, idx: number) => {
-                            const sStartMinutes = adelaideTimeToMinutes(s.start_at ?? '');
-                            const sEndMinutes = adelaideCalendarEndMinutes(s.start_at ?? '', s.end_at ?? '');
-                            const top = Math.max(0, (minutesFromStart(s.start_at ?? '') / 60) * slotHeight);
+                            const sStartMinutes = eventStart(s.start_at, s.end_at);
+                            const sEndMinutes = eventEnd(s.start_at, s.end_at);
+                            const top = Math.max(0, ((eventStart(s.start_at, s.end_at) - firstHour * 60) / 60) * slotHeight);
                             const height = Math.max(30, ((sEndMinutes - sStartMinutes) / 60) * slotHeight);
                             const left = (idx * columnWidth) + 2.5;
 
@@ -345,6 +345,7 @@ export function SessionsCalendarView({ expandToSessions = true, focusedStudentId
                                 onClick={() => onOpenSession && onOpenSession(s.id)}
                               >
                                 <SessionsCard
+                                  timezones={timezones}
                                   hasTutorLog={Boolean(data?.tutorLogs?.[s.id])}
                                   details={{classData:cls,subject:subj,staff:sessionStaff,students:sessionStudents}}
                                   session={s}
@@ -371,9 +372,9 @@ export function SessionsCalendarView({ expandToSessions = true, focusedStudentId
                             const total = placement?.columnCount ?? 1;
                             const column = placement?.column ?? 0;
                             const columnWidth = total > 1 ? 95 / total : 95;
-                            const sStartMinutes = adelaideTimeToMinutes(s.start_at ?? '');
-                            const sEndMinutes = adelaideCalendarEndMinutes(s.start_at ?? '', s.end_at ?? '');
-                            const top = Math.max(0, (minutesFromStart(s.start_at ?? '') / 60) * slotHeight);
+                            const sStartMinutes = eventStart(s.start_at, s.end_at);
+                            const sEndMinutes = eventEnd(s.start_at, s.end_at);
+                            const top = Math.max(0, ((eventStart(s.start_at, s.end_at) - firstHour * 60) / 60) * slotHeight);
                             const height = Math.max(30, ((sEndMinutes - sStartMinutes) / 60) * slotHeight);
                             const left = column * columnWidth + 2.5;
 
@@ -397,6 +398,7 @@ export function SessionsCalendarView({ expandToSessions = true, focusedStudentId
                                 onClick={() => onOpenSession && onOpenSession(s.id)}
                               >
                                 <SessionsCard
+                                  timezones={timezones}
                                   hasTutorLog={Boolean(data?.tutorLogs?.[s.id])}
                                   details={{classData:cls,subject:subj,staff:sessionStaff,students:sessionStudents}}
                                   session={s}
@@ -419,9 +421,9 @@ export function SessionsCalendarView({ expandToSessions = true, focusedStudentId
                           const total = placement?.columnCount ?? 1;
                           const column = placement?.column ?? 0;
                           const columnWidth = total > 1 ? 95 / total : 95;
-                          const startMinutes = adelaideTimeToMinutes(round.scheduledAt);
-                          const endMinutes = adelaideCalendarEndMinutes(round.scheduledAt, round.endAt);
-                          const top = Math.max(0, (minutesFromStart(round.scheduledAt) / 60) * slotHeight);
+                          const startMinutes = eventStart(round.scheduledAt, round.endAt);
+                          const endMinutes = eventEnd(round.scheduledAt, round.endAt);
+                          const top = Math.max(0, ((eventStart(round.scheduledAt, round.endAt) - firstHour * 60) / 60) * slotHeight);
                           const height = Math.max(30, ((endMinutes - startMinutes) / 60) * slotHeight);
                           blocks.push(
                             <div
@@ -429,7 +431,7 @@ export function SessionsCalendarView({ expandToSessions = true, focusedStudentId
                               className="absolute"
                               style={{ top: `${top}px`, height: `${Math.max(height, 45)}px`, left: `${column * columnWidth + 2.5}%`, width: `${columnWidth}%`, zIndex: 10, minHeight: '45px' }}
                             >
-                              <InterviewRoundCalendarCard round={round} onOpen={() => setSelectedRoundId(round.id)} />
+                              <InterviewRoundCalendarCard timezones={timezones} round={round} onOpen={() => setSelectedRoundId(round.id)} />
                             </div>
                           );
                         });

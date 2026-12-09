@@ -1,3 +1,4 @@
+import { readSchedulingVenueTimezone } from './utils.ts';
 import type { SupabaseClient } from 'jsr:@supabase/supabase-js@2';
 import type { Database } from '../../../packages/shared/src/supabase/generated.ts';
 
@@ -310,27 +311,11 @@ async function resolveAdminStaffOnDay(
     }
     
     if (sessionData?.start_at) {
-      // Extract day of week from timestamp in Adelaide timezone
-      // Sessions are stored in UTC, but we need the day of week in Adelaide timezone
-      const startAt = new Date(sessionData.start_at);
-      
-      // Use Intl.DateTimeFormat to get date components in Adelaide timezone
-      const formatter = new Intl.DateTimeFormat('en', {
-        timeZone: 'Australia/Adelaide',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-      });
-      
-      const parts = formatter.formatToParts(startAt);
-      const year = parseInt(parts.find((p) => p.type === 'year')?.value || '0', 10);
-      const month = parseInt(parts.find((p) => p.type === 'month')?.value || '0', 10) - 1; // 0-indexed
-      const day = parseInt(parts.find((p) => p.type === 'day')?.value || '0', 10);
-      
-      // Create a date object at midnight in local time (represents the Adelaide date)
-      // This gives us the correct day of week (0=Sunday, 6=Saturday)
-      const adelaideDate = new Date(year, month, day);
-      dayOfWeek = adelaideDate.getDay();
+      const timezone = await readSchedulingVenueTimezone(supabase);
+      const weekday = new Intl.DateTimeFormat('en-AU', { timeZone: timezone, weekday: 'short' })
+        .format(new Date(sessionData.start_at));
+      const index = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(weekday);
+      if (index !== -1) dayOfWeek = index;
     }
   }
   

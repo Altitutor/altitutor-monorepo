@@ -1,5 +1,7 @@
 'use client';
 
+import { CalendarEventTimes, type CalendarTimezones } from '@altitutor/ui';
+
 import React, { useState, useEffect } from 'react';
 import { Users } from 'lucide-react';
 import { AccountClassBadge, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@altitutor/ui';
@@ -58,6 +60,7 @@ interface SessionCardProps {
   staff?: StaffMember[];
   students?: StudentMember[];
   onClick?: () => void;
+  timezones?: CalendarTimezones;
   isCalendarView?: boolean;
   cardHeight?: number;
   cardWidth?: number;
@@ -75,6 +78,7 @@ export function SessionCard({
   staff = [],
   students = [],
   onClick,
+  timezones,
   isCalendarView = false,
   cardHeight,
   cardWidth,
@@ -167,7 +171,7 @@ export function SessionCard({
       }
       className={cn(
         'relative h-full w-full overflow-hidden rounded-xl border-0 bg-card shadow-[0_6px_24px_rgb(0,0,0,0.05)] transition-all duration-300 ease-out dark:shadow-[0_6px_24px_rgb(0,0,0,0.35)]',
-        shouldUseCompact ? 'p-1.5' : 'p-3',
+        isCalendarView && timezones ? 'px-1.5 py-0.5' : shouldUseCompact ? 'p-1.5' : 'p-3',
         defaultBorderClass,
         onClick
           ? 'cursor-pointer hover:bg-muted/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
@@ -225,16 +229,20 @@ export function SessionCard({
                   </TooltipProvider>
                 )}
               </div>
-              <p className="text-xs text-muted-foreground mt-1 truncate">
-                {isCalendarView ? (
-                  formatSessionType(session.session_type)
-                ) : (
-                  <>
-                    {timeRange}
-                    {formatSessionType(session.session_type) && ` • ${formatSessionType(session.session_type)}`}
-                  </>
-                )}
-              </p>
+              {isCalendarView && timezones && session.start_at && session.end_at ? (
+                <CalendarEventTimes start={session.start_at} end={session.end_at} timezones={timezones} />
+              ) : (
+                <p className="text-xs text-muted-foreground mt-1 truncate">
+                  {isCalendarView ? (
+                    formatSessionType(session.session_type)
+                  ) : (
+                    <>
+                      {timeRange}
+                      {formatSessionType(session.session_type) && ` • ${formatSessionType(session.session_type)}`}
+                    </>
+                  )}
+                </p>
+              )}
             </div>
           </div>
 

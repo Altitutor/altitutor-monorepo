@@ -30,7 +30,7 @@ export function SmartDatePickerDayPreviewProvider({
   preview,
   children,
 }: {
-  preview: React.ComponentType<{ date: string }>;
+  preview: React.ComponentType<{ date: string }> | null;
   children: React.ReactNode;
 }) {
   return <DayPreviewContext.Provider value={preview}>{children}</DayPreviewContext.Provider>;

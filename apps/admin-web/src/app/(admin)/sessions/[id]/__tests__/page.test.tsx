@@ -99,6 +99,7 @@ jest.mock("@altitutor/ui", () => ({
   SearchableSelectFieldTrigger: () => null,
   SearchableSelect: () => null,
   useToast: () => ({ toast: mockToast }),
+  useCalendarTimezones: () => ({ timezone: "Australia/Adelaide", venueTimezone: "Australia/Adelaide" }),
   SegmentedTabPanel: ({ children }: { children: ReactNode }) => <>{children}</>,
   SegmentedTabPanelContent: ({ children }: { children: ReactNode }) => (
     <>{children}</>
@@ -461,9 +462,8 @@ it("requires confirmation before saving session edits and refreshes on success",
   await act(async () =>
     mockDetailsProps.onSubmit?.({
       type: "DRAFTING",
-      date: "2026-10-08",
-      startTime: "17:00",
-      endTime: "18:00",
+      startAt: "2026-10-08T06:30:00.000Z",
+      endAt: "2026-10-08T07:30:00.000Z",
       subjectId: "subject",
       classId: "old-class",
     }),
@@ -475,8 +475,8 @@ it("requires confirmation before saving session edits and refreshes on success",
       id: "session",
       data: {
         type: "DRAFTING",
-        start_at: new Date("2026-10-08T17:00").toISOString(),
-        end_at: new Date("2026-10-08T18:00").toISOString(),
+        start_at: "2026-10-08T06:30:00.000Z",
+        end_at: "2026-10-08T07:30:00.000Z",
         subject_id: "subject",
         class_id: null,
       },

@@ -17,6 +17,7 @@ import { Input } from '@altitutor/ui';
 import { Loader2, CheckCircle2 } from 'lucide-react';
 import { useToast } from '@altitutor/ui';
 import { authApi } from '@/features/auth/api';
+import { CalendarTimezoneSettings } from '@altitutor/ui';
 import type { Tables } from '@altitutor/shared';
 
 type StaffProfile = Tables<'staff'>;
@@ -81,6 +82,8 @@ export function AccountTab({ profile: _profile }: AccountTabProps) {
   return (
     <div className="space-y-6">
       <h3 className="text-lg font-semibold">Account</h3>
+
+      <CalendarTimezoneSettings />
       
       <div className="space-y-4">
         <p className="text-sm text-muted-foreground">

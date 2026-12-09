@@ -1,5 +1,6 @@
 BEGIN;
 SELECT no_plan();
+UPDATE public.booking_settings SET setting_value = '0' WHERE setting_key = 'shift_edge_buffer_minutes';
 
 -- Exercise the public booking RPC with real phone/contact triggers and staff
 -- assignment. Every fixture and booking is rolled back at the end of the test.
@@ -14,9 +15,6 @@ INSERT INTO public.staff(
   'bc210000-0000-4000-8000-000000000001', 'Booking', 'Tutor', 'TUTOR', 'ACTIVE',
   true, true, true, true, true, true, true, true, true
 );
-DELETE FROM public.opening_hours;
-INSERT INTO public.opening_hours(day_of_week, start_time, end_time, is_active)
-SELECT day, '09:00'::time, '17:00'::time, true FROM generate_series(0, 6) day;
 
 -- Trial/subsidy capacity now comes from staffed admin shifts rather than
 -- weekly availability or session capability flags.

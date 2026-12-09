@@ -66,8 +66,10 @@ def main():
             ('bc212000-0000-4000-8000-000000000012','bc212000-0000-4000-8000-000000000002','Concurrent','Two','TUTOR','ACTIVE');
           INSERT INTO public.sessions(id,type,start_at,end_at,status) VALUES (
             'bc212000-0000-4000-8000-000000000021','ADMIN_SHIFT',
-            ((current_date+300)::text || ' 10:00')::timestamp AT TIME ZONE 'Australia/Adelaide',
-            ((current_date+300)::text || ' 12:00')::timestamp AT TIME ZONE 'Australia/Adelaide','ACTIVE');
+            (((current_date+300)::text || ' 10:00')::timestamp AT TIME ZONE public.scheduling_venue_timezone())
+              - private.booking_shift_edge_buffer(),
+            (((current_date+300)::text || ' 12:00')::timestamp AT TIME ZONE public.scheduling_venue_timezone())
+              + private.booking_shift_edge_buffer(),'ACTIVE');
           INSERT INTO public.sessions_staff(session_id,staff_id,type) VALUES
             ('bc212000-0000-4000-8000-000000000021','bc212000-0000-4000-8000-000000000011','MAIN_TUTOR'),
             ('bc212000-0000-4000-8000-000000000021','bc212000-0000-4000-8000-000000000012','MAIN_TUTOR');
@@ -97,8 +99,8 @@ def main():
             ["TRIAL_SESSION"] * 3,
             ["TRIAL_SESSION", "SUBSIDY_INTERVIEW", "SUBSIDY_INTERVIEW"],
         ]):
-            start = sql(f"SELECT (((current_date+300)::text || ' 10:00')::timestamp AT TIME ZONE 'Australia/Adelaide') + interval '{round_number * 30} minutes';")
-            end = sql(f"SELECT (((current_date+300)::text || ' 10:30')::timestamp AT TIME ZONE 'Australia/Adelaide') + interval '{round_number * 30} minutes';")
+            start = sql(f"SELECT (((current_date+300)::text || ' 10:00')::timestamp AT TIME ZONE public.scheduling_venue_timezone()) + interval '{round_number * 30} minutes';")
+            end = sql(f"SELECT (((current_date+300)::text || ' 10:30')::timestamp AT TIME ZONE public.scheduling_venue_timezone()) + interval '{round_number * 30} minutes';")
             barrier = threading.Barrier(3)
 
             def book(index):
@@ -125,8 +127,8 @@ def main():
             print(f"PASS: concurrent {'trials' if round_number == 0 else 'mixed trials/subsidies'}: two bookings, two staff, one capacity rejection")
         assert sql(f"SELECT count(*) FROM public.students WHERE email IN ({quoted_emails});") == "4", "Failed bookings must roll back their student profiles"
         for round_number, participants in enumerate([["hold", "hold", "booking"], ["hold"] * 3]):
-            start = sql(f"SELECT (((current_date+300)::text || ' 11:00')::timestamp AT TIME ZONE 'Australia/Adelaide') + interval '{round_number * 30} minutes';")
-            end = sql(f"SELECT (((current_date+300)::text || ' 11:30')::timestamp AT TIME ZONE 'Australia/Adelaide') + interval '{round_number * 30} minutes';")
+            start = sql(f"SELECT (((current_date+300)::text || ' 11:00')::timestamp AT TIME ZONE public.scheduling_venue_timezone()) + interval '{round_number * 30} minutes';")
+            end = sql(f"SELECT (((current_date+300)::text || ' 11:30')::timestamp AT TIME ZONE public.scheduling_venue_timezone()) + interval '{round_number * 30} minutes';")
             barrier = threading.Barrier(3)
 
             def reserve_or_book(index):

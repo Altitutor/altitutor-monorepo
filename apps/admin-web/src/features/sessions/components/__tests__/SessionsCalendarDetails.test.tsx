@@ -89,7 +89,7 @@ it("updates an unsaved meeting preview across midnight and calendar navigation",
   );
   expect(
     screen.getByRole("note", { name: "Preview: Check-in" }),
-  ).toHaveTextContent("9:00 am – 10:00 am");
+  ).toHaveTextContent("9:00 – 10:00 am");
   rerender(view("2026-11-02T13:00:00Z", "2026-11-02T14:00:00Z"));
   expect(
     screen.getAllByRole("note", { name: "Preview: Check-in" }),

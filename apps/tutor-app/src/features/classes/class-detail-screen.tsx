@@ -1,3 +1,5 @@
+import { calendarVenueTime } from '@altitutor/native-calendar/model';
+import { useSchedulingTimezones } from '@/hooks/use-scheduling-timezones';
 import { useQuery } from '@tanstack/react-query';
 import { useLocalSearchParams } from 'expo-router';
 
@@ -9,6 +11,7 @@ import { SessionRows } from './session-list';
 import { readPeople, sessionDate, sessionTime, sessionTitle, sessionTypeLabel } from './session-model';
 
 export function ClassDetailScreen() {
+  const clocks = useSchedulingTimezones();
   const { classId } = useLocalSearchParams<{ classId: string }>();
   const query = useQuery({
     queryKey: [...operationsKey, 'class', classId],
@@ -37,7 +40,8 @@ export function ClassDetailScreen() {
             <KeyValueRow label="Room"><Value align="right">{detail.room ?? 'To be confirmed'}</Value></KeyValueRow>
             {detail.next_session_start_at ? (
               <KeyValueRow label="Next session">
-                <Value align="right">{sessionDate(detail.next_session_start_at)} · {sessionTime(detail.next_session_start_at)}</Value>
+                <Value align="right">{sessionDate(detail.next_session_start_at, clocks.timezone)} · {sessionTime(detail.next_session_start_at, null, clocks.timezone)}</Value>
+                {clocks.venueTimezone !== clocks.timezone ? <Value align="right">{calendarVenueTime({ start: detail.next_session_start_at, end: null }, clocks)}</Value> : null}
               </KeyValueRow>
             ) : null}
           </Card>

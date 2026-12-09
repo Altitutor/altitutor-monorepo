@@ -1,32 +1,15 @@
-/**
- * Adelaide calendar-date helpers for public booking change/cancel thresholds.
- * Matches get_available_slots min_advance_booking_days semantics.
- */
+import { DEFAULT_VENUE_TIMEZONE, schedulingDateKey } from '@altitutor/shared';
 
-export function getAdelaideDateString(date: Date = new Date()): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Australia/Adelaide',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(date);
-}
-
-/**
- * Returns true when the session is too soon to change/cancel under
- * min_advance_booking_days (Adelaide calendar dates).
- */
+/** Check the notice cutoff in venue calendar days, independently of the host timezone. */
 export function isWithinMinAdvanceThreshold(
   sessionStartAtIso: string,
   minAdvanceDays: number,
-  now: Date = new Date()
+  now: Date = new Date(),
+  timezone = DEFAULT_VENUE_TIMEZONE,
 ): boolean {
-  const todayAdelaide = getAdelaideDateString(now);
-  const sessionAdelaide = getAdelaideDateString(new Date(sessionStartAtIso));
+  const today = schedulingDateKey(now, timezone);
+  const firstAllowed = new Date(`${today}T00:00:00Z`);
+  firstAllowed.setUTCDate(firstAllowed.getUTCDate() + minAdvanceDays);
 
-  const today = new Date(`${todayAdelaide}T00:00:00`);
-  const minAllowed = new Date(today);
-  minAllowed.setDate(minAllowed.getDate() + minAdvanceDays);
-
-  return sessionAdelaide < getAdelaideDateString(minAllowed);
+  return schedulingDateKey(new Date(sessionStartAtIso), timezone) < firstAllowed.toISOString().slice(0, 10);
 }

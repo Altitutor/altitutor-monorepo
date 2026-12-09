@@ -13,7 +13,8 @@ import { Button } from '@altitutor/ui';
 import { useToast } from '@altitutor/ui';
 import { Loader2, Mail, MessageSquare, Copy, Check, ChevronDown, Paperclip, X } from 'lucide-react';
 import { Skeleton } from '@altitutor/ui';
-import { format } from 'date-fns';
+import { bookingNotificationDateTime } from '@altitutor/shared';
+import { useVenueTimezone } from '@/features/scheduling/hooks/useVenueTimezone';
 import { usePublicLink } from '@/shared/hooks/usePublicLink';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -103,15 +104,10 @@ export function SendBookingConfirmationDialog({
     }),
   });
 
-  const sessionDate = session?.start_at
-    ? format(new Date(session.start_at), 'EEEE, dd MMMM yyyy')
-    : undefined;
-  const sessionTime =
-    session?.start_at && session?.end_at
-      ? `${format(new Date(session.start_at), 'h:mm a')} - ${format(new Date(session.end_at), 'h:mm a')}`
-      : session?.start_at
-        ? format(new Date(session.start_at), 'h:mm a')
-        : undefined;
+  const venue = useVenueTimezone(isOpen && Boolean(session?.start_at));
+  const { sessionDate, sessionTime } = session?.start_at && venue.data
+    ? bookingNotificationDateTime(session.start_at, session.end_at ?? null, venue.data)
+    : {};
 
   const contactRelatedId =
     selectedRecipient?.type === 'student' ? studentId : selectedRecipient?.id;
@@ -207,7 +203,7 @@ export function SendBookingConfirmationDialog({
   }, [selectedRecipient?.id, selectedRecipient?.type, selectedRecipient?.method]);
 
   useEffect(() => {
-    if (!bookingUrl || !selectedRecipient || !student) return;
+    if (!bookingUrl || !selectedRecipient || !student || (session?.start_at && !venue.data)) return;
 
     const firstName =
       selectedRecipient.type === 'parent'
@@ -241,6 +237,8 @@ export function SendBookingConfirmationDialog({
     };
   }, [
     bookingUrl,
+    session?.start_at,
+    venue.data,
     sessionDate,
     sessionTime,
     session?.type,
@@ -401,7 +399,9 @@ export function SendBookingConfirmationDialog({
       bodyClassName="flex min-h-0 flex-1 flex-col overflow-hidden !py-4"
     >
         <div className="flex flex-col flex-1 min-h-0 overflow-hidden">
-          {isDataLoading || isLinkLoading ? (
+          {session?.start_at && venue.isError ? (
+            <p role="alert" className="px-4 text-sm text-destructive">Unable to load the venue timezone. Reopen this dialog to retry.</p>
+          ) : isDataLoading || isLinkLoading || (session?.start_at && venue.isPending) ? (
             <div className="flex flex-col gap-4 px-4">
               <Skeleton className="h-10 w-full" />
               <Skeleton className="h-32 w-full" />

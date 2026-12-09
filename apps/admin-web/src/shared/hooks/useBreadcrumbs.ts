@@ -59,7 +59,6 @@ const pathLabelMap: Record<string, string> = {
   'subject-overrides': 'Subject Overrides',
   bulk: 'Bulk',
   templates: 'Templates',
-  'opening-hours': 'Opening Hours',
   blockouts: 'Blockouts',
   booking: 'Booking',
   'my-account': 'My Account',

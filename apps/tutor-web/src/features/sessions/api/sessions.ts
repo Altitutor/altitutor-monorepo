@@ -1,4 +1,4 @@
-import { hasSessionStarted, type Database } from '@altitutor/shared';
+import { schedulingDayBounds, hasSessionStarted, type Database } from '@altitutor/shared';
 import { getSupabaseClient } from '@/shared/lib/supabase/client';
 import { dateStringToUtcEnd, dateStringToUtcStart } from '@/shared/utils/datetime';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -41,16 +41,18 @@ export const sessionsApi = {
   /**
    * Sessions for the current tutor within [rangeStart, rangeEnd] (YYYY-MM-DD, local calendar days).
    */
-  getSessionsInDateRange: async (rangeStart: string, rangeEnd: string) => {
+  getSessionsInDateRange: async (rangeStart: string, rangeEnd: string, timezone?: string) => {
     const supabase = getSupabaseClient() as SupabaseClient<Database>;
-    const utcStart = dateStringToUtcStart(rangeStart);
-    const utcEnd = dateStringToUtcEnd(rangeEnd);
-    const { data, error } = await supabase
+    const utcStart = timezone ? schedulingDayBounds(rangeStart, timezone).start : dateStringToUtcStart(rangeStart);
+    const utcEnd = timezone ? schedulingDayBounds(rangeEnd, timezone).end : dateStringToUtcEnd(rangeEnd);
+    const query = supabase
       .from('vtutor_operational_sessions')
       .select('*')
-      .gte('start_at', utcStart)
-      .lte('start_at', utcEnd)
+
       .order('start_at', { ascending: true });
+    const { data, error } = await (timezone
+      ? query.gt('end_at', utcStart).lt('start_at', utcEnd)
+      : query.gte('start_at', utcStart).lte('start_at', utcEnd));
     if (error) throw error;
     return data ?? [];
   },

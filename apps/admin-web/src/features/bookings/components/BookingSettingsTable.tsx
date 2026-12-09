@@ -18,6 +18,10 @@ export function BookingSettingsTable({ settings, onUpdate }: BookingSettingsTabl
   const [editingSetting, setEditingSetting] = useState<BookingSettingsRow | null>(null);
   const [settingValue, setSettingValue] = useState<string>('');
   const [saving, setSaving] = useState(false);
+  const isShiftEdgeBuffer = editingSetting?.setting_key === 'shift_edge_buffer_minutes';
+  const hasValidValue = isShiftEdgeBuffer
+    ? /^[0-9]{1,10}$/.test(settingValue) && Number(settingValue) <= 2147483647
+    : Boolean(settingValue);
 
   useEffect(() => {
     if (!editingSetting) setSettingValue('');
@@ -29,7 +33,7 @@ export function BookingSettingsTable({ settings, onUpdate }: BookingSettingsTabl
   };
 
   const handleSave = async () => {
-    if (!editingSetting) return;
+    if (!editingSetting || !hasValidValue) return;
     setSaving(true);
     try {
       await bookingSettingsApi.updateBookingSetting(editingSetting.setting_key, settingValue);
@@ -43,6 +47,7 @@ export function BookingSettingsTable({ settings, onUpdate }: BookingSettingsTabl
   };
 
   const formatSettingKey = (key: string) => {
+    if (key === 'shift_edge_buffer_minutes') return 'Admin Shift edge buffer';
     return key
       .split('_')
       .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
@@ -102,7 +107,7 @@ export function BookingSettingsTable({ settings, onUpdate }: BookingSettingsTabl
             <Button variant="outline" onClick={() => setEditingSetting(null)}>
               Cancel
             </Button>
-            <Button onClick={handleSave} disabled={saving || !settingValue}>
+            <Button onClick={handleSave} disabled={saving || !hasValidValue}>
               {saving ? 'Saving...' : 'Save Changes'}
             </Button>
           </>
@@ -113,7 +118,9 @@ export function BookingSettingsTable({ settings, onUpdate }: BookingSettingsTabl
               <Label htmlFor="edit-setting-value">Value</Label>
               <Input
                 id="edit-setting-value"
-                type="text"
+                type={isShiftEdgeBuffer ? "number" : "text"}
+                min={isShiftEdgeBuffer ? 0 : undefined}
+                step={isShiftEdgeBuffer ? 1 : undefined}
                 value={settingValue}
                 onChange={(e) => setSettingValue(e.target.value)}
                 placeholder="Enter setting value"

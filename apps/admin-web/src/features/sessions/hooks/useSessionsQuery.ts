@@ -21,7 +21,7 @@ export function useSessionsWithDetails(
   options?: { enabled?: boolean }
 ) {
   return useQuery({
-    queryKey: [...sessionsKeys.withDetails(), args?.rangeStart ?? null, args?.rangeEnd ?? null, args?.includeInactive ?? false, args?.search ?? null, args?.studentId ?? null, args?.staffId ?? null, args?.parentId ?? null, args?.classId ?? null, args?.adminShiftId ?? null, args?.types ?? null, args?.orderBy ?? null, args?.ascending ?? null, args?.matchingIds ?? null, args?.loggedOnly ?? false, args?.exhaustPages ?? false],
+    queryKey: [...sessionsKeys.withDetails(), args?.rangeStart ?? null, args?.rangeEnd ?? null, args?.timezone ?? null, args?.includeInactive ?? false, args?.search ?? null, args?.studentId ?? null, args?.staffId ?? null, args?.parentId ?? null, args?.classId ?? null, args?.adminShiftId ?? null, args?.types ?? null, args?.orderBy ?? null, args?.ascending ?? null, args?.matchingIds ?? null, args?.loggedOnly ?? false, args?.exhaustPages ?? false],
     queryFn: () => sessionsApi.getAllSessionsWithDetails(args),
     enabled: options?.enabled ?? true,
     staleTime: 1000 * 60 * 3, // 3 minutes - balance freshness with request volume

@@ -36,6 +36,12 @@ importers:
 
   .:
     devDependencies:
+      '@altitutor/shared':
+        specifier: workspace:*
+        version: link:packages/shared
+      '@altitutor/ucat-response-contract':
+        specifier: workspace:*
+        version: link:packages/ucat-response-contract
       '@typescript-eslint/eslint-plugin':
         specifier: ^8.72.1
         version: 8.72.1(@typescript-eslint/parser@8.72.1(eslint@10.13.0(jiti@1.21.7)(supports-color@8.1.1))(supports-color@8.1.1)(typescript@6.0.3))(eslint@10.13.0(jiti@1.21.7)(supports-color@8.1.1))(supports-color@8.1.1)(typescript@6.0.3)
@@ -526,7 +532,7 @@ importers:
     dependencies:
       '@altitutor/native-calendar':
         specifier: workspace:*
-        version: link:../../packages/native-calendar
+        version: file:packages/native-calendar(720377f38509acffea90abda8b67fbae)
       '@altitutor/shared':
         specifier: workspace:*
         version: file:packages/shared(@opentelemetry/api@1.9.1)(react@19.2.3)
@@ -953,7 +959,7 @@ importers:
     dependencies:
       '@altitutor/native-calendar':
         specifier: workspace:*
-        version: link:../../packages/native-calendar
+        version: file:packages/native-calendar(720377f38509acffea90abda8b67fbae)
       '@altitutor/shared':
         specifier: workspace:*
         version: file:packages/shared(@opentelemetry/api@1.9.1)(react@19.2.3)
@@ -1785,6 +1791,9 @@ importers:
 
   packages/native-calendar:
     dependencies:
+      '@altitutor/shared':
+        specifier: workspace:*
+        version: link:../shared
       expo-glass-effect:
         specifier: ~57.0.4
         version: 57.0.4(expo@57.0.25)(react-native@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.2.15)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3)
@@ -1819,6 +1828,9 @@ importers:
       '@altitutor/ucat-response-contract':
         specifier: workspace:*
         version: link:../ucat-response-contract
+      '@js-temporal/polyfill':
+        specifier: 0.5.1
+        version: 0.5.1
       '@supabase/supabase-js':
         specifier: 2.118.0
         version: 2.118.0(@opentelemetry/api@1.9.1)
@@ -2256,6 +2268,35 @@ packages:
   '@alloc/quick-lru@5.2.0':
     resolution: {integrity: sha512-UrcABB+4bUrFABwbluTIBErXwvbsU/V7TZWfmbgJfbkwiBuziS9gxdODUyuiecfdGQ85jglMW6juS3+z5TsKLw==}
     engines: {node: '>=10'}
+
+  '@altitutor/native-calendar@file:packages/native-calendar':
+    resolution: {directory: packages/native-calendar, type: directory}
+    peerDependencies:
+      expo-glass-effect: ~57.0.4
+      expo-haptics: ~57.0.3
+      react: 19.2.3
+      react-native: 0.86.3
+      react-native-gesture-handler: ~2.32.0
+      react-native-reanimated: 4.5.1
+      react-native-safe-area-context: ~5.7.0
+      react-native-worklets: 0.10.1
+    peerDependenciesMeta:
+      expo-glass-effect:
+        optional: true
+      expo-haptics:
+        optional: true
+      react:
+        optional: true
+      react-native:
+        optional: true
+      react-native-gesture-handler:
+        optional: true
+      react-native-reanimated:
+        optional: true
+      react-native-safe-area-context:
+        optional: true
+      react-native-worklets:
+        optional: true
 
   '@altitutor/shared@file:packages/shared':
     resolution: {directory: packages/shared, type: directory}
@@ -3838,6 +3879,10 @@ packages:
 
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
+
+  '@js-temporal/polyfill@0.5.1':
+    resolution: {integrity: sha512-hloP58zRVCRSpgDxmqCWJNlizAlUgJFqG2ypq79DCvyv9tHjRYMDOcPFjzfl/A1/YxDvRCZz8wvZvmapQnKwFQ==}
+    engines: {node: '>=12'}
 
   '@keyv/bigmap@1.3.1':
     resolution: {integrity: sha512-WbzE9sdmQtKy8vrNPa9BRnwZh5UF4s1KTmSK0KUVLo3eff5BlQNNWDnFOouNpKfPKDnms9xynJjsMYjMaT/aFQ==}
@@ -8998,6 +9043,9 @@ packages:
     resolution: {integrity: sha512-SFNOvSJ+Dgf/9An904Yx+CgSlIPCkIpao4qo51lpee25TIRejdH3rhR4EZMGoNx3/TP3O+wzWuiTFl4sqbltzA==}
     hasBin: true
 
+  jsbi@4.3.2:
+    resolution: {integrity: sha512-9fqMSQbhJykSeii05nxKl4m6Eqn2P6rOlYiS+C5Dr/HPIU/7yZxu5qzbs40tgaFORiw2Amd0mirjxatXYMkIew==}
+
   jsc-safe-url@0.2.4:
     resolution: {integrity: sha512-0wM3YBWtYePOjfyXQH5MWQ8H7sdk5EXSwZvmSLKk2RboVQ2Bu239jycHDz5J/8Blf3K0Qnoy2b6xD+z10MFB+Q==}
 
@@ -11893,9 +11941,23 @@ snapshots:
 
   '@alloc/quick-lru@5.2.0': {}
 
+  '@altitutor/native-calendar@file:packages/native-calendar(720377f38509acffea90abda8b67fbae)':
+    dependencies:
+      '@altitutor/shared': link:packages/shared
+    optionalDependencies:
+      expo-glass-effect: 57.0.4(expo@57.0.25)(react-native@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.2.15)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3)
+      expo-haptics: 57.0.3(expo@57.0.25)
+      react: 19.2.3
+      react-native: 0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.2.15)(react@19.2.3)(supports-color@8.1.1)
+      react-native-gesture-handler: 2.32.0(react-native@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.2.15)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3)
+      react-native-reanimated: 4.5.1(react-native-worklets@0.10.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(react-native@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.2.15)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3)(supports-color@8.1.1))(react-native@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.2.15)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3)
+      react-native-safe-area-context: 5.7.0(react-native@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.2.15)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3)
+      react-native-worklets: 0.10.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(react-native@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.2.15)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3)(supports-color@8.1.1)
+
   '@altitutor/shared@file:packages/shared(@opentelemetry/api@1.9.1)(react@19.2.3)':
     dependencies:
       '@altitutor/ucat-response-contract': link:packages/ucat-response-contract
+      '@js-temporal/polyfill': 0.5.1
       '@supabase/supabase-js': 2.118.0(@opentelemetry/api@1.9.1)
       date-fns: 4.1.0
       react: 19.2.3
@@ -13852,6 +13914,10 @@ snapshots:
     dependencies:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.5.5
+
+  '@js-temporal/polyfill@0.5.1':
+    dependencies:
+      jsbi: 4.3.2
 
   '@keyv/bigmap@1.3.1(keyv@5.6.0)':
     dependencies:
@@ -20391,6 +20457,8 @@ snapshots:
   js-yaml@4.3.2:
     dependencies:
       argparse: 2.0.1
+
+  jsbi@4.3.2: {}
 
   jsc-safe-url@0.2.4: {}
 

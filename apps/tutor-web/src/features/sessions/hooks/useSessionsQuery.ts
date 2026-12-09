@@ -28,10 +28,10 @@ export function useSessions() {
 }
 
 /** Upcoming sessions in a calendar range (YYYY-MM-DD), for dashboard / focused lists */
-export function useTutorSessionsInRange(rangeStart: string, rangeEnd: string) {
+export function useTutorSessionsInRange(rangeStart: string, rangeEnd: string, timezone?: string) {
   return useQuery({
-    queryKey: sessionsKeys.listRange(rangeStart, rangeEnd),
-    queryFn: () => sessionsApi.getSessionsInDateRange(rangeStart, rangeEnd),
+    queryKey: [...sessionsKeys.listRange(rangeStart, rangeEnd), timezone],
+    queryFn: () => sessionsApi.getSessionsInDateRange(rangeStart, rangeEnd, timezone),
     staleTime: 1000 * 60 * 3,
     gcTime: 1000 * 60 * 5,
   });

@@ -1,14 +1,8 @@
+import { DEFAULT_VENUE_TIMEZONE, schedulingDateKey } from '@altitutor/shared';
 import type { AdminShiftScheduleProposal, StoredAdminShiftSchedule } from '../types/schedule';
 
-const ADELAIDE_TIME_ZONE = 'Australia/Adelaide';
-
-export function adelaideCalendarDate(now = new Date()): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: ADELAIDE_TIME_ZONE,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(now);
+function scheduleToday() {
+  return schedulingDateKey(new Date(), DEFAULT_VENUE_TIMEZONE);
 }
 
 export function clockTime(value: string): string {
@@ -17,16 +11,22 @@ export function clockTime(value: string): string {
 
 export function partitionAdminShiftScheduleTimeline(
   timeline: StoredAdminShiftSchedule[] | undefined,
-  date: string
+  now: Date
 ): {
   current: StoredAdminShiftSchedule | undefined;
   upcoming: StoredAdminShiftSchedule[];
 } {
+  const datedRevisions = timeline?.map((revision) => ({
+    revision,
+    today: schedulingDateKey(now, revision.timezone),
+  }));
+
   return {
-    current: timeline?.find((revision) =>
-      revision.effectiveFrom <= date && revision.effectiveTo >= date
-    ),
-    upcoming: timeline?.filter((revision) => revision.effectiveFrom > date) ?? [],
+    current: datedRevisions?.find(({ revision, today }) =>
+      revision.effectiveFrom <= today && revision.effectiveTo >= today
+    )?.revision,
+    upcoming: datedRevisions?.filter(({ revision, today }) => revision.effectiveFrom > today)
+      .map(({ revision }) => revision) ?? [],
   };
 }
 
@@ -36,9 +36,10 @@ export function resolveAdminShiftBounds(
     session_end_date: string | null;
     created_at: string;
   },
-  today = adelaideCalendarDate()
+  timezone = DEFAULT_VENUE_TIMEZONE,
+  today = schedulingDateKey(new Date(), timezone)
 ): { startDate: string; endDate: string } {
-  const createdDate = adelaideCalendarDate(new Date(shift.created_at));
+  const createdDate = schedulingDateKey(new Date(shift.created_at), timezone);
   const startDate = shift.session_start_date ?? createdDate;
   const endYear = (shift.session_start_date ?? createdDate).slice(0, 4);
   const endDate = shift.session_end_date ?? `${endYear}-12-31`;
@@ -55,7 +56,7 @@ export function resolveAdminShiftBounds(
 export function resolveAdminShiftEffectiveFrom(
   startDate: string,
   latestEffectiveFrom: string | undefined,
-  today = adelaideCalendarDate()
+  today = scheduleToday()
 ): string {
   if (latestEffectiveFrom && latestEffectiveFrom >= today) return latestEffectiveFrom;
   return startDate > today ? startDate : today;
@@ -69,7 +70,7 @@ export function validateAdminShiftSchedule(input: {
   effectiveFrom: string;
   today?: string;
 }): string | null {
-  const today = input.today ?? adelaideCalendarDate();
+  const today = input.today ?? scheduleToday();
   if (!input.startTime || !input.endTime || input.endTime <= input.startTime) {
     return 'Duration must finish after the start time.';
   }
@@ -91,6 +92,7 @@ export function buildAdminShiftScheduleProposal(input: {
   startDate: string;
   endDate: string;
   effectiveFrom: string;
+  timezone: string;
 }): AdminShiftScheduleProposal {
   return {
     admin_shift_id: input.adminShiftId,
@@ -101,6 +103,6 @@ export function buildAdminShiftScheduleProposal(input: {
     start_date: input.startDate,
     end_date: input.endDate,
     effective_from: input.effectiveFrom,
-    timezone: 'Australia/Adelaide',
+    timezone: input.timezone,
   };
 }

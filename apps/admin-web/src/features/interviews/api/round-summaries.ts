@@ -1,4 +1,4 @@
-import type { Json } from "@altitutor/shared";
+import { schedulingDayBounds, type Json } from "@altitutor/shared";
 import { getSupabaseClient } from "@/shared/lib/supabase/client";
 
 // Select only calendar/recipient metadata. Whole station snapshots contain large
@@ -10,16 +10,17 @@ export async function readInterviewRoundSummaries(
   options: {
     rangeStart?: string;
     rangeEnd?: string;
+    timezone?: string;
     scheduledOnly?: boolean;
   } = {},
 ) {
   const client = getSupabaseClient();
   const rows: { id: string; data: Json }[] = [];
   const start = options.rangeStart
-    ? new Date(`${options.rangeStart}T00:00:00`).getTime()
+    ? Date.parse(options.timezone ? schedulingDayBounds(options.rangeStart, options.timezone).start : `${options.rangeStart}T00:00:00`)
     : null;
   const end = options.rangeEnd
-    ? new Date(`${options.rangeEnd}T23:59:59.999`).getTime()
+    ? Date.parse(options.timezone ? schedulingDayBounds(options.rangeEnd, options.timezone).end : `${options.rangeEnd}T23:59:59.999`)
     : null;
   // Legacy setup JSON retains its supplied UTC offset. Widen the cheap text
   // prefilter by one day, then compare actual instants below.

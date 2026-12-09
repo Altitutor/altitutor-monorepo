@@ -7,7 +7,6 @@ import { EntityActionChip as EntityChip } from '@/shared/components/EntityAction
 import type { ReactNode } from 'react';
 import { AccountClassBadge, Badge, Separator, Button } from '@altitutor/ui';
 import { MoreVertical, MessageSquare, AlertTriangle, RotateCcw, Trash2, Pencil } from 'lucide-react';
-import { formatSessionLongDate } from '../utils/session-helpers';
 import { formatSessionTimeRangeForDisplay, type SessionTimeInput } from '@altitutor/shared';
 import { AbsenceTreatmentCell } from './AbsenceTreatmentCell';
 import { AbsenceInvoiceEffect } from './AbsenceInvoiceEffect';
@@ -19,7 +18,7 @@ import { formatSessionType, getSessionTypeBadgeColor } from '@/shared/utils';
 import { getInvoiceStatusBadge } from '@/features/billing/utils/invoiceFormatters';
 import { getDayOfWeek, formatTime } from '@/shared/utils/datetime';
 import { openAdminInvoiceModal } from '../utils/openAdminInvoiceModal';
-import { SessionInfoGrid, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@altitutor/ui';
+import { CalendarEventTimes, useCalendarTimezones, SessionInfoGrid, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@altitutor/ui';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -162,6 +161,7 @@ export function SessionDetailsTab({
   onSubmit,
   isUpdating = false,
 }: SessionDetailsTabProps) {
+  const timezones = useCalendarTimezones(Boolean(session));
   const { toast } = useToast();
 
   const allowAbsenceLogging = Boolean(session?.class_id || session?.admin_shift_id);
@@ -194,8 +194,8 @@ export function SessionDetailsTab({
           />
         ) : (
           <SessionInfoGrid
-            day={dayNavigation ?? (session.start_at ? formatSessionLongDate(session.start_at) : '—')}
-            time={formatSessionTimeRangeForDisplay(session as SessionTimeInput, formatTime)}
+            day={dayNavigation ?? (session.start_at ? new Intl.DateTimeFormat("en-AU", { dateStyle: "full", timeZone: timezones.timezone }).format(new Date(session.start_at)) : '—')}
+            time={session.start_at && session.end_at ? <CalendarEventTimes start={session.start_at} end={session.end_at} timezones={timezones} /> : formatSessionTimeRangeForDisplay(session as SessionTimeInput, formatTime)}
             timeSubline={
               session.type ? (
                 <Badge variant="secondary" className={getSessionTypeBadgeColor(session.type)}>

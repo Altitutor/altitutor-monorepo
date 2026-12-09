@@ -40,6 +40,7 @@ export type SessionSelectProps<T> = Pick<
   getItemDescription?: (item: T) => ReactNode;
   getItemDate?: (item: T) => string | null;
   timezone?: string;
+  venueTimezone?: string;
   selectedIds?: ReadonlySet<string>;
   onToggle?: (item: T) => void;
   onWeekChange?: (start: Date) => void;
@@ -56,6 +57,7 @@ export function SessionSelect<T>({
   getItemDate,
   getItemDescription,
   timezone = BUSINESS_TIMEZONE,
+  venueTimezone,
   selectedIds,
   onToggle,
   onWeekChange,
@@ -197,6 +199,7 @@ export function SessionSelect<T>({
     <SessionDay
       items={itemsByDay.get(format(date, "yyyy-MM-dd")) ?? []}
       timezone={timezone}
+      venueTimezone={venueTimezone}
       view={view}
       emptyMessage={loading ? "" : emptyMessage}
     />

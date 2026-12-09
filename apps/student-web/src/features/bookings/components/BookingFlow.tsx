@@ -1,5 +1,6 @@
 'use client';
 
+import { BookingTimeSummary } from './BookingTimeSummary';
 import { ReactNode } from 'react';
 import Image from 'next/image';
 import { useTheme } from 'next-themes';
@@ -107,21 +108,7 @@ export function BookingFlow({
       {selectedSlot && (showSlotSummary ?? currentStep === 2) && (
         <div className="flex flex-wrap gap-2">
           <Badge variant="secondary" className="text-sm py-1.5 px-3">
-            {new Date(selectedSlot.startAt).toLocaleDateString('en-AU', {
-              weekday: 'long',
-              year: 'numeric',
-              month: 'long',
-              day: 'numeric',
-              timeZone: 'Australia/Adelaide',
-            })}, {new Date(selectedSlot.startAt).toLocaleTimeString('en-AU', {
-              hour: 'numeric',
-              minute: '2-digit',
-              timeZone: 'Australia/Adelaide',
-            })} - {new Date(selectedSlot.endAt).toLocaleTimeString('en-AU', {
-              hour: 'numeric',
-              minute: '2-digit',
-              timeZone: 'Australia/Adelaide',
-            })}
+            <BookingTimeSummary startAt={selectedSlot.startAt} endAt={selectedSlot.endAt} />
           </Badge>
           <Badge variant="secondary" className="text-sm py-1.5 px-3">
             {durationMinutes}m

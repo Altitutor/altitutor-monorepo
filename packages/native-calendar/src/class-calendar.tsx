@@ -3,28 +3,20 @@ import { Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimen
 import { GestureDetector } from 'react-native-gesture-handler';
 import Animated from 'react-native-reanimated';
 
-import { useCalendarTheme } from './calendar-theme';
+import { useCalendarClocks, useCalendarTheme } from './calendar-theme';
 import { withHaptic } from './calendar-haptics';
 
 import {
-  adelaideDateKey,
-  addAdelaideDays,
+  calendarDateKey,
+  shiftCalendarDay,
   calendarDayNumber,
   calendarTimeRange,
+  calendarVenueTime,
   calendarWeekStripDays,
   parseCalendarDate,
   type CalendarItem,
 } from './calendar-model';
 import { useCalendarPager, useCalendarPageStyle } from './calendar-pager';
-
-const fullDate = new Intl.DateTimeFormat('en-AU', {
-  dateStyle: 'full',
-  timeZone: 'Australia/Adelaide',
-});
-const narrowWeekday = new Intl.DateTimeFormat('en-AU', {
-  weekday: 'narrow',
-  timeZone: 'Australia/Adelaide',
-});
 
 export function WeekStrip({ anchor, span, onSelect }: {
   anchor: Date;
@@ -32,28 +24,31 @@ export function WeekStrip({ anchor, span, onSelect }: {
   onSelect: (date: Date) => void;
 }) {
   const theme = useCalendarTheme();
+  const { timezone } = useCalendarClocks();
+  const fullDate = new Intl.DateTimeFormat('en-AU', { timeZone: timezone, dateStyle: 'full' });
+  const narrowWeekday = new Intl.DateTimeFormat('en-AU', { timeZone: timezone, weekday: 'narrow' });
   const { width } = useWindowDimensions();
-  const index = calendarDayNumber(anchor);
-  const { createPan, position } = useCalendarPager(index, 7, width, (days) => onSelect(addAdelaideDays(anchor, days)));
+  const index = calendarDayNumber(anchor, timezone);
+  const { createPan, position } = useCalendarPager(index, 7, width, (days) => onSelect(shiftCalendarDay(anchor, days, timezone)));
   const pageStyle = useCalendarPageStyle(position, index, 7, width);
-  const today = adelaideDateKey(new Date());
+  const today = calendarDateKey(new Date(), timezone);
 
   return (
     <GestureDetector gesture={createPan()} touchAction="pan-y">
       <View style={{ overflow: 'hidden', borderBottomColor: theme.border, borderBottomWidth: StyleSheet.hairlineWidth }}>
         <Animated.View style={[styles.weekPages, pageStyle]}>
           {[-7, 0, 7].map((offset) => {
-            const selectedDate = addAdelaideDays(anchor, offset);
-            const selected = calendarDayNumber(selectedDate);
+            const selectedDate = shiftCalendarDay(anchor, offset, timezone);
+            const selected = calendarDayNumber(selectedDate, timezone);
             return (
               <View
                 key={offset}
                 accessibilityElementsHidden={offset !== 0}
                 importantForAccessibility={offset === 0 ? 'auto' : 'no-hide-descendants'}
                 style={[styles.week, { width }]}>
-                {calendarWeekStripDays(selectedDate, span).map((date) => {
-                  const key = adelaideDateKey(date);
-                  const selectionOffset = calendarDayNumber(date) - selected;
+                {calendarWeekStripDays(selectedDate, span, timezone).map((date) => {
+                  const key = calendarDateKey(date, timezone);
+                  const selectionOffset = calendarDayNumber(date, timezone) - selected;
                   const selectedDay = selectionOffset >= 0 && selectionOffset < span;
                   const first = selectionOffset === 0;
                   const last = selectionOffset === span - 1;
@@ -111,24 +106,27 @@ export function SessionList({ anchor, jumpKey, items, loading, onOpen, loadingRa
   onLoadLater: () => void;
 }) {
   const theme = useCalendarTheme();
+  const clocks = useCalendarClocks();
+  const { timezone } = clocks;
+  const fullDate = new Intl.DateTimeFormat('en-AU', { timeZone: timezone, dateStyle: 'full' });
   const scroller = useRef<ScrollView>(null);
   const offsets = useRef(new Map<string, number>());
   const dragStart = useRef<number | null>(null);
-  const target = adelaideDateKey(anchor);
+  const target = calendarDateKey(anchor, timezone);
   const todo = useRef<string | null>(target);
   const [viewportHeight, setViewportHeight] = useState(0);
-  const today = adelaideDateKey(new Date());
+  const today = calendarDateKey(new Date(), timezone);
   const groups = useMemo(() => {
     const buckets = new Map<string, CalendarItem[]>([[target, []]]);
     const sorted = [...items].sort((first, second) => Date.parse(first.start) - Date.parse(second.start));
     for (const item of sorted) {
-      const key = adelaideDateKey(new Date(item.start));
+      const key = calendarDateKey(new Date(item.start), timezone);
       const group = buckets.get(key);
       if (group) group.push(item);
       else buckets.set(key, [item]);
     }
     return [...buckets.entries()].sort(([first], [second]) => first.localeCompare(second));
-  }, [items, target]);
+  }, [items, target, timezone]);
 
   useEffect(() => {
     todo.current = target;
@@ -166,7 +164,7 @@ export function SessionList({ anchor, jumpKey, items, loading, onOpen, loadingRa
   for (const [key, dayItems] of groups) {
     const past = key < today;
     const active = key === today;
-    const date = parseCalendarDate(key);
+    const date = parseCalendarDate(key, timezone);
     stickyHeaderIndices.push(children.length);
     children.push(
       <View
@@ -193,7 +191,7 @@ export function SessionList({ anchor, jumpKey, items, loading, onOpen, loadingRa
           <Pressable
             key={item.id}
             accessibilityRole="button"
-            accessibilityLabel={`${item.title}, ${calendarTimeRange(item)}${item.cancelled ? `, ${item.cancelledLabel ?? 'Cancelled'}` : ''}`}
+            accessibilityLabel={`${item.title}, ${[calendarTimeRange(item, timezone), calendarVenueTime(item, clocks)].filter(Boolean).join(", ")}${item.cancelled ? `, ${item.cancelledLabel ?? 'Cancelled'}` : ''}`}
             onPress={withHaptic(() => onOpen(item))}
             style={[styles.agendaEvent, item.cancelled && { opacity: 0.55 }]}>
             <View style={[styles.agendaDot, { backgroundColor: past ? theme.textSecondary : item.color ?? theme.accent }]} />
@@ -206,7 +204,8 @@ export function SessionList({ anchor, jumpKey, items, loading, onOpen, loadingRa
               }}>
                 {item.title}
               </Text>
-              <Text style={{ color: theme.textSecondary, fontSize: 13 }}>{calendarTimeRange(item)}</Text>
+              <Text style={{ color: theme.textSecondary, fontSize: 13 }}>{calendarTimeRange(item, timezone)}</Text>
+              {clocks.venueTimezone !== timezone && <Text style={{ color: theme.textSecondary, fontSize: 12 }}>{calendarVenueTime(item, clocks)}</Text>}
             </View>
           </Pressable>
         ))}

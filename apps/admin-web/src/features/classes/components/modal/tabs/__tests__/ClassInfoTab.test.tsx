@@ -4,6 +4,14 @@ import type { Tables } from '@altitutor/shared';
 import type { StoredClassSchedule } from '../../../../types/schedule';
 import { ClassInfoTab } from '../ClassInfoTab';
 
+jest.mock('@/features/scheduling/hooks/useCalendarTimezone', () => ({
+  useCalendarTimezone: () => ({ data: null }),
+}));
+
+jest.mock('@/features/scheduling/hooks/useVenueTimezone', () => ({
+  useVenueTimezone: () => ({ data: 'Australia/Adelaide' }),
+}));
+
 jest.mock('@/features/billing', () => ({
   useBillingPricing: () => ({ data: [], isLoading: false }),
   useSubjectPricingOverrides: () => ({ data: [], isLoading: false }),

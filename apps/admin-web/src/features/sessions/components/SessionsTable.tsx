@@ -1,5 +1,7 @@
 "use client";
 
+import { useCalendarTimezones } from "@altitutor/ui";
+
 import { useSessionTopics } from '../hooks/useSessionTopics';
 import { sessionQueueOptions } from '@/features/reconciliation/api/sessionQueues';
 
@@ -290,6 +292,8 @@ export function SessionsTable({
   };
   const calendarFrom = String(state.filters.from?.[0] ?? "");
   const calendarTo = String(state.filters.to?.[0] ?? "");
+  const { timezone } = useCalendarTimezones(renderMode === "calendar");
+  const calendarTimezone = renderMode === "calendar" ? timezone : undefined;
   const queryRangeStart =
     renderMode === "calendar"
       ? [calendarRange.from, calendarFrom].filter(Boolean).sort().at(-1)
@@ -329,6 +333,7 @@ export function SessionsTable({
     limit,
     rangeStart: queryRangeStart,
     rangeEnd: queryRangeEnd,
+    timezone: calendarTimezone,
     hideStudentFilter,
     initialStudentFilters,
     studentSearchQuery: studentFilterSearch,
@@ -514,7 +519,7 @@ export function SessionsTable({
   );
 
   const { data: allRoundEvents = [], error: roundError } =
-    useInterviewRoundEvents(queryRangeStart, queryRangeEnd);
+    useInterviewRoundEvents(queryRangeStart, queryRangeEnd, true, calendarTimezone);
   const roundEvents = billingQueues?.length ? [] : filterInterviewRoundEvents(
     allRoundEvents,
     {

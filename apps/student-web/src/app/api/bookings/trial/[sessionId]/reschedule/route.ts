@@ -5,6 +5,7 @@ import {
   formatSessionDateTime,
   getBookingConfirmationUrl,
   getMinAdvanceBookingDays,
+  getPublicBookingVenueTimezone,
   isWithinMinAdvanceThreshold,
   loadPublicBookingSession,
 } from '@/features/bookings/lib/public-booking-guards';
@@ -59,8 +60,11 @@ export async function POST(request: NextRequest, props: { params: Promise<{ sess
       );
     }
 
-    const minAdvanceDays = await getMinAdvanceBookingDays(supabase);
-    if (isWithinMinAdvanceThreshold(session.start_at, minAdvanceDays)) {
+    const [minAdvanceDays, venueTimezone] = await Promise.all([
+      getMinAdvanceBookingDays(supabase),
+      getPublicBookingVenueTimezone(supabase),
+    ]);
+    if (isWithinMinAdvanceThreshold(session.start_at, minAdvanceDays, undefined, venueTimezone)) {
       return NextResponse.json(
         {
           error: `Sessions cannot be changed within ${minAdvanceDays} day${minAdvanceDays === 1 ? '' : 's'} of the booking.`,
@@ -69,7 +73,7 @@ export async function POST(request: NextRequest, props: { params: Promise<{ sess
       );
     }
 
-    if (isWithinMinAdvanceThreshold(startAt, minAdvanceDays)) {
+    if (isWithinMinAdvanceThreshold(startAt, minAdvanceDays, undefined, venueTimezone)) {
       return NextResponse.json(
         {
           error: `New session time must be at least ${minAdvanceDays} day${minAdvanceDays === 1 ? '' : 's'} in advance.`,
@@ -100,7 +104,7 @@ export async function POST(request: NextRequest, props: { params: Promise<{ sess
       );
     }
 
-    const { sessionDate, sessionTime } = formatSessionDateTime(startAt, endAt);
+    const { sessionDate, sessionTime } = formatSessionDateTime(startAt, endAt, venueTimezone);
     const { data: bookingToken } = await supabase.rpc(
       'issue_session_booking_public_token',
       { p_session_id: session.id }

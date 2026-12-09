@@ -1,7 +1,7 @@
 import { INTERVIEWS_CALENDAR_ID, MEETINGS_CALENDAR_ID, ScheduleCalendar, sessionCalendarId, useCalendarFilters, type CalendarJump } from '@altitutor/native-calendar';
 import {
-  addAdelaideDays, adelaideMinutes, calendarViewOptions, parseCalendarDate,
-  startOfAdelaideWeek, type CalendarItem, type CalendarMode,
+  shiftCalendarDay, calendarMinutes, calendarDateRange, calendarViewOptions, parseCalendarDate,
+  calendarWeekStart, type CalendarItem, type CalendarMode,
 } from '@altitutor/native-calendar/model';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -11,7 +11,7 @@ import { ChoiceMenu } from '@/components/choice-menu';
 import { HeaderActions } from '@/components/header-actions';
 import { ErrorBlock } from '@/components/student-ui';
 import { sessionIsCancelled } from '@/features/classes/calendar-model';
-import { startOfAdelaideDay } from '@/features/dashboard/timetable';
+import { useSchedulingTimezones } from '@/hooks/use-scheduling-timezones';
 import { useCalendarInterviews } from '@/features/sessions/interview-calendar';
 import { sessionDisplayTitle } from '@/features/sessions/session-display';
 import { useCalendarSessions, useSessionDetail } from '@/hooks/use-student-data';
@@ -22,25 +22,25 @@ const DEFAULT_MINUTE = 9 * 60;
 export default function ClassesScreen() {
   const router = useRouter();
   const theme = useTheme();
+  const clocks = useSchedulingTimezones();
+  const { timezone } = clocks;
   const { date, sessionId, notificationKey, cancelled } = useLocalSearchParams<{ date?: string; sessionId?: string; notificationKey?: string; cancelled?: string }>();
   const { hidden, reveal } = useCalendarFilters();
   const [mode, setMode] = useState<CalendarMode>(1);
-  const [anchor, setAnchor] = useState(() => parseCalendarDate(date) ?? new Date());
+  const [anchor, setAnchor] = useState(() => parseCalendarDate(date, timezone) ?? new Date());
   const [agendaWindow, setAgendaWindow] = useState({ earlier: 0, later: 0 });
   const [jump, setJump] = useState<CalendarJump>({ key: 0, minute: DEFAULT_MINUTE });
   const [sessionToOpen, setSessionToOpen] = useState<{ id: string; cancelledAt?: string } | null>(null);
   const lastLink = useRef<string | null>(null);
   const linkedSession = useSessionDetail(sessionId ?? '');
-  const weekStart = startOfAdelaideWeek(anchor).toISOString();
+  const weekStart = calendarWeekStart(anchor, timezone).toISOString();
   const earlierDays = mode === 'list' ? agendaWindow.earlier : 0;
   const laterDays = mode === 'list' ? agendaWindow.later : 0;
-  const range = useMemo(() => {
-    const monday = new Date(weekStart);
-    return {
-      from: startOfAdelaideDay(addAdelaideDays(monday, -21 - earlierDays)).toISOString(),
-      to: startOfAdelaideDay(addAdelaideDays(monday, 42 + laterDays)).toISOString(),
-    };
-  }, [earlierDays, laterDays, weekStart]);
+  const range = useMemo(() => calendarDateRange(
+    shiftCalendarDay(new Date(weekStart), -21 - earlierDays, timezone),
+    63 + earlierDays + laterDays,
+    timezone,
+  ), [earlierDays, laterDays, timezone, weekStart]);
   const sessions = useCalendarSessions(range.from, range.to);
   const interviews = useCalendarInterviews(range.from, range.to);
   const items = useMemo<CalendarItem[]>(() => {
@@ -68,25 +68,25 @@ export default function ClassesScreen() {
     setAgendaWindow({ earlier: 0, later: 0 });
     setJump((current) => ({ key: current.key + 1, minute }));
   }, []);
-  const shift = useCallback((days: number) => setAnchor((current) => addAdelaideDays(current, days)), []);
+  const shift = useCallback((days: number) => setAnchor((current) => shiftCalendarDay(current, days, timezone)), [timezone]);
   const showToday = () => {
     const now = new Date();
-    moveTo(now, adelaideMinutes(now));
+    moveTo(now, calendarMinutes(now, timezone));
   };
 
   useEffect(() => {
     if (!date && !sessionId) return;
-    if (sessionId && linkedSession.isPending) return;
+    if (clocks.query.isPending || (sessionId && linkedSession.isPending)) return;
     const key = JSON.stringify([notificationKey, date, sessionId]);
     if (lastLink.current === key) return;
     lastLink.current = key;
 
-    const start = parseCalendarDate(linkedSession.data?.start_at ?? undefined);
-    const day = start ?? parseCalendarDate(date);
-    if (day) moveTo(day, start ? adelaideMinutes(start) : DEFAULT_MINUTE);
+    const start = parseCalendarDate(linkedSession.data?.start_at ?? undefined, timezone);
+    const day = start ?? parseCalendarDate(date, timezone);
+    if (day) moveTo(day, start ? calendarMinutes(start, timezone) : DEFAULT_MINUTE);
     if (linkedSession.data) reveal(sessionCalendarId(linkedSession.data));
     if (sessionId) setSessionToOpen({ id: sessionId, cancelledAt: cancelled === 'true' ? date : undefined });
-  }, [cancelled, date, linkedSession.data, linkedSession.isPending, moveTo, notificationKey, reveal, sessionId]);
+  }, [cancelled, clocks.query.isPending, date, linkedSession.data, linkedSession.isPending, moveTo, notificationKey, reveal, sessionId, timezone]);
 
   const openSession = useCallback((id: string, cancelledAt?: string) => {
     router.push({ pathname: '/session/[sessionId]', params: { sessionId: id, cancelledAt } });
@@ -125,6 +125,7 @@ export default function ClassesScreen() {
       {error ? <ErrorBlock message={error.message} /> : null}
       <ScheduleCalendar
         theme={theme}
+        clocks={clocks}
         anchor={anchor}
         mode={mode}
         items={items}

@@ -1,6 +1,6 @@
 BEGIN;
 
-SELECT plan(15);
+SELECT plan(19);
 
 INSERT INTO public.mobile_push_devices (student_id, app_scope, expo_push_token, platform)
 VALUES ('10000000-0000-0000-0000-000000000001', 'student_web', 'ExpoPushToken[schedule-test]', 'ios');
@@ -39,7 +39,7 @@ SELECT ok((SELECT resolved_at IS NOT NULL FROM public.notifications
   WHERE notification_type = 'STUDENT_SESSION_REMINDER'
     AND metadata->>'sessionId' = 'df190000-0000-4000-8000-000000000001'),
   'a moved session resolves its previous reminder');
-SELECT ok((SELECT body LIKE 'Drafting for % is now scheduled for % Adelaide time to %'
+SELECT ok((SELECT body LIKE 'Drafting for % is now scheduled for % to % (Australia/Adelaide).'
   FROM public.notifications WHERE notification_type = 'STUDENT_SESSION_CHANGED'
     AND metadata->>'sessionId' = 'df190000-0000-4000-8000-000000000001'),
   'a time change includes the session name and its new time');
@@ -110,6 +110,22 @@ SELECT is((SELECT count(*) FROM public.notifications
     AND student_id = '10000000-0000-0000-0000-000000000001'
     AND metadata->>'classId' = '20000000-0000-0000-0000-000000000003'),
   1::bigint, 'an enrolment change creates a shared class notification');
+
+UPDATE public.scheduling_settings SET venue_timezone = 'Australia/Brisbane' WHERE singleton;
+INSERT INTO public.user_interface_preferences (auth_user_id, app_key, scheduling_timezone)
+SELECT user_id, 'student-web', 'America/Los_Angeles' FROM public.students
+WHERE id = '10000000-0000-0000-0000-000000000001';
+
+SELECT is(private.student_schedule_time('2026-12-08 15:30:00+00'),
+  'Wed 9 Dec, 1:30 AM (Australia/Brisbane)', 'the venue clock is the default for messages');
+SELECT is(private.student_schedule_time('2026-12-08 15:30:00+00', '2026-12-08 16:30:00+00',
+    (SELECT user_id FROM public.students WHERE id = '10000000-0000-0000-0000-000000000001')),
+  'Tue 8 Dec, 7:30 AM to 8:30 AM (America/Los Angeles) · Venue Wed 9 Dec, 1:30 AM to 2:30 AM (Australia/Brisbane)',
+  'a signed-in recipient sees both dates and clocks');
+SELECT is(private.schedule_notification_window('2026-12-08 13:30:00+00', '2026-12-08 14:30:00+00', 'Australia/Brisbane'),
+  'Tue 8 Dec, 11:30 PM to Wed 9 Dec, 12:30 AM (Australia/Brisbane)', 'a change that crosses local midnight shows both dates');
+SELECT ok(NOT has_function_privilege('authenticated', 'private.student_schedule_time(timestamptz,timestamptz,uuid)', 'EXECUTE'),
+  'authenticated callers cannot look up another account clock through the private helper');
 
 SELECT * FROM finish();
 ROLLBACK;
