@@ -151,3 +151,13 @@ export async function uploadEmailAttachment(
     );
   }
 }
+
+export const emailAttachmentSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  size: z.number().nonnegative(),
+  contentType: z.string(),
+  type: z.string(),
+});
+export type EmailAttachment = z.infer<typeof emailAttachmentSchema>;
+export const emailAttachmentKey = (id: string) => ["email", "attachments", id];
