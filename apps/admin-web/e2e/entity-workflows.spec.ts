@@ -126,6 +126,83 @@ function localDatabase(baseURL: string | undefined) {
   });
 }
 
+test("Parent Activity can reply when its current number is in a linked student's history", async ({
+  page,
+  baseURL,
+}) => {
+  const db = localDatabase(baseURL);
+  const parentId = "60000000-0000-0000-0000-000000000001";
+  const studentId = "10000000-0000-0000-0000-000000000001";
+  const { data: contact, error: contactError } = await db
+    .from("contacts")
+    .select("id, phone_e164")
+    .eq("parent_id", parentId)
+    .single();
+  if (contactError) throw new Error(contactError.message);
+  if (!contact.phone_e164) throw new Error("Missing seeded parent number");
+  const { data: sender, error: senderError } = await db
+    .from("owned_numbers")
+    .select("id, phone_e164")
+    .eq("sender_type", "PHONE")
+    .not("phone_e164", "is", null)
+    .order("is_default", { ascending: false })
+    .order("id")
+    .limit(1)
+    .single();
+  if (senderError) throw new Error(senderError.message);
+  if (!sender.phone_e164) throw new Error("Missing seeded sender number");
+
+  const conversationId = randomUUID();
+  const inboundText = "Can my child attend this Saturday?";
+  const { error: historyError } = await db
+    .from("student_contact_history")
+    .insert({ student_id: studentId, contact_id: contact.id });
+  if (historyError) throw new Error(historyError.message);
+
+  try {
+    const { error: conversationError } = await db.from("conversations").insert({
+      id: conversationId,
+      contact_id: contact.id,
+      owned_number_id: sender.id,
+    });
+    if (conversationError) throw new Error(conversationError.message);
+    const { error: messageError } = await db.from("messages").insert({
+      conversation_id: conversationId,
+      body: inboundText,
+      direction: "INBOUND",
+      status: "RECEIVED",
+      from_number_e164: contact.phone_e164,
+      to_number_e164: sender.phone_e164,
+    });
+    if (messageError) throw new Error(messageError.message);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await signIn(page);
+    await page.goto(`/parents/${parentId}`, { waitUntil: "domcontentloaded" });
+    await page.getByRole("tab", { name: "Activity", exact: true }).click();
+    await expect(page.getByText(inboundText, { exact: true })).toBeVisible();
+    await expect(page.getByText(/^Historical conversation\./)).toHaveCount(0);
+    const composer = page.getByTitle(
+      "Enter for a new line. Command+Enter or Ctrl+Enter to send.",
+      { exact: true },
+    );
+    await expect(composer).toBeEditable();
+    await composer.fill("Yes, see you Saturday.");
+    await expect(composer).toHaveValue("Yes, see you Saturday.");
+  } finally {
+    const { error: deleteConversationError } = await db
+      .from("conversations")
+      .delete()
+      .eq("id", conversationId);
+    const { error: deleteHistoryError } = await db
+      .from("student_contact_history")
+      .delete()
+      .eq("contact_id", contact.id);
+    const cleanupError = deleteConversationError ?? deleteHistoryError;
+    if (cleanupError) throw new Error(cleanupError.message);
+  }
+});
+
 test("mail actions form one segmented pill and retain tooltips", async ({
   page,
   baseURL,
