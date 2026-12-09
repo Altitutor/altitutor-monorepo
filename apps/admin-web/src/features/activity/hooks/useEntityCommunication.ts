@@ -108,7 +108,8 @@ export function useEntityCommunicationContext(
           .select("id")
           .eq("parent_id", entityId);
         if (own.error) throw own.error;
-        own.data.forEach((contact) => ids.add(contact.id));
+        const parentContactIds = new Set(own.data.map((contact) => contact.id));
+        parentContactIds.forEach((id) => ids.add(id));
         const links = await db
           .from("parents_students")
           .select("student_id, students(id, first_name, last_name)")
@@ -127,7 +128,10 @@ export function useEntityCommunicationContext(
         for (const contacts of studentContacts) {
           for (const contact of contacts) {
             ids.add(contact.id);
-            currentById.set(contact.id, contact.is_current);
+            // A student's history can include a number that is current for this parent.
+            if (!parentContactIds.has(contact.id)) {
+              currentById.set(contact.id, contact.is_current);
+            }
           }
         }
       } else {
