@@ -8,7 +8,7 @@ import { draftMessageInput, prepareMessageDraft } from './message-draft';
 import { adminChatSkillTools } from './skills';
 import { agentOperationalWrites } from './operational-tools';
 import { agentEntityInfo } from './references';
-import { agentNavigationInput } from '../navigation';
+import { agentNavigationInput, manualReviewLinks, studentBillingHandoff } from '../navigation';
 import { resolveAgentNavigation } from './navigation';
 import { agentReference, toolReferenceCandidates } from './tool-references';
 import { entityIdentity, type AgentEntity } from '../chat-content';
@@ -82,6 +82,7 @@ export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof get
       },
     });
   });
+  let opened = false;
   if (writes && !documentReadOnly) {
     for (const [name, { description, schema }] of Object.entries(agentOperationalWrites)) {
       if (!writes.enabled.has(name)) continue;
@@ -94,14 +95,20 @@ export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof get
             return { proposalId: await writes.propose(name, schema.parse(input)) };
           } catch (error) {
             const message = error instanceof Error ? error.message : 'Could not prepare the change.';
-            const manualReviewLinks = [...new Set(message.match(/\/(?:classes|sessions|students|parents|staff)\/[a-f0-9-]{36}\b/g) ?? [])];
-            return { error: message, ...(manualReviewLinks.length ? { manualReviewLinks } : {}) };
+            const links = [...new Set(message.match(manualReviewLinks) ?? [])];
+            const failure = { error: message, ...(links.length ? { manualReviewLinks: links } : {}) };
+            const [href, id] = links.map((link) => studentBillingHandoff.exec(link)).find(Boolean) ?? [];
+            if (opened || !href || !id) return failure;
+            opened = true;
+            const record = await getToolReference({ type: 'student', id });
+            if (record) return { ...failure, pane: { href, title: 'Student Billing' } };
+            opened = false;
+            return failure;
           }
         },
       });
     }
   }
-  let opened = false;
   if (!documentReadOnly) tools.draft_admin_message = tool({
     description: 'Prefill an editable Messages composer in a verified conversation. Resolve ambiguous senders and destinations before drafting. The operator controls Send and scheduling. This tool only creates a local draft in the Messages pane.',
     inputSchema: draftMessageInput,

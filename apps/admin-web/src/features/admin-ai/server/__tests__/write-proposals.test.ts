@@ -49,6 +49,32 @@ it('shows each processed or unreconciled adjustment and its recovery link', asyn
   ]);
 });
 
+it('shows an issued credit while its notification needs reconciliation', async () => {
+  const id = 'a5320000-0000-4000-8000-000000000060';
+  const invoice = 'a5320000-0000-4000-8000-000000000062';
+  const data = [{
+    id, message_id: 'assistant-message', tool_name: 'log_admin_student_absence', state: 'applied',
+    expires_at: new Date().toISOString(), properties: {}, previous_values: {},
+    domain_result: { billingAdjustmentIds: [id] }, skill_revision_ids: [],
+  }];
+  const client = {
+    from: (table: string) => ({
+      select: () => table === 'session_billing_adjustments'
+        ? { in: async () => ({ data: [{
+          id, status: 'failed', kind: 'credit_note', admin_agent_billing_review: {},
+          issued_credits: [{ invoice_id: invoice, status: 'issued', voided_at: null }],
+        }] }) }
+        : { eq: () => ({ order: () => ({ limit: async () => ({ data }) }) }) },
+    }),
+  } as unknown as Parameters<typeof getAgentWriteProposals>[0];
+  const [proposal] = await getAgentWriteProposals(client, id);
+  expect(proposal.receipt).toBe('Saved. Credits issued. Review invoice notifications.');
+  expect(proposal.billingAdjustments).toEqual([{
+    id, label: 'credit note', status: 'Credit issued. Review invoice notification.',
+    href: '/invoices/' + invoice, linkText: 'Open invoice', needsReview: true,
+  }]);
+});
+
 it('shows precise Session times and distinguishes repeated local clocks', async () => {
   const id = 'a5320000-0000-4000-8000-000000000063';
   const data = [{

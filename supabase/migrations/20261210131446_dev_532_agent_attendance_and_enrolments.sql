@@ -297,7 +297,8 @@ begin
     'paymentMethod',case when card.id is not null then upper(card.card_brand) || ' ending in ' || card.card_last4 end,
     'cardCountry',card.card_country,
     'billingCustomer',case when not p_credit then 'Use existing billing customer' end,
-    'billingAccountEmail',case when not p_credit then coalesce(student_email,parent_routes#>>'{0,email}') end,
+    'billingAccountEmail',case when not p_credit and card.id is null
+      then 'Existing Stripe email required for manual payment. Review a missing email in Student Billing.' end,
     'studentInvoiceEmail',case when to_student then student_email end,
     'parentInvoiceEmails',case when to_parents then parent_routes else '[]'::jsonb end,
     'routeFingerprint',route_fingerprint,'customerId',preferences.stripe_customer_id

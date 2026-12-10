@@ -1670,6 +1670,14 @@ update public.messages set scheduled_at=now()-interval '1 day' where id='a532000
 select is((select public.queue_admin_agent_draft_text(recipient,message,'00000000-0000-0000-0000-000000000001',
     now()-interval '1 day','a5320000-0000-4000-8000-000000000168') from draft_recipient_fixture),
   'a5320000-0000-4000-8000-000000000168'::uuid,'recover the saved schedule after the delivery time has elapsed');
+update public.conversations set status='CLOSED' where id='a5320000-0000-4000-8000-000000000164';
+select throws_ok($$select public.queue_admin_agent_draft_text(recipient,message,'00000000-0000-0000-0000-000000000001')
+    from draft_recipient_fixture$$,'PT409','The recipient changed. Ask Alti Agent to prepare a fresh draft.',
+  'native Send refuses a newly closed exact conversation');
+select is((select public.queue_admin_agent_draft_text(recipient,message,'00000000-0000-0000-0000-000000000001',
+    now()-interval '1 day','a5320000-0000-4000-8000-000000000168',p_recover_only:=true) from draft_recipient_fixture),
+  'a5320000-0000-4000-8000-000000000168'::uuid,'a committed receipt still recovers after the conversation closes');
+update public.conversations set status='OPEN' where id='a5320000-0000-4000-8000-000000000164';
 reset role;
 set local role service_role;
 set local request.jwt.claims = '{"role":"service_role"}';

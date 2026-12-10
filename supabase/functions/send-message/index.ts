@@ -176,7 +176,8 @@ async function handleTwilio(
   try {
     const tw = await callTwilioSend(
       destination, message.body, fromValue || undefined,
-      ownedNumber.messaging_service_sid || undefined, statusCallback.toString(), staffRetry,
+      ownedNumber.messaging_service_sid || undefined, statusCallback.toString(),
+      staffRetry || Boolean(message.admin_agent_draft_recipient),
     );
     const reportedSender = typeof tw.from === "string" ? tw.from : null;
     const serviceSid = typeof tw.messaging_service_sid === "string" ? tw.messaging_service_sid : ownedNumber.messaging_service_sid;

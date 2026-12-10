@@ -412,6 +412,7 @@ export function Composer({
     }
 
     const draftActor = savedDraftRouting?.agentActor;
+    const reviewedConversation = savedDraftRouting?.conversationId;
     const address = groupChatId ? undefined : draftActor
       ? destinationAddress || outboundMessageDestination({
           ...messagingAddresses, provider: isIMessageSender ? 'IMESSAGE' : 'TWILIO',
@@ -429,14 +430,15 @@ export function Composer({
       sizeBytes: att.file.size,
     }));
     const request: DraftSendPayload = {
-      contactId, onboarding, conversationId, groupChatId, body, scheduledAt: sendAt, linkCopyBody,
+      contactId, onboarding, conversationId: draftActor ? reviewedConversation : conversationId,
+      groupChatId, body, scheduledAt: sendAt, linkCopyBody,
       selectedSenderId, destinationAddress: address, draftRecipient: savedDraftRouting?.recipient,
       draftActor, attachments: uploaded,
     };
     let requestIds: DraftSendAttempt['ids'] | undefined;
     if (sendAt || draftActor) {
       const fingerprint = JSON.stringify([scheduleRecipient, sendAt, selectedSenderId, address, body, linkCopyBody,
-        uploaded, onboarding, draftActor, savedDraftRouting?.recipient]);
+        uploaded, onboarding, draftActor, savedDraftRouting?.recipient, reviewedConversation]);
       if (draftActor) {
         try {
           requestIds = prepareSendRequest?.(fingerprint, request);

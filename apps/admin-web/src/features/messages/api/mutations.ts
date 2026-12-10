@@ -107,6 +107,10 @@ export function useSendMessage() {
           ...(incompleteCopy ? { linkCopyFailed: true } : {}) };
       };
       if (savedOriginal && (!args.linkCopyBody || savedCopy)) return recoverReceipt(savedOriginal);
+      if (draftActor && !args.conversationId) {
+        if (savedOriginal) return recoverReceipt(savedOriginal, true);
+        throw new Error('The recipient changed. Ask Alti Agent to prepare a fresh draft.');
+      }
 
       const addresses = args.contactId && !args.groupChatId
         ? await fetchContactMessagingAddresses(args.contactId)

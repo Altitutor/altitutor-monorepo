@@ -66,7 +66,7 @@ begin
     if p_recipient is null then
       select jsonb_build_object('groupChatId',c.group_chat_id,'senderId',sender.id) into dispatch_recipient
       from public.conversations c join public.owned_numbers sender on sender.id=c.owned_number_id
-      where c.id=draft_conversation_id and c.is_group_chat and c.group_chat_id=destination and sender.provider='IMESSAGE'
+      where c.id=draft_conversation_id and c.status in ('OPEN','SNOOZED') and c.is_group_chat and c.group_chat_id=destination and sender.provider='IMESSAGE'
         and (p_message->>'sender_id' is null or sender.id=(p_message->>'sender_id')::uuid)
       for no key update of c for share of sender;
       if not found then
@@ -81,7 +81,8 @@ begin
       end if;
       select sender.provider, sender.id into sender_provider, sender_id from public.conversations conversation
       join public.owned_numbers sender on sender.id=conversation.owned_number_id
-      where conversation.id=draft_conversation_id and conversation.contact_id=recipient.id and not conversation.is_group_chat
+      where conversation.id=draft_conversation_id and conversation.status in ('OPEN','SNOOZED')
+        and conversation.contact_id=recipient.id and not conversation.is_group_chat
         and (p_message->>'sender_id' is null or sender.id=(p_message->>'sender_id')::uuid)
       for no key update of conversation for share of sender;
       if not found or (destination=recipient.phone_e164 or
@@ -130,7 +131,7 @@ begin
   if p_recipient ? 'groupChatId' then
     select jsonb_build_object('groupChatId',c.group_chat_id,'senderId',sender.id) into current_recipient
     from public.conversations c join public.owned_numbers sender on sender.id=c.owned_number_id
-    where c.id=p_conversation and c.is_group_chat and c.group_chat_id=p_destination and sender.provider=p_provider;
+    where c.id=p_conversation and c.status in ('OPEN','SNOOZED') and c.is_group_chat and c.group_chat_id=p_destination and sender.provider=p_provider;
     return found and p_recipient=current_recipient;
   end if;
   select jsonb_build_object('contactId',contact.id,'studentId',contact.student_id,
@@ -139,7 +140,7 @@ begin
   from public.conversations conversation
   join public.contacts contact on contact.id=conversation.contact_id
   join public.owned_numbers sender on sender.id=conversation.owned_number_id
-  where conversation.id=p_conversation and not conversation.is_group_chat
+  where conversation.id=p_conversation and conversation.status in ('OPEN','SNOOZED') and not conversation.is_group_chat
     and not contact.is_opted_out and contact.retired_at is null and sender.provider=p_provider
     and (p_destination=contact.phone_e164 or
       (p_provider='IMESSAGE' and lower(p_destination)=lower(btrim(contact.email))))

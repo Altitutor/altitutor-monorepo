@@ -14,6 +14,7 @@ export type DraftRouting = {
   senderId: string;
   destinationAddress: string | null;
   recipient?: AgentDraftRecipient;
+  conversationId?: string;
   agentActor?: string;
 };
 
@@ -122,7 +123,9 @@ export const useMessagingUiStore = create<MessagingUiState>()(
           if (!text.trim() && !previous?.agentActor) delete draftRouting[key];
           else if (routing) draftRouting[key] = {
             ...routing,
-            ...(previous?.agentActor && { agentActor: previous.agentActor, recipient: previous.recipient }),
+            ...(previous?.agentActor && {
+              agentActor: previous.agentActor, recipient: previous.recipient, conversationId: previous.conversationId,
+            }),
           };
           return { drafts: { ...state.drafts, [key]: text }, draftRouting };
         }),

@@ -25,6 +25,7 @@ export async function prepareMessageDraft(client: AdminClient, input: z.infer<ty
     return { error: 'The conversation is unavailable. Resolve the current conversation in Messages.' };
   }
   const senderId = input.senderId ?? conversation.owned_number_id;
+  let conversationId = conversation.id;
   const { data: sender } = await client.from('owned_numbers').select('id,provider').eq('id', senderId).maybeSingle();
   if (!sender || !['IMESSAGE', 'TWILIO'].includes(sender.provider ?? '')) {
     return { error: 'Choose a permitted sender for this conversation.' };
@@ -38,6 +39,15 @@ export async function prepareMessageDraft(client: AdminClient, input: z.infer<ty
     }
   } else {
     if (!contactId) return { error: 'The conversation has no verified recipient.' };
+    if (senderId !== conversation.owned_number_id) {
+      const { data: alternatives, error: lookupError } = await client.from('conversations').select('id')
+        .eq('contact_id', contactId).eq('owned_number_id', senderId).eq('is_group_chat', false)
+        .in('status', ['OPEN', 'SNOOZED']).limit(2);
+      if (lookupError || alternatives?.length !== 1) {
+        return { error: 'Resolve the current conversation for this sender in Messages.' };
+      }
+      conversationId = alternatives[0].id;
+    }
     const { data: contact } = await client.from('contacts')
       .select('id,student_id,parent_id,staff_id,phone_e164,email').eq('id', contactId).is('retired_at', null).maybeSingle();
     if (!contact) return { error: 'The recipient is unavailable.' };
@@ -57,10 +67,10 @@ export async function prepareMessageDraft(client: AdminClient, input: z.infer<ty
   }
 
   const draft: AgentMessageDraft = {
-    id: randomUUID(), actor, conversationId: conversation.id, contactId, recipient, senderId, destinationAddress,
+    id: randomUUID(), actor, conversationId, contactId, recipient, senderId, destinationAddress,
     body: input.body, expiresAt: Date.now() + 10 * 60 * 1000,
   };
-  const query = new URLSearchParams(contactId ? { contact: contactId } : { group: conversation.id });
+  const query = new URLSearchParams(contactId ? { contact: contactId, conversation: conversationId } : { group: conversationId });
   query.set('agentDraft', draft.id);
   return { pane: { title: 'Messages', href: '/messages?' + query.toString(), draft } };
 }

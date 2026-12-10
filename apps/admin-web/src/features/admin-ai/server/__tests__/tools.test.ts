@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { defineAdminTools } from '@/features/admin-mcp/server/register-tools';
 import { adminChatFilesReads } from '../files-tools';
 import { adminChatTools } from '../tools';
+import { agentEntityInfo } from '../references';
+import { readAgentPaneTarget } from '../../navigation';
 
 jest.mock('server-only', () => ({}));
 jest.mock('@/features/admin-mcp/server/register-tools', () => ({ defineAdminTools: jest.fn() }));
@@ -52,6 +54,23 @@ it('returns the ordinary AdminWeb review link when a billing proposal is blocked
     error: 'An explicit keep-charge absence conflicts. Review ' + session + '.',
     manualReviewLinks: [session],
   });
+});
+
+it('opens the verified Student Billing tab without relying on model-generated text', async () => {
+  const propose = jest.fn().mockRejectedValue(new Error(
+    'An existing billing account is required. Review /students/' + id + '?tab=billing.',
+  ));
+  jest.mocked(agentEntityInfo).mockResolvedValueOnce({ entity: { id, type: 'student', label: 'Fictional Student' } } as
+    NonNullable<Awaited<ReturnType<typeof agentEntityInfo>>>);
+  const tools = adminChatTools({} as Parameters<typeof adminChatTools>[0], {
+    enabled: new Set(['enrol_admin_student']), propose,
+  });
+  const output = await tools.enrol_admin_student.execute?.({ id, student_id: id, effective_date: '2027-01-08' }, options);
+  const href = '/students/' + id + '?tab=billing';
+  expect(output).toMatchObject({ manualReviewLinks: [href], pane: { title: 'Student Billing', href } });
+  expect(readAgentPaneTarget([{
+    type: 'dynamic-tool', toolName: 'enrol_admin_student', state: 'output-available', toolCallId: 'test', input: {}, output,
+  }])).toEqual({ title: 'Student Billing', href });
 });
 
 it('can read a live Document in a read-only turn without exposing workflow writes or message drafts', async () => {

@@ -28,11 +28,14 @@ Deno.test("the existing scheduler sends an already-confirmed Agent SMS only once
     Reflect.set(Deno, "serve", (callback: typeof handler) => {
       handler = callback;
     });
-    globalThis.fetch = (input, options) => {
+    globalThis.fetch = async (input, options) => {
       const request = new Request(input, options);
       const url = new URL(request.url);
       if (url.hostname === "api.twilio.com") {
         providerCalls++;
+        const form = new URLSearchParams(await request.text());
+        assertEquals(form.get("MessagingServiceSid"), "MGfictional");
+        assertEquals(form.get("From"), "+61491570007");
         return Promise.resolve(
           Response.json({ sid: "SMfictional", from: "+61491570007" }),
         );
@@ -69,6 +72,7 @@ Deno.test("the existing scheduler sends an already-confirmed Agent SMS only once
           return Promise.resolve(Response.json([{
             id: "sender-1",
             provider: "TWILIO",
+            messaging_service_sid: "MGfictional",
             sender_type: "PHONE",
             phone_e164: "+61491570007",
           }]));

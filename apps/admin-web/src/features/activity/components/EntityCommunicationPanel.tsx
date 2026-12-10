@@ -71,6 +71,7 @@ interface EntityCommunicationPanelProps {
   hideHistoryToolbar?: boolean;
   className?: string;
   initialContactId?: string;
+  initialConversationId?: string;
   initialDestinationAddress?: string;
   initialSenderId?: string;
   isSearching?: boolean;
@@ -119,6 +120,7 @@ function EntityCommunicationContent({
   hideHistoryToolbar = false,
   className,
   initialContactId,
+  initialConversationId,
   initialDestinationAddress,
   initialSenderId,
   isSearching,
@@ -277,7 +279,9 @@ function EntityCommunicationContent({
     };
   }
 
-  const messageItems = messages.data?.pages.flatMap((page) => page.items) ?? [];
+  const messageItems = messages.data?.pages.flatMap((page) => page.items.filter((item) =>
+    !initialConversationId || contact?.id !== initialContactId || item.conversation_id === initialConversationId,
+  )) ?? [];
   const candidateMessages = quickReplies && !viewingHistory
     ? messageItems.filter((item) => !item.is_reaction && (
       group ? item.conversation_id === group.id : sourceFor(item.conversation_id)?.id === contactSourceId(contact?.id ?? "")

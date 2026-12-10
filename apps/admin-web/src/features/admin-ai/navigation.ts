@@ -2,6 +2,13 @@ import type { UIMessage } from 'ai';
 import { z } from 'zod';
 import { agentMessageDraft } from '@/features/messages/agent-draft';
 import { entityIdentity } from './chat-content';
+import { agentWriteName } from './write-tools';
+
+const recordId = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
+export const studentBillingHandoff = new RegExp('^/students/(' + recordId + ')\\?tab=billing$');
+export const manualReviewLinks = new RegExp(
+  '/(?:classes|sessions|students|parents|staff)/' + recordId + '(?:\\?tab=billing)?\\b', 'g',
+);
 
 export const agentPages = {
   dashboard: { href: '/dashboard', title: 'Home' },
@@ -41,8 +48,11 @@ export function readAgentPaneTarget(parts: UIMessage['parts']) {
   for (const part of parts) {
     if (!('toolCallId' in part) || part.state !== 'output-available') continue;
     const name = part.type === 'dynamic-tool' ? part.toolName : part.type.slice(5);
-    if (name !== 'open_admin_pane' && name !== 'draft_admin_message') continue;
     const result = agentNavigationOutput.safeParse(part.output);
-    if (result.success && (name === 'draft_admin_message') === Boolean(result.data.pane.draft)) return result.data.pane;
+    if (!result.success) continue;
+    const { pane } = result.data;
+    if (name === 'draft_admin_message' && pane.draft) return pane;
+    if (!pane.draft && (name === 'open_admin_pane' ||
+      (agentWriteName.safeParse(name).success && studentBillingHandoff.test(pane.href)))) return pane;
   }
 }

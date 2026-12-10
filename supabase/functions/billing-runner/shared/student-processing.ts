@@ -22,11 +22,14 @@ import { resolveInvoiceEmailRecipients, sendInvoiceEmail } from './invoice-email
 import { warnInvoiceWithoutRecipients } from './invoice-notification-warning.ts';
 import { formatStripeErrorMessage, getStripeErrorDetails } from './stripe-errors.ts';
 
+import { CustomerInvoiceEmailUnavailableError } from './customer-email.ts';
+
 const LOG_PREFIX = '[billing-runner]';
 
 export interface ProcessStudentResult {
   invoiceId: string | null;
   error: string | null;
+  customerEmailUnavailable?: true;
 }
 
 interface StudentSessionInput {
@@ -379,6 +382,7 @@ export async function processStudentInvoicing(
     }
 
     if (!shouldAutoBill) {
+      const reviewedCharge = billingAdjustment?.kind === 'session_charge' && billingAdjustment.amountCents !== undefined;
       // Create invoice with send_invoice collection method (no auto-charge)
       try {
         // Create draft invoice (no pending items sweep)
@@ -392,7 +396,8 @@ export async function processStudentInvoicing(
           timestamp,
           sessionsStudentsIds,
           stripeInvoiceCreateNonce,
-          studentEmailById[studentId] || parentEmailsByStudent[studentId]?.[0],
+          // Reviewed Agent charges use the existing customer identity as saved.
+          reviewedCharge ? undefined : studentEmailById[studentId] || parentEmailsByStudent[studentId]?.[0],
         );
 
         await recordStripeInvoice(draftInvoice.id);
@@ -583,6 +588,9 @@ export async function processStudentInvoicing(
             studentId,
           }),
         );
+        if (reviewedCharge && e instanceof CustomerInvoiceEmailUnavailableError) {
+          return { invoiceId: null, error: 'The reviewed Stripe customer has no usable invoice email. Review Student Billing.', customerEmailUnavailable: true };
+        }
         return {
           invoiceId: null,
           error: formatStripeErrorMessage(e, 'create invoice', { studentId }),

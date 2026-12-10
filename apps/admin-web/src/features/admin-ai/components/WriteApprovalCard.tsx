@@ -92,6 +92,9 @@ export function WriteApprovalCard({ proposal, threadId, archived }: {
             <li key={adjustment.id} className="flex flex-wrap items-baseline gap-x-2">
               <span className="capitalize">{adjustment.label}</span>
               <span className="text-muted-foreground">{adjustment.status}</span>
+              {adjustment.needsReview && <span className="text-xs text-muted-foreground">
+                Adjustment <code>{adjustment.id}</code>
+              </span>}
               {adjustment.href && <Link href={adjustment.href} className="underline">{adjustment.linkText}</Link>}
             </li>
           ))}

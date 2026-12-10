@@ -54,10 +54,16 @@ import { matchesAgentDraftRecipient, takeAgentMessageDraft, type AgentMessageDra
 import { useAuthStore } from '@/shared/lib/supabase/auth';
 
 async function checkDraftRecipient(draft: AgentMessageDraft) {
-  if (!draft.recipient) return draft.contactId === null;
-  const { data } = await getSupabaseClient().from('contacts')
-    .select('id,student_id,parent_id,staff_id,phone_e164,email').eq('id', draft.recipient.contactId)
-    .is('retired_at', null).maybeSingle();
+  const client = getSupabaseClient();
+  const [{ data: conversation }, { data }] = await Promise.all([
+    client.from('conversations').select('contact_id,is_group_chat').eq('id', draft.conversationId)
+      .eq('owned_number_id', draft.senderId).in('status', ['OPEN', 'SNOOZED']).maybeSingle(),
+    draft.recipient ? client.from('contacts').select('id,student_id,parent_id,staff_id,phone_e164,email')
+      .eq('id', draft.recipient.contactId).is('retired_at', null).eq('is_opted_out', false).maybeSingle() : { data: null },
+  ]);
+  if (!conversation) return false;
+  if (!draft.recipient) return draft.contactId === null && conversation.is_group_chat;
+  if (conversation.is_group_chat || conversation.contact_id !== draft.recipient.contactId) return false;
   const address = draft.destinationAddress?.toLowerCase();
   return Boolean(data && address && matchesAgentDraftRecipient(draft.recipient, data) &&
     [data.phone_e164, data.email].some((candidate) => candidate?.trim().toLowerCase() === address));
@@ -253,13 +259,14 @@ export function MessagesView() {
         id: nextRecipient.contactId, student_id: nextRecipient.studentId, parent_id: nextRecipient.parentId, staff_id: nextRecipient.staffId,
       }));
       if (existing?.trim() && (existing !== readyDraft.body || recipientChanged ||
-        routing?.senderId !== readyDraft.senderId || routing.destinationAddress !== readyDraft.destinationAddress)) {
+        routing?.senderId !== readyDraft.senderId || routing.destinationAddress !== readyDraft.destinationAddress ||
+        routing.conversationId !== readyDraft.conversationId)) {
         setDraftConflict(true);
         return;
       }
       storage.importAgentDraft(draftKey, readyDraft.actor, readyDraft.body, {
         senderId: readyDraft.senderId, destinationAddress: readyDraft.destinationAddress,
-        recipient: readyDraft.recipient ?? undefined,
+        recipient: readyDraft.recipient ?? undefined, conversationId: readyDraft.conversationId,
       });
       setAgentDraft(null);
     });
@@ -281,7 +288,7 @@ export function MessagesView() {
       } else if (recipientMatches) {
         storage.importAgentDraft(draftKey, readyDraft.actor, readyDraft.body, {
           senderId: readyDraft.senderId, destinationAddress: readyDraft.destinationAddress,
-          recipient: readyDraft.recipient ?? undefined,
+          recipient: readyDraft.recipient ?? undefined, conversationId: readyDraft.conversationId,
         });
       } else {
         setDraftError('The recipient changed. Ask Alti Agent to prepare a fresh draft.');
@@ -535,6 +542,7 @@ export function MessagesView() {
           <div className="flex-1 flex flex-col min-h-0">
             {linkedEntity && activeContactId && !targetMessageId && !recoveringHistoricalDraft ? (
               <EntityCommunicationPanel
+                initialConversationId={agentDraftId ? conversationParam ?? undefined : undefined}
                 key={`${linkedEntity.type}:${linkedEntity.id}:${activeContactId}`}
                 entityType={linkedEntity.type}
                 entityId={linkedEntity.id}
@@ -570,8 +578,8 @@ export function MessagesView() {
                   targetMessageId={targetMessageId}
                   contactId={activeContactId}
                   conversationId={
-                    targetMessageId
-                      ? conversationParam
+                    targetMessageId || agentDraftId
+                      ? conversationParam ?? activeGroup?.conversationId
                       : activeGroup?.conversationId
                   }
                   ownedNumberId={selectedOwnedNumberId}

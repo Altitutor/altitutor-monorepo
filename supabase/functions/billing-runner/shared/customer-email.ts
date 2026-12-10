@@ -13,6 +13,8 @@ export interface StripeCustomerEmailClient {
   };
 }
 
+export class CustomerInvoiceEmailUnavailableError extends Error {}
+
 export async function ensureStripeCustomerEmail(
   stripe: StripeCustomerEmailClient,
   customerId: string,
@@ -21,7 +23,7 @@ export async function ensureStripeCustomerEmail(
   const customer = await stripe.customers.retrieve(customerId);
 
   if (customer.deleted) {
-    throw new Error(`Stripe customer ${customerId} has been deleted`);
+    throw new CustomerInvoiceEmailUnavailableError(`Stripe customer ${customerId} has been deleted`);
   }
 
   if (customer.email?.trim()) {
@@ -30,7 +32,7 @@ export async function ensureStripeCustomerEmail(
 
   const email = fallbackEmail?.trim();
   if (!email) {
-    throw new Error(
+    throw new CustomerInvoiceEmailUnavailableError(
       `Stripe customer ${customerId} has no email, and no student or parent email is available`
     );
   }

@@ -609,6 +609,9 @@ export async function processSessionBillingAdjustments(
             })
             : { id: adjustment.id, kind: 'session_charge', ...(reviewed?.charge ?? {}) },
         });
+        if (invoiceResult.customerEmailUnavailable) {
+          throw new TerminalBillingReviewError(invoiceResult.error ?? 'Review the existing customer in Student Billing.');
+        }
         if (invoiceResult.error || !invoiceResult.invoiceId) {
           throw new Error(
             invoiceResult.error ?? 'Charge adjustment created no invoice',

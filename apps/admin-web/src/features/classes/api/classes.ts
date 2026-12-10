@@ -502,7 +502,8 @@ export const classesApi = {
             .from('classes_staff')
             .select('class_id, staff:staff!class_assignments_staff_id_fkey(*)')
             .in('class_id', classIds)
-            .is('unassigned_at', null),
+            .lte('assigned_at', nowIso)
+            .or(`unassigned_at.is.null,unassigned_at.gt.${nowIso}`),
           supabase
             .from('classes_students')
             .select('class_id, student:students(*)')
@@ -969,17 +970,17 @@ export const classesApi = {
   /**
    * Get all staff assigned to a class
    */
-  getClassStaff: async (classId: string): Promise<Tables<'staff'>[]> => {
+  getClassStaff: async (classId: string, effectiveAt = new Date().toISOString()): Promise<Tables<'staff'>[]> => {
     try {
-      // Get all class assignments for this class (where unassigned_at IS NULL)
       // Use the correct foreign key hint: class_assignments_staff_id_fkey (the main staff_id relationship)
       const { data: assignments, error } = await (getSupabaseClient() as SupabaseClient<Database>)
         .from('classes_staff')
         .select('staff:staff!class_assignments_staff_id_fkey(*), class_id')
         .eq('class_id', classId)
-        .is('unassigned_at', null);
+        .lte('assigned_at', effectiveAt)
+        .or(`unassigned_at.is.null,unassigned_at.gt.${effectiveAt}`);
       if (error) throw error;
-      
+
       // Filter for active assignments
       if (!(assignments ?? []).length) {
         return [];
