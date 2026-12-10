@@ -153,7 +153,7 @@ export function Composer({
   const { toast } = useToast();
   const send = useSendMessage();
   const sendingRef = useRef(false);
-  const scheduledRequest = useRef<{ fingerprint: string; ids: { message: string; linkCopy: string } } | null>(null);
+  const sendRequest = useRef<{ fingerprint: string; ids: { message: string; linkCopy: string } } | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -369,21 +369,21 @@ export function Composer({
       mimeType: att.file.type,
       sizeBytes: att.file.size,
     }));
-    if (sendAt) {
-      const fingerprint = JSON.stringify([scheduleRecipient, sendAt, selectedSenderId, address, body, linkCopyBody, uploaded, onboarding]);
-      if (scheduledRequest.current?.fingerprint !== fingerprint) {
-        scheduledRequest.current = {
+    const draftActor = savedDraftRouting?.agentActor;
+    if (sendAt || draftActor) {
+      const fingerprint = JSON.stringify([scheduleRecipient, sendAt, selectedSenderId, address, body, linkCopyBody,
+        uploaded, onboarding, draftActor, savedDraftRouting?.recipient]);
+      if (sendRequest.current?.fingerprint !== fingerprint) {
+        sendRequest.current = {
           fingerprint,
           ids: { message: crypto.randomUUID(), linkCopy: crypto.randomUUID() },
         };
       }
     } else {
-      scheduledRequest.current = null;
+      sendRequest.current = null;
     }
 
     sendingRef.current = true;
-
-    const draftActor = savedDraftRouting?.agentActor;
     if (!draftActor) {
       if (onDraftClear) onDraftClear();
       else setText('');
@@ -402,7 +402,7 @@ export function Composer({
         groupChatId,
         body,
         scheduledAt: sendAt,
-        scheduleRequestIds: scheduledRequest.current?.ids,
+        sendRequestIds: sendRequest.current?.ids,
         linkCopyBody,
         selectedSenderId,
         destinationAddress: address,
@@ -412,8 +412,8 @@ export function Composer({
       });
 
       if (draftActor) onDraftClear?.();
-      // Keep the same scheduled IDs until a successful response is observed.
-      scheduledRequest.current = null;
+      // Keep the same send IDs until a successful response is observed.
+      sendRequest.current = null;
       clearAll();
       setSendLinkCopy(false);
       setScheduledAt(null);

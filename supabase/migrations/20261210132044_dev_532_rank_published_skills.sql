@@ -14,14 +14,21 @@ language sql stable security invoker set search_path = '' as $$
     where length(token)>=2
     order by token
     limit 16
+  ), search_words as (
+    select distinct word
+    from tokens cross join lateral unnest(tsvector_to_array(to_tsvector('pg_catalog.english',token))) word
   )
   select skill.id, skill.document_id, skill.title, skill.description, skill.document_revision, skill.approved_at
   from public.workspace_skill_revisions skill
   cross join lateral (
-    select count(*) filter (where strpos(lower(skill.title),token)>0 or strpos(lower(skill.description),token)>0) matches,
-      count(*) filter (where strpos(lower(skill.title),token)>0) title_matches,
+    select tsvector_to_array(to_tsvector('pg_catalog.english',skill.title)) as title,
+      tsvector_to_array(to_tsvector('pg_catalog.english',coalesce(skill.description,''))) as description
+  ) words
+  cross join lateral (
+    select count(*) filter (where word=any(words.title) or word=any(words.description)) matches,
+      count(*) filter (where word=any(words.title)) title_matches,
       exists(select 1 from phrases where phrase=lower(btrim(skill.title))) exact_title
-    from tokens
+    from search_words
   ) relevance
   where skill.revoked_at is null and (relevance.exact_title or relevance.matches>0)
   order by relevance.exact_title desc,

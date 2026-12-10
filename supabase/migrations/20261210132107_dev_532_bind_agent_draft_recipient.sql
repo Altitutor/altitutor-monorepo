@@ -16,7 +16,7 @@ declare
   sender_provider text;
   sender_id uuid;
   dispatch_recipient jsonb;
-  conversation_id uuid := (p_message->>'conversation_id')::uuid;
+  draft_conversation_id uuid := (p_message->>'conversation_id')::uuid;
   destination text := p_message->>'to_number_e164';
   message_id uuid;
 begin
@@ -26,10 +26,13 @@ begin
     raise exception 'Active AdminWeb Staff required' using errcode='42501';
   end if;
 
+  if jsonb_typeof(p_attachments) is distinct from 'array' then
+    raise exception 'Attachments must be an array.' using errcode='22023';
+  end if;
   if p_recipient is null then
     select jsonb_build_object('groupChatId',c.group_chat_id,'senderId',sender.id) into dispatch_recipient
     from public.conversations c join public.owned_numbers sender on sender.id=c.owned_number_id
-    where c.id=conversation_id and c.is_group_chat and c.group_chat_id=destination and sender.provider='IMESSAGE'
+    where c.id=draft_conversation_id and c.is_group_chat and c.group_chat_id=destination and sender.provider='IMESSAGE'
     for no key update of c for share of sender;
     if not found then
       raise exception 'The recipient changed. Ask Alti Agent to prepare a fresh draft.' using errcode='PT409';
@@ -43,7 +46,7 @@ begin
     end if;
     select sender.provider, sender.id into sender_provider, sender_id from public.conversations conversation
     join public.owned_numbers sender on sender.id=conversation.owned_number_id
-    where conversation.id=conversation_id and conversation.contact_id=recipient.id and not conversation.is_group_chat
+    where conversation.id=draft_conversation_id and conversation.contact_id=recipient.id and not conversation.is_group_chat
     for no key update of conversation for share of sender;
     if not found or (destination=recipient.phone_e164 or
       (sender_provider='IMESSAGE' and lower(destination)=lower(btrim(recipient.email)))) is not true then
@@ -52,7 +55,7 @@ begin
     dispatch_recipient := p_recipient || jsonb_build_object('senderId',sender_id);
   end if;
   if p_scheduled_at is not null then
-    message_id := public.create_scheduled_admin_text(conversation_id,p_message->>'body',destination,p_scheduled_at,
+    message_id := public.create_scheduled_admin_text(draft_conversation_id,p_message->>'body',destination,p_scheduled_at,
       p_message->>'from_number_e164',p_attachments,(p_message->>'resent_from_message_id')::uuid,
       (p_message->>'onboarding_journey_id')::uuid,p_message->>'onboarding_purpose',p_message_id);
     update public.messages set admin_agent_draft_recipient=dispatch_recipient where id=message_id
@@ -61,13 +64,36 @@ begin
       raise exception 'The recipient changed. Ask Alti Agent to prepare a fresh draft.' using errcode='PT409';
     end if;
   else
-    insert into public.messages (conversation_id, direction, status, body, from_number_e164,
+    insert into public.messages (id, conversation_id, direction, status, body, from_number_e164,
       to_number_e164, created_by_staff_id, resent_from_message_id, onboarding_journey_id, onboarding_purpose,
       admin_agent_draft_recipient)
-    values (conversation_id,'OUTBOUND','QUEUED',p_message->>'body',p_message->>'from_number_e164',
+    values (p_message_id,draft_conversation_id,'OUTBOUND','QUEUED',p_message->>'body',p_message->>'from_number_e164',
       destination,creator_id,(p_message->>'resent_from_message_id')::uuid,
       (p_message->>'onboarding_journey_id')::uuid,p_message->>'onboarding_purpose',dispatch_recipient)
-    returning id into message_id;
+    on conflict (id) do nothing returning id into message_id;
+    if found then
+      insert into public.message_attachments(message_id,storage_url,filename,mime_type,size_bytes)
+      select message_id,a.storage_url,a.filename,a.mime_type,a.size_bytes
+      from jsonb_to_recordset(p_attachments) as a(storage_url text,filename text,mime_type text,size_bytes bigint);
+    else
+      select m.id into message_id from public.messages m
+      where m.id=p_message_id and m.created_by_staff_id=creator_id and m.conversation_id=draft_conversation_id
+        and m.scheduled_at is null and m.body=p_message->>'body'
+        -- The binding compares the sender, whose reported phone can change at dispatch.
+        and m.to_number_e164=destination
+        and m.resent_from_message_id is not distinct from (p_message->>'resent_from_message_id')::uuid
+        and m.onboarding_journey_id is not distinct from (p_message->>'onboarding_journey_id')::uuid
+        and m.onboarding_purpose is not distinct from p_message->>'onboarding_purpose'
+        and m.admin_agent_draft_recipient=dispatch_recipient
+        and array(select jsonb_build_array(a.storage_url,a.filename,a.mime_type,a.size_bytes)
+          from public.message_attachments a where a.message_id=m.id order by 1)
+        = array(select jsonb_build_array(a.storage_url,a.filename,a.mime_type,a.size_bytes)
+          from jsonb_to_recordset(p_attachments) as a(storage_url text,filename text,mime_type text,size_bytes bigint)
+          order by 1);
+      if not found then
+        raise exception 'This message request was already used for a different text.' using errcode='23505';
+      end if;
+    end if;
   end if;
   return message_id;
 end;
@@ -118,10 +144,19 @@ BEGIN
   END IF;
   SELECT * INTO m FROM public.messages WHERE id=p_message_id;
   IF m.admin_agent_draft_recipient IS NOT NULL THEN
+    SELECT * INTO m FROM public.messages WHERE id=p_message_id FOR UPDATE;
+    IF NOT FOUND OR (m.scheduled_at IS NULL AND m.status IS DISTINCT FROM 'QUEUED')
+      OR (m.scheduled_at IS NOT NULL AND m.status IS DISTINCT FROM 'SENDING') THEN
+      RETURN jsonb_build_object('dispatch',false);
+    END IF;
     IF m.to_number_e164 IS DISTINCT FROM p_destination OR NOT private.admin_agent_draft_recipient_current(
       m.admin_agent_draft_recipient,m.conversation_id,p_destination,'TWILIO') THEN
       RAISE EXCEPTION 'The reviewed recipient changed or opted out. Review the recipient before sending.';
     END IF;
+    IF m.scheduled_at IS NULL THEN
+      UPDATE public.messages SET status='SENDING',status_updated_at=now() WHERE id=m.id;
+    END IF;
+    RETURN jsonb_build_object('dispatch',true);
   END IF;
   SELECT * INTO d FROM public.automation_message_deliveries d0
     WHERE d0.message_id=p_message_id OR EXISTS(SELECT 1 FROM public.automation_message_recovery_attempts a WHERE a.message_id=p_message_id AND a.delivery_id=d0.id);

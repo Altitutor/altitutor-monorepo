@@ -339,6 +339,50 @@ returns jsonb language sql stable strict set search_path = '' as $$
 $$;
 revoke all on function private.admin_agent_reviewed_booking_charge(jsonb) from public, anon, authenticated, service_role;
 
+-- The invoice worker chooses collection and delivery from these live rows.
+-- Include their current values in any proposal that can start invoicing immediately.
+create function private.admin_agent_immediate_billing_route(p_student uuid)
+returns jsonb language plpgsql set search_path = '' as $$
+declare
+  student_email text;
+  preferences public.students_billing;
+  card public.student_payment_methods;
+  parent_routes jsonb;
+  to_student boolean;
+  to_parents boolean;
+begin
+  select nullif(email,'') into student_email from public.students where id=p_student for update nowait;
+  select * into preferences from public.students_billing where student_id=p_student for share nowait;
+  if preferences.student_id is not null and preferences.auto_bill_enabled then
+    select * into card from public.student_payment_methods
+    where student_id=p_student and is_default order by id limit 1 for share nowait;
+  end if;
+  to_student := coalesce(preferences.invoice_email_to_student,true);
+  to_parents := coalesce(preferences.invoice_email_to_parents,true);
+  perform 1 from public.parents_students where student_id=p_student order by id for share nowait;
+  perform 1 from public.parents parent where exists (
+    select 1 from public.parents_students link where link.student_id=p_student and link.parent_id=parent.id
+  ) order by parent.id for share nowait;
+  select coalesce(jsonb_agg(jsonb_build_object('parent',concat_ws(' ',parent.first_name,parent.last_name),
+    'email',parent.email) order by parent.id),'[]') into parent_routes
+  from public.parents parent where nullif(parent.email,'') is not null and exists (
+    select 1 from public.parents_students link where link.student_id=p_student and link.parent_id=parent.id
+  );
+  return jsonb_build_object(
+    'collection',case when card.id is null then 'Invoice for manual payment' else 'Attempt automatic payment' end,
+    'paymentMethod',case when card.id is not null then upper(card.card_brand) || ' ending in ' || card.card_last4 end,
+    'cardCountry',card.card_country,
+    'billingCustomer',case when preferences.student_id is null then 'Create billing customer' else 'Use existing billing customer' end,
+    'studentInvoiceEmail',case when to_student then student_email end,
+    'parentInvoiceEmails',case when to_parents then parent_routes else '[]'::jsonb end,
+    'reviewFingerprint',encode(extensions.digest(jsonb_build_array(preferences.stripe_customer_id,
+      coalesce(preferences.auto_bill_enabled,true),card.stripe_payment_method_id,to_student,to_parents,
+      student_email,parent_routes)::text,'sha256'),'hex')
+  );
+end;
+$$;
+revoke all on function private.admin_agent_immediate_billing_route(uuid) from public, anon, authenticated, service_role;
+
 create function private.admin_agent_unbilled_absence_charge(p_session public.sessions, p_student uuid)
 returns jsonb language sql set search_path = '' as $$
   select jsonb_build_object(
@@ -346,7 +390,8 @@ returns jsonb language sql set search_path = '' as $$
       then 'Queue a Session charge for the normal billing cutoff'
       else 'Queue a Session charge eligible for immediate processing' end,
     'charge_cutoff_at', cutoff,
-    'estimatedPriceBasis', private.admin_agent_future_price_basis(p_session, p_student))
+    'estimatedPriceBasis', private.admin_agent_future_price_basis(p_session, p_student),
+    'immediateBillingRoute', case when cutoff<=now() then private.admin_agent_immediate_billing_route(p_student) end)
   from (select private.session_billing_cutoff_at(p_session.start_at) as cutoff) billing;
 $$;
 revoke all on function private.admin_agent_unbilled_absence_charge(public.sessions,uuid) from public, anon, authenticated, service_role;
@@ -486,6 +531,28 @@ END;
 $$;
 REVOKE ALL ON FUNCTION public.sync_student_sessions_on_unenrollment() FROM PUBLIC, anon, authenticated, service_role;
 
+-- A pre-existing future Class assignment can already have an undated native
+-- Session grant. Do not add new Student visibility through that held grant.
+create function private.check_admin_agent_student_visibility(p_class uuid, p_sessions uuid[])
+returns void language plpgsql set search_path = '' as $$
+begin
+  if p_class is null or cardinality(p_sessions)=0 then return; end if;
+  perform 1 from public.classes_staff coverage
+  join public.sessions_staff assigned on assigned.staff_id=coverage.staff_id
+  join public.sessions session on session.id=assigned.session_id and session.class_id=coverage.class_id
+  where coverage.class_id=p_class and session.id=any(p_sessions) and coverage.assigned_at>now()
+    and coverage.assigned_at<=session.start_at
+    and (coverage.unassigned_at is null or coverage.unassigned_at>session.start_at)
+  order by coverage.id,assigned.id for share of coverage,assigned;
+  if found then
+    raise exception using message=format(
+      'Adding this Student would expose their Session before scheduled Staff coverage starts. Review Class staffing at /classes/%s.',p_class),
+      errcode='PT422';
+  end if;
+end;
+$$;
+revoke all on function private.check_admin_agent_student_visibility(uuid,uuid[]) from public, anon, authenticated, service_role;
+
 create function private.admin_agent_enrolment_review(p_tool text, p_class_id uuid, p_properties jsonb)
 returns jsonb language plpgsql set search_path = '' as $$
 declare
@@ -614,7 +681,9 @@ begin
         when eligibility.billable and ss.id is null then 'Eligible for future billing'
         when eligibility.billable then 'Retain the existing assignment under its current billing rule'
         else 'Ineligible for billing under current attendance and absence treatment' end,
-      'futurePriceBasis', case when eligibility.billable then private.admin_agent_future_price_basis(s,student.id) end
+      'futurePriceBasis', case when eligibility.billable then private.admin_agent_future_price_basis(s,student.id) end,
+      'immediateBillingRoute',case when eligibility.billable and ss.id is null and s.start_at <= now()
+        then private.admin_agent_immediate_billing_route(student.id) end
       ) order by s.start_at, s.id), '[]')
     into affected from public.sessions s left join public.sessions_students ss on ss.session_id = s.id and ss.student_id = student.id
     cross join lateral (select coalesce(jsonb_agg(jsonb_build_object('id',a.id,'attended',a.attended,'wasTrial',a.was_trial)
@@ -627,6 +696,10 @@ begin
       else public.session_billing_obligation_is_chargeable(true,s.billing_type,student.status='TRIAL',
         attendance.trial,attendance.attended,false,null) end billable) eligibility
     where s.class_id = class.id and s.start_at >= boundary and s.status = 'ACTIVE' and s.calendar_tombstone_until is null and s.deleted_at is null;
+    perform private.check_admin_agent_student_visibility(class.id,array(
+      select (entry->>'session')::uuid from jsonb_array_elements(affected) entry
+      where entry->>'existingAssignment' is null
+    ));
   end if;
   if jsonb_array_length(affected) > 50 or octet_length(affected::text) > 16000 then
     raise exception 'Too many affected Sessions for one Agent review. Use the Class enrolment workflow.' using errcode = 'PT422';
@@ -796,6 +869,7 @@ begin
         or exists (select 1 from public.sessions_students where session_id = replacement.id and student_id = student.id) then
         raise exception 'Choose an available replacement under the current Session rules.' using errcode = 'PT422';
       end if;
+      perform private.check_admin_agent_student_visibility(replacement.class_id,array[replacement.id]);
     end if;
 
     -- DEV-248 protects an outstanding credit on a previously detached paid replacement.

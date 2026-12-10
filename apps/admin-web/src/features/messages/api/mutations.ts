@@ -31,7 +31,7 @@ export function useSendMessage() {
       draftActor?: string;
       resentFromMessageId?: string;
       scheduledAt?: string;
-      scheduleRequestIds?: { message: string; linkCopy: string };
+      sendRequestIds?: { message: string; linkCopy: string };
       onboarding?: { journeyId: string; purpose: 'registration_link' | 'ucat_link' | 'followup' };
       attachments?: Array<{
         storageUrl: string;
@@ -136,8 +136,8 @@ export function useSendMessage() {
           p_actor: draftActor,
           p_message: includeAttachments ? { ...message, body } : { ...outboundMessage, body },
           p_scheduled_at: args.scheduledAt,
-          p_message_id: includeAttachments ? args.scheduleRequestIds?.message : args.scheduleRequestIds?.linkCopy,
-          p_attachments: includeAttachments && args.scheduledAt ? attachments : undefined,
+          p_message_id: includeAttachments ? args.sendRequestIds?.message : args.sendRequestIds?.linkCopy,
+          p_attachments: includeAttachments ? attachments : undefined,
         });
         if (error?.code === 'PT409') throw new Error('The recipient changed. Ask Alti Agent to prepare a fresh draft.');
         if (error) throw error;
@@ -149,7 +149,7 @@ export function useSendMessage() {
         const schedule = async (body: string, includeAttachments: boolean) => {
           if (draftActor) return queueDraft(body, includeAttachments);
           const { data, error } = await supabase.rpc('create_scheduled_admin_text', {
-            p_message_id: includeAttachments ? args.scheduleRequestIds?.message : args.scheduleRequestIds?.linkCopy,
+            p_message_id: includeAttachments ? args.sendRequestIds?.message : args.sendRequestIds?.linkCopy,
             p_conversation_id: conversationId,
             p_body: body,
             p_from_number: outboundMessage.from_number_e164 ?? undefined,
@@ -196,7 +196,7 @@ export function useSendMessage() {
       }
 
       // Create message_attachments records if attachments provided
-      if (attachments.length > 0) {
+      if (!draftActor && attachments.length > 0) {
         const attachmentInserts = attachments.map(att => ({ ...att, message_id: messageId }));
 
         const { error: attErr } = await supabase

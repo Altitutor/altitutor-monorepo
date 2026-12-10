@@ -170,7 +170,7 @@ function describeReviewedValue(value: Json, key: string): string {
   const moneyFields = { invoiceLineCents: 'Invoice line amount', expectedAdjustmentCents: 'Expected adjustment' };
   const money = currency ? new Intl.NumberFormat('en-AU', { style: 'currency', currency, currencyDisplay: 'code' }) : null;
   return Object.entries(value).flatMap(([field, entry]) => {
-    if (entry === undefined || entry === null || (money && field === 'currency')) return [];
+    if (entry === undefined || entry === null || field === 'reviewFingerprint' || (money && field === 'currency')) return [];
     if (money && typeof entry === 'number' && Object.hasOwn(moneyFields, field)) {
       return [moneyFields[field as keyof typeof moneyFields] + '  ' + money.format(entry / 100)];
     }

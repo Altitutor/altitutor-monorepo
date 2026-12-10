@@ -240,7 +240,12 @@ export function MessagesView() {
       const currentKey = currentMessageDraftKey(storage.drafts, draftKey, readyDraft.actor);
       const existing = storage.drafts[currentKey];
       const routing = storage.draftRouting[currentKey];
-      if (existing?.trim() && (existing !== readyDraft.body ||
+      const previousRecipient = routing?.recipient;
+      const nextRecipient = readyDraft.recipient;
+      const recipientChanged = previousRecipient && (!nextRecipient || !matchesAgentDraftRecipient(previousRecipient, {
+        id: nextRecipient.contactId, student_id: nextRecipient.studentId, parent_id: nextRecipient.parentId, staff_id: nextRecipient.staffId,
+      }));
+      if (existing?.trim() && (existing !== readyDraft.body || recipientChanged ||
         routing?.senderId !== readyDraft.senderId || routing.destinationAddress !== readyDraft.destinationAddress)) {
         setDraftConflict(true);
         return;

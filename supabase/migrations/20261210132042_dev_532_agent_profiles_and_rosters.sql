@@ -37,6 +37,7 @@ declare
   normalized_phone text;
   phone_contact public.contacts;
   phone_effect jsonb;
+  detached_contacts jsonb;
 begin
   if target_table is null then raise exception 'Unknown profile' using errcode = '22023'; end if;
   allowed := allowed || phone_key;
@@ -92,6 +93,18 @@ begin
         (fields ? phone_key and fields->phone_key is distinct from current_record->phone_key)) then
       raise exception using message = format('This contact change affects a linked sign-in. Use the AdminWeb identity flow at /%s/%s.', target_table, p_id), errcode = 'PT422';
     end if;
+    if fields ? phone_key and fields->phone_key is distinct from current_record->phone_key then
+      select coalesce(jsonb_agg(locked.contact order by locked.id),'[]') into detached_contacts
+      from (
+        select c.id,jsonb_build_object('contactId',c.id,'phone',c.phone_e164,'appleId',c.email,
+          'student',c.student_id,'parent',c.parent_id,'staff',c.staff_id,'retiredAt',c.retired_at) contact
+        from public.contacts c
+        where (target_table='parents' and c.parent_id=p_id)
+          or (target_table='students' and c.student_id=p_id)
+          or (target_table='staff' and c.staff_id=p_id)
+        order by c.id for share
+      ) locked;
+    end if;
     select jsonb_object_agg(key, current_record->key) into reviewed_before from jsonb_object_keys(fields) key;
   end if;
   proposed_record := coalesce(current_record, '{}') || fields;
@@ -140,6 +153,7 @@ begin
   return jsonb_strip_nulls(jsonb_build_object('title', name,
     'href', case when p_id is not null then '/' || target_table || '/' || p_id end,
     'recordVersion', current_record->'updated_at', 'futureInvoiceRecipients', routing, 'phoneContact',phone_effect,
+    'previouslyLinkedMessagesContacts',detached_contacts,
     'role', case when creating and target_table = 'staff' then 'TUTOR' end,
     'status', case when creating and target_table='staff' then 'ACTIVE'
       when creating and target_table='students' then 'TRIAL' end))
@@ -777,7 +791,9 @@ begin
           then 'Queue a late-enrolment charge eligible for immediate processing'
           when assigned.id is null and should_bill.eligible then 'Eligible for future billing' end,
         'estimatedPriceBasis', case when assigned.id is null and should_bill.eligible
-          then private.admin_agent_future_price_basis(proposed_session, s.id) end
+          then private.admin_agent_future_price_basis(proposed_session, s.id) end,
+        'immediateBillingRoute',case when assigned.id is null and should_bill.late_charge
+          then private.admin_agent_immediate_billing_route(s.id) end
       ) order by s.id), '[]')
       from (select a.student_id,array_agg(a.id order by a.id) enrolments from public.classes_students a
         where a.class_id = existing.id and a.enrolled_at <= (occurrence->>'placementAt')::timestamptz
@@ -822,7 +838,11 @@ begin
       and a.assigned_at > now() and a.assigned_at <= (occurrence->>'placementAt')::timestamptz
       and (a.unassigned_at is null or a.unassigned_at > (occurrence->>'placementAt')::timestamptz)
     where not exists (select 1 from public.sessions_staff s where s.session_id=(occurrence->>'session')::uuid
-      and s.staff_id=a.staff_id)
+      and s.staff_id=a.staff_id) or exists (
+      select 1 from jsonb_array_elements(roster) reviewed
+      cross join lateral jsonb_array_elements(reviewed->'studentAssignments') student
+      where reviewed->>'session'=occurrence->>'session' and student->>'existingAssignment' is null
+    )
   ) then
     raise exception using message = format('This timetable would extend Session access before scheduled Staff coverage starts. Review the Class staffing at /classes/%s.',existing.id), errcode='PT422';
   end if;
@@ -1364,6 +1384,9 @@ begin
       into recorded_student_trial,recorded_student_attendance from public.tutor_logs tl
       join public.tutor_logs_student_attendance a on a.tutor_log_id=tl.id
       where tl.session_id=session.id and a.student_id=participant;
+    if adding and student_assignment.id is null then
+      perform private.check_admin_agent_student_visibility(session.class_id,array[session.id]);
+    end if;
     eligible_booking := case when student_assignment.id is not null then public.session_student_is_chargeable(student_assignment.id)
       else public.session_billing_obligation_is_chargeable(true,session.billing_type,student_was_trial,
         recorded_student_trial,recorded_student_attendance,false,null) end;
@@ -1386,6 +1409,8 @@ begin
         else 'Remove future billing eligibility for this unprotected assignment.' end,
       'futurePriceBasis',case when adding and student_assignment.id is null and eligible_booking
         then private.admin_agent_future_price_basis(session,student.id) end,
+      'immediateBillingRoute',case when adding and student_assignment.id is null and eligible_booking and session.start_at<=now()
+        then private.admin_agent_immediate_billing_route(student.id) end,
       'removedPriceBasis',case when not adding and student_assignment.id is not null and eligible_booking
         then private.admin_agent_future_price_basis(session,student.id) end);
   else

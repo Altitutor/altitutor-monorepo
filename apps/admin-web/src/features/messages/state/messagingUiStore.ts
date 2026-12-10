@@ -119,8 +119,10 @@ export const useMessagingUiStore = create<MessagingUiState>()(
           const scoped = actorDraftKey(key, actor);
           const drafts = { ...state.drafts, [scoped]: text };
           const draftRouting = { ...state.draftRouting, [scoped]: { ...routing, agentActor: actor } };
-          delete drafts[key];
-          delete draftRouting[key];
+          if (currentMessageDraftKey(state.drafts, key, actor) === key) {
+            delete drafts[key];
+            delete draftRouting[key];
+          }
           return { drafts, draftRouting };
         }),
       clearDraft: (key) =>

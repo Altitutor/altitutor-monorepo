@@ -79,6 +79,8 @@ test('keeps an imported draft and its routing with its actor across account chan
   act(() => signIn('first-actor'));
   expect(result.current.draft).toBe('Private edited draft');
   expect(result.current.routing).toEqual({ ...route, agentActor: 'first-actor' });
+  act(() => useMessagingUiStore.getState().importAgentDraft(key, 'first-actor', 'Replacement draft', route));
+  expect(result.current.draft).toBe('Replacement draft');
   act(() => result.current.onDraftClear());
 
   act(() => signIn('second-actor'));

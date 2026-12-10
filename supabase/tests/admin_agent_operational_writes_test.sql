@@ -986,6 +986,16 @@ insert into public.sessions(id,type,class_id,subject_id,start_at,end_at,status)
 select 'a5320000-0000-4000-8000-000000000090','CLASS',c.id,c.subject_id,now()-interval '2 days 1 hour',now()-interval '2 days','ACTIVE'
 from public.classes c where c.id='a5320000-0000-4000-8000-000000000084';
 delete from public.sessions where id='a5320000-0000-4000-8000-000000000090';
+select throws_ok($$select pg_temp.propose('backdated enrolment with future Staff coverage','enrol_admin_student',
+  'a5320000-0000-4000-8000-000000000084',
+  jsonb_build_object('student_id',(select result_id from public.admin_agent_write_proposals where thread_id=md5('student create')::uuid),
+    'effective_date',current_date-3))$$,
+  'PT422','Adding this Student would expose their Session before scheduled Staff coverage starts. Review Class staffing at /classes/a5320000-0000-4000-8000-000000000084.',
+  'the already propagated future interval holds later Student additions before proposal');
+delete from public.sessions_staff a using public.sessions s
+where a.session_id=s.id and s.class_id='a5320000-0000-4000-8000-000000000084'
+  and a.staff_id='00000000-0000-4000-8000-000000000011';
+delete from public.classes_staff where id in ('a5320000-0000-4000-8000-000000000088','a5320000-0000-4000-8000-000000000089');
 select ok(pg_temp.propose('backdated enrolment with retired slot','enrol_admin_student','a5320000-0000-4000-8000-000000000084',
   jsonb_build_object('student_id',(select result_id from public.admin_agent_write_proposals where thread_id=md5('student create')::uuid),
     'effective_date',current_date-3)) is not null,'review backdated enrolment across live occurrences');
@@ -1375,13 +1385,15 @@ select is((select planned_absence from public.sessions_staff where id='a5320000-
 reset role;
 insert into public.notes_documents(id,title,content,created_by)
 select md5('dev532-large-search-document-'||i)::uuid,
-  case when i=170 then 'Fictional exact attendance replacement' else 'A generic attendance policy '||i end,
+  case when i=170 then 'Fictional exact attendance replacement' when i=172 then 'Start of term'
+    else 'A generic attendance policy '||i end,
   '{"type":"doc","content":[]}'::jsonb,'00000000-0000-0000-0000-000000000001'::uuid
-from generate_series(1,171) i;
+from generate_series(1,172) i;
 insert into public.workspace_skill_revisions(id,document_id,document_revision,title,description,content,approved_by,revoked_at)
-select md5('dev532-large-search-skill-'||i)::uuid,d.id,1,d.title,'Fictional published attendance procedure',d.content,
+select md5('dev532-large-search-skill-'||i)::uuid,d.id,1,d.title,
+  case when i=172 then 'Fictional term opening procedure' else 'Fictional published attendance procedure' end,d.content,
   '00000000-0000-0000-0000-000000000001'::uuid,case when i=171 then now() end
-from generate_series(1,171) i join public.notes_documents d on d.id=md5('dev532-large-search-document-'||i)::uuid;
+from generate_series(1,172) i join public.notes_documents d on d.id=md5('dev532-large-search-document-'||i)::uuid;
 set local role authenticated;
 select is((select id from public.search_admin_agent_published_skills(array['attendance','Fictional exact attendance replacement'],0) limit 1),
   md5('dev532-large-search-skill-170')::uuid,'the matching procedure ranks first ahead of 169 generic results');
@@ -1389,6 +1401,10 @@ select is((select count(*) from public.search_admin_agent_published_skills(array
   21::bigint,'manual discovery retains bounded result pages');
 select is((select count(*) from public.search_admin_agent_published_skills(array['generic attendance policy 171'],0)
   where id=md5('dev532-large-search-skill-171')::uuid),0::bigint,'ranked discovery cannot surface a revoked revision');
+select is((select count(*) from public.search_admin_agent_published_skills(array['art'],0)
+  where id=md5('dev532-large-search-skill-172')::uuid),0::bigint,'an unrelated substring does not expose another procedure');
+select is((select id from public.search_admin_agent_published_skills(array['Start of term'],0) limit 1),
+  md5('dev532-large-search-skill-172')::uuid,'an exact relevant title remains discoverable');
 set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000010","role":"authenticated"}';
 select is((select count(*) from public.search_admin_agent_published_skills(array['attendance'],0)),
   0::bigint,'ranked discovery still enforces the existing Files read policy');
@@ -1598,8 +1614,21 @@ select jsonb_build_object('contactId',contact_id,'studentId','a5320000-0000-4000
 from public.conversations where id='a5320000-0000-4000-8000-000000000164';
 grant select on draft_recipient_fixture to authenticated;
 set local role authenticated;
-select ok((select public.queue_admin_agent_draft_text(recipient,message,'00000000-0000-0000-0000-000000000001') is not null from draft_recipient_fixture),
+select is((select public.queue_admin_agent_draft_text(recipient,message,'00000000-0000-0000-0000-000000000001',
+  p_message_id:='a5320000-0000-4000-8000-000000000176',
+  p_attachments:='[{"storage_url":"messages-media/fictional.pdf","filename":"fictional.pdf","mime_type":"application/pdf","size_bytes":11}]')
+  from draft_recipient_fixture),'a5320000-0000-4000-8000-000000000176'::uuid,
   'the native queue confirms a draft whose recipient still matches');
+select is((select public.queue_admin_agent_draft_text(recipient,message,'00000000-0000-0000-0000-000000000001',
+  p_message_id:='a5320000-0000-4000-8000-000000000176',
+  p_attachments:='[{"storage_url":"messages-media/fictional.pdf","filename":"fictional.pdf","mime_type":"application/pdf","size_bytes":11}]')
+  from draft_recipient_fixture),'a5320000-0000-4000-8000-000000000176'::uuid,
+  'replaying a lost response returns the original message ID');
+select is((select count(*) from public.message_attachments where message_id='a5320000-0000-4000-8000-000000000176'),
+  1::bigint,'an exact replay leaves one attachment');
+select throws_ok($$select public.queue_admin_agent_draft_text(recipient,message,'00000000-0000-0000-0000-000000000001',
+  p_message_id:='a5320000-0000-4000-8000-000000000176') from draft_recipient_fixture$$,
+  '23505','This message request was already used for a different text.','the original receipt cannot be used for a different attachment set');
 select throws_ok($$select public.queue_admin_agent_draft_text(recipient,message,'00000000-0000-0000-0000-000000000002')
   from draft_recipient_fixture$$,'42501','Active AdminWeb Staff required','a different actor cannot submit the reviewed draft');
 select is((select public.queue_admin_agent_draft_text(recipient,message,'00000000-0000-0000-0000-000000000001',
@@ -1609,6 +1638,14 @@ select is((select admin_agent_draft_recipient->>'studentId' from public.messages
   where id='a5320000-0000-4000-8000-000000000168'),'a5320000-0000-4000-8000-000000000163',
   'the scheduled text stores its exact linked Student');
 reset role;
+set local role service_role;
+set local request.jwt.claims = '{"role":"service_role"}';
+select is(public.claim_automation_message_send('a5320000-0000-4000-8000-000000000176','+61491570198')->>'dispatch',
+  'true','one Twilio dispatch receives the confirmed immediate message');
+select is(public.claim_automation_message_send('a5320000-0000-4000-8000-000000000176','+61491570198')->>'dispatch',
+  'false','a repeated Twilio dispatch cannot send it again');
+reset role;
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}';
 update public.students set phone='+61491570199' where id='a5320000-0000-4000-8000-000000000163';
 set local role authenticated;
 select throws_ok($$select public.queue_admin_agent_draft_text(recipient,message,'00000000-0000-0000-0000-000000000001') from draft_recipient_fixture$$,
@@ -1618,6 +1655,8 @@ select throws_ok($$select public.queue_admin_agent_draft_text(recipient,message,
 select is((select count(*) from public.messages where conversation_id='a5320000-0000-4000-8000-000000000164'),
   2::bigint,'the stale draft attempts add no queued or scheduled rows');
 reset role;
+update public.messages set status='SENDING',scheduled_at=now()-interval '1 second'
+where id='a5320000-0000-4000-8000-000000000168';
 set local role service_role;
 set local request.jwt.claims = '{"role":"service_role"}';
 select throws_ok($$select public.claim_automation_message_send('a5320000-0000-4000-8000-000000000168','+61491570198')$$,
@@ -1644,6 +1683,16 @@ select is(domain_review#>>'{phoneContact,contactId}','a5320000-0000-4000-8000-00
   'the fresh review identifies the exact Messages contact whose history will be linked')
 from public.admin_agent_write_proposals where thread_id=md5('review exact phone lead')::uuid;
 select is(pg_temp.decide('review exact phone lead'),'applied','link only the reviewed lead contact');
+select ok(pg_temp.propose('review phone before new Apple ID','change_admin_parent',
+  (select result_id from public.admin_agent_write_proposals where thread_id=md5('parent create')::uuid),
+  '{"profile":{"phone":"+61491570196"}}') is not null,'review the current linked contacts before the phone edit');
+insert into public.contacts(id,email,parent_id,contact_type)
+select 'a5320000-0000-4000-8000-000000000177','fictional.new.apple@example.test',result_id,'PARENT'
+from public.admin_agent_write_proposals where thread_id=md5('parent create')::uuid;
+select is(pg_temp.decide('review phone before new Apple ID'),'failed','a newly linked Apple ID makes the phone review stale');
+select is((select parent_id from public.contacts where id='a5320000-0000-4000-8000-000000000177'),
+  (select result_id from public.admin_agent_write_proposals where thread_id=md5('parent create')::uuid),
+  'a stale phone review does not orphan the new Apple ID');
 
 reset role;
 insert into public.sessions(id,type,subject_id,start_at,end_at,status)
@@ -1664,6 +1713,8 @@ select is((select staff_id from public.sessions_staff where session_id='a5320000
   '00000000-0000-0000-0000-000000000010'::uuid,'the stale review leaves the last Staff member assigned');
 
 reset role;
+insert into public.students(id,first_name,last_name,status) values
+ ('a5320000-0000-4000-8000-000000000182','Fictional','Held Tutor Roster','ACTIVE');
 insert into public.classes_staff(id,class_id,staff_id,assigned_at)
 values ('a5320000-0000-4000-8000-000000000171','a5320000-0000-4000-8000-000000000054',
   '00000000-0000-0000-0000-000000000012',now()+interval '1 day');
@@ -1677,6 +1728,31 @@ select throws_ok($$select pg_temp.propose('new slot under future Staff','change_
 select is((select count(*) from public.sessions where class_id='a5320000-0000-4000-8000-000000000054'
   and (start_at at time zone 'Australia/Adelaide')::date=current_date+29),
   0::bigint,'a held timetable adds no occurrence or Session access');
+select throws_ok($$select pg_temp.propose('add Student to a future Tutor Session','add_admin_session_student',(
+  select s.id from public.sessions s join public.sessions_staff a on a.session_id=s.id
+  where s.class_id='a5320000-0000-4000-8000-000000000054' and a.staff_id='00000000-0000-0000-0000-000000000012'
+    and s.status='ACTIVE' and s.calendar_tombstone_until is null order by s.start_at limit 1
+), '{"person_id":"a5320000-0000-4000-8000-000000000182"}')$$,
+  'PT422','Adding this Student would expose their Session before scheduled Staff coverage starts. Review Class staffing at /classes/a5320000-0000-4000-8000-000000000054.',
+  'a direct Student add holds the already propagated future Tutor access');
+reset role;
+insert into public.classes(id,subject_id,day_of_week,start_time,end_time,status,session_type,session_start_date,session_end_date)
+values ('a5320000-0000-4000-8000-000000000183','a5320000-0000-4000-8000-000000000167',1,'10:00','11:00',
+  'ACTIVE','CLASS',current_date,current_date+40);
+insert into public.sessions(id,class_id,type,subject_id,start_at,end_at,status)
+values ('a5320000-0000-4000-8000-000000000184','a5320000-0000-4000-8000-000000000183','CLASS',
+  'a5320000-0000-4000-8000-000000000167',now()+interval '30 days',now()+interval '30 days 1 hour','ACTIVE');
+insert into public.classes_staff(id,class_id,staff_id,assigned_at)
+values ('a5320000-0000-4000-8000-000000000185','a5320000-0000-4000-8000-000000000183',
+  '00000000-0000-0000-0000-000000000012',now()+interval '1 day');
+set local role authenticated;
+select throws_ok($$select pg_temp.propose('enrol Student in future Tutor Class','enrol_admin_student',
+  'a5320000-0000-4000-8000-000000000183',jsonb_build_object('student_id','a5320000-0000-4000-8000-000000000182',
+    'effective_date',(now() at time zone 'Australia/Adelaide')::date+1))$$,
+  'PT422','Adding this Student would expose their Session before scheduled Staff coverage starts. Review Class staffing at /classes/a5320000-0000-4000-8000-000000000183.',
+  'enrolment cannot fill a future Tutor Session with newly visible Students');
+select is((select count(*) from public.classes_students where class_id='a5320000-0000-4000-8000-000000000183'
+  and student_id='a5320000-0000-4000-8000-000000000182'),0::bigint,'the held enrolment writes no membership');
 
 reset role;
 insert into public.classes_students(id,class_id,student_id,enrolled_at,enrolled_by)
@@ -1699,5 +1775,54 @@ select ok(domain_result->'supersededBillingAdjustmentIds' ? a.id::text and not (
   and a.status='superseded','save the superseded charge in the receipt without scheduling it again')
 from public.admin_agent_write_proposals p cross join public.session_billing_adjustments a
 where p.thread_id=md5('end enrolment supersedes pending charge')::uuid and a.sessions_students_id='a5320000-0000-4000-8000-000000000175';
+
+reset role;
+insert into public.sessions(id,type,subject_id,start_at,end_at,status)
+values ('a5320000-0000-4000-8000-000000000178','DRAFTING','a5320000-0000-4000-8000-000000000167',
+  now()-interval '2 days',now()-interval '47 hours','ACTIVE');
+insert into public.sessions_students(id,session_id,student_id)
+values ('a5320000-0000-4000-8000-000000000179','a5320000-0000-4000-8000-000000000178','10000000-0000-0000-0000-000000000010');
+create temporary table before_due_charge as
+select array_agg(jsonb_build_object('id',id,'status',status) order by id) as adjustments
+from public.session_billing_adjustments where sessions_students_id='a5320000-0000-4000-8000-000000000179';
+grant select on before_due_charge to authenticated;
+insert into public.students_billing(student_id,stripe_customer_id,auto_bill_enabled,invoice_email_to_parents)
+values ('10000000-0000-0000-0000-000000000010','cus_dev532_fictional_route',false,true)
+on conflict(student_id) do update set auto_bill_enabled=false,invoice_email_to_parents=true;
+update public.student_payment_methods set is_default=false where student_id='10000000-0000-0000-0000-000000000010';
+insert into public.parents(id,first_name,last_name,email)
+values ('a5320000-0000-4000-8000-000000000180','Fictional','Billing Recipient','dev532.review.parent@example.test');
+insert into public.parents_students(parent_id,student_id)
+values ('a5320000-0000-4000-8000-000000000180','10000000-0000-0000-0000-000000000010');
+set local role authenticated;
+select ok(pg_temp.propose('review manual payment routing','log_admin_student_absence','10000000-0000-0000-0000-000000000010',
+  '{"notice":"late","reasonCategory":"approved_absence","operations":[
+    {"original_sessions_students_id":"a5320000-0000-4000-8000-000000000179","billing_treatment":"charge"}]}') is not null,
+  'a due unbilled keep-charge absence requests collection review');
+select is(domain_review#>>'{affectedSessions,0,originalBilling,immediateBillingRoute,collection}',
+  'Invoice for manual payment','show the configured manual collection effect')
+from public.admin_agent_write_proposals where thread_id=md5('review manual payment routing')::uuid;
+reset role;
+insert into public.student_payment_methods(id,student_id,stripe_payment_method_id,card_brand,card_country,card_last4,
+  card_exp_month,card_exp_year,is_default)
+values ('a5320000-0000-4000-8000-000000000181','10000000-0000-0000-0000-000000000010','pm_dev532_fictional_route',
+  'visa','AU','1234',12,2032,true);
+update public.students_billing set auto_bill_enabled=true where student_id='10000000-0000-0000-0000-000000000010';
+set local role authenticated;
+select is(pg_temp.decide('review manual payment routing'),'failed','new auto-pay and card facts invalidate the reviewed manual collection');
+select ok(pg_temp.propose('review auto payment routing','log_admin_student_absence','10000000-0000-0000-0000-000000000010',
+  '{"notice":"late","reasonCategory":"approved_absence","operations":[
+    {"original_sessions_students_id":"a5320000-0000-4000-8000-000000000179","billing_treatment":"charge"}]}') is not null,
+  'a fresh due-charge review includes the default card and current notice routes');
+select is(domain_review#>>'{affectedSessions,0,originalBilling,immediateBillingRoute,paymentMethod}',
+  'VISA ending in 1234','review shows the card without provider identifiers')
+from public.admin_agent_write_proposals where thread_id=md5('review auto payment routing')::uuid;
+update public.parents set email='dev532.changed.parent@example.test' where id='a5320000-0000-4000-8000-000000000180';
+select is(pg_temp.decide('review auto payment routing'),'failed','changing an invoice address calls for a new billing review');
+select is((select array_agg(jsonb_build_object('id',id,'status',status) order by id)
+  from public.session_billing_adjustments where sessions_students_id='a5320000-0000-4000-8000-000000000179'),
+  (select adjustments from before_due_charge),'the stale reviews leave the pre-existing billing queue unchanged');
+select is((select planned_absence from public.sessions_students where id='a5320000-0000-4000-8000-000000000179'),
+  false,'neither stale review writes an absence');
 select * from finish();
 rollback;
