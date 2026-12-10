@@ -368,11 +368,11 @@ begin
       order by s.start_at, ss.id for update of ss
     loop
       if assignment.planned_absence and assignment.absence_billing_treatment = 'charge' and not assignment.attended
-        and assignment.active and not assignment.was_trial and not assignment.actual_trial and assignment.billing_type is not null then
+        and assignment.active and student.status is distinct from 'TRIAL' and not assignment.actual_trial and assignment.billing_type is not null then
         raise exception using message = format('An explicit keep-charge absence conflicts with this end date. Review Session Details at /sessions/%s and the Class enrolment at /classes/%s before changing anything.', assignment.session_id, class.id), errcode = 'PT422';
       end if;
       billable := public.session_billing_obligation_is_chargeable(assignment.active, assignment.billing_type,
-        assignment.was_trial, assignment.actual_trial, assignment.attended, true,
+        student.status = 'TRIAL', assignment.actual_trial, assignment.attended, true,
         case when assignment.is_rescheduled then 'credit' else coalesce(assignment.absence_billing_treatment, 'credit') end);
       affected := affected || jsonb_build_array(jsonb_build_object(
         'session', assignment.session_id, 'assignment', assignment.id, 'start_at', assignment.start_at,

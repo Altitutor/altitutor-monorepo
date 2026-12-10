@@ -183,8 +183,8 @@ export async function POST(request: Request) {
       const reply = chatMessage.parse({
         id: responseMessage.id,
         role: 'assistant',
-        ...(entities.length || activity.activities.length || invokedSkills.size || documentReadOnly
-          ? { metadata: { ...activity, entities, skillRevisionIds: [...invokedSkills], ...(documentReadOnly ? { liveDocumentRead: true } : {}) } } : {}),
+        metadata: { ...activity, entities, skillContextVersion: 1, skillRevisionIds: [...invokedSkills],
+          ...(documentReadOnly ? { liveDocumentRead: true } : {}) },
         parts: [{ type: 'text', text: text.slice(0, 16000) }],
       });
       await saveChatTurn(client, threadId, [userMessage, reply], thread, profile.id, reasoningEffort);

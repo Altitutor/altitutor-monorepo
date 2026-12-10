@@ -4,7 +4,7 @@ import { z } from 'zod';
 
 const uuid = z.guid();
 const name = z.string().trim().min(1).max(160);
-const phone = z.string().trim().regex(/^\+?[0-9]{10,15}$/).nullable().optional();
+const phone = z.string().trim().max(40).nullable().optional();
 const person = z.strictObject({
   first_name: name,
   last_name: z.string().trim().max(160),

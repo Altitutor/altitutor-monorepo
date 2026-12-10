@@ -30,7 +30,8 @@ export async function currentSkillContext(client: AdminClient, history: ChatMess
   let unavailable = false;
   for (let index = history.length - 2; index >= 0; index -= 2) {
     const [user, assistant] = history.slice(index, index + 2);
-    if (assistant.metadata?.liveDocumentRead && !includeLiveDocumentTurns) continue;
+    if (!includeLiveDocumentTurns &&
+      (assistant.metadata?.skillContextVersion !== 1 || assistant.metadata.liveDocumentRead)) continue;
     const used = assistant.metadata?.skillRevisionIds ?? [];
     if (used.some((id) => !available.has(id))) {
       unavailable = true;
@@ -45,8 +46,10 @@ export async function currentSkillContext(client: AdminClient, history: ChatMess
 }
 
 export function isDocumentReadRequest(text: string, citedDocument: boolean) {
-  return /^(?:please\s+)?(?:can you\s+)?(?:read|summari[sz]e|show|describe)\b/i.test(text.trim())
-    && (citedDocument || /\b(?:document|doc|file)\b/i.test(text));
+  const request = text.trim();
+  return (/^(?:please\s+)?(?:can you\s+)?(?:read|summari[sz]e|show|describe)\b/i.test(request)
+    || /^(?:please\s+)?(?:tell me\s+)?what\s+(?:does\b.+\bsay|(?:the|this|that)\b.+\bsays)\b/i.test(request))
+    && (citedDocument || /\b(?:document|doc|file)\b/i.test(request));
 }
 
 export function adminChatSkillTools(client: AdminClient, invoked: Set<string>): ToolSet {

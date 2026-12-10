@@ -264,7 +264,7 @@ function EntityCommunicationContent({
             : { kind: "contact", contactId: contact?.id ?? null },
         )
       : null;
-  const { draft, onDraftChange, onDraftClear } =
+  const { draft, routing, onDraftChange, onDraftClear } =
     usePersistedConversationDraft(draftKey);
 
   function sourceFor(conversationId: string) {
@@ -683,6 +683,7 @@ function EntityCommunicationContent({
               : undefined
           }
           draft={draft}
+          savedDraftRouting={routing}
           onDraftChange={onDraftChange}
           onDraftClear={onDraftClear}
           toolbarBeforeTemplate={modeControl}

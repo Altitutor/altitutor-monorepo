@@ -73,7 +73,7 @@ export async function proposeAgentWrite(client: AdminClient, scope: {
   const proposalReply: ChatMessage = {
     id: scope.assistantId,
     role: 'assistant',
-    ...(skills.length ? { metadata: { skillRevisionIds: skills } } : {}),
+    metadata: { skillRevisionIds: skills, skillContextVersion: 1 },
     parts: [{ type: 'text', text: 'I’ve prepared a change for your approval.' }],
   };
   const args: Omit<ProposeWriteArgs, NullableProposalArgs> & {

@@ -31,6 +31,7 @@ export const chatMetadata = z.object({
   document: composerDocument.optional(),
   entities: z.array(entityReference).max(24).optional(),
   skillRevisionIds: z.array(z.guid()).max(8).optional(),
+  skillContextVersion: z.literal(1).optional(),
   liveDocumentRead: z.boolean().optional(),
   activities: z.array(activitySchema).max(24).optional(),
   progress: z.object({ phase: z.enum(['waiting', 'thinking']), revision: z.number().int().nonnegative() }).optional(),

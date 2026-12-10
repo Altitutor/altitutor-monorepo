@@ -71,6 +71,11 @@ select is((select is_credited from public.sessions_students where id=(select id 
   'the assignment does not receive the legacy credit flag');
 select is((select count(*) from public.session_billing_adjustments where sessions_students_id=(select id from keep_charge_fixture)),0::bigint,
   'no invoice adjustment is queued by the handoff');
+update public.sessions_students set was_trial=true where id=(select id from keep_charge_fixture);
+select throws_ok($$select pg_temp.propose('keep-charge historical trial','unenrol_admin_student',
+  '20000000-0000-0000-0000-000000000001',jsonb_build_object('student_id','10000000-0000-0000-0000-000000000010',
+    'enrolment_id','a5320000-0000-4000-8000-000000000004','effective_date',current_date+1,'reason','Fictional end'))$$,
+  'PT422',null,'an active Student with historical trial status still hands off an explicit keep-charge absence');
 
 select ok(pg_temp.propose('staff-create','create_admin_staff',null,'{"profile":{"first_name":"Fictional","last_name":"New Staff","availability_monday":true}}') is not null,
   'prepare ordinary Staff creation');
@@ -148,6 +153,14 @@ select is(pg_temp.decide('session add staff'),'applied','add the Staff member to
 select ok(pg_temp.propose('session edit','change_admin_session',(select id from roster_case),
   jsonb_build_object('send_automated_texts',false,'session',jsonb_build_object('end_at',now()+interval '5 days 2 hours'))) is not null,'prepare the selected Session time change');
 select is(pg_temp.decide('session edit'),'applied','update only the reviewed Session fields');
+select ok(pg_temp.propose('session roster drift','change_admin_session',(select id from roster_case),
+  jsonb_build_object('send_automated_texts',true,'session',jsonb_build_object('end_at',now()+interval '5 days 3 hours'))) is not null,
+  'review the Session recipients before a roster substitution');
+update public.sessions_students set student_id='10000000-0000-0000-0000-000000000002'
+  where session_id=(select id from roster_case);
+select is(pg_temp.decide('session roster drift'),'failed','a same-count Session roster change invalidates approval');
+update public.sessions_students set student_id=(select result_id from public.admin_agent_write_proposals where thread_id=md5('student create')::uuid)
+  where session_id=(select id from roster_case);
 select ok(pg_temp.propose('session remove staff','remove_admin_session_staff',(select id from roster_case),
   '{"person_id":"a5320000-0000-4000-8000-000000000001"}') is not null,'prepare removal of an ordinary Staff assignment');
 select is(pg_temp.decide('session remove staff'),'applied','remove the unprotected Staff assignment');
@@ -261,6 +274,23 @@ select ok(pg_temp.propose('custom schedule','create_admin_class',null,jsonb_buil
 select is(pg_temp.decide('custom schedule'),'applied','create the reviewed custom Class schedule');
 select is((select count(*) from public.sessions where class_id='a5320000-0000-4000-8000-000000000054'
   and schedule_origin='CUSTOM'),1::bigint,'the custom Class has the intended occurrence');
+insert into public.classes_students(id,class_id,student_id,enrolled_at,enrolled_by)
+values ('a5320000-0000-4000-8000-000000000056','a5320000-0000-4000-8000-000000000054','10000000-0000-0000-0000-000000000002',
+  now()-interval '2 days','00000000-0000-0000-0000-000000000001');
+select ok(pg_temp.propose('class late charge','change_admin_class','a5320000-0000-4000-8000-000000000054',(
+  select jsonb_build_object('schedule', (properties->'schedule') || jsonb_build_object(
+    'start_date',(now() at time zone 'Australia/Adelaide')::date,'effective_from',(now() at time zone 'Australia/Adelaide')::date,
+    'custom_sessions',jsonb_build_array(jsonb_build_object('date',(now() at time zone 'Australia/Adelaide')::date,
+      'start_time','00:00','end_time','01:00','room','Fictional'))
+  )) from public.admin_agent_write_proposals where thread_id=md5('custom schedule')::uuid
+)) is not null,'review an earlier-today Class occurrence for an enrolled Student');
+select is(p.domain_review#>>'{scheduledRoster,0,studentAssignments,0,queueLateCharge}','true',
+  'the timetable review discloses the immediate late-enrolment charge')
+from public.admin_agent_write_proposals p where p.thread_id=md5('class late charge')::uuid;
+select is(pg_temp.decide('class late charge'),'applied','ordinary timetable apply creates the reviewed occurrence');
+select is(jsonb_array_length(p.domain_result->'billingAdjustmentIds'),1,
+  'the timetable receipt tracks the durable charge')
+from public.admin_agent_write_proposals p where p.thread_id=md5('class late charge')::uuid;
 select ok(pg_temp.propose('class remove staff','remove_admin_class_staff','a5320000-0000-4000-8000-000000000020',
   jsonb_build_object('staff_id','a5320000-0000-4000-8000-000000000001','effective_date',current_date+11)) is not null,
   'prepare a date-bound end to a Class staff assignment');
