@@ -242,6 +242,10 @@ begin
   if reviewed_class_id is null or jsonb_typeof(schedule) is distinct from 'object' then
     raise exception 'Enter the Class schedule.' using errcode = 'PT422';
   end if;
+  if nullif(btrim(schedule->>'timezone'),'') is null or schedule->>'effective_from' is null
+    or schedule->>'status' is null or schedule->>'session_type' is null then
+    raise exception 'Enter the Class type, status, effective date and timezone explicitly.' using errcode='PT422';
+  end if;
   perform pg_advisory_xact_lock(hashtextextended(reviewed_class_id::text, 0));
   if p_tool = 'create_admin_class' and p_lock then lock table public.classes in share row exclusive mode; end if;
   select * into existing from public.classes where id = reviewed_class_id for update;
@@ -280,12 +284,28 @@ begin
   exception when raise_exception or invalid_parameter_value or invalid_text_representation then
     raise exception using message = SQLERRM, errcode = 'PT422';
   end;
-  -- The native plan supplies occurrence and room validation. Match participant
-  -- conflicts to the effective intervals used by the timetable materializer.
+  -- The native plan supplies the schedule hash and generated slots. Compare
+  -- room and roster conflicts using the occurrences that will actually live.
   plan := jsonb_set(plan, '{conflicts}', (select coalesce(jsonb_agg(conflict), '[]')
-    from jsonb_array_elements(plan->'conflicts') conflict where conflict->>'type' not in ('TUTOR','STUDENT')));
+    from jsonb_array_elements(plan->'conflicts') conflict where conflict->>'type' not in ('ROOM','TUTOR','STUDENT')));
   if jsonb_array_length(plan->'conflicts') > 0 then
     raise exception using message = coalesce(plan#>>'{conflicts,0,message}', 'Review the Class timetable conflicts.'), errcode = 'PT422';
+  end if;
+  if exists (
+    select 1 from public.sessions s where s.class_id=existing.id and s.deleted_at is not null
+      and ((s.start_at at time zone (schedule->>'timezone'))::date between
+        (schedule->>'effective_from')::date and (schedule->>'end_date')::date
+        or exists (
+          select 1 from jsonb_array_elements(plan->'occurrences') slot where
+            (s.start_at,s.end_at)=((slot->>'start_at')::timestamptz,(slot->>'end_at')::timestamptz)
+            or (s.is_schedule_exception and (s.original_start_at,s.original_end_at)=
+              ((slot->>'start_at')::timestamptz,(slot->>'end_at')::timestamptz))
+        ))
+  ) then
+    raise exception using message = format('This timetable includes a retired Session. Review the schedule or restore its Session at /classes/%s.',existing.id), errcode='PT422';
+  end if;
+  if octet_length(plan::text) > 28000 then
+    raise exception using message = format('Review this larger timetable at %s.',coalesce('/classes/' || existing.id,'/classes')), errcode='PT422';
   end if;
   perform 1 from public.classes_students a where a.class_id = existing.id order by a.id for share;
   perform 1 from public.classes_staff a where a.class_id = existing.id order by a.id for share;
@@ -317,6 +337,7 @@ begin
     'start_at',case when prior.is_schedule_exception then prior.start_at else slot.starts end,
     'end_at',case when prior.is_schedule_exception then prior.end_at else slot.ends end,
     'session',prior.id,
+    'room',case when prior.is_schedule_exception then prior.room else occurrence->>'room' end,
     'active',case when prior.is_schedule_exception then prior.status='ACTIVE' and prior.calendar_tombstone_until is null
       else schedule->>'status'='ACTIVE' end
   ) order by slot.starts,slot.ends),'[]') into occurrences
@@ -329,6 +350,27 @@ begin
   if exists (select 1 from jsonb_array_elements(occurrences) slot where slot->>'session' is not null
     group by slot->>'session' having count(*) > 1) then
     raise exception using message = format('More than one timetable slot matches the same Session. Review the schedule at /classes/%s.',existing.id), errcode='PT422';
+  end if;
+
+  if exists (
+    with rooms as (
+      select row_number, (slot->>'start_at')::timestamptz starts,(slot->>'end_at')::timestamptz ends,
+        lower(slot->>'room') room
+      from jsonb_array_elements(occurrences) with ordinality as planned(slot,row_number)
+      where slot->'active'='true'::jsonb and nullif(slot->>'room','') is not null
+    )
+    select 1 from rooms first join rooms second using (room)
+    where first.row_number < second.row_number and first.starts < second.ends and first.ends > second.starts
+    union all
+    select 1 from rooms current_room join public.sessions peer on lower(peer.room)=current_room.room
+      and peer.type in ('CLASS','HOMEWORK_HELP') and peer.status='ACTIVE'
+      and peer.deleted_at is null and peer.calendar_tombstone_until is null
+      and peer.start_at<current_room.ends and peer.end_at>current_room.starts
+    where not exists (select 1 from jsonb_array_elements(occurrences) slot where (slot->>'session')::uuid=peer.id)
+      and not exists (select 1 from jsonb_array_elements(plan->'removals') r
+        where r->>'action'='CANCEL' and (r->>'session_id')::uuid=peer.id)
+  ) then
+    raise exception using message = format('A room overlaps another Session. Review the timetable at %s.',coalesce('/classes/' || existing.id,'/classes')), errcode='PT422';
   end if;
 
   with projected as (
@@ -511,7 +553,7 @@ begin
       'swappedAssignment',a.swapped_sessions_staff_id,'swapped',a.is_swapped) order by a.id),'[]')
       from public.sessions_staff a join public.staff s on s.id=a.staff_id where a.session_id=prior_session.id),
     'studentAssignments', case when schedule->>'session_type' = 'CLASS' then (
-      select coalesce(jsonb_agg(jsonb_build_object('enrolment', a.id, 'student', s.id,
+      select coalesce(jsonb_agg(jsonb_build_object('enrolments', a.enrolments, 'student', s.id,
         'name', concat_ws(' ', s.first_name, s.last_name), 'status', s.status,
         'existingAssignment', assigned.id,
         'queueLateCharge', assigned.id is null and should_bill.late_charge,
@@ -519,17 +561,18 @@ begin
           then 'Queue a late-enrolment charge eligible for immediate processing'
           when assigned.id is null and proposed_session.billing_type is not null and s.status is distinct from 'TRIAL'
             and proposed_session.status = 'ACTIVE' then 'Eligible for future billing' end,
-        'estimatedPriceBasis', case when assigned.id is null and (should_bill.late_charge or
-          (proposed_session.billing_type is not null and proposed_session.status='ACTIVE' and s.status is distinct from 'TRIAL'
-            and exists (select 1 from jsonb_array_elements(cancelled_bookings) old where (old->>'student')::uuid=s.id)))
+        'estimatedPriceBasis', case when assigned.id is null and should_bill.eligible
           then private.admin_agent_future_price_basis(proposed_session, s.id) end
-      ) order by a.id), '[]')
-      from public.classes_students a join public.students s on s.id = a.student_id
+      ) order by s.id), '[]')
+      from (select a.student_id,array_agg(a.id order by a.id) enrolments from public.classes_students a
+        where a.class_id = existing.id and a.enrolled_at <= (occurrence->>'placementAt')::timestamptz
+          and (a.unenrolled_at is null or a.unenrolled_at > (occurrence->>'placementAt')::timestamptz)
+        group by a.student_id) a
+      join public.students s on s.id = a.student_id
       left join public.sessions_students assigned on assigned.session_id = prior_session.id and assigned.student_id = a.student_id
-      cross join lateral (select proposed_session.start_at <= now() and proposed_session.billing_type is not null
-        and proposed_session.status = 'ACTIVE' and s.status is distinct from 'TRIAL' as late_charge) should_bill
-      where a.class_id = existing.id and a.enrolled_at <= (occurrence->>'placementAt')::timestamptz
-        and (a.unenrolled_at is null or a.unenrolled_at > (occurrence->>'placementAt')::timestamptz)
+      cross join lateral (select proposed_session.billing_type is not null and proposed_session.status='ACTIVE'
+        and s.status is distinct from 'TRIAL' eligible) eligibility
+      cross join lateral (select eligibility.eligible, eligibility.eligible and proposed_session.start_at<=now() late_charge) should_bill
     ) else '[]'::jsonb end,
     'staffAssignments', (
       select coalesce(jsonb_agg(jsonb_build_object('assignment', a.id, 'staff', s.id,
@@ -632,8 +675,7 @@ begin
   if removing and assigned.id is not null and effective <= assigned.assigned_at then
     raise exception 'The assignment end must follow its start. Review the Class Staff record.' using errcode = 'PT422';
   end if;
-  if removing and assigned.unassigned_at is not null and effective is distinct from assigned.unassigned_at
-    and (effective < assigned.unassigned_at or assigned.unassigned_at > now()) then
+  if removing and assigned.unassigned_at is not null and effective is distinct from assigned.unassigned_at then
     raise exception using message = format('This Staff assignment already has a scheduled end. Review the correction at /classes/%s.',class.id), errcode='PT422';
   end if;
   changes_coverage := (not removing and assigned.id is null)
@@ -1025,8 +1067,15 @@ $$;
 revoke all on function private.apply_admin_agent_schedule_or_roster(uuid,text,uuid,jsonb,jsonb) from public, anon, authenticated, service_role;
 
 create function private.admin_agent_write_review(p_tool text, p_target uuid, p_properties jsonb, p_lock boolean)
-returns jsonb language sql set search_path = '' as $$
-  select case
+returns jsonb language plpgsql set search_path = '' as $$
+begin
+  -- Lock pricing before review and apply, including rates that are absent at
+  -- the reviewed date. A concurrent configuration writer requires a fresh proposal.
+  if p_lock and p_tool in ('create_admin_class','change_admin_class','change_admin_session',
+    'add_admin_session_student','enrol_admin_student','log_admin_student_absence') then
+    lock table public.billing_pricing, public.billing_pricing_overrides, public.student_subsidies in share mode nowait;
+  end if;
+  return case
     when p_tool in ('create_admin_database','change_admin_database','create_admin_workbook','change_admin_workbook')
       then private.admin_agent_files_review(p_tool, p_target, p_properties, p_lock)
     when p_tool in ('enrol_admin_student', 'unenrol_admin_student')
@@ -1045,6 +1094,7 @@ returns jsonb language sql set search_path = '' as $$
       'add_admin_session_staff','remove_admin_session_staff')
       then private.admin_agent_session_review(p_tool, p_target, p_properties, p_lock)
   end;
+end;
 $$;
 
 revoke all on function private.admin_agent_write_review(text,uuid,jsonb,boolean) from public, anon, authenticated, service_role;

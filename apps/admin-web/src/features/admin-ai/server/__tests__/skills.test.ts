@@ -15,7 +15,7 @@ function turn(id: string, skillRevisionIds: string[]): ChatMessage[] {
   ];
 }
 
-it('retains provenance of active current guidance and removes both turns derived from a revoked revision', async () => {
+it('preserves earlier intent while requiring fresh invocation and removing revoked guidance', async () => {
   const client = {
     from: () => ({ select: () => ({ in: () => ({ is: async () => ({ data: [{ id: live }] }) }) }) }),
   } as unknown as NonNullable<Awaited<ReturnType<typeof getAdminAiClient>>>;
@@ -23,7 +23,7 @@ it('retains provenance of active current guidance and removes both turns derived
   const staleTurn = turn('stale', [revoked]);
   const staleContinuation = turn('stale continuation', [revoked]);
   const result = await currentSkillContext(client, [...activeTurn, ...staleTurn, ...staleContinuation]);
-  expect(result).toEqual({ messages: activeTurn, revisions: new Set([live]), unavailable: true });
+  expect(result).toEqual({ messages: [activeTurn[0]], unavailable: true });
 });
 
 it('allows explicit document reading without classifying a procedure request as a full live Document read', () => {
@@ -41,7 +41,16 @@ it('keeps live Document answers in read-only context and omits them from writabl
   const legacy = turn('legacy live procedure', []);
   delete legacy[1].metadata;
   await expect(currentSkillContext(client, [...legacy, ...summary, ...unrelated]))
-    .resolves.toEqual({ messages: unrelated, revisions: new Set(), unavailable: false });
+    .resolves.toEqual({ messages: unrelated, unavailable: false });
   await expect(currentSkillContext(client, [...summary, ...unrelated], true))
-    .resolves.toEqual({ messages: [...summary, ...unrelated], revisions: new Set(), unavailable: false });
+    .resolves.toEqual({ messages: [...summary, ...unrelated], unavailable: false });
+});
+
+it('does not carry a full set of prior skills into the current turn', async () => {
+  const revisions = Array.from({ length: 8 }, (_, index) => `fictional-revision-${index}`);
+  const previous = turn('prior procedures', revisions);
+  const client = {
+    from: () => ({ select: () => ({ in: () => ({ is: async () => ({ data: revisions.map((id) => ({ id })) }) }) }) }),
+  } as unknown as Parameters<typeof currentSkillContext>[0];
+  await expect(currentSkillContext(client, previous)).resolves.toEqual({ messages: [previous[0]], unavailable: false });
 });

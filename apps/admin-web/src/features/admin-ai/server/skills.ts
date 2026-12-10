@@ -22,7 +22,6 @@ export const agentSkillInstructions = [
 
 export async function currentSkillContext(client: AdminClient, history: ChatMessage[], includeLiveDocumentTurns = false) {
   const ids = [...new Set(history.flatMap(({ metadata }) => metadata?.skillRevisionIds ?? []))];
-  const revisions = new Set<string>();
   const current = ids.length ? await client.from('workspace_skill_revisions')
     .select('id').in('id', ids).is('revoked_at', null) : null;
   const available = new Set((current?.data ?? []).map(({ id }) => id));
@@ -37,12 +36,12 @@ export async function currentSkillContext(client: AdminClient, history: ChatMess
       unavailable = true;
       continue;
     }
-    const unique = used.filter((id) => !revisions.has(id));
-    if (revisions.size + unique.length > 8) continue;
-    unique.forEach((id) => revisions.add(id));
-    messages.unshift(user, assistant);
+    // Keep the operator's earlier request for context. Rediscover and invoke
+    // the currently relevant procedures before using them in this turn.
+    if (used.length) messages.unshift(user);
+    else messages.unshift(user, assistant);
   }
-  return { messages, revisions, unavailable };
+  return { messages, unavailable };
 }
 
 export function isDocumentReadRequest(text: string, citedDocument: boolean) {

@@ -372,6 +372,12 @@ select throws_ok($$select pg_temp.propose('same Class exception overlap','change
     jsonb_build_array(jsonb_build_object('date',current_date+12,'start_time','19:45','end_time','20:15')))
   from public.admin_agent_write_proposals where thread_id=md5('custom schedule')::uuid
 ))$$,'PT422',null,'a new slot cannot overlap a retained exception for the same Student');
+select throws_ok($$select pg_temp.propose('same Class exception room','change_admin_class','a5320000-0000-4000-8000-000000000054',(
+  select jsonb_set(properties,'{schedule,custom_sessions}', (properties#>'{schedule,custom_sessions}') ||
+    jsonb_build_array(jsonb_build_object('date',current_date+12,'start_time','19:45','end_time','20:15','room','Fictional')))
+  from public.admin_agent_write_proposals where thread_id=md5('custom schedule')::uuid
+))$$,'PT422','A room overlaps another Session. Review the timetable at /classes/a5320000-0000-4000-8000-000000000054.',
+  'the room check uses the actual retained exception room and times');
 select ok(pg_temp.propose('moved exception coverage','change_admin_class','a5320000-0000-4000-8000-000000000054',(
   select properties from public.admin_agent_write_proposals where thread_id=md5('custom schedule')::uuid
 )) is not null,'review the manually staffed exception at its actual time');
@@ -395,6 +401,17 @@ select is(pg_temp.decide('class late charge'),'applied','ordinary timetable appl
 select is(jsonb_array_length(p.domain_result->'billingAdjustmentIds'),1,
   'the timetable receipt tracks the durable charge')
 from public.admin_agent_write_proposals p where p.thread_id=md5('class late charge')::uuid;
+select throws_ok($$select pg_temp.propose('omitted schedule timezone','change_admin_class','a5320000-0000-4000-8000-000000000054',(
+  select jsonb_set(properties,'{schedule}',(properties->'schedule')-'timezone') from public.admin_agent_write_proposals
+  where thread_id=md5('class late charge')::uuid
+))$$,'PT422','Enter the Class type, status, effective date and timezone explicitly.',
+  'a raw RPC caller cannot use native defaults to omit a booked financial review');
+select throws_ok($$select pg_temp.propose('null schedule status','change_admin_class','a5320000-0000-4000-8000-000000000054',(
+  select jsonb_set(properties,'{schedule,status}','null') from public.admin_agent_write_proposals where thread_id=md5('class late charge')::uuid
+))$$,'PT422',null,'the RPC requires an explicit status for an exact timetable review');
+select is((select count(*) from pg_locks where pid=pg_backend_pid() and mode='ShareLock' and granted
+  and relation in ('public.billing_pricing'::regclass,'public.billing_pricing_overrides'::regclass,'public.student_subsidies'::regclass)),
+  3::bigint,'approval freezes all rate sources even when the matching rate did not exist at proposal');
 select throws_ok($$select pg_temp.propose('class booked price hold','change_admin_class','a5320000-0000-4000-8000-000000000054',(
   select jsonb_set(properties,'{schedule,billing_type}','"DRAFTING"') from public.admin_agent_write_proposals
   where thread_id=md5('class late charge')::uuid
@@ -476,6 +493,12 @@ select ok(pg_temp.propose('staff later assignment','add_admin_class_staff','a532
   jsonb_build_object('staff_id','a5320000-0000-4000-8000-000000000001','effective_date',current_date+16)) is not null,
   'review a later separate Staff assignment');
 select is(pg_temp.decide('staff later assignment'),'applied','preserve a later Staff interval independently of the scheduled end');
+insert into public.classes_staff(id,class_id,staff_id,assigned_at,unassigned_at,assigned_by)
+values('a5320000-0000-4000-8000-000000000083','a5320000-0000-4000-8000-000000000020',
+  'a5320000-0000-4000-8000-000000000077',now()-interval '10 days',now()-interval '5 days','00000000-0000-0000-0000-000000000001');
+select throws_ok($$select pg_temp.propose('historical Staff end correction','remove_admin_class_staff','a5320000-0000-4000-8000-000000000020',
+  jsonb_build_object('staff_id','a5320000-0000-4000-8000-000000000077','effective_date',current_date+12))$$,
+  'PT422',null,'a different end on a historical Staff interval needs a correction');
 insert into public.sessions(id,type,class_id,subject_id,start_at,end_at,status)
 select gen_random_uuid(),'CLASS',c.id,c.subject_id,fixture.start_at,fixture.start_at+interval '1 hour','ACTIVE'
 from public.classes c cross join lateral (
@@ -738,5 +761,45 @@ reset role;
 select is((select count(*) from public.domain_events e where e.payload->>'admin_agent_proposal_id' = (
   select id::text from public.admin_agent_write_proposals where thread_id = md5('staff-swap')::uuid) and actor_staff_id = '00000000-0000-0000-0000-000000000001'),
   1::bigint, 'one Staff swap event is linked to the Agent approval and its signed-in actor');
+set local role authenticated;
+select ok(pg_temp.propose('duplicate placement class','create_admin_class',null,jsonb_build_object('schedule',jsonb_build_object(
+  'class_id','a5320000-0000-4000-8000-000000000084','session_type','CLASS',
+  'subject_id',(select subject_id from public.classes where id='20000000-0000-0000-0000-000000000001'),
+  'billing_type','CLASS','cohort_label','Fictional Class duplicate coverage','status','ACTIVE',
+  'schedule_type','CUSTOM','start_date',current_date+55,'end_date',current_date+65,
+  'effective_from',current_date+55,'timezone','Australia/Adelaide',
+  'custom_sessions',jsonb_build_array(jsonb_build_object('date',current_date+60,'start_time','17:00','end_time','18:00'),
+    jsonb_build_object('date',current_date+60,'start_time','19:00','end_time','20:00'))
+))) is not null,'review a Class with two same-day Sessions');
+select is(pg_temp.decide('duplicate placement class'),'applied','materialize a separate two-slot Class fixture');
+insert into public.classes_students(id,class_id,student_id,enrolled_at,enrolled_by) values
+  ('a5320000-0000-4000-8000-000000000085','a5320000-0000-4000-8000-000000000084','10000000-0000-0000-0000-000000000002',
+    now()-interval '2 days','00000000-0000-0000-0000-000000000001'),
+  ('a5320000-0000-4000-8000-000000000086','a5320000-0000-4000-8000-000000000084','10000000-0000-0000-0000-000000000002',
+    now()-interval '1 day','00000000-0000-0000-0000-000000000001');
+select throws_ok($$select pg_temp.propose('duplicate effective placements','change_admin_class','a5320000-0000-4000-8000-000000000084',(
+  select jsonb_set(properties,'{schedule,custom_sessions}',jsonb_build_array(
+    jsonb_build_object('date',current_date+60,'start_time','16:00','end_time','17:00')))
+  from public.admin_agent_write_proposals where thread_id=md5('duplicate placement class')::uuid
+))$$,'PT422',null,'two enrolments cannot stand in for two billable appointments when only one slot will be created');
+select ok(pg_temp.propose('quote future added Class booking','change_admin_class','a5320000-0000-4000-8000-000000000084',(
+  select jsonb_set(properties,'{schedule,custom_sessions}',(properties#>'{schedule,custom_sessions}') || jsonb_build_array(
+    jsonb_build_object('date',current_date+61,'start_time','17:00','end_time','18:00')))
+  from public.admin_agent_write_proposals where thread_id=md5('duplicate placement class')::uuid
+)) is not null,'review a future charge without replacing a booking');
+select ok(jsonb_array_length(p.domain_review#>'{scheduledRoster,2,studentAssignments}')=1
+  and jsonb_typeof(p.domain_review#>'{scheduledRoster,2,studentAssignments,0,estimatedPriceBasis}')='object',
+  'bind an available price estimate for each unique future covered placement')
+from public.admin_agent_write_proposals p where p.thread_id=md5('quote future added Class booking')::uuid;
+insert into public.sessions(id,type,class_id,subject_id,start_at,end_at,status)
+select 'a5320000-0000-4000-8000-000000000087','CLASS',c.id,c.subject_id,
+  (current_date+62)::timestamptz,(current_date+62)::timestamptz+interval '1 hour','INACTIVE'
+from public.classes c where c.id='a5320000-0000-4000-8000-000000000084';
+delete from public.sessions where id='a5320000-0000-4000-8000-000000000087';
+select throws_ok($$select pg_temp.propose('Class retired slot','change_admin_class','a5320000-0000-4000-8000-000000000084',(
+  select properties from public.admin_agent_write_proposals where thread_id=md5('duplicate placement class')::uuid
+))$$,'PT422','This timetable includes a retired Session. Review the schedule or restore its Session at /classes/a5320000-0000-4000-8000-000000000084.',
+  'the Class workflow handles a retired occurrence before the Agent can propose a change');
+
 select * from finish();
 rollback;

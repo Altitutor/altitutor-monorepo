@@ -124,7 +124,7 @@ export async function POST(request: Request) {
   const assistantId = randomUUID();
   const enabled = await getEnabledAgentWrites(client);
   let proposed = false;
-  const invokedSkills = new Set(skillContext.revisions);
+  const invokedSkills = new Set<string>();
   const maxToolSteps = 8;
   const timeout = reasoningEffort === 'max' || reasoningEffort === 'xhigh'
     ? { totalMs: 115000, stepMs: 105000 }
