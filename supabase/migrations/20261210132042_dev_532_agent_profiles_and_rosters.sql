@@ -243,7 +243,8 @@ begin
     raise exception 'Enter the Class schedule.' using errcode = 'PT422';
   end if;
   if nullif(btrim(schedule->>'timezone'),'') is null or schedule->>'effective_from' is null
-    or schedule->>'status' is null or schedule->>'session_type' is null then
+    or coalesce(schedule->>'status','') not in ('ACTIVE','INACTIVE')
+    or coalesce(schedule->>'session_type','') not in ('CLASS','HOMEWORK_HELP') then
     raise exception 'Enter the Class type, status, effective date and timezone explicitly.' using errcode='PT422';
   end if;
   perform pg_advisory_xact_lock(hashtextextended(reviewed_class_id::text, 0));
@@ -295,6 +296,8 @@ begin
     select 1 from public.sessions s where s.class_id=existing.id and s.deleted_at is not null
       and ((s.start_at at time zone (schedule->>'timezone'))::date between
         (schedule->>'effective_from')::date and (schedule->>'end_date')::date
+        or ((s.start_at at time zone (schedule->>'timezone'))::date >= (schedule->>'effective_from')::date
+          and s.type in ('CLASS','HOMEWORK_HELP') and public.is_pristine_generated_class_session(s.id))
         or exists (
           select 1 from jsonb_array_elements(plan->'occurrences') slot where
             (s.start_at,s.end_at)=((slot->>'start_at')::timestamptz,(slot->>'end_at')::timestamptz)
@@ -307,8 +310,12 @@ begin
   if octet_length(plan::text) > 28000 then
     raise exception using message = format('Review this larger timetable at %s.',coalesce('/classes/' || existing.id,'/classes')), errcode='PT422';
   end if;
-  perform 1 from public.classes_students a where a.class_id = existing.id order by a.id for share;
-  perform 1 from public.classes_staff a where a.class_id = existing.id order by a.id for share;
+  begin
+    perform 1 from public.classes_students a where a.class_id = existing.id order by a.id for share nowait;
+    perform 1 from public.classes_staff a where a.class_id = existing.id order by a.id for share nowait;
+  exception when lock_not_available then
+    raise exception 'The Class roster is changing. Review the current timetable again.' using errcode='PT409';
+  end;
   perform 1 from public.students s where exists (
     select 1 from public.classes_students a where a.class_id = existing.id and a.student_id = s.id
   ) order by s.id for share nowait;
@@ -332,6 +339,20 @@ begin
     where s.class_id=existing.id order by tl.id for share of tl;
   perform 1 from public.tutor_logs_student_attendance a join public.tutor_logs tl on tl.id=a.tutor_log_id
     join public.sessions s on s.id=tl.session_id where s.class_id=existing.id order by a.id for share of a;
+
+  if exists (
+    with slots as (
+      select (slot->>'start_at')::timestamptz starts,(slot->>'end_at')::timestamptz ends
+      from jsonb_array_elements(plan->'occurrences') slot
+    ), ordered as (
+      select starts, ends, max(ends) over (order by starts,ends rows between unbounded preceding and 1 preceding) previous_end
+      from slots
+    )
+    select 1 from ordered where starts>=ends or previous_end>starts
+  ) then
+    raise exception using message = format('The timetable times overlap after timezone conversion. Review the slots at %s.',
+      coalesce('/classes/' || existing.id,'/classes')), errcode='PT422';
+  end if;
 
   select coalesce(jsonb_agg(jsonb_build_object('placementAt',slot.starts,
     'start_at',case when prior.is_schedule_exception then prior.start_at else slot.starts end,
@@ -641,6 +662,90 @@ end;
 $$;
 revoke all on function private.admin_agent_class_schedule_review(text,uuid,jsonb,boolean) from public, anon, authenticated, service_role;
 
+-- Keep the ordinary live-Session propagation boundary when called by approvals.
+CREATE OR REPLACE FUNCTION public.sync_staff_sessions_on_assignment()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = public
+AS $$
+DECLARE
+  sessions_affected INTEGER := 0;
+  previous_source TEXT := current_setting('app.sessions_staff_assignment_source', true);
+BEGIN
+  PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(NEW.class_id::text || ':' || NEW.staff_id::text, 0));
+  PERFORM set_config('app.sessions_staff_assignment_source', 'class_staff_sync', true);
+
+  BEGIN
+    INSERT INTO public.sessions_staff (id, session_id, staff_id, type, created_by)
+    SELECT
+      gen_random_uuid(),
+      s.id,
+      NEW.staff_id,
+      'MAIN_TUTOR',
+      NEW.assigned_by
+    FROM public.sessions s
+    WHERE s.class_id = NEW.class_id
+      AND s.deleted_at IS NULL
+      AND s.start_at >= NEW.assigned_at
+    ON CONFLICT (session_id, staff_id) DO NOTHING;
+
+    GET DIAGNOSTICS sessions_affected = ROW_COUNT;
+  EXCEPTION WHEN OTHERS THEN
+    PERFORM set_config('app.sessions_staff_assignment_source', COALESCE(previous_source, ''), true);
+    RAISE;
+  END;
+
+  PERFORM set_config('app.sessions_staff_assignment_source', COALESCE(previous_source, ''), true);
+  RAISE NOTICE 'Assigned staff % to % sessions starting from %',
+    NEW.staff_id, sessions_affected, NEW.assigned_at;
+  RETURN NEW;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.sync_staff_sessions_on_unassignment()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = public
+AS $$
+DECLARE
+  sessions_affected INTEGER := 0;
+  previous_source TEXT := current_setting('app.sessions_staff_assignment_source', true);
+BEGIN
+  IF OLD.unassigned_at IS NULL AND NEW.unassigned_at IS NOT NULL THEN
+    PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(NEW.class_id::text || ':' || NEW.staff_id::text, 0));
+    PERFORM set_config('app.sessions_staff_assignment_source', 'class_staff_sync', true);
+
+    BEGIN
+      DELETE FROM public.sessions_staff ss
+      USING public.sessions s
+      WHERE ss.session_id = s.id
+        AND ss.staff_id = NEW.staff_id
+        AND s.class_id = NEW.class_id
+        AND s.deleted_at IS NULL
+        AND s.start_at >= NEW.unassigned_at
+        AND ss.is_swapped = FALSE
+        AND ss.planned_absence = FALSE
+        AND NOT EXISTS (
+          SELECT 1 FROM public.classes_staff other
+          WHERE other.class_id=NEW.class_id AND other.staff_id=NEW.staff_id AND other.id<>NEW.id
+            AND other.assigned_at<=s.start_at AND (other.unassigned_at IS NULL OR other.unassigned_at>s.start_at)
+        );
+
+      GET DIAGNOSTICS sessions_affected = ROW_COUNT;
+    EXCEPTION WHEN OTHERS THEN
+      PERFORM set_config('app.sessions_staff_assignment_source', COALESCE(previous_source, ''), true);
+      RAISE;
+    END;
+
+    PERFORM set_config('app.sessions_staff_assignment_source', COALESCE(previous_source, ''), true);
+    RAISE NOTICE 'Removed staff % from % sessions starting from %',
+      NEW.staff_id, sessions_affected, NEW.unassigned_at;
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
 create function private.admin_agent_class_staff_review(p_tool text, p_class_id uuid, p_properties jsonb)
 returns jsonb language plpgsql set search_path = '' as $$
 declare
@@ -656,13 +761,14 @@ begin
   if not found or (not removing and class.status not in ('ACTIVE','FULL')) then
     raise exception 'The Class is unavailable for a staffing change.' using errcode = 'PT422';
   end if;
-  select * into person from public.staff where id = (p_properties->>'staff_id')::uuid for share;
+  select * into person from public.staff where id = (p_properties->>'staff_id')::uuid and deleted_at is null for share;
   if not found or (not removing and person.status <> 'ACTIVE') then
     raise exception 'The Staff member is unavailable.' using errcode = 'PT422';
   end if;
   if effective is null or (effective at time zone 'Australia/Adelaide')::date < (now() at time zone 'Australia/Adelaide')::date then
     raise exception 'Choose a current or future Adelaide date.' using errcode = 'PT422';
   end if;
+  perform 1 from public.classes_staff where class_id=class.id and staff_id=person.id order by id for update;
   select * into assigned from public.classes_staff where class_id = class.id and staff_id = person.id
     and (removing or unassigned_at is null or unassigned_at > effective)
     order by case when removing and unassigned_at=effective then 0
@@ -683,19 +789,22 @@ begin
   if removing and not changes_coverage then
     affected := '[]';
   else
-    perform 1 from public.sessions s where s.class_id = class.id and s.start_at >= effective order by id for update;
+    perform 1 from public.sessions s where s.class_id = class.id and s.deleted_at is null and s.start_at >= effective order by id for update;
     if removing and changes_coverage then
       perform 1 from public.tutor_logs tl join public.sessions s on s.id = tl.session_id
-        where s.class_id = class.id and s.start_at >= effective order by tl.id for update of tl;
+        where s.class_id = class.id and s.deleted_at is null and s.start_at >= effective order by tl.id for update of tl;
       perform 1 from public.tutor_logs_staff_attendance a join public.tutor_logs tl on tl.id = a.tutor_log_id
         join public.sessions s on s.id = tl.session_id
-        where s.class_id = class.id and s.start_at >= effective and a.staff_id = person.id order by a.id for share of a;
+        where s.class_id = class.id and s.deleted_at is null and s.start_at >= effective and a.staff_id = person.id order by a.id for share of a;
     end if;
     perform 1 from public.sessions_staff a where a.session_id in
-      (select id from public.sessions s where s.class_id = class.id and s.start_at >= effective) order by id for share;
+      (select id from public.sessions s where s.class_id = class.id and s.deleted_at is null and s.start_at >= effective) order by id for share;
     if removing and changes_coverage and exists (
       select 1 from public.sessions_staff a join public.sessions s on s.id = a.session_id
-      where s.class_id = class.id and s.start_at >= effective and a.staff_id = person.id
+      where s.class_id = class.id and s.deleted_at is null and s.start_at >= effective and a.staff_id = person.id
+        and not exists (select 1 from public.classes_staff other where other.class_id=class.id and other.staff_id=person.id
+          and other.id<>assigned.id and other.assigned_at<=s.start_at
+          and (other.unassigned_at is null or other.unassigned_at>s.start_at))
         and (exists (select 1 from public.sessions_staff source where source.swapped_sessions_staff_id = a.id)
           or exists (select 1 from public.tutor_logs tl join public.tutor_logs_staff_attendance att on att.tutor_log_id = tl.id
              where tl.session_id = s.id and att.staff_id = person.id))
@@ -703,15 +812,20 @@ begin
       raise exception 'A replacement or recorded attendance is protected. Review the affected Session in AdminWeb.' using errcode = 'PT422';
     end if;
     select coalesce(jsonb_agg(jsonb_build_object('session', s.id, 'start_at', s.start_at, 'assignment', a.id,
-      'role', coalesce(a.type, 'MAIN_TUTOR'), 'coverage', case
+      'role', coalesce(a.type, 'MAIN_TUTOR'), 'otherCoverage', covering.intervals, 'coverage', case
         when removing and a.id is null then 'No existing coverage for this Staff member'
         when removing and (a.is_swapped or a.planned_absence) then 'Protected assignment retained'
+        when removing and covering.intervals is not null then 'Coverage retained by another Class assignment'
         when removing and changes_coverage then 'Remove coverage'
         when a.id is not null then 'Existing assignment retained'
         when assigned.id is not null then 'No current Session coverage is added by this request'
         else 'Add main tutor coverage' end) order by s.start_at, s.id), '[]')
       into affected from public.sessions s left join public.sessions_staff a on a.session_id = s.id and a.staff_id = person.id
-      where s.class_id = class.id and s.start_at >= effective
+      left join lateral (select array_agg(other.id order by other.id) intervals from public.classes_staff other
+        where removing and other.class_id=class.id and other.staff_id=person.id and other.id<>assigned.id
+          and other.assigned_at<=s.start_at and (other.unassigned_at is null or other.unassigned_at>s.start_at)
+      ) covering on true
+      where s.class_id = class.id and s.deleted_at is null and s.start_at >= effective
         and (removing or assigned.unassigned_at is null or s.start_at < assigned.unassigned_at);
   end if;
   if jsonb_array_length(affected) > 50 then raise exception 'Review this staffing change in the Class workflow.' using errcode = 'PT422'; end if;
@@ -957,7 +1071,7 @@ begin
       'futurePriceBasis',case when adding and student_assignment.id is null and not student_was_trial
         then private.admin_agent_future_price_basis(session,student.id) end);
   else
-    select * into person from public.staff where id = participant for share;
+    select * into person from public.staff where id = participant and deleted_at is null for share;
     if not found or (adding and person.status <> 'ACTIVE') then
       raise exception 'The Staff member is ineligible for this Session.' using errcode = 'PT422';
     end if;
@@ -1072,7 +1186,7 @@ begin
   -- Lock pricing before review and apply, including rates that are absent at
   -- the reviewed date. A concurrent configuration writer requires a fresh proposal.
   if p_lock and p_tool in ('create_admin_class','change_admin_class','change_admin_session',
-    'add_admin_session_student','enrol_admin_student','log_admin_student_absence') then
+    'add_admin_session_student','enrol_admin_student','unenrol_admin_student','log_admin_student_absence') then
     lock table public.billing_pricing, public.billing_pricing_overrides, public.student_subsidies in share mode nowait;
   end if;
   return case

@@ -409,6 +409,11 @@ select throws_ok($$select pg_temp.propose('omitted schedule timezone','change_ad
 select throws_ok($$select pg_temp.propose('null schedule status','change_admin_class','a5320000-0000-4000-8000-000000000054',(
   select jsonb_set(properties,'{schedule,status}','null') from public.admin_agent_write_proposals where thread_id=md5('class late charge')::uuid
 ))$$,'PT422',null,'the RPC requires an explicit status for an exact timetable review');
+select throws_ok($$select pg_temp.propose('blank schedule status','change_admin_class','a5320000-0000-4000-8000-000000000054',(
+  select jsonb_set(properties,'{schedule,status}','""') from public.admin_agent_write_proposals
+  where thread_id=md5('class late charge')::uuid
+))$$,'PT422','Enter the Class type, status, effective date and timezone explicitly.',
+  'blank status cannot activate materialized Sessions that the approval reviewed as inactive');
 select is((select count(*) from pg_locks where pid=pg_backend_pid() and mode='ShareLock' and granted
   and relation in ('public.billing_pricing'::regclass,'public.billing_pricing_overrides'::regclass,'public.student_subsidies'::regclass)),
   3::bigint,'approval freezes all rate sources even when the matching rate did not exist at proposal');
@@ -791,15 +796,57 @@ select ok(jsonb_array_length(p.domain_review#>'{scheduledRoster,2,studentAssignm
   and jsonb_typeof(p.domain_review#>'{scheduledRoster,2,studentAssignments,0,estimatedPriceBasis}')='object',
   'bind an available price estimate for each unique future covered placement')
 from public.admin_agent_write_proposals p where p.thread_id=md5('quote future added Class booking')::uuid;
-insert into public.sessions(id,type,class_id,subject_id,start_at,end_at,status)
+insert into public.sessions(id,type,class_id,subject_id,start_at,end_at,status,schedule_origin,original_start_at,original_end_at)
 select 'a5320000-0000-4000-8000-000000000087','CLASS',c.id,c.subject_id,
-  (current_date+62)::timestamptz,(current_date+62)::timestamptz+interval '1 hour','INACTIVE'
+  (current_date+70)::timestamptz,(current_date+70)::timestamptz+interval '1 hour','INACTIVE','GENERATED',
+  (current_date+70)::timestamptz,(current_date+70)::timestamptz+interval '1 hour'
 from public.classes c where c.id='a5320000-0000-4000-8000-000000000084';
+insert into public.classes_staff(id,class_id,staff_id,assigned_at,unassigned_at,assigned_by) values
+  ('a5320000-0000-4000-8000-000000000088','a5320000-0000-4000-8000-000000000084','00000000-0000-0000-0000-000000000011',
+    (current_date+50)::timestamptz,null,'00000000-0000-0000-0000-000000000001'),
+  ('a5320000-0000-4000-8000-000000000089','a5320000-0000-4000-8000-000000000084','00000000-0000-0000-0000-000000000011',
+    (current_date+59)::timestamptz,(current_date+61)::timestamptz,'00000000-0000-0000-0000-000000000001');
 delete from public.sessions where id='a5320000-0000-4000-8000-000000000087';
 select throws_ok($$select pg_temp.propose('Class retired slot','change_admin_class','a5320000-0000-4000-8000-000000000084',(
   select properties from public.admin_agent_write_proposals where thread_id=md5('duplicate placement class')::uuid
 ))$$,'PT422','This timetable includes a retired Session. Review the schedule or restore its Session at /classes/a5320000-0000-4000-8000-000000000084.',
-  'the Class workflow handles a retired occurrence before the Agent can propose a change');
+  'the Class workflow handles a retired pristine slot beyond the shortened timetable');
+select ok(pg_temp.propose('Staff end with other coverage','remove_admin_class_staff','a5320000-0000-4000-8000-000000000084',
+  jsonb_build_object('staff_id','00000000-0000-0000-0000-000000000011','effective_date',current_date+56)) is not null,
+  'review the affected live slots and the second Staff interval');
+select is(p.domain_review#>>'{affectedSessions,0,coverage}','Coverage retained by another Class assignment',
+  'the existing interval protects coverage in the review')
+from public.admin_agent_write_proposals p where p.thread_id=md5('Staff end with other coverage')::uuid;
+select is(pg_temp.decide('Staff end with other coverage'),'applied','only end the selected interval through the ordinary workflow');
+select is((select count(*) from public.sessions_staff a join public.sessions s on s.id=a.session_id
+  where a.staff_id='00000000-0000-0000-0000-000000000011' and s.class_id='a5320000-0000-4000-8000-000000000084'),
+  2::bigint,'the ordinary trigger retains both live assignments covered by the second interval');
+select is((select count(*) from public.sessions_staff a where a.staff_id='00000000-0000-0000-0000-000000000011'
+  and a.session_id='a5320000-0000-4000-8000-000000000087'),1::bigint,'retired coverage is preserved');
+
+insert into public.sessions(id,type,class_id,subject_id,start_at,end_at,status)
+select 'a5320000-0000-4000-8000-000000000090','CLASS',c.id,c.subject_id,now()-interval '2 days 1 hour',now()-interval '2 days','ACTIVE'
+from public.classes c where c.id='a5320000-0000-4000-8000-000000000084';
+delete from public.sessions where id='a5320000-0000-4000-8000-000000000090';
+select ok(pg_temp.propose('backdated enrolment with retired slot','enrol_admin_student','a5320000-0000-4000-8000-000000000084',
+  jsonb_build_object('student_id',(select result_id from public.admin_agent_write_proposals where thread_id=md5('student create')::uuid),
+    'effective_date',current_date-3)) is not null,'review backdated enrolment across live occurrences');
+select is(pg_temp.decide('backdated enrolment with retired slot'),'applied','the native enrolment trigger skips archived slots');
+select is((select count(*) from public.sessions_students where session_id='a5320000-0000-4000-8000-000000000090'),0::bigint,
+  'archived past Session has no new Student assignment');
+
+select throws_ok($$select pg_temp.propose('gap in Adelaide clocks','create_admin_class',null,(
+  select jsonb_build_object('schedule',jsonb_build_object('class_id','a5320000-0000-4000-8000-000000000091',
+    'session_type','CLASS','subject_id',c.subject_id,'billing_type','CLASS','cohort_label','Fictional Spring Shift',
+    'status','ACTIVE','schedule_type','CUSTOM','start_date',spring.switch_date,'end_date',spring.switch_date,
+    'effective_from',spring.switch_date,'timezone','Australia/Adelaide','custom_sessions',jsonb_build_array(
+      jsonb_build_object('date',spring.switch_date,'start_time','02:15','end_time','02:30'),
+      jsonb_build_object('date',spring.switch_date,'start_time','03:15','end_time','03:30'))))
+  from public.classes c cross join lateral (select make_date(extract(year from current_date)::integer+1,10,1) first_oct) oct
+    cross join lateral (select oct.first_oct+(7-extract(dow from oct.first_oct)::integer)%7 as switch_date) spring
+  where c.id='20000000-0000-0000-0000-000000000001'
+))$$,'PT422','The timetable times overlap after timezone conversion. Review the slots at /classes.',
+  'non-overlapping wall times cannot collapse into one active occurrence at a daylight-saving transition');
 
 select * from finish();
 rollback;

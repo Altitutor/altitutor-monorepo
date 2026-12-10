@@ -344,6 +344,131 @@ returns jsonb language sql set search_path = '' as $$
 $$;
 revoke all on function private.admin_agent_unbilled_absence_charge(public.sessions,uuid) from public, anon, authenticated, service_role;
 
+-- Apply the same live-Session rules for ordinary enrolment and approved changes.
+CREATE OR REPLACE FUNCTION public.sync_student_sessions_on_enrollment()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = public
+AS $function$
+DECLARE
+  sessions_affected INTEGER := 0;
+  previous_source TEXT := current_setting('app.sessions_student_assignment_source', TRUE);
+BEGIN
+  PERFORM set_config('app.sessions_student_assignment_source', 'class_student_sync', TRUE);
+  BEGIN
+    INSERT INTO public.sessions_students (id, session_id, student_id, created_by)
+    SELECT gen_random_uuid(), session.id, NEW.student_id, NEW.enrolled_by
+    FROM public.sessions session
+    WHERE session.class_id = NEW.class_id
+      AND session.start_at >= NEW.enrolled_at
+      AND (NEW.unenrolled_at IS NULL OR session.start_at < NEW.unenrolled_at)
+      AND session.status = 'ACTIVE' AND session.calendar_tombstone_until IS NULL AND session.deleted_at IS NULL
+    ON CONFLICT (session_id, student_id) DO NOTHING;
+    GET DIAGNOSTICS sessions_affected = ROW_COUNT;
+  EXCEPTION WHEN OTHERS THEN
+    PERFORM set_config('app.sessions_student_assignment_source', COALESCE(previous_source, ''), TRUE);
+    RAISE;
+  END;
+  PERFORM set_config('app.sessions_student_assignment_source', COALESCE(previous_source, ''), TRUE);
+  RAISE NOTICE 'Enrolled student % in % sessions starting from %', NEW.student_id, sessions_affected, NEW.enrolled_at;
+  RETURN NEW;
+END;
+$function$;
+
+
+CREATE OR REPLACE FUNCTION public.sync_student_sessions_on_unenrollment()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+AS $$
+DECLARE
+  v_assignment record;
+  v_previous_source text := current_setting('app.sessions_student_assignment_source', true);
+BEGIN
+  IF OLD.unenrolled_at IS NOT DISTINCT FROM NEW.unenrolled_at THEN RETURN NEW; END IF;
+  PERFORM set_config('app.sessions_student_assignment_source', 'class_student_sync', true);
+  IF NEW.unenrolled_at IS NOT NULL THEN
+    FOR v_assignment IN
+      SELECT ss.* FROM public.sessions_students ss
+      JOIN public.sessions s ON s.id = ss.session_id
+      WHERE ss.student_id = NEW.student_id AND s.class_id = NEW.class_id AND s.deleted_at IS NULL
+        AND s.start_at >= NEW.unenrolled_at AND s.start_at >= OLD.enrolled_at
+        AND (OLD.unenrolled_at IS NULL OR s.start_at < OLD.unenrolled_at)
+        AND NOT EXISTS (
+          SELECT 1 FROM public.classes_students other
+          WHERE other.id <> NEW.id AND other.student_id = NEW.student_id
+            AND other.class_id = NEW.class_id AND s.start_at >= other.enrolled_at
+            AND (other.unenrolled_at IS NULL OR s.start_at < other.unenrolled_at)
+        )
+      FOR UPDATE OF ss
+    LOOP
+      IF EXISTS (SELECT 1 FROM public.invoice_items WHERE sessions_students_id = v_assignment.id)
+        OR EXISTS (SELECT 1 FROM public.session_billing_adjustments WHERE sessions_students_id = v_assignment.id)
+        OR EXISTS (SELECT 1 FROM public.tutor_logs tl JOIN public.tutor_logs_student_attendance a ON a.tutor_log_id=tl.id WHERE tl.session_id=v_assignment.session_id AND a.student_id=NEW.student_id)
+        OR v_assignment.planned_absence
+        OR EXISTS (SELECT 1 FROM public.sessions_students WHERE rescheduled_sessions_students_id=v_assignment.id)
+      THEN
+        -- Existing replacement arrangements remain intact. Attendance still takes
+        -- precedence over credit treatment under the canonical billing policy.
+        IF NOT v_assignment.is_rescheduled THEN
+          UPDATE public.sessions_students SET
+            enrolment_absence_snapshot=COALESCE(enrolment_absence_snapshot,jsonb_build_object(
+              'enrolment_id', NEW.id,
+              'planned_absence', planned_absence,
+              'planned_absence_logged_at', planned_absence_logged_at,
+              'planned_absence_logged_by', planned_absence_logged_by,
+              'is_credited', is_credited, 'credited_at', credited_at, 'credited_by', credited_by
+            )),
+            planned_absence=true,
+            planned_absence_logged_at=now(), planned_absence_logged_by=NEW.unenrolled_by,
+            is_credited=true, credited_at=now(), credited_by=NEW.unenrolled_by
+          WHERE id=v_assignment.id;
+        END IF;
+        PERFORM public.enqueue_session_billing_adjustment(v_assignment.id,NEW.unenrolled_by,
+          'admin_discretion','Class enrolment ended before this session');
+      ELSE
+        DELETE FROM public.sessions_students WHERE id=v_assignment.id;
+      END IF;
+    END LOOP;
+  END IF;
+  -- Extending an end date restores missing assignments without overwriting
+  -- independently recorded absences, replacements or financial history.
+  IF OLD.unenrolled_at IS NOT NULL AND (NEW.unenrolled_at IS NULL OR NEW.unenrolled_at > OLD.unenrolled_at) THEN
+    FOR v_assignment IN
+      SELECT ss.* FROM public.sessions_students ss
+      JOIN public.sessions s ON s.id=ss.session_id
+      WHERE ss.student_id=NEW.student_id AND s.class_id=NEW.class_id
+        AND ss.enrolment_absence_snapshot->>'enrolment_id'=NEW.id::text
+        AND s.start_at >= GREATEST(NEW.enrolled_at,OLD.unenrolled_at)
+        AND (NEW.unenrolled_at IS NULL OR s.start_at < NEW.unenrolled_at)
+      FOR UPDATE OF ss
+    LOOP
+      UPDATE public.sessions_students SET
+        planned_absence=(enrolment_absence_snapshot->>'planned_absence')::boolean,
+        planned_absence_logged_at=(enrolment_absence_snapshot->>'planned_absence_logged_at')::timestamptz,
+        planned_absence_logged_by=(enrolment_absence_snapshot->>'planned_absence_logged_by')::uuid,
+        is_credited=(enrolment_absence_snapshot->>'is_credited')::boolean,
+        credited_at=(enrolment_absence_snapshot->>'credited_at')::timestamptz,
+        credited_by=(enrolment_absence_snapshot->>'credited_by')::uuid,
+        enrolment_absence_snapshot=NULL
+      WHERE id=v_assignment.id;
+      PERFORM public.enqueue_session_billing_adjustment(v_assignment.id,NEW.unenrolled_by,
+        'admin_discretion','Class enrolment end corrected to include this session');
+    END LOOP;
+    INSERT INTO public.sessions_students(id,session_id,student_id,created_by)
+    SELECT gen_random_uuid(),s.id,NEW.student_id,NEW.enrolled_by FROM public.sessions s
+    WHERE s.class_id=NEW.class_id AND s.status='ACTIVE' AND s.calendar_tombstone_until IS NULL AND s.deleted_at IS NULL
+      AND s.start_at >= GREATEST(NEW.enrolled_at,OLD.unenrolled_at)
+      AND (NEW.unenrolled_at IS NULL OR s.start_at < NEW.unenrolled_at)
+    ON CONFLICT(session_id,student_id) DO NOTHING;
+  END IF;
+  PERFORM set_config('app.sessions_student_assignment_source',COALESCE(v_previous_source,''),true);
+  RETURN NEW;
+EXCEPTION WHEN OTHERS THEN
+  PERFORM set_config('app.sessions_student_assignment_source',COALESCE(v_previous_source,''),true);
+  RAISE;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.sync_student_sessions_on_unenrollment() FROM PUBLIC, anon, authenticated, service_role;
+
 create function private.admin_agent_enrolment_review(p_tool text, p_class_id uuid, p_properties jsonb)
 returns jsonb language plpgsql set search_path = '' as $$
 declare
@@ -399,7 +524,7 @@ begin
         from public.tutor_logs tl join public.tutor_logs_student_attendance a on a.tutor_log_id = tl.id
         where tl.session_id = s.id and a.student_id = student.id
       ) att
-      where ss.student_id = student.id and s.class_id = class.id
+      where ss.student_id = student.id and s.class_id = class.id and s.deleted_at is null
         and s.start_at >= greatest(boundary, enrolment.enrolled_at)
         and not exists (
           select 1 from public.classes_students other where other.id <> enrolment.id and other.student_id = student.id
@@ -432,7 +557,7 @@ begin
     end loop;
     select jsonb_build_object('session', s.id, 'start_at', s.start_at) into retained
       from public.sessions_students ss join public.sessions s on s.id = ss.session_id
-      where s.class_id = class.id and ss.student_id = student.id and s.start_at < boundary
+      where s.class_id = class.id and ss.student_id = student.id and s.start_at < boundary and s.deleted_at is null
         and s.start_at >= enrolment.enrolled_at
       order by s.start_at desc, s.id limit 1;
   else
