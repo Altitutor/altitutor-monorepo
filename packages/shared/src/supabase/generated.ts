@@ -52781,6 +52781,10 @@ export type Database = {
         }
         Returns: Json
       }
+      undo_new_scheduled_class_enrolment: {
+        Args: { p_enrolment_id: string }
+        Returns: undefined
+      }
       undo_staff_absences: {
         Args: { logged_by_staff_id: string; operations: Json }
         Returns: Json
@@ -52801,10 +52805,7 @@ export type Database = {
         Args: { p_undo_id: string }
         Returns: undefined
       }
-      undo_student_subject: {
-        Args: { p_undo_id: string }
-        Returns: undefined
-      }
+      undo_student_subject: { Args: { p_undo_id: string }; Returns: undefined }
       update_tutor_log: {
         Args: {
           p_logged_for_staff_id: string

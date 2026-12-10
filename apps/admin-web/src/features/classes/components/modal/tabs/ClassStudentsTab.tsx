@@ -179,12 +179,24 @@ export function ClassStudentsTab({
 
   const handleEnroll = async (params: { studentId: string; classId: string; enrolledAt: Date; staffId: string }) => {
     try {
-      await classesApi.enrollStudent(params.classId, params.studentId, params.enrolledAt, params.staffId);
+      const enrolment = await classesApi.enrollStudent(params.classId, params.studentId, params.enrolledAt, params.staffId);
       await invalidateClassSurfaces(queryClient, params.classId);
       onStudentsUpdated?.();
       toast({
         title: 'Success',
         description: 'Student enrolled successfully.',
+        action: enrolment && isScheduledClassEnrolment(enrolment.enrolled_at) ? {
+          label: 'Undo',
+          onClick: () => {
+            void classesApi.undoNewScheduledEnrolment(enrolment.id).then(async () => {
+              await invalidateClassSurfaces(queryClient, params.classId);
+              onStudentsUpdated?.();
+              toast({ title: 'Enrolment undone' });
+            }).catch((error: unknown) => {
+              toast({ title: 'Could not undo enrolment', description: getErrorMessage(error), variant: 'destructive' });
+            });
+          },
+        } : undefined,
       });
     } catch (err) {
       console.error('Failed to enroll student:', err);

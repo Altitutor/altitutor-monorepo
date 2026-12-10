@@ -190,6 +190,7 @@ export function ClassesTab({
     staffId: string;
   }) => {
     const replacingClassId = scheduledReplacementClassId;
+    let enrolment: Tables<'classes_students'> | undefined;
     try {
       if (replacingClassId) {
         await classesApi.replaceScheduledEnrolment({
@@ -201,8 +202,9 @@ export function ClassesTab({
         });
         setScheduledReplacementClassId(null);
       } else {
-        await classesApi.enrollStudent(params.classId, params.studentId, params.enrolledAt, params.staffId);
+        enrolment = await classesApi.enrollStudent(params.classId, params.studentId, params.enrolledAt, params.staffId);
       }
+      const undoId = enrolment && isScheduledClassEnrolment(enrolment.enrolled_at) ? enrolment.id : undefined;
       await invalidateStudentClassSurfaces(queryClient, student.id);
       onStudentUpdated?.();
       toast({
@@ -210,6 +212,18 @@ export function ClassesTab({
         description: replacingClassId
           ? 'Student moved to the new class.'
           : 'Student enrolled successfully.',
+        action: undoId ? {
+          label: 'Undo',
+          onClick: () => {
+            void classesApi.undoNewScheduledEnrolment(undoId).then(async () => {
+              await invalidateStudentClassSurfaces(queryClient, params.studentId);
+              onStudentUpdated?.();
+              toast({ title: 'Enrolment undone' });
+            }).catch((error: unknown) => {
+              toast({ title: 'Could not undo enrolment', description: getErrorMessage(error), variant: 'destructive' });
+            });
+          },
+        } : undefined,
       });
     } catch (err) {
       console.error('Failed to enroll student:', err);

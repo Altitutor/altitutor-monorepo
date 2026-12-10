@@ -1112,6 +1112,13 @@ export const classesApi = {
     }
   },
 
+  undoNewScheduledEnrolment: async (enrolmentId: string) => {
+    const { error } = await getSupabaseClient().rpc('undo_new_scheduled_class_enrolment', {
+      p_enrolment_id: enrolmentId,
+    });
+    if (error) throw error;
+  },
+
   /**
    * Delete an enrolment that has not started, including its future lesson assignments.
    */

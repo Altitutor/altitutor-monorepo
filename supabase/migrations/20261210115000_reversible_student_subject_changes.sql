@@ -55,6 +55,13 @@ BEGIN
   END IF;
 
   IF membership IS NULL AND access IS NULL THEN RETURN NULL; END IF;
+  IF EXISTS (
+    SELECT 1 FROM public.onboarding_journeys
+    WHERE student_id = p_student_id AND closed_at >= transaction_timestamp()
+  ) THEN
+    DELETE FROM private.student_subject_undo WHERE student_id = p_student_id AND subject_id = p_subject_id;
+    RETURN NULL;
+  END IF;
 
   INSERT INTO private.student_subject_undo
     (actor_id, student_id, subject_id, added, subject_membership, manual_access)
@@ -85,6 +92,13 @@ BEGIN
   SELECT * INTO receipt FROM private.student_subject_undo WHERE id = p_undo_id AND actor_id = actor FOR UPDATE;
   IF NOT FOUND OR receipt.changed_at < statement_timestamp() - interval '10 minutes' THEN
     RAISE EXCEPTION 'This subject change can no longer be undone' USING ERRCODE = '22023';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM public.onboarding_journeys journey
+    WHERE journey.student_id = receipt.student_id AND journey.closed_at >= receipt.changed_at
+  ) THEN
+    RAISE EXCEPTION 'The onboarding journey has closed since this action' USING ERRCODE = '22023';
   END IF;
 
   IF receipt.added THEN

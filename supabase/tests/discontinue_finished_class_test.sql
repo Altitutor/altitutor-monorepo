@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(15);
+SELECT plan(17);
 
 INSERT INTO public.students (id, first_name, last_name, status) VALUES
   ('f5290000-0000-4000-8000-000000000011', 'Alex', 'Class Closeout', 'ACTIVE'),
@@ -94,6 +94,17 @@ SELECT is((SELECT active_at FROM public.students WHERE id = 'f5290000-0000-4000-
   '2026-01-20T00:00:00Z'::timestamptz, 'undo preserves the original activation timestamp');
 SELECT ok((SELECT discontinued_at IS NULL AND discontinued_by IS NULL FROM public.students
   WHERE id = 'f5290000-0000-4000-8000-000000000011'), 'undo removes the accidental discontinuation from reporting');
+CREATE TEMP TABLE scheduled_enrolment AS
+SELECT public.enroll_student_in_class(
+  'f5290000-0000-4000-8000-000000000022',
+  'f5290000-0000-4000-8000-000000000011',
+  now() + interval '2 days',
+  '00000000-0000-0000-0000-000000000001'
+) AS id;
+SELECT lives_ok($$SELECT public.undo_new_scheduled_class_enrolment(id) FROM scheduled_enrolment$$,
+  'the staff member can undo the exact scheduled enrolment before the first lesson');
+SELECT ok(NOT EXISTS (SELECT 1 FROM public.classes_students WHERE id = (SELECT id FROM scheduled_enrolment)),
+  'undo removes the scheduled enrolment');
 RESET ROLE;
 SELECT ok(NOT EXISTS (SELECT 1 FROM public.domain_events
   WHERE event_name = 'student.reactivated' AND subject_id = 'f5290000-0000-4000-8000-000000000011'),

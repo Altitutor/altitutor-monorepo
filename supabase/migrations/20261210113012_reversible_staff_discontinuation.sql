@@ -27,7 +27,8 @@ BEGIN
   v_enrolments jsonb;
   v_previous_active_at timestamptz;
   v_previous_discontinued_at timestamptz;
-  v_previous_discontinued_by uuid;$patch$);
+  v_previous_discontinued_by uuid;
+  v_had_open_onboarding boolean;$patch$);
   IF updated_definition = definition THEN RAISE EXCEPTION 'Discontinuation declarations changed'; END IF;
   definition := updated_definition;
 
@@ -39,6 +40,9 @@ BEGIN
 
   updated_definition := replace(definition, '  UPDATE public.classes_students
   SET unenrolled_at = v_now', $patch$
+  SELECT EXISTS (
+    SELECT 1 FROM public.onboarding_journeys WHERE student_id = p_student_id AND closed_at IS NULL
+  ) INTO v_had_open_onboarding;
   SELECT COALESCE(jsonb_agg(to_jsonb(enrolment)), '[]'::jsonb) INTO v_enrolments
   FROM (
     SELECT id, unenrolled_at, unenrolled_by
@@ -62,7 +66,7 @@ $old$, $patch$
   WHERE id = p_student_id
   RETURNING updated_at INTO v_updated_at;
 
-  IF p_discontinued_by IS NOT NULL THEN
+  IF p_discontinued_by IS NOT NULL AND NOT v_had_open_onboarding THEN
     INSERT INTO private.student_discontinuation_undo (
       student_id, actor_id, previous_status, previous_active_at, previous_discontinued_at,
       previous_discontinued_by, change_at, student_updated_at, enrolments
@@ -107,6 +111,13 @@ BEGIN
       OR student.deleted_at IS NOT NULL OR student.status IS DISTINCT FROM 'DISCONTINUED'
       OR student.updated_at IS DISTINCT FROM receipt.student_updated_at THEN
     RAISE EXCEPTION 'The student changed or the undo window expired' USING ERRCODE = '22023';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM public.onboarding_journeys journey
+    WHERE journey.student_id = receipt.student_id AND journey.closed_at >= receipt.change_at
+  ) THEN
+    RAISE EXCEPTION 'The onboarding journey has closed since this action' USING ERRCODE = '22023';
   END IF;
 
   PERFORM 1
