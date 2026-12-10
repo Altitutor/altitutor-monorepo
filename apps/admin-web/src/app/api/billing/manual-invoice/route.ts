@@ -99,13 +99,15 @@ export async function POST(request: NextRequest) {
         .select('id, status, invoice_pdf, hosted_invoice_url').eq('id', existing.data.invoice_id)
         .is('deleted_at', null).single();
       if (error) throw error;
+      const request = manualInvoiceRequest.safeParse(existing.data.request);
       return NextResponse.json({
         invoiceId: invoice.id,
         status: invoice.status,
         invoicePdf: invoice.invoice_pdf,
         hostedInvoiceUrl: invoice.hosted_invoice_url,
-        paymentWarning: null,
-        emailWarning: null,
+        paymentWarning: request.data?.collection === 'charge_automatically' && invoice.status !== 'paid'
+          ? 'Check the saved card payment in Stripe. The invoice was issued.' : null,
+        emailWarning: 'Check invoice email delivery before sending another copy.',
       });
     }
     const invoiceRequest = resume.success ? manualInvoiceRequest.parse(existing.data?.request) : parsed.data;

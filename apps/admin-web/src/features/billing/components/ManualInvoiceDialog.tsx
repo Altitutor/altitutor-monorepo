@@ -59,6 +59,17 @@ const savedCardLabel = (paymentMethod: BillingDetails['paymentMethod'] | undefin
 const centsOf = (value: string) => /^(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(value.trim())
   ? Math.round(Number(value) * 100) : NaN;
 
+function pendingInvoices(storageKey: string) {
+  try {
+    return Object.keys(localStorage).filter((key) => key.startsWith(storageKey)).flatMap((key) => {
+      const studentId = localStorage.getItem(key);
+      return studentId ? [{ id: key.slice(storageKey.length), studentId }] : [];
+    });
+  } catch {
+    return [];
+  }
+}
+
 function ManualInvoiceEditor({ onClose, storageKey }: { onClose: () => void; storageKey: string }) {
   const queryClient = useQueryClient();
   const [studentSearch, setStudentSearch] = useState('');
@@ -71,13 +82,7 @@ function ManualInvoiceEditor({ onClose, storageKey }: { onClose: () => void; sto
   const [ccText, setCcText] = useState('');
   const [memo, setMemo] = useState('');
   const [confirmDiscard, setConfirmDiscard] = useState(false);
-  const [resume, setResume] = useState<{ id: string; studentId: string } | null>(() => {
-    try {
-      const key = Object.keys(localStorage).find((key) => key.startsWith(storageKey));
-      const studentId = key && localStorage.getItem(key);
-      return key && studentId ? { id: key.slice(storageKey.length), studentId } : null;
-    } catch { return null; }
-  });
+  const [resume, setResume] = useState<{ id: string; studentId: string } | null>(() => pendingInvoices(storageKey)[0] ?? null);
   const [canCancelUnstarted, setCanCancelUnstarted] = useState(false);
   const [review, setReview] = useState<ManualInvoiceRequest | null>(null);
   const [error, setError] = useState('');
@@ -143,6 +148,14 @@ function ManualInvoiceEditor({ onClose, storageKey }: { onClose: () => void; sto
 
   function reviewInvoice() {
     if (!student || !details.data?.linked) return;
+    const pending = pendingInvoices(storageKey).find((operation) => operation.studentId === student.id);
+    if (pending) {
+      setError('Check the existing request for this student before issuing another invoice.');
+      setCanCancelUnstarted(false);
+      setUncertain(true);
+      setResume(pending);
+      return;
+    }
     const parsed = manualInvoiceRequest.safeParse({
       id: crypto.randomUUID(),
       studentId: student.id,
@@ -262,6 +275,12 @@ function ManualInvoiceEditor({ onClose, storageKey }: { onClose: () => void; sto
                 {canCancelUnstarted && <Button variant="outline" disabled={submitting} onClick={() => void cancelUnstarted()}>
                   Cancel unstarted request
                 </Button>}
+                <Button variant="outline" disabled={submitting} onClick={() => {
+                  setResume(null);
+                  setCanCancelUnstarted(false);
+                  setUncertain(false);
+                  setError('');
+                }}>Create invoice for another student</Button>
                 <Button disabled={submitting} onClick={() => void issueInvoice()}>
                   {submitting ? 'Checking invoice…' : 'Retry invoice'}
                 </Button>
@@ -298,6 +317,13 @@ function ManualInvoiceEditor({ onClose, storageKey }: { onClose: () => void; sto
               <div className="space-y-2 text-sm">
                 <p>Check the outcome or resume the original invoice request.</p>
                 <p>Request reference <code>{resume.id}</code></p>
+                {pendingInvoices(storageKey).filter((operation) => operation.id !== resume.id).map((operation) => (
+                  <Button key={operation.id} type="button" variant="outline" disabled={submitting} onClick={() => {
+                    setResume(operation);
+                    setCanCancelUnstarted(false);
+                    setError('');
+                  }}>Check request {operation.id.slice(0, 8)}</Button>
+                ))}
               </div>
             ) : review ? (
               <div className="space-y-2 text-sm">
