@@ -208,7 +208,7 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
   const skillIds = [...new Set(data.flatMap(({ skill_revision_ids }) => skill_revision_ids))];
   const [billing, skillResult] = await Promise.all([
     adjustmentIds.length > 0 ? client.from('session_billing_adjustments')
-      .select('id,status,kind,last_error, sessions_students!session_billing_adjustments_sessions_students_id_fkey(session_id), invoice_items!session_billing_adjustments_source_invoice_item_id_fkey(invoice_id)')
+      .select('id,status,kind,last_error, sessions_students!session_billing_adjustments_sessions_students_id_fkey(session_id), invoice_items!session_billing_adjustments_source_invoice_item_id_fkey(invoice_id), issued_lines:invoice_items!invoice_items_billing_adjustment_id_fkey(invoice_id,line_kind,deleted_at)')
       .in('id', adjustmentIds) : null,
     skillIds.length > 0 ? client.from('workspace_skill_revisions').select('id,title,document_revision,document_id').in('id', skillIds) : null,
   ]);
@@ -289,7 +289,9 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
     const statuses = savedAdjustments.map((id) => billingRows.get(id)?.status);
     const billingAdjustments = savedAdjustments.map((id) => {
       const adjustment = billingRows.get(id);
-      const invoiceId = adjustment?.invoice_items?.invoice_id;
+      const invoiceId = adjustment?.invoice_items?.invoice_id ?? adjustment?.issued_lines?.find(
+        (line) => !line.deleted_at && line.line_kind === 'session_charge',
+      )?.invoice_id;
       const sessionId = adjustment?.sessions_students?.session_id;
       const state = adjustment?.status;
       return {

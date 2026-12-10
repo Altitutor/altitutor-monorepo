@@ -533,7 +533,7 @@ END;
 $function$;
 
 -- Resource, Workbook and published Files access follow the same effective Class interval.
-CREATE OR REPLACE VIEW public.vstudent_my_subject_access
+CREATE OR REPLACE VIEW public.vstudent_online_subject_access
 WITH (security_invoker = false)
 AS
 SELECT DISTINCT
@@ -565,7 +565,7 @@ SELECT DISTINCT
 FROM public.students_online_access_manual m
 WHERE m.student_id = (SELECT public.current_student_id());
 
-GRANT SELECT ON public.vstudent_my_subject_access TO authenticated;
+GRANT SELECT ON public.vstudent_online_subject_access TO authenticated;
 
-COMMENT ON VIEW public.vstudent_my_subject_access IS
+COMMENT ON VIEW public.vstudent_online_subject_access IS
   'Per-subject resource access: class enrollment, subscription (trialing/active/past_due), or admin manual access.';

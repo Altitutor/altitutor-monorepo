@@ -63,6 +63,51 @@ export function useSendMessage() {
         .eq('user_id', user?.id || '')
         .maybeSingle();
 
+      const draftActor = args.draftActor;
+      const attachments = args.attachments?.map(att => ({
+        storage_url: att.storageUrl,
+        filename: att.filename,
+        mime_type: att.mimeType,
+        size_bytes: att.sizeBytes,
+      })) ?? [];
+      const queueDraft = async (body: string, primary: boolean, routing?: {
+        conversationId: string; fromNumber: string | null;
+      }) => {
+        if (!draftActor) throw new Error('The draft operator is unavailable.');
+        const conversationId = routing?.conversationId ?? args.conversationId;
+        const { data, error } = await supabase.rpc('queue_admin_agent_draft_text', {
+          p_recipient: args.draftRecipient ?? null,
+          p_actor: draftActor,
+          p_message: {
+            body,
+            sender_id: args.selectedSenderId,
+            to_number_e164: args.groupChatId ?? args.destinationAddress ?? null,
+            conversation_id: conversationId ?? null,
+            from_number_e164: routing?.fromNumber ?? null,
+            ...(primary && {
+              resent_from_message_id: args.resentFromMessageId ?? null,
+              ...(args.onboarding && { onboarding_journey_id: args.onboarding.journeyId, onboarding_purpose: args.onboarding.purpose }),
+            }),
+          },
+          p_scheduled_at: args.scheduledAt,
+          p_message_id: primary ? args.sendRequestIds?.message : args.sendRequestIds?.linkCopy,
+          p_attachments: primary ? attachments : undefined,
+          p_recover_only: !routing,
+        });
+        if (error?.code === 'PT409') throw new Error('The recipient changed. Ask Alti Agent to prepare a fresh draft.');
+        if (error) throw error;
+        return data;
+      };
+      const savedOriginal = draftActor ? await queueDraft(args.body, true) : null;
+      const savedCopy = draftActor && args.linkCopyBody ? await queueDraft(args.linkCopyBody, false) : null;
+      const recoverReceipt = async (messageId: string, incompleteCopy = false) => {
+        const { data, error } = await supabase.from('messages').select('conversation_id,status').eq('id', messageId).single();
+        if (error) throw error;
+        return { messageId, conversationId: data.conversation_id, messageStatus: data.status,
+          ...(incompleteCopy ? { linkCopyFailed: true } : {}) };
+      };
+      if (savedOriginal && (!args.linkCopyBody || savedCopy)) return recoverReceipt(savedOriginal);
+
       const addresses = args.contactId && !args.groupChatId
         ? await fetchContactMessagingAddresses(args.contactId)
         : null;
@@ -75,11 +120,13 @@ export function useSendMessage() {
         .maybeSingle();
 
       if (!sender) {
+        if (savedOriginal) return recoverReceipt(savedOriginal, true);
         throw new Error('Selected sender not found');
       }
 
       if (args.destinationAddress && args.destinationAddress !== addresses?.phone
         && !(sender.provider === 'IMESSAGE' && args.destinationAddress === addresses?.email)) {
+        if (savedOriginal) return recoverReceipt(savedOriginal, true);
         throw new Error('Selected destination is not available for this contact and sender');
       }
       const toNumber = outboundMessageDestination({
@@ -90,6 +137,7 @@ export function useSendMessage() {
         provider: sender.provider,
       });
       if (!toNumber) {
+        if (savedOriginal) return recoverReceipt(savedOriginal, true);
         if (addresses?.email && !addresses.phone && !args.groupChatId && sender.provider !== 'IMESSAGE') {
           throw new Error('This contact can only be reached by iMessage email. Select the iMessage number.');
         }
@@ -123,39 +171,18 @@ export function useSendMessage() {
         from_number_e164: sender.sender_type === 'PHONE' ? sender.phone_e164 : null,
         to_number_e164: toNumber,
       } as const;
-      const attachments = args.attachments?.map(att => ({
-        storage_url: att.storageUrl,
-        filename: att.filename,
-        mime_type: att.mimeType,
-        size_bytes: att.sizeBytes,
-      })) ?? [];
-
-      const draftActor = args.draftActor;
       const message = {
         ...outboundMessage,
         body: args.body,
         resent_from_message_id: args.resentFromMessageId ?? null,
         ...(args.onboarding ? { onboarding_journey_id: args.onboarding.journeyId, onboarding_purpose: args.onboarding.purpose } : {}),
       };
-      const queueDraft = async (body: string, includeAttachments: boolean) => {
-        if (!draftActor) throw new Error('The draft operator is unavailable.');
-        const { data, error } = await supabase.rpc('queue_admin_agent_draft_text', {
-          p_recipient: args.draftRecipient ?? null,
-          p_actor: draftActor,
-          p_message: includeAttachments ? { ...message, body } : { ...outboundMessage, body },
-          p_scheduled_at: args.scheduledAt,
-          p_message_id: includeAttachments ? args.sendRequestIds?.message : args.sendRequestIds?.linkCopy,
-          p_attachments: includeAttachments ? attachments : undefined,
-        });
-        if (error?.code === 'PT409') throw new Error('The recipient changed. Ask Alti Agent to prepare a fresh draft.');
-        if (error) throw error;
-        return data;
-      };
 
       const scheduleAt = args.scheduledAt;
       if (scheduleAt) {
         const schedule = async (body: string, includeAttachments: boolean) => {
-          if (draftActor) return queueDraft(body, includeAttachments);
+          if (draftActor) return (includeAttachments ? savedOriginal : savedCopy) ??
+            queueDraft(body, includeAttachments, { conversationId, fromNumber: outboundMessage.from_number_e164 });
           const { data, error } = await supabase.rpc('create_scheduled_admin_text', {
             p_message_id: includeAttachments ? args.sendRequestIds?.message : args.sendRequestIds?.linkCopy,
             p_conversation_id: conversationId,
@@ -179,6 +206,8 @@ export function useSendMessage() {
           await schedule(args.linkCopyBody, false);
           return result;
         } catch (error) {
+          if (savedOriginal && error instanceof Error &&
+            error.message === 'The recipient changed. Ask Alti Agent to prepare a fresh draft.') return recoverReceipt(savedOriginal, true);
           if (draftActor) throw error;
           console.error('[useSendMessage] Could not schedule link copy', error);
           return { ...result, linkCopyFailed: true };
@@ -186,7 +215,8 @@ export function useSendMessage() {
       }
 
       const queue = async (body: string, primary: boolean) => {
-        if (draftActor) return queueDraft(body, primary);
+        if (draftActor) return (primary ? savedOriginal : savedCopy) ??
+          queueDraft(body, primary, { conversationId, fromNumber: outboundMessage.from_number_e164 });
         const { data, error } = await supabase.from('messages')
           .insert(primary ? { ...message, body } : { ...outboundMessage, body }).select('id').single();
         if (error) throw error;
@@ -233,6 +263,8 @@ export function useSendMessage() {
         dispatch(copyId);
         return result;
       } catch (error) {
+        if (savedOriginal && error instanceof Error &&
+          error.message === 'The recipient changed. Ask Alti Agent to prepare a fresh draft.') return recoverReceipt(savedOriginal, true);
         if (draftActor) throw error;
         // The original is already queued. Report the copy failure separately.
         console.error('[useSendMessage] Could not queue link copy', error);

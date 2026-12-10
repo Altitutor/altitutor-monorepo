@@ -43,6 +43,7 @@ import {
 } from '@/features/messages/types';
 import { GroupConversationActions } from '@/features/messages/imessage/GroupConversationActions';
 import {
+  usePendingAgentDraftAttempt,
   currentMessageDraftKey,
   getMessagingDraftKey,
   useMessagingListFilters,
@@ -99,6 +100,7 @@ export function MessagesView() {
       : { kind: "contact", contactId: activeContactId },
   );
 
+  const pendingDraftSend = usePendingAgentDraftAttempt(draftKey, draftActor);
   const { data: conversationsByContact } = useConversationList(
     selectedOwnedNumberId,
   );
@@ -155,7 +157,7 @@ export function MessagesView() {
           `
           id,
           phone_e164, email,
-          contact_type,
+          contact_type, retired_at, is_opted_out,
           students (id, first_name, last_name),
           parents (id, first_name, last_name, parents_students (students (id, first_name, last_name))),
           staff (id, first_name, last_name, role)
@@ -290,6 +292,10 @@ export function MessagesView() {
   }
 
   const linkedEntity = linkedConversationEntity(activeContact);
+  const recoveringHistoricalDraft = Boolean(pendingDraftSend && activeContact &&
+    (activeContact.retired_at || activeContact.is_opted_out ||
+      ![activeContact.phone_e164, activeContact.email?.toLowerCase()].includes(pendingDraftSend.destinationAddress)));
+
   const latestForSuggestion = activeGroupId ? listedGroup?.latestMessage : activeAggregated?.latestMessage;
   const quickReplyThread: QuickReplyThread | null = latestForSuggestion && (activeGroupId || activeContactId)
     ? {
@@ -527,7 +533,7 @@ export function MessagesView() {
         }
         thread={showConversation && (
           <div className="flex-1 flex flex-col min-h-0">
-            {linkedEntity && activeContactId && !targetMessageId ? (
+            {linkedEntity && activeContactId && !targetMessageId && !recoveringHistoricalDraft ? (
               <EntityCommunicationPanel
                 key={`${linkedEntity.type}:${linkedEntity.id}:${activeContactId}`}
                 entityType={linkedEntity.type}

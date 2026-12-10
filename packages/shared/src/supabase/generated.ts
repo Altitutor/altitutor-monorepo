@@ -51113,6 +51113,7 @@ export type Database = {
           p_message: Json
           p_message_id?: string
           p_recipient: Json
+          p_recover_only?: boolean
           p_scheduled_at?: string
         }
         Returns: string

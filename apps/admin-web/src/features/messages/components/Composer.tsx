@@ -363,7 +363,9 @@ export function Composer({
       clearAll();
       setSendLinkCopy(false);
       setScheduledAt(null);
-      if (sendAt) {
+      if ('messageStatus' in result && typeof result.messageStatus === 'string' && result.messageStatus !== 'SCHEDULED') {
+        toast({ title: 'Saved text recovered', description: 'Status: ' + result.messageStatus.toLowerCase() });
+      } else if (sendAt) {
         toast({ title: 'Text scheduled', description: formatScheduledTextTime(sendAt) + ' Adelaide time' });
       }
       if ('linkCopyFailed' in result) {

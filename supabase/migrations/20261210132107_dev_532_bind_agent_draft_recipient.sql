@@ -7,7 +7,7 @@ alter table public.messages add column admin_agent_draft_recipient jsonb;
 -- lock until its recipient has been verified and the message has been saved.
 create function public.queue_admin_agent_draft_text(
   p_recipient jsonb, p_message jsonb, p_actor uuid, p_scheduled_at timestamptz default null,
-  p_message_id uuid default gen_random_uuid(), p_attachments jsonb default '[]'
+  p_message_id uuid default gen_random_uuid(), p_attachments jsonb default '[]', p_recover_only boolean default false
 )
 returns uuid language plpgsql security invoker set search_path = '' as $$
 declare
@@ -20,6 +20,8 @@ declare
   destination text := p_message->>'to_number_e164';
   message_id uuid;
   existing public.messages;
+  expected_sender uuid;
+  expected_recipient jsonb;
 begin
   if creator_id is null or not (select public.is_adminstaff_active())
     or p_actor is distinct from (select auth.uid())
@@ -30,55 +32,66 @@ begin
   if jsonb_typeof(p_attachments) is distinct from 'array' then
     raise exception 'Attachments must be an array.' using errcode='22023';
   end if;
-  if p_recipient is null then
-    select jsonb_build_object('groupChatId',c.group_chat_id,'senderId',sender.id) into dispatch_recipient
-    from public.conversations c join public.owned_numbers sender on sender.id=c.owned_number_id
-    where c.id=draft_conversation_id and c.is_group_chat and c.group_chat_id=destination and sender.provider='IMESSAGE'
-    for no key update of c for share of sender;
-    if not found then
-      raise exception 'The recipient changed. Ask Alti Agent to prepare a fresh draft.' using errcode='PT409';
+  loop
+    -- Recover the exact saved attempt even if it is now past its schedule.
+    select * into existing from public.messages where id=p_message_id;
+    if found then
+      select coalesce((p_message->>'sender_id')::uuid,c.owned_number_id) into expected_sender
+      from public.conversations c where c.id=existing.conversation_id;
+      expected_recipient := case when p_recipient is null
+        then jsonb_build_object('groupChatId',destination,'senderId',expected_sender)
+        else p_recipient || jsonb_build_object('senderId',expected_sender) end;
+      if existing.created_by_staff_id is distinct from creator_id
+        or (draft_conversation_id is not null and existing.conversation_id is distinct from draft_conversation_id)
+        or existing.scheduled_at is distinct from p_scheduled_at
+        or existing.body is distinct from p_message->>'body'
+        or existing.to_number_e164 is distinct from destination
+        or existing.resent_from_message_id is distinct from (p_message->>'resent_from_message_id')::uuid
+        or existing.onboarding_journey_id is distinct from (p_message->>'onboarding_journey_id')::uuid
+        or existing.onboarding_purpose is distinct from p_message->>'onboarding_purpose'
+        or existing.admin_agent_draft_recipient is distinct from expected_recipient
+        or array(select jsonb_build_array(a.storage_url,a.filename,a.mime_type,a.size_bytes)
+          from public.message_attachments a where a.message_id=existing.id order by 1)
+        is distinct from array(select jsonb_build_array(a.storage_url,a.filename,a.mime_type,a.size_bytes)
+          from jsonb_to_recordset(p_attachments) as a(storage_url text,filename text,mime_type text,size_bytes bigint)
+          order by 1) then
+        raise exception 'This message request was already used for a different text.' using errcode='23505';
+      end if;
+      return existing.id;
     end if;
-  else
-    select * into recipient from public.contacts
-    where id=(p_recipient->>'contactId')::uuid and retired_at is null and not is_opted_out for share;
-    if not found or jsonb_build_object('contactId',recipient.id,'studentId',recipient.student_id,
-      'parentId',recipient.parent_id,'staffId',recipient.staff_id) is distinct from p_recipient then
-      raise exception 'The recipient changed. Ask Alti Agent to prepare a fresh draft.' using errcode='PT409';
+
+    if p_recover_only then return null; end if;
+    exit when dispatch_recipient is not null;
+
+    if p_recipient is null then
+      select jsonb_build_object('groupChatId',c.group_chat_id,'senderId',sender.id) into dispatch_recipient
+      from public.conversations c join public.owned_numbers sender on sender.id=c.owned_number_id
+      where c.id=draft_conversation_id and c.is_group_chat and c.group_chat_id=destination and sender.provider='IMESSAGE'
+        and (p_message->>'sender_id' is null or sender.id=(p_message->>'sender_id')::uuid)
+      for no key update of c for share of sender;
+      if not found then
+        raise exception 'The recipient changed. Ask Alti Agent to prepare a fresh draft.' using errcode='PT409';
+      end if;
+    else
+      select * into recipient from public.contacts
+      where id=(p_recipient->>'contactId')::uuid and retired_at is null and not is_opted_out for share;
+      if not found or jsonb_build_object('contactId',recipient.id,'studentId',recipient.student_id,
+        'parentId',recipient.parent_id,'staffId',recipient.staff_id) is distinct from p_recipient then
+        raise exception 'The recipient changed. Ask Alti Agent to prepare a fresh draft.' using errcode='PT409';
+      end if;
+      select sender.provider, sender.id into sender_provider, sender_id from public.conversations conversation
+      join public.owned_numbers sender on sender.id=conversation.owned_number_id
+      where conversation.id=draft_conversation_id and conversation.contact_id=recipient.id and not conversation.is_group_chat
+        and (p_message->>'sender_id' is null or sender.id=(p_message->>'sender_id')::uuid)
+      for no key update of conversation for share of sender;
+      if not found or (destination=recipient.phone_e164 or
+        (sender_provider='IMESSAGE' and lower(destination)=lower(btrim(recipient.email)))) is not true then
+        raise exception 'The recipient changed. Ask Alti Agent to prepare a fresh draft.' using errcode='PT409';
+      end if;
+      dispatch_recipient := p_recipient || jsonb_build_object('senderId',sender_id);
     end if;
-    select sender.provider, sender.id into sender_provider, sender_id from public.conversations conversation
-    join public.owned_numbers sender on sender.id=conversation.owned_number_id
-    where conversation.id=draft_conversation_id and conversation.contact_id=recipient.id and not conversation.is_group_chat
-    for no key update of conversation for share of sender;
-    if not found or (destination=recipient.phone_e164 or
-      (sender_provider='IMESSAGE' and lower(destination)=lower(btrim(recipient.email)))) is not true then
-      raise exception 'The recipient changed. Ask Alti Agent to prepare a fresh draft.' using errcode='PT409';
-    end if;
-    dispatch_recipient := p_recipient || jsonb_build_object('senderId',sender_id);
-  end if;
-  -- Recover the exact saved attempt even if it is now past its schedule.
-  select * into existing from public.messages where id=p_message_id;
-  if found then
-    if existing.created_by_staff_id is distinct from creator_id
-      or existing.conversation_id is distinct from draft_conversation_id
-      or existing.scheduled_at is distinct from p_scheduled_at
-      or existing.body is distinct from p_message->>'body'
-      or existing.to_number_e164 is distinct from destination
-      or existing.resent_from_message_id is distinct from (p_message->>'resent_from_message_id')::uuid
-      or existing.onboarding_journey_id is distinct from (p_message->>'onboarding_journey_id')::uuid
-      or existing.onboarding_purpose is distinct from p_message->>'onboarding_purpose'
-      or existing.admin_agent_draft_recipient is distinct from dispatch_recipient
-      or array(select jsonb_build_array(a.storage_url,a.filename,a.mime_type,a.size_bytes)
-        from public.message_attachments a where a.message_id=existing.id order by 1)
-      is distinct from array(select jsonb_build_array(a.storage_url,a.filename,a.mime_type,a.size_bytes)
-        from jsonb_to_recordset(p_attachments) as a(storage_url text,filename text,mime_type text,size_bytes bigint)
-        order by 1) then
-      raise exception 'This message request was already used for a different text.' using errcode='23505';
-    end if;
-    if existing.status='CANCELED' then
-      raise exception 'This scheduled text was already canceled.' using errcode='22023';
-    end if;
-    return existing.id;
-  end if;
+    -- Check again after acquiring the native conversation lock.
+  end loop;
 
   if p_scheduled_at is not null then
     message_id := public.create_scheduled_admin_text(draft_conversation_id,p_message->>'body',destination,p_scheduled_at,
@@ -104,8 +117,8 @@ begin
   return message_id;
 end;
 $$;
-revoke all on function public.queue_admin_agent_draft_text(jsonb,jsonb,uuid,timestamptz,uuid,jsonb) from public, anon;
-grant execute on function public.queue_admin_agent_draft_text(jsonb,jsonb,uuid,timestamptz,uuid,jsonb) to authenticated;
+revoke all on function public.queue_admin_agent_draft_text(jsonb,jsonb,uuid,timestamptz,uuid,jsonb,boolean) from public, anon;
+grant execute on function public.queue_admin_agent_draft_text(jsonb,jsonb,uuid,timestamptz,uuid,jsonb,boolean) to authenticated;
 
 create function private.admin_agent_draft_recipient_current(
   p_recipient jsonb, p_conversation uuid, p_destination text, p_provider text
@@ -396,5 +409,77 @@ BEGIN
     END AS address
   ) recipient
   WHERE u.rejection IS NULL;
+END;
+$$;
+
+-- The existing scheduler also picks up confirmed Agent Twilio texts when the
+-- initial browser dispatch never reached Edge. The worker still claims each ID once.
+create index messages_admin_agent_dispatch_due on public.messages (created_at,id)
+  where status='QUEUED' and scheduled_at is null and admin_agent_draft_recipient is not null;
+
+CREATE OR REPLACE FUNCTION private.dispatch_scheduled_admin_texts() RETURNS void
+LANGUAGE plpgsql SET search_path = '' AS $$
+DECLARE
+  endpoint text;
+  dispatch_secret text;
+  failures jsonb;
+BEGIN
+  -- pg_net reports outcomes asynchronously. Keep request IDs so a successful
+  -- enqueue cannot hide a rejected or timed-out dispatch.
+  WITH completed AS (
+    DELETE FROM private.scheduled_text_dispatch_requests AS request
+    WHERE request.requested_at < now() - interval '5 minutes'
+       OR EXISTS (SELECT 1 FROM net._http_response AS response WHERE response.id = request.request_id)
+    RETURNING request_id
+  )
+  SELECT jsonb_object_agg(outcome, failures_by_outcome) INTO failures
+  FROM (
+    SELECT CASE WHEN response.timed_out THEN 'timeout'
+             ELSE coalesce(response.status_code::text, 'no_response') END AS outcome,
+           count(*) AS failures_by_outcome
+    FROM completed
+    LEFT JOIN net._http_response AS response ON response.id = completed.request_id
+    WHERE response.status_code IS NULL OR response.status_code NOT BETWEEN 200 AND 299
+       OR response.timed_out
+    GROUP BY 1
+  ) AS unsuccessful;
+  IF failures IS NOT NULL THEN
+    RAISE WARNING 'Scheduled admin text dispatch failed (outcome counts): %', failures;
+  END IF;
+
+  UPDATE public.messages AS m
+  SET status = 'AMBIGUOUS', error_message = 'The scheduled send outcome could not be confirmed.'
+  WHERE (m.scheduled_at is not null OR m.admin_agent_draft_recipient is not null)
+    AND m.status = 'SENDING'
+    AND m.sent_at IS NULL AND m.status_updated_at < now() - interval '15 minutes'
+    AND NOT EXISTS (SELECT 1 FROM public.imessage_commands c WHERE c.message_id = m.id);
+
+  endpoint := public.get_supabase_url();
+  SELECT decrypted_secret INTO dispatch_secret
+  FROM vault.decrypted_secrets WHERE name = 'scheduled_text_dispatch_secret';
+  IF nullif(endpoint, '') IS NULL OR nullif(dispatch_secret, '') IS NULL THEN
+    RAISE EXCEPTION 'Scheduled admin text dispatch URL or credential is missing';
+  END IF;
+
+  INSERT INTO private.scheduled_text_dispatch_requests (request_id)
+  SELECT net.http_post(
+    url := endpoint || '/functions/v1/send-message',
+    headers := jsonb_build_object(
+      'x-scheduled-text-dispatch', dispatch_secret,
+      'Content-Type', 'application/json'
+    ),
+    body := jsonb_build_object('messageId', due.id),
+    timeout_milliseconds := 60000
+  )
+  FROM (
+    SELECT messages.id FROM public.messages
+    JOIN public.conversations conversation ON conversation.id=messages.conversation_id
+    JOIN public.owned_numbers sender ON sender.id=conversation.owned_number_id
+    WHERE (messages.status='SCHEDULED' AND messages.scheduled_at<=now())
+      OR (messages.status='QUEUED' AND messages.scheduled_at is null
+        AND messages.admin_agent_draft_recipient is not null AND sender.provider='TWILIO')
+    ORDER BY coalesce(messages.scheduled_at,messages.created_at), messages.id
+    LIMIT 50
+  ) AS due;
 END;
 $$;

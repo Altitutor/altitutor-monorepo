@@ -778,6 +778,8 @@ select throws_ok($$select pg_temp.propose('reserved invoice absence','log_admin_
   'PT422',null,'invoice reservation forces handoff before an absence changes billing');
 reset role;
 delete from public.invoice_session_reservations where operation_id='a5320000-0000-4000-8000-000000000070';
+update public.students set email='dev532.ordinary.unbilled@example.test'
+where id=(select student_id from absence_billing_cases where state='draft');
 set local role authenticated;
 select ok(pg_temp.propose('unbilled keep charge','log_admin_student_absence',
   (select student_id from absence_billing_cases where state='draft'),
@@ -1589,14 +1591,14 @@ select is((select count(*) from public.vstudent_class_detail where class_id='a53
   0::bigint,'the Student cannot view Class Details before the effective start');
 select is((select count(*) from public.vstudent_classes where class_id='a5320000-0000-4000-8000-000000000160'),
   0::bigint,'future Class membership does not appear before its effective start');
-select is((select count(*) from public.vstudent_my_subject_access where subject_id='a5320000-0000-4000-8000-000000000167'),
+select is((select count(*) from public.vstudent_online_subject_access where subject_id='a5320000-0000-4000-8000-000000000167'),
   0::bigint,'A future Class grants no Subject resources before its effective start');
 set local request.jwt.claims = '{"sub":"10000000-0000-0000-0000-000000000002","role":"authenticated"}';
 select is((select count(*) from public.vstudent_class_detail where class_id='a5320000-0000-4000-8000-000000000160'),
   1::bigint,'the other Student retains Class Details until their scheduled end');
 select is((select enrollment_status from public.vstudent_classes where class_id='a5320000-0000-4000-8000-000000000160'),
   'ACTIVE','a future end preserves the current Class listing');
-select is((select count(*) from public.vstudent_my_subject_access where subject_id='a5320000-0000-4000-8000-000000000167'),
+select is((select count(*) from public.vstudent_online_subject_access where subject_id='a5320000-0000-4000-8000-000000000167'),
   1::bigint,'Subject resource access remains through a scheduled end');
 select is((select json_array_length(students) from public.vstudent_class_detail where class_id='a5320000-0000-4000-8000-000000000160'),
   1,'the visible peer roster excludes a Student before their start');
@@ -1610,14 +1612,14 @@ set local role authenticated;
 set local request.jwt.claims = '{"sub":"10000000-0000-0000-0000-000000000001","role":"authenticated"}';
 select is((select count(*) from public.vstudent_class_detail where class_id='a5320000-0000-4000-8000-000000000160'),
   1::bigint,'the Student gains Class Detail access at the effective start');
-select is((select count(*) from public.vstudent_my_subject_access where subject_id='a5320000-0000-4000-8000-000000000167'),
+select is((select count(*) from public.vstudent_online_subject_access where subject_id='a5320000-0000-4000-8000-000000000167'),
   1::bigint,'Subject resources become visible at the effective start');
 select is((select json_array_length(students) from public.vstudent_class_detail where class_id='a5320000-0000-4000-8000-000000000160'),
   1,'the visible roster excludes the other Student at their effective end');
 set local request.jwt.claims = '{"sub":"10000000-0000-0000-0000-000000000002","role":"authenticated"}';
 select is((select count(*) from public.vstudent_class_detail where class_id='a5320000-0000-4000-8000-000000000160'),
   0::bigint,'the Student loses Class Detail access at their effective end');
-select is((select count(*) from public.vstudent_my_subject_access where subject_id='a5320000-0000-4000-8000-000000000167'),
+select is((select count(*) from public.vstudent_online_subject_access where subject_id='a5320000-0000-4000-8000-000000000167'),
   0::bigint,'The prior Class no longer grants Subject resources at the effective end');
 select is((select enrollment_status from public.vstudent_classes where class_id='a5320000-0000-4000-8000-000000000160'),
   'INACTIVE','the prior Class remains historical at the effective end');
@@ -1676,6 +1678,9 @@ update public.students set phone='+61491570199' where id='a5320000-0000-4000-800
 set local role authenticated;
 select throws_ok($$select public.queue_admin_agent_draft_text(recipient,message,'00000000-0000-0000-0000-000000000001') from draft_recipient_fixture$$,
   'PT409','The recipient changed. Ask Alti Agent to prepare a fresh draft.','the same old address cannot receive a draft after its owner detaches');
+select is((select public.queue_admin_agent_draft_text(recipient,message,'00000000-0000-0000-0000-000000000001',
+  now()-interval '1 day','a5320000-0000-4000-8000-000000000168',p_recover_only:=true) from draft_recipient_fixture),
+  'a5320000-0000-4000-8000-000000000168'::uuid,'receive the committed receipt even after the reviewed recipient detached');
 select throws_ok($$select public.queue_admin_agent_draft_text(recipient,message,'00000000-0000-0000-0000-000000000001',now()+interval '1 day') from draft_recipient_fixture$$,
   'PT409','The recipient changed. Ask Alti Agent to prepare a fresh draft.','the scheduler also rejects the previously linked recipient');
 select is((select count(*) from public.messages where conversation_id='a5320000-0000-4000-8000-000000000164'),
@@ -1933,7 +1938,15 @@ on conflict (subject_id,billing_type) do update set hourly_rate_cents=excluded.h
 insert into public.sessions_students(id,session_id,student_id)
 values ('a5320000-0000-4000-8000-000000000193','a5320000-0000-4000-8000-000000000191','a5320000-0000-4000-8000-000000000190'),
   ('a5320000-0000-4000-8000-000000000194','a5320000-0000-4000-8000-000000000192','a5320000-0000-4000-8000-000000000190');
+update public.students set email=null where id='a5320000-0000-4000-8000-000000000190';
 set local role authenticated;
+select throws_ok($$select pg_temp.propose('first due charge without invoice email','log_admin_student_absence',
+  'a5320000-0000-4000-8000-000000000190',
+  '{"notice":"late","reasonCategory":"approved_absence","operations":[
+    {"original_sessions_students_id":"a5320000-0000-4000-8000-000000000193","billing_treatment":"charge"}]}')$$,
+  'PT422','A billing account or invoice email is required. Review this Student at /students/a5320000-0000-4000-8000-000000000190?tab=billing.',
+  'a first due charge with neither an account nor an email opens the ordinary billing workflow');
+update public.students set email='dev532.first.customer@example.test' where id='a5320000-0000-4000-8000-000000000190';
 select ok(pg_temp.propose('sibling due charges share customer setup','log_admin_student_absence',
   'a5320000-0000-4000-8000-000000000190',
   '{"notice":"late","reasonCategory":"approved_absence","operations":[
@@ -1993,6 +2006,21 @@ select ok(pg_temp.propose('first reviewed draft invoice credit','log_admin_stude
   'review the credit against the ordinary draft invoice');
 select is(pg_temp.decide('first reviewed draft invoice credit'),'applied','save the first reviewed absence');
 reset role;
+create temp table waiting_draft_credit as
+select id from public.session_billing_adjustments
+where sessions_students_id='a5320000-0000-4000-8000-000000000187' and kind='credit_note' and status='pending';
+grant select on waiting_draft_credit to service_role;
+savepoint check_waiting_credit;
+set local role service_role;
+set local request.jwt.claims = '{"role":"service_role"}';
+select is((select count(*) from public.claim_session_billing_adjustments_by_ids(
+  array(select id from waiting_draft_credit),1)),0::bigint,'draft-invoice credit waits without using an attempt');
+reset role;
+update public.invoices set status='open' where id='a5320000-0000-4000-8000-000000000188';
+set local role service_role;
+select is((select count(*) from public.claim_session_billing_adjustments_by_ids(
+  array(select id from waiting_draft_credit),1)),1::bigint,'native finalization makes the approved credit claimable');
+rollback to check_waiting_credit;
 update public.sessions_students set planned_absence=false,is_credited=false where id='a5320000-0000-4000-8000-000000000187';
 select public.enqueue_session_billing_adjustment('a5320000-0000-4000-8000-000000000187',
   '00000000-0000-0000-0000-000000000001','attendance_correction');
@@ -2003,8 +2031,9 @@ select is((select count(*) from prior_approved_credit),1::bigint,'the manual cle
 update public.parents set email='dev532.credit.reapproved@example.test' where id='a5320000-0000-4000-8000-000000000180';
 update public.invoice_items set amount_cents=6275 where stripe_invoice_item_id='ii_dev532_reviewed_fictional_credit';
 set local role authenticated;
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000002","role":"authenticated"}';
 select ok(pg_temp.propose('second reviewed draft invoice credit','log_admin_student_absence','10000000-0000-0000-0000-000000000010',
-  '{"notice":"extended","reasonCategory":"approved_absence","operations":[
+  '{"notice":"extended","reasonCategory":"extended_absence","operations":[
     {"original_sessions_students_id":"a5320000-0000-4000-8000-000000000187","billing_treatment":"credit"}]}') is not null,
   'review the current route before saving a fresh absence');
 select is(pg_temp.decide('second reviewed draft invoice credit'),'applied','save the fresh absence with its new review');
@@ -2016,6 +2045,10 @@ select ok((select a.admin_agent_billing_review->>'proposal' is distinct from p.a
   'the reopened credit retains its durable ID and takes the fresh approved recipient facts');
 select is((select a.amount_cents from public.session_billing_adjustments a join prior_approved_credit p using(id)),
   6275,'the safely reopened obligation takes the newly reviewed draft invoice amount');
+select is((select a.created_by from public.session_billing_adjustments a join prior_approved_credit p using(id)),
+  '00000000-0000-0000-0000-000000000002'::uuid,'the first unclaimed credit takes the fresh approval actor');
+select is((select a.reason_category from public.session_billing_adjustments a join prior_approved_credit p using(id)),
+  'extended_absence','the fresh approved reason is attributed to the reopened credit');
 
 select * from finish();
 rollback;

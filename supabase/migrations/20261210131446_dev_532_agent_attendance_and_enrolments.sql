@@ -200,6 +200,9 @@ BEGIN
     depends_on_adjustment_id = p_depends_on_adjustment_id,
     amount_cents = v_amount_cents,
     currency = v_currency,
+    reason_category = p_reason_category,
+    reason_note = NULLIF(trim(p_reason_note), ''),
+    created_by = p_created_by,
     admin_agent_billing_review = NULL
   WHERE id = v_adjustment_id AND status = 'superseded'
     AND stripe_credit_note_command IS NULL
@@ -443,6 +446,11 @@ returns jsonb language plpgsql set search_path = '' as $$
 declare
   route jsonb := private.admin_agent_billing_route(p_student,false);
 begin
+  if route->>'customerId' is null and route->>'billingAccountEmail' is null then
+    raise exception using message=format(
+      'A billing account or invoice email is required. Review this Student at /students/%s?tab=billing.',p_student
+    ),errcode='PT422';
+  end if;
   return (route - 'routeFingerprint' - 'customerId') || jsonb_build_object('billingBinding',
     jsonb_build_object('kind','session_charge','student',p_student,'routeFingerprint',route->'routeFingerprint',
       'customerId',route->'customerId',
@@ -1237,3 +1245,60 @@ begin
 end;
 $$;
 revoke all on function private.apply_admin_agent_attendance(text,uuid,jsonb,jsonb) from public, anon, authenticated, service_role;
+
+-- A reviewed credit waits for the native invoice finalization without spending attempts.
+CREATE OR REPLACE FUNCTION private.claim_session_billing_adjustments_matching(
+  p_limit integer,
+  p_adjustment_ids uuid[]
+)
+RETURNS SETOF public.session_billing_adjustments
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  UPDATE public.session_billing_adjustments
+  SET
+    status = 'retryable',
+    next_attempt_at = now(),
+    last_error = 'Recovered after the previous processing lease expired',
+    updated_at = now()
+  WHERE status = 'processing'
+    AND updated_at < now() - interval '30 minutes'
+    AND (p_adjustment_ids IS NULL OR id = ANY(p_adjustment_ids));
+
+  RETURN QUERY
+  WITH ready AS (
+    SELECT adjustment.id
+    FROM public.session_billing_adjustments adjustment
+    LEFT JOIN public.session_billing_adjustments dependency
+      ON dependency.id = adjustment.depends_on_adjustment_id
+    WHERE adjustment.status IN ('pending', 'retryable')
+      AND adjustment.next_attempt_at <= now()
+      AND adjustment.attempt_count < adjustment.max_attempts
+      AND (p_adjustment_ids IS NULL OR adjustment.id = ANY(p_adjustment_ids))
+      AND NOT (adjustment.kind='credit_note' AND adjustment.admin_agent_billing_review is not null
+        AND adjustment.stripe_credit_note_command is null AND EXISTS (
+          SELECT 1 FROM public.invoice_items line
+          JOIN public.invoices invoice ON invoice.id=line.invoice_id
+          WHERE line.id=adjustment.source_invoice_item_id AND invoice.status='draft'
+            AND line.deleted_at is null AND invoice.deleted_at is null
+        ))
+      AND (
+        adjustment.depends_on_adjustment_id IS NULL
+        OR dependency.status IN ('succeeded', 'superseded')
+      )
+    ORDER BY adjustment.created_at, adjustment.id
+    FOR UPDATE OF adjustment SKIP LOCKED
+    LIMIT LEAST(GREATEST(p_limit, 1), 100)
+  )
+  UPDATE public.session_billing_adjustments adjustment
+  SET
+    status = 'processing',
+    attempt_count = adjustment.attempt_count + 1,
+    updated_at = now()
+  FROM ready
+  WHERE adjustment.id = ready.id
+  RETURNING adjustment.*;
+END;
+$$;

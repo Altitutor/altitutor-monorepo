@@ -57,6 +57,8 @@ function retryFixture() {
     credits: [] as Array<Record<string, unknown>>,
     remoteCredits: [] as Stripe.CreditNote[],
     routeChanged: false,
+    persistedCharge: false,
+    failCompletion: false,
   };
   const supabase = {
     rpc(name: string, args: Record<string, unknown>) {
@@ -112,6 +114,7 @@ function retryFixture() {
       let patch: Record<string, unknown> | undefined;
       const builder = {
         select: (_columns?: string) => builder,
+        limit: (_count: number) => builder,
         eq: (column: string, value: unknown) => {
           filters.push([column, value]);
           return builder;
@@ -142,6 +145,9 @@ function retryFixture() {
             filters.every(([column, value]) => row[column] === value)
           );
           if (patch && table === 'session_billing_adjustments') {
+            if (state.failCompletion && patch.status === 'succeeded') {
+              return Promise.resolve(resolve({ data: null, error: new Error('Completion write failed') }));
+            }
             if (
               patch.stripe_credit_note_request_version &&
               selectedAdjustments.some((row) => row.id === state.optInFailureId)
@@ -171,7 +177,8 @@ function retryFixture() {
             state.credits.push(structuredClone(patch));
           }
           const rows = table === 'invoice_items'
-            ? [line]
+            ? (filters.some(([column]) => column === 'billing_adjustment_id')
+              ? (state.persistedCharge ? [{ id: 'issued-line' }] : []) : [line])
             : table === 'invoices'
             ? [invoice]
             : table === 'session_billing_adjustments'
@@ -264,6 +271,22 @@ describe('durable session credit retries', () => {
       expect(state.adjustment.last_error).toBe('Credit processed. Review the changed invoice notification route.');
     });
   }
+
+  it('recovers the issued invoice from its durable line after a completion write failure', async () => {
+    const { state, run } = retryFixture();
+    state.adjustment.kind = 'session_charge';
+    state.adjustment.admin_agent_billing_review = { proposal: 'reviewed-proposal' };
+    state.persistedCharge = true;
+    state.failCompletion = true;
+    state.obligationCurrent = false;
+    expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+    expect(state.adjustment.status).toBe('retryable');
+    state.failCompletion = false;
+    expect(await run()).toEqual({ claimed: 1, succeeded: 1, failed: 0 });
+    expect(state.adjustment.status).toBe('succeeded');
+    expect(state.adjustment.last_error).toBe('Charge processed. Review the invoice notification.');
+    expect(state.calls).toHaveLength(0);
+  });
 
   it('issues a credit against a manually linked Stripe invoice line', async () => {
     const { state, run } = retryFixture();

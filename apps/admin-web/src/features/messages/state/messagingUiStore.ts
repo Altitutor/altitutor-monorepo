@@ -209,6 +209,11 @@ export function useMessagingListFilters(scope: MessagingFilterScope) {
   };
 }
 
+export function usePendingAgentDraftAttempt(draftKey: string | null, actor: string | null) {
+  const scopedKey = actor && draftKey ? actorDraftKey(draftKey, actor) : null;
+  return useMessagingUiStore((state) => scopedKey ? state.draftSendAttempts[scopedKey]?.payload : undefined);
+}
+
 export function usePersistedConversationDraft(draftKey: string | null) {
   useMessagingUiHydration();
   const actor = useAuthStore((s) => s.loading ? null : s.user?.id ?? null);

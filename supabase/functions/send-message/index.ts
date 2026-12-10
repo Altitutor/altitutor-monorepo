@@ -311,7 +311,9 @@ serveWithSentry("send-message", async (req: Request, sentry) => {
 
     // Load all required data
     const data = await loadMessageSendData(supabase, messageId);
-    if (scheduledRequest && !data.message.scheduled_at) {
+    const queuedAgentText = !data.message.scheduled_at &&
+      data.ownedNumber.provider === "TWILIO" && Boolean(data.message.admin_agent_draft_recipient);
+    if (scheduledRequest && !data.message.scheduled_at && !queuedAgentText) {
       return Response.json({ error: "Scheduled text required" }, { headers: cors, status: 403 });
     }
     if (staffSmsRequest && data.message.staff_retry_provider !== "TWILIO") {
@@ -384,7 +386,7 @@ serveWithSentry("send-message", async (req: Request, sentry) => {
       }
     }
 
-    if (data.message.scheduled_at && data.message.created_by_staff_id) {
+    if ((data.message.scheduled_at || queuedAgentText) && data.message.created_by_staff_id) {
       const { error } = await supabase.from("conversations")
         .update({ assigned_staff_id: null })
         .eq("id", data.conversation.id)

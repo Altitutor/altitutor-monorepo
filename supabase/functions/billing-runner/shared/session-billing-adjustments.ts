@@ -519,6 +519,23 @@ export async function processSessionBillingAdjustments(
   for (const adjustment of adjustments) {
     if (unavailableAdjustments.has(adjustment.id)) continue;
     try {
+      if (adjustment.admin_agent_billing_review && adjustment.kind === 'session_charge') {
+        const { data: invoiceLines, error: invoiceError } = await supabase.from('invoice_items')
+          .select('id,invoices!inner(status)')
+          .eq('billing_adjustment_id', adjustment.id)
+          .eq('sessions_students_id', adjustment.sessions_students_id)
+          .eq('line_kind', 'session_charge')
+          .is('deleted_at', null)
+          .is('invoices.deleted_at', null)
+          .in('invoices.status', ['open', 'paid'])
+          .limit(1);
+        if (invoiceError) throw invoiceError;
+        if (invoiceLines?.length) {
+          await markSucceeded(supabase, adjustment.id, 'Charge processed. Review the invoice notification.');
+          result.succeeded += 1;
+          continue;
+        }
+      }
       if (!(adjustment.kind === 'credit_note' && adjustment.stripe_credit_note_command) &&
         !(await revalidateAdjustment(supabase, adjustment))) {
         await markSuperseded(supabase, adjustment.id);

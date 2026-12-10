@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(39);
+SELECT plan(42);
 
 -- The local API seed grants more table access than production. Match production
 -- for this test transaction to exercise the authenticated cancellation.
@@ -202,12 +202,33 @@ SELECT set_config('app.settings.supabase_url', 'https://scheduled-dispatch.examp
 INSERT INTO public.messages (id, conversation_id, direction, status, body, from_number_e164, to_number_e164, scheduled_at)
 VALUES ('f9600000-0000-4000-8000-000000000099', 'f9600000-0000-4000-8000-000000000005',
   'OUTBOUND', 'SCHEDULED', 'Due for cron', '+61400996903', '+61400996902', now() - interval '1 minute');
+INSERT INTO public.owned_numbers (id, phone_e164, provider)
+VALUES ('f9600000-0000-4000-8000-000000000090', '+61400996904', 'TWILIO');
+INSERT INTO public.conversations (id, contact_id, owned_number_id)
+VALUES ('f9600000-0000-4000-8000-000000000091', 'f9600000-0000-4000-8000-000000000002',
+  'f9600000-0000-4000-8000-000000000090');
+INSERT INTO public.messages (id, conversation_id, direction, status, body, to_number_e164, admin_agent_draft_recipient)
+VALUES
+ ('f9600000-0000-4000-8000-000000000092','f9600000-0000-4000-8000-000000000091','OUTBOUND','QUEUED',
+  'Approved Agent SMS awaiting first dispatch','+61400996902',
+  '{"contactId":"f9600000-0000-4000-8000-000000000002","studentId":null,"parentId":null,"staffId":null,"senderId":"f9600000-0000-4000-8000-000000000090"}'),
+ ('f9600000-0000-4000-8000-000000000093','f9600000-0000-4000-8000-000000000091','OUTBOUND','QUEUED',
+  'Ordinary SMS awaiting browser dispatch','+61400996902',null);
 DO $$ BEGIN PERFORM private.dispatch_scheduled_admin_texts(); END $$;
 SELECT is((
   SELECT count(*) FROM net.http_request_queue
   WHERE convert_from(body, 'UTF8')::jsonb->>'messageId' = 'f9600000-0000-4000-8000-000000000099'
     AND headers ? 'x-scheduled-text-dispatch' AND NOT headers ? 'Authorization'
 ), 1::bigint, 'Cron sends the scoped credential on a due scheduled text');
+SELECT is((SELECT count(*) FROM net.http_request_queue
+  WHERE convert_from(body,'UTF8')::jsonb->>'messageId'='f9600000-0000-4000-8000-000000000092'
+    AND headers ? 'x-scheduled-text-dispatch'),1::bigint,
+  'the existing scheduler recovers a confirmed immediate Agent SMS after the browser invocation is lost');
+SELECT is((SELECT count(*) FROM net.http_request_queue
+  WHERE convert_from(body,'UTF8')::jsonb->>'messageId'='f9600000-0000-4000-8000-000000000093'),0::bigint,
+  'the fallback keeps ordinary immediate SMS outside its scope');
+SELECT is(public.claim_automation_message_send('f9600000-0000-4000-8000-000000000092','+61400996902')->>'dispatch',
+  'true','Edge can obtain the normal one-time claim for the persisted immediate send');
 SELECT is((
   SELECT count(*) FROM net.http_request_queue
   WHERE convert_from(body, 'UTF8')::jsonb->>'messageId' = 'f9600000-0000-4000-8000-000000000007'
