@@ -252,6 +252,9 @@ begin
     select 1 from jsonb_array_elements(slots) slot where (
       slot->>'start_time' ~ clock_pattern and slot->>'end_time' ~ clock_pattern and
       case when recurring then jsonb_typeof(slot->'day_of_week')='number' and slot->>'day_of_week' ~ '^[0-6]$'
+        and case when slot->>'position' is null then true
+          when slot->>'position' ~ '^-?[0-9]{1,5}$' then (slot->>'position')::integer between -32768 and 32767
+          else false end
         else slot->>'date' ~ date_pattern end
     ) is not true
   ) then
@@ -275,6 +278,7 @@ declare
   inactive_cancellations jsonb;
   session_type_changes jsonb;
   unrelated_session_id uuid;
+  protected_session_id uuid;
   retained_billing jsonb;
   notice_recipients jsonb;
   billed_session_id uuid;
@@ -287,6 +291,12 @@ begin
     raise exception 'Enter the Class schedule.' using errcode = 'PT422';
   end if;
   perform private.admin_agent_validate_class_schedule(schedule);
+  if schedule->>'session_type'='CLASS' then
+    perform 1 from public.subjects where id=(schedule->>'subject_id')::uuid and deleted_at is null for share;
+    if not found then
+      raise exception 'The Class Subject is unavailable. Review it in Subjects before changing the timetable.' using errcode='PT422';
+    end if;
+  end if;
   perform pg_advisory_xact_lock(hashtextextended(reviewed_class_id::text, 0));
   if p_tool = 'create_admin_class' and p_lock then lock table public.classes in share row exclusive mode; end if;
   select * into existing from public.classes where id = reviewed_class_id for update;
@@ -442,7 +452,7 @@ begin
     'start_at',case when prior.is_schedule_exception then prior.start_at else slot.starts end,
     'end_at',case when prior.is_schedule_exception then prior.end_at else slot.ends end,
     'session',prior.id,
-    'room',case when prior.is_schedule_exception then prior.room else occurrence->>'room' end,
+    'room',case when prior.is_schedule_exception then prior.room else nullif(occurrence->>'room','') end,
     'active',case when prior.is_schedule_exception then prior.status='ACTIVE' and prior.calendar_tombstone_until is null
       else schedule->>'status'='ACTIVE' end
   ) order by slot.starts,slot.ends),'[]') into occurrences
@@ -452,6 +462,37 @@ begin
     (prior.start_at,prior.end_at) = (slot.starts,slot.ends)
     or (prior.is_schedule_exception and (prior.original_start_at,prior.original_end_at) = (slot.starts,slot.ends))
   );
+  -- Native revisions can update attached rows, and the core materializer
+  -- can also cancel unmatched elapsed rows. Preserve operational history.
+  select s.id into protected_session_id
+  from public.sessions s
+  left join lateral (select occurrence from jsonb_array_elements(occurrences) occurrence
+    where (occurrence->>'session')::uuid=s.id limit 1) slot on true
+  where s.class_id=existing.id and s.deleted_at is null and s.type in ('CLASS','HOMEWORK_HELP')
+    and (
+      (s.start_at<=now() and slot.occurrence is null
+        and (s.start_at at time zone (schedule->>'timezone'))::date >= (schedule->>'effective_from')::date
+        and public.is_pristine_generated_class_session(s.id))
+      or (
+        (s.start_at<=now() or not public.is_pristine_generated_class_session(s.id))
+        and (
+          (not s.is_schedule_exception and slot.occurrence is not null and
+            (s.room,s.status::text,s.subject_id) is distinct from (
+              nullif(slot.occurrence->>'room',''),schedule->>'status',(schedule->>'subject_id')::uuid
+            ))
+          or ((s.start_at at time zone (schedule->>'timezone'))::date
+              between (schedule->>'effective_from')::date and (schedule->>'end_date')::date
+            and ((s.type::text,s.billing_type) is distinct from (schedule->>'session_type',proposed_billing)
+              or (schedule->>'session_type'='HOMEWORK_HELP' and s.subject_id is not null)))
+        )
+      )
+    )
+  order by s.start_at,s.id limit 1;
+  if protected_session_id is not null then
+    raise exception using message=format('The timetable would change a past or protected Session. Review it at /sessions/%s.',protected_session_id),
+      errcode='PT422';
+  end if;
+
   if exists (select 1 from jsonb_array_elements(occurrences) slot where slot->>'session' is not null
     group by slot->>'session' having count(*) > 1) then
     raise exception using message = format('More than one timetable slot matches the same Session. Review the schedule at /classes/%s.',existing.id), errcode='PT422';
@@ -684,6 +725,13 @@ begin
       or prior_session.is_schedule_exception then occurrence->>'placementAt' end,
     'scheduled_end_at', case when prior_session.is_schedule_exception then occurrence->>'scheduledEndAt' end,
     'session', prior_session.id,
+    'statusChange',case when not prior_session.is_schedule_exception and prior_session.status::text is distinct from schedule->>'status'
+      then jsonb_build_object('before',prior_session.status,'after',schedule->>'status') end,
+    'roomChange',case when not prior_session.is_schedule_exception and prior_session.room is distinct from occurrence->>'room'
+      then jsonb_build_object('before',coalesce(prior_session.room,'Unspecified'),'after',coalesce(occurrence->>'room','Unspecified')) end,
+    'calendarChange',case when not prior_session.is_schedule_exception and prior_session.calendar_tombstone_until is not null
+      then jsonb_build_object('previous_cancellation_until_at',prior_session.calendar_tombstone_until,
+        'effect','Clear the calendar cancellation and apply the reviewed Session status.') end,
     'currentStudentAssignments', (select coalesce(jsonb_agg(jsonb_build_object('student',s.id,'assignment',a.id,
       'name',concat_ws(' ',s.first_name,s.last_name),'plannedAbsence',a.planned_absence) order by a.id),'[]')
       from public.sessions_students a join public.students s on s.id=a.student_id where a.session_id=prior_session.id),
@@ -911,6 +959,10 @@ begin
   end if;
   changes_coverage := (not removing and assigned.id is null)
     or (removing and assigned.id is not null and assigned.unassigned_at is null);
+  if not removing and changes_coverage and effective>now() then
+    raise exception using message=format('Use Class staffing at /classes/%s to review this future assignment and its Tutor access.',class.id),
+      errcode='PT422';
+  end if;
   if removing and not changes_coverage then
     affected := '[]';
   else
@@ -1080,6 +1132,12 @@ begin
       or (desired.type = 'HOMEWORK_HELP' and (desired.subject_id is not null or desired.billing_type is not null)) then
       raise exception 'Check the Session type, Class, timing, subject and billing. Use the specialised AdminWeb flow if applicable.' using errcode = 'PT422';
     end if;
+    if desired.subject_id is not null then
+      perform 1 from public.subjects where id=desired.subject_id and deleted_at is null for share;
+      if not found then
+        raise exception 'The Session Subject is unavailable. Review it in Subjects.' using errcode='PT422';
+      end if;
+    end if;
     if desired.class_id is not null then
       select * into class from public.classes where id = desired.class_id and deleted_at is null and status in ('ACTIVE','FULL') for share;
       if not found or (desired.type in ('CLASS','HOMEWORK_HELP') and class.session_type is distinct from desired.type)
@@ -1094,6 +1152,15 @@ begin
         and (desired.class_id is not null or (s.calendar_tombstone_until is null and s.deleted_at is null
           and s.type=desired.type and s.subject_id is not distinct from desired.subject_id))
     ) then raise exception 'A matching Session already exists.' using errcode = 'PT422'; end if;
+    if desired.class_id is not null and exists (
+      select 1 from public.sessions s where s.id is distinct from p_session_id
+        and s.class_id=desired.class_id and s.status='ACTIVE'
+        and s.deleted_at is null and s.calendar_tombstone_until is null
+        and s.start_at<desired.end_at and s.end_at>desired.start_at
+    ) then
+      raise exception using message=format('This Session overlaps another Session in the Class. Review the timetable at /classes/%s.',desired.class_id),
+        errcode='PT422';
+    end if;
     if changing then
       perform 1 from public.sessions_students a where a.session_id=session.id order by a.id for update;
       perform private.admin_agent_require_no_invoice_reservation(a.id)

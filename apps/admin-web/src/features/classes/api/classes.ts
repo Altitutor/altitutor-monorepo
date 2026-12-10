@@ -1209,22 +1209,24 @@ export const classesApi = {
         }
       }
       
-      // Check for existing open assignment (unassigned_at IS NULL)
+      const assignedAt = new Date().toISOString();
       const { data: existing, error: existingError } = await supabase
         .from('classes_staff')
-        .select('id')
+        .select('*')
         .eq('class_id', classId)
         .eq('staff_id', staffId)
-        .is('unassigned_at', null)
-        .limit(1);
+        .or(`unassigned_at.is.null,unassigned_at.gt.${assignedAt}`)
+        .order('assigned_at')
+        .limit(1)
+        .maybeSingle();
       if (existingError) throw existingError;
-      if ((existing ?? []).length) return (existing![0] as Tables<'classes_staff'>);
+      if (existing) return existing;
 
       const payload: TablesInsert<'classes_staff'> = {
         id: crypto.randomUUID(),
         class_id: classId,
         staff_id: staffId,
-        assigned_at: new Date().toISOString(),
+        assigned_at: assignedAt,
         assigned_by: assignedBy || null,
       };
       const { data, error } = await supabase

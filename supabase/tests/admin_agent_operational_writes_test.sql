@@ -192,9 +192,15 @@ select ok(pg_temp.propose('normal class','create_admin_class',null,jsonb_build_o
 ))) is not null,'prepare the Class and its generated Sessions');
 select is(pg_temp.decide('normal class'),'applied','apply the normal Class schedule against its reviewed plan');
 select ok((select count(*) from public.sessions where class_id='a5320000-0000-4000-8000-000000000020') > 0,'read back materialized Class Sessions');
+select throws_ok($$select pg_temp.propose('future class assign','add_admin_class_staff','a5320000-0000-4000-8000-000000000020',
+  jsonb_build_object('staff_id','a5320000-0000-4000-8000-000000000001','effective_date',current_date+10))$$,
+  'PT422','Use Class staffing at /classes/a5320000-0000-4000-8000-000000000020 to review this future assignment and its Tutor access.',
+  'future new staffing hands off before creating a Class, Subject or Session assignment');
+select is((select count(*) from public.classes_staff where class_id='a5320000-0000-4000-8000-000000000020'
+  and staff_id='a5320000-0000-4000-8000-000000000001'),0::bigint,'the authorization handoff made no staffing write');
 select ok(pg_temp.propose('class assign','add_admin_class_staff','a5320000-0000-4000-8000-000000000020',
-  jsonb_build_object('staff_id','a5320000-0000-4000-8000-000000000001','effective_date',current_date+10)) is not null,
-  'prepare Class staffing across future Sessions');
+  jsonb_build_object('staff_id','a5320000-0000-4000-8000-000000000001','effective_date',(now() at time zone 'Australia/Adelaide')::date)) is not null,
+  'review a currently effective Class assignment across the future Sessions');
 select is(pg_temp.decide('class assign'),'applied','apply normal Class staffing propagation');
 
 select ok(pg_temp.propose('fresh enrolment','enrol_admin_student','a5320000-0000-4000-8000-000000000020',
@@ -449,6 +455,33 @@ update public.session_billing_adjustments set status='superseded' where id in (
   cross join lateral jsonb_array_elements_text(p.domain_result->'billingAdjustmentIds')
   where p.thread_id=md5('class late charge')::uuid
 );
+-- The earlier-today fixture is still a completed occurrence. Test the
+-- history handoff, then move the synthetic time forward for future-billing tests.
+set local role authenticated;
+select throws_ok($$select pg_temp.propose('cancel completed timetable Session','change_admin_class','a5320000-0000-4000-8000-000000000054',(
+  select properties #- '{schedule,custom_sessions,1}' from public.admin_agent_write_proposals
+  where thread_id=md5('class late charge')::uuid
+))$$,'PT422',null,'the timetable cannot cancel the completed earlier-today occurrence');
+select throws_ok($$select pg_temp.propose('overwrite completed timetable Session','change_admin_class','a5320000-0000-4000-8000-000000000054',(
+  select jsonb_set(properties,'{schedule,custom_sessions,1,room}','"Different room"')
+  from public.admin_agent_write_proposals where thread_id=md5('class late charge')::uuid
+))$$,'PT422',null,'the timetable cannot overwrite the completed Session room');
+reset role;
+create temporary table class_future_billing_fixture as
+select id from public.sessions where class_id='a5320000-0000-4000-8000-000000000054'
+  and start_at < now() and status='ACTIVE';
+grant select on class_future_billing_fixture to authenticated;
+select set_config('app.class_schedule_apply','true',true);
+update public.sessions set start_at=start_at+interval '3 days',end_at=end_at+interval '3 days',
+  original_start_at=original_start_at+interval '3 days',original_end_at=original_end_at+interval '3 days'
+where id in (select id from class_future_billing_fixture);
+select set_config('app.class_schedule_apply','',true);
+create function pg_temp.future_class_schedule() returns jsonb language sql as $$
+  select jsonb_set(properties,'{schedule,custom_sessions,1,date}',
+    to_jsonb((select (s.start_at at time zone 'Australia/Adelaide')::date from public.sessions s
+      where s.id in (select id from class_future_billing_fixture))))
+  from public.admin_agent_write_proposals where thread_id=md5('class late charge')::uuid;
+$$;
 insert into public.invoices(id,student_id,stripe_invoice_id,invoice_date,amount_due_cents,amount_paid_cents,currency,status)
 values ('a5320000-0000-4000-8000-000000000058','10000000-0000-0000-0000-000000000002',
   'in_dev532_class_hold',current_date,7000,0,'AUD','open');
@@ -456,24 +489,24 @@ insert into public.invoice_items(invoice_id,sessions_students_id,stripe_invoice_
   description,is_subsidy,is_fee,line_kind,session_id,student_id)
 select 'a5320000-0000-4000-8000-000000000058',a.id,'ii_dev532_class_hold',7000,'Fictional booked Class',false,false,
   'session_charge',s.id,a.student_id from public.sessions_students a join public.sessions s on s.id=a.session_id
-where s.class_id='a5320000-0000-4000-8000-000000000054' and s.start_at < now() and a.student_id='10000000-0000-0000-0000-000000000002';
+where s.id in (select id from class_future_billing_fixture) and a.student_id='10000000-0000-0000-0000-000000000002';
 set local role authenticated;
 select throws_ok($$select pg_temp.propose('class invoice handoff','change_admin_class','a5320000-0000-4000-8000-000000000054',(
-  select jsonb_set(properties,'{schedule,status}','"INACTIVE"') from public.admin_agent_write_proposals
-  where thread_id=md5('class late charge')::uuid
+  select jsonb_set(pg_temp.future_class_schedule(),'{schedule,status}','"INACTIVE"')
 ))$$,'PT422',null,'a booked occurrence with an open invoice requires manual review before changing status');
 reset role;
 update public.invoices set deleted_at=now() where id='a5320000-0000-4000-8000-000000000058';
+-- Remove the fictional line for the separate unbilled future mutation fixture.
+delete from public.invoice_items where invoice_id='a5320000-0000-4000-8000-000000000058';
 set local role authenticated;
 select ok(pg_temp.propose('class deactivate','change_admin_class','a5320000-0000-4000-8000-000000000054',(
-  select jsonb_set(properties,'{schedule,status}','"INACTIVE"') from public.admin_agent_write_proposals
-  where thread_id=md5('class late charge')::uuid
+  select jsonb_set(pg_temp.future_class_schedule(),'{schedule,status}','"INACTIVE"')
 )) is not null,'review a timetable change that deactivates a booked Session');
 select is(p.domain_review#>>'{retainedBilling,0,updatedEligibility}','false','show that the booked Session will become ineligible')
 from public.admin_agent_write_proposals p where p.thread_id=md5('class deactivate')::uuid;
 select is(pg_temp.decide('class deactivate'),'applied','save the status change while preserving the booking');
 select ok(pg_temp.propose('class reactivate','change_admin_class','a5320000-0000-4000-8000-000000000054',(
-  select properties from public.admin_agent_write_proposals where thread_id=md5('class late charge')::uuid
+  select pg_temp.future_class_schedule()
 )) is not null,'review reactivation of an occurrence with an existing booking');
 select is(p.domain_review#>>'{retainedBilling,0,updatedEligibility}','true','show restored billing eligibility for the retained booking')
 from public.admin_agent_write_proposals p where p.thread_id=md5('class reactivate')::uuid;
@@ -481,21 +514,19 @@ select is(p.domain_review#>>'{classScheduleNotificationRecipients,0,student}','1
   'the timetable review includes the existing Class notification recipient')
 from public.admin_agent_write_proposals p where p.thread_id=md5('class reactivate')::uuid;
 update public.sessions_students a set planned_absence=true,absence_billing_treatment='credit'
-from public.sessions s where s.id=a.session_id and s.class_id='a5320000-0000-4000-8000-000000000054'
-  and s.start_at < now() and a.student_id='10000000-0000-0000-0000-000000000002';
+from public.sessions s where s.id=a.session_id and s.id in (select id from class_future_billing_fixture)
+  and a.student_id='10000000-0000-0000-0000-000000000002';
 select is(pg_temp.decide('class reactivate'),'failed','a concurrent absence treatment change invalidates reactivation approval');
-select ok(pg_temp.propose('class reactivate with credit','change_admin_class','a5320000-0000-4000-8000-000000000054',(
-  select properties from public.admin_agent_write_proposals where thread_id=md5('class late charge')::uuid
-)) is not null,'review the same reactivation with a current explicit credit absence');
-select is(p.domain_review#>>'{retainedBilling,0,updatedEligibility}','false',
-  'restoring the Session preserves the explicit credit and keeps the assignment ineligible')
-from public.admin_agent_write_proposals p where p.thread_id=md5('class reactivate with credit')::uuid;
-select is(pg_temp.decide('class reactivate with credit'),'applied','save the reactivation with the reviewed absence treatment');
+select throws_ok($$select pg_temp.propose('class reactivate with credit','change_admin_class','a5320000-0000-4000-8000-000000000054',
+  pg_temp.future_class_schedule())$$,'PT422',null,'a timetable edit hands off the new explicit absence on this protected Session');
+select is((select status::text from public.sessions where id in (select id from class_future_billing_fixture)),
+  'INACTIVE','the protected Session is unchanged after the handoff');
+update public.sessions set status='ACTIVE' where id in (select id from class_future_billing_fixture);
 insert into public.sessions(id,type,class_id,subject_id,start_at,end_at,status,calendar_tombstone_until)
 select 'a5320000-0000-4000-8000-000000000057',s.type,s.class_id,s.subject_id,s.start_at,s.end_at,'INACTIVE',now()+interval '1 day'
-from public.sessions s where s.class_id='a5320000-0000-4000-8000-000000000054' and s.start_at < now() and s.status='ACTIVE';
+from public.sessions s where s.id in (select id from class_future_billing_fixture) and s.status='ACTIVE';
 select throws_ok($$select pg_temp.propose('ambiguous occurrence','change_admin_class','a5320000-0000-4000-8000-000000000054',(
-  select properties from public.admin_agent_write_proposals where thread_id=md5('class late charge')::uuid
+  select pg_temp.future_class_schedule()
 ))$$,'PT422',null,'an active occurrence and a matching tombstone cannot produce an ambiguous approval');
 select ok(pg_temp.propose('class remove staff','remove_admin_class_staff','a5320000-0000-4000-8000-000000000020',
   jsonb_build_object('staff_id','a5320000-0000-4000-8000-000000000001','effective_date',current_date+13)) is not null,
@@ -512,10 +543,14 @@ select throws_ok($$select pg_temp.propose('staff scheduled end correction','remo
   jsonb_build_object('staff_id','a5320000-0000-4000-8000-000000000001','effective_date',current_date+12))$$,
   'PT422','This Staff assignment already has a scheduled end. Review the correction at /classes/a5320000-0000-4000-8000-000000000020.',
   'changing an existing scheduled Staff end uses the Class workflow');
-select ok(pg_temp.propose('staff later assignment','add_admin_class_staff','a5320000-0000-4000-8000-000000000020',
-  jsonb_build_object('staff_id','a5320000-0000-4000-8000-000000000001','effective_date',current_date+16)) is not null,
-  'review a later separate Staff assignment');
-select is(pg_temp.decide('staff later assignment'),'applied','preserve a later Staff interval independently of the scheduled end');
+select throws_ok($$select pg_temp.propose('staff later assignment','add_admin_class_staff','a5320000-0000-4000-8000-000000000020',
+  jsonb_build_object('staff_id','a5320000-0000-4000-8000-000000000001','effective_date',current_date+16))$$,
+  'PT422','Use Class staffing at /classes/a5320000-0000-4000-8000-000000000020 to review this future assignment and its Tutor access.',
+  'adding a future open interval hands off when earlier coverage already has an end');
+-- The ordinary manual workflow can already contain later coverage intervals.
+insert into public.classes_staff(id,class_id,staff_id,assigned_at,assigned_by)
+values ('a5320000-0000-4000-8000-000000000105','a5320000-0000-4000-8000-000000000020','a5320000-0000-4000-8000-000000000001',
+  (current_date+16)::timestamp at time zone 'Australia/Adelaide','00000000-0000-0000-0000-000000000001');
 insert into public.classes_staff(id,class_id,staff_id,assigned_at,unassigned_at,assigned_by)
 values('a5320000-0000-4000-8000-000000000083','a5320000-0000-4000-8000-000000000020',
   'a5320000-0000-4000-8000-000000000077',now()-interval '10 days',now()-interval '5 days','00000000-0000-0000-0000-000000000001');
@@ -861,7 +896,7 @@ select 'a5320000-0000-4000-8000-000000000093','CLASS',c.id,c.subject_id,
   (current_date+63)::timestamptz,(current_date+63)::timestamptz+interval '1 hour','INACTIVE',now()+interval '50 days'
 from public.classes c where c.id='a5320000-0000-4000-8000-000000000084';
 select ok(pg_temp.propose('Staff assignment without cancellation tombstones','add_admin_class_staff','a5320000-0000-4000-8000-000000000084',
-  jsonb_build_object('staff_id','a5320000-0000-4000-8000-000000000001','effective_date',current_date+55)) is not null,
+  jsonb_build_object('staff_id','a5320000-0000-4000-8000-000000000001','effective_date',(now() at time zone 'Australia/Adelaide')::date)) is not null,
   'review Class coverage without canceled calendar occurrences');
 select is(pg_temp.decide('Staff assignment without cancellation tombstones'),'applied','the ordinary Staff placement completes');
 select is((select count(*) from public.sessions_staff where session_id='a5320000-0000-4000-8000-000000000093'),
@@ -910,6 +945,12 @@ select throws_ok($$select pg_temp.propose('same Class time across types','create
     'start_at',s.start_at,'end_at',s.end_at)))
   from public.sessions s where s.id='a5320000-0000-4000-8000-000000000002'$$,
   'PT422','A matching Session already exists.','review the ordinary active Class slot uniqueness even across different Session types');
+
+select throws_ok($$select pg_temp.propose('partial Class slot overlap','create_admin_session',null,
+  jsonb_build_object('session',jsonb_build_object('type','ADMIN_MEETING','class_id',s.class_id,
+    'start_at',s.start_at+interval '20 minutes','end_at',s.end_at+interval '20 minutes')))
+  from public.sessions s where s.id='a5320000-0000-4000-8000-000000000002'$$,
+  'PT422',null,'one Session cannot create a partly overlapping slot inside its Class');
 
 select throws_ok($$select pg_temp.propose('single missing Adelaide time','create_admin_class',null,(
   select jsonb_build_object('schedule',jsonb_build_object('class_id','a5320000-0000-4000-8000-000000000094',
@@ -1024,6 +1065,69 @@ select is(pg_temp.decide('STA trial log booking'),'applied','apply the reviewed 
 select is((select count(*) from public.session_billing_adjustments
   where sessions_students_id in (select id from public.sessions_students
     where session_id='a5320000-0000-4000-8000-000000000097')),0::bigint,'no late charge is queued for the trial');
+
+select throws_ok($$select pg_temp.propose('overflowing recurring position','change_admin_class','a5320000-0000-4000-8000-000000000020',(
+  select jsonb_set(properties,'{schedule,recurring_rows,0,position}','40000')
+  from public.admin_agent_write_proposals where thread_id=md5('normal class')::uuid
+))$$,'PT422',null,'an overflowing raw recurring position is rejected before proposal');
+
+insert into public.sessions(id,type,start_at,end_at,status)
+values ('a5320000-0000-4000-8000-000000000101','ADMIN_MEETING',now()+interval '4 days',now()+interval '4 days 1 hour','ACTIVE'),
+  ('a5320000-0000-4000-8000-000000000102','ADMIN_MEETING',now()+interval '5 days',now()+interval '5 days 1 hour','ACTIVE');
+insert into public.sessions_students(id,session_id,student_id)
+values ('a5320000-0000-4000-8000-000000000103','a5320000-0000-4000-8000-000000000101','10000000-0000-0000-0000-000000000010'),
+  ('a5320000-0000-4000-8000-000000000104','a5320000-0000-4000-8000-000000000102','10000000-0000-0000-0000-000000000010');
+select throws_ok($$select pg_temp.propose('absence repeated UUID','log_admin_student_absence',
+  '10000000-0000-0000-0000-000000000010','{"notice":"extended","reasonCategory":"approved_absence","operations":[
+  {"original_sessions_students_id":"A5320000-0000-4000-8000-000000000103","billing_treatment":"credit"},
+  {"original_sessions_students_id":"a5320000-0000-4000-8000-000000000103","billing_treatment":"credit"}]}')$$,
+  'PT422',null,'one original assignment cannot enter a batch twice through UUID case');
+select ok(pg_temp.propose('absence mixed UUID case','log_admin_student_absence',
+  '10000000-0000-0000-0000-000000000010','{"notice":"extended","reasonCategory":"approved_absence","operations":[
+  {"original_sessions_students_id":"A5320000-0000-4000-8000-000000000103","billing_treatment":"credit"},
+  {"original_sessions_students_id":"a5320000-0000-4000-8000-000000000104","billing_treatment":"credit"}]}') is not null,
+  'review exact mixed-case UUID assignments together');
+select is(pg_temp.decide('absence mixed UUID case'),'applied','the ordinary absence workflow applies the full approved batch');
+select is((select count(*) from public.sessions_students where planned_absence and id in
+  ('a5320000-0000-4000-8000-000000000103','a5320000-0000-4000-8000-000000000104')),2::bigint,
+  'both reviewed absence decisions are written');
+
+reset role;
+insert into public.subjects(id,name,deleted_at)
+values ('a5320000-0000-4000-8000-000000000106','Fictional retired subject',now());
+set local role authenticated;
+select throws_ok($$select pg_temp.propose('retired Class Subject','change_admin_class',
+  'a5320000-0000-4000-8000-000000000095',(
+    select jsonb_set(properties,'{schedule,subject_id}','"a5320000-0000-4000-8000-000000000106"')
+    from public.admin_agent_write_proposals where thread_id=md5('time with seconds')::uuid
+  ))$$,'PT422','The Class Subject is unavailable. Review it in Subjects before changing the timetable.',
+  'the Agent asks for Subject recovery before proposing a Class with a retired Subject');
+select throws_ok($$select pg_temp.propose('retired Session Subject','create_admin_session',null,
+  jsonb_build_object('session',jsonb_build_object('type','DRAFTING','subject_id','a5320000-0000-4000-8000-000000000106',
+    'start_at',now()+interval '13 days','end_at',now()+interval '13 days 1 hour')))$$,
+  'PT422','The Session Subject is unavailable. Review it in Subjects.',
+  'a standalone Session cannot attach the retired Subject');
+
+update public.sessions set class_id=null where id='a5320000-0000-4000-8000-000000000100';
+update public.sessions set status='INACTIVE',calendar_tombstone_until=now()+interval '80 days'
+where class_id='a5320000-0000-4000-8000-000000000095' and start_at>now();
+select ok(pg_temp.propose('disclose retained Session restoration','change_admin_class','a5320000-0000-4000-8000-000000000095',(
+  select jsonb_set(properties,'{schedule,custom_sessions,0,room}','"Fictional Room Change"')
+  from public.admin_agent_write_proposals where thread_id=md5('time with seconds')::uuid
+)) is not null,'a pristine future Session can be restored through timetable review');
+select is(p.domain_review#>'{scheduledRoster,0,statusChange}','{"before":"INACTIVE","after":"ACTIVE"}'::jsonb,
+  'show the previous and planned Session status')
+from public.admin_agent_write_proposals p where p.thread_id=md5('disclose retained Session restoration')::uuid;
+select is(p.domain_review#>'{scheduledRoster,0,roomChange}','{"before":"Unspecified","after":"Fictional Room Change"}'::jsonb,
+  'show the previous and planned room')
+from public.admin_agent_write_proposals p where p.thread_id=md5('disclose retained Session restoration')::uuid;
+select ok(p.domain_review#>>'{scheduledRoster,0,calendarChange,previous_cancellation_until_at}' is not null,
+  'show the cancellation that will be cleared')
+from public.admin_agent_write_proposals p where p.thread_id=md5('disclose retained Session restoration')::uuid;
+select is(pg_temp.decide('disclose retained Session restoration'),'applied','apply the reviewed restoration');
+select is((select count(*) from public.sessions where class_id='a5320000-0000-4000-8000-000000000095'
+  and start_at>now() and status='ACTIVE' and room='Fictional Room Change' and calendar_tombstone_until is null),
+  1::bigint,'the retained Session matches the exact reviewed effects');
 
 select * from finish();
 rollback;

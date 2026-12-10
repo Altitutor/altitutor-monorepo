@@ -708,10 +708,10 @@ declare
 begin
   if jsonb_typeof(p_properties->'operations') is distinct from 'array'
     or jsonb_array_length(p_properties->'operations') not between 1 and 20
-    or (select count(distinct op->>'original_sessions_students_id') from jsonb_array_elements(p_properties->'operations') op)
+    or (select count(distinct (op->>'original_sessions_students_id')::uuid) from jsonb_array_elements(p_properties->'operations') op)
       <> jsonb_array_length(p_properties->'operations')
     or exists (select 1 from jsonb_array_elements(p_properties->'operations') op
-      where op->>'target_session_id' is not null group by op->>'target_session_id' having count(*) > 1)
+      where op->>'target_session_id' is not null group by (op->>'target_session_id')::uuid having count(*) > 1)
     or coalesce(p_properties->>'reasonCategory', '') not in ('approved_absence','extended_absence','admin_discretion')
     or coalesce(p_properties->>'notice', '') not in ('unspecified','late','extended','declined') then
     raise exception 'Choose distinct original and replacement assignments and a valid absence reason.' using errcode = 'PT422';
@@ -723,7 +723,7 @@ begin
       on ss.id = (op->>'original_sessions_students_id')::uuid
     union select (op->>'target_session_id')::uuid from jsonb_array_elements(p_properties->'operations') op
   ) order by id for update;
-  for operation in select op from jsonb_array_elements(p_properties->'operations') op order by op->>'original_sessions_students_id' loop
+  for operation in select op from jsonb_array_elements(p_properties->'operations') op order by (op->>'original_sessions_students_id')::uuid loop
     select * into assignment from public.sessions_students where id = (operation->>'original_sessions_students_id')::uuid
       and student_id = student.id for update;
     if not found then raise exception 'An original assignment is unavailable.' using errcode = 'PT422'; end if;
@@ -856,7 +856,12 @@ begin
         'policy_override', reviewed->>'defaultTreatment' in ('charge','credit')
           and reviewed->>'defaultTreatment' <> op->>'billing_treatment' and op->>'target_session_id' is null
       )) into operations from jsonb_array_elements(p_properties->'operations') op
-      join jsonb_array_elements(p_review->'affectedSessions') reviewed on reviewed->>'assignment' = op->>'original_sessions_students_id';
+      join jsonb_array_elements(p_review->'affectedSessions') reviewed
+        on (reviewed->>'assignment')::uuid = (op->>'original_sessions_students_id')::uuid;
+      if jsonb_array_length(operations) is distinct from jsonb_array_length(p_properties->'operations')
+        or jsonb_array_length(operations) is distinct from jsonb_array_length(p_review->'affectedSessions') then
+        raise exception 'The absence assignments no longer match this review.' using errcode='PT409';
+      end if;
       result := public.save_student_absence_decisions(operations, actor, p_properties->>'reasonCategory', null);
       adjustment_ids := array(select value::uuid from jsonb_array_elements_text(result->'billing_adjustment_ids'));
     else
