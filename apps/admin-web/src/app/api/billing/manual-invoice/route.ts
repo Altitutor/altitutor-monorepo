@@ -69,23 +69,18 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const body: unknown = await request.json().catch(() => null);
   const parsed = manualInvoiceRequest.safeParse(body);
-  if (!parsed.success) {
+  const resume = z.object({ resumeId: z.guid() }).strict().safeParse(body);
+  if (!parsed.success && !resume.success) {
     return NextResponse.json({ error: parsed.error.issues[0]?.message ?? 'Check the invoice details.' }, { status: 400 });
   }
   try {
     const actor = await activeAdminStaffId();
     if (!actor) return NextResponse.json({ error: 'Admin access required.' }, { status: 403 });
-    const key = process.env.STRIPE_SECRET_KEY?.trim();
-    if (!supabaseAdmin || !key) throw new Error('Invoice issuance is not configured');
-    const { data: billing, error } = await supabaseAdmin.from('students_billing')
-      .select('stripe_customer_id, invoice_email_to_student, invoice_email_to_parents')
-      .eq('student_id', parsed.data.studentId).maybeSingle();
-    if (error) throw error;
-    if (!billing?.stripe_customer_id) {
-      return NextResponse.json({ error: 'Link the student to their Stripe billing customer first.' }, { status: 409 });
-    }
-    const existing = await supabaseAdmin.from('manual_invoice_operations').select('id, cancelled_at')
-      .eq('id', parsed.data.id).eq('actor_staff_id', actor).maybeSingle();
+    if (!supabaseAdmin) throw new Error('Billing database access is unavailable');
+    const operationId = resume.success ? resume.data.resumeId : parsed.data?.id;
+    if (!operationId) return NextResponse.json({ error: 'Check the invoice details.' }, { status: 400 });
+    const existing = await supabaseAdmin.from('manual_invoice_operations').select('id, cancelled_at, request, invoice_id, post_issue_finished_at')
+      .eq('id', operationId).eq('actor_staff_id', actor).maybeSingle();
     if (existing.error) throw existing.error;
     if (existing.data?.cancelled_at) {
       return NextResponse.json({
@@ -93,14 +88,45 @@ export async function POST(request: NextRequest) {
         operationCancelled: true,
       }, { status: 409 });
     }
+    if (resume.success && !existing.data) {
+      return NextResponse.json({
+        error: 'This request has no recorded outcome yet. Retry or cancel the unstarted request.',
+        operationUnrecorded: true,
+      }, { status: 404 });
+    }
+    if (resume.success && existing.data?.invoice_id && existing.data.post_issue_finished_at) {
+      const { data: invoice, error } = await supabaseAdmin.from('invoices')
+        .select('id, status, invoice_pdf, hosted_invoice_url').eq('id', existing.data.invoice_id)
+        .is('deleted_at', null).single();
+      if (error) throw error;
+      return NextResponse.json({
+        invoiceId: invoice.id,
+        status: invoice.status,
+        invoicePdf: invoice.invoice_pdf,
+        hostedInvoiceUrl: invoice.hosted_invoice_url,
+        paymentWarning: null,
+        emailWarning: null,
+      });
+    }
+    const invoiceRequest = resume.success ? manualInvoiceRequest.parse(existing.data?.request) : parsed.data;
+    if (!invoiceRequest) return NextResponse.json({ error: 'Check the invoice details.' }, { status: 400 });
+    const { data: billing, error } = await supabaseAdmin.from('students_billing')
+      .select('stripe_customer_id, invoice_email_to_student, invoice_email_to_parents')
+      .eq('student_id', invoiceRequest.studentId).maybeSingle();
+    if (error) throw error;
+    if (!billing?.stripe_customer_id) {
+      return NextResponse.json({ error: 'Link the student to their Stripe billing customer first.' }, { status: 409 });
+    }
     if (!existing.data) {
-      const currentRecipients = await loadManualInvoiceRecipientEmails(supabaseAdmin, parsed.data.studentId, billing);
-      if (JSON.stringify(currentRecipients) !== JSON.stringify(parsed.data.to)) {
+      const currentRecipients = await loadManualInvoiceRecipientEmails(supabaseAdmin, invoiceRequest.studentId, billing);
+      if (JSON.stringify(currentRecipients) !== JSON.stringify(invoiceRequest.to)) {
         return NextResponse.json({ error: 'Billing recipients changed. Review the updated invoice recipients.' }, { status: 409 });
       }
     }
+    const key = process.env.STRIPE_SECRET_KEY?.trim();
+    if (!key) throw new Error('Invoice issuance is not configured');
     const stripe = new Stripe(key, { apiVersion: '2025-12-15.clover', maxNetworkRetries: 2 });
-    return NextResponse.json(await issueManualInvoice(supabaseAdmin, stripe, parsed.data, actor, billing));
+    return NextResponse.json(await issueManualInvoice(supabaseAdmin, stripe, invoiceRequest, actor, billing));
   } catch (error) {
     if (error instanceof ManualInvoiceConflict) {
       return NextResponse.json({ error: error.message }, { status: 409 });
@@ -109,5 +135,36 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       error: 'Stripe issuance needs verification. Retry this same request to check its outcome.',
     }, { status: 502 });
+  }
+}
+
+export async function DELETE(request: NextRequest) {
+  const body: unknown = await request.json().catch(() => null);
+  const parsed = z.object({ resumeId: z.guid(), studentId: z.guid() }).strict().safeParse(body);
+  if (!parsed.success) return NextResponse.json({ error: 'Invalid invoice reference.' }, { status: 400 });
+
+  try {
+    const actor = await activeAdminStaffId();
+    if (!actor) return NextResponse.json({ error: 'Admin access required.' }, { status: 403 });
+    if (!supabaseAdmin) throw new Error('Billing database access is unavailable');
+    // A cancelled row takes the same unique ID as issuance. A late original
+    // request cannot start after this insert, and a started request wins if it
+    // acquired the ID first. No existing operation is changed by cancellation.
+    const { data, error } = await supabaseAdmin.from('manual_invoice_operations').upsert({
+      id: parsed.data.resumeId,
+      student_id: parsed.data.studentId,
+      actor_staff_id: actor,
+      cancelled_at: new Date().toISOString(),
+      stripe_customer_id: '',
+      request: {},
+    }, { onConflict: 'id', ignoreDuplicates: true }).select('id').maybeSingle();
+    if (error) throw error;
+    if (!data) return NextResponse.json({
+      error: 'This request already started. Retry it to check the outcome.',
+    }, { status: 409 });
+    return NextResponse.json({ operationCancelled: true });
+  } catch (error) {
+    captureApiError(error, '/api/billing/manual-invoice');
+    return NextResponse.json({ error: 'Could not safely cancel this request. Try again.' }, { status: 502 });
   }
 }

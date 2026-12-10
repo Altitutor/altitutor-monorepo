@@ -11,6 +11,7 @@ import {
 import { AdminPageActions } from '@/shared/components/AdminPageActions';
 import { AdminPageActionButton } from '@/shared/components/admin-page-action-button';
 import { AdminDialogShell } from '@/shared/components/dialog-shell';
+import { useCurrentStaff } from '@/shared/hooks';
 import { useStudentSearchForFilter } from '@/features/sessions/hooks/useStudentSearchForFilter';
 import { estimateBillingCharges } from '../api/workQueues';
 import { invoicesKeys } from '../hooks/useInvoicesQuery';
@@ -58,7 +59,7 @@ const savedCardLabel = (paymentMethod: BillingDetails['paymentMethod'] | undefin
 const centsOf = (value: string) => /^(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(value.trim())
   ? Math.round(Number(value) * 100) : NaN;
 
-function ManualInvoiceEditor({ onClose }: { onClose: () => void }) {
+function ManualInvoiceEditor({ onClose, storageKey }: { onClose: () => void; storageKey: string }) {
   const queryClient = useQueryClient();
   const [studentSearch, setStudentSearch] = useState('');
   const students = useStudentSearchForFilter(studentSearch);
@@ -70,10 +71,18 @@ function ManualInvoiceEditor({ onClose }: { onClose: () => void }) {
   const [ccText, setCcText] = useState('');
   const [memo, setMemo] = useState('');
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [resume, setResume] = useState<{ id: string; studentId: string } | null>(() => {
+    try {
+      const key = Object.keys(localStorage).find((key) => key.startsWith(storageKey));
+      const studentId = key && localStorage.getItem(key);
+      return key && studentId ? { id: key.slice(storageKey.length), studentId } : null;
+    } catch { return null; }
+  });
+  const [canCancelUnstarted, setCanCancelUnstarted] = useState(false);
   const [review, setReview] = useState<ManualInvoiceRequest | null>(null);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [uncertain, setUncertain] = useState(false);
+  const [uncertain, setUncertain] = useState(Boolean(resume));
   const [issued, setIssued] = useState<IssuedInvoice | null>(null);
 
   const details = useQuery({
@@ -160,27 +169,40 @@ function ManualInvoiceEditor({ onClose }: { onClose: () => void }) {
   }
 
   async function issueInvoice() {
-    if (!review || submitting) return;
+    const operation = review ?? resume;
+    if (!operation || submitting) return;
+    const operationKey = `${storageKey}${operation.id}`;
+    try {
+      localStorage.setItem(operationKey, operation.studentId);
+    } catch {
+      setError('Invoice recovery storage is unavailable. Enable browser storage before issuing this invoice.');
+      return;
+    }
     setError('');
     setSubmitting(true);
     try {
       const response = await fetch('/api/billing/manual-invoice', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(review),
+        body: JSON.stringify(review ?? { resumeId: operation.id }),
       });
       if (response.status >= 500) setUncertain(true);
       if (!response.ok) {
-        const payload: { error?: string; operationCancelled?: boolean } = await response.json();
+        const payload: { error?: string; operationCancelled?: boolean; operationUnrecorded?: boolean } = await response.json();
         setError(payload.error ?? 'Could not issue the invoice.');
+        setCanCancelUnstarted(Boolean(payload.operationUnrecorded));
         if (payload.operationCancelled) setUncertain(false);
         if (payload.operationCancelled || (response.status < 500 && !uncertain)) {
+          localStorage.removeItem(operationKey);
+          setResume(null);
           setReview(null);
           void details.refetch();
         }
         return;
       }
       const invoice: IssuedInvoice = await response.json();
+      localStorage.removeItem(operationKey);
+      setResume(null);
       setIssued(invoice);
       setReview(null);
       setUncertain(false);
@@ -193,13 +215,40 @@ function ManualInvoiceEditor({ onClose }: { onClose: () => void }) {
     }
   }
 
+  async function cancelUnstarted() {
+    if (!resume || submitting) return;
+    setSubmitting(true);
+    try {
+      const response = await fetch('/api/billing/manual-invoice', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ resumeId: resume.id, studentId: resume.studentId }),
+      });
+      if (!response.ok) {
+        const payload: { error?: string } = await response.json();
+        setError(payload.error ?? 'Could not safely cancel this request.');
+        if (response.status === 409) setCanCancelUnstarted(false);
+        return;
+      }
+      localStorage.removeItem(`${storageKey}${resume.id}`);
+      setResume(null);
+      setUncertain(false);
+      setCanCancelUnstarted(false);
+      setError('');
+    } catch {
+      setError('Could not safely cancel this request. Try again.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   return (
     <>
       <AdminDialogShell
         open
         onClose={requestClose}
         closeDisabled={submitting}
-        title={issued ? 'Invoice issued' : 'Create invoice'}
+        title={issued ? 'Invoice issued' : resume ? 'Resume invoice' : 'Create invoice'}
         subtitle={review ? 'Review the invoice and recipients before submitting.' : undefined}
         dialogContentProps={review ? undefined : { 'aria-describedby': undefined }}
         fillHeight
@@ -208,7 +257,16 @@ function ManualInvoiceEditor({ onClose }: { onClose: () => void }) {
         footer={issued ? <Button onClick={onClose}>Done</Button> : (
           <>
             <Button variant="outline" disabled={submitting} onClick={requestClose}>Cancel</Button>
-            {review ? (
+            {resume ? (
+              <>
+                {canCancelUnstarted && <Button variant="outline" disabled={submitting} onClick={() => void cancelUnstarted()}>
+                  Cancel unstarted request
+                </Button>}
+                <Button disabled={submitting} onClick={() => void issueInvoice()}>
+                  {submitting ? 'Checking invoice…' : 'Retry invoice'}
+                </Button>
+              </>
+            ) : review ? (
               <>
                 <Button variant="outline" disabled={submitting || uncertain} onClick={() => setReview(null)}>Back to draft</Button>
                 <Button disabled={submitting} onClick={() => void issueInvoice()}>
@@ -235,6 +293,11 @@ function ManualInvoiceEditor({ onClose }: { onClose: () => void }) {
                   {issued.hostedInvoiceUrl && <Button asChild variant="outline"><a href={issued.hostedInvoiceUrl} target="_blank" rel="noopener noreferrer">Hosted invoice</a></Button>}
                   {issued.invoicePdf && <Button asChild variant="outline"><a href={issued.invoicePdf} target="_blank" rel="noopener noreferrer">Download PDF</a></Button>}
                 </div>
+              </div>
+            ) : resume ? (
+              <div className="space-y-2 text-sm">
+                <p>Check the outcome or resume the original invoice request.</p>
+                <p>Request reference <code>{resume.id}</code></p>
               </div>
             ) : review ? (
               <div className="space-y-2 text-sm">
@@ -401,12 +464,13 @@ function ManualInvoiceEditor({ onClose }: { onClose: () => void }) {
 
 export function ManualInvoiceDialog() {
   const [open, setOpen] = useState(false);
+  const staffId = useCurrentStaff().data?.id;
   return (
     <>
       <AdminPageActions>
-        <AdminPageActionButton icon={<Plus />} createShortcut label="Create invoice" onClick={() => setOpen(true)} />
+        <AdminPageActionButton icon={<Plus />} createShortcut label="Create invoice" disabled={!staffId} onClick={() => setOpen(true)} />
       </AdminPageActions>
-      {open && <ManualInvoiceEditor onClose={() => setOpen(false)} />}
+      {open && staffId && <ManualInvoiceEditor key={staffId} storageKey={`pending-manual-invoice:${staffId}:`} onClose={() => setOpen(false)} />}
     </>
   );
 }
