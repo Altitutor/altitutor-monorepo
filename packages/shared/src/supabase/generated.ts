@@ -51187,10 +51187,6 @@ export type Database = {
         }
         Returns: string
       }
-      record_admin_agent_billing_customer: {
-        Args: { p_adjustment: string; p_customer: string }
-        Returns: undefined
-      }
       record_admin_reply_promise: {
         Args: { p_promise: Json }
         Returns: undefined

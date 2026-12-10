@@ -50,6 +50,20 @@ BEGIN
     RAISE EXCEPTION 'Session student assignment not found: %', p_sessions_students_id;
   END IF;
 
+  -- Native attendance writes can reconcile an invoice already accepted by
+  -- the runner even if recording the adjustment's completion had failed.
+  UPDATE public.session_billing_adjustments adjustment
+  SET status='succeeded', completed_at=now(), last_error='Charge processed. Review the invoice notification.'
+  WHERE adjustment.sessions_students_id=p_sessions_students_id AND adjustment.kind='session_charge'
+    AND adjustment.status IN ('pending','retryable') AND adjustment.admin_agent_billing_review IS NOT NULL
+    AND EXISTS (
+      SELECT 1 FROM public.invoice_items issued
+      JOIN public.invoices invoice ON invoice.id=issued.invoice_id
+      WHERE issued.billing_adjustment_id=adjustment.id AND issued.sessions_students_id=p_sessions_students_id
+        AND issued.line_kind='session_charge' AND issued.deleted_at IS NULL
+        AND invoice.deleted_at IS NULL AND invoice.status IN ('open','paid')
+    );
+
   v_is_chargeable := public.session_student_is_chargeable(p_sessions_students_id);
 
   SELECT ii.*
@@ -185,7 +199,9 @@ BEGIN
   )
   ON CONFLICT (idempotency_key) DO UPDATE
   SET
-    reason_note = COALESCE(EXCLUDED.reason_note, public.session_billing_adjustments.reason_note),
+    reason_note = CASE WHEN public.session_billing_adjustments.admin_agent_billing_review IS NOT NULL
+      THEN public.session_billing_adjustments.reason_note
+      ELSE COALESCE(EXCLUDED.reason_note, public.session_billing_adjustments.reason_note) END,
     depends_on_adjustment_id = COALESCE(
       EXCLUDED.depends_on_adjustment_id,
       public.session_billing_adjustments.depends_on_adjustment_id
@@ -233,7 +249,6 @@ create function private.admin_agent_billing_route(p_student uuid, p_credit boole
 returns jsonb language plpgsql set search_path = '' as $$
 declare
   student_email text;
-  student_name text;
   preferences public.students_billing;
   card public.student_payment_methods;
   parent_routes jsonb;
@@ -241,8 +256,7 @@ declare
   to_student boolean;
   to_parents boolean;
 begin
-  select nullif(email,''), nullif(btrim(concat_ws(' ',first_name,last_name)),'')
-  into student_email,student_name from public.students where id=p_student for update nowait;
+  select nullif(email,'') into student_email from public.students where id=p_student for update nowait;
   select * into preferences from public.students_billing where student_id=p_student for share nowait;
   if not p_credit and preferences.student_id is not null and preferences.auto_bill_enabled then
     select * into card from public.student_payment_methods
@@ -260,14 +274,13 @@ begin
     select 1 from public.parents_students link where link.student_id=p_student and link.parent_id=parent.id
   );
   route_fingerprint := encode(extensions.digest(jsonb_build_array(
-    case when not p_credit then student_name end,
     case when not p_credit then coalesce(preferences.auto_bill_enabled,true) end,
     card.stripe_payment_method_id,card.card_country,to_student,to_parents,
     case when to_student or not p_credit then student_email end,
     case when to_parents or not p_credit then parent_routes end)::text,'sha256'),'hex');
   if p_dispatch then
     return jsonb_build_object('routeFingerprint',route_fingerprint,
-      'studentName',student_name,'studentEmail',student_email,
+      'studentEmail',student_email,
       'parentEmails',(select coalesce(jsonb_agg(email order by position),'[]')
         from (select entry->'email' email,min(position) position
           from jsonb_array_elements(parent_routes) with ordinality route(entry,position) group by entry->'email') addresses),
@@ -283,8 +296,7 @@ begin
       else 'Attempt automatic payment' end,
     'paymentMethod',case when card.id is not null then upper(card.card_brand) || ' ending in ' || card.card_last4 end,
     'cardCountry',card.card_country,
-    'billingCustomer',case when p_credit then null when preferences.student_id is null then 'Create billing customer'
-      else 'Use existing billing customer' end,
+    'billingCustomer',case when not p_credit then 'Use existing billing customer' end,
     'billingAccountEmail',case when not p_credit then coalesce(student_email,parent_routes#>>'{0,email}') end,
     'studentInvoiceEmail',case when to_student then student_email end,
     'parentInvoiceEmails',case when to_parents then parent_routes else '[]'::jsonb end,
@@ -340,8 +352,14 @@ begin
     raise exception using message=format('Billing is processing or needs reconciliation. Review the assignment in Session Details at /sessions/%s.',
       reviewed_session_id), errcode='PT422';
   end if;
+  if p_chargeable and credit.id is not null then
+    select session_id into reviewed_session_id from public.sessions_students where id=p_assignment;
+    raise exception using message=format(
+      'This assignment already has a credit. Restore the charge through Session Details at /sessions/%s.',
+      reviewed_session_id
+    ),errcode='PT422';
+  end if;
   effect := case
-    when p_chargeable and credit.id is not null then 'Restore the charge through billing reconciliation'
     when p_chargeable and invoice.id is not null then 'Keep the existing invoice charge'
     when p_chargeable then 'Eligible for future billing under the current Session rules'
     when credit.id is not null then 'Already credited'
@@ -364,9 +382,8 @@ begin
     'invoiceLineCents', line.amount_cents,
     'expectedAdjustmentCents', case
       when not p_chargeable and credit.id is null and line.amount_cents > 0 then line.amount_cents + coalesce(fee_amount,0)
-      when p_chargeable and credit.id is not null then line.amount_cents
     end,
-    'currency', coalesce(case when p_chargeable and credit.id is not null then credit.currency end, invoice.currency),
+    'currency', invoice.currency,
     'creditNote', credit.id, 'refundableFeeLines', fees,
     'existingAdjustments', adjustments, 'expectedEffect', effect, 'creditNotificationRoute',credit_route,
     'queueEffect', case when not p_chargeable and invoice.id is null and jsonb_array_length(adjustments) > 0
@@ -446,9 +463,9 @@ returns jsonb language plpgsql set search_path = '' as $$
 declare
   route jsonb := private.admin_agent_billing_route(p_student,false);
 begin
-  if route->>'customerId' is null and route->>'billingAccountEmail' is null then
+  if route->>'customerId' is null then
     raise exception using message=format(
-      'A billing account or invoice email is required. Review this Student at /students/%s?tab=billing.',p_student
+      'An existing billing account is required for an immediate charge. Review this Student at /students/%s?tab=billing.',p_student
     ),errcode='PT422';
   end if;
   return (route - 'routeFingerprint' - 'customerId') || jsonb_build_object('billingBinding',
@@ -529,9 +546,8 @@ begin
     raise exception 'Payment or invoice recipients changed after approval. Review the adjustment before retrying.' using errcode='PT409';
   end if;
   if adjustment.kind='session_charge' then
-    if (route#>>'{billing,stripe_customer_id}') is distinct from coalesce(
-        adjustment.admin_agent_billing_review->>'createdCustomerId',
-        adjustment.admin_agent_billing_review->>'customerId') then
+    if route#>>'{billing,stripe_customer_id}' is null OR (route#>>'{billing,stripe_customer_id}')
+        is distinct from adjustment.admin_agent_billing_review->>'customerId' then
       raise exception 'The billing customer changed after approval. Review the adjustment before retrying.' using errcode='PT409';
     end if;
     select * into session from public.sessions where id=assignment.session_id for share nowait;
@@ -542,7 +558,6 @@ begin
   end if;
   return (route - 'routeFingerprint') || jsonb_build_object('studentId',assignment.student_id,'charge',price->'charge',
     'credit',adjustment.admin_agent_billing_review->'credit',
-    'proposalId',adjustment.admin_agent_billing_review->>'proposal',
     'session',case when adjustment.kind='session_charge' then jsonb_build_object('id',session.id,
       'start_at',session.start_at,'end_at',session.end_at,'subject_id',session.subject_id,
       'class_id',session.class_id,'billing_type',session.billing_type) end);
@@ -550,45 +565,6 @@ end;
 $$;
 revoke all on function public.get_admin_agent_billing_dispatch(uuid) from public, anon, authenticated, service_role;
 grant execute on function public.get_admin_agent_billing_dispatch(uuid) to service_role;
-
--- The worker's own customer setup is an expected part of the reviewed charge.
--- Link it atomically without replacing an independently created billing account.
-create function public.record_admin_agent_billing_customer(p_adjustment uuid,p_customer text)
-returns void language plpgsql security definer set search_path = '' as $$
-declare
-  adjustment public.session_billing_adjustments;
-  route jsonb;
-  student uuid;
-begin
-  select * into adjustment from public.session_billing_adjustments
-    where id=p_adjustment and kind='session_charge' and status='processing' for update nowait;
-  if not found or adjustment.admin_agent_billing_review is null or nullif(p_customer,'') is null then
-    raise exception 'The reviewed customer setup is unavailable.' using errcode='PT409';
-  end if;
-  if adjustment.admin_agent_billing_review->>'createdCustomerId'=p_customer then
-    return;
-  end if;
-  route := public.get_admin_agent_billing_dispatch(p_adjustment);
-  if route#>>'{billing,stripe_customer_id}' is not null then
-    raise exception 'The billing customer changed after approval. Review the adjustment before retrying.' using errcode='PT409';
-  end if;
-  student := (route->>'studentId')::uuid;
-  insert into public.students_billing(student_id,stripe_customer_id) values(student,p_customer)
-    on conflict (student_id) do nothing;
-  if not found then
-    raise exception 'The billing customer changed after approval. Review the adjustment before retrying.' using errcode='PT409';
-  end if;
-  -- One approval can create several charges for the same Student. They all
-  -- reviewed the same account setup, even though each has its own Session.
-  update public.session_billing_adjustments a
-  set admin_agent_billing_review=a.admin_agent_billing_review || jsonb_build_object('createdCustomerId',p_customer)
-  where a.kind='session_charge' and a.admin_agent_billing_review->>'proposal'=route->>'proposalId'
-    and a.admin_agent_billing_review->>'student'=student::text
-    and a.admin_agent_billing_review->>'customerId' is null;
-end;
-$$;
-revoke all on function public.record_admin_agent_billing_customer(uuid,text) from public, anon, authenticated, service_role;
-grant execute on function public.record_admin_agent_billing_customer(uuid,text) to service_role;
 
 create function private.admin_agent_unbilled_absence_charge(p_session public.sessions, p_student uuid)
 returns jsonb language sql set search_path = '' as $$
@@ -1273,6 +1249,8 @@ BEGIN
     FROM public.session_billing_adjustments adjustment
     LEFT JOIN public.session_billing_adjustments dependency
       ON dependency.id = adjustment.depends_on_adjustment_id
+    LEFT JOIN public.session_billing_adjustments additional_dependency
+      ON additional_dependency.id = adjustment.additional_dependency_id
     WHERE adjustment.status IN ('pending', 'retryable')
       AND adjustment.next_attempt_at <= now()
       AND adjustment.attempt_count < adjustment.max_attempts
@@ -1287,6 +1265,10 @@ BEGIN
       AND (
         adjustment.depends_on_adjustment_id IS NULL
         OR dependency.status IN ('succeeded', 'superseded')
+      )
+      AND (
+        adjustment.additional_dependency_id IS NULL
+        OR additional_dependency.status IN ('succeeded', 'superseded')
       )
     ORDER BY adjustment.created_at, adjustment.id
     FOR UPDATE OF adjustment SKIP LOCKED

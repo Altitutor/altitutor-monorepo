@@ -271,7 +271,6 @@ export async function createStripeCustomer(
   studentId: string,
   email: string | undefined,
   name: string | undefined,
-  idempotencyKey?: string,
 ): Promise<Stripe.Customer> {
   return await stripe.customers.create({
     email: email || undefined,
@@ -280,7 +279,7 @@ export async function createStripeCustomer(
       student_id: studentId,
       type: 'student',
     },
-  }, idempotencyKey ? { idempotencyKey } : undefined);
+  });
 }
 
 /**

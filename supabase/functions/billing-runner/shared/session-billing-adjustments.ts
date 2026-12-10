@@ -9,7 +9,6 @@ import {
   loadSubjects,
   loadSubsidies,
 } from './data-loading.ts';
-import { createStripeCustomer } from './invoice-creation.ts';
 import { processStudentInvoicing } from './student-processing.ts';
 import { getAdelaideDateString } from './utils.ts';
 import { buildRestorationBillingContext, buildSessionCreditNoteCommand } from './session-billing-adjustment-policy.ts';
@@ -39,9 +38,7 @@ interface ReviewedCredit {
 
 interface ReviewedBillingDispatch {
   studentId: string;
-  studentName: string | null;
   studentEmail: string | null;
-  proposalId: string;
   parentEmails: string[];
   billing: Awaited<ReturnType<typeof loadBillingInfo>>[string] | null;
   charge: { amountCents: number; currency: string } | null;
@@ -557,23 +554,7 @@ export async function processSessionBillingAdjustments(
         throw reviewError;
       }
       if (reviewed && adjustment.kind === 'session_charge' && !reviewed.billing?.stripe_customer_id) {
-        const customer = await createStripeCustomer(
-          stripe,
-          reviewed.studentId,
-          reviewed.studentEmail ?? reviewed.parentEmails[0],
-          reviewed.studentName ?? undefined,
-          `agent-billing-customer:${reviewed.proposalId}:${reviewed.studentId}`,
-        );
-        const { error } = await supabase.rpc('record_admin_agent_billing_customer', {
-          p_adjustment: adjustment.id,
-          p_customer: customer.id,
-        });
-        if (error?.code === 'PT409') throw new TerminalBillingReviewError(error.message);
-        if (error) throw new Error(error.message);
-        reviewed = await loadReviewedBillingDispatch(supabase, adjustment);
-        if (!reviewed?.billing?.stripe_customer_id) {
-          throw new TerminalBillingReviewError('The reviewed billing customer is unavailable.');
-        }
+        throw new TerminalBillingReviewError('The reviewed billing customer is unavailable.');
       }
       const routing = reviewed ? {
         billingByStudent: reviewed.billing ? { [reviewed.studentId]: reviewed.billing } : {},

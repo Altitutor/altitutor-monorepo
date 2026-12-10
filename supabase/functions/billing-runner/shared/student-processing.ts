@@ -273,6 +273,9 @@ export async function processStudentInvoicing(
 
     // Handle missing billing account - auto-create if missing
     if (!billing?.stripe_customer_id) {
+      if (billingAdjustment?.kind === 'session_charge' && billingAdjustment.amountCents !== undefined) {
+        return { invoiceId: null, error: 'The reviewed billing customer is unavailable.' };
+      }
       try {
         const parentEmails = parentEmailsByStudent[studentId] || [];
         const studentEmail = studentEmailById[studentId] || parentEmails[0];
@@ -286,8 +289,7 @@ export async function processStudentInvoicing(
         const stripeCustomer = await createStripeCustomer(
           stripe,
           studentId,
-          studentEmail || (billingAdjustment?.kind === 'session_charge' && billingAdjustment.amountCents !== undefined
-            ? undefined : studentData?.email || undefined),
+          studentEmail || studentData?.email || undefined,
           studentData ? `${studentData.first_name} ${studentData.last_name}`.trim() : undefined,
         );
 

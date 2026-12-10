@@ -170,6 +170,7 @@ export async function loadMessageSendData(
       scheduled_at: message.scheduled_at ?? null,
       staff_retry_provider: message.staff_retry_provider ?? null,
       staff_retry_sender_address: message.staff_retry_sender_address ?? null,
+      admin_agent_draft_recipient: message.admin_agent_draft_recipient ?? null,
       created_by_staff_id: message.created_by_staff_id ?? null,
       to_number_e164: message.to_number_e164,
     },
