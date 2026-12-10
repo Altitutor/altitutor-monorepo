@@ -309,7 +309,20 @@ select ok(pg_temp.propose('class reactivate','change_admin_class','a5320000-0000
 )) is not null,'review reactivation of an occurrence with an existing booking');
 select is(p.domain_review#>>'{retainedBilling,0,updatedEligibility}','true','show restored billing eligibility for the retained booking')
 from public.admin_agent_write_proposals p where p.thread_id=md5('class reactivate')::uuid;
-select is(pg_temp.decide('class reactivate'),'applied','save the reviewed reactivation');
+select is(p.domain_review#>>'{classScheduleNotificationRecipients,0,student}','10000000-0000-0000-0000-000000000002',
+  'the timetable review includes the existing Class notification recipient')
+from public.admin_agent_write_proposals p where p.thread_id=md5('class reactivate')::uuid;
+update public.sessions_students a set planned_absence=true,absence_billing_treatment='credit'
+from public.sessions s where s.id=a.session_id and s.class_id='a5320000-0000-4000-8000-000000000054'
+  and s.start_at < now() and a.student_id='10000000-0000-0000-0000-000000000002';
+select is(pg_temp.decide('class reactivate'),'failed','a concurrent absence treatment change invalidates reactivation approval');
+select ok(pg_temp.propose('class reactivate with credit','change_admin_class','a5320000-0000-4000-8000-000000000054',(
+  select properties from public.admin_agent_write_proposals where thread_id=md5('class late charge')::uuid
+)) is not null,'review the same reactivation with a current explicit credit absence');
+select is(p.domain_review#>>'{retainedBilling,0,updatedEligibility}','false',
+  'restoring the Session preserves the explicit credit and keeps the assignment ineligible')
+from public.admin_agent_write_proposals p where p.thread_id=md5('class reactivate with credit')::uuid;
+select is(pg_temp.decide('class reactivate with credit'),'applied','save the reactivation with the reviewed absence treatment');
 select ok(pg_temp.propose('class remove staff','remove_admin_class_staff','a5320000-0000-4000-8000-000000000020',
   jsonb_build_object('staff_id','a5320000-0000-4000-8000-000000000001','effective_date',current_date+11)) is not null,
   'prepare a date-bound end to a Class staff assignment');

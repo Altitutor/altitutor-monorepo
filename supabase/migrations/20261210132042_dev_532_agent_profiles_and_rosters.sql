@@ -225,6 +225,7 @@ declare
   roster jsonb;
   cancellations jsonb;
   retained_billing jsonb;
+  notice_recipients jsonb;
   proposed_billing public.billing_type := case when schedule->>'session_type'='CLASS'
     then coalesce(schedule->>'billing_type','CLASS')::public.billing_type end;
 begin
@@ -273,6 +274,18 @@ begin
   perform 1 from public.sessions_students a where a.session_id in (
     select s.id from public.sessions s where s.class_id = existing.id
   ) order by a.id for share;
+  perform 1 from public.tutor_logs tl join public.sessions s on s.id=tl.session_id
+    where s.class_id=existing.id order by tl.id for share of tl;
+  perform 1 from public.tutor_logs_student_attendance a join public.tutor_logs tl on tl.id=a.tutor_log_id
+    join public.sessions s on s.id=tl.session_id where s.class_id=existing.id order by a.id for share of a;
+
+  select coalesce(jsonb_agg(jsonb_build_object('student',s.id,'name',concat_ws(' ',s.first_name,s.last_name))
+    order by s.id),'[]') into notice_recipients
+    from public.students s where s.deleted_at is null
+      and (schedule->>'end_date')::date >= (now() at time zone 'Australia/Adelaide')::date
+      and exists (select 1 from public.classes_students a where a.class_id=existing.id and a.student_id=s.id
+        and (a.unenrolled_at is null or a.unenrolled_at > now()));
+
   select coalesce(jsonb_agg(jsonb_build_object(
     'session', removal->>'session_id', 'start_at', removal->>'start_at',
     'notifications', 'Normal Session cancellation notifications may be sent.',
@@ -288,11 +301,16 @@ begin
     'name', concat_ws(' ',student.first_name,student.last_name),
     'previousBilling',coalesce(s.billing_type::text,'Non-billable'),
     'updatedBilling',coalesce(proposed_billing::text,'Non-billable'),
-    'previousEligibility',s.status='ACTIVE' and s.calendar_tombstone_until is null and s.billing_type is not null and not a.was_trial,
-    'updatedEligibility',projected.active and proposed_billing is not null and not a.was_trial,
-    'previousPriceBasis',case when s.status='ACTIVE' and s.calendar_tombstone_until is null and not a.was_trial
-      then private.admin_agent_future_price_basis(s,a.student_id) end,
-    'updatedPriceBasis',case when projected.active and not a.was_trial then private.admin_agent_future_price_basis(
+    'previousEligibility',eligibility.previous_chargeable,
+    'updatedEligibility',eligibility.updated_chargeable,
+    'attendanceRecorded',attendance.recorded,
+    'attended',attendance.attended,
+    'actualTrial',attendance.trial,
+    'assignmentTrial',a.was_trial,
+    'plannedAbsence',a.planned_absence,
+    'absenceTreatment',treatment.current_treatment,
+    'previousPriceBasis',case when eligibility.previous_chargeable then private.admin_agent_future_price_basis(s,a.student_id) end,
+    'updatedPriceBasis',case when eligibility.updated_chargeable then private.admin_agent_future_price_basis(
       jsonb_populate_record(s, jsonb_build_object('billing_type',proposed_billing,'subject_id',projected.subject_id)),a.student_id) end
   ) order by s.start_at,a.id),'[]') into retained_billing
     from public.sessions s join public.sessions_students a on a.session_id=s.id
@@ -307,6 +325,22 @@ begin
         case when retained.applies then schedule->>'status'='ACTIVE'
           else s.status='ACTIVE' and s.calendar_tombstone_until is null end as active
       ) projected
+      cross join lateral (select coalesce(bool_or(tlsa.attended),false) attended,
+        coalesce(bool_or(tlsa.was_trial),false) trial, count(*) > 0 recorded
+        from public.tutor_logs tl join public.tutor_logs_student_attendance tlsa on tlsa.tutor_log_id=tl.id
+        where tl.session_id=s.id and tlsa.student_id=a.student_id
+      ) attendance
+      cross join lateral (select public.derive_session_absence_billing_treatment(a.planned_absence,a.is_credited,
+        a.is_rescheduled,a.absence_billing_treatment) as current_treatment
+      ) treatment
+      cross join lateral (select
+        public.session_billing_obligation_is_chargeable(s.status='ACTIVE' and s.calendar_tombstone_until is null,
+          s.billing_type,a.was_trial,attendance.trial,attendance.attended,a.planned_absence,treatment.current_treatment)
+          as previous_chargeable,
+        public.session_billing_obligation_is_chargeable(projected.active,proposed_billing,a.was_trial,
+          attendance.trial,attendance.attended,a.planned_absence,treatment.current_treatment)
+          as updated_chargeable
+      ) eligibility
     where s.class_id=existing.id and s.deleted_at is null
       and (s.billing_type,s.subject_id,s.status='ACTIVE' and s.calendar_tombstone_until is null)
         is distinct from (proposed_billing,projected.subject_id,projected.active)
@@ -360,11 +394,13 @@ begin
       'end_at', case when prior_session.is_schedule_exception then prior_session.end_at else (occurrence->>'end_at')::timestamptz end,
       'status', case when prior_session.is_schedule_exception then prior_session.status::text else schedule->>'status' end,
       'subject_id', case when prior_session.is_schedule_exception then prior_session.subject_id else (schedule->>'subject_id')::uuid end,
-      'billing_type', case when prior_session.is_schedule_exception then prior_session.billing_type::text
-        when schedule->>'session_type'='CLASS' then coalesce(schedule->>'billing_type','CLASS') end
+      'billing_type', case when prior_session.is_schedule_exception and
+        (prior_session.start_at at time zone (schedule->>'timezone'))::date not between
+          coalesce((schedule->>'effective_from')::date,(schedule->>'start_date')::date) and (schedule->>'end_date')::date
+        then prior_session.billing_type else proposed_billing end
     )) proposed_session;
   if octet_length(plan::text) + octet_length(roster::text) +
-    octet_length(cancellations::text) + octet_length(retained_billing::text) > 28000 then
+    octet_length(cancellations::text) + octet_length(retained_billing::text) + octet_length(notice_recipients::text) > 28000 then
     raise exception 'Use the Class timetable workflow to review this larger schedule change.' using errcode = 'PT422';
   end if;
   return jsonb_build_object('title', coalesce(existing.short_name, nullif(btrim(schedule->>'cohort_label'), ''), 'Scheduled offering'),
@@ -373,6 +409,9 @@ begin
       'end_date', existing.session_end_date, 'schedule', existing.schedule_rows, 'billingType', existing.billing_type,
       'status', existing.status, 'Class timezone', existing.schedule_timezone) end,
     'schedulePlan', plan, 'scheduledRoster', roster, 'cancelledRoster',cancellations,'retainedBilling',retained_billing,
+    'classScheduleNotificationRecipients',notice_recipients,
+    'notifications',case when jsonb_array_length(notice_recipients) > 0
+      then 'Standard in-app Class notifications may be sent when the timetable or status changes.' end,
     'futureBilling', 'The schedule preview shows created, retained and protected Sessions. Existing Class billing rules and the selected billing type apply.');
 end;
 $$;
