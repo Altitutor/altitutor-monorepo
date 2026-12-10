@@ -50,7 +50,7 @@ export function announcementDeliveryLabel(status: string) {
 }
 
 function wasRejectedBeforeQueueing(code: string) {
-  return (/^2[23][0-9]{3}$/.test(code) && code !== '23505') || code === '42501';
+  return (/^2[23][0-9]{3}$/.test(code) && code !== '23505') || code === '42501' || code === '57014';
 }
 export const personKey = (person: BulkPerson) =>
   `${person.kind}:${person.person.id}`;

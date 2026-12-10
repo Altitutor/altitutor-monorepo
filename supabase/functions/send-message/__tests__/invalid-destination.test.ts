@@ -287,6 +287,18 @@ Deno.test("linked staff SMS pins the sender, claims once, and keeps a lost ackno
   assertEquals(f.providerAttempts, [1, 0]);
 });
 
+Deno.test("a lost first staff SMS acknowledgement is not a confirmed failure", async () => {
+  const f = fixture(0, 21211, { loseProviderResponse: true });
+  f.db.conversations.push({ id: "staff-conversation", owned_number_id: "sender", contact_id: "recipient-0", is_group_chat: false });
+  f.db.messages.push({
+    id: "staff-first-send", conversation_id: "staff-conversation", direction: "OUTBOUND", body: "Synthetic first send",
+    to_number_e164: "+15555550100", created_by_staff_id: "synthetic-staff", status: "QUEUED",
+  });
+  await f.client.functions.invoke("send-message", { body: { messageId: "staff-first-send" } });
+  assertEquals(f.providerAttempts, [1, 0]);
+  assertEquals(f.db.messages[0].status, "AMBIGUOUS");
+});
+
 Deno.test("Twilio rejection retains its structured provider code", async () => {
   const fetchBefore = globalThis.fetch;
   try {

@@ -428,6 +428,7 @@ DECLARE
   source public.messages;
   thread public.conversations;
   route_ids uuid[];
+  route_id uuid;
   old_tip_id uuid;
   new_tip public.messages;
   exposed_route_id uuid;
@@ -446,12 +447,15 @@ BEGIN
     RAISE EXCEPTION 'This message is not currently eligible for removal.';
   END IF;
   SELECT * INTO thread FROM public.conversations WHERE id = source.conversation_id;
-  SELECT array_agg(scoped.id) INTO route_ids FROM (
-    SELECT c.id FROM public.conversations c
-    WHERE c.id = thread.id OR (thread.contact_id IS NOT NULL AND c.contact_id = thread.contact_id
-      AND c.status IN ('OPEN', 'SNOOZED'))
-    ORDER BY c.id FOR NO KEY UPDATE
-  ) scoped;
+  SELECT array_agg(c.id ORDER BY c.id) INTO route_ids FROM public.conversations c
+  WHERE c.id = thread.id OR (thread.contact_id IS NOT NULL AND c.contact_id = thread.contact_id
+    AND c.status IN ('OPEN', 'SNOOZED'));
+  -- Confirmed replies take these locks in route order before updating the
+  -- conversation summaries. Match that order for visibility and unread writes.
+  FOREACH route_id IN ARRAY route_ids LOOP
+    PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(route_id::text, 0));
+  END LOOP;
+  PERFORM 1 FROM public.conversations c WHERE c.id = ANY(route_ids) ORDER BY c.id FOR NO KEY UPDATE;
 
   old_tip_id := (private.latest_visible_inbox_message(route_ids)).id;
   new_tip := private.latest_visible_inbox_message(ARRAY[thread.id], source.id);
@@ -462,8 +466,6 @@ BEGIN
   IF old_tip_id = source.id THEN
     new_tip := private.latest_visible_inbox_message(route_ids, source.id);
     IF new_tip.direction = 'INBOUND' THEN
-      -- Use the same read-state lock as confirmed human replies.
-      PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(new_tip.conversation_id::text, 0));
       DELETE FROM public.conversation_reads WHERE conversation_id = new_tip.conversation_id;
       exposed_route_id := new_tip.conversation_id;
       IF new_tip.is_historical_import THEN exposed_historical_route_id := new_tip.conversation_id; END IF;

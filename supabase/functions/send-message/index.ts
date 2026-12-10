@@ -133,6 +133,7 @@ async function handleTwilio(
 ) {
   const { message, contact, ownedNumber } = data;
   const staffRetry = message.staff_retry_provider === "TWILIO";
+  const immediateStaffSend = !message.scheduled_at && Boolean(message.created_by_staff_id);
   const destination = staffRetry ? message.to_number_e164 : contact?.phone_e164;
 
   if (!destination) {
@@ -167,7 +168,8 @@ async function handleTwilio(
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
   const defaultCallback = new URL("/functions/v1/twilio-status", supabaseUrl);
-  const statusCallback = new URL((staffRetry && Deno.env.get("TWILIO_PUBLIC_URL_STATUS")) || defaultCallback.href);
+  const callbackOverride = Deno.env.get("TWILIO_PUBLIC_URL_STATUS") || Deno.env.get("TWILIO_PUBLIC_URL");
+  const statusCallback = new URL((staffRetry && callbackOverride) || defaultCallback.href);
   if (staffRetry) statusCallback.searchParams.set("staffRetryId", messageId);
 
   try {
@@ -197,7 +199,7 @@ async function handleTwilio(
     return { success: true, sid: tw.sid };
   } catch (error) {
     if (((sendClaim?.recovery || message.scheduled_at) && !(error instanceof TwilioSendError)) ||
-        (staffRetry && (!(error instanceof TwilioSendError) || !error.confirmed))) {
+        ((staffRetry || immediateStaffSend) && (!(error instanceof TwilioSendError) || !error.confirmed))) {
       throw new RecoveryOutcomeUnknownError(
         "Recovery outcome unconfirmed. Reconcile the provider outcome before sending again.",
       );

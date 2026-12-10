@@ -786,12 +786,15 @@ export async function fetchConversationList(
     signal,
   );
 
-  const unreadRpc = supabase.rpc('get_unread_message_conversation_ids', {
-    p_conversation_ids: typedConversations.map((conversation) => conversation.id),
-  });
-  const { data: unreadIds, error: unreadError } = await executeCancelableInboxQuery(signal ? unreadRpc.abortSignal(signal) : unreadRpc, signal, 'unread-ids');
-  if (unreadError) throw unreadError;
-  const unreadConversations = new Set(unreadIds ?? []);
+  const unreadConversations = new Set<string>();
+  for (let index = 0; index < typedConversations.length; index += CONVERSATION_LIST_LIMIT) {
+    const unreadRpc = supabase.rpc('get_unread_message_conversation_ids', {
+      p_conversation_ids: typedConversations.slice(index, index + CONVERSATION_LIST_LIMIT).map((conversation) => conversation.id),
+    });
+    const { data: unreadIds, error: unreadError } = await executeCancelableInboxQuery(signal ? unreadRpc.abortSignal(signal) : unreadRpc, signal, 'unread-ids');
+    if (unreadError) throw unreadError;
+    for (const id of unreadIds ?? []) unreadConversations.add(id);
+  }
 
   const byContact = new Map<string, AggregatedConversation>();
   const groups: GroupConversation[] = [];
