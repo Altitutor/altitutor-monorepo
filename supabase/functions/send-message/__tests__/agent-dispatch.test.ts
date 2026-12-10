@@ -19,6 +19,10 @@ Deno.test("the existing scheduler sends an already-confirmed Agent SMS only once
   const phone = "+61491570006";
   let providerCalls = 0;
   let claims = 0;
+  let provider = "TWILIO";
+  let failedSends = 0;
+  let scheduledAppleId = false;
+  let bridgeCommands = 0;
   let handler: ((request: Request) => Response | Promise<Response>) | undefined;
 
   try {
@@ -44,7 +48,15 @@ Deno.test("the existing scheduler sends an already-confirmed Agent SMS only once
         throw new Error("Unexpected fixture request");
       }
       if (request.method === "PATCH") {
-        return Promise.resolve(new Response(null, { status: 204 }));
+        const patch = await request.json();
+        if (scheduledAppleId && patch.status === "SENDING") {
+          return Response.json([{ id: "message-1" }]);
+        }
+        if (patch.status === "FAILED") {
+          assertEquals(url.searchParams.get("status"), "eq.QUEUED");
+          failedSends++;
+        }
+        return new Response(null, { status: 204 });
       }
       switch (url.pathname) {
         case "/rest/v1/messages":
@@ -52,13 +64,19 @@ Deno.test("the existing scheduler sends an already-confirmed Agent SMS only once
             id: "message-1",
             body: "Fictional approved text",
             conversation_id: "conversation-1",
-            scheduled_at: null,
-            to_number_e164: phone,
+            scheduled_at: scheduledAppleId ? "2025-01-01T00:00:00Z" : null,
+            to_number_e164: scheduledAppleId
+              ? "fictional.apple@example.test"
+              : phone,
             created_by_staff_id: "staff-1",
             admin_agent_draft_recipient: {
               contactId: "contact-1",
               studentId: "student-1",
               senderId: "sender-1",
+              senderRoute: {
+                provider: scheduledAppleId ? "IMESSAGE" : "TWILIO",
+                address: "+61491570007",
+              },
             },
           }]));
         case "/rest/v1/conversations":
@@ -71,15 +89,22 @@ Deno.test("the existing scheduler sends an already-confirmed Agent SMS only once
         case "/rest/v1/owned_numbers":
           return Promise.resolve(Response.json([{
             id: "sender-1",
-            provider: "TWILIO",
+            provider,
             messaging_service_sid: "MGfictional",
             sender_type: "PHONE",
             phone_e164: "+61491570007",
           }]));
         case "/rest/v1/contacts":
           return Promise.resolve(
-            Response.json([{ phone_e164: phone, is_opted_out: false }]),
+            Response.json([{
+              phone_e164: phone,
+              email: "  Fictional.Apple@Example.Test  ",
+              is_opted_out: false,
+            }]),
           );
+        case "/rest/v1/rpc/ensure_imessage_send_command":
+          bridgeCommands++;
+          return Response.json({ id: "fictional-connector-command" });
         case "/rest/v1/rpc/claim_automation_message_send":
           claims++;
           return Promise.resolve(Response.json({ dispatch: claims === 1 }));
@@ -103,6 +128,14 @@ Deno.test("the existing scheduler sends an already-confirmed Agent SMS only once
     assertEquals((await dispatch()).status, 200);
     assertEquals((await dispatch()).status, 200);
     assertEquals(claims, 2);
+    assertEquals(providerCalls, 1);
+    provider = "IMESSAGE";
+    assertEquals((await dispatch()).status, 409);
+    assertEquals(failedSends, 1);
+    assertEquals(providerCalls, 1);
+    scheduledAppleId = true;
+    assertEquals((await dispatch()).status, 200);
+    assertEquals(bridgeCommands, 1);
     assertEquals(providerCalls, 1);
   } finally {
     globalThis.fetch = originalFetch;

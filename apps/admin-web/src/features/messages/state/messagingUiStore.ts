@@ -16,6 +16,7 @@ export type DraftRouting = {
   recipient?: AgentDraftRecipient;
   senderRoute?: AgentDraftSenderRoute;
   conversationId?: string;
+  groupChatId?: string;
   agentActor?: string;
 };
 
@@ -126,7 +127,7 @@ export const useMessagingUiStore = create<MessagingUiState>()(
             ...routing,
             ...(previous?.agentActor && {
               agentActor: previous.agentActor, recipient: previous.recipient, conversationId: previous.conversationId,
-              senderRoute: previous.senderRoute,
+              senderRoute: previous.senderRoute, groupChatId: previous.groupChatId,
             }),
           };
           return { drafts: { ...state.drafts, [key]: text }, draftRouting };

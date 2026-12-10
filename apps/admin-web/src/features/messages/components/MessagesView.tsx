@@ -56,13 +56,14 @@ import { useAuthStore } from '@/shared/lib/supabase/auth';
 async function checkDraftRecipient(draft: AgentMessageDraft) {
   const client = getSupabaseClient();
   const [{ data: conversation }, { data }] = await Promise.all([
-    client.from('conversations').select('contact_id,is_group_chat').eq('id', draft.conversationId)
+    client.from('conversations').select('contact_id,is_group_chat,group_chat_id').eq('id', draft.conversationId)
       .eq('owned_number_id', draft.senderId).in('status', ['OPEN', 'SNOOZED']).maybeSingle(),
     draft.recipient ? client.from('contacts').select('id,student_id,parent_id,staff_id,phone_e164,email')
       .eq('id', draft.recipient.contactId).is('retired_at', null).eq('is_opted_out', false).maybeSingle() : { data: null },
   ]);
   if (!conversation) return false;
-  if (!draft.recipient) return draft.contactId === null && conversation.is_group_chat;
+  if (!draft.recipient) return draft.contactId === null && conversation.is_group_chat &&
+    conversation.group_chat_id === draft.groupChatId;
   if (conversation.is_group_chat || conversation.contact_id !== draft.recipient.contactId) return false;
   const address = draft.destinationAddress?.toLowerCase();
   return Boolean(data && address && matchesAgentDraftRecipient(draft.recipient, data) &&
@@ -260,7 +261,7 @@ export function MessagesView() {
       }));
       if (existing?.trim() && (existing !== readyDraft.body || recipientChanged ||
         routing?.senderId !== readyDraft.senderId || routing.destinationAddress !== readyDraft.destinationAddress ||
-        routing.conversationId !== readyDraft.conversationId ||
+        routing.conversationId !== readyDraft.conversationId || (routing.groupChatId ?? null) !== readyDraft.groupChatId ||
         routing.senderRoute?.provider !== readyDraft.senderRoute.provider ||
         routing.senderRoute?.address !== readyDraft.senderRoute.address)) {
         setDraftConflict(true);
@@ -269,6 +270,7 @@ export function MessagesView() {
       storage.importAgentDraft(draftKey, readyDraft.actor, readyDraft.body, {
         senderId: readyDraft.senderId, destinationAddress: readyDraft.destinationAddress,
         recipient: readyDraft.recipient ?? undefined, conversationId: readyDraft.conversationId, senderRoute: readyDraft.senderRoute,
+        groupChatId: readyDraft.groupChatId ?? undefined,
       });
       setAgentDraft(null);
     });
@@ -291,6 +293,7 @@ export function MessagesView() {
         storage.importAgentDraft(draftKey, readyDraft.actor, readyDraft.body, {
           senderId: readyDraft.senderId, destinationAddress: readyDraft.destinationAddress,
           recipient: readyDraft.recipient ?? undefined, conversationId: readyDraft.conversationId, senderRoute: readyDraft.senderRoute,
+          groupChatId: readyDraft.groupChatId ?? undefined,
         });
       } else {
         setDraftError('The recipient changed. Ask Alti Agent to prepare a fresh draft.');

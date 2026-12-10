@@ -30,13 +30,15 @@ export const agentMessageDraft = z.object({
   actor: z.guid(),
   conversationId: z.guid(),
   contactId: z.guid().nullable(),
+  groupChatId: z.string().min(1).nullable(),
   recipient: draftRecipient.nullable(),
   senderId: z.guid(),
   senderRoute: agentDraftSenderRoute,
   destinationAddress: z.string().nullable(),
   body: z.string().trim().min(1).max(4000),
   expiresAt: z.number(),
-}).refine((draft) => (draft.recipient?.contactId ?? null) === draft.contactId);
+}).refine((draft) => (draft.recipient?.contactId ?? null) === draft.contactId &&
+  Boolean(draft.groupChatId) !== Boolean(draft.contactId));
 export type AgentMessageDraft = z.infer<typeof agentMessageDraft>;
 
 const draftKey = (id: string, actor: string) => `admin-agent-message-draft:${actor}:${id}`;

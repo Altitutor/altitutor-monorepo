@@ -69,6 +69,7 @@ export async function prepareMessageDraft(client: AdminClient, input: z.infer<ty
 
   const draft: AgentMessageDraft = {
     id: randomUUID(), actor, conversationId, contactId, recipient, senderId,
+    groupChatId: conversation.is_group_chat ? conversation.group_chat_id : null,
     senderRoute: { provider: sender.provider, address: from }, destinationAddress,
     body: input.body, expiresAt: Date.now() + 10 * 60 * 1000,
   };

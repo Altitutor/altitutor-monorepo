@@ -312,8 +312,9 @@ serveWithSentry("send-message", async (req: Request, sentry) => {
 
     // Load all required data
     const data = await loadMessageSendData(supabase, messageId);
-    const queuedAgentText = !data.message.scheduled_at &&
-      data.ownedNumber.provider === "TWILIO" && Boolean(data.message.admin_agent_draft_recipient);
+    const approval = data.message.admin_agent_draft_recipient as { senderRoute?: { provider?: string } } | null;
+    const reviewedProvider = approval?.senderRoute?.provider;
+    const queuedAgentText = !data.message.scheduled_at && reviewedProvider === "TWILIO";
     if (scheduledRequest && !data.message.scheduled_at && !queuedAgentText) {
       return Response.json({ error: "Scheduled text required" }, { headers: cors, status: 403 });
     }
@@ -329,6 +330,15 @@ serveWithSentry("send-message", async (req: Request, sentry) => {
     });
 
     const provider = data.ownedNumber.provider;
+    if (queuedAgentText && provider !== reviewedProvider) {
+      const { error } = await supabase.from("messages").update({
+        status: "FAILED",
+        error_message: "The reviewed sender provider changed. Prepare a fresh draft.",
+        status_updated_at: new Date().toISOString(),
+      }).eq("id", messageId).is("scheduled_at", null).is("message_sid", null).eq("status", "QUEUED");
+      if (error) throw error;
+      return Response.json({ error: "The reviewed sender provider changed." }, { headers: cors, status: 409 });
+    }
     if (data.message.staff_retry_provider) {
       // A linked iMessage retry was queued transactionally with its attachments.
       // An SMS retry has a single dispatch claim even if HTTP is retried.
@@ -355,11 +365,13 @@ serveWithSentry("send-message", async (req: Request, sentry) => {
       });
       canMarkFailed = true;
 
+      if (reviewedProvider && reviewedProvider !== provider) throw new Error("The reviewed sender provider changed.");
       const address = data.message.to_number_e164;
+      const matchesAppleId = provider === "IMESSAGE" && Boolean(address?.trim() &&
+        address.trim().toLowerCase() === data.contact?.email?.trim().toLowerCase());
       if (data.contact?.is_opted_out || (data.conversation.is_group_chat
           ? address !== data.conversation.group_chat_id
-          : address !== data.contact?.phone_e164
-            && (provider !== "IMESSAGE" || address !== data.contact?.email))) {
+          : address !== data.contact?.phone_e164 && !matchesAppleId)) {
         throw new Error("The scheduled recipient changed or opted out. Review the recipient before sending.");
       }
     }

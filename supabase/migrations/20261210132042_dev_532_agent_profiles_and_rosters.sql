@@ -669,8 +669,10 @@ begin
     'previousPriceBasis',case when eligibility.previous_chargeable then private.admin_agent_future_price_basis(s,a.student_id) end,
     'updatedPriceBasis',case when eligibility.updated_chargeable or
       (eligibility.previous_chargeable and (s.billing_type,s.subject_id) is distinct from (proposed_billing,projected.subject_id))
-      then private.admin_agent_future_price_basis(
-      jsonb_populate_record(s, jsonb_build_object('billing_type',proposed_billing,'subject_id',projected.subject_id)),a.student_id) end
+      then coalesce(case when not eligibility.previous_chargeable and eligibility.updated_chargeable
+        then private.admin_agent_require_late_booking_review(s.start_at,'/classes/' || existing.id) end,
+      private.admin_agent_future_price_basis(
+        jsonb_populate_record(s, jsonb_build_object('billing_type',proposed_billing,'subject_id',projected.subject_id)),a.student_id)) end
   ) order by s.start_at,a.id),'[]') into retained_billing
     from public.sessions s join public.sessions_students a on a.session_id=s.id
       join public.students student on student.id=a.student_id

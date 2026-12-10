@@ -88,7 +88,7 @@ begin
         and (p_message->>'sender_id' is null or sender.id=(p_message->>'sender_id')::uuid)
       for no key update of conversation for share of sender;
       if not found or (destination=recipient.phone_e164 or
-        (reviewed_sender.provider='IMESSAGE' and lower(destination)=lower(btrim(recipient.email)))) is not true then
+        (reviewed_sender.provider='IMESSAGE' and lower(btrim(destination))=lower(btrim(recipient.email)))) is not true then
         raise exception 'The recipient changed. Ask Alti Agent to prepare a fresh draft.' using errcode='PT409';
       end if;
       dispatch_recipient := p_recipient || jsonb_build_object('senderId',reviewed_sender.id);
@@ -156,7 +156,7 @@ begin
   where conversation.id=p_conversation and conversation.status in ('OPEN','SNOOZED') and not conversation.is_group_chat
     and not contact.is_opted_out and contact.retired_at is null and sender.provider=p_provider
     and (p_destination=contact.phone_e164 or
-      (p_provider='IMESSAGE' and lower(p_destination)=lower(btrim(contact.email))))
+      (p_provider='IMESSAGE' and lower(btrim(p_destination))=lower(btrim(contact.email))))
   for share of contact;
   return found and p_recipient=current_recipient;
 end;
@@ -278,10 +278,13 @@ BEGIN
             WHEN m.staff_retry_provider <> 'IMESSAGE' THEN 'The retry is not routed to iMessage.'
             ELSE private.staff_retry_route_problem(m, c, sender)
           END
-        WHEN cmd.command_type = 'send_message' AND m.admin_agent_draft_recipient IS NOT NULL
-          AND NOT private.admin_agent_draft_recipient_current(m.admin_agent_draft_recipient,
-            m.conversation_id,m.to_number_e164,'IMESSAGE')
-          THEN 'The reviewed recipient changed or opted out. Review the recipient before sending.'
+        WHEN cmd.command_type = 'send_message' AND m.admin_agent_draft_recipient IS NOT NULL THEN
+          CASE
+            WHEN m.scheduled_at IS NOT NULL AND m.status <> 'SENDING' THEN 'The scheduled message is no longer ready for dispatch.'
+            WHEN NOT private.admin_agent_draft_recipient_current(m.admin_agent_draft_recipient,
+              m.conversation_id,m.to_number_e164,'IMESSAGE')
+              THEN 'The reviewed recipient changed or opted out. Review the recipient before sending.'
+          END
         WHEN cmd.command_type <> 'send_message' OR m.scheduled_at IS NULL THEN NULL
         WHEN m.status <> 'SENDING' THEN 'The scheduled message is no longer ready for dispatch.'
         WHEN sender.provider IS DISTINCT FROM 'IMESSAGE'
@@ -487,11 +490,9 @@ BEGIN
   )
   FROM (
     SELECT messages.id FROM public.messages
-    JOIN public.conversations conversation ON conversation.id=messages.conversation_id
-    JOIN public.owned_numbers sender ON sender.id=conversation.owned_number_id
     WHERE (messages.status='SCHEDULED' AND messages.scheduled_at<=now())
       OR (messages.status='QUEUED' AND messages.scheduled_at is null
-        AND messages.admin_agent_draft_recipient is not null AND sender.provider='TWILIO')
+        AND messages.admin_agent_draft_recipient#>>'{senderRoute,provider}'='TWILIO')
     ORDER BY coalesce(messages.scheduled_at,messages.created_at), messages.id
     LIMIT 50
   ) AS due;

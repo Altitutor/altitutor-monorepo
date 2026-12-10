@@ -484,6 +484,11 @@ begin
       'An existing billing account is required for an immediate charge. Review this Student at /students/%s?tab=billing.',p_student
     ),errcode='PT422';
   end if;
+  if route->>'collection' = 'Invoice for manual payment' then
+    raise exception using message=format(
+      'The provider invoice email is unverified for this immediate manual charge. Review this Student at /students/%s?tab=billing.',p_student
+    ),errcode='PT422';
+  end if;
   return (route - 'routeFingerprint' - 'customerId') || jsonb_build_object('billingBinding',
     jsonb_build_object('kind','session_charge','student',p_student,'routeFingerprint',route->'routeFingerprint',
       'customerId',route->'customerId',
@@ -575,7 +580,7 @@ begin
   return (route - 'routeFingerprint') || jsonb_build_object('studentId',assignment.student_id,'charge',price->'charge',
     'credit',adjustment.admin_agent_billing_review->'credit',
     'session',case when adjustment.kind='session_charge' then jsonb_build_object('id',session.id,
-      'start_at',session.start_at,'end_at',session.end_at,'subject_id',session.subject_id,
+      'start_at',session.start_at,'end_at',session.end_at,'subject_id',price#>>'{session,subjectId}',
       'class_id',session.class_id,'billing_type',session.billing_type) end);
 end;
 $$;
@@ -1023,7 +1028,6 @@ begin
       <> jsonb_array_length(p_properties->'operations')
     or exists (select 1 from jsonb_array_elements(p_properties->'operations') op
       where op->>'target_session_id' is not null group by (op->>'target_session_id')::uuid having count(*) > 1)
-    or coalesce(p_properties->>'reasonCategory', '') not in ('approved_absence','extended_absence','admin_discretion')
     or coalesce(p_properties->>'notice', '') not in ('unspecified','late','extended','declined') then
     raise exception 'Choose distinct original and replacement assignments and a valid absence reason.' using errcode = 'PT422';
   end if;
@@ -1142,6 +1146,8 @@ begin
   end loop;
   return jsonb_build_object('title', concat_ws(' ', student.first_name, student.last_name),
     'href', '/sessions/' || (entries->0->>'session'), 'affectedSessions', entries,
+    'reasonCategory',case p_properties->>'notice'
+      when 'extended' then 'extended_absence' when 'late' then 'admin_discretion' else 'approved_absence' end,
     'attendanceDecision', 'Log a planned absence. Recorded attendance continues to govern billing.');
 end;
 $$;
@@ -1208,7 +1214,7 @@ begin
         or jsonb_array_length(operations) is distinct from jsonb_array_length(p_review->'affectedSessions') then
         raise exception 'The absence assignments no longer match this review.' using errcode='PT409';
       end if;
-      result := public.save_student_absence_decisions(operations, actor, p_properties->>'reasonCategory', null);
+      result := public.save_student_absence_decisions(operations, actor, p_review->>'reasonCategory', null);
       adjustment_ids := array(select value::uuid from jsonb_array_elements_text(result->'billing_adjustment_ids'));
     else
       raise exception 'Unknown attendance operation' using errcode = '22023';

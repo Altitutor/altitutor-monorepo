@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(42);
+SELECT plan(46);
 
 -- The local API seed grants more table access than production. Match production
 -- for this test transaction to exercise the authenticated cancellation.
@@ -168,6 +168,39 @@ SELECT is((SELECT status FROM public.imessage_commands WHERE id=current_setting(
 SELECT is((SELECT status FROM public.messages WHERE id='f9600000-0000-4000-8000-000000000012'),
   'FAILED','The rejected draft has an observable delivery failure');
 UPDATE public.contacts SET student_id=null,contact_type='OTHER' WHERE id='f9600000-0000-4000-8000-000000000001';
+
+UPDATE public.contacts SET email='  Fictional.Apple@Example.Test  '
+WHERE id='f9600000-0000-4000-8000-000000000001';
+SET LOCAL ROLE authenticated;
+SET LOCAL request.jwt.claims = '{"role":"authenticated","sub":"00000000-0000-0000-0000-000000000001"}';
+SELECT is(public.queue_admin_agent_draft_text(
+  '{"contactId":"f9600000-0000-4000-8000-000000000001","studentId":null,"parentId":null,"staffId":null}',
+  '{"conversation_id":"f9600000-0000-4000-8000-000000000004","body":"Reviewed Apple ID","sender_route":{"provider":"IMESSAGE","address":"+61400996903"},"to_number_e164":"fictional.apple@example.test"}',
+  '00000000-0000-0000-0000-000000000001',now()+interval '2 hours','f9600000-0000-4000-8000-000000000022'
+), 'f9600000-0000-4000-8000-000000000022'::uuid,'the queue accepts the reviewed normalized Apple ID');
+RESET ROLE;
+UPDATE public.messages SET status='SENDING',scheduled_at=now()-interval '1 second'
+WHERE id='f9600000-0000-4000-8000-000000000022';
+SELECT set_config('scheduled_text_test.normalized_command',
+  (public.ensure_imessage_send_command('f9600000-0000-4000-8000-000000000022')).id::text,true);
+SELECT is((SELECT item->'payload'->>'to' FROM public.claim_imessage_commands('scheduled-text-test',100) AS item
+  WHERE item->>'id'=current_setting('scheduled_text_test.normalized_command')),
+  'fictional.apple@example.test','the connector claims the same normalized reviewed address');
+
+INSERT INTO public.conversations(id,owned_number_id,is_group_chat,group_chat_id,status)
+VALUES ('f9600000-0000-4000-8000-000000000023','f9600000-0000-4000-8000-000000000003',
+  true,'iMessage;+;fictional-replacement-group','OPEN');
+SET LOCAL ROLE authenticated;
+SET LOCAL request.jwt.claims = '{"role":"authenticated","sub":"00000000-0000-0000-0000-000000000001"}';
+SELECT throws_ok($$SELECT public.queue_admin_agent_draft_text(
+  null,'{"conversation_id":"f9600000-0000-4000-8000-000000000023","body":"Reviewed group body","sender_route":{"provider":"IMESSAGE","address":"+61400996903"},"to_number_e164":"iMessage;+;fictional-reviewed-group"}',
+  '00000000-0000-0000-0000-000000000001',null,'f9600000-0000-4000-8000-000000000024'
+)$$,'PT409','The recipient changed. Ask Alti Agent to prepare a fresh draft.',
+  'a live group ID on the same conversation cannot replace the reviewed destination');
+SELECT is((SELECT count(*) FROM public.messages WHERE id='f9600000-0000-4000-8000-000000000024'),
+  0::bigint,'a stale group queues no message');
+RESET ROLE;
+
 
 INSERT INTO public.messages (id, conversation_id, direction, status, body, from_number_e164, to_number_e164, scheduled_at)
 VALUES ('f9600000-0000-4000-8000-000000000007', 'f9600000-0000-4000-8000-000000000004',

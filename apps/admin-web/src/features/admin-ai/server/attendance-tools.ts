@@ -19,7 +19,8 @@ export const agentAttendanceWrites = {
     schema: z.strictObject({
       id: person.describe('Student ID'),
       notice: z.enum(['unspecified', 'extended', 'late', 'declined']),
-      reasonCategory: z.enum(['approved_absence', 'extended_absence', 'admin_discretion']),
+      reasonCategory: z.enum(['approved_absence', 'extended_absence', 'admin_discretion']).optional()
+        .describe('The ordinary AdminWeb workflow derives the category from the selected notice.'),
       operations: z.array(z.strictObject({
         original_sessions_students_id: z.guid(),
         billing_treatment: z.enum(['charge', 'credit']),

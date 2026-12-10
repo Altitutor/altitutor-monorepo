@@ -413,6 +413,11 @@ export function Composer({
 
     const draftActor = savedDraftRouting?.agentActor;
     const reviewedConversation = savedDraftRouting?.conversationId;
+    const reviewedGroup = savedDraftRouting?.groupChatId;
+    if (draftActor && groupChatId && !reviewedGroup) {
+      toast({ title: 'Ask Alti Agent to prepare a fresh group draft', variant: 'destructive' });
+      return;
+    }
     const address = groupChatId ? undefined : draftActor
       ? destinationAddress || outboundMessageDestination({
           ...messagingAddresses, provider: isIMessageSender ? 'IMESSAGE' : 'TWILIO',
@@ -431,14 +436,14 @@ export function Composer({
     }));
     const request: DraftSendPayload = {
       contactId, onboarding, conversationId: draftActor ? reviewedConversation : conversationId,
-      groupChatId, body, scheduledAt: sendAt, linkCopyBody,
+      groupChatId: draftActor ? reviewedGroup : groupChatId, body, scheduledAt: sendAt, linkCopyBody,
       selectedSenderId, destinationAddress: address, draftRecipient: savedDraftRouting?.recipient,
       draftActor, draftSenderRoute: savedDraftRouting?.senderRoute, attachments: uploaded,
     };
     let requestIds: DraftSendAttempt['ids'] | undefined;
     if (sendAt || draftActor) {
       const fingerprint = JSON.stringify([scheduleRecipient, sendAt, selectedSenderId, address, body, linkCopyBody,
-        uploaded, onboarding, draftActor, savedDraftRouting?.recipient, reviewedConversation, request.draftSenderRoute]);
+        uploaded, onboarding, draftActor, savedDraftRouting?.recipient, reviewedConversation, reviewedGroup, request.draftSenderRoute]);
       if (draftActor) {
         try {
           requestIds = prepareSendRequest?.(fingerprint, request);

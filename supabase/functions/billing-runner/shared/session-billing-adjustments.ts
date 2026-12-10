@@ -487,16 +487,15 @@ export async function processSessionBillingAdjustments(
   }
 
   const allSessions = Array.from(sessionsById.values());
-  const subjectIds = Array.from(
-    new Set(
-      allSessions.map((item) => item.subject_id).filter((id): id is string => Boolean(id)),
-    ),
-  );
   const classIds = Array.from(
     new Set(
       allSessions.map((item) => item.class_id).filter((id): id is string => Boolean(id)),
     ),
   );
+  const classById = await loadClasses(supabase, classIds);
+  const subjectIds = [...new Set(allSessions.map((item) =>
+    item.subject_id ?? (item.class_id ? classById[item.class_id]?.subject_id : null)
+  ).filter((id): id is string => Boolean(id)))];
   const pricingByBillingType = await loadBillingPricing(supabase);
   const { overridesBySubjectAndBilling, pricingOverrides } = await loadPricingOverrides(supabase, subjectIds);
   const subjectById = await loadSubjects(supabase, subjectIds);
@@ -507,7 +506,6 @@ export async function processSessionBillingAdjustments(
       year_level: subject.year_level ?? undefined,
     }]),
   );
-  const classById = await loadClasses(supabase, classIds);
   const billingByStudent = await loadBillingInfo(supabase);
   const { parentEmailsByStudent, studentEmailById } = await loadStudentEmails(
     supabase,
