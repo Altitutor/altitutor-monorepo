@@ -8,7 +8,15 @@ declare
 begin
   if p_phone_changed then
     update public.contacts
-    set student_id = null, parent_id = null, staff_id = null, contact_type = 'LEAD'
+    set student_id = case when p_kind = 'STUDENT' then null else student_id end,
+        parent_id = case when p_kind = 'PARENT' then null else parent_id end,
+        staff_id = case when p_kind = 'STAFF' then null else staff_id end,
+        contact_type = case
+          when p_kind <> 'STUDENT' and student_id is not null then 'STUDENT'
+          when p_kind <> 'PARENT' and parent_id is not null then 'PARENT'
+          when p_kind <> 'STAFF' and staff_id is not null then 'STAFF'
+          else 'LEAD'
+        end
     where (p_kind = 'STUDENT' and student_id = p_id)
       or (p_kind = 'PARENT' and parent_id = p_id)
       or (p_kind = 'STAFF' and staff_id = p_id);

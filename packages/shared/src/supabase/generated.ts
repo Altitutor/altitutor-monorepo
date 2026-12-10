@@ -51583,6 +51583,17 @@ export type Database = {
         Returns: string
       }
       scheduling_venue_timezone: { Args: never; Returns: string }
+      search_admin_agent_published_skills: {
+        Args: { p_offset: number; p_terms: string[] }
+        Returns: {
+          approved_at: string
+          description: string
+          document_id: string
+          document_revision: number
+          id: string
+          title: string
+        }[]
+      }
       search_classes_admin: {
         Args: {
           p_ascending?: boolean

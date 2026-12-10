@@ -49,6 +49,11 @@ begin
     or exists (select 1 from jsonb_object_keys(fields) as field(key) where not (key = any(allowed))) then
     raise exception using message = format('Use /%s for status, role, account or other restricted profile changes.', target_table), errcode = 'PT422';
   end if;
+  -- Reserve the profile table before its row or contact locks. This keeps
+  -- a reviewed email claim stable through apply, including ordinary profile saves.
+  if p_lock and (creating or fields->>'email' is not null) then
+    execute format('lock table public.%I in share row exclusive mode nowait', target_table);
+  end if;
   if fields ? phone_key then
     normalized_phone := public.standardize_phone_e164(nullif(btrim(fields->>phone_key),''));
     if not public.validate_phone_e164(normalized_phone) then
@@ -99,13 +104,10 @@ begin
     raise exception 'Check the profile name, contact details, curriculum or year level.' using errcode = 'PT422';
   end if;
 
-  if creating and p_lock then
-    execute format('lock table public.%I in share row exclusive mode', target_table);
-  end if;
   if creating or fields ? 'email' or fields ? phone_key then
     execute format(
       'select id from public.%I p where id is distinct from $1 and (
-        (nullif($2, '''') is not null and lower(p.email) = lower($2))
+        (nullif($2, '''') is not null and lower(btrim(p.email)) = lower($2))
         or (nullif($3, '''') is not null and regexp_replace(p.%I, ''[^0-9]'', '''', ''g'') = regexp_replace($3, ''[^0-9]'', '''', ''g''))
         or ($4 and lower(btrim(p.first_name)) = lower(btrim($5)) and lower(btrim(p.last_name)) = lower(btrim(coalesce($6, ''''))))
       ) order by id limit 1', target_table, phone_key
@@ -1462,7 +1464,7 @@ begin
   -- Lock pricing before review and apply, including rates that are absent at
   -- the reviewed date. A concurrent configuration writer requires a fresh proposal.
   if p_lock and p_tool in ('create_admin_class','change_admin_class','change_admin_session',
-    'add_admin_session_student','enrol_admin_student','unenrol_admin_student','log_admin_student_absence') then
+    'add_admin_session_student','remove_admin_session_student','enrol_admin_student','unenrol_admin_student','log_admin_student_absence') then
     lock table public.billing_pricing, public.billing_pricing_overrides, public.student_subsidies in share mode nowait;
   end if;
   return case

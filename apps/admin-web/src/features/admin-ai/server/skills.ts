@@ -56,16 +56,12 @@ export function adminChatSkillTools(client: AdminClient, invoked: Set<string>): 
   const discovered = new Set<string>();
   return {
     list_approved_admin_skills: tool({
-      description: 'Search all accessible published procedures by short title or usage terms. Use this automatically for work governed by staff procedures. Follow nextOffset until the relevant procedure is found.',
+      description: 'Search all accessible published procedures by short title or usage terms. Use this automatically for work governed by staff procedures. Prioritize the best matches. Narrow the search or follow nextOffset when needed.',
       inputSchema: skillSearch,
       async execute({ terms, offset }) {
-        const tokens = [...new Set(terms.flatMap((term) => term.match(/[\p{L}\p{N}]{2,}/gu) ?? []))].slice(0, 16);
-        let query = client.from('workspace_skill_revisions')
-          .select('id,document_id,title,description,document_revision,approved_at').is('revoked_at', null);
-        if (tokens.length) {
-          query = query.or(tokens.flatMap((word) => [`title.ilike.%${word}%`, `description.ilike.%${word}%`]).join(','));
-        }
-        const { data, error } = await query.order('title').order('id').range(offset, offset + pageSize);
+        const { data, error } = await client.rpc('search_admin_agent_published_skills', {
+          p_terms: terms, p_offset: offset,
+        });
         if (error) return { error: 'Could not search published skills.' };
         const skills = data.slice(0, pageSize);
         skills.forEach(({ id }) => discovered.add(id));

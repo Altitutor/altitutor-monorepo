@@ -234,6 +234,9 @@ select ok(pg_temp.propose('student absence','log_admin_student_absence',
       and ss.student_id=(select result_id from public.admin_agent_write_proposals where thread_id=md5('student create')::uuid)
       order by s.start_at limit 1),'billing_treatment','credit','target_session_id',null)
   ))) is not null,'prepare DEV-248 unbilled credit');
+select ok(jsonb_typeof(p.domain_review#>'{affectedSessions,0,originalBilling,waivedPriceBasis}')='object',
+  'the unbilled absence preview estimates the waived obligation separately from invoice adjustments')
+from public.admin_agent_write_proposals p where p.thread_id=md5('student absence')::uuid;
 select is(pg_temp.decide('student absence'),'applied','apply DEV-248 planned absence and reviewed billing treatment');
 select is(pg_temp.decide('student absence'),'applied','replay student absence without a new event');
 select ok(pg_temp.propose('enrolment end','unenrol_admin_student','a5320000-0000-4000-8000-000000000020',
@@ -1351,5 +1354,80 @@ select is(public.log_staff_absences(
   '00000000-0000-0000-0000-000000000001')->>'success','false','native UUID resolution rejects the retired occurrence');
 select is((select planned_absence from public.sessions_staff where id='a5320000-0000-4000-8000-000000000133'),
   false,'the native refusal leaves attendance unchanged');
+
+reset role;
+insert into public.notes_documents(id,title,content,created_by)
+select md5('dev532-large-search-document-'||i)::uuid,
+  case when i=170 then 'Fictional exact attendance replacement' else 'A generic attendance policy '||i end,
+  '{"type":"doc","content":[]}'::jsonb,'00000000-0000-0000-0000-000000000001'::uuid
+from generate_series(1,171) i;
+insert into public.workspace_skill_revisions(id,document_id,document_revision,title,description,content,approved_by,revoked_at)
+select md5('dev532-large-search-skill-'||i)::uuid,d.id,1,d.title,'Fictional published attendance procedure',d.content,
+  '00000000-0000-0000-0000-000000000001'::uuid,case when i=171 then now() end
+from generate_series(1,171) i join public.notes_documents d on d.id=md5('dev532-large-search-document-'||i)::uuid;
+set local role authenticated;
+select is((select id from public.search_admin_agent_published_skills(array['attendance','Fictional exact attendance replacement'],0) limit 1),
+  md5('dev532-large-search-skill-170')::uuid,'the matching procedure ranks first ahead of 169 generic results');
+select is((select count(*) from public.search_admin_agent_published_skills(array['attendance','replacement'],0)),
+  21::bigint,'manual discovery retains bounded result pages');
+select is((select count(*) from public.search_admin_agent_published_skills(array['generic attendance policy 171'],0)
+  where id=md5('dev532-large-search-skill-171')::uuid),0::bigint,'ranked discovery cannot surface a revoked revision');
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000010","role":"authenticated"}';
+select is((select count(*) from public.search_admin_agent_published_skills(array['attendance'],0)),
+  0::bigint,'ranked discovery still enforces the existing Files read policy');
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}';
+reset role;
+insert into public.sessions(id,type,subject_id,start_at,end_at,status)
+select 'a5320000-0000-4000-8000-000000000140'::uuid,'DRAFTING'::public.session_type,subject_id,
+  now()+interval '200 days',now()+interval '200 days 1 hour','ACTIVE'
+from public.classes where id='20000000-0000-0000-0000-000000000001';
+insert into public.sessions_students(id,session_id,student_id)
+values ('a5320000-0000-4000-8000-000000000141','a5320000-0000-4000-8000-000000000140','10000000-0000-0000-0000-000000000010');
+select public.enqueue_session_billing_adjustment('a5320000-0000-4000-8000-000000000141',
+  '00000000-0000-0000-0000-000000000001','late_enrolment','Fictional queued charge');
+set local role authenticated;
+select ok(pg_temp.propose('waive queued unbilled charge','log_admin_student_absence','10000000-0000-0000-0000-000000000010',
+  '{"notice":"extended","reasonCategory":"approved_absence","operations":[
+    {"original_sessions_students_id":"a5320000-0000-4000-8000-000000000141","billing_treatment":"credit"}]}') is not null,
+  'review waiver of the existing fictional queued charge');
+select is(domain_review#>>'{affectedSessions,0,originalBilling,queueEffect}',
+  'Supersede the pending billing adjustments for the original assignment','display the existing queue effect separately')
+from public.admin_agent_write_proposals where thread_id=md5('waive queued unbilled charge')::uuid;
+select is(pg_temp.decide('waive queued unbilled charge'),'applied','the existing absence command applies the reviewed waiver');
+select is((select status::text from public.session_billing_adjustments where sessions_students_id='a5320000-0000-4000-8000-000000000141'),
+  'superseded','the ordinary billing command supersedes the waived undelivered charge');
+
+reset role;
+insert into public.sessions(id,type,class_id,subject_id,start_at,end_at,status)
+select 'a5320000-0000-4000-8000-000000000143'::uuid,'DRAFTING'::public.session_type,null::uuid,subject_id,
+  now()+interval '205 days',now()+interval '205 days 1 hour','ACTIVE'
+from public.classes where id='a5320000-0000-4000-8000-000000000095'
+union all
+select 'a5320000-0000-4000-8000-000000000146','CLASS',id,subject_id,
+  now()+interval '210 days',now()+interval '210 days 1 hour','ACTIVE'
+from public.classes where id='a5320000-0000-4000-8000-000000000095';
+insert into public.sessions_students(id,session_id,student_id,planned_absence,absence_billing_treatment)
+values ('a5320000-0000-4000-8000-000000000144','a5320000-0000-4000-8000-000000000143','10000000-0000-0000-0000-000000000010',false,null),
+       ('a5320000-0000-4000-8000-000000000142','a5320000-0000-4000-8000-000000000130','10000000-0000-0000-0000-000000000010',true,'credit');
+insert into public.invoice_items(id,invoice_id,sessions_students_id,stripe_invoice_item_id,amount_cents,
+  description,is_subsidy,is_fee,line_kind,session_id,student_id)
+values ('a5320000-0000-4000-8000-000000000145','a5320000-0000-4000-8000-000000000006',
+  'a5320000-0000-4000-8000-000000000142','ii_dev532_detached_fiction',7000,
+  'Fictional detached replacement',false,false,'session_charge','a5320000-0000-4000-8000-000000000130',
+  '10000000-0000-0000-0000-000000000010');
+insert into public.domain_events(event_name,subject_type,subject_id,payload)
+values ('session.student_absence_billing_decided','session','a5320000-0000-4000-8000-000000000143',jsonb_build_object(
+  'assignment_id','a5320000-0000-4000-8000-000000000144','billing_adjustment_ids',jsonb_build_array(
+    public.enqueue_session_billing_adjustment('a5320000-0000-4000-8000-000000000142',
+      '00000000-0000-0000-0000-000000000001','admin_discretion','Fictional previous replacement credit'))));
+set local role authenticated;
+select throws_ok($$select pg_temp.propose('detach credit awaiting settlement','log_admin_student_absence','10000000-0000-0000-0000-000000000010',
+  '{"notice":"extended","reasonCategory":"approved_absence","operations":[
+    {"original_sessions_students_id":"a5320000-0000-4000-8000-000000000144","billing_treatment":"credit",
+     "target_session_id":"a5320000-0000-4000-8000-000000000146"}]}')$$,
+  'PT422','A previous replacement credit must settle before booking another paid replacement. Review Session Details at /sessions/a5320000-0000-4000-8000-000000000143.',
+  'the existing pending credit on the detached replacement is surfaced before approval');
+select is((select count(*) from public.sessions_students where session_id='a5320000-0000-4000-8000-000000000146'),
+  0::bigint,'the pending former credit handoff creates no new Session assignment');
 select * from finish();
 rollback;

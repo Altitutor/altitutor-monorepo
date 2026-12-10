@@ -276,7 +276,9 @@ begin
     end,
     'currency', coalesce(case when p_chargeable and credit.id is not null then credit.currency end, invoice.currency),
     'creditNote', credit.id, 'refundableFeeLines', fees,
-    'existingAdjustments', adjustments, 'expectedEffect', effect));
+    'existingAdjustments', adjustments, 'expectedEffect', effect,
+    'queueEffect', case when not p_chargeable and invoice.id is null and jsonb_array_length(adjustments) > 0
+      then 'Supersede the pending billing adjustments for the original assignment' end));
 end;
 $$;
 revoke all on function private.admin_agent_session_billing_review(uuid,boolean) from public, anon, authenticated, service_role;
@@ -796,6 +798,24 @@ begin
       end if;
     end if;
 
+    -- DEV-248 protects an outstanding credit on a previously detached paid replacement.
+    if replacement.id is not null and replacement.type <> 'HOMEWORK_HELP' then
+      perform 1 from public.domain_events event
+      cross join lateral jsonb_array_elements_text(event.payload->'billing_adjustment_ids') adjustment_id(value)
+      join public.session_billing_adjustments adjustment on adjustment.id = adjustment_id.value::uuid
+      where event.event_name='session.student_absence_billing_decided' and event.subject_id=source.id
+        and event.payload->>'assignment_id'=assignment.id::text and adjustment.kind='credit_note'
+        and adjustment.status in ('pending','processing','retryable','failed')
+        and adjustment.sessions_students_id<>assignment.id
+        and adjustment.sessions_students_id is distinct from assignment.rescheduled_sessions_students_id
+      order by adjustment.id for share of adjustment;
+      if found then
+        raise exception using message=format(
+          'A previous replacement credit must settle before booking another paid replacement. Review Session Details at /sessions/%s.',source.id
+        ), errcode='PT422';
+      end if;
+    end if;
+
     perform 1 from public.tutor_logs where session_id in (source.id,replacement.id) order by id for update;
     perform 1 from public.tutor_logs_student_attendance a join public.tutor_logs tl on tl.id=a.tutor_log_id
       where tl.session_id=replacement.id and a.student_id=student.id order by a.id for share of a;
@@ -813,8 +833,13 @@ begin
     billable := public.session_billing_obligation_is_chargeable(true, source.billing_type, student.status = 'TRIAL',
       trial_attendance, attended, true, treatment);
     original_billing := private.admin_agent_session_billing_review(assignment.id, billable);
-    if billable and not original_billing ? 'invoice' then
-      original_billing := original_billing || private.admin_agent_unbilled_absence_charge(source, student.id);
+    if not original_billing ? 'invoice' then
+      if billable then
+        original_billing := original_billing || private.admin_agent_unbilled_absence_charge(source, student.id);
+      elsif public.session_student_is_chargeable(assignment.id) then
+        original_billing := original_billing || jsonb_build_object(
+          'waivedPriceBasis', private.admin_agent_future_price_basis(source, student.id));
+      end if;
     end if;
     perform 1 from public.sessions_staff a where a.session_id=source.id order by a.id for share;
     select coalesce(jsonb_agg(jsonb_build_object('staff',s.id,'name',concat_ws(' ',s.first_name,s.last_name))

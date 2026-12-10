@@ -3,7 +3,6 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { Button } from '@altitutor/ui';
 import { useQuery } from '@tanstack/react-query';
-import { BUSINESS_TIMEZONE, schedulingDayBounds } from '@altitutor/shared';
 import { classesApi } from '@/features/classes/api/classes';
 import { Loader2, ChevronLeft, ChevronRight } from 'lucide-react';
 import {
@@ -83,14 +82,14 @@ export function AssignStaffModal({
   const { data: upcomingSessions, isError: sessionsUnavailable, isPending: sessionsLoading } = useQuery({
     queryKey: ['classes', 'staff-assignment-sessions', assignmentClassIds, today],
     queryFn: () => classesApi.getUpcomingStaffAssignmentSessions(
-      assignmentClassIds, schedulingDayBounds(today, BUSINESS_TIMEZONE).start,
+      assignmentClassIds, new Date().toISOString(),
     ),
     enabled: isOpen && step >= 2 && assignmentClassIds.length > 0,
   });
   const assignmentDates = useMemo(() => Array.from(new Set(
     (upcomingSessions ?? []).flatMap((session) => session.start_at ? [adelaideCalendarDate(new Date(session.start_at))] : []),
   )).slice(0, 16), [upcomingSessions]);
-  const availableDate = assignmentDates.includes(assignmentDate);
+  const availableDate = assignmentDate >= today && assignmentDates.includes(assignmentDate);
   useEffect(() => {
     if (step === 2 && !availableDate) setAssignmentDate(assignmentDates[0] ?? '');
   }, [assignmentDates, availableDate, step]);

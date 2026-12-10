@@ -117,7 +117,7 @@ export function AssignStaffStep2SelectDate({
         </p>
         {futureSessionDates.length > 0 && (
           <p className="text-xs text-muted-foreground">
-            Staff will be assigned to all sessions on or after this date
+            Staff will be assigned to upcoming Sessions on or after this date
           </p>
         )}
       </div>
