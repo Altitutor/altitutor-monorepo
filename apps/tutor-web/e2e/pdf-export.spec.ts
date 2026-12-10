@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { dirname, resolve } from 'node:path';
 import { expect, test as base } from '@playwright/test';
 import type { Json } from '@altitutor/shared';
 import { ownedPdfDatabase, readExportedPdf, signInForResource } from '../../../scripts/e2e/resource-pdf';
@@ -44,6 +46,17 @@ const test = base.extend<{ exportStem: string }>({
       if (!assignment) await database.from('staff_subjects').delete().eq('id', assignmentId).throwOnError();
     }
   },
+});
+
+test('the production export trace contains the font PDFKit loads at startup', async () => {
+  const tracePath = resolve(__dirname, '..', process.env.NEXT_DIST_DIR ?? '.next-e2e',
+    'server/app/api/ucat/pdf-export/route.js.nft.json');
+  const { files } = JSON.parse(await readFile(tracePath, 'utf8')) as { files: string[] };
+  const requireFromRenderer = createRequire(require.resolve('@react-pdf/renderer'));
+  const requireFromPdfkit = createRequire(requireFromRenderer.resolve('pdfkit'));
+  const helvetica = requireFromPdfkit.resolve('#standard-fonts/Helvetica');
+
+  expect(files.map(file => resolve(dirname(tracePath), file))).toContain(helvetica);
 });
 
 test('a Tutor exports readable questions, answers, tables, text mathematics and images', async ({ page, exportStem }) => {
