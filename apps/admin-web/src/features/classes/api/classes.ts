@@ -4,6 +4,7 @@ import { getSupabaseClient } from '@/shared/lib/supabase/client';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { isTiptapContentEmpty } from '@/shared/utils/plainTextToTiptapJson';
 import type { ClassSchedulePlan, ClassScheduleProposal, StoredClassSchedule } from '../types/schedule';
+import { requestSessionBillingAdjustments } from '@/features/billing/api/session-adjustments';
 import { retainSchedulesForEditing } from '../utils/classScheduleTimeline';
 
 type ScheduleRevisionWithSlots = Tables<'class_schedule_revisions'> & {
@@ -1024,7 +1025,7 @@ export const classesApi = {
         p_unenrolled_at: (unenrolledAt || new Date()).toISOString(), p_staff_id: staffId,
       });
       if (error) throw error;
-      await processEnrolmentBilling(supabase, data ?? []);
+      await requestSessionBillingAdjustments(supabase, data ?? []);
     } catch (error) {
       console.error('Error unenrolling student:', error);
       throw error;
@@ -1105,7 +1106,7 @@ export const classesApi = {
         p_staff_id: params.staffId,
       });
       if (error) throw error;
-      await processEnrolmentBilling(supabase, data ?? []);
+      await requestSessionBillingAdjustments(supabase, data ?? []);
     } catch (error) {
       console.error('Error changing class:', error);
       throw error;
@@ -1171,7 +1172,7 @@ export const classesApi = {
         p_reason: isTiptapContentEmpty(params.reason) ? undefined : params.reason as Json,
       });
       if (error) throw error;
-      await processEnrolmentBilling(supabase, data ?? []);
+      await requestSessionBillingAdjustments(supabase, data ?? []);
     } catch (error) {
       console.error('Error unenrolling student with reason:', error);
       throw error;
@@ -1485,22 +1486,4 @@ export const classesApi = {
       }))
     })) as unknown as ClassWithExpandedSubject[];
   },
-}; 
-
-/** The enrolment is already committed; failed immediate credits remain in the durable queue. */
-async function processEnrolmentBilling(supabase: SupabaseClient<Database>, adjustmentIds: string[]): Promise<void> {
-  if (adjustmentIds.length === 0) return;
-  try {
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session) return;
-    for (let offset = 0; offset < adjustmentIds.length; offset += 100) {
-      const { error } = await supabase.functions.invoke('billing-runner', {
-        headers: { 'x-admin-token': session.access_token },
-        body: { adjustmentsOnly: true, adjustmentIds: adjustmentIds.slice(offset, offset + 100) },
-      });
-      if (error) console.error('Enrolment saved; billing adjustment remains queued:', error);
-    }
-  } catch (error) {
-    console.error('Enrolment saved; billing adjustment remains queued:', error);
-  }
-}
+};

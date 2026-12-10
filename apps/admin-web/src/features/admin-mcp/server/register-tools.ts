@@ -68,6 +68,7 @@ type ToolContext = {
   signal?: AbortSignal;
   verifiedAt?: unknown;
   includeFileDownloadUrl?: boolean;
+  publishedProceduresOnly?: boolean;
 };
 
 type ToolAnnotations = {
@@ -89,7 +90,7 @@ export type RegisterAdminTool = <Schema extends z.ZodObject>(
 
 async function runAuditedReportingQuery(sql: string, limit: number, extra: ToolContext) {
   const queryStarted = performance.now();
-  const output = await runReportingQuery(sql, limit, extra.signal);
+  const output = await runReportingQuery(sql, limit, extra.signal, extra.publishedProceduresOnly);
   const queryMs = performance.now() - queryStarted;
   const auditStarted = performance.now();
   const { error } = await extra.userClient().rpc("admin_record_reporting_query", {
@@ -173,7 +174,12 @@ export function defineAdminTools(register: RegisterAdminTool) {
       }),
       annotations: readAnnotations,
     },
-    (input) => result(() => searchEntities(input)),
+    (input, extra) => result(() => {
+      if (extra.publishedProceduresOnly && dataset(input.dataset).name === 'notes_documents') {
+        throw new Error('Search published skills for procedures or open the document in Files.');
+      }
+      return searchEntities(input);
+    }),
   );
   register(
     "get_admin_entity",

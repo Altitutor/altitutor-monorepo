@@ -7,29 +7,48 @@ jest.mock('server-only', () => ({}));
 jest.mock('@/features/admin-mcp/server/register-tools', () => ({ defineAdminTools: jest.fn() }));
 jest.mock('../references', () => ({ agentEntityInfo: jest.fn().mockResolvedValue(null) }));
 
-it('keeps a procedure readable and marks a preview when the full document exceeds the chat tool limit', async () => {
-  const id = '00000000-0000-0000-0000-000000000001';
-  const content = {
-    type: 'doc',
-    content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Read the timetable. '.repeat(1500) }] }],
-  };
+const id = '00000000-0000-0000-0000-000000000001';
+const options = { toolCallId: 'test', messages: [], context: undefined };
+
+it('uses metadata only for a live Files Document even when the caller requests full content', async () => {
   jest.mocked(defineAdminTools).mockImplementation((register) => register('get_admin_entity', {
     description: 'Read an entity.',
-    inputSchema: z.object({ dataset: z.string(), id: z.string() }),
+    inputSchema: z.object({ dataset: z.string(), id: z.string(), full: z.boolean() }),
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  }, async () => ({
+  }, async ({ full }) => ({
     content: [],
-    structuredContent: { result: { dataset: 'notes_documents', revision: '1', record: { id, title: 'Timetable procedure', content } } },
+    structuredContent: { result: {
+      dataset: 'notes_documents', record: { id, title: 'Timetable procedure', ...(full ? { content: 'Unpublished instructions' } : {}) },
+    } },
   })));
   const client = { rpc: jest.fn().mockResolvedValue({ data: true }) } as unknown as Parameters<typeof adminChatTools>[0];
-  const tool = adminChatTools(client).get_admin_entity;
-  const result = await tool.execute?.({ dataset: 'notes_documents', id }, { toolCallId: 'procedure', messages: [], context: undefined });
-  expect(result).toMatchObject({
-    result: {
-      dataset: 'notes_documents',
-      record: { id, title: 'Timetable procedure', content: expect.stringContaining('Read the timetable.') },
-      contentPreview: true,
-      truncated: true,
-    },
+  const result = await adminChatTools(client).get_admin_entity.execute?.({ dataset: 'notes_documents', id, full: true }, options);
+  expect(result).toEqual({
+    result: { dataset: 'notes_documents', record: { id, title: 'Timetable procedure' } },
+  });
+});
+
+it('only advertises enabled operational writes and returns the proposal receipt', async () => {
+  const client = {} as Parameters<typeof adminChatTools>[0];
+  const propose = jest.fn().mockResolvedValue(id);
+  const tools = adminChatTools(client, { enabled: new Set(['create_admin_database']), propose });
+  expect(tools.create_admin_database).toBeDefined();
+  expect(tools.unenrol_admin_student).toBeUndefined();
+  expect(tools.draft_admin_message).toBeDefined();
+  const input = { name: 'Fictional Database', folderId: null };
+  expect(await tools.create_admin_database.execute?.(input, options)).toEqual({ proposalId: id });
+  expect(propose).toHaveBeenCalledWith('create_admin_database', input);
+});
+
+it('returns the ordinary AdminWeb review link when a billing proposal is blocked', async () => {
+  const client = {} as Parameters<typeof adminChatTools>[0];
+  const session = '/sessions/' + id;
+  const propose = jest.fn().mockRejectedValue(new Error('An explicit keep-charge absence conflicts. Review ' + session + '.'));
+  const tools = adminChatTools(client, { enabled: new Set(['unenrol_admin_student']), propose });
+  expect(await tools.unenrol_admin_student.execute?.({
+    id, student_id: id, enrolment_id: id, effective_date: '2026-12-12', reason: 'Changed availability',
+  }, options)).toEqual({
+    error: 'An explicit keep-charge absence conflicts. Review ' + session + '.',
+    manualReviewLinks: [session],
   });
 });

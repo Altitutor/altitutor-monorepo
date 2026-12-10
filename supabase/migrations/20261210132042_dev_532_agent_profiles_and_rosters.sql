@@ -1,0 +1,524 @@
+alter table public.admin_agent_write_tools
+  drop constraint admin_agent_write_tools_tool_name_check,
+  add constraint admin_agent_write_tools_tool_name_check check (
+    tool_name ~ '^(create|change)_admin_(task|issue|project|document|note|folder|template|database|workbook|student|parent|staff|class|session)$'
+    or tool_name in (
+      'enrol_admin_student', 'unenrol_admin_student', 'log_admin_student_absence', 'log_admin_staff_absence',
+      'link_admin_parent', 'unlink_admin_parent',
+      'add_admin_class_staff', 'remove_admin_class_staff',
+      'add_admin_session_student', 'remove_admin_session_student', 'add_admin_session_staff', 'remove_admin_session_staff'
+    )
+  );
+
+create function private.admin_agent_profile_table(p_tool text)
+returns text language sql immutable set search_path = '' as $$
+  select case regexp_replace(p_tool, '^(create|change)_admin_', '')
+    when 'student' then 'students' when 'parent' then 'parents' when 'staff' then 'staff' end;
+$$;
+revoke all on function private.admin_agent_profile_table(text) from public, anon, authenticated, service_role;
+
+create function private.admin_agent_profile_review(p_tool text, p_id uuid, p_properties jsonb, p_lock boolean)
+returns jsonb language plpgsql set search_path = '' as $$
+declare
+  target_table text := private.admin_agent_profile_table(p_tool);
+  creating boolean := p_tool like 'create_%';
+  fields jsonb := p_properties->'profile';
+  allowed text[] := array['first_name','last_name','email'];
+  availability text[] := array['availability_monday','availability_tuesday','availability_wednesday',
+    'availability_thursday','availability_friday','availability_saturday_am','availability_saturday_pm',
+    'availability_sunday_am','availability_sunday_pm'];
+  phone_key text := case when target_table = 'staff' then 'phone_number' else 'phone' end;
+  current_record jsonb;
+  reviewed_before jsonb;
+  proposed_record jsonb;
+  duplicate_id uuid;
+  routing jsonb;
+  name text;
+begin
+  if target_table is null then raise exception 'Unknown profile' using errcode = '22023'; end if;
+  allowed := allowed || phone_key;
+  if target_table = 'students' then
+    allowed := allowed || availability || array['birthday','school','curriculum','year_level'];
+  elsif target_table = 'staff' then
+    allowed := allowed || availability || array['birthday','office_key_number','has_parking_remote','drafting_availability',
+      'trial_session_availability','subsidy_interview_availability'];
+  end if;
+  if jsonb_typeof(fields) is distinct from 'object' or fields = '{}'::jsonb
+    or exists (select 1 from jsonb_object_keys(fields) as field(key) where not (key = any(allowed))) then
+    raise exception using message = format('Use /%s for status, role, account or other restricted profile changes.', target_table), errcode = 'PT422';
+  end if;
+  if not creating then
+    execute format('select to_jsonb(p) from public.%I p where p.id = $1 for update', target_table)
+      into current_record using p_id;
+    if current_record is null or current_record->>'deleted_at' is not null then
+      raise exception using message = format('This profile is unavailable. Review it in /%s.', target_table), errcode = 'PT422';
+    end if;
+    if target_table in ('students','staff') and current_record->>'user_id' is not null and
+      ((fields ? 'email' and fields->'email' is distinct from current_record->'email') or
+        (fields ? phone_key and fields->phone_key is distinct from current_record->phone_key)) then
+      raise exception using message = format('This contact change affects a linked sign-in. Use the AdminWeb identity flow at /%s/%s.', target_table, p_id), errcode = 'PT422';
+    end if;
+    select jsonb_object_agg(key, current_record->key) into reviewed_before from jsonb_object_keys(fields) key;
+  end if;
+  proposed_record := coalesce(current_record, '{}') || fields;
+  if nullif(btrim(proposed_record->>'first_name'), '') is null
+    or nullif(btrim(proposed_record->>'last_name'), '') is null and target_table = 'staff'
+    or (proposed_record->>'email' is not null and proposed_record->>'email' !~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$')
+    or (proposed_record->>phone_key is not null and proposed_record->>phone_key !~ '^\+?[0-9]{10,15}$')
+    or (proposed_record->>'year_level' is not null and (proposed_record->>'year_level')::integer not between 1 and 12)
+    or (proposed_record->>'curriculum' is not null and proposed_record->>'curriculum' not in ('SACE','IB','PRESACE','PRIMARY','MEDICINE')) then
+    raise exception 'Check the profile name, contact details, curriculum or year level.' using errcode = 'PT422';
+  end if;
+
+  if creating and p_lock then
+    execute format('lock table public.%I in share row exclusive mode', target_table);
+  end if;
+  if creating or fields ? 'email' or fields ? phone_key then
+    execute format(
+      'select id from public.%I p where id is distinct from $1 and (
+        (nullif($2, '''') is not null and lower(p.email) = lower($2))
+        or (nullif($3, '''') is not null and regexp_replace(p.%I, ''[^0-9]'', '''', ''g'') = regexp_replace($3, ''[^0-9]'', '''', ''g''))
+        or ($4 and lower(btrim(p.first_name)) = lower(btrim($5)) and lower(btrim(p.last_name)) = lower(btrim(coalesce($6, ''''))))
+      ) order by id limit 1', target_table, phone_key
+    ) into duplicate_id using p_id, proposed_record->>'email', proposed_record->>phone_key, creating,
+      proposed_record->>'first_name', proposed_record->>'last_name';
+    if duplicate_id is not null then
+      raise exception using message = format('A matching profile already exists. Review /%s/%s before making this change.', target_table, duplicate_id), errcode = 'PT422';
+    end if;
+  end if;
+
+  if target_table = 'parents' and fields ? 'email' and not creating then
+    select coalesce(jsonb_agg(jsonb_build_object('student', concat_ws(' ', s.first_name, s.last_name), 'studentId', s.id,
+      'parentInvoiceEmailsEnabled', coalesce(b.invoice_email_to_parents, true)) order by s.id), '[]')
+      into routing from public.parents_students ps join public.students s on s.id = ps.student_id
+      left join public.students_billing b on b.student_id = s.id where ps.parent_id = p_id and s.deleted_at is null;
+  end if;
+  name := concat_ws(' ', proposed_record->>'first_name', proposed_record->>'last_name');
+  return jsonb_strip_nulls(jsonb_build_object('title', name,
+    'href', case when p_id is not null then '/' || target_table || '/' || p_id end,
+    'recordVersion', current_record->'updated_at', 'previousProfile', reviewed_before,
+    'profile', fields, 'futureInvoiceRecipients', routing,
+    'role', case when creating and target_table = 'staff' then 'TUTOR' end,
+    'status', case when creating and target_table in ('staff','students') then 'ACTIVE' end));
+end;
+$$;
+revoke all on function private.admin_agent_profile_review(text,uuid,jsonb,boolean) from public, anon, authenticated, service_role;
+
+create function private.apply_admin_agent_profile(p_request uuid, p_tool text, p_id uuid, p_properties jsonb)
+returns jsonb language plpgsql set search_path = '' as $$
+declare
+  target_table text := private.admin_agent_profile_table(p_tool);
+  fields jsonb := p_properties->'profile';
+  assignments text;
+  columns text;
+  result_id uuid := coalesce(p_id,p_request);
+begin
+  -- The same base-table mutations back the ordinary AdminWeb profile forms.
+  -- Use their normal defaults and triggers, with only the reviewed fields.
+  if p_id is null then
+    fields := fields || jsonb_build_object('id', result_id, 'last_name', coalesce(fields->>'last_name', ''));
+    if target_table = 'staff' then
+      fields := fields || '{"role":"TUTOR","status":"ACTIVE","user_id":null}'::jsonb;
+    elsif target_table = 'students' then
+      fields := fields || jsonb_build_object('status','ACTIVE','created_by',admin_operations.assert_actor());
+    end if;
+    select string_agg(format('%I', key), ', ' order by key) into columns from jsonb_object_keys(fields) key;
+    execute format('insert into public.%I (%s) select %s from jsonb_populate_record(null::public.%I, $1)',
+      target_table, columns, columns, target_table) using fields;
+  else
+    select string_agg(format('%I = patch.%I', key, key), ', ' order by key)
+      into assignments from jsonb_object_keys(fields) key;
+    execute format('update public.%I set %s from jsonb_populate_record(null::public.%I, $1) patch where %I.id = $2',
+      target_table, assignments, target_table, target_table) using fields, result_id;
+  end if;
+  return jsonb_build_object('record', jsonb_build_object('id',result_id), 'href','/' || target_table || '/' || result_id,
+    'syncStudentCustomer', target_table = 'students' and p_id is not null and fields ?| array['first_name','last_name','email']);
+end;
+$$;
+revoke all on function private.apply_admin_agent_profile(uuid,text,uuid,jsonb) from public, anon, authenticated, service_role;
+
+create function private.admin_agent_parent_relationship_review(p_tool text, p_parent uuid, p_properties jsonb)
+returns jsonb language plpgsql set search_path = '' as $$
+declare
+  parent public.parents;
+  student public.students;
+  relationship uuid;
+  supplier boolean;
+  linking boolean := p_tool = 'link_admin_parent';
+begin
+  select * into student from public.students where id = (p_properties->>'student_id')::uuid and deleted_at is null for update;
+  if not found then raise exception 'The Student is unavailable.' using errcode = 'PT422'; end if;
+  select * into parent from public.parents where id = p_parent and deleted_at is null for update;
+  if not found then raise exception 'The Parent is unavailable.' using errcode = 'PT422'; end if;
+  select id into relationship from public.parents_students where parent_id = parent.id and student_id = student.id for update;
+  select coalesce(invoice_email_to_parents, true) into supplier
+    from public.students_billing where student_id = student.id for share;
+  return jsonb_build_object('title', concat_ws(' ', parent.first_name, parent.last_name),
+    'href', '/parents/' || parent.id, 'student', concat_ws(' ', student.first_name, student.last_name),
+    'currentRelationship', relationship, 'alreadyCurrent', (relationship is not null) = linking,
+    'futureBilling', case when not coalesce(supplier, true) or nullif(btrim(parent.email), '') is null
+      then 'No change to invoice email routing under current preferences and contact details.'
+      when linking then 'Parent email is eligible for future invoice notifications under current preferences.'
+      else 'This relationship will no longer supply the Parent email for future invoice notifications.' end,
+    'parentEmail', parent.email);
+end;
+$$;
+revoke all on function private.admin_agent_parent_relationship_review(text,uuid,jsonb) from public, anon, authenticated, service_role;
+
+create function private.apply_admin_agent_parent_relationship(p_tool text, p_parent uuid, p_properties jsonb)
+returns jsonb language plpgsql set search_path = '' as $$
+declare
+  student_id_to_change uuid := (p_properties->>'student_id')::uuid;
+  change_count bigint;
+begin
+  if p_tool = 'link_admin_parent' then
+    insert into public.parents_students(parent_id, student_id) values(p_parent, student_id_to_change)
+      on conflict (parent_id, student_id) do nothing;
+  else
+    delete from public.parents_students where parent_id = p_parent and student_id = student_id_to_change;
+  end if;
+  get diagnostics change_count = row_count;
+  return jsonb_build_object('record', jsonb_build_object('id', p_parent), 'href', '/parents/' || p_parent,
+    'summary', case when change_count = 0 then 'The relationship is already in the requested state.' end);
+end;
+$$;
+revoke all on function private.apply_admin_agent_parent_relationship(text,uuid,jsonb) from public, anon, authenticated, service_role;
+
+create function private.admin_agent_class_schedule_review(p_tool text, p_target uuid, p_properties jsonb, p_lock boolean)
+returns jsonb language plpgsql set search_path = '' as $$
+declare
+  schedule jsonb := p_properties->'schedule';
+  class_id uuid := coalesce(p_target, (schedule->>'class_id')::uuid);
+  existing public.classes;
+  plan jsonb;
+  roster jsonb;
+begin
+  if class_id is null or jsonb_typeof(schedule) is distinct from 'object' then
+    raise exception 'Enter the Class schedule.' using errcode = 'PT422';
+  end if;
+  if p_tool = 'create_admin_class' and p_lock then lock table public.classes in share row exclusive mode; end if;
+  select * into existing from public.classes where id = class_id for update;
+  if p_tool = 'create_admin_class' and (found or exists (
+    select 1 from public.classes c where c.session_type::text = schedule->>'session_type'
+      and c.subject_id is not distinct from (schedule->>'subject_id')::uuid
+      and lower(coalesce(btrim(c.cohort_label), '')) = lower(coalesce(btrim(schedule->>'cohort_label'), ''))
+      and c.session_start_date = (schedule->>'start_date')::date and c.session_end_date = (schedule->>'end_date')::date
+      and c.schedule_weekdays @> array(select (r->>'day_of_week')::smallint from jsonb_array_elements(schedule->'recurring_rows') r)
+      and case when c.start_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?$'
+        then c.start_time::time = (schedule#>>'{recurring_rows,0,start_time}')::time else false end
+  )) then
+    raise exception 'A matching Class already exists. Review Classes and any retired records.' using errcode = 'PT422';
+  end if;
+  if p_tool = 'change_admin_class' and (existing.id is null or existing.deleted_at is not null) then
+    raise exception 'The Class is unavailable.' using errcode = 'PT422';
+  end if;
+
+  begin
+    plan := public.preview_class_schedule(schedule || jsonb_build_object('class_id', class_id));
+  exception when raise_exception or invalid_parameter_value or invalid_text_representation then
+    raise exception using message = SQLERRM, errcode = 'PT422';
+  end;
+  if jsonb_array_length(plan->'conflicts') > 0 then
+    raise exception using message = coalesce(plan#>>'{conflicts,0,message}', 'Review the Class timetable conflicts.'), errcode = 'PT422';
+  end if;
+  if octet_length(plan::text) > 28000 then
+    raise exception 'Use the Class timetable workflow to review this larger schedule change.' using errcode = 'PT422';
+  end if;
+  select jsonb_build_object(
+    'students', (select count(*) from public.classes_students a where a.class_id = existing.id and a.unenrolled_at is null),
+    'staff', (select count(*) from public.classes_staff a where a.class_id = existing.id and a.unassigned_at is null)
+  ) into roster;
+  return jsonb_build_object('title', coalesce(existing.short_name, nullif(btrim(schedule->>'cohort_label'), ''), 'Scheduled offering'),
+    'href', case when existing.id is not null then '/classes/' || existing.id end,
+    'previousSchedule', case when existing.id is not null then jsonb_build_object('start_date', existing.session_start_date,
+      'end_date', existing.session_end_date, 'schedule', existing.schedule_rows, 'billingType', existing.billing_type,
+      'status', existing.status, 'Class timezone', existing.schedule_timezone) end,
+    'schedulePlan', plan, 'currentRoster', roster,
+    'futureBilling', 'The schedule preview shows created, retained and protected Sessions. Existing Class billing rules and the selected billing type apply.');
+end;
+$$;
+revoke all on function private.admin_agent_class_schedule_review(text,uuid,jsonb,boolean) from public, anon, authenticated, service_role;
+
+create function private.admin_agent_class_staff_review(p_tool text, p_class_id uuid, p_properties jsonb)
+returns jsonb language plpgsql set search_path = '' as $$
+declare
+  class public.classes;
+  person public.staff;
+  assigned public.classes_staff;
+  effective timestamptz := (p_properties->>'effective_date')::date::timestamp at time zone 'Australia/Adelaide';
+  removing boolean := p_tool = 'remove_admin_class_staff';
+  affected jsonb;
+begin
+  select * into class from public.classes where id = p_class_id and deleted_at is null for update;
+  if not found or (not removing and class.status not in ('ACTIVE','FULL')) then
+    raise exception 'The Class is unavailable for a staffing change.' using errcode = 'PT422';
+  end if;
+  select * into person from public.staff where id = (p_properties->>'staff_id')::uuid for share;
+  if not found or (not removing and person.status <> 'ACTIVE') then
+    raise exception 'The Staff member is unavailable.' using errcode = 'PT422';
+  end if;
+  if effective is null or (effective at time zone 'Australia/Adelaide')::date < (now() at time zone 'Australia/Adelaide')::date then
+    raise exception 'Choose a current or future Adelaide date.' using errcode = 'PT422';
+  end if;
+  select * into assigned from public.classes_staff where class_id = class.id and staff_id = person.id and unassigned_at is null
+    order by assigned_at desc limit 1 for update;
+  if removing and assigned.id is not null and effective <= assigned.assigned_at then
+    raise exception 'The assignment end must follow its start. Review the Class Staff record.' using errcode = 'PT422';
+  end if;
+  perform 1 from public.sessions s where s.class_id = class.id and s.start_at >= effective order by id for update;
+  perform 1 from public.sessions_staff a where a.session_id in
+    (select id from public.sessions s where s.class_id = class.id and s.start_at >= effective) order by id for share;
+  if removing and exists (
+    select 1 from public.sessions_staff a join public.sessions s on s.id = a.session_id
+    where s.class_id = class.id and s.start_at >= effective and a.staff_id = person.id
+      and (exists (select 1 from public.sessions_staff source where source.swapped_sessions_staff_id = a.id)
+        or exists (select 1 from public.tutor_logs tl join public.tutor_logs_staff_attendance att on att.tutor_log_id = tl.id
+           where tl.session_id = s.id and att.staff_id = person.id))
+  ) then
+    raise exception 'A replacement or recorded attendance is protected. Review the affected Session in AdminWeb.' using errcode = 'PT422';
+  end if;
+  select coalesce(jsonb_agg(jsonb_build_object('session', s.id, 'start_at', s.start_at, 'assignment', a.id,
+    'role', coalesce(a.type, 'MAIN_TUTOR'), 'coverage', case
+      when removing and (a.is_swapped or a.planned_absence) then 'Protected assignment retained'
+      when removing and a.id is null then 'No existing coverage for this Staff member'
+      when removing then 'Remove coverage'
+      when a.id is not null then 'Existing assignment retained'
+      else 'Add main tutor coverage' end) order by s.start_at, s.id), '[]')
+    into affected from public.sessions s left join public.sessions_staff a on a.session_id = s.id and a.staff_id = person.id
+    where s.class_id = class.id and s.start_at >= effective;
+  if jsonb_array_length(affected) > 50 then raise exception 'Review this staffing change in the Class workflow.' using errcode = 'PT422'; end if;
+  return jsonb_build_object('title',coalesce(class.short_name,class.long_name,'Class'),'href','/classes/' || class.id,
+    'staff',concat_ws(' ',person.first_name,person.last_name),'currentAssignment',assigned.id,'assigned_at',assigned.assigned_at,
+    'alreadyCurrent', (assigned.id is not null) <> removing,
+    'affectedSessions',affected);
+end;
+$$;
+revoke all on function private.admin_agent_class_staff_review(text,uuid,jsonb) from public, anon, authenticated, service_role;
+
+create function private.admin_agent_session_review(p_tool text, p_session_id uuid, p_properties jsonb, p_lock boolean)
+returns jsonb language plpgsql set search_path = '' as $$
+declare
+  session public.sessions;
+  class public.classes;
+  student public.students;
+  person public.staff;
+  student_assignment public.sessions_students;
+  staff_assignment public.sessions_staff;
+  review jsonb;
+  roster jsonb;
+  patch jsonb := p_properties->'session';
+  desired public.sessions;
+  participant uuid;
+  changing boolean := p_tool = 'change_admin_session';
+  adding boolean := p_tool like 'add_%';
+  proposed_session boolean := p_tool in ('create_admin_session','change_admin_session');
+begin
+  if p_session_id is not null then
+    select * into session from public.sessions where id = p_session_id and status = 'ACTIVE' and
+      deleted_at is null and calendar_tombstone_until is null for update;
+    if not found then raise exception 'The Session is inactive, cancelled or unavailable.' using errcode = 'PT422'; end if;
+    perform 1 from public.tutor_logs tl where tl.session_id = session.id order by id for update;
+  end if;
+  if proposed_session then
+    if jsonb_typeof(patch) is distinct from 'object' or patch = '{}' or exists (
+      select 1 from jsonb_object_keys(patch) key where key not in ('type','start_at','end_at','subject_id','class_id','billing_type')
+    ) then raise exception 'Review the supported Session fields.' using errcode = 'PT422'; end if;
+    if p_lock and not changing then lock table public.sessions in share row exclusive mode; end if;
+    desired := jsonb_populate_record(session, patch);
+    if desired.start_at is null or desired.end_at is null or desired.end_at <= desired.start_at
+      or desired.type is null or desired.type not in ('CLASS','HOMEWORK_HELP','DRAFTING','EXAM_COURSE','ADMIN_MEETING')
+      or (desired.type in ('CLASS','HOMEWORK_HELP') and desired.class_id is null)
+      or (desired.type = 'HOMEWORK_HELP' and (desired.subject_id is not null or desired.billing_type is not null)) then
+      raise exception 'Check the Session type, Class, timing, subject and billing. Use the specialised AdminWeb flow if applicable.' using errcode = 'PT422';
+    end if;
+    if desired.class_id is not null then
+      select * into class from public.classes where id = desired.class_id and deleted_at is null and status in ('ACTIVE','FULL') for share;
+      if not found or (desired.type in ('CLASS','HOMEWORK_HELP') and class.session_type is distinct from desired.type)
+        or (desired.type = 'CLASS' and desired.subject_id is distinct from class.subject_id) then
+        raise exception 'The Class or Subject is ineligible for this Session.' using errcode = 'PT422';
+      end if;
+    end if;
+    if exists (
+      select 1 from public.sessions s where s.id is distinct from p_session_id
+        and s.status = 'ACTIVE' and s.calendar_tombstone_until is null and s.deleted_at is null
+        and s.class_id is not distinct from desired.class_id and s.type = desired.type
+        and s.start_at = desired.start_at and s.end_at = desired.end_at
+        and s.subject_id is not distinct from desired.subject_id
+    ) then raise exception 'A matching Session already exists.' using errcode = 'PT422'; end if;
+    if changing and (exists(select 1 from public.tutor_logs tl where tl.session_id = session.id)
+      or exists(select 1 from public.invoice_items i where i.session_id = session.id)
+      or exists(select 1 from public.sessions_students a where a.session_id = session.id and
+        (a.planned_absence or a.is_rescheduled or exists (select 1 from public.session_billing_adjustments adj where adj.sessions_students_id = a.id)
+         or exists (select 1 from public.sessions_students source where source.rescheduled_sessions_students_id = a.id)))
+      or exists(select 1 from public.sessions_staff a where a.session_id = session.id and
+         (a.is_swapped or a.planned_absence or exists (select 1 from public.sessions_staff source where source.swapped_sessions_staff_id = a.id)))) then
+      raise exception using message = format('This Session has protected history. Use Session Details at /sessions/%s to review the change.', session.id), errcode = 'PT422';
+    end if;
+    select jsonb_build_object('students',(select count(*) from public.sessions_students a where a.session_id = session.id),
+      'staff',(select count(*) from public.sessions_staff a where a.session_id = session.id)) into roster;
+    return jsonb_build_object('title',coalesce(session.short_name,class.short_name,initcap(replace(desired.type::text,'_',' '))),
+      'href',case when session.id is not null then '/sessions/' || session.id end,
+      'currentBookings',roster,'sessionVersion',session.updated_at,
+      'previousSession',case when changing then jsonb_build_object('type',session.type,'start_at',session.start_at,'end_at',session.end_at,
+        'class_id',session.class_id,'subject_id',session.subject_id,'billing_type',session.billing_type) end,
+      'futureBilling',case when desired.billing_type is not null then 'Eligible Student assignments can be billed under the selected billing rule.'
+        else 'The reviewed Session is non-billable.' end);
+  end if;
+
+  participant := (p_properties->>'person_id')::uuid;
+  if p_tool in ('add_admin_session_student','remove_admin_session_student') then
+    select * into student from public.students where id = participant and deleted_at is null for share;
+    if not found or (adding and student.status not in ('ACTIVE','TRIAL')) then
+      raise exception 'The Student is ineligible for this Session.' using errcode = 'PT422';
+    end if;
+    select * into student_assignment from public.sessions_students where session_id = session.id and student_id = participant for update;
+    if not adding and student_assignment.id is not null and (
+      student_assignment.planned_absence or student_assignment.is_rescheduled or student_assignment.is_credited
+      or exists (select 1 from public.sessions_students source where source.rescheduled_sessions_students_id = student_assignment.id)
+      or exists (select 1 from public.invoice_items i where i.sessions_students_id = student_assignment.id)
+      or exists (select 1 from public.session_billing_adjustments adj where adj.sessions_students_id = student_assignment.id)
+      or exists (select 1 from public.tutor_logs tl join public.tutor_logs_student_attendance a on a.tutor_log_id = tl.id
+        where tl.session_id = session.id and a.student_id = participant)
+    ) then raise exception using message = format('Use Session Details at /sessions/%s for this protected assignment.', session.id), errcode = 'PT422'; end if;
+    review := jsonb_build_object('student',concat_ws(' ',student.first_name,student.last_name), 'assignment',student_assignment.id,
+      'alreadyCurrent', (student_assignment.id is not null) = adding,
+      'futureBilling',case when session.billing_type is null or student_assignment.was_trial then 'This assignment is not eligible for billing.'
+        when adding then 'The assignment is eligible for future billing, subject to normal attendance and pricing.'
+        else 'Remove future billing eligibility for this unprotected assignment.' end);
+  else
+    select * into person from public.staff where id = participant for share;
+    if not found or (adding and person.status <> 'ACTIVE') then
+      raise exception 'The Staff member is ineligible for this Session.' using errcode = 'PT422';
+    end if;
+    select * into staff_assignment from public.sessions_staff where session_id = session.id and staff_id = participant for update;
+    if not adding and staff_assignment.id is not null and (
+      staff_assignment.planned_absence or staff_assignment.is_swapped
+      or exists (select 1 from public.sessions_staff source where source.swapped_sessions_staff_id = staff_assignment.id)
+      or exists (select 1 from public.tutor_logs tl join public.tutor_logs_staff_attendance a on a.tutor_log_id = tl.id
+        where tl.session_id = session.id and a.staff_id = participant)
+    ) then raise exception using message = format('Use Staff in Session Details at /sessions/%s for this protected assignment.', session.id), errcode = 'PT422'; end if;
+    review := jsonb_build_object('staff',concat_ws(' ',person.first_name,person.last_name), 'assignment',staff_assignment.id,
+      'existingRole',staff_assignment.type,'alreadyCurrent',(staff_assignment.id is not null) = adding,
+      'coverage',case when adding then 'Add this Staff member when no assignment exists.' else 'Remove only this Staff assignment.' end);
+  end if;
+  return review || jsonb_build_object('title',coalesce(session.short_name,initcap(replace(session.type::text,'_',' '))),
+    'href','/sessions/' || session.id,'start_at',session.start_at,'end_at',session.end_at,'sessionVersion',session.updated_at);
+end;
+$$;
+revoke all on function private.admin_agent_session_review(text,uuid,jsonb,boolean) from public, anon, authenticated, service_role;
+
+create function private.apply_admin_agent_schedule_or_roster(
+  p_request uuid, p_tool text, p_target uuid, p_properties jsonb, p_review jsonb
+) returns jsonb language plpgsql set search_path = '' as $$
+declare
+  actor uuid := admin_operations.assert_actor();
+  record_id uuid := coalesce(p_target,p_request);
+  result jsonb;
+  summary text;
+  assignment_id uuid;
+  route text := '/sessions/';
+  participant uuid := (p_properties->>'person_id')::uuid;
+  effective_at timestamptz := (p_properties->>'effective_date')::date::timestamp at time zone 'Australia/Adelaide';
+  patch jsonb := p_properties->'session';
+  session public.sessions;
+begin
+  case p_tool
+    when 'create_admin_class', 'change_admin_class' then
+      route := '/classes/';
+      record_id := coalesce(p_target, (p_properties#>>'{schedule,class_id}')::uuid);
+      result := public.apply_class_schedule(p_properties->'schedule' || jsonb_build_object('class_id', record_id),
+        p_review#>>'{schedulePlan,proposal_hash}');
+    when 'add_admin_class_staff', 'remove_admin_class_staff' then
+      route := '/classes/';
+      if p_review->'alreadyCurrent' = 'true'::jsonb then
+        summary := 'The Class staffing already matches the requested action.';
+      elsif p_tool = 'add_admin_class_staff' then
+        insert into public.classes_staff(id,class_id,staff_id,assigned_at,assigned_by)
+          values(p_request,p_target,(p_properties->>'staff_id')::uuid,effective_at,actor) returning id into assignment_id;
+      else
+        update public.classes_staff set unassigned_at = effective_at, unassigned_by = actor
+          where id = (p_review->>'currentAssignment')::uuid returning id into assignment_id;
+      end if;
+    when 'create_admin_session', 'change_admin_session' then
+      select * into session from public.sessions where id = p_target;
+      session := jsonb_populate_record(session, patch);
+      if p_tool = 'create_admin_session' then
+        insert into public.sessions(id,type,start_at,end_at,subject_id,class_id,billing_type,status)
+          values(p_request,session.type,session.start_at,session.end_at,session.subject_id,session.class_id,session.billing_type,'ACTIVE');
+      else
+        update public.sessions set type = session.type,start_at = session.start_at, end_at = session.end_at,
+          subject_id = session.subject_id,class_id = session.class_id,billing_type = session.billing_type where id = p_target;
+      end if;
+    when 'add_admin_session_student', 'remove_admin_session_student', 'add_admin_session_staff', 'remove_admin_session_staff' then
+      if p_review->'alreadyCurrent' = 'true'::jsonb then
+        summary := 'The Session already has the requested assignment state.';
+        if p_tool = 'add_admin_session_staff' and p_review->>'existingRole' is distinct from p_properties->>'role' then
+          summary := 'The Staff member already has an assignment with a different role. Review it in Session Details.';
+        end if;
+      elsif p_tool = 'add_admin_session_student' then
+        insert into public.sessions_students(id,session_id,student_id,created_by)
+          values(p_request,p_target,participant,actor) returning id into assignment_id;
+      elsif p_tool = 'remove_admin_session_student' then
+        delete from public.sessions_students where id = (p_review->>'assignment')::uuid returning id into assignment_id;
+      elsif p_tool = 'add_admin_session_staff' then
+        insert into public.sessions_staff(id,session_id,staff_id,type,created_by)
+          values(p_request,p_target,participant,p_properties->>'role',actor) returning id into assignment_id;
+      else
+        delete from public.sessions_staff where id = (p_review->>'assignment')::uuid returning id into assignment_id;
+      end if;
+    else
+      raise exception 'Unknown schedule or roster operation' using errcode='22023';
+  end case;
+  return jsonb_build_object('record',jsonb_build_object('id', record_id), 'href', route || record_id,
+    'operationalResult', result, 'assignment', assignment_id, 'summary', summary);
+end;
+$$;
+revoke all on function private.apply_admin_agent_schedule_or_roster(uuid,text,uuid,jsonb,jsonb) from public, anon, authenticated, service_role;
+
+create function private.admin_agent_write_review(p_tool text, p_target uuid, p_properties jsonb, p_lock boolean)
+returns jsonb language sql set search_path = '' as $$
+  select case
+    when p_tool in ('create_admin_database','change_admin_database','create_admin_workbook','change_admin_workbook')
+      then private.admin_agent_files_review(p_tool, p_target, p_properties, p_lock)
+    when p_tool in ('enrol_admin_student', 'unenrol_admin_student')
+      then private.admin_agent_enrolment_review(p_tool, p_target, p_properties)
+    when p_tool = 'log_admin_staff_absence' then private.admin_agent_staff_absence_review(p_target, p_properties)
+    when p_tool = 'log_admin_student_absence' then private.admin_agent_student_absence_review(p_target, p_properties)
+    when private.admin_agent_profile_table(p_tool) is not null
+      then private.admin_agent_profile_review(p_tool, p_target, p_properties, p_lock)
+    when p_tool in ('link_admin_parent','unlink_admin_parent')
+      then private.admin_agent_parent_relationship_review(p_tool, p_target, p_properties)
+    when p_tool in ('create_admin_class','change_admin_class')
+      then private.admin_agent_class_schedule_review(p_tool, p_target, p_properties, p_lock)
+    when p_tool in ('add_admin_class_staff','remove_admin_class_staff')
+      then private.admin_agent_class_staff_review(p_tool, p_target, p_properties)
+    when p_tool in ('create_admin_session','change_admin_session','add_admin_session_student','remove_admin_session_student',
+      'add_admin_session_staff','remove_admin_session_staff')
+      then private.admin_agent_session_review(p_tool, p_target, p_properties, p_lock)
+  end;
+$$;
+
+revoke all on function private.admin_agent_write_review(text,uuid,jsonb,boolean) from public, anon, authenticated, service_role;
+
+create function private.apply_admin_agent_write_operation(
+  p_id uuid, p_tool text, p_target uuid, p_revision bigint, p_properties jsonb
+) returns jsonb language sql set search_path = '' as $$
+  select case
+    when p_tool in ('create_admin_database','change_admin_database','create_admin_workbook','change_admin_workbook')
+      then private.apply_admin_agent_files(p_id, p_tool, p_target, p_properties)
+    when p_tool in ('enrol_admin_student','unenrol_admin_student','log_admin_student_absence','log_admin_staff_absence')
+      then private.apply_admin_agent_attendance(p_tool, p_target, p_properties, proposal.domain_review)
+    when private.admin_agent_profile_table(p_tool) is not null
+      then private.apply_admin_agent_profile(p_id, p_tool, p_target, p_properties)
+    when p_tool in ('link_admin_parent','unlink_admin_parent')
+      then private.apply_admin_agent_parent_relationship(p_tool, p_target, p_properties)
+    when p_tool in ('create_admin_class','change_admin_class','add_admin_class_staff','remove_admin_class_staff',
+      'create_admin_session','change_admin_session','add_admin_session_student','remove_admin_session_student',
+      'add_admin_session_staff','remove_admin_session_staff')
+      then private.apply_admin_agent_schedule_or_roster(p_id,p_tool,p_target,p_properties,proposal.domain_review)
+    else public.admin_work_item_change(regexp_replace(p_tool,'^(create|change)_admin_',''), p_target,
+      p_revision, 'agent-approval:' || p_id::text, p_properties)
+  end from public.admin_agent_write_proposals proposal where proposal.id = p_id;
+$$;
+
+revoke all on function private.apply_admin_agent_write_operation(uuid,text,uuid,bigint,jsonb) from public, anon, authenticated, service_role;

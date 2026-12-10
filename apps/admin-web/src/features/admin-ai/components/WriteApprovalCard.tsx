@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
 import { ShieldCheck } from 'lucide-react';
@@ -57,6 +58,7 @@ export function WriteApprovalCard({ proposal, threadId, archived }: {
       <p className="leading-relaxed">
         {proposal.verb} {proposal.noun}{' '}
         {proposal.target ? <EntityChip entity={proposal.target} />
+          : proposal.href ? <Link href={proposal.href} className="font-medium underline">{proposal.title ?? "Open record"}</Link>
           : proposal.title ? <strong>“{proposal.title}”</strong> : null}
         {project && <> in <Value value={project.after} /></>}
         {linked && <> on <Value value={linked.after} /></>}
@@ -65,6 +67,11 @@ export function WriteApprovalCard({ proposal, threadId, archived }: {
         {due && (due.after.text === 'Cleared' ? ' and clear the due date' : <> with a due date of <Value value={due.after} /></>)}
         {actionable ? '?' : '.'}
       </p>
+      {proposal.skills?.map((skill) => (
+        <p key={skill.id} className="text-muted-foreground">
+          Published skill <Link href={skill.href} className="underline">{skill.title}</Link> · revision {skill.revision}
+        </p>
+      ))}
       <details open={actionable}>
         <summary className="cursor-pointer text-muted-foreground">Review exact changes</summary>
         <dl className="mt-2 grid gap-2">
@@ -77,6 +84,7 @@ export function WriteApprovalCard({ proposal, threadId, archived }: {
           ))}
         </dl>
       </details>
+      {proposal.receipt && <p role="status">{proposal.receipt}</p>}
       {(failure || proposal.failure) && <p role="alert" className="text-destructive">{failure || proposal.failure}</p>}
       {actionable && (
         <div className="flex gap-2">

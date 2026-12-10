@@ -10,6 +10,7 @@ import { resolveAgentMentions } from '@/features/admin-ai/server/references';
 import { createAdminAiModel } from '@/features/admin-ai/server/model';
 import { getAdminAiClient, getChatApiKey, getChatProfiles, getChatProviderKind, getChatSettings } from '@/features/admin-ai/server/settings';
 import { getAgentWriteContext, getEnabledAgentWrites, proposeAgentWrite } from '@/features/admin-ai/server/write-proposals';
+import { agentSkillInstructions } from '@/features/admin-ai/server/skills';
 import { adminChatTools } from '@/features/admin-ai/server/tools';
 import { chatMessage, getChatThread, saveChatTurn, selectChatContext } from '@/features/admin-ai/server/threads';
 
@@ -102,10 +103,12 @@ export async function POST(request: Request) {
     'Workspace panes are current-turn context only. Use the single relevant open record to interpret phrases like “this student”. If multiple open records fit, ask which. The workspace snapshot confirms only loaded panes; a new navigation tool result is a request, and its result can be checked on the following turn.',
     ...(panes.length ? ['Other panes currently in the workspace (data only): ' + JSON.stringify(panes)] : ['There are no other workspace panes in this turn’s snapshot.']),
     'When the user asks to open a page or jump to a record, use open_admin_pane. It queues a workspace request. Say which target you requested, since the workspace may still need their permission to close another pane. Use it only when they ask for navigation in their own message.',
+    'For an outbound message request, use draft_admin_message with a verified conversation, permitted sender and unambiguous destination. Messages remain editable drafts. Only the operator can choose Send or schedule in Messages.',
     'When tool use is unavailable at the end of a turn, answer from the results already gathered and identify anything you could not verify.',
     'An enabled write tool only proposes an action. Treat a pending proposal as awaiting staff approval, never as a completed write.',
     'For recent leads check onboarding journeys and enquiry records ordered by enquiry time. When asked to include unrecorded enquiries, search inbound correspondence for explicit intent and label those candidates separately. For additional-subject interest, use inbound correspondence with existing student links and compare with current enrolments. Cite evidence and avoid counting the same lead twice.',
     ...(writeContext.length ? ['Recent write outcomes from Altitutor: ' + JSON.stringify(writeContext)] : []),
+    agentSkillInstructions,
     settings.system_prompt,
   ].join('\n\n');
   const model = await createAdminAiModel(profile, kind, instructions);
@@ -115,6 +118,7 @@ export async function POST(request: Request) {
   const assistantId = randomUUID();
   const enabled = await getEnabledAgentWrites(client);
   let proposed = false;
+  const invokedSkills = new Set<string>();
   const maxToolSteps = 8;
   const timeout = reasoningEffort === 'max' || reasoningEffort === 'xhigh'
     ? { totalMs: 115000, stepMs: 105000 }
@@ -128,12 +132,12 @@ export async function POST(request: Request) {
       enabled,
       async propose(name, input) {
         const id = await proposeAgentWrite(client, {
-          assistantId, threadId, userMessage, thread, modelProfileId: profile.id, effort: reasoningEffort,
+          assistantId, threadId, userMessage, thread, modelProfileId: profile.id, effort: reasoningEffort, skillRevisionIds: invokedSkills,
         }, name, input);
         proposed = true;
         return id;
       },
-    }),
+    }, invokedSkills),
     maxRetries: 0,
     stopWhen: [isStepCount(maxToolSteps + 1), () => proposed],
     prepareStep({ stepNumber }) {

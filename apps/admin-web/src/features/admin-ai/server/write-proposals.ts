@@ -1,7 +1,11 @@
 import 'server-only';
 
-import { BUSINESS_TIMEZONE, type Database, type Json } from '@altitutor/shared';
+import { randomUUID } from 'node:crypto';
+
+import { BUSINESS_TIMEZONE, calculateFutureSessionAmount, type Database, type Json } from '@altitutor/shared';
 import { normalizeContent } from '@/features/admin-mcp/server/operations';
+import { columnLabel } from '@/features/spreadsheets/selection';
+import { agentOperationalWrites } from './operational-tools';
 import { agentEntityInfo } from './references';
 import { agentWriteName, describeWriteTool } from '../write-tools';
 import { composerDocument, entityIdentity, readComposer, type AgentEntity } from '../chat-content';
@@ -38,15 +42,32 @@ export async function proposeAgentWrite(client: AdminClient, scope: {
   thread: Awaited<ReturnType<typeof getChatThread>>;
   modelProfileId: string;
   effort: AgentReasoningEffort | null;
+  skillRevisionIds?: ReadonlySet<string>;
 }, tool: string, input: unknown) {
   const name = agentWriteName.parse(tool);
   const properties = z.record(z.string(), z.json());
   const { create } = describeWriteTool(name);
-  const parsed = create
+  const operationalTool = name in agentOperationalWrites ? agentOperationalWrites[name as keyof typeof agentOperationalWrites] : null;
+  const operationalInput = operationalTool?.schema.parse(input);
+  const parsed = operationalInput
+    ? {
+        id: 'id' in operationalInput ? operationalInput.id : null,
+        revision: 'id' in operationalInput ? 0 : null,
+        properties: Object.fromEntries(Object.entries(operationalInput).filter(([key]) => key !== 'id')),
+      }
+    : create
     ? { ...z.object({ properties }).parse(input), id: null, revision: null }
     : z.object({ id: z.guid(), revision: z.string().regex(/^\d+$/).transform(Number).refine(Number.isSafeInteger), changes: properties })
       .transform(({ changes, ...rest }) => ({ ...rest, properties: changes })).parse(input);
-  const normalized = normalizeContent(parsed.properties);
+  const normalized = operationalTool ? properties.parse(parsed.properties) : normalizeContent(parsed.properties);
+  if ((name === 'create_admin_class' || name === 'change_admin_class') && operationalInput && 'schedule' in operationalInput) {
+    normalized.schedule = {
+      ...operationalInput.schedule,
+      class_id: parsed.id ?? scope.assistantId,
+      recurring_rows: operationalInput.schedule.recurring_rows.map((row, position) => ({ ...row, id: randomUUID(), position })),
+    };
+  }
+  const skills = [...scope.skillRevisionIds ?? []];
   const proposalReply: ChatMessage = {
     id: scope.assistantId,
     role: 'assistant',
@@ -60,7 +81,7 @@ export async function proposeAgentWrite(client: AdminClient, scope: {
     p_tool: name,
     p_target: parsed.id,
     p_revision: parsed.revision,
-    p_properties: normalized,
+    p_properties: { ...normalized, ...(skills.length ? { _skillRevisionIds: skills } : {}) },
     p_messages: boundedChatMessages(scope.thread?.messages ?? [], [scope.userMessage, proposalReply]),
     p_first_message: scope.userMessage.parts[0].text.trim(),
     p_expected_updated_at: scope.thread?.updated_at ?? null,
@@ -70,6 +91,7 @@ export async function proposeAgentWrite(client: AdminClient, scope: {
   // Generated RPC types omit nullability. The SQL function uses null for missing targets,
   // revisions, existing threads, and reasoning settings.
   const { data, error } = await client.rpc('propose_admin_agent_write', args as ProposeWriteArgs);
+  if (error?.code === 'PT422') throw new Error(error.message);
   if (error) throw new Error('Could not prepare this change. Check the record and try again.');
   return data;
 }
@@ -94,24 +116,80 @@ function formatWriteDate(key: string, raw: string) {
   return (/^\d{4}-\d{2}-\d{2}$/.test(raw) ? calendarDate : dateAndTime).format(date);
 }
 
+function reviewFieldLabel(key: string) {
+  return labels[key] ?? key.replaceAll('_', ' ').replace(/([a-z])([A-Z])/g, '$1 $2');
+}
+
+const hourlyRate = z.object({ billing_type: z.string(), hourly_rate_cents: z.number(), currency: z.string() });
+const activePeriod = { effective_from: z.string(), effective_until: z.string().nullable() };
+const futurePriceBasis = z.object({
+  session: z.object({ id: z.guid(), subjectId: z.guid(), billingType: z.string(), startAt: z.string(), endAt: z.string() }),
+  studentId: z.guid(),
+  pricing: z.array(hourlyRate),
+  pricingOverrides: z.array(hourlyRate.extend({ subject_id: z.guid(), ...activePeriod })),
+  subsidies: z.array(z.object({ id: z.guid(), student_id: z.guid(), subject_id: z.guid(), billing_type: z.string(),
+    price_cents: z.number(), currency: z.string().nullable(), ...activePeriod, effective_from: z.string().nullable() })),
+});
+
+function describeReviewedValue(value: Json, key: string): string {
+  if (value === null) return 'Cleared';
+  if (key.endsWith('PriceBasis')) {
+    const basis = futurePriceBasis.safeParse(value).data;
+    if (!basis) return 'Estimate unavailable';
+    const { amountCents, currency } = calculateFutureSessionAmount(basis.session, basis);
+    return 'Estimated ' + new Intl.NumberFormat('en-AU', { style: 'currency', currency, currencyDisplay: 'code' })
+      .format(amountCents / 100) + ' before account balances and invoice adjustments';
+  }
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+  if (typeof value === 'string') return formatWriteDate(key, value);
+  if (typeof value === 'number') return String(value);
+  if (Array.isArray(value)) {
+    return value.length ? value.map((entry) => describeReviewedValue(entry, key)).join('\n\n') : 'None';
+  }
+  const amount = typeof value.amountCents === 'number' && typeof value.currency === 'string' && /^[A-Z]{3}$/i.test(value.currency)
+    ? new Intl.NumberFormat('en-AU', { style: 'currency', currency: value.currency, currencyDisplay: 'code' }).format(value.amountCents / 100)
+    : null;
+  return [
+    ...Object.entries(value).flatMap(([field, entry]) => entry === undefined || entry === null || (amount && ['amountCents','currency'].includes(field))
+      ? [] : [reviewFieldLabel(field.replace(/PriceBasis$/, ' charge')) + '  ' + describeReviewedValue(entry, field)]),
+    ...(amount ? ['Invoice line amount  ' + amount] : []),
+  ].join('\n');
+}
+
 export type WriteValue = { text: string; chips: AgentEntity[]; document?: Json };
 export interface WriteProposal {
   id: string;
   messageId: string;
-  verb: 'Create' | 'Update';
+  verb: ReturnType<typeof describeWriteTool>['verb'];
   noun: string;
   title: string | null;
   target: AgentEntity | null;
   state: string;
   failure: string | null;
+  href?: string;
+  receipt?: string;
+  skills?: { id: string; href: string; title: string; revision: number }[];
   changes: { key: string; label: string; before: WriteValue | null; after: WriteValue }[];
 }
 
 export async function getAgentWriteProposals(client: AdminClient, threadId: string): Promise<WriteProposal[]> {
   const { data, error } = await client.from('admin_agent_write_proposals')
-    .select('id, message_id, tool_name, target_id, properties, previous_values, state, expires_at, failure, result_id')
+    .select('id, message_id, tool_name, target_id, properties, previous_values, state, expires_at, failure, result_id, domain_review, domain_result, skill_revision_ids')
     .eq('thread_id', threadId).order('created_at', { ascending: false }).limit(40);
   if (error) throw error;
+  const domainObject = z.record(z.string(), z.json());
+  const adjustments = z.array(z.guid());
+  const adjustmentIds = [...new Set(data.flatMap(({ domain_result }) =>
+    adjustments.safeParse(domainObject.safeParse(domain_result).data?.billingAdjustmentIds).data ?? []))];
+  const skillIds = [...new Set(data.flatMap(({ skill_revision_ids }) => skill_revision_ids))];
+  const [billing, skillResult] = await Promise.all([
+    adjustmentIds.length > 0 ? client.from('session_billing_adjustments').select('id,status').in('id', adjustmentIds) : null,
+    skillIds.length > 0 ? client.from('workspace_skill_revisions').select('id,title,document_revision,document_id').in('id', skillIds) : null,
+  ]);
+  const skills = new Map((skillResult?.data ?? []).map(({ id, title, document_revision, document_id }) => [id, {
+    id, title, revision: document_revision, href: '/files/items/' + document_id,
+  }]));
+  const billingStatuses = new Map((billing?.data ?? []).map(({ id, status }) => [id, status]));
   const resolved = new Map<string, Promise<AgentEntity | null>>();
   const resolve = (type: string, id: unknown) => {
     const parsed = entityIdentity.safeParse({ type, id });
@@ -124,7 +202,7 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
     return lookup;
   };
   return Promise.all(data.map(async (row): Promise<WriteProposal> => {
-    const { kind, create, entityType, noun } = describeWriteTool(agentWriteName.parse(row.tool_name));
+    const { kind, create, entityType, noun, verb } = describeWriteTool(agentWriteName.parse(row.tool_name));
     const properties = z.record(z.string(), z.json()).parse(row.properties);
     const previous = z.record(z.string(), z.json()).parse(row.previous_values);
     const value = async (key: string, raw: Json): Promise<WriteValue> => {
@@ -142,21 +220,62 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
         const unresolved = ids.filter((_, index) => !entries[index]);
         return { text: unresolved.join(', '), chips: entries.filter((entry) => entry !== null) };
       }
-      return { text: raw === null ? 'Cleared' : typeof raw === 'object' ? JSON.stringify(raw, null, 2) : typeof raw === 'string' ? formatWriteDate(key, raw) : String(raw), chips: [] };
+      return { text: describeReviewedValue(raw, key), chips: [] };
     };
-    const changes = await Promise.all(Object.entries(properties).map(async ([key, raw]) => ({
-      key, label: labels[key] ?? key.replaceAll('_', ' '),
-      before: !create && key in previous ? await value(key, previous[key]) : null,
+    const review = domainObject.safeParse(row.domain_review).data;
+    const result = domainObject.safeParse(row.domain_result).data;
+    const profile = domainObject.safeParse(review?.profile).data;
+    const previousProfile = domainObject.safeParse(review?.previousProfile).data;
+    const session = domainObject.safeParse(properties.session).data;
+    const previousSession = domainObject.safeParse(review?.previousSession).data;
+    const cellReview = z.array(z.object({
+      row: z.int(), column: z.int(), before: z.string().nullable(), after: z.string().nullable(),
+    })).safeParse(review?.cells).data;
+    const display = review ? {
+      ...Object.fromEntries(Object.entries(properties).filter(([key]) =>
+        !['changes', 'operations', 'profile', 'session', 'folderId'].includes(key))),
+      ...profile,
+      ...session,
+      ...Object.fromEntries(Object.entries(review).filter(([key, entry]) =>
+        !['href', 'title', 'cells', 'folderId', 'previousValue', 'profile', 'previousProfile', 'previousSession',
+          'schemaRevision', 'gridRevision', 'recordVersion', 'sessionVersion'].includes(key) && entry !== null)),
+      ...Object.fromEntries(cellReview?.map(({ row, column, after }) => [columnLabel(column) + row, after]) ?? []),
+    } : properties;
+    const before = review ? {
+      ...previous,
+      ...previousProfile,
+      ...previousSession,
+      ...(review.newValue !== undefined ? { newValue: review.previousValue ?? null } : {}),
+      ...Object.fromEntries(cellReview?.map(({ row, column, before }) => [columnLabel(column) + row, before]) ?? []),
+    } : previous;
+    const changes = await Promise.all(Object.entries(display).map(async ([key, raw]) => ({
+      key, label: reviewFieldLabel(key),
+      before: !create && key in before ? await value(key, before[key]) : null,
       after: await value(key, raw),
     })));
-    const title = properties.title ?? properties.name;
+    const title = review?.title ?? properties.title ?? properties.name;
+    const href = result?.href ?? review?.href;
+    const savedAdjustments = adjustments.safeParse(result?.billingAdjustmentIds).data ?? [];
+    const statuses = savedAdjustments.map((id) => billingStatuses.get(id));
+    const status = !savedAdjustments.length ? result?.billing ?? result?.summary
+      : statuses.some((entry) => entry === 'failed') ? 'Saved. Billing requires reconciliation.'
+        : statuses.some((entry) => entry === undefined) ? 'Saved. Billing status is currently unavailable.'
+          : statuses.every((entry) => entry === 'superseded') ? 'Saved. No adjustment remains required.'
+            : statuses.every((entry) => entry === 'succeeded' || entry === 'superseded')
+              ? 'Saved. Billing adjustments processed.' : 'Saved. Billing adjustments queued.';
     return {
       id: row.id,
       messageId: row.message_id,
-      verb: create ? 'Create' : 'Update',
+      verb,
       noun,
+      href: typeof href === 'string' && /^\/(?:files|classes|sessions|students|parents|staff)\/[a-z0-9/#?=&-]+$/i.test(href) ? href : undefined,
+      receipt: typeof status === 'string' ? status : undefined,
+      skills: row.skill_revision_ids.flatMap((id) => {
+        const skill = skills.get(id);
+        return skill ? [skill] : [];
+      }),
       title: typeof title === 'string' ? title : null,
-      target: await resolve(entityType, row.result_id ?? row.target_id),
+      target: entityType && !review ? await resolve(entityType, row.result_id ?? row.target_id) : null,
       state: row.state === 'pending' && new Date(row.expires_at).getTime() <= Date.now() ? 'expired' : row.state,
       failure: row.failure,
       changes,

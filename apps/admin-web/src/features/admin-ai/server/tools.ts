@@ -1,8 +1,11 @@
 import 'server-only';
 import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
-import { extractTextFromNoteContent } from '@/shared/utils/noteContentUtils';
 import { defineAdminTools } from '@/features/admin-mcp/server/register-tools';
+import { adminChatFilesReads } from './files-tools';
+import { draftMessageInput, prepareMessageDraft } from './message-draft';
+import { adminChatSkillTools } from './skills';
+import { agentOperationalWrites } from './operational-tools';
 import { agentEntityInfo } from './references';
 import { agentNavigationInput } from '../navigation';
 import { resolveAgentNavigation } from './navigation';
@@ -10,20 +13,11 @@ import { agentReference, toolReferenceCandidates } from './tool-references';
 import { entityIdentity, type AgentEntity } from '../chat-content';
 import type { getAdminAiClient } from './settings';
 
-const documentResult = z.object({
-  result: z.object({
-    dataset: z.literal('notes_documents'),
-    adminUiPath: z.string().nullish(),
-    revision: z.string().optional(),
-    record: z.object({ id: z.string(), title: z.string(), content: z.json() }),
-  }),
-});
-
 export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof getAdminAiClient>>>, writes?: {
   enabled: ReadonlySet<string>;
   propose: (name: string, input: unknown) => Promise<string>;
-}) {
-  const tools: ToolSet = {};
+}, invokedSkills = new Set<string>()) {
+  const tools: ToolSet = { ...adminChatSkillTools(client, invokedSkills), ...adminChatFilesReads(client) };
   const referenceLookups = new Map<string, Promise<AgentEntity | null>>();
   function getToolReference(candidate: Pick<AgentEntity, 'type' | 'id'>) {
     const key = `${candidate.type}:${candidate.id}`;
@@ -35,6 +29,7 @@ export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof get
     return found;
   }
   defineAdminTools((name, definition, execute) => {
+    if (name in tools) return;
     if (!definition.annotations.readOnlyHint) {
       if (!writes?.enabled.has(name)) return;
       const inputSchema = definition.inputSchema.omit({ idempotencyKey: true });
@@ -55,27 +50,23 @@ export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof get
       async execute(input, { abortSignal }) {
         const { data, error } = await client.rpc('is_adminstaff_active');
         if (error || data !== true) throw new Error('Administrator access required.');
-        const result = await execute(definition.inputSchema.parse(input), { userClient: () => client, signal: abortSignal, includeFileDownloadUrl: false });
+        const parsed: Record<string, unknown> = definition.inputSchema.parse(input);
+        const dataset = z.string().safeParse(parsed.dataset).data?.trim().replace(/^admin_reporting\./i, '').toLowerCase();
+        if (name === 'get_admin_entity' && dataset === 'notes_documents') {
+          parsed.full = false;
+        }
+        const result = await execute(definition.inputSchema.parse(parsed), {
+          userClient: () => client, signal: abortSignal, includeFileDownloadUrl: false, publishedProceduresOnly: true,
+        });
         if (result.isError) {
           const failure = result.content.some((part) =>
             part.type === 'text' && part.text === 'Reporting connection is not configured.',
           );
           throw new Error(failure ? 'Reporting is not configured for this environment.' : 'The Altitutor tool could not complete this request.');
         }
-        let output = result.structuredContent ?? result.content;
+        const output = result.structuredContent ?? result.content;
         if (JSON.stringify(output).length > 24000) {
-          const document = name === 'get_admin_entity' ? documentResult.safeParse(output).data?.result : undefined;
-          if (!document) return { error: 'The result is too large for chat. Narrow the query or request an aggregate.' };
-          const { record, ...metadata } = document;
-          const text = extractTextFromNoteContent(record.content);
-          output = {
-            result: {
-              ...metadata,
-              record: { id: record.id, title: record.title, content: text.slice(0, 6000) },
-              contentPreview: true,
-              truncated: text.length > 6000,
-            },
-          };
+          return { error: 'The result is too large for chat. Narrow the query or request an aggregate.' };
         }
         const references = (await Promise.all(toolReferenceCandidates(name, input, output).map(getToolReference)))
           .filter((entity) => entity !== null).map(agentReference);
@@ -83,7 +74,42 @@ export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof get
       },
     });
   });
+  if (writes) {
+    for (const [name, { description, schema }] of Object.entries(agentOperationalWrites)) {
+      if (!writes.enabled.has(name)) continue;
+      const inputSchema: z.ZodType<unknown> = schema;
+      tools[name] = tool({
+        description: `Prepare for operator approval. ${description}`,
+        inputSchema,
+        async execute(input) {
+          try {
+            return { proposalId: await writes.propose(name, schema.parse(input)) };
+          } catch (error) {
+            const message = error instanceof Error ? error.message : 'Could not prepare the change.';
+            const manualReviewLinks = [...new Set(message.match(/\/(?:classes|sessions|students|parents|staff)\/[a-f0-9-]{36}\b/g) ?? [])];
+            return { error: message, ...(manualReviewLinks.length ? { manualReviewLinks } : {}) };
+          }
+        },
+      });
+    }
+  }
   let opened = false;
+  tools.draft_admin_message = tool({
+    description: 'Prefill an editable Messages composer in a verified conversation. Resolve ambiguous senders and destinations before drafting. The operator controls Send and scheduling. This tool only creates a local draft in the Messages pane.',
+    inputSchema: draftMessageInput,
+    async execute(input) {
+      if (opened) return { error: 'A pane has already been requested this turn.' };
+      opened = true;
+      try {
+        const result = await prepareMessageDraft(client, input);
+        if ('error' in result) opened = false;
+        return result;
+      } catch {
+        opened = false;
+        return { error: 'Could not open the Messages draft.' };
+      }
+    },
+  });
   tools.open_admin_pane = tool({
     description: 'Ask the Admin workspace to open a page or verified record alongside this chat. Use only when the user asks to open, show, or jump to something in Admin. For a specific message, use its actual message ID to open Messages and jump to it. Supports one destination per turn. The workspace asks the user which pane it may close if the workspace is full.',
     inputSchema: agentNavigationInput,

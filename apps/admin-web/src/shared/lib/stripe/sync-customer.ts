@@ -2,7 +2,8 @@ import Stripe from 'stripe';
 import { supabaseAdmin } from '@/shared/lib/supabase/server/admin';
 
 export async function syncStudentToStripeCustomer(
-  studentId: string
+  studentId: string,
+  idempotencyKey?: string,
 ): Promise<void> {
   // Get Stripe secret key
   const stripeSecretKey = process.env.STRIPE_SECRET_KEY;
@@ -47,7 +48,7 @@ export async function syncStudentToStripeCustomer(
     await stripe.customers.update(billing.stripe_customer_id, {
       name: `${student.first_name} ${student.last_name}`.trim(),
       email: student.email || undefined,
-    });
+    }, idempotencyKey ? { idempotencyKey } : undefined);
   } catch (stripeError: unknown) {
     const errorMessage = stripeError && typeof stripeError === 'object' && 'message' in stripeError 
       ? String(stripeError.message) 

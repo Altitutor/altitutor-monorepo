@@ -1,5 +1,6 @@
 import type { UIMessage } from 'ai';
 import { z } from 'zod';
+import { agentMessageDraft } from '@/features/messages/agent-draft';
 import { entityIdentity } from './chat-content';
 
 export const agentPages = {
@@ -33,14 +34,15 @@ export const agentNavigationInput = z.object({
 });
 
 export const agentNavigationOutput = z.object({
-  pane: z.object({ href: z.string().max(1600), title: z.string().min(1).max(160) }),
+  pane: z.object({ href: z.string().max(1600), title: z.string().min(1).max(160), draft: agentMessageDraft.optional() }),
 });
 
 export function readAgentPaneTarget(parts: UIMessage['parts']) {
   for (const part of parts) {
     if (!('toolCallId' in part) || part.state !== 'output-available') continue;
-    if (part.type !== 'tool-open_admin_pane' && !(part.type === 'dynamic-tool' && part.toolName === 'open_admin_pane')) continue;
+    const name = part.type === 'dynamic-tool' ? part.toolName : part.type.slice(5);
+    if (name !== 'open_admin_pane' && name !== 'draft_admin_message') continue;
     const result = agentNavigationOutput.safeParse(part.output);
-    if (result.success) return result.data.pane;
+    if (result.success && (name === 'draft_admin_message') === Boolean(result.data.pane.draft)) return result.data.pane;
   }
 }

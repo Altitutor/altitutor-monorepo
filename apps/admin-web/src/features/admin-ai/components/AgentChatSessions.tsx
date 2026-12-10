@@ -5,7 +5,8 @@ import { DefaultChatTransport } from 'ai';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { JSONContent } from '@altitutor/ui';
 import { z } from 'zod';
-import { requestAgentPane, type AgentPaneTarget } from '@/shared/components/pane-workspace/pane-routing';
+import { stageAgentMessageDraft } from '@/features/messages/agent-draft';
+import { requestAgentPane } from '@/shared/components/pane-workspace/pane-routing';
 import { readAgentToolParts, type AgentChatMessage } from '../chat-content';
 import { readAgentPaneTarget } from '../navigation';
 import type { AgentReasoningEffort } from '../reasoning';
@@ -28,8 +29,12 @@ type Session = {
   running: boolean;
   retry?: { document?: JSONContent; text: string; notice?: string; activity?: AgentChatMessage };
   approval?: string;
-  pane?: AgentPaneTarget;
+  pane?: ReturnType<typeof readAgentPaneTarget>;
 };
+
+function openAgentTarget({ draft, href, title }: NonNullable<Session['pane']>) {
+  if (!draft || stageAgentMessageDraft(draft)) requestAgentPane({ href, title });
+}
 
 function setChatUrl(id: string, saved: boolean) {
   const url = new URL(location.href);
@@ -115,7 +120,7 @@ function useSessions() {
         });
         if (visible) {
           if (!session.saved) setChatUrl(id, true);
-          if (pane) requestAgentPane(pane);
+          if (pane) openAgentTarget(pane);
         }
       },
     });
@@ -152,7 +157,7 @@ function useSessions() {
   function showPane(id: string) {
     const session = current.current.get(id);
     if (!session?.pane || !canAffectView(id)) return;
-    requestAgentPane(session.pane);
+    openAgentTarget(session.pane);
     save(id, { ...session, pane: undefined });
   }
 

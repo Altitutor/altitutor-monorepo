@@ -319,6 +319,9 @@ export type Database = {
         Row: {
           created_at: string
           decided_at: string | null
+          decided_by_staff_id: string | null
+          domain_result: Json | null
+          domain_review: Json | null
           expires_at: string
           failure: string | null
           id: string
@@ -326,6 +329,7 @@ export type Database = {
           previous_values: Json
           properties: Json
           result_id: string | null
+          skill_revision_ids: string[]
           state: string
           target_id: string | null
           target_revision: number | null
@@ -336,6 +340,9 @@ export type Database = {
         Insert: {
           created_at?: string
           decided_at?: string | null
+          decided_by_staff_id?: string | null
+          domain_result?: Json | null
+          domain_review?: Json | null
           expires_at?: string
           failure?: string | null
           id?: string
@@ -343,6 +350,7 @@ export type Database = {
           previous_values?: Json
           properties: Json
           result_id?: string | null
+          skill_revision_ids?: string[]
           state?: string
           target_id?: string | null
           target_revision?: number | null
@@ -353,6 +361,9 @@ export type Database = {
         Update: {
           created_at?: string
           decided_at?: string | null
+          decided_by_staff_id?: string | null
+          domain_result?: Json | null
+          domain_review?: Json | null
           expires_at?: string
           failure?: string | null
           id?: string
@@ -360,6 +371,7 @@ export type Database = {
           previous_values?: Json
           properties?: Json
           result_id?: string | null
+          skill_revision_ids?: string[]
           state?: string
           target_id?: string | null
           target_revision?: number | null
@@ -368,6 +380,34 @@ export type Database = {
           user_id?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "admin_agent_write_proposals_decided_by_staff_id_fkey"
+            columns: ["decided_by_staff_id"]
+            isOneToOne: false
+            referencedRelation: "staff"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "admin_agent_write_proposals_decided_by_staff_id_fkey"
+            columns: ["decided_by_staff_id"]
+            isOneToOne: false
+            referencedRelation: "vmarketing_staff_profiles"
+            referencedColumns: ["staff_id"]
+          },
+          {
+            foreignKeyName: "admin_agent_write_proposals_decided_by_staff_id_fkey"
+            columns: ["decided_by_staff_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_pay_tier_profile"
+            referencedColumns: ["staff_id"]
+          },
+          {
+            foreignKeyName: "admin_agent_write_proposals_decided_by_staff_id_fkey"
+            columns: ["decided_by_staff_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_profile"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "admin_agent_write_proposals_thread_id_fkey"
             columns: ["thread_id"]

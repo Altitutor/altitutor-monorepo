@@ -1,0 +1,313 @@
+begin;
+select no_plan();
+
+create function pg_temp.propose(thread text, tool text, target uuid, properties jsonb)
+returns uuid language sql as $$
+  select public.propose_admin_agent_write(md5(thread)::uuid,'reply',tool,target,
+    case when target is not null then 0 end,properties,'[]','Fictional DEV-532 fixture',null,null,null);
+$$;
+
+create function pg_temp.decide(thread text, approve boolean default true)
+returns text language sql as $$
+  select public.decide_admin_agent_write(id, thread_id, approve)
+  from public.admin_agent_write_proposals where thread_id = md5(thread)::uuid;
+$$;
+
+insert into public.staff(id,first_name,last_name,role,status) values
+ ('a5320000-0000-4000-8000-000000000001','Fictional','Replacement','TUTOR','ACTIVE');
+
+insert into public.sessions(id,type,class_id,subject_id,billing_type,start_at,end_at,status)
+select 'a5320000-0000-4000-8000-000000000002','CLASS',c.id,c.subject_id,'CLASS',
+  now()+interval '10 days',now()+interval '10 days 1 hour','ACTIVE'
+from public.classes c where c.id = '20000000-0000-0000-0000-000000000001';
+
+insert into public.sessions_staff(id,session_id,staff_id,type)
+values ('a5320000-0000-4000-8000-000000000003','a5320000-0000-4000-8000-000000000002',
+  '00000000-0000-0000-0000-000000000010','SECONDARY_TUTOR') on conflict (session_id,staff_id) do nothing;
+
+insert into public.classes_students(id,class_id,student_id,enrolled_at,enrolled_by)
+values ('a5320000-0000-4000-8000-000000000004','20000000-0000-0000-0000-000000000001',
+  '10000000-0000-0000-0000-000000000010',now()-interval '1 day','00000000-0000-0000-0000-000000000001');
+insert into public.sessions_students(id,session_id,student_id,planned_absence,absence_billing_treatment)
+values ('a5320000-0000-4000-8000-000000000005','a5320000-0000-4000-8000-000000000002',
+  '10000000-0000-0000-0000-000000000010',true,'charge')
+on conflict (session_id,student_id) do update set planned_absence=true,absence_billing_treatment='charge';
+create temporary table keep_charge_fixture as
+select id from public.sessions_students where session_id = 'a5320000-0000-4000-8000-000000000002'
+  and student_id = '10000000-0000-0000-0000-000000000010';
+insert into public.invoices(id,student_id,stripe_invoice_id,invoice_date,amount_due_cents,amount_paid_cents,currency,status)
+values ('a5320000-0000-4000-8000-000000000006','10000000-0000-0000-0000-000000000010',
+  'in_fictional_dev532',current_date,7000,0,'AUD','open');
+insert into public.invoice_items(invoice_id,sessions_students_id,stripe_invoice_item_id,amount_cents,
+  description,is_subsidy,is_fee,line_kind,session_id,student_id)
+select 'a5320000-0000-4000-8000-000000000006',id,'ii_fictional_dev532',7000,'Fictional Session',
+  false,false,'session_charge','a5320000-0000-4000-8000-000000000002','10000000-0000-0000-0000-000000000010'
+from keep_charge_fixture;
+grant select on keep_charge_fixture to authenticated;
+
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}';
+
+insert into public.admin_agent_write_tools(tool_name,enabled)
+select tool,true from unnest(array['create_admin_staff','change_admin_staff','create_admin_student','change_admin_student',
+  'create_admin_parent','change_admin_parent','link_admin_parent','unlink_admin_parent',
+  'create_admin_database','change_admin_database','create_admin_workbook','change_admin_workbook',
+  'enrol_admin_student','unenrol_admin_student','log_admin_student_absence','log_admin_staff_absence',
+  'create_admin_session','change_admin_session','add_admin_session_student','remove_admin_session_student',
+  'add_admin_session_staff','remove_admin_session_staff','create_admin_class','change_admin_class',
+  'add_admin_class_staff','remove_admin_class_staff']) tool
+on conflict (tool_name) do update set enabled=true,updated_by=(select auth.uid());
+
+select throws_ok($$select public.log_staff_absences('[]','00000000-0000-0000-0000-000000000002')$$,
+  '42501',null,'Staff absence RPC binds the actor even when the supplied actor is a different active AdminStaff');
+select throws_ok($$select pg_temp.propose('keep-charge','unenrol_admin_student',
+  '20000000-0000-0000-0000-000000000001',jsonb_build_object('student_id','10000000-0000-0000-0000-000000000010',
+    'enrolment_id','a5320000-0000-4000-8000-000000000004','effective_date',current_date+1,'reason','Fictional end'))$$,
+  'PT422','An explicit keep-charge absence conflicts with this end date. Review Session Details at /sessions/a5320000-0000-4000-8000-000000000002 and the Class enrolment at /classes/20000000-0000-0000-0000-000000000001 before changing anything.',
+  'an invoiced explicit keep-charge absence hands off before the enrolment change');
+select is((select unenrolled_at from public.classes_students where id='a5320000-0000-4000-8000-000000000004'), null::timestamptz,
+  'the enrolment still has no end');
+select is((select is_credited from public.sessions_students where id=(select id from keep_charge_fixture)),false,
+  'the assignment does not receive the legacy credit flag');
+select is((select count(*) from public.session_billing_adjustments where sessions_students_id=(select id from keep_charge_fixture)),0::bigint,
+  'no invoice adjustment is queued by the handoff');
+
+select ok(pg_temp.propose('staff-create','create_admin_staff',null,'{"profile":{"first_name":"Fictional","last_name":"New Staff","availability_monday":true}}') is not null,
+  'prepare ordinary Staff creation');
+select is((select count(*) from public.staff where last_name='New Staff'),0::bigint,'the Staff record waits for approval');
+select is(pg_temp.decide('staff-create'),'applied','approve Staff creation');
+select is(pg_temp.decide('staff-create'),'applied','Staff creation replay returns the original result');
+select is((select count(*) from public.staff where last_name='New Staff' and role='TUTOR' and user_id is null and availability_monday),1::bigint,
+  'one ordinary Staff profile was created without an account');
+select throws_ok($$select pg_temp.propose('staff-privilege','create_admin_staff',null,'{"profile":{"first_name":"Fictional","last_name":"Invalid","role":"ADMINSTAFF"}}')$$,
+  'PT422',null,'reject privileged role changes at the database boundary');
+select ok(pg_temp.propose('staff-edit','change_admin_staff',(select id from public.staff where last_name='New Staff'),
+  '{"profile":{"availability_monday":false}}') is not null,'prepare Staff availability edit');
+select is(pg_temp.decide('staff-edit'),'applied','apply only the reviewed availability back to Staff');
+select is((select availability_monday from public.staff where last_name='New Staff'),false,'read back the availability value');
+
+select ok(pg_temp.propose('staff-swap','log_admin_staff_absence','00000000-0000-0000-0000-000000000010',
+  jsonb_build_object('operations',jsonb_build_array(jsonb_build_object('action','swap','original_sessions_staff_id',(
+    select id from public.sessions_staff where session_id='a5320000-0000-4000-8000-000000000002' and staff_id='00000000-0000-0000-0000-000000000010'),
+    'replacement_staff_id','a5320000-0000-4000-8000-000000000001')))) is not null,'prepare a Staff swap');
+select is(pg_temp.decide('staff-swap'),'applied','approve the Staff swap');
+select is(pg_temp.decide('staff-swap'),'applied','replay the Staff swap');
+select is((select count(*) from public.sessions_staff where session_id='a5320000-0000-4000-8000-000000000002'
+  and staff_id='a5320000-0000-4000-8000-000000000001'),1::bigint,'one replacement is assigned after replay');
+
+select ok(pg_temp.propose('database','create_admin_database',null,'{"name":"Fictional DEV-532 Database","folderId":null}') is not null,'prepare Database creation');
+select is(pg_temp.decide('database'),'applied','approve a native Database');
+select is(pg_temp.decide('database'),'applied','replay a native Database creation');
+select is((select count(*) from public.workspace_databases where name='Fictional DEV-532 Database'),1::bigint,'read back exactly one Database');
+select throws_ok($$select pg_temp.propose('database duplicate','create_admin_database',null,'{"name":"Fictional DEV-532 Database","folderId":null}')$$,
+  'PT422',null,'surface a matching Database before approval');
+select ok(pg_temp.propose('database field','change_admin_database',(select id from public.workspace_databases where name='Fictional DEV-532 Database'),
+  '{"operation":{"type":"add-field","name":"Review Result","fieldType":"number","options":[],"expectedSchemaRevision":1}}') is not null,'prepare a typed Database field');
+select is(pg_temp.decide('database field'),'applied','apply typed field through the native conditional operation');
+select ok(pg_temp.propose('workbook','create_admin_workbook',null,'{"title":"Fictional DEV-532 Workbook","folderId":null}') is not null,'prepare Workbook creation');
+select is(pg_temp.decide('workbook'),'applied','approve a native Workbook');
+select is(pg_temp.decide('workbook'),'applied','replay a native Workbook creation');
+select ok(pg_temp.propose('workbook cells','change_admin_workbook',(select id from public.workspace_workbooks where title='Fictional DEV-532 Workbook'),
+  jsonb_build_object('sheetId',(select public.read_workspace_workbook(id)#>>'{sheets,0,id}' from public.workspace_workbooks where title='Fictional DEV-532 Workbook'),
+    'expectedGridRevision',1,'changes','[{"row":1,"column":1,"input":"=2+3","expectedVersion":0}]'::jsonb)) is not null,
+  'prepare a named worksheet cell');
+select is(pg_temp.decide('workbook cells'),'applied','write a formula using the ordinary cell patch');
+select is((select public.read_workspace_workbook(id)#>>'{sheets,0,cells,0,input}' from public.workspace_workbooks where title='Fictional DEV-532 Workbook'),
+  '=2+3','read back the reviewed formula');
+
+select ok(pg_temp.propose('session create','create_admin_session',null,jsonb_build_object('session',jsonb_build_object(
+  'type','ADMIN_MEETING','start_at',now()+interval '5 days','end_at',now()+interval '5 days 1 hour',
+  'subject_id',null,'class_id',null,'billing_type',null))) is not null,'prepare a standalone Session');
+select is(pg_temp.decide('session create'),'applied','apply the standalone Session');
+create temporary table roster_case as select result_id as id from public.admin_agent_write_proposals
+  where thread_id=md5('session create')::uuid;
+select ok(pg_temp.propose('student create','create_admin_student',null,
+  '{"profile":{"first_name":"Fictional","last_name":"New Student","year_level":10}}') is not null,'prepare a Student profile');
+select is(pg_temp.decide('student create'),'applied','create the Student without an account');
+select ok(pg_temp.propose('parent create','create_admin_parent',null,
+  '{"profile":{"first_name":"Fictional","last_name":"New Parent","email":"dev532.parent@example.test"}}') is not null,'prepare a Parent profile');
+select is(pg_temp.decide('parent create'),'applied','create the Parent');
+
+select ok(pg_temp.propose('parent link','link_admin_parent',(select result_id from public.admin_agent_write_proposals where thread_id=md5('parent create')::uuid),
+  jsonb_build_object('student_id',(select result_id from public.admin_agent_write_proposals where thread_id=md5('student create')::uuid))) is not null,
+  'prepare one Parent and Student relationship');
+select is(pg_temp.decide('parent link'),'applied','link the reviewed pair');
+select is(pg_temp.decide('parent link'),'applied','replay the link without creating a duplicate');
+select ok(pg_temp.propose('parent unlink','unlink_admin_parent',(select result_id from public.admin_agent_write_proposals where thread_id=md5('parent create')::uuid),
+  jsonb_build_object('student_id',(select result_id from public.admin_agent_write_proposals where thread_id=md5('student create')::uuid))) is not null,
+  'prepare unlink for the same reviewed pair');
+select is(pg_temp.decide('parent unlink'),'applied','unlink the reviewed pair');
+
+select ok(pg_temp.propose('session add student','add_admin_session_student',(select id from roster_case),
+  jsonb_build_object('person_id',(select result_id from public.admin_agent_write_proposals where thread_id=md5('student create')::uuid))) is not null,
+  'prepare a Student Session assignment');
+select is(pg_temp.decide('session add student'),'applied','add the Student to one Session');
+select ok(pg_temp.propose('session add staff','add_admin_session_staff',(select id from roster_case),
+  '{"person_id":"a5320000-0000-4000-8000-000000000001","role":"MAIN_TUTOR"}') is not null,'prepare the selected Staff role');
+select is(pg_temp.decide('session add staff'),'applied','add the Staff member to one Session');
+select ok(pg_temp.propose('session edit','change_admin_session',(select id from roster_case),
+  jsonb_build_object('session',jsonb_build_object('end_at',now()+interval '5 days 2 hours'))) is not null,'prepare the selected Session time change');
+select is(pg_temp.decide('session edit'),'applied','update only the reviewed Session fields');
+select ok(pg_temp.propose('session remove staff','remove_admin_session_staff',(select id from roster_case),
+  '{"person_id":"a5320000-0000-4000-8000-000000000001"}') is not null,'prepare removal of an ordinary Staff assignment');
+select is(pg_temp.decide('session remove staff'),'applied','remove the unprotected Staff assignment');
+select ok(pg_temp.propose('session remove student','remove_admin_session_student',(select id from roster_case),
+  jsonb_build_object('person_id',(select result_id from public.admin_agent_write_proposals where thread_id=md5('student create')::uuid))) is not null,
+  'prepare removal of an ordinary Student assignment');
+select is(pg_temp.decide('session remove student'),'applied','remove the unprotected Student assignment');
+
+select ok(pg_temp.propose('normal class','create_admin_class',null,jsonb_build_object('schedule',jsonb_build_object(
+  'class_id','a5320000-0000-4000-8000-000000000020','session_type','CLASS',
+  'subject_id',(select subject_id from public.classes where id='20000000-0000-0000-0000-000000000001'),
+  'billing_type','CLASS','cohort_label','Fictional DEV-532','status','ACTIVE',
+  'schedule_type','RECURRING','start_date',current_date+10,'end_date',current_date+31,
+  'effective_from',current_date+10,'timezone','Australia/Adelaide','frequency_weeks',1,'anchor_date',current_date+10,
+  'recurring_rows','[{"id":"a5320000-0000-4000-8000-000000000021","day_of_week":2,"start_time":"09:00","end_time":"10:00","room":"Fictional","position":0}]'::jsonb
+))) is not null,'prepare the Class and its generated Sessions');
+select is(pg_temp.decide('normal class'),'applied','apply the normal Class schedule against its reviewed plan');
+select ok((select count(*) from public.sessions where class_id='a5320000-0000-4000-8000-000000000020') > 0,'read back materialized Class Sessions');
+select ok(pg_temp.propose('class assign','add_admin_class_staff','a5320000-0000-4000-8000-000000000020',
+  jsonb_build_object('staff_id','a5320000-0000-4000-8000-000000000001','effective_date',current_date+10)) is not null,
+  'prepare Class staffing across future Sessions');
+select is(pg_temp.decide('class assign'),'applied','apply normal Class staffing propagation');
+
+select ok(pg_temp.propose('fresh enrolment','enrol_admin_student','a5320000-0000-4000-8000-000000000020',
+  jsonb_build_object('student_id',(select result_id from public.admin_agent_write_proposals where thread_id=md5('student create')::uuid),
+    'effective_date',current_date+10)) is not null,'prepare one Class enrolment');
+select is(pg_temp.decide('fresh enrolment'),'applied','apply date-bound Class enrolment');
+select is(pg_temp.decide('fresh enrolment'),'applied','Class enrolment replay remains idempotent');
+select ok(pg_temp.propose('student absence','log_admin_student_absence',
+  (select result_id from public.admin_agent_write_proposals where thread_id=md5('student create')::uuid),
+  jsonb_build_object('notice','extended','reasonCategory','extended_absence','operations',jsonb_build_array(
+    jsonb_build_object('original_sessions_students_id',(
+      select ss.id from public.sessions_students ss join public.sessions s on s.id=ss.session_id
+      where s.class_id='a5320000-0000-4000-8000-000000000020'
+      and ss.student_id=(select result_id from public.admin_agent_write_proposals where thread_id=md5('student create')::uuid)
+      order by s.start_at limit 1),'billing_treatment','credit','target_session_id',null)
+  ))) is not null,'prepare DEV-248 unbilled credit');
+select is(pg_temp.decide('student absence'),'applied','apply DEV-248 planned absence and reviewed billing treatment');
+select is(pg_temp.decide('student absence'),'applied','replay student absence without a new event');
+select ok(pg_temp.propose('enrolment end','unenrol_admin_student','a5320000-0000-4000-8000-000000000020',
+  jsonb_build_object('student_id',(select result_id from public.admin_agent_write_proposals where thread_id=md5('student create')::uuid),
+    'enrolment_id',(select result_id from public.admin_agent_write_proposals where thread_id=md5('fresh enrolment')::uuid),
+    'effective_date',current_date+11,'reason','Fictional schedule change')) is not null,'prepare enrolment end where explicit credit is compatible');
+select is(pg_temp.decide('enrolment end'),'applied','apply ordinary class end and preserve absence history');
+select is(pg_temp.decide('enrolment end'),'applied','replay the Class end with the same result');
+select is((select count(*) from public.notes where target_id=(select result_id from public.admin_agent_write_proposals
+  where thread_id=md5('fresh enrolment')::uuid)),1::bigint,'replay does not duplicate the enrolment reason');
+
+select ok(pg_temp.propose('staff denied','create_admin_staff',null,'{"profile":{"first_name":"Fictional","last_name":"Declined"}}') is not null,
+  'prepare a proposal for explicit denial');
+select is(pg_temp.decide('staff denied',false),'declined','decline a proposed Staff write');
+select is(pg_temp.decide('staff denied'),'declined','later approval cannot revive a declined proposal');
+select is((select count(*) from public.staff where last_name='Declined'),0::bigint,'declining leaves business data unchanged');
+
+select ok(pg_temp.propose('stale staff availability','change_admin_staff',(select id from public.staff where last_name='New Staff'),
+  '{"profile":{"availability_monday":true}}') is not null,'prepare a Staff change before another operator edits it');
+update public.staff set availability_monday = null where last_name='New Staff';
+select is(pg_temp.decide('stale staff availability'),'failed','a change in the exact reviewed value rejects approval');
+select is((select availability_monday from public.staff where last_name='New Staff'),null::boolean,'the concurrent value remains intact');
+
+select throws_ok($$select pg_temp.propose('duplicate student','create_admin_student',null,
+  '{"profile":{"first_name":"Fictional","last_name":"New Student"}}')$$,'PT422',null,'duplicate Student requires record resolution');
+select throws_ok($$select pg_temp.propose('linked identity','change_admin_student','10000000-0000-0000-0000-000000000001',
+  '{"profile":{"email":"different@example.test"}}')$$,'PT422',null,'a linked Student sign-in is handed to the existing identity workflow');
+select throws_ok($$select pg_temp.propose('duplicate parent','create_admin_parent',null,
+  '{"profile":{"first_name":"Fictional","last_name":"New Parent","email":"dev532.parent@example.test"}}')$$,
+  'PT422',null,'duplicate Parent requires record resolution');
+select ok(pg_temp.propose('update student','change_admin_student',(select result_id from public.admin_agent_write_proposals where thread_id=md5('student create')::uuid),
+  '{"profile":{"school":"Fictional School"}}') is not null,'prepare one ordinary Student profile field');
+select is(pg_temp.decide('update student'),'applied','update Student profile using existing record constraints');
+select is((select year_level from public.students where last_name='New Student'),10,'the omitted Student profile field is preserved');
+select ok(pg_temp.propose('update parent','change_admin_parent',(select result_id from public.admin_agent_write_proposals where thread_id=md5('parent create')::uuid),
+  '{"profile":{"email":"dev532.parent.changed@example.test"}}') is not null,'prepare the Parent email change');
+select is(pg_temp.decide('update parent'),'applied','update the reviewed Parent email');
+select is((select email from public.parents where last_name='New Parent'),'dev532.parent.changed@example.test','read back Parent contact change');
+
+select throws_ok($$select pg_temp.propose('withdrawn enrolment','unenrol_admin_student','a5320000-0000-4000-8000-000000000020',
+  jsonb_build_object('student_id',(select result_id from public.admin_agent_write_proposals where thread_id=md5('student create')::uuid),
+    'enrolment_id',(select result_id from public.admin_agent_write_proposals where thread_id=md5('fresh enrolment')::uuid),
+    'effective_date',current_date+15,'reason','Attempt to correct'))$$,
+  'PT422',null,'approved enrolment corrections go to the existing workflow');
+select throws_ok($$select pg_temp.propose('existing staff swap','log_admin_staff_absence','00000000-0000-0000-0000-000000000010',
+  jsonb_build_object('operations',jsonb_build_array(jsonb_build_object('action','log','original_sessions_staff_id',(
+    select id from public.sessions_staff where session_id='a5320000-0000-4000-8000-000000000002' and staff_id='00000000-0000-0000-0000-000000000010')))))$$,
+  'PT422',null,'existing Staff absence or swap is routed to Session Details');
+
+select ok(pg_temp.propose('class update','change_admin_class','a5320000-0000-4000-8000-000000000020',(
+  select jsonb_set(properties,'{schedule,cohort_label}','"Fictional revised class"') from public.admin_agent_write_proposals
+  where thread_id=md5('normal class')::uuid
+)) is not null,'prepare a normal Class update using the shared schedule preview');
+select is(pg_temp.decide('class update'),'applied','apply the exact reviewed Class schedule');
+select is((select cohort_label from public.classes where id='a5320000-0000-4000-8000-000000000020'),
+  'Fictional revised class','read back reviewed Class field');
+select ok(pg_temp.propose('class remove staff','remove_admin_class_staff','a5320000-0000-4000-8000-000000000020',
+  jsonb_build_object('staff_id','a5320000-0000-4000-8000-000000000001','effective_date',current_date+11)) is not null,
+  'prepare a date-bound end to a Class staff assignment');
+select is(pg_temp.decide('class remove staff'),'applied','end Class staffing through its ordinary propagation');
+
+reset role;
+insert into public.notes_documents(id,title,content,created_by) values
+ ('a5320000-0000-4000-8000-000000000030','Fictional revocation fixture','{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Fictional approved instructions"}]}]}',
+  '00000000-0000-0000-0000-000000000001');
+select public.publish_workspace_skill('a5320000-0000-4000-8000-000000000031',id,admin_revision,
+ 'Fictional scope','00000000-0000-0000-0000-000000000001',null)
+from public.notes_documents where id='a5320000-0000-4000-8000-000000000030';
+set local role authenticated;
+select ok(pg_temp.propose('skill','create_admin_staff',null,
+  '{"profile":{"first_name":"Fictional","last_name":"Revoked Skill"},"_skillRevisionIds":["a5320000-0000-4000-8000-000000000031"]}') is not null,
+  'an approval may bind a published skill revision');
+reset role;
+select public.revoke_workspace_skill('a5320000-0000-4000-8000-000000000030','a5320000-0000-4000-8000-000000000031');
+set local role authenticated;
+select is(pg_temp.decide('skill'),'failed','revoked guidance cannot authorize a pending proposal');
+select is((select count(*) from public.staff where last_name='Revoked Skill'),0::bigint,'revocation leaves business data unchanged');
+
+reset role;
+create temporary table absence_billing_cases as
+select state, md5('agent-bill-session-' || state)::uuid session_id,
+  md5('agent-bill-student-' || state)::uuid student_id, md5('agent-bill-assignment-' || state)::uuid assignment_id,
+  md5('agent-bill-invoice-' || state)::uuid invoice_id
+from unnest(array['open','paid','draft']) state;
+insert into public.students(id,first_name,last_name,status)
+select student_id,'Fictional','Agent ' || state,'ACTIVE' from absence_billing_cases;
+insert into public.sessions(id,type,subject_id,billing_type,start_at,end_at,status)
+select session_id,'DRAFTING',(select c.subject_id from public.classes c where c.id='20000000-0000-0000-0000-000000000001'),
+  'DRAFTING', now()+interval '20 days', now()+interval '20 days 1 hour','ACTIVE' from absence_billing_cases;
+insert into public.sessions_students(id,session_id,student_id)
+select assignment_id,session_id,student_id from absence_billing_cases;
+insert into public.invoices(id,student_id,stripe_invoice_id,invoice_date,amount_due_cents,amount_paid_cents,currency,status)
+select invoice_id,student_id,'in_dev532_fictional_' || state,current_date,7000,
+  case when state='paid' then 7000 else 0 end,'AUD',state from absence_billing_cases;
+insert into public.invoice_items(invoice_id,sessions_students_id,stripe_invoice_item_id,amount_cents,
+  description,is_subsidy,is_fee,line_kind,session_id,student_id)
+select invoice_id,assignment_id,'ii_dev532_fictional_' || state,7000,'Fictional absence',false,false,
+  'session_charge',session_id,student_id from absence_billing_cases;
+grant select on absence_billing_cases to authenticated;
+set local role authenticated;
+select ok(pg_temp.propose('absence invoice ' || state,'log_admin_student_absence',student_id,
+  jsonb_build_object('notice','extended','reasonCategory','extended_absence',
+    'operations',jsonb_build_array(jsonb_build_object(
+      'original_sessions_students_id',assignment_id,'billing_treatment','credit','target_session_id',null
+    )))) is not null,'prepare an absence with a ' || state || ' invoice')
+from absence_billing_cases;
+select is(p.domain_review#>>'{affectedSessions,0,originalBilling,expectedEffect}',case c.state
+    when 'open' then 'Credit note against the open invoice'
+    when 'paid' then 'Credit note applied to the customer balance'
+    when 'draft' then 'Queue the credit until the draft invoice is finalized'
+  end,'preview the actual ' || c.state || ' invoice rule')
+from absence_billing_cases c join public.admin_agent_write_proposals p on p.thread_id=md5('absence invoice ' || c.state)::uuid;
+select is(pg_temp.decide('absence invoice ' || state),'applied','save an absence with a ' || state || ' invoice')
+from absence_billing_cases;
+select is((select count(*) from public.session_billing_adjustments a where a.sessions_students_id=c.assignment_id and a.kind='credit_note' and a.status='pending'),
+  1::bigint,'write one durable pending adjustment for the ' || state || ' invoice')
+from absence_billing_cases c;
+select is(jsonb_array_length(p.domain_result->'billingAdjustmentIds'),1,'receipt retains the ' || c.state || ' adjustment ID')
+from absence_billing_cases c join public.admin_agent_write_proposals p on p.thread_id=md5('absence invoice ' || c.state)::uuid;
+
+reset role;
+select is((select count(*) from public.domain_events e where e.payload->>'admin_agent_proposal_id' = (
+  select id::text from public.admin_agent_write_proposals where thread_id = md5('staff-swap')::uuid) and actor_staff_id = '00000000-0000-0000-0000-000000000001'),
+  1::bigint, 'one Staff swap event is linked to the Agent approval and its signed-in actor');
+select * from finish();
+rollback;
