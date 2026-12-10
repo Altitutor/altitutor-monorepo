@@ -240,7 +240,18 @@ select ok(pg_temp.propose('enrolment end','unenrol_admin_student','a5320000-0000
   jsonb_build_object('student_id',(select result_id from public.admin_agent_write_proposals where thread_id=md5('student create')::uuid),
     'enrolment_id',(select result_id from public.admin_agent_write_proposals where thread_id=md5('fresh enrolment')::uuid),
     'effective_date',current_date+11,'reason','Fictional schedule change')) is not null,'prepare enrolment end where explicit credit is compatible');
+select ok(jsonb_array_length(p.domain_review->'affectedSessions')>0 and not exists (
+  select 1 from jsonb_array_elements(p.domain_review->'affectedSessions') booking where booking->>'bookingAction' is null
+),'review identifies what happens to every booking')
+from public.admin_agent_write_proposals p where p.thread_id=md5('enrolment end')::uuid;
 select is(pg_temp.decide('enrolment end'),'applied','apply ordinary class end and preserve absence history');
+select ok(not exists (
+  select 1 from jsonb_array_elements(p.domain_review->'affectedSessions') booking
+  where (booking->>'bookingAction'='Delete this Session assignment') =
+    exists(select 1 from public.sessions_students where id=(booking->>'assignment')::uuid)
+),'each reviewed delete or preserve decision matches native readback')
+from public.admin_agent_write_proposals p where p.thread_id=md5('enrolment end')::uuid;
+
 select is(pg_temp.decide('enrolment end'),'applied','replay the Class end with the same result');
 select is((select count(*) from public.notes where target_id=(select result_id from public.admin_agent_write_proposals
   where thread_id=md5('fresh enrolment')::uuid)),1::bigint,'replay does not duplicate the enrolment reason');
@@ -483,6 +494,19 @@ select throws_ok($$select pg_temp.propose('overwrite completed timetable Session
   select jsonb_set(properties,'{schedule,custom_sessions,1,room}','"Different room"')
   from public.admin_agent_write_proposals where thread_id=md5('class late charge')::uuid
 ))$$,'PT422',null,'the timetable cannot overwrite the completed Session room');
+create temporary table elapsed_class_provenance as
+select id,schedule_revision_id,schedule_origin from public.sessions
+where class_id='a5320000-0000-4000-8000-000000000054' and start_at<now() and status='ACTIVE';
+select ok(pg_temp.propose('Class label with elapsed history','change_admin_class','a5320000-0000-4000-8000-000000000054',(
+  select jsonb_set(properties,'{schedule,cohort_label}','"Fictional label with existing history"')
+  from public.admin_agent_write_proposals where thread_id=md5('class late charge')::uuid
+)) is not null,'review an unrelated Class label with completed Sessions');
+select is(pg_temp.decide('Class label with elapsed history'),'applied','a Class update can preserve the completed Session provenance');
+select is((select s.schedule_revision_id from public.sessions s join elapsed_class_provenance p using (id)),
+  (select schedule_revision_id from elapsed_class_provenance),'the completed Session keeps its original revision');
+select is((select s.schedule_origin from public.sessions s join elapsed_class_provenance p using (id)),
+  (select schedule_origin from elapsed_class_provenance),'the completed Session keeps its original origin');
+
 -- The existing elapsed occurrence must not gain assignments even when
 -- its reviewed room and status would remain the same.
 insert into public.classes_staff(id,class_id,staff_id,assigned_at,assigned_by)
@@ -604,6 +628,13 @@ from public.admin_agent_write_proposals p where p.thread_id=md5('staff scheduled
 select is(pg_temp.decide('staff scheduled end retry'),'applied','the exact Staff end retry leaves current staffing in place');
 select is(p.domain_review->'affectedSessions','[]'::jsonb,'an unchanged end excludes later staffing even when it covers more than 50 Sessions')
 from public.admin_agent_write_proposals p where p.thread_id=md5('staff scheduled end retry')::uuid;
+
+select ok(pg_temp.propose('large Class exact Staff start retry','add_admin_class_staff','a5320000-0000-4000-8000-000000000020',
+  jsonb_build_object('staff_id','a5320000-0000-4000-8000-000000000001','effective_date',current_date+16)) is not null,
+  'existing coverage in a Class with more than 50 Sessions still produces an exact no-op');
+select is(p.domain_review->'affectedSessions','[]'::jsonb,'a matching start claims zero affected Sessions')
+from public.admin_agent_write_proposals p where p.thread_id=md5('large Class exact Staff start retry')::uuid;
+select is(pg_temp.decide('large Class exact Staff start retry'),'applied','the matching start does not create another assignment');
 
 reset role;
 insert into public.notes_documents(id,title,content,created_by) values
@@ -1213,6 +1244,58 @@ select throws_ok($$select pg_temp.propose('subjectless attachment to Homework He
   jsonb_build_object('session',jsonb_build_object('type','ADMIN_MEETING','class_id','a5320000-0000-4000-8000-000000000115',
     'start_at',now()+interval '78 days','end_at',now()+interval '78 days 1 hour')))$$,
   'PT422','Choose an eligible Subject for this Class attachment.','the Agent surfaces the native attachment invariant before approval');
+
+insert into public.subjects(id,name) values ('a5320000-0000-4000-8000-000000000122','Fictional dated subject access');
+insert into public.classes(id,subject_id,day_of_week,start_time,end_time,status,session_type,session_start_date,session_end_date)
+values ('a5320000-0000-4000-8000-000000000123','a5320000-0000-4000-8000-000000000122',1,'10:00','11:00','INACTIVE','CLASS',
+  current_date-30,current_date-1);
+insert into public.classes_staff(id,class_id,staff_id,assigned_at,unassigned_at,assigned_by)
+values ('a5320000-0000-4000-8000-000000000124','a5320000-0000-4000-8000-000000000123',
+  '00000000-0000-0000-0000-000000000010',now()-interval '1 day',now()+interval '10 days','00000000-0000-0000-0000-000000000001');
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000010","role":"authenticated"}';
+select ok(public.can_tutor_access_subject('a5320000-0000-4000-8000-000000000122'),
+  'the finite coverage is the only live Class-derived grant');
+select is((select count(*) from public.vtutor_class_detail where class_id='a5320000-0000-4000-8000-000000000123'),
+  1::bigint,'a live Class with finite coverage appears in Tutor Details');
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}';
+select public.retire_business_record('class','a5320000-0000-4000-8000-000000000123');
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000010","role":"authenticated"}';
+select is(public.can_tutor_access_subject('a5320000-0000-4000-8000-000000000122'),false,'a retired Class confers no Subject grant');
+select is((select count(*) from public.vtutor_class_detail where class_id='a5320000-0000-4000-8000-000000000123'),
+  0::bigint,'retirement removes Class Details from the Tutor');
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}';
+
+insert into public.sessions(id,type,class_id,subject_id,billing_type,start_at,end_at,status)
+select 'a5320000-0000-4000-8000-000000000125'::uuid,'CLASS'::public.session_type,c.id,c.subject_id,'CLASS'::public.billing_type,
+  now()+interval '181 days',now()+interval '181 days 1 hour','ACTIVE'::text
+from public.classes c where c.id='20000000-0000-0000-0000-000000000001'
+union all
+select 'a5320000-0000-4000-8000-000000000126','CLASS',c.id,c.subject_id,'CLASS',
+  now()+interval '183 days',now()+interval '183 days 1 hour','ACTIVE'
+from public.classes c where c.id='a5320000-0000-4000-8000-000000000095';
+insert into public.sessions_students(id,session_id,student_id)
+values ('a5320000-0000-4000-8000-000000000127','a5320000-0000-4000-8000-000000000125','10000000-0000-0000-0000-000000000010');
+insert into public.sessions_staff(session_id,staff_id,type)
+values ('a5320000-0000-4000-8000-000000000126','00000000-0000-0000-0000-000000000010','MAIN_TUTOR')
+on conflict (session_id,staff_id) do nothing;
+insert into public.tutor_logs(id,session_id,created_by,logged_for_staff_id,session_type)
+values ('a5320000-0000-4000-8000-000000000128','a5320000-0000-4000-8000-000000000126',
+  '00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000010','CLASS');
+insert into public.tutor_logs_student_attendance(tutor_log_id,student_id,attended,created_by)
+values ('a5320000-0000-4000-8000-000000000128','10000000-0000-0000-0000-000000000010',true,'00000000-0000-0000-0000-000000000001');
+update public.tutor_logs_student_attendance set was_trial=true
+where tutor_log_id='a5320000-0000-4000-8000-000000000128';
+select ok(pg_temp.propose('replacement actual Trial','log_admin_student_absence','10000000-0000-0000-0000-000000000010',
+ '{"notice":"extended","reasonCategory":"approved_absence","operations":[{"original_sessions_students_id":"a5320000-0000-4000-8000-000000000127","billing_treatment":"credit","target_session_id":"a5320000-0000-4000-8000-000000000126"}]}') is not null,
+  'review a paid replacement Session with previously recorded Trial attendance');
+select is(p.domain_review#>>'{affectedSessions,0,replacementRecordedTrial}','true','review binds actual Trial attendance on the replacement')
+from public.admin_agent_write_proposals p where p.thread_id=md5('replacement actual Trial')::uuid;
+select is(p.domain_review#>>'{affectedSessions,0,replacementCharge}',null::text,'canonical policy suppresses the estimated replacement charge')
+from public.admin_agent_write_proposals p where p.thread_id=md5('replacement actual Trial')::uuid;
+select is(pg_temp.decide('replacement actual Trial'),'applied','save the ordinary replacement decision with the reviewed chargeability');
+select is((select count(*) from public.session_billing_adjustments a join public.sessions_students ss on a.sessions_students_id=ss.id
+  where ss.session_id='a5320000-0000-4000-8000-000000000126' and ss.student_id='10000000-0000-0000-0000-000000000010'),
+  0::bigint,'the protected Trial attendance does not create a replacement adjustment');
 
 select * from finish();
 rollback;

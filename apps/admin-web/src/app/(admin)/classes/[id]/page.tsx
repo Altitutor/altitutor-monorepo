@@ -70,11 +70,11 @@ export default function ClassDetailPage(props: { params: Promise<{ id: string }>
 
   const { data: deleteImpact, isLoading: isDeleteImpactLoading, isError: isDeleteImpactError } = useClassDeleteImpact(id, isDeleteDialogOpen);
 
-  const handleAssignStaff = async (staffId: string) => {
+  const handleAssignStaff = async (staffId: string, assignedAt: Date) => {
     if (!classData) return;
 
     try {
-      await classesApi.assignStaff(classData.id, staffId);
+      await classesApi.assignStaff(classData.id, staffId, undefined, assignedAt);
       await invalidateClassSurfaces(queryClient, classData.id);
       toast({
         title: 'Success',

@@ -468,7 +468,8 @@ begin
   from public.sessions s
   left join lateral (select occurrence from jsonb_array_elements(occurrences) occurrence
     where (occurrence->>'session')::uuid=s.id limit 1) slot on true
-  where s.class_id=existing.id and s.deleted_at is null and s.type in ('CLASS','HOMEWORK_HELP')
+  where s.class_id=existing.id and s.deleted_at is null
+    and (s.type in ('CLASS','HOMEWORK_HELP') or slot.occurrence is not null)
     and (
       (s.start_at<=now() and slot.occurrence is null
         and (s.start_at at time zone (schedule->>'timezone'))::date >= (schedule->>'effective_from')::date
@@ -849,6 +850,27 @@ end;
 $$;
 revoke all on function private.admin_agent_class_schedule_review(text,uuid,jsonb,boolean) from public, anon, authenticated, service_role;
 
+-- The native materializer refreshes provenance on exact matches. A protected
+-- occurrence keeps its original provenance even when the Agent saves a new plan.
+create function private.keep_protected_class_session_provenance()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  if old.start_at <= now() or not public.is_pristine_generated_class_session(old.id) then
+    new.schedule_revision_id := old.schedule_revision_id;
+    new.schedule_slot_id := old.schedule_slot_id;
+    new.schedule_origin := old.schedule_origin;
+  end if;
+  return new;
+end;
+$$;
+revoke all on function private.keep_protected_class_session_provenance() from public, anon, authenticated, service_role;
+
+create trigger keep_protected_class_session_provenance
+before update of schedule_revision_id, schedule_slot_id, schedule_origin on public.sessions
+for each row when (current_setting('app.admin_agent_write',true)='true'
+  and current_setting('app.class_schedule_apply',true)='true')
+execute function private.keep_protected_class_session_provenance();
+
 -- Serialize open staffing admissions through the Class row before the same
 -- pair lock used by propagation. Historical finite coverage remains auditable.
 create function private.require_class_staff_start_available()
@@ -1003,7 +1025,7 @@ begin
     raise exception using message=format('Use Class staffing at /classes/%s to review this future assignment and its Tutor access.',class.id),
       errcode='PT422';
   end if;
-  if removing and not changes_coverage then
+  if not changes_coverage then
     affected := '[]';
   else
     perform 1 from public.sessions s where s.class_id = class.id and s.deleted_at is null and s.calendar_tombstone_until is null and s.start_at >= effective order by id for update;

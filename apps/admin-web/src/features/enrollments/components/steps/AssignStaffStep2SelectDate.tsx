@@ -7,6 +7,7 @@ import { calculateFirstSessionDate } from '@/shared/utils/schedule';
 import { getMidnightAdelaide } from '@/shared/utils/enrollment';
 import type { Tables, ClassWithExpandedSubject } from '@altitutor/shared';
 import type { AssignStaffContext } from '../../types/enrollment';
+import { adelaideCalendarDate } from '../../utils/enrollmentStartDates';
 import { AssignStaffWeekCalendar } from '../AssignStaffWeekCalendar';
 
 function staffDisplayName(s: Tables<'staff'>): string {
@@ -44,7 +45,7 @@ export function AssignStaffStep2SelectDate({
 }: AssignStaffStep2SelectDateProps) {
   // Class(es) for date validation: staff context = first selected class; class context = classData
   const classForDates = useMemo(() => {
-    if (context === 'class' && classData && classSubject) {
+    if (context === 'class' && classData) {
       return { ...classData, subject: classSubject } as ClassWithExpandedSubject;
     }
     if (context === 'staff' && selectedClasses && selectedClasses.length > 0) {
@@ -69,8 +70,8 @@ export function AssignStaffStep2SelectDate({
     const currentDate = new Date(firstSession);
 
     for (let i = 0; i < 16; i++) {
-      const dateStr = currentDate.toISOString().split('T')[0];
-      const formattedDate = formatDate(currentDate);
+      const dateStr = adelaideCalendarDate(currentDate);
+      const formattedDate = formatDate(new Date(`${dateStr}T12:00:00`));
       dates.push({
         value: dateStr,
         label: formattedDate,
@@ -88,7 +89,7 @@ export function AssignStaffStep2SelectDate({
         ? selectedStaff.map(s => staffDisplayName(s)).join(', ')
         : 'choose staff');
 
-  const className = context === 'class' && classData && classSubject
+  const className = context === 'class' && classData
     ? (classData.long_name?.trim() ?? '')
     : (selectedClasses && selectedClasses.length > 0
         ? selectedClasses.map(c => c.long_name?.trim() ?? '').join(', ')

@@ -27,7 +27,7 @@ interface ClassStaffTabProps {
   classStaff: ClassStaff[];
   allStaff: Tables<'staff'>[];
   loadingStaff: boolean;
-  onAssignStaff: (staffId: string) => void;
+  onAssignStaff: (staffId: string, assignedAt: Date) => void;
   onRemoveStaff: (staffId: string, assignmentId?: string) => void;
 }
 
@@ -71,7 +71,7 @@ export function ClassStaffTab({
     currentStaffId: string;
   }) => {
     try {
-      await onAssignStaff(params.staffId);
+      await onAssignStaff(params.staffId, params.assignedAt);
       toast({
         title: 'Success',
         description: 'Staff assigned to class successfully.',
@@ -229,7 +229,7 @@ export function ClassStaffTab({
       )}
       
       {/* Assign Staff Modal */}
-      {currentStaff && classSubject && (
+      {currentStaff && (
         <AssignStaffModal
           isOpen={isAssignStaffModalOpen}
           onClose={handleCloseAssignModal}

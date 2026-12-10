@@ -1,6 +1,6 @@
 import { useState, useCallback } from 'react';
 import type { Tables } from '@altitutor/shared';
-import { getMidnightAdelaide } from '@/shared/utils/enrollment';
+import { BUSINESS_TIMEZONE, schedulingDayBounds } from '@altitutor/shared';
 import type { AssignStaffContext } from '../types/enrollment';
 
 interface UseAssignStaffFlowProps {
@@ -42,7 +42,7 @@ export function useAssignStaffFlow({
       
       setIsAssigning(true);
       try {
-        const assignedAt = getMidnightAdelaide(new Date(assignmentDate));
+        const assignedAt = new Date(schedulingDayBounds(assignmentDate, BUSINESS_TIMEZONE).start);
         await Promise.all(
           selectedClassIds.map(classId =>
             onAssign({
@@ -66,7 +66,7 @@ export function useAssignStaffFlow({
       
       setIsAssigning(true);
       try {
-        const assignedAt = getMidnightAdelaide(new Date(assignmentDate));
+        const assignedAt = new Date(schedulingDayBounds(assignmentDate, BUSINESS_TIMEZONE).start);
         await Promise.all(
           selectedStaffIds.map(staffId =>
             onAssign({

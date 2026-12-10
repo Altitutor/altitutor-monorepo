@@ -25,6 +25,7 @@ CREATE OR REPLACE VIEW public.vtutor_students AS
   WHERE (student.id IN ( SELECT class_student.student_id
            FROM (public.classes_students class_student
              JOIN public.classes_staff class_staff ON ((class_staff.class_id = class_student.class_id)))
+             JOIN public.classes live_class ON live_class.id = class_staff.class_id AND live_class.deleted_at IS NULL
           WHERE ((class_staff.staff_id = public.current_tutor_id()) AND ((class_staff.assigned_at <= now() AND (class_staff.unassigned_at IS NULL OR class_staff.unassigned_at > now()))) AND (class_student.unenrolled_at IS NULL))
         UNION
          SELECT session_student.student_id
@@ -64,7 +65,7 @@ CREATE OR REPLACE VIEW public.vtutor_subjects AS
                  SELECT c.subject_id
                    FROM (public.classes c
                      JOIN public.classes_staff cs ON ((cs.class_id = c.id)))
-                  WHERE ((cs.staff_id = public.current_tutor_id()) AND ((cs.assigned_at <= now() AND (cs.unassigned_at IS NULL OR cs.unassigned_at > now()))) AND (c.subject_id IS NOT NULL))))) retained_view
+                  WHERE ((cs.staff_id = public.current_tutor_id()) AND ((cs.assigned_at <= now() AND (cs.unassigned_at IS NULL OR cs.unassigned_at > now()))) AND (c.subject_id IS NOT NULL) AND (c.deleted_at IS NULL))))) retained_view
   WHERE (NOT (EXISTS ( SELECT 1
            FROM public.subjects retired
           WHERE ((retired.id = retained_view.id) AND (retired.deleted_at IS NOT NULL)))));
@@ -87,7 +88,7 @@ CREATE OR REPLACE VIEW public.vadmin_reconciliation_unassigned_classes AS
     c.updated_at
    FROM (public.classes c
      LEFT JOIN public.subjects sub ON ((sub.id = c.subject_id)))
-  WHERE ((c.status = 'ACTIVE'::text) AND (NOT (EXISTS ( SELECT 1
+  WHERE ((c.status = 'ACTIVE'::text) AND c.deleted_at IS NULL AND (NOT (EXISTS ( SELECT 1
            FROM public.classes_staff csf
           WHERE ((csf.class_id = c.id) AND ((csf.assigned_at <= now() AND (csf.unassigned_at IS NULL OR csf.unassigned_at > now()))))))));
 
@@ -205,7 +206,7 @@ CREATE OR REPLACE VIEW public.vstudent_class_detail AS
     class.session_type
    FROM (public.classes class
      LEFT JOIN public.subjects subject ON ((subject.id = class.subject_id)))
-  WHERE ((EXISTS ( SELECT 1
+  WHERE class.deleted_at IS NULL AND ((EXISTS ( SELECT 1
            FROM public.classes_students enrollment
           WHERE ((enrollment.class_id = class.id) AND (enrollment.student_id = ( SELECT public.current_student_id() AS current_student_id)) AND (enrollment.unenrolled_at IS NULL)))) OR ((class.session_type = 'HOMEWORK_HELP'::public.session_type) AND (class.status = 'ACTIVE'::text) AND (class.next_session_start_at IS NOT NULL) AND ( SELECT public.is_current_student_active_in_person() AS is_current_student_active_in_person)));
 
@@ -230,7 +231,7 @@ CREATE OR REPLACE VIEW public.vtutor_flashcard_review_history AS
            FROM ((public.classes_students cs
              JOIN public.classes_staff cstaff ON (((cstaff.class_id = cs.class_id) AND ((cstaff.assigned_at <= now() AND (cstaff.unassigned_at IS NULL OR cstaff.unassigned_at > now()))))))
              JOIN public.classes c ON ((c.id = cs.class_id)))
-          WHERE ((cs.student_id = l.student_id) AND (cs.unenrolled_at IS NULL) AND (cstaff.staff_id = public.current_tutor_id()) AND (c.subject_id = t.subject_id))));
+          WHERE ((cs.student_id = l.student_id) AND (cs.unenrolled_at IS NULL) AND (cstaff.staff_id = public.current_tutor_id()) AND (c.subject_id = t.subject_id) AND (c.deleted_at IS NULL))));
 
 CREATE OR REPLACE VIEW public.vtutor_class_detail AS
  SELECT class.id AS class_id,
@@ -278,7 +279,7 @@ CREATE OR REPLACE VIEW public.vtutor_class_detail AS
     class.session_type
    FROM (public.classes class
      LEFT JOIN public.subjects subject ON ((subject.id = class.subject_id)))
-  WHERE (class.id IN ( SELECT assignment.class_id
+  WHERE class.deleted_at IS NULL AND (class.id IN ( SELECT assignment.class_id
            FROM public.classes_staff assignment
           WHERE ((assignment.staff_id = ( SELECT public.current_tutor_id() AS current_tutor_id)) AND ((assignment.assigned_at <= now() AND (assignment.unassigned_at IS NULL OR assignment.unassigned_at > now()))))));
 
@@ -294,7 +295,7 @@ BEGIN
   -- Get current tutor's staff ID
   SELECT id INTO v_tutor_id
   FROM public.staff
-  WHERE user_id = auth.uid()
+  WHERE user_id = (select auth.uid())
     AND role = 'TUTOR'
     AND status = 'ACTIVE'
   LIMIT 1;
@@ -318,7 +319,7 @@ BEGIN
     SELECT 1
     FROM public.classes_staff cs
     JOIN public.classes c ON c.id = cs.class_id
-    WHERE cs.staff_id = v_tutor_id
+    WHERE c.deleted_at IS NULL AND cs.staff_id = v_tutor_id
       AND (cs.assigned_at <= now() AND (cs.unassigned_at IS NULL OR cs.unassigned_at > now()))
       AND c.subject_id = can_tutor_access_subject.subject_id
   );
@@ -341,7 +342,7 @@ AS $function$
     SELECT 1
     FROM public.classes c
     JOIN public.classes_staff cs ON c.id = cs.class_id
-    WHERE c.subject_id = (SELECT id FROM public.subjects WHERE name = 'UCAT' LIMIT 1)
+    WHERE c.deleted_at IS NULL AND c.subject_id = (SELECT id FROM public.subjects WHERE name = 'UCAT' LIMIT 1)
       AND cs.staff_id = public.current_tutor_id()
       AND (cs.assigned_at <= now() AND (cs.unassigned_at IS NULL OR cs.unassigned_at > now()))
   );
@@ -357,7 +358,7 @@ AS $function$
  AND EXISTS (SELECT 1 FROM public.subjects sub WHERE lower(btrim(sub.name)) = 'medicine interview'
  AND (EXISTS (SELECT 1 FROM public.staff_subjects ss WHERE ss.staff_id=st.id AND ss.subject_id=sub.id)
  OR EXISTS (SELECT 1 FROM public.classes_staff cs JOIN public.classes c ON c.id=cs.class_id
- WHERE cs.staff_id=st.id AND (cs.assigned_at <= now() AND (cs.unassigned_at IS NULL OR cs.unassigned_at > now())) AND c.subject_id=sub.id))) LIMIT 1;
+ WHERE c.deleted_at IS NULL AND cs.staff_id=st.id AND (cs.assigned_at <= now() AND (cs.unassigned_at IS NULL OR cs.unassigned_at > now())) AND c.subject_id=sub.id))) LIMIT 1;
 $function$;
 
 CREATE OR REPLACE FUNCTION public.tutor_ucat_replace_sessions_resources(p_assignments jsonb)
@@ -390,7 +391,7 @@ BEGIN
   SELECT ARRAY_AGG(s.id)
   INTO v_allowed_sessions
   FROM public.sessions s
-  JOIN public.classes c ON c.id = s.class_id
+  JOIN public.classes c ON c.id = s.class_id AND c.deleted_at IS NULL
   JOIN public.classes_staff cs ON cs.class_id = c.id AND (cs.assigned_at <= now() AND (cs.unassigned_at IS NULL OR cs.unassigned_at > now()))
   WHERE c.subject_id = v_ucat_subject_id
     AND cs.staff_id = v_staff_id;

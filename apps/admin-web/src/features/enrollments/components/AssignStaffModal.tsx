@@ -13,6 +13,7 @@ import {
   AssignStaffStep2SelectDate,
   AssignStaffStep3Summary,
 } from './steps';
+import { adelaideCalendarDate } from '../utils/enrollmentStartDates';
 import type { AssignStaffModalProps } from '../types/enrollment';
 import { AdminDialogShell } from '@/shared/components/dialog-shell';
 
@@ -34,7 +35,7 @@ export function AssignStaffModal({
   const [selectedClassIds, setSelectedClassIds] = useState<string[]>([]);
   const [selectedStaffIds, setSelectedStaffIds] = useState<string[]>([]);
   const [assignmentDate, setAssignmentDate] = useState<string>(
-    new Date().toISOString().split('T')[0]
+    adelaideCalendarDate(new Date())
   );
   const [searchQuery, setSearchQuery] = useState('');
   const [dayFilters, setDayFilters] = useState<number[]>([]);
@@ -116,7 +117,7 @@ export function AssignStaffModal({
       setStep(1);
       setSelectedClassIds([]);
       setSelectedStaffIds([]);
-      setAssignmentDate(new Date().toISOString().split('T')[0]);
+      setAssignmentDate(adelaideCalendarDate(new Date()));
       setSearchQuery('');
       setDayFilters([]);
       setSubjectFilters([]);

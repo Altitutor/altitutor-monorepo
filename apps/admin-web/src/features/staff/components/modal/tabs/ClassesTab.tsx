@@ -98,7 +98,7 @@ export function ClassesTab({
     currentStaffId: string;
   }) => {
     try {
-      await classesApi.assignStaff(params.classId, params.staffId, params.currentStaffId);
+      await classesApi.assignStaff(params.classId, params.staffId, params.currentStaffId, params.assignedAt);
       await queryClient.invalidateQueries({ queryKey: ['staff', staff.id, 'classes'] });
       await queryClient.invalidateQueries({ queryKey: ['classes', 'withDetails'] });
       onStaffUpdated?.();

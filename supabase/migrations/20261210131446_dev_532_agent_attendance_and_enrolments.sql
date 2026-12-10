@@ -381,11 +381,26 @@ END;
 $function$;
 
 
+-- Keep the native delete/preserve decision and the Agent review on the same
+-- history predicate, including retired invoices and superseded adjustments.
+create function private.class_unenrolment_retains_booking(assignment public.sessions_students)
+returns boolean language sql stable set search_path = '' as $$
+  select assignment.planned_absence
+    or exists (select 1 from public.invoice_items where sessions_students_id=assignment.id)
+    or exists (select 1 from public.session_billing_adjustments where sessions_students_id=assignment.id)
+    or exists (
+      select 1 from public.tutor_logs tl join public.tutor_logs_student_attendance a on a.tutor_log_id=tl.id
+      where tl.session_id=assignment.session_id and a.student_id=assignment.student_id
+    )
+    or exists (select 1 from public.sessions_students where rescheduled_sessions_students_id=assignment.id);
+$$;
+revoke all on function private.class_unenrolment_retains_booking(public.sessions_students) from public, anon, authenticated, service_role;
+
 CREATE OR REPLACE FUNCTION public.sync_student_sessions_on_unenrollment()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
 AS $$
 DECLARE
-  v_assignment record;
+  v_assignment public.sessions_students;
   v_previous_source text := current_setting('app.sessions_student_assignment_source', true);
 BEGIN
   IF OLD.unenrolled_at IS NOT DISTINCT FROM NEW.unenrolled_at THEN RETURN NEW; END IF;
@@ -405,12 +420,7 @@ BEGIN
         )
       FOR UPDATE OF ss
     LOOP
-      IF EXISTS (SELECT 1 FROM public.invoice_items WHERE sessions_students_id = v_assignment.id)
-        OR EXISTS (SELECT 1 FROM public.session_billing_adjustments WHERE sessions_students_id = v_assignment.id)
-        OR EXISTS (SELECT 1 FROM public.tutor_logs tl JOIN public.tutor_logs_student_attendance a ON a.tutor_log_id=tl.id WHERE tl.session_id=v_assignment.session_id AND a.student_id=NEW.student_id)
-        OR v_assignment.planned_absence
-        OR EXISTS (SELECT 1 FROM public.sessions_students WHERE rescheduled_sessions_students_id=v_assignment.id)
-      THEN
+      IF private.class_unenrolment_retains_booking(v_assignment) THEN
         -- Existing replacement arrangements remain intact. Attendance still takes
         -- precedence over credit treatment under the canonical billing policy.
         IF NOT v_assignment.is_rescheduled THEN
@@ -516,10 +526,13 @@ begin
     -- sessions excluded because a separate enrolment still covers them.
     perform 1 from public.sessions where class_id = class.id order by id for update;
     perform 1 from public.tutor_logs where session_id in (select id from public.sessions where class_id = class.id) order by id for update;
+    perform 1 from public.tutor_logs_student_attendance a join public.tutor_logs tl on tl.id=a.tutor_log_id
+    join public.sessions s on s.id=tl.session_id
+    where s.class_id=class.id and a.student_id=student.id order by a.id for share of a;
     for assignment in
       select ss.id, ss.updated_at, ss.session_id, s.start_at, ss.was_trial, s.billing_type,
         ss.planned_absence, ss.absence_billing_treatment, ss.is_credited, ss.is_rescheduled,
-        ss.rescheduled_sessions_students_id,
+        ss.rescheduled_sessions_students_id, private.class_unenrolment_retains_booking(ss) as preserves_booking,
         exists(select 1 from public.sessions_students source where source.rescheduled_sessions_students_id = ss.id) as is_replacement,
         coalesce(att.attended, false) attended, coalesce(att.trial, false) actual_trial, att.has_log,
         s.status = 'ACTIVE' and s.calendar_tombstone_until is null and s.deleted_at is null as active
@@ -555,6 +568,9 @@ begin
         'session', assignment.session_id, 'assignment', assignment.id, 'start_at', assignment.start_at,
         'version', assignment.updated_at, 'attendanceRecorded', assignment.has_log, 'attended', assignment.attended,
         'replacement', assignment.rescheduled_sessions_students_id, 'isReplacement', assignment.is_replacement,
+        'bookingAction', case when not assignment.preserves_booking then 'Delete this Session assignment'
+          when assignment.is_rescheduled then 'Preserve the existing replacement and original assignment'
+          else 'Preserve the assignment history and mark it absent' end,
         'originalTreatment', public.derive_session_absence_billing_treatment(assignment.planned_absence,
           assignment.is_credited, assignment.is_rescheduled, assignment.absence_billing_treatment),
         'billing', current_billing
@@ -708,6 +724,9 @@ declare
     when 'late' then 'charge' when 'extended' then 'credit' when 'declined' then 'credit' end;
   attended boolean;
   trial_attendance boolean;
+  replacement_trial boolean;
+  replacement_attended boolean;
+  replacement_is_chargeable boolean;
   billable boolean;
   entries jsonb := '[]';
 begin
@@ -764,7 +783,15 @@ begin
       end if;
     end if;
 
-    perform 1 from public.tutor_logs where session_id = source.id order by id for update;
+    perform 1 from public.tutor_logs where session_id in (source.id,replacement.id) order by id for update;
+    perform 1 from public.tutor_logs_student_attendance a join public.tutor_logs tl on tl.id=a.tutor_log_id
+      where tl.session_id=replacement.id and a.student_id=student.id order by a.id for share of a;
+    select coalesce(bool_or(a.attended),false),coalesce(bool_or(a.was_trial),false)
+      into replacement_attended,replacement_trial
+    from public.tutor_logs tl join public.tutor_logs_student_attendance a on a.tutor_log_id=tl.id
+    where tl.session_id=replacement.id and a.student_id=student.id;
+    replacement_is_chargeable := public.session_billing_obligation_is_chargeable(replacement.id is not null,
+      replacement.billing_type,student.status='TRIAL',replacement_trial,replacement_attended,false,null);
     perform 1 from public.tutor_logs_student_attendance a join public.tutor_logs tl on tl.id = a.tutor_log_id
       where tl.session_id = source.id and a.student_id = student.id order by a.id for share of a;
     select coalesce(bool_or(a.attended), false), coalesce(bool_or(a.was_trial), false) into attended, trial_attendance
@@ -787,13 +814,15 @@ begin
       'attended', attended, 'defaultTreatment', coalesce(recommended, 'Operator choice'),
       'treatment', treatment, 'overrideReason', operation->>'reason_note',
       'replacementSession', replacement.id, 'replacement_start_at', replacement.start_at,
+      'replacementAttended',case when replacement.id is not null then replacement_attended end,
+      'replacementRecordedTrial',case when replacement.id is not null then replacement_trial end,
       'replacementBilling', case when replacement.id is null then 'None' when replacement.type = 'HOMEWORK_HELP' then 'Free Homework Help'
-        when student.status = 'TRIAL' then 'The replacement assignment is marked as trial and is ineligible for billing'
+        when not replacement_is_chargeable then 'The replacement assignment is ineligible for billing under the current Trial and attendance rules'
         else 'Paid replacement under current Session pricing rules' end,
       'originalBilling', original_billing,
       'notificationStaff',notification_staff,
       'notifications','Normal in-app and mobile push absence notifications may be sent to this Student and the assigned Staff.',
-      'replacementCharge', case when replacement.billing_type is not null and student.status is distinct from 'TRIAL'
+      'replacementCharge', case when replacement_is_chargeable
         then private.admin_agent_unbilled_absence_charge(replacement, student.id) ||
           case when not billable and original_billing ? 'expectedAdjustmentCents' then
             '{"expectedEffect":"Queue the replacement charge. It waits for the original credit and the normal billing cutoff."}'::jsonb

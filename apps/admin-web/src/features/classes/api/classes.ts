@@ -1188,7 +1188,8 @@ export const classesApi = {
   assignStaff: async (
     classId: string, 
     staffId: string, 
-    currentStaffId?: string
+    currentStaffId?: string,
+    startAt = new Date(),
   ): Promise<Tables<'classes_staff'>> => {
     try {
       const supabase = (getSupabaseClient() as SupabaseClient<Database>);
@@ -1209,7 +1210,7 @@ export const classesApi = {
         }
       }
       
-      const assignedAt = new Date().toISOString();
+      const assignedAt = startAt.toISOString();
       const readCoverage = () => supabase
         .from('classes_staff')
         .select('*')
