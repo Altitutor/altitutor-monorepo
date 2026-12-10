@@ -12,6 +12,7 @@ import {
 } from '../utils/unreadQueryCache';
 import type { Database } from '@altitutor/shared';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { AgentDraftRecipient } from '../agent-draft';
 import { outboundMessageDestination } from '../utils/messagingHandle';
 
 export function useSendMessage() {
@@ -26,6 +27,7 @@ export function useSendMessage() {
       linkCopyBody?: string;
       selectedSenderId: string;
       destinationAddress?: string | null;
+      draftRecipient?: AgentDraftRecipient;
       resentFromMessageId?: string;
       scheduledAt?: string;
       scheduleRequestIds?: { message: string; linkCopy: string };
@@ -116,9 +118,31 @@ export function useSendMessage() {
         size_bytes: att.sizeBytes,
       })) ?? [];
 
+      const reviewedRecipient = args.draftRecipient;
+      const message = {
+        ...outboundMessage,
+        body: args.body,
+        resent_from_message_id: args.resentFromMessageId ?? null,
+        ...(args.onboarding ? { onboarding_journey_id: args.onboarding.journeyId, onboarding_purpose: args.onboarding.purpose } : {}),
+      };
+      const queueDraft = async (body: string, includeAttachments: boolean) => {
+        if (!reviewedRecipient) throw new Error('The reviewed recipient is unavailable.');
+        const { data, error } = await supabase.rpc('queue_admin_agent_draft_text', {
+          p_recipient: reviewedRecipient,
+          p_message: includeAttachments ? { ...message, body } : { ...outboundMessage, body },
+          p_scheduled_at: args.scheduledAt,
+          p_message_id: includeAttachments ? args.scheduleRequestIds?.message : args.scheduleRequestIds?.linkCopy,
+          p_attachments: includeAttachments && args.scheduledAt ? attachments : undefined,
+        });
+        if (error?.code === 'PT409') throw new Error('The recipient changed. Ask Alti Agent to prepare a fresh draft.');
+        if (error) throw error;
+        return data;
+      };
+
       const scheduleAt = args.scheduledAt;
       if (scheduleAt) {
         const schedule = async (body: string, includeAttachments: boolean) => {
+          if (reviewedRecipient) return queueDraft(body, includeAttachments);
           const { data, error } = await supabase.rpc('create_scheduled_admin_text', {
             p_message_id: includeAttachments ? args.scheduleRequestIds?.message : args.scheduleRequestIds?.linkCopy,
             p_conversation_id: conversationId,
@@ -147,17 +171,14 @@ export function useSendMessage() {
         }
       }
 
-      const { data: created, error: insertErr } = await supabase
-        .from('messages')
-        .insert({
-          ...outboundMessage,
-          body: args.body,
-          resent_from_message_id: args.resentFromMessageId ?? null,
-          ...(args.onboarding ? { onboarding_journey_id: args.onboarding.journeyId, onboarding_purpose: args.onboarding.purpose } : {}),
-        })
-        .select('id')
-        .single();
-      if (insertErr) throw insertErr;
+      const queue = async (body: string, primary: boolean) => {
+        if (reviewedRecipient) return queueDraft(body, primary);
+        const { data, error } = await supabase.from('messages')
+          .insert(primary ? { ...message, body } : { ...outboundMessage, body }).select('id').single();
+        if (error) throw error;
+        return data.id;
+      };
+      const messageId = await queue(args.body, true);
       if (staffRow?.id) {
         const { error: unassignError } = await supabase
           .from('conversations')
@@ -171,7 +192,7 @@ export function useSendMessage() {
 
       // Create message_attachments records if attachments provided
       if (attachments.length > 0) {
-        const attachmentInserts = attachments.map(att => ({ ...att, message_id: created.id }));
+        const attachmentInserts = attachments.map(att => ({ ...att, message_id: messageId }));
 
         const { error: attErr } = await supabase
           .from('message_attachments')
@@ -188,19 +209,14 @@ export function useSendMessage() {
         void supabase.functions.invoke('send-message', { body: { messageId } })
           .catch((error: unknown) => console.error('[send-message invoke] error', error));
       };
-      dispatch(created.id);
+      dispatch(messageId);
 
-      const result = { messageId: created.id, conversationId };
+      const result = { messageId, conversationId };
       if (!args.linkCopyBody) return result;
 
       try {
-        const { data: copy, error } = await supabase
-          .from('messages')
-          .insert({ ...outboundMessage, body: args.linkCopyBody })
-          .select('id')
-          .single();
-        if (error) throw error;
-        dispatch(copy.id);
+        const copyId = await queue(args.linkCopyBody, false);
+        dispatch(copyId);
         return result;
       } catch (error) {
         // The original is already queued. Report the copy failure separately.

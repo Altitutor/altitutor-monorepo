@@ -235,7 +235,9 @@ export function AssignStaffWeekCalendar({
                               (data?.sessionStaff?.[s.id] as Array<Tables<'staff'> & { planned_absence?: boolean; is_swapped_in?: boolean }>) || [];
 
                             const isAfterAssignment = assignmentDate &&
-                              adelaideCalendarDate(new Date(s.start_at)) >= assignmentDate;
+                              (assignmentDate === adelaideCalendarDate(now)
+                                ? Date.parse(s.start_at) >= now.getTime()
+                                : adelaideCalendarDate(new Date(s.start_at)) >= assignmentDate);
 
                             if (context === 'class' && selectedStaff?.length && isAfterAssignment) {
                               const existingIds = new Set(sessionStaff.map((st) => st.id));

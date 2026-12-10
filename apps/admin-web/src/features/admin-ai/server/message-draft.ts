@@ -2,7 +2,7 @@ import 'server-only';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { outboundMessageDestination } from '@/features/messages/utils/messagingHandle';
-import type { AgentMessageDraft } from '@/features/messages/agent-draft';
+import type { AgentDraftRecipient, AgentMessageDraft } from '@/features/messages/agent-draft';
 import type { getAdminAiClient } from './settings';
 
 type AdminClient = NonNullable<Awaited<ReturnType<typeof getAdminAiClient>>>;
@@ -30,6 +30,7 @@ export async function prepareMessageDraft(client: AdminClient, input: z.infer<ty
     return { error: 'Choose a permitted sender for this conversation.' };
   }
   let destinationAddress = null;
+  let recipient: AgentDraftRecipient | null = null;
   const contactId = conversation.is_group_chat ? null : conversation.contact_id;
   if (conversation.is_group_chat) {
     if (!conversation.group_chat_id || input.destinationAddress || senderId !== conversation.owned_number_id || sender.provider !== 'IMESSAGE') {
@@ -37,8 +38,12 @@ export async function prepareMessageDraft(client: AdminClient, input: z.infer<ty
     }
   } else {
     if (!contactId) return { error: 'The conversation has no verified recipient.' };
-    const { data: contact } = await client.from('contacts').select('phone_e164,email').eq('id', contactId).maybeSingle();
+    const { data: contact } = await client.from('contacts')
+      .select('id,student_id,parent_id,staff_id,phone_e164,email').eq('id', contactId).is('retired_at', null).maybeSingle();
     if (!contact) return { error: 'The recipient is unavailable.' };
+    recipient = {
+      contactId: contact.id, studentId: contact.student_id, parentId: contact.parent_id, staffId: contact.staff_id,
+    };
     const phone = contact.phone_e164?.trim() || null;
     const email = sender.provider === 'IMESSAGE' ? contact.email?.trim().toLowerCase() || null : null;
     if (phone && email && !input.destinationAddress) {
@@ -52,7 +57,7 @@ export async function prepareMessageDraft(client: AdminClient, input: z.infer<ty
   }
 
   const draft: AgentMessageDraft = {
-    id: randomUUID(), actor, conversationId: conversation.id, contactId, senderId, destinationAddress,
+    id: randomUUID(), actor, conversationId: conversation.id, contactId, recipient, senderId, destinationAddress,
     body: input.body, expiresAt: Date.now() + 10 * 60 * 1000,
   };
   const query = new URLSearchParams(contactId ? { contact: contactId } : { group: conversation.id });

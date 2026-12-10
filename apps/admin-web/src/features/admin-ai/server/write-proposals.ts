@@ -125,6 +125,17 @@ function formatWriteDate(key: string, raw: string) {
   return dateAndTime.formatToParts(date).map(({ type, value }) => type === 'second' ? value + fraction : value).join('');
 }
 
+const adjustments = z.array(z.guid());
+const billingReceipt = z.object({
+  billingAdjustmentIds: adjustments.optional(),
+  supersededBillingAdjustmentIds: adjustments.optional(),
+});
+
+function receiptAdjustmentIds(result: Json | undefined) {
+  const receipt = billingReceipt.safeParse(result).data;
+  return [...new Set([...(receipt?.billingAdjustmentIds ?? []), ...(receipt?.supersededBillingAdjustmentIds ?? [])])];
+}
+
 function reviewFieldLabel(key: string) {
   return labels[key] ?? key.replaceAll('_', ' ').replace(/([a-z])([A-Z])/g, '$1 $2');
 }
@@ -192,9 +203,8 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
     .eq('thread_id', threadId).order('created_at', { ascending: false }).limit(40);
   if (error) throw error;
   const domainObject = z.record(z.string(), z.json());
-  const adjustments = z.array(z.guid());
   const adjustmentIds = [...new Set(data.flatMap(({ domain_result }) =>
-    adjustments.safeParse(domainObject.safeParse(domain_result).data?.billingAdjustmentIds).data ?? []))];
+    receiptAdjustmentIds(domain_result)))];
   const skillIds = [...new Set(data.flatMap(({ skill_revision_ids }) => skill_revision_ids))];
   const [billing, skillResult] = await Promise.all([
     adjustmentIds.length > 0 ? client.from('session_billing_adjustments')
@@ -275,7 +285,7 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
     })));
     const title = review?.title ?? properties.title ?? properties.name;
     const href = result?.href ?? review?.href;
-    const savedAdjustments = adjustments.safeParse(result?.billingAdjustmentIds).data ?? [];
+    const savedAdjustments = receiptAdjustmentIds(result);
     const statuses = savedAdjustments.map((id) => billingRows.get(id)?.status);
     const billingAdjustments = savedAdjustments.map((id) => {
       const adjustment = billingRows.get(id);

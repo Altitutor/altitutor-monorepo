@@ -10,7 +10,7 @@ import { ConversationList } from '@/features/messages/components/ConversationLis
 import { MessageThread } from '@/features/messages/components/MessageThread';
 import { ConversationHeader } from '@/features/messages/components/ConversationHeader';
 import { PersistedComposer } from '@/features/messages/components/Composer';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Breadcrumb } from '@/shared/components/Breadcrumb';
 import { ListSettingsMenu } from '@/shared/components/ListSettingsMenu';
@@ -49,8 +49,18 @@ import {
   useMessagingUiStore,
 } from '@/features/messages/state/messagingUiStore';
 
-import { takeAgentMessageDraft, type AgentMessageDraft } from '../agent-draft';
+import { matchesAgentDraftRecipient, takeAgentMessageDraft, type AgentMessageDraft } from '../agent-draft';
 import { useAuthStore } from '@/shared/lib/supabase/auth';
+
+async function checkDraftRecipient(draft: AgentMessageDraft) {
+  if (!draft.recipient) return draft.contactId === null;
+  const { data } = await getSupabaseClient().from('contacts')
+    .select('id,student_id,parent_id,staff_id,phone_e164,email').eq('id', draft.recipient.contactId)
+    .is('retired_at', null).maybeSingle();
+  const address = draft.destinationAddress?.toLowerCase();
+  return Boolean(data && address && matchesAgentDraftRecipient(draft.recipient, data) &&
+    [data.phone_e164, data.email].some((candidate) => candidate?.trim().toLowerCase() === address));
+}
 
 export function MessagesView() {
   const { searchParams, router } = usePaneNavigation();
@@ -63,6 +73,7 @@ export function MessagesView() {
   const draftActor = useAuthStore((state) => state.loading ? null : state.user?.id ?? null);
   const [agentDraft, setAgentDraft] = useState<AgentMessageDraft | null>(null);
   const [draftConflict, setDraftConflict] = useState(false);
+  const draftDecision = useRef(0);
   const [draftError, setDraftError] = useState('');
   const { data: senders } = useAvailableSenders();
   useEffect(() => {
@@ -211,17 +222,19 @@ export function MessagesView() {
   useEffect(() => {
     if (!readyDraft || !draftKey || !senders) return;
     const sender = senders.find(({ id }) => id === readyDraft.senderId);
-    const address = readyDraft.destinationAddress?.toLowerCase();
-    const current = activeContact && [activeContact.phone_e164, activeContact.email].map((value) => value?.trim().toLowerCase());
-    if (!sender || (readyDraft.contactId && (!address || !current || !current.includes(address))) ||
-      (!readyDraft.contactId && activeGroup?.ownedNumberId !== readyDraft.senderId)) {
+    if (!sender || (!readyDraft.contactId && activeGroup?.ownedNumberId !== readyDraft.senderId)) {
       setDraftError('The recipient or sender changed. Ask Alti Agent to prepare the draft again.');
       setAgentDraft(null);
       return;
     }
     let currentRequest = true;
-    void Promise.resolve(useMessagingUiStore.persist.rehydrate()).then(() => {
+    void Promise.all([useMessagingUiStore.persist.rehydrate(), checkDraftRecipient(readyDraft)]).then(([, recipientMatches]) => {
       if (!currentRequest) return;
+      if (!recipientMatches) {
+        setDraftError('The recipient changed. Ask Alti Agent to prepare a fresh draft.');
+        setAgentDraft(null);
+        return;
+      }
       const storage = useMessagingUiStore.getState();
       if (useAuthStore.getState().user?.id !== readyDraft.actor) return;
       const currentKey = currentMessageDraftKey(storage.drafts, draftKey, readyDraft.actor);
@@ -234,17 +247,29 @@ export function MessagesView() {
       }
       storage.importAgentDraft(draftKey, readyDraft.actor, readyDraft.body, {
         senderId: readyDraft.senderId, destinationAddress: readyDraft.destinationAddress,
+        recipient: readyDraft.recipient ?? undefined,
       });
       setAgentDraft(null);
     });
-    return () => { currentRequest = false; };
+    return () => {
+      currentRequest = false;
+      draftDecision.current += 1;
+    };
   }, [readyDraft, draftKey, senders, activeContact, activeGroup?.ownedNumberId]);
 
-  function decideDraft(replace: boolean) {
-    if (replace && readyDraft && draftKey && useAuthStore.getState().user?.id === readyDraft.actor) {
-      useMessagingUiStore.getState().importAgentDraft(draftKey, readyDraft.actor, readyDraft.body, {
-        senderId: readyDraft.senderId, destinationAddress: readyDraft.destinationAddress,
-      });
+  async function decideDraft(replace: boolean) {
+    const decision = ++draftDecision.current;
+    if (replace && readyDraft && draftKey) {
+      const recipientMatches = await checkDraftRecipient(readyDraft);
+      if (draftDecision.current !== decision || useAuthStore.getState().user?.id !== readyDraft.actor) return;
+      if (recipientMatches) {
+        useMessagingUiStore.getState().importAgentDraft(draftKey, readyDraft.actor, readyDraft.body, {
+          senderId: readyDraft.senderId, destinationAddress: readyDraft.destinationAddress,
+          recipient: readyDraft.recipient ?? undefined,
+        });
+      } else {
+        setDraftError('The recipient changed. Ask Alti Agent to prepare a fresh draft.');
+      }
     }
     setDraftConflict(false);
     setAgentDraft(null);
@@ -469,8 +494,8 @@ export function MessagesView() {
           <p>This conversation already has a draft.</p>
           <p className="max-h-24 overflow-y-auto whitespace-pre-wrap text-muted-foreground">{readyDraft.body}</p>
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" onClick={() => decideDraft(false)}>Keep existing draft</Button>
-            <Button size="sm" onClick={() => decideDraft(true)}>Replace draft</Button>
+            <Button size="sm" variant="outline" onClick={() => void decideDraft(false)}>Keep existing draft</Button>
+            <Button size="sm" onClick={() => void decideDraft(true)}>Replace draft</Button>
           </div>
         </div>
       )}

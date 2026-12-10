@@ -3,12 +3,17 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
+import type { AgentDraftRecipient } from '../agent-draft';
 import type { ConversationSelection } from '../types';
 import { useAuthStore } from '@/shared/lib/supabase/auth';
 
 export type ConversationListFilter = 'all' | 'unread' | 'unreplied' | 'to_follow_up';
 export type MessagingFilterScope = 'dropdown' | 'page' | `tab:${string}`;
-export type DraftRouting = { senderId: string; destinationAddress: string | null };
+export type DraftRouting = {
+  senderId: string;
+  destinationAddress: string | null;
+  recipient?: AgentDraftRecipient;
+};
 
 type MessagingListFilters = {
   listFilter: ConversationListFilter;
@@ -101,8 +106,8 @@ export const useMessagingUiStore = create<MessagingUiState>()(
             (!routing || (routing.senderId === previous?.senderId &&
               routing.destinationAddress === previous?.destinationAddress))) return state;
           const draftRouting = { ...state.draftRouting };
-          if (!text.trim()) delete draftRouting[key];
-          else if (routing) draftRouting[key] = routing;
+          if (!text.trim() && !previous?.recipient) delete draftRouting[key];
+          else if (routing) draftRouting[key] = { ...routing, ...(previous?.recipient && { recipient: previous.recipient }) };
           return { drafts: { ...state.drafts, [key]: text }, draftRouting };
         }),
       importAgentDraft: (key, actor, text, routing) =>

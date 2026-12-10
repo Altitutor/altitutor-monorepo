@@ -51094,6 +51094,16 @@ export type Database = {
         }
         Returns: string
       }
+      queue_admin_agent_draft_text: {
+        Args: {
+          p_attachments?: Json
+          p_message: Json
+          p_message_id?: string
+          p_recipient: Json
+          p_scheduled_at?: string
+        }
+        Returns: string
+      }
       queue_rejected_announcement_recipient: {
         Args: {
           p_batch_id: string

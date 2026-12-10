@@ -26,7 +26,7 @@ CREATE OR REPLACE VIEW public.vtutor_students AS
            FROM (public.classes_students class_student
              JOIN public.classes_staff class_staff ON ((class_staff.class_id = class_student.class_id)))
              JOIN public.classes live_class ON live_class.id = class_staff.class_id AND live_class.deleted_at IS NULL
-          WHERE ((class_staff.staff_id = public.current_tutor_id()) AND ((class_staff.assigned_at <= now() AND (class_staff.unassigned_at IS NULL OR class_staff.unassigned_at > now()))) AND (class_student.unenrolled_at IS NULL))
+          WHERE ((class_staff.staff_id = public.current_tutor_id()) AND ((class_staff.assigned_at <= now() AND (class_staff.unassigned_at IS NULL OR class_staff.unassigned_at > now()))) AND ((class_student.enrolled_at <= now() AND (class_student.unenrolled_at IS NULL OR class_student.unenrolled_at > now()))))
         UNION
          SELECT session_student.student_id
            FROM (public.sessions_students session_student
@@ -83,7 +83,7 @@ CREATE OR REPLACE VIEW public.vadmin_reconciliation_unassigned_classes AS
     c.level,
     ( SELECT (count(*))::integer AS count
            FROM public.classes_students cs
-          WHERE ((cs.class_id = c.id) AND (cs.unenrolled_at IS NULL))) AS student_count,
+          WHERE ((cs.class_id = c.id) AND ((cs.enrolled_at <= now() AND (cs.unenrolled_at IS NULL OR cs.unenrolled_at > now()))))) AS student_count,
     c.created_at,
     c.updated_at
    FROM (public.classes c
@@ -162,6 +162,67 @@ CREATE OR REPLACE VIEW public.vtutor_classes AS
            FROM public.classes retired
           WHERE ((retired.id = retained_view.id) AND (retired.deleted_at IS NOT NULL)))));
 
+CREATE OR REPLACE VIEW public.vstudent_classes
+WITH (security_invoker = false)
+AS
+SELECT
+  enrollment.id AS enrollment_id,
+  enrollment.student_id,
+  class.id AS class_id,
+  enrollment.enrolled_at,
+  enrollment.enrolled_by,
+  enrollment.unenrolled_at,
+  enrollment.unenrolled_by,
+  enrollment.created_at AS enrollment_created_at,
+  enrollment.updated_at AS enrollment_updated_at,
+  CASE
+    WHEN class.session_type = 'HOMEWORK_HELP'::public.session_type THEN 'DROP_IN'
+    WHEN enrollment.unenrolled_at IS NULL OR enrollment.unenrolled_at > now() THEN 'ACTIVE'
+    ELSE 'INACTIVE'
+  END AS enrollment_status,
+  class.day_of_week,
+  class.start_time,
+  class.end_time,
+  class.room,
+  class.level AS class_level,
+  class.status AS class_status,
+  class.subject_id,
+  subject.name AS subject_name,
+  subject.curriculum AS subject_curriculum,
+  subject.discipline AS subject_discipline,
+  subject.level AS subject_level,
+  subject.color AS subject_color,
+  subject.year_level AS subject_year_level,
+  class.short_name,
+  class.long_name,
+  class.schedule_summary_short,
+  class.schedule_summary_long,
+  class.schedule_weekdays,
+  class.next_session_start_at,
+  class.schedule_rows,
+  class.session_start_date,
+  class.session_end_date,
+  class.schedule_timezone,
+  class.cohort_label,
+  class.schedule_frequency_weeks,
+  class.schedule_anchor_date,
+  class.session_type
+FROM public.classes class
+LEFT JOIN public.classes_students enrollment
+  ON enrollment.class_id = class.id
+  AND enrollment.student_id = (SELECT public.current_student_id())
+  AND enrollment.enrolled_at <= now()
+LEFT JOIN public.subjects subject ON subject.id = class.subject_id
+WHERE class.deleted_at IS NULL AND (enrollment.student_id IS NOT NULL
+   OR (
+     class.session_type = 'HOMEWORK_HELP'::public.session_type
+     AND class.status = 'ACTIVE'
+     AND class.next_session_start_at IS NOT NULL
+     AND (SELECT public.is_current_student_active_in_person())
+   ));
+
+GRANT SELECT ON public.vstudent_classes TO authenticated;
+
 CREATE OR REPLACE VIEW public.vstudent_class_detail AS
  SELECT class.id AS class_id,
     class.day_of_week,
@@ -179,7 +240,7 @@ CREATE OR REPLACE VIEW public.vstudent_class_detail AS
     ( SELECT json_agg(json_build_object('id', student.id, 'first_name', student.first_name, 'last_name', student.last_name, 'year_level', student.year_level)) AS json_agg
            FROM (public.classes_students enrollment
              JOIN public.students student ON ((student.id = enrollment.student_id)))
-          WHERE ((enrollment.class_id = class.id) AND (enrollment.unenrolled_at IS NULL) AND public.is_student_peer_visible(student.id, student.account_class))) AS students,
+          WHERE ((enrollment.class_id = class.id) AND ((enrollment.enrolled_at <= now() AND (enrollment.unenrolled_at IS NULL OR enrollment.unenrolled_at > now()))) AND public.is_student_peer_visible(student.id, student.account_class))) AS students,
     ( SELECT json_agg(json_build_object('id', staff.id, 'first_name', staff.first_name, 'last_name', staff.last_name, 'role', staff.role, 'subjects', ( SELECT json_agg(json_build_object('id', staff_subject.id, 'name', staff_subject.name)) AS json_agg
                    FROM (public.staff_subjects link
                      JOIN public.subjects staff_subject ON ((staff_subject.id = link.subject_id)))
@@ -208,7 +269,7 @@ CREATE OR REPLACE VIEW public.vstudent_class_detail AS
      LEFT JOIN public.subjects subject ON ((subject.id = class.subject_id)))
   WHERE class.deleted_at IS NULL AND ((EXISTS ( SELECT 1
            FROM public.classes_students enrollment
-          WHERE ((enrollment.class_id = class.id) AND (enrollment.student_id = ( SELECT public.current_student_id() AS current_student_id)) AND (enrollment.unenrolled_at IS NULL)))) OR ((class.session_type = 'HOMEWORK_HELP'::public.session_type) AND (class.status = 'ACTIVE'::text) AND (class.next_session_start_at IS NOT NULL) AND ( SELECT public.is_current_student_active_in_person() AS is_current_student_active_in_person)));
+          WHERE ((enrollment.class_id = class.id) AND (enrollment.student_id = ( SELECT public.current_student_id() AS current_student_id)) AND ((enrollment.enrolled_at <= now() AND (enrollment.unenrolled_at IS NULL OR enrollment.unenrolled_at > now())))))) OR ((class.session_type = 'HOMEWORK_HELP'::public.session_type) AND (class.status = 'ACTIVE'::text) AND (class.next_session_start_at IS NOT NULL) AND ( SELECT public.is_current_student_active_in_person() AS is_current_student_active_in_person)));
 
 CREATE OR REPLACE VIEW public.vtutor_flashcard_review_history AS
  SELECT l.id,
@@ -231,7 +292,7 @@ CREATE OR REPLACE VIEW public.vtutor_flashcard_review_history AS
            FROM ((public.classes_students cs
              JOIN public.classes_staff cstaff ON (((cstaff.class_id = cs.class_id) AND ((cstaff.assigned_at <= now() AND (cstaff.unassigned_at IS NULL OR cstaff.unassigned_at > now()))))))
              JOIN public.classes c ON ((c.id = cs.class_id)))
-          WHERE ((cs.student_id = l.student_id) AND (cs.unenrolled_at IS NULL) AND (cstaff.staff_id = public.current_tutor_id()) AND (c.subject_id = t.subject_id) AND (c.deleted_at IS NULL))));
+          WHERE ((cs.student_id = l.student_id) AND ((cs.enrolled_at <= now() AND (cs.unenrolled_at IS NULL OR cs.unenrolled_at > now()))) AND (cstaff.staff_id = public.current_tutor_id()) AND (c.subject_id = t.subject_id) AND (c.deleted_at IS NULL))));
 
 CREATE OR REPLACE VIEW public.vtutor_class_detail AS
  SELECT class.id AS class_id,
@@ -255,7 +316,7 @@ CREATE OR REPLACE VIEW public.vtutor_class_detail AS
     ( SELECT json_agg(json_build_object('id', student.id, 'first_name', student.first_name, 'last_name', student.last_name, 'status', student.status, 'school', student.school, 'curriculum', student.curriculum, 'year_level', student.year_level, 'availability_monday', student.availability_monday, 'availability_tuesday', student.availability_tuesday, 'availability_wednesday', student.availability_wednesday, 'availability_thursday', student.availability_thursday, 'availability_friday', student.availability_friday, 'availability_saturday_am', student.availability_saturday_am, 'availability_saturday_pm', student.availability_saturday_pm, 'availability_sunday_am', student.availability_sunday_am, 'availability_sunday_pm', student.availability_sunday_pm, 'account_class', student.account_class, 'enrollment_id', enrollment.id, 'enrolled_at', enrollment.enrolled_at, 'unenrolled_at', enrollment.unenrolled_at)) AS json_agg
            FROM (public.classes_students enrollment
              JOIN public.students student ON ((student.id = enrollment.student_id)))
-          WHERE ((enrollment.class_id = class.id) AND (enrollment.unenrolled_at IS NULL))) AS students,
+          WHERE ((enrollment.class_id = class.id) AND ((enrollment.enrolled_at <= now() AND (enrollment.unenrolled_at IS NULL OR enrollment.unenrolled_at > now()))))) AS students,
     ( SELECT json_agg(json_build_object('id', staff.id, 'first_name', staff.first_name, 'last_name', staff.last_name, 'email', staff.email, 'phone', staff.phone_number, 'role', staff.role, 'status', staff.status, 'classes_staff_id', assignment.id, 'classes_staff_status', 'ACTIVE'::text)) AS json_agg
            FROM (
              SELECT DISTINCT ON (coverage.staff_id) coverage.id, coverage.staff_id

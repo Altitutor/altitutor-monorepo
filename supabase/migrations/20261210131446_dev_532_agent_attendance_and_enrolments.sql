@@ -884,6 +884,7 @@ declare
   effective_at timestamptz;
   record_id uuid := p_target;
   adjustment_ids uuid[] := '{}';
+  superseded_adjustment_ids uuid[] := '{}';
   reason text := p_properties->>'reason';
 begin
   case p_tool
@@ -936,6 +937,15 @@ begin
       end if;
       result := public.save_student_absence_decisions(operations, actor, p_properties->>'reasonCategory', null);
       adjustment_ids := array(select value::uuid from jsonb_array_elements_text(result->'billing_adjustment_ids'));
+      superseded_adjustment_ids := array(
+        select distinct a.id
+        from jsonb_array_elements(p_review->'affectedSessions') reviewed
+        cross join lateral jsonb_array_elements(reviewed#>'{originalBilling,existingAdjustments}') receipt
+        join public.session_billing_adjustments a on a.id=(receipt->>'id')::uuid
+          and a.sessions_students_id=(reviewed->>'assignment')::uuid
+        where receipt->>'status' in ('pending','retryable') and a.status='superseded'
+        order by a.id
+      );
     else
       raise exception 'Unknown attendance operation' using errcode = '22023';
   end case;
@@ -945,6 +955,7 @@ begin
   return jsonb_build_object('record', jsonb_build_object('id', record_id), 'href', p_review->'href',
     'operationalResult', coalesce(result, jsonb_build_object('saved', true)),
     'billingAdjustmentIds', adjustment_ids,
+    'supersededBillingAdjustmentIds', superseded_adjustment_ids,
     'billing', case when p_tool = 'log_admin_staff_absence' then 'Staffing saved. Pay follows payroll and recorded attendance.'
       when p_tool = 'enrol_admin_student' and cardinality(adjustment_ids) = 0 then 'Enrolment saved. Future Session eligibility follows billing policy.'
       when cardinality(adjustment_ids) = 0 then 'Saved. No invoice adjustment required.'

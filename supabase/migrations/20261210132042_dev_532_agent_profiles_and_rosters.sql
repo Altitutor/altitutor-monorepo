@@ -1034,7 +1034,10 @@ begin
   if removing and assigned.unassigned_at is not null and effective is distinct from assigned.unassigned_at
     and not (requested_date=today and assigned.unassigned_at<=effective
       and (assigned.unassigned_at at time zone 'Australia/Adelaide')::date=today) then
-    raise exception using message = format('This Staff assignment already has a scheduled end. Review the correction at /classes/%s.',class.id), errcode='PT422';
+    raise exception using message = format(
+      'This Staff assignment is scheduled to end on %s Adelaide time. Changing that end is unavailable here. View the assignment at /classes/%s.',
+      to_char(assigned.unassigned_at at time zone 'Australia/Adelaide', 'FMDD Mon YYYY HH24:MI'), class.id
+    ), errcode='PT422';
   end if;
   changes_coverage := (not removing and assigned.id is null)
     or (removing and assigned.id is not null and assigned.unassigned_at is null);
@@ -1424,6 +1427,9 @@ begin
         join public.session_billing_adjustments billing on billing.sessions_students_id=a.id and billing.reason_category='late_enrolment'
         where placement->'queueLateCharge' = 'true'::jsonb order by billing.id
       );
+      if cardinality(adjustment_ids)=0 then
+        billing_status := 'Saved. The reviewed Class timetable billing effects were applied. Zero invoice adjustments.';
+      end if;
     when 'add_admin_class_staff', 'remove_admin_class_staff' then
       route := '/classes/';
       if p_review->'alreadyCurrent' = 'true'::jsonb then

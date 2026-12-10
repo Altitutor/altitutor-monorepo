@@ -52,7 +52,11 @@ test('restores the persisted draft when the composer mounts without the messages
 
 test('keeps an imported draft and its routing with its actor across account changes', () => {
   const key = 'contact:fictional-agent-draft';
-  const route = { senderId: 'fictional-sender', destinationAddress: '+61491570162' };
+  const route = {
+    senderId: 'fictional-sender',
+    destinationAddress: '+61491570162',
+    recipient: { contactId: 'fictional-contact', studentId: 'fictional-student', parentId: null, staffId: null },
+  };
   const signIn = (id: string) => {
     useAuthStore.setState({ user: { id } as User, loading: false });
   };
@@ -62,7 +66,10 @@ test('keeps an imported draft and its routing with its actor across account chan
   const { result } = renderHook(() => usePersistedConversationDraft(key));
   expect(result.current.draft).toBe('Private draft');
   expect(result.current.routing).toEqual(route);
-  act(() => result.current.onDraftChange('Private edited draft', route));
+  act(() => result.current.onDraftChange('Private edited draft', {
+    senderId: route.senderId, destinationAddress: route.destinationAddress,
+  }));
+  expect(result.current.routing?.recipient).toEqual(route.recipient);
 
   act(() => signIn('second-actor'));
   expect(result.current.draft).toBe('');
