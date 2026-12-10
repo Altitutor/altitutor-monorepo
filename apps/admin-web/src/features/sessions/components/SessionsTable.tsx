@@ -530,6 +530,7 @@ export function SessionsTable({
     },
     state.search,
     { studentId, staffId, parentId, classId, adminShiftId },
+    calendarTimezone,
   );
   const combinedEntries = [
     ...filteredSessions.map((session) => ({
@@ -655,8 +656,8 @@ export function SessionsTable({
                       key={days}
                       type="button"
                       size="sm"
-                      variant={calendarDays(filters) === days ? "secondary" : "outline"}
-                      className="h-7 rounded-full px-2.5 text-xs"
+                      variant="outline"
+                      className="h-7 rounded-full px-2.5 text-xs aria-pressed:bg-muted aria-pressed:text-foreground"
                       aria-pressed={calendarDays(filters) === days}
                       onClick={() => {
                         const next = { ...filters };

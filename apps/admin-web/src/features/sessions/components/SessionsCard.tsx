@@ -1,6 +1,6 @@
 'use client';
 
-import { CalendarEventTimes, type CalendarTimezones } from '@altitutor/ui';
+import { Button, CalendarEventTimes, Popover, PopoverContent, PopoverTrigger, type CalendarTimezones } from '@altitutor/ui';
 
 import { EntityActionChip } from '@/shared/components/EntityActionChip';
 import { openEntityReference } from '@/shared/utils/entityReference';
@@ -8,7 +8,8 @@ import { openEntityReference } from '@/shared/utils/entityReference';
 import { CalendarDetailsTooltip, type CalendarStudent, type CalendarStaff } from '@/shared/components/CalendarDetailsTooltip';
 import React, { useState, useEffect } from 'react';
 import { format } from 'date-fns';
-import { Users } from 'lucide-react';
+import { MoreHorizontal, Users } from 'lucide-react';
+import { EntityReferencePreview } from '@/features/entity-references/components/EntityReferenceHovers';
 import { entityReferenceDragProps, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@altitutor/ui';
 import type { Tables } from '@altitutor/shared';
 import { formatTime, formatDate } from '@/shared/utils/datetime';
@@ -23,6 +24,27 @@ function getInitials(firstName: string, lastName: string): string {
   return `${first}${last}`.toUpperCase();
 }
 
+
+function CalendarSessionActions({ id, title }: { id: string; title: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button variant="ghost" size="icon" type="button" aria-label="Session actions"
+          className="size-7 shrink-0 rounded-full opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 [@media(hover:none)]:opacity-100"
+          onClick={(event) => event.stopPropagation()}>
+          <MoreHorizontal className="size-4" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" collisionPadding={8}
+        className="max-h-[min(70dvh,28rem)] w-72 max-w-[calc(100dvw-16px)] overflow-y-auto p-1"
+        onClick={(event) => event.stopPropagation()}>
+        <EntityReferencePreview type="session" id={id} fallbackTitle={title}
+          actionsOnly onActivate={() => setOpen(false)} />
+      </PopoverContent>
+    </Popover>
+  );
+}
 
 interface SessionsCardProps {
   hasTutorLog?: boolean;
@@ -198,7 +220,13 @@ export function SessionsCard({
                     </Tooltip>
                   </TooltipProvider>
                 )}
-                {actions ?? (!isSelecting && /^[0-9a-f-]{36}$/i.test(session.id) && <EntityActionChip iconOnly entityType="session" entityId={session.id} label={session.short_name || session.long_name || 'Session'} onClick={() => openEntityReference('session', session.id)} />)}
+                {actions}
+                {!isSelecting && persistedSession && isCalendarView && (
+                  <CalendarSessionActions id={session.id} title={session.short_name || session.long_name || subjectDisplay} />
+                )}
+                {!isSelecting && persistedSession && !isCalendarView && !actions && (
+                  <EntityActionChip iconOnly entityType="session" entityId={session.id} label={session.short_name || session.long_name || 'Session'} onClick={() => openEntityReference('session', session.id)} />
+                )}
                 {!shouldUseCompact && classData?.level && (
                   <span className="text-xs text-muted-foreground">• {classData.level}</span>
                 )}
