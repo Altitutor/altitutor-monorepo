@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { useQueryClient } from '@tanstack/react-query';
 import { BookingTimeSummary } from '@/features/bookings/components/BookingTimeSummary';
 import { BookingFlow } from '@/features/bookings/components/BookingFlow';
 import { TimeSlotPicker } from '@/features/bookings/components/TimeSlotPicker';
@@ -23,6 +24,7 @@ import { Badge } from '@altitutor/ui';
 import { cn } from '@/shared/utils';
 import { VENUE_ADDRESS } from '@/shared/constants';
 import { useSessionDurationMinutes, useMinAdvanceBookingDays } from '@/features/bookings/hooks/useBookingSettings';
+import { availableSlotsQueryKey } from '@/features/bookings/hooks/useAvailableSlots';
 import { captureStudentEvent, captureStudentEventWhenReady, posthogIdentityHeaders } from '@/shared/lib/analytics/posthog';
 import {
   IN_PERSON_ANALYTICS_CONTEXT,
@@ -34,6 +36,7 @@ export default function BookTrialPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { toast } = useToast();
+  const queryClient = useQueryClient();
   
   // Get default trial session duration from booking settings
   const { data: defaultDurationMinutes = 45 } = useSessionDurationMinutes('TRIAL_SESSION');
@@ -52,6 +55,7 @@ export default function BookTrialPage() {
     return stepParam ? parseInt(stepParam, 10) : 0;
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isReplacingSlot, setIsReplacingSlot] = useState(false);
   const [showStudentExistsError, setShowStudentExistsError] = useState(false);
   const [contactFormRef, setContactFormRef] = useState<UseFormReturn<TrialContactFormValues> | null>(null);
   const [, setIsFormValid] = useState(false);
@@ -195,6 +199,21 @@ export default function BookTrialPage() {
 
       if (!response.ok) {
         const error = await response.json();
+
+        if (error.code === 'SLOT_UNAVAILABLE') {
+          captureStudentEvent(IN_PERSON_BOOKING_EVENTS.failed, {
+            ...IN_PERSON_ANALYTICS_CONTEXT,
+            result_code: 'SLOT_UNAVAILABLE',
+            session_type: selectedSessionType,
+          });
+          // Discard the old picker results before remounting it, so the lost
+          // slot cannot be selected again while fresh availability loads.
+          queryClient.removeQueries({ queryKey: availableSlotsQueryKey('TRIAL_SESSION') });
+          setSelectedSlot(null);
+          setIsReplacingSlot(true);
+          setCurrentStep(stepIds.indexOf('time'));
+          return;
+        }
         
         // Handle student exists error (email conflict)
         if (error.error === 'STUDENT_EXISTS') {
@@ -325,6 +344,11 @@ export default function BookTrialPage() {
       title: 'Select Time',
       component: (
         <div className="space-y-4">
+          {isReplacingSlot && (
+            <p role="alert" className="rounded-md border border-border bg-muted p-3 text-sm">
+              That time is no longer available. Your details are saved here. Please choose another time.
+            </p>
+          )}
           <TimeSlotPicker
             sessionType="TRIAL_SESSION"
             durationMinutes={defaultDurationMinutes}
@@ -488,7 +512,8 @@ export default function BookTrialPage() {
         step: 'time',
         step_number: 1,
       });
-      setCurrentStep(2);
+      setCurrentStep(isReplacingSlot ? stepIds.indexOf('confirm') : 2);
+      setIsReplacingSlot(false);
     } else if (currentStep === 2) {
       // From contact form to subsidy preference
       // Trigger form submission programmatically - this will show field-level errors

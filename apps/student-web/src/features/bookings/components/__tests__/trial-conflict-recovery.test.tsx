@@ -1,6 +1,7 @@
 import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { NextRequest } from "next/server";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { NextResponse, type NextRequest } from "next/server";
 import BookTrialPage from "@/app/booking/trial-session/page";
 import { POST } from "@/app/api/bookings/trial/public/route";
 import { getServerSupabaseAdmin } from "@/shared/lib/supabase/server";
@@ -18,6 +19,8 @@ const mockSearchParams = new URLSearchParams({
   step: "2",
   time: "2099-01-01T00:00:00.000Z/2099-01-01T00:45:00.000Z",
 });
+const replacementStartAt = "2099-01-01T02:00:00.000Z";
+const replacementEndAt = "2099-01-01T02:45:00.000Z";
 
 jest.mock("@/features/bookings/hooks/useBookingVenueTimezone", () => ({
   useBookingVenueTimezone: () => ({ data: "Australia/Adelaide" }),
@@ -66,7 +69,15 @@ jest.mock("@/features/bookings/hooks/useBookingSettings", () => ({
   useSessionDurationMinutes: () => ({ data: 45 }),
   useMinAdvanceBookingDays: () => ({ data: 1 }),
 }));
-jest.mock("../TimeSlotPicker", () => ({ TimeSlotPicker: () => null }));
+jest.mock("../TimeSlotPicker", () => ({
+  TimeSlotPicker: ({ onSlotSelect }: {
+    onSlotSelect: (startAt: string, endAt: string, staffIds: string[]) => void;
+  }) => (
+    <button onClick={() => onSlotSelect(replacementStartAt, replacementEndAt, [])}>
+      Choose replacement time
+    </button>
+  ),
+}));
 jest.mock("../TrialContactForm", () => ({
   TrialContactForm: ({
     onSubmit,
@@ -95,6 +106,14 @@ jest.mock("../TrialContactForm", () => ({
 // replaced; this test does not create a booking or send a notification.
 describe("public trial booking conflict recovery", () => {
   const originalFetch = global.fetch;
+
+  function renderBooking(client = new QueryClient()) {
+    return render(
+      <QueryClientProvider client={client}>
+        <BookTrialPage />
+      </QueryClientProvider>,
+    );
+  }
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -135,7 +154,7 @@ describe("public trial booking conflict recovery", () => {
         },
       );
 
-      render(<BookTrialPage />);
+      renderBooking();
       fireEvent.click(
         screen.getByRole("button", { name: "Submit contact details" }),
       );
@@ -166,6 +185,51 @@ describe("public trial booking conflict recovery", () => {
       expect(captureApiError).not.toHaveBeenCalled();
     },
   );
+
+  it("refreshes trial availability and retries with the same details after a slot is lost", async () => {
+    const rpc = jest.fn()
+      .mockResolvedValueOnce({ data: null, error: { code: "P0001", message: "No staff available for this slot" } })
+      .mockResolvedValueOnce({ data: { session_id: "session", student_id: "student" }, error: null })
+      .mockResolvedValueOnce({ data: "booking-token", error: null });
+    jest.mocked(getServerSupabaseAdmin).mockReturnValue(
+      { rpc } as unknown as ReturnType<typeof getServerSupabaseAdmin>,
+    );
+    global.fetch = jest.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (!init?.body) return NextResponse.json({ form: null });
+      const body: unknown = JSON.parse(String(init.body));
+      return POST({
+        json: async () => body,
+        headers: new Headers({ "x-forwarded-for": "127.0.0.2" }),
+      } as NextRequest);
+    });
+    const client = new QueryClient();
+    const trialKey = ["available-slots", "TRIAL_SESSION", "Australia/Adelaide"];
+    const draftingKey = ["available-slots", "DRAFTING", "Australia/Adelaide"];
+    client.setQueryData(trialKey, ["stale trial time"]);
+    client.setQueryData(draftingKey, ["drafting time"]);
+    renderBooking(client);
+    fireEvent.click(screen.getByRole("button", { name: "Submit contact details" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm Booking" }));
+
+    await screen.findByRole("alert");
+    expect(screen.getByRole("alert")).toHaveTextContent("That time is no longer available");
+    expect(client.getQueryData(trialKey)).toBeUndefined();
+    expect(client.getQueryData(draftingKey)).toEqual(["drafting time"]);
+    expect(mockPush).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Choose replacement time" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(screen.getByText("existing@student.test")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm Booking" }));
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/b/booking-token"));
+    const [first, second] = rpc.mock.calls;
+    expect(second).toEqual([first[0], {
+      ...first[1],
+      p_start_at: replacementStartAt,
+      p_end_at: replacementEndAt,
+    }]);
+  });
 
   it("returns a safe public message for a phone already linked to a parent", async () => {
     const rpc = jest.fn().mockResolvedValue({

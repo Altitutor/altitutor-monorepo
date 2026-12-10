@@ -166,6 +166,13 @@ export async function POST(request: NextRequest) {
       });
       
       const errorMessage = error.message || '';
+
+      if (error.code === 'P0001' && errorMessage === 'No staff available for this slot') {
+        return NextResponse.json(
+          { error: errorMessage, code: 'SLOT_UNAVAILABLE' },
+          { status: 400 }
+        );
+      }
       
       // Handle STUDENT_EXISTS error (email already exists)
       if (error.code === 'P0001' && errorMessage.includes('STUDENT_EXISTS')) {
