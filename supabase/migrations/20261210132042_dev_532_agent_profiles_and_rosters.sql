@@ -35,6 +35,7 @@ declare
   routing jsonb;
   name text;
   normalized_phone text;
+  conflicting_contact public.contacts;
 begin
   if target_table is null then raise exception 'Unknown profile' using errcode = '22023'; end if;
   allowed := allowed || phone_key;
@@ -54,6 +55,21 @@ begin
       raise exception 'Check the profile phone number.' using errcode = 'PT422';
     end if;
     fields := fields || jsonb_build_object(phone_key, normalized_phone);
+    if normalized_phone is not null then
+      select * into conflicting_contact from public.contacts c where c.phone_e164=normalized_phone
+        and c.retired_at is null and (
+          (c.student_id is not null and (target_table <> 'students' or c.student_id is distinct from p_id))
+          or (c.parent_id is not null and (target_table <> 'parents' or c.parent_id is distinct from p_id))
+          or (c.staff_id is not null and (target_table <> 'staff' or c.staff_id is distinct from p_id))
+        ) limit 1 for share;
+      if found then
+        raise exception using message = format('This phone belongs to another profile. Review /%s/%s.',
+          case when conflicting_contact.student_id is not null then 'students'
+            when conflicting_contact.parent_id is not null then 'parents' else 'staff' end,
+          coalesce(conflicting_contact.student_id,conflicting_contact.parent_id,conflicting_contact.staff_id)),
+          errcode = 'PT422';
+      end if;
+    end if;
   end if;
   if not creating then
     execute format('select to_jsonb(p) from public.%I p where p.id = $1 for update', target_table)
@@ -272,20 +288,28 @@ begin
     'name', concat_ws(' ',student.first_name,student.last_name),
     'previousBilling',coalesce(s.billing_type::text,'Non-billable'),
     'updatedBilling',coalesce(proposed_billing::text,'Non-billable'),
-    'previousPriceBasis',case when not a.was_trial then private.admin_agent_future_price_basis(s,a.student_id) end,
-    'updatedPriceBasis',case when not a.was_trial then private.admin_agent_future_price_basis(
+    'previousEligibility',s.status='ACTIVE' and s.calendar_tombstone_until is null and s.billing_type is not null and not a.was_trial,
+    'updatedEligibility',projected.active and proposed_billing is not null and not a.was_trial,
+    'previousPriceBasis',case when s.status='ACTIVE' and s.calendar_tombstone_until is null and not a.was_trial
+      then private.admin_agent_future_price_basis(s,a.student_id) end,
+    'updatedPriceBasis',case when projected.active and not a.was_trial then private.admin_agent_future_price_basis(
       jsonb_populate_record(s, jsonb_build_object('billing_type',proposed_billing,'subject_id',projected.subject_id)),a.student_id) end
   ) order by s.start_at,a.id),'[]') into retained_billing
     from public.sessions s join public.sessions_students a on a.session_id=s.id
       join public.students student on student.id=a.student_id
-      cross join lateral (select case when schedule->>'session_type'='HOMEWORK_HELP' then null::uuid
-        when not s.is_schedule_exception and exists (
+      cross join lateral (select not s.is_schedule_exception and exists (
           select 1 from jsonb_array_elements(plan->'occurrences') occurrence
           where (s.start_at,s.end_at)=((occurrence->>'start_at')::timestamptz,(occurrence->>'end_at')::timestamptz)
-        ) then (schedule->>'subject_id')::uuid
-        else s.subject_id end as subject_id) projected
-    where s.class_id=existing.id and s.status='ACTIVE' and s.deleted_at is null and s.calendar_tombstone_until is null
-      and (s.billing_type,s.subject_id) is distinct from (proposed_billing,projected.subject_id)
+        ) as applies) retained
+      cross join lateral (select
+        case when schedule->>'session_type'='HOMEWORK_HELP' then null::uuid
+          when retained.applies then (schedule->>'subject_id')::uuid else s.subject_id end as subject_id,
+        case when retained.applies then schedule->>'status'='ACTIVE'
+          else s.status='ACTIVE' and s.calendar_tombstone_until is null end as active
+      ) projected
+    where s.class_id=existing.id and s.deleted_at is null
+      and (s.billing_type,s.subject_id,s.status='ACTIVE' and s.calendar_tombstone_until is null)
+        is distinct from (proposed_billing,projected.subject_id,projected.active)
       and (s.start_at at time zone (schedule->>'timezone'))::date between
         coalesce((schedule->>'effective_from')::date,(schedule->>'start_date')::date) and (schedule->>'end_date')::date
       and not exists (select 1 from jsonb_array_elements(plan->'removals') removal
@@ -553,7 +577,7 @@ begin
     end if;
     timing_changed := (session.start_at,session.end_at) is distinct from (desired.start_at,desired.end_at);
     if changing and timing_changed and (p_properties->>'send_automated_texts')::boolean
-      and desired.type in ('TRIAL_SESSION','SUBSIDY_INTERVIEW') then
+      and (session.type in ('TRIAL_SESSION','SUBSIDY_INTERVIEW') or desired.type in ('TRIAL_SESSION','SUBSIDY_INTERVIEW')) then
       raise exception using message = format('Review automated confirmation recipients in Session Details at /sessions/%s, or choose to skip schedule-change texts.', session.id), errcode = 'PT422';
     end if;
     price_inputs_changed := timing_changed or
@@ -562,6 +586,7 @@ begin
     if changing then
       perform 1 from public.sessions_students a where a.session_id = session.id order by a.id for share;
       perform 1 from public.sessions_staff a where a.session_id = session.id order by a.id for share;
+      perform 1 from public.sessions_parents a where a.session_id = session.id order by a.id for share;
       select jsonb_build_object(
         'students', (select coalesce(jsonb_agg(jsonb_build_object('student', s.id, 'assignment', a.id,
           'name', concat_ws(' ',s.first_name,s.last_name),
@@ -572,6 +597,9 @@ begin
             then private.admin_agent_future_price_basis(desired,s.id) end
         ) order by a.id), '[]') from public.sessions_students a join public.students s on s.id=a.student_id
           where a.session_id=session.id),
+        'parents', (select coalesce(jsonb_agg(jsonb_build_object('parent', p.id,
+          'name',concat_ws(' ',p.first_name,p.last_name)) order by p.id),'[]')
+          from public.sessions_parents a join public.parents p on p.id=a.parent_id where a.session_id=session.id),
         'staff', (select coalesce(jsonb_agg(jsonb_build_object('staff', s.id, 'assignment',a.id,
           'name',concat_ws(' ',s.first_name,s.last_name),'role',a.type) order by a.id),'[]')
           from public.sessions_staff a join public.staff s on s.id=a.staff_id where a.session_id=session.id)
@@ -776,3 +804,48 @@ create function private.apply_admin_agent_write_operation(
 $$;
 
 revoke all on function private.apply_admin_agent_write_operation(uuid,text,uuid,bigint,jsonb) from public, anon, authenticated, service_role;
+
+-- Read default billing identity while it is locked against concurrent profile edits.
+CREATE OR REPLACE FUNCTION public.service_prepare_student_payment_customer(
+  p_student_id uuid, p_email text, p_name text
+)
+RETURNS TABLE (
+  stripe_customer_id text,
+  reservation_id uuid,
+  customer_email text,
+  customer_name text,
+  reserved_at timestamptz
+)
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
+DECLARE
+  v_customer_id text;
+  v_default_email text;
+  v_default_name text;
+BEGIN
+  -- Serialize preparation and completion for one student without holding a
+  -- database lock during the Stripe request.
+  SELECT s.email, concat_ws(' ',s.first_name,s.last_name)
+  INTO v_default_email, v_default_name
+  FROM public.students s WHERE s.id = p_student_id FOR NO KEY UPDATE;
+  IF NOT FOUND THEN
+    RETURN;
+  END IF;
+
+  SELECT b.stripe_customer_id INTO v_customer_id
+  FROM public.students_billing b WHERE b.student_id = p_student_id;
+  IF v_customer_id IS NOT NULL THEN
+    RETURN QUERY SELECT v_customer_id, NULL::uuid, NULL::text, NULL::text, NULL::timestamptz;
+    RETURN;
+  END IF;
+
+  INSERT INTO public.student_payment_customer_setups (student_id, email, name)
+  VALUES (p_student_id, coalesce(nullif(p_email,''),v_default_email),
+    coalesce(nullif(p_name,''),v_default_name))
+  ON CONFLICT (student_id) DO NOTHING;
+
+  RETURN QUERY SELECT NULL::text, s.id, s.email, s.name, s.created_at
+  FROM public.student_payment_customer_setups s WHERE s.student_id = p_student_id;
+END;
+$$;

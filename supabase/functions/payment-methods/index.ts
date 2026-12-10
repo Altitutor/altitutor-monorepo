@@ -299,7 +299,7 @@ serveWithSentry('payment-methods', async (req: Request, sentry) => {
     // Verify student exists
     const { data: targetStudent, error: targetStudentError } = await supabaseService
       .from('students')
-      .select('id, first_name, last_name, email')
+      .select('id')
       .eq('id', targetStudentId)
       .maybeSingle();
 
@@ -312,8 +312,8 @@ serveWithSentry('payment-methods', async (req: Request, sentry) => {
       const { data: reservation, error: prepareError } = await supabaseService
         .rpc('service_prepare_student_payment_customer', {
           p_student_id: targetStudentId,
-          p_email: email || targetStudent.email,
-          p_name: name || `${targetStudent.first_name} ${targetStudent.last_name}`,
+          p_email: email || '',
+          p_name: name || '',
         })
         .single<{
           stripe_customer_id: string | null;

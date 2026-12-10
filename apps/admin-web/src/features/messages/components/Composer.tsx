@@ -806,9 +806,13 @@ export function Composer({
                 availableSenders={groupChatId ? availableSenders.filter((sender) => sender.provider === 'IMESSAGE') : availableSenders}
                 selectedSenderId={selectedSenderId}
                 onSelectSender={(senderId) => {
+                  const selected = availableSenders.find(({ id }) => id === senderId);
+                  const destination = selected?.provider === 'TWILIO' && destinationAddress.includes('@')
+                    ? messagingAddresses?.phone ?? '' : destinationAddress;
                   setSelectedSenderId(senderId);
+                  setDestinationAddress(destination);
                   if (draft?.trim()) {
-                    onDraftChange?.(draft, { senderId, destinationAddress: destinationAddress || null });
+                    onDraftChange?.(draft, { senderId, destinationAddress: destination || null });
                   }
                 }}
                 canExpand={canExpand}

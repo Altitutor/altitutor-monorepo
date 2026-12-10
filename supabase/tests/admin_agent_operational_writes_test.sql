@@ -297,6 +297,19 @@ select is(pg_temp.decide('class late charge'),'applied','ordinary timetable appl
 select is(jsonb_array_length(p.domain_result->'billingAdjustmentIds'),1,
   'the timetable receipt tracks the durable charge')
 from public.admin_agent_write_proposals p where p.thread_id=md5('class late charge')::uuid;
+select ok(pg_temp.propose('class deactivate','change_admin_class','a5320000-0000-4000-8000-000000000054',(
+  select jsonb_set(properties,'{schedule,status}','"INACTIVE"') from public.admin_agent_write_proposals
+  where thread_id=md5('class late charge')::uuid
+)) is not null,'review a timetable change that deactivates a booked Session');
+select is(p.domain_review#>>'{retainedBilling,0,updatedEligibility}','false','show that the booked Session will become ineligible')
+from public.admin_agent_write_proposals p where p.thread_id=md5('class deactivate')::uuid;
+select is(pg_temp.decide('class deactivate'),'applied','save the status change while preserving the booking');
+select ok(pg_temp.propose('class reactivate','change_admin_class','a5320000-0000-4000-8000-000000000054',(
+  select properties from public.admin_agent_write_proposals where thread_id=md5('class late charge')::uuid
+)) is not null,'review reactivation of an occurrence with an existing booking');
+select is(p.domain_review#>>'{retainedBilling,0,updatedEligibility}','true','show restored billing eligibility for the retained booking')
+from public.admin_agent_write_proposals p where p.thread_id=md5('class reactivate')::uuid;
+select is(pg_temp.decide('class reactivate'),'applied','save the reviewed reactivation');
 select ok(pg_temp.propose('class remove staff','remove_admin_class_staff','a5320000-0000-4000-8000-000000000020',
   jsonb_build_object('staff_id','a5320000-0000-4000-8000-000000000001','effective_date',current_date+11)) is not null,
   'prepare a date-bound end to a Class staff assignment');
@@ -415,6 +428,10 @@ select is(pg_temp.decide('trial edit'),'applied','save the reviewed edit using t
 select throws_ok($$select pg_temp.propose('trial edit with texts','change_admin_session','a5320000-0000-4000-8000-000000000051',
   jsonb_build_object('session',jsonb_build_object('end_at',now()+interval '30 days 3 hours'),'send_automated_texts',true))$$,
   'PT422',null,'text-enabled specialised timing changes go to Session Details while the owner decision is pending');
+select throws_ok($$select pg_temp.propose('retype trial with texts','change_admin_session','a5320000-0000-4000-8000-000000000051',
+  jsonb_build_object('session',jsonb_build_object('type','ADMIN_MEETING','end_at',now()+interval '30 days 3 hours'),
+    'send_automated_texts',true))$$,
+  'PT422',null,'retyping the occurrence cannot bypass the specialised pre-write handoff');
 
 reset role;
 insert into public.students_billing(student_id,stripe_customer_id)
@@ -427,6 +444,14 @@ select ok(pg_temp.propose('linked billing school','change_admin_student',
   (select student_id from absence_billing_cases where state='open'),'{"profile":{"school":"Fictional Secondary"}}') is not null,
   'an ordinary Student profile edit remains available when a billing customer exists');
 select is(pg_temp.decide('linked billing school'),'applied','ordinary fields of the linked Student save normally');
+
+set local role service_role;
+select is(snapshot.customer_name,'Fictional New Student','payment setup reads the current default identity while holding the profile lock')
+from public.service_prepare_student_payment_customer(
+  (select result_id from public.admin_agent_write_proposals where thread_id=md5('student create')::uuid),
+  '', ''
+) snapshot;
+set local role authenticated;
 
 select ok(pg_temp.propose('late enrolment','enrol_admin_student','20000000-0000-0000-0000-000000000001',
   jsonb_build_object('student_id',(select student_id from absence_billing_cases where state='open'),

@@ -102,7 +102,7 @@ export async function proposeAgentWrite(client: AdminClient, scope: {
 const labels: Record<string, string> = {
   assigned_to: 'Assignee', issue_id: 'Issue', project_id: 'Project',
   project_lead_id: 'Project lead', member_ids: 'Project members', due_date: 'Due date',
-  target_id: 'Linked record', is_tutor_documentation: 'Visible to tutors',
+  target_id: 'Linked record', is_tutor_documentation: 'Visible to tutors', newValue: 'Value',
 };
 const referenceKinds: Record<string, string> = {
   assigned_to: 'staff', project_lead_id: 'staff', member_ids: 'staff',
@@ -243,7 +243,9 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
       ...session,
       ...Object.fromEntries(Object.entries(review).filter(([key, entry]) =>
         !['href', 'title', 'cells', 'folderId', 'previousValue', 'profile', 'previousProfile', 'previousSession',
-          'schemaRevision', 'gridRevision', 'recordVersion', 'sessionVersion'].includes(key) && entry !== null)),
+          'schemaRevision', 'gridRevision', 'recordVersion', 'sessionVersion', 'newValue'].includes(key) && entry !== null)),
+      ...(row.tool_name === 'change_admin_database' && domainObject.safeParse(properties.operation).data?.type === 'set-cell'
+        ? { newValue: review.newValue ?? null } : {}),
       ...Object.fromEntries(cellReview?.map(({ row, column, after }) => [columnLabel(column) + row, after]) ?? []),
     } : properties;
     const before = review ? {
