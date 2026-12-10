@@ -133,3 +133,21 @@ it('queues a follow-up until the previous turn has completed', async () => {
   expect(chat.sendMessage).toHaveBeenCalledTimes(2);
   expect(screen.queryByRole('list', { name: 'Queued messages' })).not.toBeInTheDocument();
 });
+
+it('keeps the queue in order when another message is added after stopping', () => {
+  render(view(first));
+  const send = screen.getByRole('button', { name: 'Send test message' });
+  fireEvent.click(send);
+  fireEvent.click(send);
+  const chat = mockChats[0];
+  const message: AgentChatMessage = { id: 'stopped', role: 'assistant', parts: [] };
+  act(() => chat.options.onFinish?.({
+    message, messages: [staff, message], isAbort: true, isDisconnect: false, isError: false, finishReason: undefined,
+  }));
+  fireEvent.click(send);
+  expect(chat.sendMessage).toHaveBeenCalledTimes(1);
+  expect(screen.getAllByRole('listitem')).toHaveLength(2);
+  fireEvent.click(screen.getByRole('button', { name: 'Send next queued message' }));
+  expect(chat.sendMessage).toHaveBeenCalledTimes(2);
+  expect(screen.getAllByRole('listitem')).toHaveLength(1);
+});

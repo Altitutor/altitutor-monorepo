@@ -85,7 +85,7 @@ export function AdminChat({
   const { messages, status, stop, error } = useChat({ chat });
   const retry = session?.retry;
   useEffect(() => {
-    if (retry) setDraft(retry.document ?? textDocument(retry.text));
+    if (retry) setDraft((draft) => draft ?? retry.document ?? textDocument(retry.text));
   }, [retry]);
 
   const refreshApproval = useRef<string | undefined>(undefined);
@@ -322,7 +322,7 @@ export function AdminChat({
                 <Button size="sm" variant="outline" onClick={updateArchive} disabled={changing}>Restore chat</Button>
               </div>
             ) : awaitingApproval ? <p className="text-sm text-muted-foreground">Approve or decline the proposed action to continue.</p>
-              : <AgentComposer document={draft} onChange={setDraft} onSubmit={submit} busy={busy || Boolean(session?.running)} onStop={() => void stop()}
+              : <AgentComposer document={draft} onChange={setDraft} onSubmit={submit} busy={busy || Boolean(session?.running)} onStop={() => void stop()} hasQueuedMessages={Boolean(session?.queue.length)}
               modelPicker={!started && !busy ? { models, value: model, reasoning, onReasoningChange: setReasoning, onChange: (id) => {
                 setModel(id);
                 setReasoning(id === defaultModel?.id ? modelDefault : null);

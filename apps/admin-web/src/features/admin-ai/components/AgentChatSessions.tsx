@@ -158,7 +158,7 @@ function useSessions() {
   }) {
     const { id } = chat;
     const previous = current.current.get(id);
-    if (previous?.running) {
+    if (previous && (previous.running || previous.queue.length)) {
       if (previous.queue.length >= MAX_QUEUED_PROMPTS) return false;
       save(id, { ...previous, queue: [...previous.queue, { ...prompt, id: ++nextPromptId.current }] });
       return true;

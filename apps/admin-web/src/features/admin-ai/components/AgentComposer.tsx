@@ -13,6 +13,7 @@ export function AgentComposer({
   onSubmit,
   onStop,
   busy,
+  hasQueuedMessages,
   modelPicker,
 }: {
   document: JSONContent | null;
@@ -20,6 +21,7 @@ export function AgentComposer({
   onSubmit: (document: JSONContent) => void;
   onStop: () => void;
   busy: boolean;
+  hasQueuedMessages: boolean;
   modelPicker?: { models: AgentModelOption[]; value: string; onChange: (id: string) => void; reasoning: AgentReasoningEffort | null; onReasoningChange: (effort: AgentReasoningEffort | null) => void };
 }) {
   const [modelSearch, setModelSearch] = useState('');
@@ -34,6 +36,7 @@ export function AgentComposer({
   const text = parsed.success ? readComposer(parsed.data).text : '';
   const selectedModel = modelPicker?.models.find(({ id }) => id === modelPicker.value);
   const canSend = Boolean(text) && text.length <= 4000;
+  const sendLabel = busy || hasQueuedMessages ? 'Queue message' : 'Send';
   return (
     <form className="rounded-2xl border bg-background p-2 shadow-sm focus-within:ring-1 focus-within:ring-ring" onSubmit={(event) => {
       event.preventDefault();
@@ -100,8 +103,8 @@ export function AgentComposer({
         {busy && (
           <Button size="icon" variant="outline" type="button" onClick={onStop} aria-label="Stop"><Square className="size-3 fill-current" /></Button>
         )}
-        <Button size="icon" type="submit" disabled={!canSend} aria-label={busy ? 'Queue message' : 'Send'}
-          title={busy ? 'Queue message (⌘/Ctrl + Enter)' : 'Send (⌘/Ctrl + Enter)'}><ArrowUp className="size-4" /></Button>
+        <Button size="icon" type="submit" disabled={!canSend} aria-label={sendLabel}
+          title={`${sendLabel} (⌘/Ctrl + Enter)`}><ArrowUp className="size-4" /></Button>
       </div>
     </form>
   );
