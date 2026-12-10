@@ -598,15 +598,18 @@ export const classesApi = {
     type AssignmentRow = { class_id: string; staff: Tables<'staff'> | null };
     
     try {
-      // Get class ids for the staff member (where unassigned_at IS NULL)
+      const currentTime = new Date().toISOString();
+      const endAfterCurrentTime = `unassigned_at.is.null,unassigned_at.gt.${currentTime}`;
+      // Get classes where this Staff member's coverage is effective.
       const { data: assignmentData, error: assignmentError } = await supabase
         .from('classes_staff')
         .select('class_id')
         .eq('staff_id', staffId)
-        .is('unassigned_at', null);
+        .lte('assigned_at', currentTime)
+        .or(endAfterCurrentTime);
       if (assignmentError) throw assignmentError;
       const assignmentRows: Array<{ class_id: string }> = (assignmentData ?? []) as Array<{ class_id: string }>;
-      const classIds = assignmentRows.map((r) => r.class_id);
+      const classIds = [...new Set(assignmentRows.map((r) => r.class_id))];
       if (!classIds.length) {
         return { classes: [], classSubjects: {}, classStudents: {}, classStaff: {} };
       }
@@ -618,7 +621,8 @@ export const classesApi = {
           id, subject_id, day_of_week, start_time, end_time, status, room,
           subject_details:subjects(*)
         `)
-        .in('id', classIds);
+        .in('id', classIds)
+        .is('deleted_at', null);
       if (classesError) throw classesError;
 
       // Enrollments for those classes (current and future enrollments)
@@ -636,7 +640,7 @@ export const classesApi = {
         .or(`unenrolled_at.is.null,unenrolled_at.gt.${new Date().toISOString()}`);
       if (enrollmentsError) throw enrollmentsError;
 
-      // Staff for those classes (where unassigned_at IS NULL)
+      // Staff whose coverage is effective in those classes.
       const { data: assignmentsData, error: assignmentsError } = await supabase
         .from('classes_staff')
         .select(`
@@ -644,7 +648,8 @@ export const classesApi = {
           staff:staff!class_assignments_staff_id_fkey(*)
         `)
         .in('class_id', classIds)
-        .is('unassigned_at', null);
+        .lte('assigned_at', currentTime)
+        .or(endAfterCurrentTime);
       if (assignmentsError) throw assignmentsError;
 
       // Transform
@@ -1208,6 +1213,9 @@ export const classesApi = {
     currentStaffId?: string,
     startAt = new Date(),
   ): Promise<Tables<'classes_staff'>> => {
+    if (startAt.getTime() > Date.now()) {
+      throw new Error('Future Class Staff starts are paused while Tutor access is reviewed.');
+    }
     try {
       const supabase = (getSupabaseClient() as SupabaseClient<Database>);
       

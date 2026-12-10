@@ -86,13 +86,13 @@ export function AssignStaffModal({
     ),
     enabled: isOpen && step >= 2 && assignmentClassIds.length > 0,
   });
-  const assignmentDates = useMemo(() => Array.from(new Set(
-    (upcomingSessions ?? []).flatMap((session) => session.start_at ? [adelaideCalendarDate(new Date(session.start_at))] : []),
-  )).slice(0, 16), [upcomingSessions]);
-  const availableDate = assignmentDate >= today && assignmentDates.includes(assignmentDate);
+  const assignmentDates = useMemo(() => Array.from(new Set([
+    today,
+    ...(upcomingSessions ?? []).flatMap((session) => session.start_at ? [adelaideCalendarDate(new Date(session.start_at))] : []),
+  ])).slice(0, 16), [today, upcomingSessions]);
   useEffect(() => {
-    if (step === 2 && !availableDate) setAssignmentDate(assignmentDates[0] ?? '');
-  }, [assignmentDates, availableDate, step]);
+    if (step === 2 && !assignmentDate) setAssignmentDate(today);
+  }, [assignmentDate, today, step]);
 
   // Check conflicts
   const {
@@ -200,7 +200,7 @@ export function AssignStaffModal({
   const canProceed =
     step === 1
       ? (context === 'staff' && selectedClassIds.length > 0) || (context === 'class' && selectedStaffIds.length > 0)
-      : !sessionsUnavailable && availableDate;
+      : assignmentDate === today;
 
   const stepDescription =
     step === 1 ? 'Choose Class or Staff' : step === 2 ? 'Choose Date' : 'Summary & Confirm';
@@ -307,6 +307,7 @@ export function AssignStaffModal({
               assignmentDate={assignmentDate}
               onDateChange={setAssignmentDate}
               assignmentDates={assignmentDates}
+              today={today}
               upcomingSessions={upcomingSessions ?? []}
               sessionsUnavailable={sessionsUnavailable}
               sessionsLoading={sessionsLoading}

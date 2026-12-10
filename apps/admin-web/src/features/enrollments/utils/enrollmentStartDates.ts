@@ -1,4 +1,3 @@
-import { BUSINESS_TIMEZONE, schedulingDayBounds } from '@altitutor/shared';
 import { formatDate } from '@/shared/utils';
 
 const ADELAIDE_TIME_ZONE = 'Australia/Adelaide';
@@ -13,9 +12,7 @@ export function adelaideCalendarDate(instant: Date): string {
 }
 
 export function upcomingStaffAssignmentStart(date: string, now = new Date()): Date | null {
-  if (!date || date < adelaideCalendarDate(now)) return null;
-  const start = Date.parse(schedulingDayBounds(date, BUSINESS_TIMEZONE).start);
-  return new Date(Math.max(start, now.getTime()));
+  return date === adelaideCalendarDate(now) ? now : null;
 }
 
 function sessionDateLabel(date: string): string {

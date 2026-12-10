@@ -38,8 +38,8 @@ it('still offers the latest past session when every session has already started'
   expect(options.map((option) => option.value)).toEqual(['2026-10-22']);
 });
 
-it('starts same-day staffing now and future staffing at Adelaide midnight', () => {
+it('starts same-day staffing now and holds other dates', () => {
   expect(upcomingStaffAssignmentStart('2026-10-23', now)).toEqual(now);
   expect(upcomingStaffAssignmentStart('2026-10-22', now)).toBeNull();
-  expect(upcomingStaffAssignmentStart('2026-10-24', now)?.toISOString()).toBe('2026-10-23T13:30:00.000Z');
+  expect(upcomingStaffAssignmentStart('2026-10-24', now)).toBeNull();
 });

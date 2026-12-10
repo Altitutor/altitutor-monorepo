@@ -1339,6 +1339,15 @@ select ok(pg_temp.propose('remove priced assignment','remove_admin_session_stude
 select ok(jsonb_typeof(domain_review->'removedPriceBasis')='object','removal shows the charge estimate from the reviewed rate')
 from public.admin_agent_write_proposals where thread_id=md5('remove priced assignment')::uuid;
 select is(pg_temp.decide('remove priced assignment'),'applied','the reviewed future eligibility is removed');
+select is(domain_result->>'billing','Saved. Removed the Student assignment and its future billing eligibility. Zero invoice adjustments.',
+  'the saved removal receipt records its actual future billing effect')
+from public.admin_agent_write_proposals where thread_id=md5('remove priced assignment')::uuid;
+select ok(pg_temp.propose('add future priced assignment','add_admin_session_student','a5320000-0000-4000-8000-000000000130',
+  '{"person_id":"10000000-0000-0000-0000-000000000010"}') is not null,'review a fresh, eligible future Student placement');
+select is(pg_temp.decide('add future priced assignment'),'applied','apply the reviewed future Student placement');
+select is(domain_result->>'billing','Saved. This assignment is eligible for future billing.',
+  'the saved addition receipt records future eligibility beyond the approval preview')
+from public.admin_agent_write_proposals where thread_id=md5('add future priced assignment')::uuid;
 select is((select count(*) from public.invoice_items where sessions_students_id='a5320000-0000-4000-8000-000000000131'),
   0::bigint,'removing estimated future billing creates no invoice line');
 
@@ -1406,6 +1415,8 @@ union all
 select 'a5320000-0000-4000-8000-000000000146','CLASS',id,subject_id,
   now()+interval '210 days',now()+interval '210 days 1 hour','ACTIVE'
 from public.classes where id='a5320000-0000-4000-8000-000000000095';
+delete from public.sessions_students where session_id='a5320000-0000-4000-8000-000000000130'
+  and student_id='10000000-0000-0000-0000-000000000010';
 insert into public.sessions_students(id,session_id,student_id,planned_absence,absence_billing_treatment)
 values ('a5320000-0000-4000-8000-000000000144','a5320000-0000-4000-8000-000000000143','10000000-0000-0000-0000-000000000010',false,null),
        ('a5320000-0000-4000-8000-000000000142','a5320000-0000-4000-8000-000000000130','10000000-0000-0000-0000-000000000010',true,'credit');
@@ -1429,5 +1440,53 @@ select throws_ok($$select pg_temp.propose('detach credit awaiting settlement','l
   'the existing pending credit on the detached replacement is surfaced before approval');
 select is((select count(*) from public.sessions_students where session_id='a5320000-0000-4000-8000-000000000146'),
   0::bigint,'the pending former credit handoff creates no new Session assignment');
+
+reset role;
+insert into public.classes(id,subject_id,day_of_week,start_time,end_time,status,session_type,session_start_date,session_end_date)
+select 'a5320000-0000-4000-8000-000000000150',subject_id,1,'10:00','11:00','ACTIVE','CLASS',current_date-1,current_date+2
+from public.classes where id='20000000-0000-0000-0000-000000000001';
+insert into public.staff(id,first_name,last_name,role,status)
+values ('a5320000-0000-4000-8000-000000000153','Fictional','Same-day Add','TUTOR','ACTIVE'),
+       ('a5320000-0000-4000-8000-000000000154','Fictional','Same-day End','TUTOR','ACTIVE'),
+       ('a5320000-0000-4000-8000-000000000155','Fictional','Search Future End','TUTOR','ACTIVE');
+insert into public.sessions(id,type,class_id,subject_id,start_at,end_at,status)
+select fixture.id,'CLASS',c.id,c.subject_id,fixture.start_at,fixture.end_at,'ACTIVE'
+from public.classes c cross join (values
+  ('a5320000-0000-4000-8000-000000000151'::uuid,
+    least(now()-interval '2 microseconds',greatest(now()-interval '2 hours', date_trunc('day',now(),'Australia/Adelaide'))),
+    now()-interval '1 microsecond'),
+  ('a5320000-0000-4000-8000-000000000152',now()+interval '2 hours',now()+interval '3 hours')
+) fixture(id,start_at,end_at)
+where c.id='a5320000-0000-4000-8000-000000000150';
+insert into public.classes_staff(id,class_id,staff_id,assigned_at,unassigned_at,assigned_by)
+values ('a5320000-0000-4000-8000-000000000156','a5320000-0000-4000-8000-000000000150',
+    'a5320000-0000-4000-8000-000000000154',now()-interval '1 day',null,'00000000-0000-0000-0000-000000000001'),
+  ('a5320000-0000-4000-8000-000000000157','a5320000-0000-4000-8000-000000000150',
+    'a5320000-0000-4000-8000-000000000155',now()-interval '1 day',now()+interval '1 day','00000000-0000-0000-0000-000000000001');
+set local role authenticated;
+select is(public.search_classes_admin(p_staff_ids=>array['a5320000-0000-4000-8000-000000000155'::uuid])->>'total',
+  '1','Class search retains Staff with a future effective end');
+select is(public.search_classes_admin(p_staff_ids=>array['a5320000-0000-4000-8000-000000000155'::uuid])#>>
+  '{classStaff,a5320000-0000-4000-8000-000000000150,1,id}',
+  'a5320000-0000-4000-8000-000000000155','Class relationship payload also retains the future-ended Staff member');
+select ok(pg_temp.propose('today Staff add','add_admin_class_staff','a5320000-0000-4000-8000-000000000150',
+  jsonb_build_object('staff_id','a5320000-0000-4000-8000-000000000153','effective_date',(now() at time zone 'Australia/Adelaide')::date)) is not null,
+  'review Staff coverage starting now instead of the elapsed start of today');
+select is(jsonb_array_length(domain_review->'affectedSessions'),1,'only the upcoming occurrence appears in the Staff addition review')
+from public.admin_agent_write_proposals where thread_id=md5('today Staff add')::uuid;
+select is(pg_temp.decide('today Staff add'),'applied','save same-day Staff coverage at the approval instant');
+select is((select session_id from public.sessions_staff where staff_id='a5320000-0000-4000-8000-000000000153'),
+  'a5320000-0000-4000-8000-000000000152'::uuid,'the elapsed Session does not gain staffing');
+select ok(pg_temp.propose('today Staff end','remove_admin_class_staff','a5320000-0000-4000-8000-000000000150',
+  jsonb_build_object('staff_id','a5320000-0000-4000-8000-000000000154','effective_date',(now() at time zone 'Australia/Adelaide')::date)) is not null,
+  'review ending Staff coverage from approval instead of midnight');
+select is(jsonb_array_length(domain_review->'affectedSessions'),1,'only the upcoming occurrence appears in the Staff removal review')
+from public.admin_agent_write_proposals where thread_id=md5('today Staff end')::uuid;
+select is(pg_temp.decide('today Staff end'),'applied','save same-day Staff end using the native propagation');
+select is((select session_id from public.sessions_staff where staff_id='a5320000-0000-4000-8000-000000000154'),
+  'a5320000-0000-4000-8000-000000000151'::uuid,'the elapsed Session keeps its historical staffing');
+update public.classes_staff set unassigned_at=now() where id='a5320000-0000-4000-8000-000000000157';
+select is(public.search_classes_admin(p_staff_ids=>array['a5320000-0000-4000-8000-000000000155'::uuid])->>'total',
+  '0','the scheduled Staff assignment leaves Class search at its effective end');
 select * from finish();
 rollback;

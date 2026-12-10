@@ -16,6 +16,7 @@ interface AssignStaffStep2SelectDateProps {
   assignmentDate: string;
   onDateChange: (date: string) => void;
   assignmentDates: string[];
+  today: string;
   upcomingSessions: Tables<'sessions'>[];
   sessionsUnavailable: boolean;
   sessionsLoading: boolean;
@@ -37,6 +38,7 @@ export function AssignStaffStep2SelectDate({
   assignmentDate,
   onDateChange,
   assignmentDates,
+  today,
   upcomingSessions,
   sessionsUnavailable,
   sessionsLoading,
@@ -50,8 +52,8 @@ export function AssignStaffStep2SelectDate({
 }: AssignStaffStep2SelectDateProps) {
   const futureSessionDates = useMemo(() => assignmentDates.map((date) => ({
     value: date,
-    label: formatDate(new Date(`${date}T12:00:00`)),
-  })), [assignmentDates]);
+    label: date === today ? 'Start now' : formatDate(new Date(`${date}T12:00:00`)),
+  })), [assignmentDates, today]);
 
   // Staff display for card
   const staffLabel = context === 'staff'
@@ -93,33 +95,32 @@ export function AssignStaffStep2SelectDate({
           </span>{' '}
           starting on{' '}
           <span className="inline-flex items-center">
-            {futureSessionDates.length > 0 ? (
-              <SessionSelect<{ value: string; label: string }>
-                items={futureSessionDates}
-                value={futureSessionDates.find((d) => d.value === assignmentDate) ?? null}
-                onValueChange={(item) => item && onDateChange(item.value)}
-                getItemLabel={(d) => d.label}
-                getItemId={(d) => d.value}
-                placeholder="Select session date"
-                triggerClassName={cn(
-                  "h-8 text-sm font-semibold w-auto min-w-[180px]",
-                  isDateChosen
-                    ? "bg-primary/10 text-primary border-primary/20"
-                    : "bg-muted-foreground/10 text-muted-foreground border-muted-foreground/20"
-                )}
-              />
-            ) : (
-              <span className="px-2 py-1 rounded-md bg-muted-foreground/10 text-muted-foreground border border-muted-foreground/20 text-sm font-semibold">
-                {sessionsLoading ? 'Loading Sessions' : sessionsUnavailable ? 'Could not load Sessions' : 'No upcoming Sessions'}
-              </span>
-            )}
+            <SessionSelect<{ value: string; label: string }>
+              items={futureSessionDates}
+              value={futureSessionDates.find((d) => d.value === assignmentDate) ?? null}
+              onValueChange={(item) => item && onDateChange(item.value)}
+              getItemLabel={(d) => d.label}
+              getItemId={(d) => d.value}
+              placeholder="Select session date"
+              triggerClassName={cn(
+                "h-8 text-sm font-semibold w-auto min-w-[180px]",
+                isDateChosen
+                  ? "bg-primary/10 text-primary border-primary/20"
+                  : "bg-muted-foreground/10 text-muted-foreground border-muted-foreground/20"
+              )}
+            />
           </span>
         </p>
-        {futureSessionDates.length > 0 && (
-          <p className="text-xs text-muted-foreground">
-            Staff will be assigned to upcoming Sessions on or after this date
+        <p className="text-xs text-muted-foreground">
+          {assignmentDate > today
+            ? 'Future starts are paused while Tutor access is reviewed. Choose Start now for current coverage.'
+            : 'Start now applies to upcoming Sessions.'}
+        </p>
+        {sessionsLoading || sessionsUnavailable ? (
+          <p className="text-xs text-muted-foreground" role="status">
+            {sessionsLoading ? 'Loading upcoming Sessions' : 'Could not load upcoming Sessions'}
           </p>
-        )}
+        ) : null}
       </div>
 
       {/* Week Calendar */}

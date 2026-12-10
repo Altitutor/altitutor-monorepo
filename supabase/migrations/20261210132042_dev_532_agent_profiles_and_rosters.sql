@@ -983,13 +983,24 @@ BEGIN
 END;
 $$;
 
+-- Apply today's coverage from the approval instant. Later dates retain
+-- their Adelaide midnight boundary, and Session effects are reviewed again.
+create function private.admin_agent_class_staff_cutoff(requested_date date)
+returns timestamptz language sql stable set search_path = '' as $$
+  select case when requested_date=(now() at time zone 'Australia/Adelaide')::date then now()
+    else requested_date::timestamp at time zone 'Australia/Adelaide' end;
+$$;
+revoke all on function private.admin_agent_class_staff_cutoff(date) from public, anon, authenticated, service_role;
+
 create function private.admin_agent_class_staff_review(p_tool text, p_class_id uuid, p_properties jsonb)
 returns jsonb language plpgsql set search_path = '' as $$
 declare
   class public.classes;
   person public.staff;
   assigned public.classes_staff;
-  effective timestamptz := (p_properties->>'effective_date')::date::timestamp at time zone 'Australia/Adelaide';
+  requested_date date := (p_properties->>'effective_date')::date;
+  today date := (now() at time zone 'Australia/Adelaide')::date;
+  effective timestamptz := private.admin_agent_class_staff_cutoff(requested_date);
   removing boolean := p_tool = 'remove_admin_class_staff';
   changes_coverage boolean;
   affected jsonb;
@@ -1002,15 +1013,17 @@ begin
   if not found or (not removing and person.status <> 'ACTIVE') then
     raise exception 'The Staff member is unavailable.' using errcode = 'PT422';
   end if;
-  if effective is null or (effective at time zone 'Australia/Adelaide')::date < (now() at time zone 'Australia/Adelaide')::date then
+  if requested_date is null or requested_date < today then
     raise exception 'Choose a current or future Adelaide date.' using errcode = 'PT422';
   end if;
   perform 1 from public.classes_staff where class_id=class.id and staff_id=person.id order by id for update;
   select * into assigned from public.classes_staff where class_id = class.id and staff_id = person.id
     and (removing or unassigned_at is null or unassigned_at > effective)
-    order by case when removing and unassigned_at=effective then 0
+    order by case when removing and requested_date>today and unassigned_at=effective then 0
       when assigned_at<=effective and (unassigned_at is null or unassigned_at>effective) then 1
-      when assigned_at>effective then 2 else 3 end,
+      when removing and requested_date=today and unassigned_at<=effective
+        and (unassigned_at at time zone 'Australia/Adelaide')::date=today then 2
+      when assigned_at>effective then 3 else 4 end,
       case when assigned_at>effective then assigned_at end, assigned_at desc limit 1 for update;
   if not removing and assigned.assigned_at > effective then
     raise exception 'An existing Class Staff assignment overlaps this start. Review the start date in the Class workflow.' using errcode='PT422';
@@ -1018,12 +1031,14 @@ begin
   if removing and assigned.id is not null and effective <= assigned.assigned_at then
     raise exception 'The assignment end must follow its start. Review the Class Staff record.' using errcode = 'PT422';
   end if;
-  if removing and assigned.unassigned_at is not null and effective is distinct from assigned.unassigned_at then
+  if removing and assigned.unassigned_at is not null and effective is distinct from assigned.unassigned_at
+    and not (requested_date=today and assigned.unassigned_at<=effective
+      and (assigned.unassigned_at at time zone 'Australia/Adelaide')::date=today) then
     raise exception using message = format('This Staff assignment already has a scheduled end. Review the correction at /classes/%s.',class.id), errcode='PT422';
   end if;
   changes_coverage := (not removing and assigned.id is null)
     or (removing and assigned.id is not null and assigned.unassigned_at is null);
-  if not removing and changes_coverage and effective>now() then
+  if not removing and changes_coverage and requested_date>today then
     raise exception using message=format('Use Class staffing at /classes/%s to review this future assignment and its Tutor access.',class.id),
       errcode='PT422';
   end if;
@@ -1073,6 +1088,7 @@ begin
   return jsonb_build_object('title',coalesce(class.short_name,class.long_name,'Class'),'href','/classes/' || class.id,
     'staff',concat_ws(' ',person.first_name,person.last_name),'currentAssignment',assigned.id,'assigned_at',assigned.assigned_at,'unassigned_at',assigned.unassigned_at,
     'alreadyCurrent', not changes_coverage,
+    'effectiveTiming',case when changes_coverage and requested_date=today then 'Effective when approved today' end,
     'notifications',case when changes_coverage
       then 'Normal in-app and mobile push assignment notifications may be sent to this Staff member.' end,
     'affectedSessions',affected);
@@ -1380,11 +1396,12 @@ declare
   record_id uuid := coalesce(p_target,p_request);
   result jsonb;
   summary text;
+  billing_status text;
   assignment_id uuid;
   adjustment_ids uuid[] := '{}';
   route text := '/sessions/';
   participant uuid := (p_properties->>'person_id')::uuid;
-  effective_at timestamptz := (p_properties->>'effective_date')::date::timestamp at time zone 'Australia/Adelaide';
+  effective_at timestamptz := private.admin_agent_class_staff_cutoff((p_properties->>'effective_date')::date);
   patch jsonb := p_properties->'session';
   session public.sessions;
 begin
@@ -1433,6 +1450,9 @@ begin
     when 'add_admin_session_student', 'remove_admin_session_student', 'add_admin_session_staff', 'remove_admin_session_staff' then
       if p_review->'alreadyCurrent' = 'true'::jsonb then
         summary := 'The Session already has the requested assignment state.';
+        if p_tool in ('add_admin_session_student','remove_admin_session_student') then
+          billing_status := 'The Session already has the requested assignment state. Zero new billing adjustments.';
+        end if;
         if p_tool = 'add_admin_session_staff' and p_review->>'existingRole' is distinct from p_properties->>'role' then
           summary := 'The Staff member already has an assignment with a different role. Review it in Session Details.';
         end if;
@@ -1441,8 +1461,18 @@ begin
           values(p_request,p_target,participant,actor) returning id into assignment_id;
         adjustment_ids := array(select id from public.session_billing_adjustments
           where sessions_students_id = assignment_id and reason_category = 'late_enrolment' order by id);
+        if cardinality(adjustment_ids)=0 then
+          select case when not public.session_student_is_chargeable(assignment_id) then
+            'Saved. This assignment is ineligible for current billing.'
+            when s.start_at>now() then 'Saved. This assignment is eligible for future billing.'
+            else 'Saved. This assignment is eligible for billing. Zero adjustments are queued for this action.'
+            end into billing_status from public.sessions s where s.id=p_target;
+        end if;
       elsif p_tool = 'remove_admin_session_student' then
         delete from public.sessions_students where id = (p_review->>'assignment')::uuid returning id into assignment_id;
+        billing_status := case when jsonb_typeof(p_review->'removedPriceBasis')='object'
+          then 'Saved. Removed the Student assignment and its future billing eligibility. Zero invoice adjustments.'
+          else 'Saved. Removed the Student assignment. Zero invoice adjustments.' end;
       elsif p_tool = 'add_admin_session_staff' then
         insert into public.sessions_staff(id,session_id,staff_id,type,created_by)
           values(p_request,p_target,participant,p_properties->>'role',actor) returning id into assignment_id;
@@ -1453,7 +1483,8 @@ begin
       raise exception 'Unknown schedule or roster operation' using errcode='22023';
   end case;
   return jsonb_build_object('record',jsonb_build_object('id', record_id), 'href', route || record_id,
-    'operationalResult', result, 'assignment', assignment_id, 'summary', summary, 'billingAdjustmentIds', adjustment_ids);
+    'operationalResult', result, 'assignment', assignment_id, 'summary', summary,
+    'billing', billing_status, 'billingAdjustmentIds', adjustment_ids);
 end;
 $$;
 revoke all on function private.apply_admin_agent_schedule_or_roster(uuid,text,uuid,jsonb,jsonb) from public, anon, authenticated, service_role;
