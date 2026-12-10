@@ -93,11 +93,14 @@ type SessionDetailsTabProps = {
     swappedStaffName?: string;
   }) => void;
   onLogSession?: () => void;
-  onAddStudentToSession?: () => void;
-  onAddStaffToSession?: () => void;
+  existingStudentIds: string[];
+  existingStaffIds: string[];
+  onAddStudentToSession?: (student: Tables<'students'>) => Promise<void>;
+  onAddStaffToSession?: (staff: Tables<'staff'>) => Promise<void>;
+  addingParticipant?: 'Student' | 'Staff' | 'Parent';
   onRemoveStudentFromSession?: (studentId: string, studentName: string) => void;
   onRemoveStaffFromSession?: (staffId: string, staffName: string) => void;
-  /** Non-class sessions: inline add instead of modal */
+  /** Non-class sessions use the existing Meetings participant search defaults. */
   meetingMode?: boolean;
   /** Admin meetings only manage staff attendance/details. */
   adminMeetingMode?: boolean;
@@ -105,8 +108,6 @@ type SessionDetailsTabProps = {
     parent: Tables<'parents'>;
     sessionsParentsId: string;
   }>;
-  onMeetingAddStudent?: (student: Tables<'students'>) => Promise<void>;
-  onMeetingAddStaff?: (staff: Tables<'staff'>) => Promise<void>;
   onMeetingAddParent?: (parent: Tables<'parents'>) => Promise<void>;
   onRemoveParentFromSession?: (parentId: string, parentName: string) => void;
   /** Edit mode: when true, show edit form instead of view */
@@ -143,15 +144,16 @@ export function SessionDetailsTab({
   onUndoLogAbsenceStudent,
   onUndoLogAbsenceStaff,
   onLogSession: _onLogSession,
+  existingStudentIds,
+  existingStaffIds,
   onAddStudentToSession,
   onAddStaffToSession,
+  addingParticipant,
   onRemoveStudentFromSession,
   onRemoveStaffFromSession,
   meetingMode = false,
   adminMeetingMode = false,
   parentsData = [],
-  onMeetingAddStudent,
-  onMeetingAddStaff,
   onMeetingAddParent,
   onRemoveParentFromSession,
   dayNavigation,
@@ -163,6 +165,7 @@ export function SessionDetailsTab({
 }: SessionDetailsTabProps) {
   const timezones = useCalendarTimezones(Boolean(session));
   const { toast } = useToast();
+  const classPickerScope = meetingMode ? undefined : 'class-session';
 
   const allowAbsenceLogging = Boolean(session?.class_id || session?.admin_shift_id);
   const isCheckInSession = session?.type === 'CHECK_IN';
@@ -244,20 +247,16 @@ export function SessionDetailsTab({
             <div className="flex items-center justify-between gap-3 mb-4">
               <h3 id="students" className="text-lg font-semibold">Students ({studentsData.length})</h3>
               <div className="flex flex-wrap justify-end gap-2">
-                {meetingMode && onMeetingAddStudent ? (
+                {onAddStudentToSession && (
                   <MeetingEntitySearchAdd
                     kind="student"
                     placeholder="Search students…"
-                    existingIds={studentsData.map((d) => d.student.id)}
-                    onPick={onMeetingAddStudent}
+                    existingIds={existingStudentIds}
+                    onPick={onAddStudentToSession}
                     disabled={isUpdating}
+                    scope={classPickerScope}
+                    saving={!meetingMode && addingParticipant === 'Student'}
                   />
-                ) : (
-                  onAddStudentToSession && (
-                    <Button size="sm" variant="outline" onClick={onAddStudentToSession}>
-                      + Add student
-                    </Button>
-                  )
                 )}
               </div>
             </div>
@@ -454,20 +453,16 @@ export function SessionDetailsTab({
         <div className="flex items-center justify-between gap-3 mb-4">
           <h3 id="staff" className="text-lg font-semibold">Staff ({staffData.length})</h3>
           <div className="flex flex-wrap justify-end gap-2">
-            {meetingMode && onMeetingAddStaff ? (
+            {onAddStaffToSession && (
               <MeetingEntitySearchAdd
                 kind="staff"
                 placeholder="Search staff…"
-                existingIds={staffData.map((d) => d.staff.id)}
-                onPick={onMeetingAddStaff}
+                existingIds={existingStaffIds}
+                onPick={onAddStaffToSession}
                 disabled={isUpdating}
+                scope={classPickerScope}
+                saving={!meetingMode && addingParticipant === 'Staff'}
               />
-            ) : (
-              onAddStaffToSession && (
-                <Button size="sm" variant="outline" onClick={onAddStaffToSession}>
-                  + Add staff
-                </Button>
-              )
             )}
           </div>
         </div>

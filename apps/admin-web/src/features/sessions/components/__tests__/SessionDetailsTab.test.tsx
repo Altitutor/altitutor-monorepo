@@ -5,6 +5,15 @@ import { SessionDetailsTab } from '../SessionDetailsTab';
 import { renderWithProviders } from '@/shared/test-utils';
 import type { Tables } from '@altitutor/shared';
 import type { SessionDetailsSession } from '../../types';
+import { staffApi } from '@/features/staff/api/staff';
+import { studentsApi } from '@/features/students/api/students';
+
+jest.mock('@/features/staff/api/staff', () => ({
+  staffApi: { listMinimal: jest.fn(), searchForAbsence: jest.fn() },
+}));
+jest.mock('@/features/students/api/students', () => ({
+  studentsApi: { listMinimal: jest.fn() },
+}));
 
 jest.mock('@altitutor/ui/hooks/use-calendar-timezone', () => ({
   ...jest.requireActual('@altitutor/ui/hooks/use-calendar-timezone'),
@@ -14,6 +23,15 @@ jest.mock('@altitutor/ui/hooks/use-calendar-timezone', () => ({
     venueTimezone: 'Australia/Adelaide',
   }),
 }));
+
+beforeAll(() => {
+  global.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+  Element.prototype.scrollIntoView = jest.fn();
+});
 
 function renderComponent(overrides: Partial<React.ComponentProps<typeof SessionDetailsTab>> = {}) {
   const onAddStudentToSession = jest.fn();
@@ -28,6 +46,7 @@ function renderComponent(overrides: Partial<React.ComponentProps<typeof SessionD
       session={
         {
           id: 'session-1',
+          type: 'CLASS',
           start_at: '2026-01-01T00:00:00.000Z',
           end_at: '2026-01-01T01:00:00.000Z',
           class_id: 'class-1',
@@ -81,6 +100,8 @@ function renderComponent(overrides: Partial<React.ComponentProps<typeof SessionD
           plannedAbsence: false,
         },
       ]}
+      existingStudentIds={['student-extra', 'student-normal']}
+      existingStaffIds={['staff-1']}
       tutorLog={null}
       allTopics={[]}
       sessionId="session-1"
@@ -183,15 +204,75 @@ describe('SessionDetailsTab', () => {
     expect(screen.getByText('Mathematics')).toBeInTheDocument();
   });
 
-  it('renders add buttons and fires callbacks', async () => {
+  it('adds Class Session students and trial staff through the inline picker', async () => {
     const user = userEvent.setup();
+    const student = { id: 'student-trial', first_name: 'Ari', last_name: 'Fictional', status: 'TRIAL' };
+    const staff = { id: 'staff-trial', first_name: 'Sam', last_name: 'Fictional', status: 'TRIAL' };
+    jest.mocked(studentsApi.listMinimal).mockResolvedValue({
+      students: [student, { id: 'student-normal', first_name: 'Normal', last_name: 'Student' }] as Awaited<ReturnType<typeof studentsApi.listMinimal>>['students'],
+      total: 2,
+    });
+    jest.mocked(staffApi.listMinimal).mockResolvedValue({
+      staff: [staff] as Awaited<ReturnType<typeof staffApi.listMinimal>>['staff'],
+      total: 1,
+    });
     const { onAddStudentToSession, onAddStaffToSession } = renderComponent();
 
-    await user.click(screen.getByRole('button', { name: /add student/i }));
-    await user.click(screen.getByRole('button', { name: /add staff/i }));
+    const studentTrigger = screen.getByRole('button', { name: 'Add to this session (student)' });
+    expect(studentTrigger).toHaveTextContent('Add to this session');
+    studentTrigger.focus();
+    await user.keyboard('{Enter}');
+    expect(await screen.findByPlaceholderText('Search students…')).toHaveFocus();
+    await screen.findByRole('option', { name: 'Ari Fictional' });
+    expect(screen.queryByRole('option', { name: 'Normal Student' })).not.toBeInTheDocument();
+    await user.keyboard('{Enter}');
+    expect(onAddStudentToSession).toHaveBeenCalledWith(student);
 
-    expect(onAddStudentToSession).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole('button', { name: 'Add to this session (staff)' }));
+    await user.click(await screen.findByRole('option', { name: 'Sam Fictional' }));
+    expect(onAddStaffToSession).toHaveBeenCalledWith(staff);
+    expect(staffApi.listMinimal).toHaveBeenCalledWith(expect.objectContaining({ statuses: ['ACTIVE', 'TRIAL'] }));
+  });
+
+  it('uses the existing active staff search in Meetings', async () => {
+    jest.mocked(staffApi.searchForAbsence).mockResolvedValue({ staff: [], total: 0 });
+    renderComponent({ meetingMode: true });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Add staff' }));
+    expect(await screen.findByText('No matches')).toBeInTheDocument();
+    expect(staffApi.searchForAbsence).toHaveBeenCalledWith({ search: '', page: 0, pageSize: 20 });
+  });
+
+  it('keeps the Class Session search open to retry an unsuccessful save', async () => {
+    const user = userEvent.setup();
+    const staff = { id: 'staff-trial', first_name: 'Sam', last_name: 'Fictional', status: 'TRIAL' };
+    jest.mocked(staffApi.listMinimal).mockResolvedValue({
+      staff: [staff] as Awaited<ReturnType<typeof staffApi.listMinimal>>['staff'],
+      total: 1,
+    });
+    let rejectSave!: (reason: Error) => void;
+    const onAddStaffToSession = jest.fn().mockImplementationOnce(() => new Promise<void>((_, reject) => {
+      rejectSave = reject;
+    })).mockResolvedValue(undefined);
+    renderComponent({ onAddStaffToSession });
+
+    const trigger = screen.getByRole('button', { name: 'Add to this session (staff)' });
+    await user.click(trigger);
+    const search = screen.getByPlaceholderText('Search staff…');
+    await user.type(search, 'Sam Fictional');
+    await waitFor(() => expect(staffApi.listMinimal).toHaveBeenCalledWith(expect.objectContaining({
+      search: 'Sam Fictional',
+    })));
+    await screen.findByRole('option', { name: 'Sam Fictional' });
+    await user.keyboard('{Enter}{Enter}');
     expect(onAddStaffToSession).toHaveBeenCalledTimes(1);
+    expect(search).toHaveFocus();
+    rejectSave(new Error('Save failed'));
+    await waitFor(() => expect(screen.getByRole('option', { name: 'Sam Fictional' })).toHaveAttribute('aria-disabled', 'false'));
+    expect(search).toHaveValue('Sam Fictional');
+    await user.keyboard('{Enter}');
+    expect(onAddStaffToSession).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(trigger).toHaveFocus());
   });
 
   it('shows remove from session only for extra students', async () => {
