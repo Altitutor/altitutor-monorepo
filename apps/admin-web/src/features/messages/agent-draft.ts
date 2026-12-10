@@ -19,6 +19,12 @@ export function matchesAgentDraftRecipient(expected: AgentDraftRecipient, contac
     expected.parentId === contact.parent_id && expected.staffId === contact.staff_id;
 }
 
+const agentDraftSenderRoute = z.object({
+  provider: z.enum(['IMESSAGE', 'TWILIO']),
+  address: z.string().min(1),
+});
+export type AgentDraftSenderRoute = z.infer<typeof agentDraftSenderRoute>;
+
 export const agentMessageDraft = z.object({
   id: z.guid(),
   actor: z.guid(),
@@ -26,6 +32,7 @@ export const agentMessageDraft = z.object({
   contactId: z.guid().nullable(),
   recipient: draftRecipient.nullable(),
   senderId: z.guid(),
+  senderRoute: agentDraftSenderRoute,
   destinationAddress: z.string().nullable(),
   body: z.string().trim().min(1).max(4000),
   expiresAt: z.number(),

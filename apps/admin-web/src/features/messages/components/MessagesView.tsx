@@ -260,13 +260,15 @@ export function MessagesView() {
       }));
       if (existing?.trim() && (existing !== readyDraft.body || recipientChanged ||
         routing?.senderId !== readyDraft.senderId || routing.destinationAddress !== readyDraft.destinationAddress ||
-        routing.conversationId !== readyDraft.conversationId)) {
+        routing.conversationId !== readyDraft.conversationId ||
+        routing.senderRoute?.provider !== readyDraft.senderRoute.provider ||
+        routing.senderRoute?.address !== readyDraft.senderRoute.address)) {
         setDraftConflict(true);
         return;
       }
       storage.importAgentDraft(draftKey, readyDraft.actor, readyDraft.body, {
         senderId: readyDraft.senderId, destinationAddress: readyDraft.destinationAddress,
-        recipient: readyDraft.recipient ?? undefined, conversationId: readyDraft.conversationId,
+        recipient: readyDraft.recipient ?? undefined, conversationId: readyDraft.conversationId, senderRoute: readyDraft.senderRoute,
       });
       setAgentDraft(null);
     });
@@ -288,7 +290,7 @@ export function MessagesView() {
       } else if (recipientMatches) {
         storage.importAgentDraft(draftKey, readyDraft.actor, readyDraft.body, {
           senderId: readyDraft.senderId, destinationAddress: readyDraft.destinationAddress,
-          recipient: readyDraft.recipient ?? undefined, conversationId: readyDraft.conversationId,
+          recipient: readyDraft.recipient ?? undefined, conversationId: readyDraft.conversationId, senderRoute: readyDraft.senderRoute,
         });
       } else {
         setDraftError('The recipient changed. Ask Alti Agent to prepare a fresh draft.');

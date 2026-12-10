@@ -1639,8 +1639,11 @@ from public.contacts c cross join lateral (select id from public.owned_numbers w
 where c.student_id='a5320000-0000-4000-8000-000000000163';
 create temp table draft_recipient_fixture as
 select jsonb_build_object('contactId',contact_id,'studentId','a5320000-0000-4000-8000-000000000163','parentId',null,'staffId',null) recipient,
-  jsonb_build_object('conversation_id',id,'body','Owned fictional draft queue fixture','to_number_e164','+61491570198') message
-from public.conversations where id='a5320000-0000-4000-8000-000000000164';
+  jsonb_build_object('conversation_id',conversation.id,'body','Owned fictional draft queue fixture','to_number_e164','+61491570198',
+    'sender_route',jsonb_build_object('provider',sender.provider,'address',
+      case when sender.sender_type='ALPHANUMERIC' then sender.alphanumeric_sender_id else sender.phone_e164 end)) message
+from public.conversations conversation join public.owned_numbers sender on sender.id=conversation.owned_number_id
+where conversation.id='a5320000-0000-4000-8000-000000000164';
 grant select on draft_recipient_fixture to authenticated;
 set local role authenticated;
 select is((select public.queue_admin_agent_draft_text(recipient,message,'00000000-0000-0000-0000-000000000001',
@@ -1679,6 +1682,21 @@ select is((select public.queue_admin_agent_draft_text(recipient,message,'0000000
   'a5320000-0000-4000-8000-000000000168'::uuid,'a committed receipt still recovers after the conversation closes');
 update public.conversations set status='OPEN' where id='a5320000-0000-4000-8000-000000000164';
 reset role;
+create temp table original_agent_sender as select sender.*
+from public.owned_numbers sender join public.conversations c on c.owned_number_id=sender.id
+where c.id='a5320000-0000-4000-8000-000000000164';
+update public.owned_numbers set
+  phone_e164=case when sender_type is distinct from 'ALPHANUMERIC' then '+61491570195' else phone_e164 end,
+  alphanumeric_sender_id=case when sender_type='ALPHANUMERIC' then 'NEWALIAS' else alphanumeric_sender_id end
+where id=(select id from original_agent_sender);
+set local role service_role;
+set local request.jwt.claims = '{"role":"service_role"}';
+select throws_ok($$select public.claim_automation_message_send('a5320000-0000-4000-8000-000000000176','+61491570198')$$,
+  'P0001','The reviewed recipient changed or opted out. Review the recipient before sending.',
+  'Twilio refuses a changed address under the same reviewed sender ID');
+reset role;
+update public.owned_numbers sender set phone_e164=fixture.phone_e164,alphanumeric_sender_id=fixture.alphanumeric_sender_id
+from original_agent_sender fixture where sender.id=fixture.id;
 set local role service_role;
 set local request.jwt.claims = '{"role":"service_role"}';
 select is(public.claim_automation_message_send('a5320000-0000-4000-8000-000000000176','+61491570198')->>'dispatch',
@@ -1779,6 +1797,21 @@ select throws_ok($$select pg_temp.propose('add Student to a future Tutor Session
 ), '{"person_id":"a5320000-0000-4000-8000-000000000182"}')$$,
   'PT422','Adding this Student would expose their Session before scheduled Staff coverage starts. Review Class staffing at /classes/a5320000-0000-4000-8000-000000000054.',
   'a direct Student add holds the already propagated future Tutor access');
+reset role;
+update public.sessions set start_at=now()+interval '5 minutes',end_at=now()+interval '1 hour 5 minutes'
+where id=(
+  select s.id from public.sessions s join public.sessions_staff a on a.session_id=s.id
+  where s.class_id='a5320000-0000-4000-8000-000000000054' and a.staff_id='00000000-0000-0000-0000-000000000012'
+    and s.status='ACTIVE' and s.calendar_tombstone_until is null order by s.start_at limit 1
+);
+set local role authenticated;
+select throws_ok($$select pg_temp.propose('add Student to a retimed future Tutor Session','add_admin_session_student',(
+  select s.id from public.sessions s join public.sessions_staff a on a.session_id=s.id
+  where s.class_id='a5320000-0000-4000-8000-000000000054' and a.staff_id='00000000-0000-0000-0000-000000000012'
+    and s.status='ACTIVE' and s.calendar_tombstone_until is null order by s.start_at limit 1
+), '{"person_id":"a5320000-0000-4000-8000-000000000182"}')$$,
+  'PT422','Adding this Student would expose their Session before scheduled Staff coverage starts. Review Class staffing at /classes/a5320000-0000-4000-8000-000000000054.',
+  'an earlier-retimed Session still has its legacy future Tutor grant');
 reset role;
 insert into public.classes(id,subject_id,day_of_week,start_time,end_time,status,session_type,session_start_date,session_end_date)
 values ('a5320000-0000-4000-8000-000000000183','a5320000-0000-4000-8000-000000000167',1,'10:00','11:00',
@@ -2084,6 +2117,25 @@ select is((select a.created_by from public.session_billing_adjustments a join pr
   '00000000-0000-0000-0000-000000000002'::uuid,'the first unclaimed credit takes the fresh approval actor');
 select is((select a.reason_category from public.session_billing_adjustments a join prior_approved_credit p using(id)),
   'extended_absence','the fresh approved reason is attributed to the reopened credit');
+
+reset role;
+insert into public.sessions(id,type,subject_id,billing_type,start_at,end_at,status)
+values ('a5320000-0000-4000-8000-000000000499','DRAFTING','a5320000-0000-4000-8000-000000000167',
+  'DRAFTING',now()+interval '1 second',now()+interval '1 hour','ACTIVE');
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}';
+select throws_ok($$select pg_temp.propose('book after the cutoff','add_admin_session_student',
+  'a5320000-0000-4000-8000-000000000499','{"person_id":"a5320000-0000-4000-8000-000000000182"}')$$,
+  'PT422','This new booking is after the overnight billing cutoff and before Session start. Review billing in AdminWeb at /sessions/a5320000-0000-4000-8000-000000000499.',
+  'a billable Session booking in the uncovered interval hands off before proposal');
+select is((select count(*) from public.sessions_students where session_id='a5320000-0000-4000-8000-000000000499'),
+  0::bigint,'the billing cutoff handoff writes no assignment');
+select is((public.assign_admin_class_staff_now('a5320000-0000-4000-8000-000000000183',
+  '00000000-0000-0000-0000-000000000010')).assigned_at, now(),'ordinary Start now is stamped by the database');
+select is((public.assign_admin_class_staff_now('a5320000-0000-4000-8000-000000000183',
+  '00000000-0000-0000-0000-000000000010')).assigned_by, '00000000-0000-0000-0000-000000000001'::uuid,
+  'the ordinary Start now retry keeps its original authenticated attribution');
+reset role;
 
 select * from finish();
 rollback;

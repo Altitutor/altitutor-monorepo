@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import type { SendMessageInput } from '../api/mutations';
-import type { AgentDraftRecipient } from '../agent-draft';
+import type { AgentDraftRecipient, AgentDraftSenderRoute } from '../agent-draft';
 import type { ConversationSelection } from '../types';
 import { useAuthStore } from '@/shared/lib/supabase/auth';
 
@@ -14,6 +14,7 @@ export type DraftRouting = {
   senderId: string;
   destinationAddress: string | null;
   recipient?: AgentDraftRecipient;
+  senderRoute?: AgentDraftSenderRoute;
   conversationId?: string;
   agentActor?: string;
 };
@@ -125,6 +126,7 @@ export const useMessagingUiStore = create<MessagingUiState>()(
             ...routing,
             ...(previous?.agentActor && {
               agentActor: previous.agentActor, recipient: previous.recipient, conversationId: previous.conversationId,
+              senderRoute: previous.senderRoute,
             }),
           };
           return { drafts: { ...state.drafts, [key]: text }, draftRouting };

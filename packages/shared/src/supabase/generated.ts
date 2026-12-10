@@ -48841,6 +48841,27 @@ export type Database = {
         }
         Returns: undefined
       }
+      assign_admin_class_staff_now: {
+        Args: { p_class: string; p_staff: string }
+        Returns: {
+          assigned_at: string
+          assigned_by: string | null
+          class_id: string
+          created_at: string | null
+          created_by: string | null
+          id: string
+          staff_id: string
+          unassigned_at: string | null
+          unassigned_by: string | null
+          updated_at: string | null
+        }
+        SetofOptions: {
+          from: "*"
+          to: "classes_staff"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
       assign_staff_to_booking: {
         Args: {
           p_available_staff_ids: string[]

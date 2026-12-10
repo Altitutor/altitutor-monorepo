@@ -790,8 +790,9 @@ begin
         'billingEffect', case when assigned.id is null and should_bill.late_charge
           then 'Queue a late-enrolment charge eligible for immediate processing'
           when assigned.id is null and should_bill.eligible then 'Eligible for future billing' end,
-        'estimatedPriceBasis', case when assigned.id is null and should_bill.eligible
-          then private.admin_agent_future_price_basis(proposed_session, s.id) end,
+        'estimatedPriceBasis', case when assigned.id is null and should_bill.eligible then coalesce(
+          private.admin_agent_require_late_booking_review(proposed_session.start_at,'/classes/' || existing.id),
+          private.admin_agent_future_price_basis(proposed_session,s.id)) end,
         'immediateBillingRoute',case when assigned.id is null and should_bill.late_charge
           then private.admin_agent_due_charge_review(proposed_session,s.id,prior_session.id is null) end
       ) order by s.id), '[]')
@@ -1394,6 +1395,9 @@ begin
     eligible_booking := case when student_assignment.id is not null then public.session_student_is_chargeable(student_assignment.id)
       else public.session_billing_obligation_is_chargeable(true,session.billing_type,student_was_trial,
         recorded_student_trial,recorded_student_attendance,false,null) end;
+    if adding and student_assignment.id is null and eligible_booking then
+      perform private.admin_agent_require_late_booking_review(session.start_at,'/sessions/' || session.id);
+    end if;
     if not adding and student_assignment.id is not null and (
       student_assignment.planned_absence or student_assignment.is_rescheduled or student_assignment.is_credited
       or exists (select 1 from public.sessions_students source where source.rescheduled_sessions_students_id = student_assignment.id)
@@ -1617,3 +1621,35 @@ end;
 $$;
 
 revoke all on function private.apply_admin_agent_write_operation(uuid,text,uuid,bigint,jsonb) from public, anon, authenticated, service_role;
+
+
+-- Ordinary Start now uses the database clock and native propagation trigger.
+create function public.assign_admin_class_staff_now(p_class uuid, p_staff uuid)
+returns public.classes_staff
+language plpgsql security invoker set search_path = '' as $$
+declare
+  actor uuid := public.current_staff_id();
+  starts timestamptz := now();
+  coverage public.classes_staff;
+begin
+  if actor is null or not (select public.is_adminstaff_active())
+    or nullif((select auth.jwt())->>'client_id','') is not null then
+    raise exception 'Active AdminWeb Staff required.' using errcode='42501';
+  end if;
+  perform 1 from public.classes where id=p_class for update;
+  if not found then raise exception 'Class not found.' using errcode='PT404'; end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_class::text || ':' || p_staff::text,0));
+  select * into coverage from public.classes_staff
+  where class_id=p_class and staff_id=p_staff and (unassigned_at is null or unassigned_at>starts)
+  order by assigned_at,id limit 1 for update;
+  if found then
+    if coverage.assigned_at<=starts and coverage.unassigned_at is null then return coverage; end if;
+    raise exception 'An existing assignment does not cover the requested start onward. Review it in Class staffing.' using errcode='PT422';
+  end if;
+  insert into public.classes_staff(id,class_id,staff_id,assigned_at,assigned_by)
+  values (gen_random_uuid(),p_class,p_staff,starts,actor) returning * into coverage;
+  return coverage;
+end;
+$$;
+revoke all on function public.assign_admin_class_staff_now(uuid,uuid) from public, anon, service_role;
+grant execute on function public.assign_admin_class_staff_now(uuid,uuid) to authenticated;

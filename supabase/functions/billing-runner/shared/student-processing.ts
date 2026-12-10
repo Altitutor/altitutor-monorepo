@@ -30,6 +30,7 @@ export interface ProcessStudentResult {
   invoiceId: string | null;
   error: string | null;
   customerEmailUnavailable?: true;
+  notificationNeedsReview?: true;
 }
 
 interface StudentSessionInput {
@@ -534,8 +535,9 @@ export async function processStudentInvoicing(
         // Send invoice email based on billing preferences
         const studentEmail = studentEmailById[studentId];
         const parentEmails = parentEmailsByStudent[studentId] || [];
-        if ((invoiceEmailToStudent || invoiceEmailToParents) &&
-          resolveInvoiceEmailRecipients(invoiceEmailToStudent, invoiceEmailToParents, studentEmail, parentEmails).length === 0) {
+        const recipients = resolveInvoiceEmailRecipients(invoiceEmailToStudent, invoiceEmailToParents, studentEmail, parentEmails);
+        let notificationNeedsReview = invoiceEmailToStudent || invoiceEmailToParents;
+        if (notificationNeedsReview && recipients.length === 0) {
           await warnInvoiceWithoutRecipients(supabase, dbInvoice.id);
         }
         if (resendApiKey || operationalMailboxConfigured()) {
@@ -551,6 +553,7 @@ export async function processStudentInvoicing(
               dbInvoice.id,
             );
 
+            if (recipients.length > 0) notificationNeedsReview = emailResult.sent.length !== recipients.length;
             if (emailResult.sent.length > 0) {
               console.log(
                 `${LOG_PREFIX} Sent invoice ${finalizedInvoice.id} emails to: ${emailResult.sent.join(', ')}`,
@@ -579,7 +582,11 @@ export async function processStudentInvoicing(
           );
         }
 
-        return { invoiceId: dbInvoice.id, error: null };
+        return {
+          invoiceId: dbInvoice.id,
+          error: null,
+          ...(notificationNeedsReview && { notificationNeedsReview: true as const }),
+        };
       } catch (e: unknown) {
         getStripeErrorDetails(e);
         console.error(

@@ -1211,7 +1211,7 @@ export const classesApi = {
   assignStaff: async (
     classId: string, 
     staffId: string, 
-    currentStaffId?: string,
+    _currentStaffId?: string,
     startAt = new Date(),
   ): Promise<Tables<'classes_staff'>> => {
     if (startAt.getTime() > Date.now()) {
@@ -1220,57 +1220,9 @@ export const classesApi = {
     try {
       const supabase = (getSupabaseClient() as SupabaseClient<Database>);
       
-      // Get current staff ID if not provided
-      let assignedBy = currentStaffId;
-      if (!assignedBy) {
-        const { data: userData } = await supabase.auth.getUser();
-        if (userData?.user) {
-          const { data: staffData } = await supabase
-            .from('staff')
-            .select('id')
-            .eq('user_id', userData.user.id)
-            .single();
-          if (staffData) {
-            assignedBy = staffData.id;
-          }
-        }
-      }
-      
-      const assignedAt = startAt.toISOString();
-      const readCoverage = () => supabase
-        .from('classes_staff')
-        .select('*')
-        .eq('class_id', classId)
-        .eq('staff_id', staffId)
-        .or(`unassigned_at.is.null,unassigned_at.gt.${assignedAt}`)
-        .order('assigned_at')
-        .limit(1)
-        .maybeSingle();
-      const confirmCoverage = (assignment: Tables<'classes_staff'>) => {
-        if (new Date(assignment.assigned_at) <= startAt && !assignment.unassigned_at) return assignment;
-        throw new Error('An existing assignment does not cover the requested start onward. Review it in Class staffing.');
-      };
-      const { data: existing, error: existingError } = await readCoverage();
-      if (existingError) throw existingError;
-      if (existing) return confirmCoverage(existing);
-
-      const payload: TablesInsert<'classes_staff'> = {
-        id: crypto.randomUUID(),
-        class_id: classId,
-        staff_id: staffId,
-        assigned_at: assignedAt,
-        assigned_by: assignedBy || null,
-      };
-      const { data, error } = await supabase
-        .from('classes_staff')
-        .insert(payload)
-        .select()
-        .single();
-      if (error?.code === '23505') {
-        const { data: current, error: currentError } = await readCoverage();
-        if (currentError) throw currentError;
-        if (current) return confirmCoverage(current);
-      }
+      const { data, error } = await supabase.rpc('assign_admin_class_staff_now', {
+        p_class: classId, p_staff: staffId,
+      });
       if (error) throw error;
       return data;
     } catch (error) {

@@ -12,7 +12,7 @@ import {
 } from '../utils/unreadQueryCache';
 import type { Database } from '@altitutor/shared';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { AgentDraftRecipient } from '../agent-draft';
+import type { AgentDraftRecipient, AgentDraftSenderRoute } from '../agent-draft';
 import { outboundMessageDestination } from '../utils/messagingHandle';
 
 export interface SendMessageInput {
@@ -24,6 +24,7 @@ export interface SendMessageInput {
   selectedSenderId: string;
   destinationAddress?: string | null;
   draftRecipient?: AgentDraftRecipient;
+  draftSenderRoute?: AgentDraftSenderRoute;
   draftActor?: string;
   resentFromMessageId?: string;
   scheduledAt?: string;
@@ -81,6 +82,7 @@ export function useSendMessage() {
           p_message: {
             body,
             sender_id: args.selectedSenderId,
+            sender_route: args.draftSenderRoute ?? null,
             to_number_e164: args.groupChatId ?? args.destinationAddress ?? null,
             conversation_id: conversationId ?? null,
             from_number_e164: routing?.fromNumber ?? null,
@@ -107,7 +109,7 @@ export function useSendMessage() {
           ...(incompleteCopy ? { linkCopyFailed: true } : {}) };
       };
       if (savedOriginal && (!args.linkCopyBody || savedCopy)) return recoverReceipt(savedOriginal);
-      if (draftActor && !args.conversationId) {
+      if (draftActor && (!args.conversationId || !args.draftSenderRoute)) {
         if (savedOriginal) return recoverReceipt(savedOriginal, true);
         throw new Error('The recipient changed. Ask Alti Agent to prepare a fresh draft.');
       }

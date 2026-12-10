@@ -59,6 +59,7 @@ function retryFixture() {
     routeChanged: false,
     persistedCharge: false,
     failCompletion: false,
+    notify: false,
   };
   const supabase = {
     rpc(name: string, args: Record<string, unknown>) {
@@ -90,7 +91,7 @@ function retryFixture() {
             studentId: invoice.student_id,
             studentEmail: 'fictional@example.test',
             parentEmails: [],
-            billing: null,
+            billing: state.notify ? { invoice_email_to_student: true } : null,
             credit: {
               invoice: invoice.id,
               invoiceStatus: invoice.status,
@@ -233,6 +234,7 @@ function retryFixture() {
         stripe,
         isStripeTestKey: true,
         isStripeLiveKey: false,
+        ...(state.notify ? { resendApiKey: 'fictional-delivery-fixture' } : {}),
       }),
   };
 }
@@ -271,6 +273,19 @@ describe('durable session credit retries', () => {
       expect(state.adjustment.last_error).toBe('Credit processed. Review the changed invoice notification route.');
     });
   }
+
+  it('settles the issued reviewed credit when its notification cannot be delivered', async () => {
+    const { state, run } = retryFixture();
+    state.adjustment.admin_agent_billing_review = { proposal: 'reviewed-proposal' };
+    state.error = null;
+    state.notify = true;
+    expect(await run()).toEqual({ claimed: 1, succeeded: 1, failed: 0 });
+    expect(state.adjustment.status).toBe('succeeded');
+    expect(state.adjustment.last_error).toBe('Credit processed. Review the invoice notification.');
+    expect(state.credits).toHaveLength(1);
+    expect((await run()).claimed).toBe(0);
+    expect(state.calls).toHaveLength(1);
+  });
 
   it('recovers the issued invoice from its durable line after a completion write failure', async () => {
     const { state, run } = retryFixture();

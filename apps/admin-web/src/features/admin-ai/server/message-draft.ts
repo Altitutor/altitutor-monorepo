@@ -26,8 +26,9 @@ export async function prepareMessageDraft(client: AdminClient, input: z.infer<ty
   }
   const senderId = input.senderId ?? conversation.owned_number_id;
   let conversationId = conversation.id;
-  const { data: sender } = await client.from('owned_numbers').select('id,provider').eq('id', senderId).maybeSingle();
-  if (!sender || !['IMESSAGE', 'TWILIO'].includes(sender.provider ?? '')) {
+  const { data: sender } = await client.from('owned_numbers').select('id,provider,sender_type,phone_e164,alphanumeric_sender_id').eq('id', senderId).maybeSingle();
+  const from = sender?.sender_type === 'ALPHANUMERIC' ? sender.alphanumeric_sender_id : sender?.phone_e164;
+  if (!from || (sender?.provider !== 'IMESSAGE' && sender?.provider !== 'TWILIO')) {
     return { error: 'Choose a permitted sender for this conversation.' };
   }
   let destinationAddress = null;
@@ -67,7 +68,8 @@ export async function prepareMessageDraft(client: AdminClient, input: z.infer<ty
   }
 
   const draft: AgentMessageDraft = {
-    id: randomUUID(), actor, conversationId, contactId, recipient, senderId, destinationAddress,
+    id: randomUUID(), actor, conversationId, contactId, recipient, senderId,
+    senderRoute: { provider: sender.provider, address: from }, destinationAddress,
     body: input.body, expiresAt: Date.now() + 10 * 60 * 1000,
   };
   const query = new URLSearchParams(contactId ? { contact: contactId, conversation: conversationId } : { group: conversationId });

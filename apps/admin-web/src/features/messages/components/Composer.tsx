@@ -433,12 +433,12 @@ export function Composer({
       contactId, onboarding, conversationId: draftActor ? reviewedConversation : conversationId,
       groupChatId, body, scheduledAt: sendAt, linkCopyBody,
       selectedSenderId, destinationAddress: address, draftRecipient: savedDraftRouting?.recipient,
-      draftActor, attachments: uploaded,
+      draftActor, draftSenderRoute: savedDraftRouting?.senderRoute, attachments: uploaded,
     };
     let requestIds: DraftSendAttempt['ids'] | undefined;
     if (sendAt || draftActor) {
       const fingerprint = JSON.stringify([scheduleRecipient, sendAt, selectedSenderId, address, body, linkCopyBody,
-        uploaded, onboarding, draftActor, savedDraftRouting?.recipient, reviewedConversation]);
+        uploaded, onboarding, draftActor, savedDraftRouting?.recipient, reviewedConversation, request.draftSenderRoute]);
       if (draftActor) {
         try {
           requestIds = prepareSendRequest?.(fingerprint, request);

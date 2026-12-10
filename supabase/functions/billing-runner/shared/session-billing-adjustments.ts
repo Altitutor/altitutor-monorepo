@@ -26,6 +26,7 @@ interface StoredCreditNoteCommand {
 
 class TerminalCreditNoteError extends Error {}
 class TerminalBillingReviewError extends Error {}
+class IssuedCreditNotificationError extends Error {}
 
 interface ReviewedCredit {
   invoice: string;
@@ -403,7 +404,7 @@ async function issueCreditNote(
     }
 
     if (failedRecipients.length > 0) {
-      throw new Error(
+      throw new IssuedCreditNotificationError(
         `Credit note ${creditNote.id} was created, but notification delivery failed for ${failedRecipients.length} recipient(s)`,
       );
     }
@@ -562,12 +563,18 @@ export async function processSessionBillingAdjustments(
         studentEmailById: { [reviewed.studentId]: reviewed.studentEmail ?? undefined },
       } : { billingByStudent, parentEmailsByStudent, studentEmailById };
 
+      let successNote: string | undefined;
       if (adjustment.kind === 'credit_note') {
-        await issueCreditNote(supabase, stripe, adjustment, reviewed?.credit ?? null, {
-          resendApiKey: options.resendApiKey,
-          onUncertainOutcome: options.onUncertainOutcome,
-          ...routing,
-        });
+        try {
+          await issueCreditNote(supabase, stripe, adjustment, reviewed?.credit ?? null, {
+            resendApiKey: options.resendApiKey,
+            onUncertainOutcome: options.onUncertainOutcome,
+            ...routing,
+          });
+        } catch (error) {
+          if (!reviewed || !(error instanceof IssuedCreditNotificationError)) throw error;
+          successNote = 'Credit processed. Review the invoice notification.';
+        }
       } else {
         const assignment = assignmentsById.get(adjustment.sessions_students_id);
         const session = reviewed?.session ?? (assignment ? sessionsById.get(assignment.session_id) : null);
@@ -617,9 +624,12 @@ export async function processSessionBillingAdjustments(
             invoiceResult.error ?? 'Charge adjustment created no invoice',
           );
         }
+        if (adjustment.admin_agent_billing_review && invoiceResult.notificationNeedsReview) {
+          successNote = 'Charge processed. Review the invoice notification.';
+        }
       }
 
-      await markSucceeded(supabase, adjustment.id);
+      await markSucceeded(supabase, adjustment.id, successNote);
       result.succeeded += 1;
     } catch (processingError) {
       await recordAdjustmentFailure(supabase, adjustment, processingError);

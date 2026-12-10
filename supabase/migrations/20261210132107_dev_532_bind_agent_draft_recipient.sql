@@ -13,8 +13,8 @@ returns uuid language plpgsql security invoker set search_path = '' as $$
 declare
   creator_id uuid := public.current_staff_id();
   recipient public.contacts;
-  sender_provider text;
-  sender_id uuid;
+  reviewed_sender public.owned_numbers;
+  sender_route jsonb;
   dispatch_recipient jsonb;
   draft_conversation_id uuid := (p_message->>'conversation_id')::uuid;
   destination text := p_message->>'to_number_e164';
@@ -41,6 +41,7 @@ begin
       expected_recipient := case when p_recipient is null
         then jsonb_build_object('groupChatId',destination,'senderId',expected_sender)
         else p_recipient || jsonb_build_object('senderId',expected_sender) end;
+      expected_recipient := expected_recipient || jsonb_build_object('senderRoute',p_message->'sender_route');
       if existing.created_by_staff_id is distinct from creator_id
         or (draft_conversation_id is not null and existing.conversation_id is distinct from draft_conversation_id)
         or existing.scheduled_at is distinct from p_scheduled_at
@@ -64,7 +65,7 @@ begin
     exit when dispatch_recipient is not null;
 
     if p_recipient is null then
-      select jsonb_build_object('groupChatId',c.group_chat_id,'senderId',sender.id) into dispatch_recipient
+      select sender.* into reviewed_sender
       from public.conversations c join public.owned_numbers sender on sender.id=c.owned_number_id
       where c.id=draft_conversation_id and c.status in ('OPEN','SNOOZED') and c.is_group_chat and c.group_chat_id=destination and sender.provider='IMESSAGE'
         and (p_message->>'sender_id' is null or sender.id=(p_message->>'sender_id')::uuid)
@@ -72,6 +73,7 @@ begin
       if not found then
         raise exception 'The recipient changed. Ask Alti Agent to prepare a fresh draft.' using errcode='PT409';
       end if;
+      dispatch_recipient := jsonb_build_object('groupChatId',destination,'senderId',reviewed_sender.id);
     else
       select * into recipient from public.contacts
       where id=(p_recipient->>'contactId')::uuid and retired_at is null and not is_opted_out for share;
@@ -79,18 +81,24 @@ begin
         'parentId',recipient.parent_id,'staffId',recipient.staff_id) is distinct from p_recipient then
         raise exception 'The recipient changed. Ask Alti Agent to prepare a fresh draft.' using errcode='PT409';
       end if;
-      select sender.provider, sender.id into sender_provider, sender_id from public.conversations conversation
+      select sender.* into reviewed_sender from public.conversations conversation
       join public.owned_numbers sender on sender.id=conversation.owned_number_id
       where conversation.id=draft_conversation_id and conversation.status in ('OPEN','SNOOZED')
         and conversation.contact_id=recipient.id and not conversation.is_group_chat
         and (p_message->>'sender_id' is null or sender.id=(p_message->>'sender_id')::uuid)
       for no key update of conversation for share of sender;
       if not found or (destination=recipient.phone_e164 or
-        (sender_provider='IMESSAGE' and lower(destination)=lower(btrim(recipient.email)))) is not true then
+        (reviewed_sender.provider='IMESSAGE' and lower(destination)=lower(btrim(recipient.email)))) is not true then
         raise exception 'The recipient changed. Ask Alti Agent to prepare a fresh draft.' using errcode='PT409';
       end if;
-      dispatch_recipient := p_recipient || jsonb_build_object('senderId',sender_id);
+      dispatch_recipient := p_recipient || jsonb_build_object('senderId',reviewed_sender.id);
     end if;
+    sender_route := jsonb_build_object('provider',reviewed_sender.provider,'address',
+      case when reviewed_sender.sender_type='ALPHANUMERIC' then reviewed_sender.alphanumeric_sender_id else reviewed_sender.phone_e164 end);
+    if sender_route->>'address' is null or sender_route is distinct from p_message->'sender_route' then
+      raise exception 'The recipient changed. Ask Alti Agent to prepare a fresh draft.' using errcode='PT409';
+    end if;
+    dispatch_recipient := dispatch_recipient || jsonb_build_object('senderRoute',sender_route);
     -- Check again after acquiring the native conversation lock.
   end loop;
 
@@ -129,13 +137,18 @@ declare current_recipient jsonb;
 begin
   if p_recipient is null then return true; end if;
   if p_recipient ? 'groupChatId' then
-    select jsonb_build_object('groupChatId',c.group_chat_id,'senderId',sender.id) into current_recipient
+    select jsonb_build_object('groupChatId',c.group_chat_id,'senderId',sender.id,'senderRoute',
+      jsonb_build_object('provider',sender.provider,'address',
+        case when sender.sender_type='ALPHANUMERIC' then sender.alphanumeric_sender_id else sender.phone_e164 end))
+    into current_recipient
     from public.conversations c join public.owned_numbers sender on sender.id=c.owned_number_id
     where c.id=p_conversation and c.status in ('OPEN','SNOOZED') and c.is_group_chat and c.group_chat_id=p_destination and sender.provider=p_provider;
     return found and p_recipient=current_recipient;
   end if;
   select jsonb_build_object('contactId',contact.id,'studentId',contact.student_id,
-    'parentId',contact.parent_id,'staffId',contact.staff_id,'senderId',sender.id)
+    'parentId',contact.parent_id,'staffId',contact.staff_id,'senderId',sender.id,'senderRoute',
+    jsonb_build_object('provider',sender.provider,'address',
+      case when sender.sender_type='ALPHANUMERIC' then sender.alphanumeric_sender_id else sender.phone_e164 end))
   into current_recipient
   from public.conversations conversation
   join public.contacts contact on contact.id=conversation.contact_id

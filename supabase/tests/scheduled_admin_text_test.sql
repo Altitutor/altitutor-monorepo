@@ -148,7 +148,7 @@ SET LOCAL ROLE authenticated;
 SET LOCAL request.jwt.claims = '{"role":"authenticated","sub":"00000000-0000-0000-0000-000000000001"}';
 SELECT is(public.queue_admin_agent_draft_text(
   '{"contactId":"f9600000-0000-4000-8000-000000000001","studentId":null,"parentId":null,"staffId":null}',
-  '{"conversation_id":"f9600000-0000-4000-8000-000000000004","body":"Reviewed scheduled draft","from_number_e164":"+61400996903","to_number_e164":"+61400996901"}',
+  '{"conversation_id":"f9600000-0000-4000-8000-000000000004","body":"Reviewed scheduled draft","sender_route":{"provider":"IMESSAGE","address":"+61400996903"},"from_number_e164":"+61400996903","to_number_e164":"+61400996901"}',
   '00000000-0000-0000-0000-000000000001',now()+interval '1 hour','f9600000-0000-4000-8000-000000000012'
 ), 'f9600000-0000-4000-8000-000000000012'::uuid, 'Save a fictional scheduled draft with its lead identity');
 RESET ROLE;
@@ -211,7 +211,7 @@ INSERT INTO public.messages (id, conversation_id, direction, status, body, to_nu
 VALUES
  ('f9600000-0000-4000-8000-000000000092','f9600000-0000-4000-8000-000000000091','OUTBOUND','QUEUED',
   'Approved Agent SMS awaiting first dispatch','+61400996902',
-  '{"contactId":"f9600000-0000-4000-8000-000000000002","studentId":null,"parentId":null,"staffId":null,"senderId":"f9600000-0000-4000-8000-000000000090"}'),
+  '{"contactId":"f9600000-0000-4000-8000-000000000002","studentId":null,"parentId":null,"staffId":null,"senderId":"f9600000-0000-4000-8000-000000000090","senderRoute":{"provider":"TWILIO","address":"+61400996904"}}'),
  ('f9600000-0000-4000-8000-000000000093','f9600000-0000-4000-8000-000000000091','OUTBOUND','QUEUED',
   'Ordinary SMS awaiting browser dispatch','+61400996902',null);
 DO $$ BEGIN PERFORM private.dispatch_scheduled_admin_texts(); END $$;

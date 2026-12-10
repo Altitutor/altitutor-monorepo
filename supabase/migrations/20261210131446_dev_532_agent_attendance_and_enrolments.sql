@@ -457,6 +457,21 @@ returns jsonb language sql set search_path = '' as $$
 $$;
 revoke all on function private.admin_agent_charge_snapshot(public.sessions,uuid) from public, anon, authenticated, service_role;
 
+-- The existing roster trigger waits for Session start, while the ordinary
+-- invoice run processes the day after its published nightly cutoff.
+create function private.admin_agent_require_late_booking_review(p_start timestamptz, p_href text)
+returns jsonb language plpgsql stable set search_path = '' as $$
+begin
+  if p_start>now() and private.session_billing_cutoff_at(p_start)<=now() then
+    raise exception using message=format(
+      'This new booking is after the overnight billing cutoff and before Session start. Review billing in AdminWeb at %s.',p_href),
+      errcode='PT422';
+  end if;
+  return null;
+end;
+$$;
+revoke all on function private.admin_agent_require_late_booking_review(timestamptz,text) from public, anon, authenticated, service_role;
+
 create function private.admin_agent_due_charge_review(
   p_session public.sessions, p_student uuid, p_materialize_session boolean default false
 )
@@ -725,7 +740,6 @@ begin
   join public.sessions_staff assigned on assigned.staff_id=coverage.staff_id
   join public.sessions session on session.id=assigned.session_id and session.class_id=coverage.class_id
   where coverage.class_id=p_class and session.id=any(p_sessions) and coverage.assigned_at>now()
-    and coverage.assigned_at<=session.start_at
   order by coverage.id,assigned.id for share of coverage,assigned;
   if found then
     raise exception using message=format(
@@ -864,7 +878,9 @@ begin
         when eligibility.billable and ss.id is null then 'Eligible for future billing'
         when eligibility.billable then 'Retain the existing assignment under its current billing rule'
         else 'Ineligible for billing under current attendance and absence treatment' end,
-      'futurePriceBasis', case when eligibility.billable then private.admin_agent_future_price_basis(s,student.id) end,
+      'futurePriceBasis', case when eligibility.billable then coalesce(
+        case when ss.id is null then private.admin_agent_require_late_booking_review(s.start_at,'/classes/' || class.id) end,
+        private.admin_agent_future_price_basis(s,student.id)) end,
       'immediateBillingRoute',case when eligibility.billable and ss.id is null and s.start_at <= now()
         then private.admin_agent_due_charge_review(s,student.id) end
       ) order by s.start_at, s.id), '[]')
