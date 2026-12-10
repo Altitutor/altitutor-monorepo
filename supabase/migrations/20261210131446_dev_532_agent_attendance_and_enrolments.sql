@@ -310,17 +310,21 @@ end;
 $$;
 revoke all on function private.admin_agent_future_price_basis(public.sessions,uuid) from public, anon, authenticated, service_role;
 
-create function private.admin_agent_reviewed_price_inputs(p_basis jsonb)
+-- Match the ordinary billing rate, subsidy cap and rounding while retaining the
+-- full price basis in the proposal for drift detection.
+create function private.admin_agent_reviewed_booking_charge(p_basis jsonb)
 returns jsonb language sql stable strict set search_path = '' as $$
-  select case when jsonb_typeof(p_basis)='object' then jsonb_build_object(
-    'duration', (p_basis#>>'{session,endAt}')::timestamptz - (p_basis#>>'{session,startAt}')::timestamptz,
-    'billingType',p_basis#>'{session,billingType}',
-    'pricing',p_basis->'pricing',
-    'overrides',p_basis->'pricingOverrides',
-    'subsidies',p_basis->'subsidies'
-  ) end;
+  select case when jsonb_typeof(p_basis) = 'object' then jsonb_build_object(
+    'billingDay', ((p_basis#>>'{session,startAt}')::timestamptz at time zone 'Australia/Adelaide')::date,
+    'amountCents', round(least(rate.hourly_cents, (p_basis#>>'{subsidies,0,price_cents}')::integer) *
+      extract(epoch from ((p_basis#>>'{session,endAt}')::timestamptz -
+        (p_basis#>>'{session,startAt}')::timestamptz)) / 3600),
+    'currency', lower(coalesce(p_basis#>>'{subsidies,0,currency}', rate.currency))
+  ) end
+  from (select coalesce(p_basis#>>'{pricingOverrides,0,hourly_rate_cents}',p_basis#>>'{pricing,0,hourly_rate_cents}')::integer hourly_cents,
+    coalesce(p_basis#>>'{pricingOverrides,0,currency}',p_basis#>>'{pricing,0,currency}') currency) rate;
 $$;
-revoke all on function private.admin_agent_reviewed_price_inputs(jsonb) from public, anon, authenticated, service_role;
+revoke all on function private.admin_agent_reviewed_booking_charge(jsonb) from public, anon, authenticated, service_role;
 
 create function private.admin_agent_unbilled_absence_charge(p_session public.sessions, p_student uuid)
 returns jsonb language sql set search_path = '' as $$

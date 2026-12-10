@@ -268,6 +268,31 @@ update public.classes_staff set staff_id='00000000-0000-0000-0000-000000000011'
 select is(pg_temp.decide('class roster drift'),'failed','replacing a person without changing the Class roster count invalidates approval');
 update public.classes_staff set staff_id='a5320000-0000-4000-8000-000000000001'
   where class_id='a5320000-0000-4000-8000-000000000020' and staff_id='00000000-0000-0000-0000-000000000011';
+insert into public.staff(id,first_name,last_name,role,status) values
+  ('a5320000-0000-4000-8000-000000000077','Fictional','Future Staff Assignment','TUTOR','ACTIVE');
+insert into public.sessions(id,type,start_at,end_at,status)
+select 'a5320000-0000-4000-8000-000000000078','ADMIN_MEETING',start_at,end_at,'ACTIVE'
+from public.sessions where class_id='a5320000-0000-4000-8000-000000000020' order by start_at limit 1;
+insert into public.sessions_staff(session_id,staff_id,type) values
+  ('a5320000-0000-4000-8000-000000000078','a5320000-0000-4000-8000-000000000077','MAIN_TUTOR');
+insert into public.classes_staff(id,class_id,staff_id,assigned_at,assigned_by)
+select 'a5320000-0000-4000-8000-000000000079','a5320000-0000-4000-8000-000000000020',
+  'a5320000-0000-4000-8000-000000000077',start_at+interval '1 day','00000000-0000-0000-0000-000000000001'
+from public.sessions where id='a5320000-0000-4000-8000-000000000078';
+select ok(pg_temp.propose('staff conflict before start','change_admin_class','a5320000-0000-4000-8000-000000000020',(
+  select properties from public.admin_agent_write_proposals where thread_id=md5('class update')::uuid
+)) is not null,'a peer Session before the Class Staff start does not conflict with the timetable');
+select is(pg_temp.decide('staff conflict before start'),'applied','apply the timetable using the effective coverage interval');
+select is(p.domain_result#>'{operationalResult,conflicts}','[]'::jsonb,
+  'the resulting schedule receipt reflects the effective conflict review')
+from public.admin_agent_write_proposals p where p.thread_id=md5('staff conflict before start')::uuid;
+update public.classes_staff set assigned_at=assigned_at-interval '2 days'
+where id='a5320000-0000-4000-8000-000000000079';
+select throws_ok($$select pg_temp.propose('staff conflict after start','change_admin_class','a5320000-0000-4000-8000-000000000020',(
+  select properties from public.admin_agent_write_proposals where thread_id=md5('class update')::uuid
+))$$,'PT422',null,'the same overlapping Session conflicts once the Class Staff assignment is effective');
+delete from public.classes_staff where id='a5320000-0000-4000-8000-000000000079';
+
 select ok(pg_temp.propose('custom schedule','create_admin_class',null,jsonb_build_object('schedule',jsonb_build_object(
   'class_id','a5320000-0000-4000-8000-000000000054','session_type','CLASS',
   'subject_id',(select subject_id from public.classes where id='20000000-0000-0000-0000-000000000001'),
@@ -360,7 +385,7 @@ select throws_ok($$select pg_temp.propose('ambiguous occurrence','change_admin_c
   select properties from public.admin_agent_write_proposals where thread_id=md5('class late charge')::uuid
 ))$$,'PT422',null,'an active occurrence and a matching tombstone cannot produce an ambiguous approval');
 select ok(pg_temp.propose('class remove staff','remove_admin_class_staff','a5320000-0000-4000-8000-000000000020',
-  jsonb_build_object('staff_id','a5320000-0000-4000-8000-000000000001','effective_date',current_date+11)) is not null,
+  jsonb_build_object('staff_id','a5320000-0000-4000-8000-000000000001','effective_date',current_date+13)) is not null,
   'prepare a date-bound end to a Class staff assignment');
 select is(pg_temp.decide('class remove staff'),'applied','end Class staffing through its ordinary propagation');
 select ok(pg_temp.propose('class staff active until end','add_admin_class_staff','a5320000-0000-4000-8000-000000000020',
@@ -369,6 +394,19 @@ select ok(pg_temp.propose('class staff active until end','add_admin_class_staff'
 select is(pg_temp.decide('class staff active until end'),'applied','the effective assignment needs no duplicate');
 select is((select count(*) from public.classes_staff where class_id='a5320000-0000-4000-8000-000000000020'
   and staff_id='a5320000-0000-4000-8000-000000000001'),1::bigint,'an overlapping Class Staff re-add leaves one assignment');
+
+select throws_ok($$select pg_temp.propose('staff scheduled end correction','remove_admin_class_staff','a5320000-0000-4000-8000-000000000020',
+  jsonb_build_object('staff_id','a5320000-0000-4000-8000-000000000001','effective_date',current_date+12))$$,
+  'PT422','This Staff assignment already has a scheduled end. Review the correction at /classes/a5320000-0000-4000-8000-000000000020.',
+  'changing an existing scheduled Staff end uses the Class workflow');
+select ok(pg_temp.propose('staff scheduled end retry','remove_admin_class_staff','a5320000-0000-4000-8000-000000000020',
+  jsonb_build_object('staff_id','a5320000-0000-4000-8000-000000000001','effective_date',current_date+13)) is not null,
+  'an exact retry receives the scheduled Staff end');
+select ok(p.domain_review->'alreadyCurrent'='true'::jsonb and p.domain_review->>'unassigned_at' is not null
+  and not exists (select 1 from jsonb_array_elements(p.domain_review->'affectedSessions') a where a->>'coverage'='Remove coverage'),
+  'the retry binds the actual end without claiming removal')
+from public.admin_agent_write_proposals p where p.thread_id=md5('staff scheduled end retry')::uuid;
+select is(pg_temp.decide('staff scheduled end retry'),'applied','the exact Staff end retry leaves current staffing in place');
 
 reset role;
 insert into public.notes_documents(id,title,content,created_by) values
@@ -499,22 +537,49 @@ select throws_ok($$select pg_temp.propose('retype trial with texts','change_admi
 
 reset role;
 insert into public.sessions(id,type,start_at,end_at,subject_id,status)
-select 'a5320000-0000-4000-8000-000000000075','DRAFTING',now()+interval '30 days',
-  now()+interval '30 days 1 hour',c.subject_id,'ACTIVE' from public.classes c where c.id='20000000-0000-0000-0000-000000000001';
+select 'a5320000-0000-4000-8000-000000000075','DRAFTING',
+  (((now() at time zone 'Australia/Adelaide')::date+30)+time '09:00') at time zone 'Australia/Adelaide',
+  (((now() at time zone 'Australia/Adelaide')::date+30)+time '10:00') at time zone 'Australia/Adelaide',
+  c.subject_id,'ACTIVE' from public.classes c where c.id='20000000-0000-0000-0000-000000000001';
 insert into public.sessions_students(id,session_id,student_id)
 select 'a5320000-0000-4000-8000-000000000076','a5320000-0000-4000-8000-000000000075',student_id from absence_billing_cases where state='paid';
 insert into public.students_billing(student_id,stripe_customer_id)
 select student_id,'cus_dev532_fictional' from absence_billing_cases where state='open';
 set local role authenticated;
 select throws_ok($$select pg_temp.propose('session booked price hold','change_admin_session','a5320000-0000-4000-8000-000000000075',
-  jsonb_build_object('session',jsonb_build_object('end_at',now()+interval '30 days 2 hours'),'send_automated_texts',false))$$,
-  'PT422','This change can reprice a booked Session. Review it in AdminWeb at /sessions/a5320000-0000-4000-8000-000000000075.',
+  (select jsonb_build_object('session',jsonb_build_object('end_at',end_at+interval '1 hour'),'send_automated_texts',false)
+  from public.sessions where id='a5320000-0000-4000-8000-000000000075'))$$,
+  'PT422','This change can affect the charge or billing day for a booked Session. Review it in AdminWeb at /sessions/a5320000-0000-4000-8000-000000000075.',
   'a duration edit that reprices the booking hands off even with no invoice or reservation yet');
+select throws_ok($$select pg_temp.propose('session booked day hold','change_admin_session','a5320000-0000-4000-8000-000000000075',
+  (select jsonb_build_object('session',jsonb_build_object('start_at',start_at+interval '24 hours',
+    'end_at',end_at+interval '24 hours'),'send_automated_texts',false)
+  from public.sessions where id='a5320000-0000-4000-8000-000000000075'))$$,
+  'PT422',null,'a same-price move to another Adelaide billing day also hands off');
+select throws_ok($$select pg_temp.propose('session booked remove charge','change_admin_session','a5320000-0000-4000-8000-000000000075',
+  '{"session":{"type":"ADMIN_MEETING","subject_id":null},"send_automated_texts":false}')$$,
+  'PT422',null,'removing a booked Session charge also hands off');
+insert into public.billing_pricing_overrides(subject_id,billing_type,hourly_rate_cents,currency,effective_from,effective_until)
+select s.subject_id,b.billing_type,b.hourly_rate_cents,b.currency,s.start_at-interval '1 hour',s.start_at+interval '5 minutes'
+from public.sessions s join public.billing_pricing b on b.billing_type=s.billing_type
+where s.id='a5320000-0000-4000-8000-000000000075'
+on conflict (subject_id,billing_type) do update set hourly_rate_cents=excluded.hourly_rate_cents,currency=excluded.currency,
+  effective_from=excluded.effective_from,effective_until=excluded.effective_until;
 select ok(pg_temp.propose('session booked same price','change_admin_session','a5320000-0000-4000-8000-000000000075',
-  jsonb_build_object('session',jsonb_build_object('start_at',now()+interval '30 days 5 minutes',
-    'end_at',now()+interval '30 days 1 hour 5 minutes'),'send_automated_texts',false)) is not null,
-  'a timing change with the same billable duration and price inputs remains available');
-select is(pg_temp.decide('session booked same price'),'applied','apply the reviewed same-price Session timing through the normal path');
+  (select jsonb_build_object('session',jsonb_build_object('start_at',start_at+interval '5 minutes',
+    'end_at',end_at+interval '5 minutes'),'send_automated_texts',false)
+  from public.sessions where id='a5320000-0000-4000-8000-000000000075')) is not null,
+  'a same-day move out of an equal-price override retains direct editing');
+select is(pg_temp.decide('session booked same price'),'applied','apply the reviewed same-day and same-price edit through the normal path');
+insert into public.student_subsidies(student_id,subject_id,billing_type,price_cents,currency,effective_from)
+select a.student_id,s.subject_id,s.billing_type,0,'AUD',s.start_at-interval '1 hour'
+from public.sessions s join public.sessions_students a on a.session_id=s.id
+where a.id='a5320000-0000-4000-8000-000000000076';
+select ok(pg_temp.propose('session booked covered duration','change_admin_session','a5320000-0000-4000-8000-000000000075',
+  (select jsonb_build_object('session',jsonb_build_object('end_at',end_at+interval '20 minutes'),'send_automated_texts',false)
+  from public.sessions where id='a5320000-0000-4000-8000-000000000075')) is not null,
+  'changing a fully subsidised Session duration while keeping the billing day preserves the zero-dollar price');
+select is(pg_temp.decide('session booked covered duration'),'applied','apply the reviewed zero-dollar duration edit');
 select throws_ok($$select pg_temp.propose('linked billing name','change_admin_student',
   (select student_id from absence_billing_cases where state='open'),'{"profile":{"first_name":"Fictional Updated"}}')$$,
   'PT422',null,'linked billing names use the normal Student flow pending the owner decision');
