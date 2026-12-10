@@ -8,7 +8,8 @@ CREATE TABLE private.student_discontinuation_undo (
   previous_discontinued_by uuid,
   change_at timestamptz NOT NULL,
   student_updated_at timestamptz NOT NULL,
-  enrolments jsonb NOT NULL
+  enrolments jsonb NOT NULL,
+  restoring boolean NOT NULL DEFAULT false
 );
 
 ALTER TABLE private.student_discontinuation_undo ENABLE ROW LEVEL SECURITY;
@@ -132,6 +133,7 @@ BEGIN
     RAISE EXCEPTION 'A class enrolment changed after discontinuation' USING ERRCODE = '22023';
   END IF;
 
+  UPDATE private.student_discontinuation_undo SET restoring = true WHERE id = p_undo_id;
   UPDATE public.students SET status = receipt.previous_status, updated_at = statement_timestamp()
   WHERE id = receipt.student_id;
 
@@ -154,3 +156,27 @@ $$;
 
 REVOKE ALL ON FUNCTION public.undo_student_discontinuation(uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.undo_student_discontinuation(uuid) TO authenticated;
+
+
+-- A staff correction restores the relationship without firing ordinary
+-- reactivation automations. The status writes still appear in the audit log.
+DO $migration$
+DECLARE
+  definition text := pg_get_functiondef('public.capture_core_domain_event()'::regprocedure);
+  patched text;
+BEGIN
+  patched := replace(definition, $old$
+      ELSIF old_row->>'status' = 'DISCONTINUED'
+        AND new_row->>'status' IS DISTINCT FROM 'DISCONTINUED' THEN
+$old$, $new$
+      ELSIF old_row->>'status' = 'DISCONTINUED'
+        AND new_row->>'status' IS DISTINCT FROM 'DISCONTINUED'
+        AND NOT EXISTS (
+          SELECT 1 FROM private.student_discontinuation_undo correction
+          WHERE correction.student_id = capture.student_id AND correction.restoring
+        ) THEN
+$new$);
+  IF patched = definition THEN RAISE EXCEPTION 'Student reactivation event trigger changed'; END IF;
+  EXECUTE patched;
+END;
+$migration$;

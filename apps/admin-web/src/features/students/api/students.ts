@@ -1035,6 +1035,19 @@ export const studentsApi = {
     }
   },
 
+  setStudentSubject: async (studentId: string, subjectId: string, linked: boolean) => {
+    const { data, error } = await getSupabaseClient().rpc('set_student_subject', {
+      p_student_id: studentId, p_subject_id: subjectId, p_linked: linked,
+    });
+    if (error) throw error;
+    return data;
+  },
+
+  undoStudentSubject: async (undoId: string) => {
+    const { error } = await getSupabaseClient().rpc('undo_student_subject', { p_undo_id: undoId });
+    if (error) throw error;
+  },
+
   /**
    * Get all students with their subjects and classes using RPC function
    * This solves the N+1 query problem for the students table with class information

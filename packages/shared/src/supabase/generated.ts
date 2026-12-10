@@ -51654,6 +51654,10 @@ export type Database = {
         Args: { p_sessions_students_id: string }
         Returns: boolean
       }
+      set_student_subject: {
+        Args: { p_linked: boolean; p_student_id: string; p_subject_id: string }
+        Returns: string
+      }
       set_ucat_communication_preferences: {
         Args: {
           p_auth_user_id: string
@@ -52794,6 +52798,10 @@ export type Database = {
         Returns: Json
       }
       undo_student_discontinuation: {
+        Args: { p_undo_id: string }
+        Returns: undefined
+      }
+      undo_student_subject: {
         Args: { p_undo_id: string }
         Returns: undefined
       }

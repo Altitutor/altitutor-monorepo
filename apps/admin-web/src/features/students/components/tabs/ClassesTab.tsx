@@ -296,25 +296,34 @@ export function ClassesTab({
     });
   };
 
-  // Handle adding a subject
-  const handleAddSubject = async (subject: Tables<'subjects'>) => {
-    try {
-      await studentsApi.assignSubjectToStudent(student.id, subject.id);
+  const changeSubject = async (subjectId: string, linked: boolean) => {
+    const refresh = async () => {
       await invalidateStudentDetail(queryClient, student.id);
       onStudentUpdated?.();
+    };
+    try {
+      const undoId = await studentsApi.setStudentSubject(student.id, subjectId, linked);
+      await refresh();
       toast({
-        title: 'Success',
-        description: 'Subject added successfully.',
+        title: linked ? 'Subject added' : 'Subject removed',
+        action: undoId ? {
+          label: 'Undo',
+          onClick: () => {
+            void studentsApi.undoStudentSubject(undoId).then(async () => {
+              await refresh();
+              toast({ title: 'Subject change undone' });
+            }).catch((error: unknown) => {
+              toast({ title: 'Could not undo subject change', description: getErrorMessage(error), variant: 'destructive' });
+            });
+          },
+        } : undefined,
       });
     } catch (error) {
-      console.error('Failed to add subject:', error);
-      toast({
-        title: 'Add failed',
-        description: 'There was an error adding the subject. Please try again.',
-        variant: 'destructive',
-      });
+      toast({ title: linked ? 'Add failed' : 'Remove failed', description: getErrorMessage(error), variant: 'destructive' });
     }
   };
+
+  const handleAddSubject = (subject: Tables<'subjects'>) => changeSubject(subject.id, true);
 
   // Handle removing a subject
   const handleRemoveSubject = async (subjectId: string) => {
@@ -329,22 +338,7 @@ export function ClassesTab({
       return;
     }
 
-    try {
-      await studentsApi.removeSubjectFromStudent(student.id, subjectId);
-      await invalidateStudentDetail(queryClient, student.id);
-      onStudentUpdated?.();
-      toast({
-        title: 'Success',
-        description: 'Subject removed successfully.',
-      });
-    } catch (error) {
-      console.error('Failed to remove subject:', error);
-      toast({
-        title: 'Remove failed',
-        description: 'There was an error removing the subject. Please try again.',
-        variant: 'destructive',
-      });
-    }
+    await changeSubject(subjectId, false);
   };
 
   // Handle re-enroll student

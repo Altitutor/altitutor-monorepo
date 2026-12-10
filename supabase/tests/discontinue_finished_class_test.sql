@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(14);
+SELECT plan(15);
 
 INSERT INTO public.students (id, first_name, last_name, status) VALUES
   ('f5290000-0000-4000-8000-000000000011', 'Alex', 'Class Closeout', 'ACTIVE'),
@@ -95,5 +95,8 @@ SELECT is((SELECT active_at FROM public.students WHERE id = 'f5290000-0000-4000-
 SELECT ok((SELECT discontinued_at IS NULL AND discontinued_by IS NULL FROM public.students
   WHERE id = 'f5290000-0000-4000-8000-000000000011'), 'undo removes the accidental discontinuation from reporting');
 RESET ROLE;
+SELECT ok(NOT EXISTS (SELECT 1 FROM public.domain_events
+  WHERE event_name = 'student.reactivated' AND subject_id = 'f5290000-0000-4000-8000-000000000011'),
+  'undo does not fire real reactivation automations');
 SELECT * FROM finish();
 ROLLBACK;
