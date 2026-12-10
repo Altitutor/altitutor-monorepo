@@ -126,6 +126,7 @@ async function fetchMessagePreviewsById(
     let query = supabase
       .from('messages')
       .select(MESSAGE_PREVIEW_SELECT)
+      .is('hidden_from_thread_at', null)
       .in('id', chunk);
     if (signal) query = query.abortSignal(signal);
     const { data, error } = await executeCancelableInboxQuery(query, signal, 'message-preview');
@@ -160,7 +161,8 @@ async function fetchLatestNonReactionPreviews(
           .select(MESSAGE_PREVIEW_SELECT)
           .eq('conversation_id', conversationId)
           .eq('is_reaction', false)
-          .neq('status', 'SCHEDULED')
+          .is('hidden_from_thread_at', null)
+          .not('status', 'in', '(SCHEDULED,CANCELED)')
           .order('created_at', { ascending: false })
           .limit(1);
         if (signal) query = query.abortSignal(signal);
@@ -335,6 +337,7 @@ async function fetchThreadMessagePage(
     let query = supabase.from('messages')
       .select(threadMessageFields)
       .in('conversation_id', conversationIds)
+      .is('hidden_from_thread_at', null)
       .not(column, 'is', null)
       .neq('status', 'CANCELED')
       .order(column, { ascending: false })
@@ -708,13 +711,12 @@ type ConversationWithLastMessage = ConversationRow;
 
 export async function fetchConversationList(
   ownedNumberId?: string | null,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  failedSenderIds?: string[],
 ): Promise<ConversationListItem[]> {
   const supabase = getSupabaseClient();
 
-  let query = supabase
-    .from('conversations')
-    .select(`
+  const columns = `
       id, status, last_message_at, last_message_id, last_message_direction, scheduled_message_at,
       assigned_staff_id, contact_id, owned_number_id,
       is_group_chat, group_chat_id, group_chat_name,
@@ -736,14 +738,20 @@ export async function fetchConversationList(
       ),
       owned_numbers(id, phone_e164, alphanumeric_sender_id, sender_type, label, provider),
       conversation_reads(id, last_read_message_id, last_read_at)
-    `);
+    `;
+  let query = failedSenderIds
+    ? supabase.rpc('get_failed_inbox_conversations', {
+        p_owned_number_id: ownedNumberId ?? undefined,
+        p_failed_sender_ids: failedSenderIds.length ? failedSenderIds : undefined,
+      }).select(columns)
+    : supabase.from('conversations').select(columns);
   if (signal) {
     query = query.abortSignal(signal);
   }
   query = query
     .in('status', ['OPEN', 'SNOOZED'])
     .order('scheduled_message_at', { ascending: false, nullsFirst: false })
-    .order('last_message_at', { ascending: false })
+    .order('last_message_at', { ascending: false, nullsFirst: false })
     .limit(CONVERSATION_LIST_LIMIT);
 
   if (ownedNumberId) {
@@ -901,11 +909,12 @@ export function useConversationsByContact(
 
 export function useConversationList(
   ownedNumberId?: string | null,
-  options?: { enabled?: boolean }
+  options?: { enabled?: boolean; failedSenderIds?: string[] }
 ) {
+  const failedSenderIds = options?.failedSenderIds;
   return useQuery({
-    queryKey: [...messagesKeys.conversationsByContact(ownedNumberId), 'including-groups'],
-    queryFn: ({ signal }) => fetchConversationList(ownedNumberId, signal),
+    queryKey: [...messagesKeys.conversationsByContact(ownedNumberId), 'including-groups', ...(failedSenderIds ? ['failed', failedSenderIds] : [])],
+    queryFn: ({ signal }) => fetchConversationList(ownedNumberId, signal, failedSenderIds),
     staleTime: 1000 * 15,
     refetchOnWindowFocus: true,
     enabled: options?.enabled ?? true,

@@ -113,12 +113,14 @@ function fixture(
     db.contacts.slice(0, rejectedRecipients).map((row) => row.phone_e164),
   );
   const providerAttempts = [0, 0];
+  const providerForms: URLSearchParams[] = [];
   const edgeStatuses: number[] = [];
   globalThis.fetch = async (input, init) => {
     const req = new Request(input, init);
     const url = new URL(req.url);
     if (url.hostname === "api.twilio.com") {
       const form = new URLSearchParams(await req.text());
+      providerForms.push(form);
       const index = db.contacts.findIndex((row) =>
         row.phone_e164 === form.get("To")
       );
@@ -147,6 +149,13 @@ function fixture(
     }
     const table = url.pathname.split("/").at(-1)!;
     if (table === "is_adminstaff_active") return Response.json(false);
+    if (table === "claim_staff_sms_retry") {
+      const args = await req.json() as { p_message_id: string };
+      const message = db.messages.find((row) => row.id === args.p_message_id);
+      if (message?.status !== "QUEUED") return Response.json(false);
+      message.status = "SENDING";
+      return Response.json(true);
+    }
     if (table === "claim_automation_message_send") {
       return Response.json({
         dispatch: true,
@@ -255,8 +264,27 @@ function fixture(
   const client = createClient("http://synthetic.invalid", "synthetic-key", {
     auth: { persistSession: false, autoRefreshToken: false },
   });
-  return { db, client, providerAttempts, edgeStatuses };
+  return { db, client, providerAttempts, providerForms, edgeStatuses };
 }
+
+Deno.test("linked staff SMS pins the sender, claims once, and keeps a lost acknowledgement unconfirmed", async () => {
+  const f = fixture(0, 21211, { loseProviderResponse: true });
+  f.db.owned_numbers[0].messaging_service_sid = "MGsynthetic";
+  f.db.conversations.push({ id: "retry-conversation", owned_number_id: "sender", contact_id: "recipient-0", is_group_chat: false });
+  f.db.messages.push({
+    id: "linked-retry", conversation_id: "retry-conversation", direction: "OUTBOUND", body: "Retained synthetic body",
+    to_number_e164: "+15555550100", staff_retry_provider: "TWILIO", staff_retry_sender_address: "+15555550199", status: "QUEUED",
+  });
+  const dispatch = () => f.client.functions.invoke("send-message", { body: { messageId: "linked-retry" } });
+  await Promise.all([dispatch(), dispatch()]);
+  assertEquals(f.providerAttempts, [1, 0]);
+  assertEquals(f.providerForms[0].get("From"), "+15555550199");
+  assertEquals(f.providerForms[0].get("MessagingServiceSid"), "MGsynthetic");
+  assertEquals(f.providerForms[0].get("Body"), "Retained synthetic body");
+  assertEquals(f.db.messages[0].status, "AMBIGUOUS");
+  await dispatch();
+  assertEquals(f.providerAttempts, [1, 0]);
+});
 
 Deno.test("Twilio rejection retains its structured provider code", async () => {
   const fetchBefore = globalThis.fetch;

@@ -66,10 +66,12 @@ export function ConversationList({
     defaultFilters: {},
     defaultSort: { field: 'latest', direction: 'desc' },
     defaultVisibleColumns: conversationListDefaults.visibleColumns,
-    filterKeys: ['read', 'reply', 'followUp', 'assignee', 'recipient', 'from'],
+    filterKeys: ['read', 'reply', 'followUp', 'assignee', 'recipient', 'from', 'delivery'],
     skipUrlSync: filterScope !== 'page',
   });
-  const { data } = useConversationList(selectedOwnedNumberId);
+  const failed = state.filters.delivery?.includes('failed');
+  const from = (state.filters.from ?? []).filter((id): id is string => typeof id === 'string');
+  const { data, isPending, isError } = useConversationList(selectedOwnedNumberId, { failedSenderIds: failed ? from : undefined });
   const qc = useQueryClient();
   useMessageSubscription();
   const [isNewConversationDialogOpen, setIsNewConversationDialogOpen] = useState(false);
@@ -170,6 +172,7 @@ export function ConversationList({
               label: sender.label || sender.phone_e164 || sender.alphanumeric_sender_id || 'Number',
               value: sender.id,
             })) },
+            { key: 'delivery', label: 'Delivery', options: [{ label: 'Failed', value: 'failed' }] },
           ]}
           columnDefinitions={CONVERSATION_LIST_COLUMNS.map((key) => ({
             key,
@@ -182,9 +185,11 @@ export function ConversationList({
       </div>
       
       <div className="flex-1 overflow-y-auto divide-y dark:divide-brand-dark-border">
-        {filteredItems.length === 0 ? (
+        {isError ? (
+          <div role="alert" className="p-3 text-sm text-destructive">Unable to load conversations.</div>
+        ) : isPending || filteredItems.length === 0 ? (
           <div className="p-3 text-sm text-muted-foreground">
-            {state.search ? 'No conversations found.' : 'No conversations yet.'}
+            {isPending ? 'Loading conversations…' : failed ? 'No failed conversations match.' : state.search ? 'No conversations found.' : 'No conversations yet.'}
           </div>
         ) : (
           filteredItems.map((aggregated) => {

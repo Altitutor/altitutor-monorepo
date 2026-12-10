@@ -37,6 +37,21 @@ export type BulkResult = BulkRecipient & {
   status: string;
   error?: string;
 };
+
+export function announcementDeliveryLabel(status: string) {
+  switch (status) {
+    case 'SENT': case 'DELIVERED': case 'READ': return 'Sent';
+    case 'PENDING': case 'QUEUED': case 'SENDING': return 'Queued';
+    case 'FAILED': case 'UNDELIVERED': return 'Failed';
+    case 'SKIPPED': case 'CANCELED': return 'Skipped';
+    case 'NOT_QUEUED': return 'Not queued';
+    default: return 'Unconfirmed';
+  }
+}
+
+function wasRejectedBeforeQueueing(code: string) {
+  return (/^2[23][0-9]{3}$/.test(code) && code !== '23505') || code === '42501';
+}
 export const personKey = (person: BulkPerson) =>
   `${person.kind}:${person.person.id}`;
 export const personName = (person: {
@@ -347,6 +362,7 @@ export async function queueBulkMessages(
   senderId: string,
   staffId: string,
   onResult: (result: BulkResult) => void,
+  { announcementId, revalidateRecipient = false }: { announcementId: string; revalidateRecipient?: boolean },
 ) {
   const db = getSupabaseClient();
   const { data: sender, error } = await db
@@ -362,7 +378,7 @@ export async function queueBulkMessages(
   if (!from) throw new Error("The selected sender has no sending address.");
   const contacts = new Map<
     string,
-    { id: string; is_opted_out: boolean | null }
+    Pick<Tables<'contacts'>, 'id' | 'is_opted_out' | 'phone_e164' | 'retired_at'>
   >();
   // Three batched reads replace one contact lookup per person.
   for (const kind of ["student", "parent", "staff"] as const)
@@ -377,7 +393,7 @@ export async function queueBulkMessages(
             : "staff_id";
       const { data, error } = await db
         .from("contacts")
-        .select("id, student_id, parent_id, staff_id, is_opted_out")
+        .select("id, student_id, parent_id, staff_id, is_opted_out, phone_e164, retired_at")
         .in(column, batch)
         .is("retired_at", null);
       if (error) throw error;
@@ -408,6 +424,20 @@ export async function queueBulkMessages(
         throw new Error(
           "Unresolved template variables. Edit the template before sending.",
         );
+      if (revalidateRecipient) {
+        const current = recipient.kind === 'staff'
+          ? await db.from('staff').select('phone_number').eq('id', recipient.id).eq('status', 'ACTIVE').is('deleted_at', null).maybeSingle()
+          : await db.from(recipient.kind === 'student' ? 'students' : 'parents').select('phone').eq('id', recipient.id).is('deleted_at', null).maybeSingle();
+        if (current.error) throw current.error;
+        const phone = current.data && ('phone_number' in current.data ? current.data.phone_number : current.data.phone);
+        if (!phone || phone.trim() !== recipient.phone.trim()) {
+          throw new Error('The recipient or destination changed. Review the recipient before sending.');
+        }
+        if (!/^\+[1-9][0-9]{6,14}$/.test(phone.trim()) || !recipient.body.trim()
+          || (sender.provider === 'TWILIO' && recipient.body.length > 1600)) {
+          throw new Error('This sender cannot send the reviewed message to the recipient.');
+        }
+      }
       let contact = contacts.get(recipient.key);
       if (!contact) {
         const id = await (recipient.kind === "student"
@@ -418,7 +448,7 @@ export async function queueBulkMessages(
         if (!id) throw new Error("Unable to resolve message contact.");
         const { data, error } = await db
           .from("contacts")
-          .select("id,is_opted_out")
+          .select("id,is_opted_out,phone_e164,retired_at")
           .eq("id", id)
           .single();
         if (error) throw error;
@@ -431,6 +461,9 @@ export async function queueBulkMessages(
           error: "Contact opted out",
         });
         continue;
+      }
+      if (revalidateRecipient && (contact.retired_at || contact.phone_e164 !== recipient.phone.trim())) {
+        throw new Error('The recipient or destination changed. Review the recipient before sending.');
       }
       let conversationId = conversations.get(contact.id);
       if (!conversationId) {
@@ -474,11 +507,12 @@ export async function queueBulkMessages(
           from_number_e164: sender.sender_type === "PHONE" ? from : null,
           to_number_e164: recipient.phone,
           is_announcement: true,
+          announcement_batch_id: announcementId,
         })
         .select("id")
         .single();
       if (insertError) {
-        if (/^(?:[0-9A-Z]{5}|PGRST\d+)$/.test(insertError.code))
+        if (wasRejectedBeforeQueueing(insertError.code))
           messageId = undefined;
         else {
           onResult({
