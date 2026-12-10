@@ -32,12 +32,14 @@ function CalendarSessionActions({ id, title }: { id: string; title: string }) {
       <PopoverTrigger asChild>
         <Button variant="ghost" size="icon" type="button" aria-label="Session actions"
           className="size-7 shrink-0 rounded-full opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 [@media(hover:none)]:opacity-100"
+          onFocus={(event) => event.stopPropagation()}
           onClick={(event) => event.stopPropagation()}>
           <MoreHorizontal className="size-4" />
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" collisionPadding={8}
         className="max-h-[min(70dvh,28rem)] w-72 max-w-[calc(100dvw-16px)] overflow-y-auto p-1"
+        onFocus={(event) => event.stopPropagation()}
         onClick={(event) => event.stopPropagation()}>
         <EntityReferencePreview type="session" id={id} fallbackTitle={title}
           actionsOnly onActivate={() => setOpen(false)} />

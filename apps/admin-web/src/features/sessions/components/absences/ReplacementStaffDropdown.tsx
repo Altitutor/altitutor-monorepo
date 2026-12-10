@@ -12,6 +12,8 @@ interface ReplacementStaffDropdownProps {
   selectedStaff?: ReplacementStaff | null;
 }
 
+const staffName = (staff: ReplacementStaff) => `${staff.first_name} ${staff.last_name}`.trim();
+
 export function ReplacementStaffDropdown({
   sessionId,
   subjectId,
@@ -25,13 +27,28 @@ export function ReplacementStaffDropdown({
     excludeStaffIds,
   });
 
+  const nameCounts = new Map<string, number>();
+  for (const staff of availableStaff ?? []) {
+    const name = staffName(staff);
+    nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+  }
+
   return (
     <SearchableSelect<ReplacementStaff>
       items={availableStaff ?? []}
       value={selectedStaff ?? null}
       onValueChange={(staff) => staff && onSelect(staff.id, staff)}
       getItemId={(staff) => staff.id}
-      getItemLabel={(staff) => `${staff.first_name} ${staff.last_name}`.trim()}
+      getItemLabel={staffName}
+      getItemValue={(staff) => `${staffName(staff)} ${staff.email ?? ''} ${staff.id}`}
+      renderItem={(staff) => (
+        <span className="min-w-0">
+          {staffName(staff)}
+          {(nameCounts.get(staffName(staff)) ?? 0) > 1 && staff.email && (
+            <span className="ml-2 text-xs text-muted-foreground">{staff.email}</span>
+          )}
+        </span>
+      )}
       ariaLabel="Replacement staff"
       placeholder="Select replacement staff"
       searchPlaceholder="Search by name"
