@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { SearchableSelect, Button } from '@altitutor/ui';
+import { Loader2 } from 'lucide-react';
 import type { Tables } from '@altitutor/shared';
 import { studentsApi } from '@/features/students/api/students';
 import { staffApi } from '@/features/staff/api/staff';
@@ -16,6 +17,8 @@ type BaseMeetingEntitySearchAddProps = {
   disabled?: boolean;
   onCreate?: () => void;
   includeInactive?: boolean;
+  scope?: 'class-session';
+  saving?: boolean;
 };
 
 export type MeetingEntitySearchAddProps =
@@ -40,6 +43,9 @@ const ADD_LABEL: Record<MeetingEntityKind, string> = {
 
 export function MeetingEntitySearchAdd(props: MeetingEntitySearchAddProps) {
   const { kind, placeholder, existingIds, onPick, disabled = false } = props;
+  const isClassSession = props.scope === 'class-session';
+  const addLabel = isClassSession ? 'Add to this session' : ADD_LABEL[kind];
+  const searchLimit = isClassSession ? 50 : 20;
   const [menuOpen, setMenuOpen] = useState(false);
   const [liveSearch, setLiveSearch] = useState('');
   const [debounced, setDebounced] = useState('');
@@ -55,13 +61,13 @@ export function MeetingEntitySearchAdd(props: MeetingEntitySearchAddProps) {
   }, [menuOpen]);
 
   const { data: rows = [], isFetching } = useQuery({
-    queryKey: ['meeting-entity-search', kind, debounced, props.includeInactive ?? false],
+    queryKey: ['meeting-entity-search', kind, debounced, props.includeInactive ?? false, props.scope],
     queryFn: async () => {
       if (kind === 'student') {
         const { students } = await studentsApi.listMinimal({
           search: debounced,
           statuses: props.includeInactive ? [] : ['ACTIVE', 'TRIAL'],
-          limit: 20,
+          limit: searchLimit,
           offset: 0,
           orderBy: 'first_name',
           ascending: true,
@@ -69,6 +75,17 @@ export function MeetingEntitySearchAdd(props: MeetingEntitySearchAddProps) {
         return students as Tables<'students'>[];
       }
       if (kind === 'staff') {
+        if (isClassSession) {
+          const { staff } = await staffApi.listMinimal({
+            search: debounced,
+            statuses: ['ACTIVE', 'TRIAL'],
+            limit: searchLimit,
+            offset: 0,
+            orderBy: 'first_name',
+            ascending: true,
+          });
+          return staff as Tables<'staff'>[];
+        }
         const { staff } = props.includeInactive
           ? await staffApi.listMinimal({ search: debounced, limit: 20, offset: 0 })
           : await staffApi.searchForAbsence({ search: debounced, page: 0, pageSize: 20 });
@@ -114,15 +131,25 @@ export function MeetingEntitySearchAdd(props: MeetingEntitySearchAddProps) {
         getItemId={(r) => r.id}
         getItemLabel={label}
         onSearchChange={setLiveSearch}
-        loading={isFetching}
-        placeholder={ADD_LABEL[kind]}
+        loading={isFetching || (isClassSession && liveSearch !== debounced)}
+        placeholder={addLabel}
         searchPlaceholder={placeholder}
         emptyMessage="No matches"
         disabled={disabled}
         showChevron={false}
         trigger={
-          <Button type="button" size="sm" variant="outline" className="shrink-0" disabled={disabled}>
-            {ADD_LABEL[kind]}
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="shrink-0 aria-disabled:opacity-50"
+            disabled={!isClassSession && disabled}
+            aria-disabled={isClassSession && disabled ? true : undefined}
+            aria-busy={props.saving || undefined}
+            aria-label={isClassSession ? `${addLabel} (${kind})` : undefined}
+          >
+            {props.saving && <Loader2 className="animate-spin" aria-hidden="true" />}
+            {addLabel}
           </Button>
         }
         footer={props.onCreate ? <Button type="button" variant="ghost" className="w-full justify-start" onClick={() => { setMenuOpen(false); props.onCreate?.(); }}>Create new {kind}</Button> : undefined}

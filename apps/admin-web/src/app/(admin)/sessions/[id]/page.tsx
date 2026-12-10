@@ -22,7 +22,6 @@ import {
 } from "@altitutor/ui";
 import type { Tables } from "@altitutor/shared";
 import { defaultCheckInSessionsStaffType } from "@altitutor/shared/pay-tiers";
-import { formatSessionTimeRangeForDisplay } from "@altitutor/shared";
 import { ArrowLeft, ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 import { FormResponseCommands } from "@/features/forms/components/FormResponseCommands";
 import { SessionSelect } from "@/features/sessions/components/SessionSelect";
@@ -30,7 +29,6 @@ import { ActionsMenu } from "@/shared/components/ActionsMenu";
 import { useSessionActions } from "@/features/sessions/hooks/useSessionActions";
 import { LogSessionModal, EditTutorLogDialog } from "@/features/tutor-logs";
 import { useCurrentStaff } from "@/shared/hooks";
-import { formatTime } from "@/shared/utils/datetime";
 import {
   formatSessionLongDate,
   formatSessionNavigationDate,
@@ -43,8 +41,6 @@ import { useChatStore } from "@/features/messages/state/chatStore";
 import { ensureConversationForRelated } from "@/features/messages/api/queries";
 import { SegmentedTabPanel, SegmentedTabPanelContent } from "@altitutor/ui";
 import { SessionActivityTab } from "@/features/activity/components/tabs/SessionActivityTab";
-import { AddStudentToSessionModal } from "@/features/sessions/components/AddStudentToSessionModal";
-import { AddStaffToSessionModal } from "@/features/sessions/components/AddStaffToSessionModal";
 import { LogAbsenceDialog } from "@/features/sessions/components/absences/LogAbsenceDialog";
 import { LogStaffAbsenceDialog } from "@/features/sessions/components/absences/LogStaffAbsenceDialog";
 import {
@@ -151,7 +147,8 @@ function SessionDetailView({ id }: { id: string }) {
   const addStudentMutation = useAddStudentToSession();
   const addStaffMutation = useAssignStaffToSession();
   const addParentMutation = useAddParentToSession();
-  const [isAddingParticipant, setIsAddingParticipant] = useState(false);
+  const [addingParticipant, setAddingParticipant] =
+    useState<"Student" | "Staff" | "Parent" | null>(null);
 
   const handleSessionUpdate = async (data: SessionEditFormData) => {
     if (!id) return;
@@ -336,26 +333,19 @@ function SessionDetailView({ id }: { id: string }) {
   const parentsData = sessionsParents.flatMap((row) =>
     row.parent ? [{ parent: row.parent, sessionsParentsId: row.id }] : [],
   );
-  const existingStudentIds = sessionsStudents
-    .map((row) => row.student_id)
-    .filter((id): id is string => !!id);
-  const existingStaffIds = sessionsStaff
-    .map((row) => row.staff_id)
-    .filter((id): id is string => !!id);
-  const sessionTime = formatSessionTimeRangeForDisplay(session, formatTime);
-  const sessionDay = session.start_at
-    ? new Date(session.start_at).toLocaleDateString("en-AU", {
-        weekday: "long",
-        timeZone: timezone,
-      })
-    : "Unknown day";
+  const existingStudentIds = meetingMode
+    ? studentsData.map(({ student }) => student.id)
+    : sessionsStudents.map((row) => row.student_id).filter((id): id is string => !!id);
+  const existingStaffIds = meetingMode
+    ? staffData.map(({ staff }) => staff.id)
+    : sessionsStaff.map((row) => row.staff_id).filter((id): id is string => !!id);
 
   const saveParticipant = async (
     save: () => Promise<unknown>,
-    kind: "Student" | "Staff" | "Parent",
+    kind: NonNullable<typeof addingParticipant>,
     person: { first_name: string | null; last_name: string | null },
   ) => {
-    setIsAddingParticipant(true);
+    setAddingParticipant(kind);
     try {
       await save();
       await sessionData.refresh();
@@ -371,9 +361,8 @@ function SessionDetailView({ id }: { id: string }) {
           error instanceof Error ? error.message : "Please try again.",
         variant: "destructive",
       });
-      throw error;
     } finally {
-      setIsAddingParticipant(false);
+      setAddingParticipant(null);
     }
   };
   const addStudent = (student: Tables<"students">) =>
@@ -577,7 +566,8 @@ function SessionDetailView({ id }: { id: string }) {
             onEdit={() => setIsEditing(true)}
             onCancelEdit={() => setIsEditing(false)}
             onSubmit={handleSessionFormSubmit}
-            isUpdating={updateSessionMutation.isPending || isAddingParticipant}
+            isUpdating={updateSessionMutation.isPending || addingParticipant !== null}
+            addingParticipant={addingParticipant ?? undefined}
             onUndoLogAbsenceStudent={
               allowAbsenceLogging
                 ? (payload) => {
@@ -623,30 +613,12 @@ function SessionDetailView({ id }: { id: string }) {
                   }
                 : undefined
             }
-            onAddStudentToSession={
-              !meetingMode && allowAddParticipants
-                ? modals.openAddStudentToSessionModal
-                : undefined
-            }
-            onAddStaffToSession={
-              !meetingMode && allowAddParticipants
-                ? modals.openAddStaffToSessionModal
-                : undefined
-            }
-            onMeetingAddStudent={
-              meetingMode && !adminMeetingMode && allowAddParticipants
-                ? (student) => addStudent(student).catch(() => undefined)
-                : undefined
-            }
-            onMeetingAddStaff={
-              meetingMode && allowAddParticipants
-                ? (staff) => addStaff(staff).catch(() => undefined)
-                : undefined
-            }
+            existingStudentIds={existingStudentIds}
+            existingStaffIds={existingStaffIds}
+            onAddStudentToSession={allowAddParticipants && !adminMeetingMode ? addStudent : undefined}
+            onAddStaffToSession={allowAddParticipants ? addStaff : undefined}
             onMeetingAddParent={
-              meetingMode && !adminMeetingMode
-                ? (parent) => addParent(parent).catch(() => undefined)
-                : undefined
+              meetingMode && !adminMeetingMode ? addParent : undefined
             }
           />
           {meetingMode && <SessionFiles sessionId={id} />}
@@ -869,31 +841,6 @@ function SessionDetailView({ id }: { id: string }) {
             }
           }}
         />
-      )}
-
-      {!meetingMode && (
-        <>
-          <AddStudentToSessionModal
-            isOpen={modals.isAddStudentToSessionModalOpen}
-            onClose={modals.closeAddStudentToSessionModal}
-            sessionTitle={sessionTitle}
-            sessionTime={sessionTime}
-            sessionDay={sessionDay}
-            existingStudentIds={existingStudentIds}
-            isPending={isAddingParticipant}
-            onConfirm={addStudent}
-          />
-          <AddStaffToSessionModal
-            isOpen={modals.isAddStaffToSessionModalOpen}
-            onClose={modals.closeAddStaffToSessionModal}
-            sessionTitle={sessionTitle}
-            sessionTime={sessionTime}
-            sessionDay={sessionDay}
-            existingStaffIds={existingStaffIds}
-            isPending={isAddingParticipant}
-            onConfirm={addStaff}
-          />
-        </>
       )}
 
       {currentStaff &&
