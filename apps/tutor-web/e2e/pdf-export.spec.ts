@@ -49,7 +49,7 @@ const test = base.extend<{ exportStem: string }>({
 });
 
 test('the production export trace contains the font PDFKit loads at startup', async () => {
-  const tracePath = resolve(__dirname, '..', process.env.NEXT_DIST_DIR ?? '.next-e2e',
+  const tracePath = resolve(__dirname, '..', '.next-e2e',
     'server/app/api/ucat/pdf-export/route.js.nft.json');
   const { files } = JSON.parse(await readFile(tracePath, 'utf8')) as { files: string[] };
   const requireFromRenderer = createRequire(require.resolve('@react-pdf/renderer'));
