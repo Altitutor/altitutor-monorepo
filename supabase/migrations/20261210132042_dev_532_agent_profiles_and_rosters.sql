@@ -196,6 +196,7 @@ begin
   if class_id is null or jsonb_typeof(schedule) is distinct from 'object' then
     raise exception 'Enter the Class schedule.' using errcode = 'PT422';
   end if;
+  perform pg_advisory_xact_lock(hashtextextended(class_id::text, 0));
   if p_tool = 'create_admin_class' and p_lock then lock table public.classes in share row exclusive mode; end if;
   select * into existing from public.classes where id = class_id for update;
   if p_tool = 'create_admin_class' and (found or exists (
@@ -295,6 +296,67 @@ end;
 $$;
 revoke all on function private.admin_agent_class_staff_review(text,uuid,jsonb) from public, anon, authenticated, service_role;
 
+-- Resolve the same Session billing snapshot during review and ordinary writes.
+create function public.resolve_session_billing_type(p_type public.session_type, p_class_id uuid, p_start_at timestamptz)
+returns public.billing_type language plpgsql stable security invoker set search_path = '' as $$
+DECLARE
+  v_class_billing_type public.billing_type;
+  v_class_default_billing_type public.billing_type;
+  v_schedule_timezone TEXT;
+  v_session_date DATE;
+BEGIN
+  IF p_type = 'HOMEWORK_HELP'::public.session_type THEN
+    RETURN NULL;
+  END IF;
+
+  IF p_class_id IS NOT NULL THEN
+    SELECT class.billing_type, class.schedule_timezone
+    INTO v_class_default_billing_type, v_schedule_timezone
+    FROM public.classes class
+    WHERE class.id = p_class_id;
+
+    IF p_start_at IS NOT NULL THEN
+      v_session_date := (
+        p_start_at AT TIME ZONE COALESCE(v_schedule_timezone, 'Australia/Adelaide')
+      )::DATE;
+
+      SELECT revision.billing_type
+      INTO v_class_billing_type
+      FROM public.class_schedule_revisions revision
+      WHERE revision.class_id = p_class_id
+        AND revision.superseded_at IS NULL
+        AND v_session_date BETWEEN revision.effective_from AND revision.effective_to
+      ORDER BY revision.effective_from DESC, revision.created_at DESC
+      LIMIT 1;
+    END IF;
+
+    RETURN COALESCE(
+      v_class_billing_type,
+      v_class_default_billing_type,
+      'CLASS'::public.billing_type
+    );
+  ELSE
+    RETURN CASE p_type
+      WHEN 'CLASS'::public.session_type THEN 'CLASS'::public.billing_type
+      WHEN 'DRAFTING'::public.session_type THEN 'DRAFTING'::public.billing_type
+      WHEN 'EXAM_COURSE'::public.session_type THEN 'EXAM_COURSE'::public.billing_type
+      ELSE NULL
+    END;
+  END IF;
+
+END;
+$$;
+revoke all on function public.resolve_session_billing_type(public.session_type,uuid,timestamptz) from public, anon, authenticated, service_role;
+grant execute on function public.resolve_session_billing_type(public.session_type,uuid,timestamptz) to authenticated, service_role;
+
+create or replace function public.set_session_billing_type()
+returns trigger language plpgsql security invoker set search_path = '' as $$
+begin
+  new.billing_type := public.resolve_session_billing_type(new.type, new.class_id, new.start_at);
+  return new;
+end;
+$$;
+
 create function private.admin_agent_session_review(p_tool text, p_session_id uuid, p_properties jsonb, p_lock boolean)
 returns jsonb language plpgsql set search_path = '' as $$
 declare
@@ -308,6 +370,7 @@ declare
   roster jsonb;
   patch jsonb := p_properties->'session';
   desired public.sessions;
+  billing_type public.billing_type;
   participant uuid;
   changing boolean := p_tool = 'change_admin_session';
   adding boolean := p_tool like 'add_%';
@@ -324,6 +387,9 @@ begin
       select 1 from jsonb_object_keys(patch) key where key not in ('type','start_at','end_at','subject_id','class_id','billing_type')
     ) then raise exception 'Review the supported Session fields.' using errcode = 'PT422'; end if;
     if p_lock and not changing then lock table public.sessions in share row exclusive mode; end if;
+    if changing and jsonb_typeof(p_properties->'send_automated_texts') is distinct from 'boolean' then
+      raise exception 'Choose whether normal schedule-change texts may be sent.' using errcode = 'PT422';
+    end if;
     desired := jsonb_populate_record(session, patch);
     if desired.start_at is null or desired.end_at is null or desired.end_at <= desired.start_at
       or desired.type is null or desired.type not in ('CLASS','HOMEWORK_HELP','DRAFTING','EXAM_COURSE','ADMIN_MEETING')
@@ -354,6 +420,11 @@ begin
          (a.is_swapped or a.planned_absence or exists (select 1 from public.sessions_staff source where source.swapped_sessions_staff_id = a.id)))) then
       raise exception using message = format('This Session has protected history. Use Session Details at /sessions/%s to review the change.', session.id), errcode = 'PT422';
     end if;
+    billing_type := public.resolve_session_billing_type(desired.type, desired.class_id, desired.start_at);
+    if patch ? 'billing_type' and desired.billing_type is distinct from billing_type then
+      raise exception using message = format('The Session billing is derived as %s by the existing Session rules. Review that value.',
+        coalesce(billing_type::text, 'non-billable')), errcode = 'PT422';
+    end if;
     select jsonb_build_object('students',(select count(*) from public.sessions_students a where a.session_id = session.id),
       'staff',(select count(*) from public.sessions_staff a where a.session_id = session.id)) into roster;
     return jsonb_build_object('title',coalesce(session.short_name,class.short_name,initcap(replace(desired.type::text,'_',' '))),
@@ -361,14 +432,20 @@ begin
       'currentBookings',roster,'sessionVersion',session.updated_at,
       'previousSession',case when changing then jsonb_build_object('type',session.type,'start_at',session.start_at,'end_at',session.end_at,
         'class_id',session.class_id,'subject_id',session.subject_id,'billing_type',session.billing_type) end,
-      'futureBilling',case when desired.billing_type is not null then 'Eligible Student assignments can be billed under the selected billing rule.'
+      'billing_type',coalesce(billing_type::text, 'Non-billable'),
+      'automatedTexts',case when changing and (p_properties->>'send_automated_texts')::boolean then 'Existing schedule-change texts may be sent.'
+        when changing then 'Skip schedule-change texts for this edit.' end,
+      'futureBilling',case when billing_type is not null then 'Eligible Student assignments can be billed under this Session rule.'
         else 'The reviewed Session is non-billable.' end);
   end if;
 
   participant := (p_properties->>'person_id')::uuid;
   if p_tool in ('add_admin_session_student','remove_admin_session_student') then
+    if adding and session.type in ('TRIAL_SESSION', 'SUBSIDY_INTERVIEW') then
+      raise exception using message = format('Use the specialised booking workflow in AdminWeb at /sessions/%s to review its confirmation texts.', session.id), errcode = 'PT422';
+    end if;
     select * into student from public.students where id = participant and deleted_at is null for share;
-    if not found or (adding and student.status not in ('ACTIVE','TRIAL')) then
+    if not found or (adding and not coalesce(student.status in ('ACTIVE','TRIAL'), false)) then
       raise exception 'The Student is ineligible for this Session.' using errcode = 'PT422';
     end if;
     select * into student_assignment from public.sessions_students where session_id = session.id and student_id = participant for update;
@@ -383,8 +460,10 @@ begin
     review := jsonb_build_object('student',concat_ws(' ',student.first_name,student.last_name), 'assignment',student_assignment.id,
       'alreadyCurrent', (student_assignment.id is not null) = adding,
       'futureBilling',case when session.billing_type is null or student_assignment.was_trial then 'This assignment is not eligible for billing.'
+        when adding and student_assignment.id is null and session.start_at <= now() then 'Queue the late-enrolment charge now.'
         when adding then 'The assignment is eligible for future billing, subject to normal attendance and pricing.'
-        else 'Remove future billing eligibility for this unprotected assignment.' end);
+        else 'Remove future billing eligibility for this unprotected assignment.' end,
+      'futurePriceBasis',case when adding and student_assignment.id is null then private.admin_agent_future_price_basis(session,student.id) end);
   else
     select * into person from public.staff where id = participant for share;
     if not found or (adding and person.status <> 'ACTIVE') then
@@ -416,6 +495,7 @@ declare
   result jsonb;
   summary text;
   assignment_id uuid;
+  adjustment_ids uuid[] := '{}';
   route text := '/sessions/';
   participant uuid := (p_properties->>'person_id')::uuid;
   effective_at timestamptz := (p_properties->>'effective_date')::date::timestamp at time zone 'Australia/Adelaide';
@@ -445,6 +525,8 @@ begin
       if p_tool = 'create_admin_session' then
         insert into public.sessions(id,type,start_at,end_at,subject_id,class_id,billing_type,status)
           values(p_request,session.type,session.start_at,session.end_at,session.subject_id,session.class_id,session.billing_type,'ACTIVE');
+      elsif not (p_properties->>'send_automated_texts')::boolean then
+        perform public.edit_session_without_automated_texts(p_target,session.type,session.start_at,session.end_at,session.subject_id,session.class_id);
       else
         update public.sessions set type = session.type,start_at = session.start_at, end_at = session.end_at,
           subject_id = session.subject_id,class_id = session.class_id,billing_type = session.billing_type where id = p_target;
@@ -458,6 +540,8 @@ begin
       elsif p_tool = 'add_admin_session_student' then
         insert into public.sessions_students(id,session_id,student_id,created_by)
           values(p_request,p_target,participant,actor) returning id into assignment_id;
+        adjustment_ids := array(select id from public.session_billing_adjustments
+          where sessions_students_id = assignment_id and reason_category = 'late_enrolment' order by id);
       elsif p_tool = 'remove_admin_session_student' then
         delete from public.sessions_students where id = (p_review->>'assignment')::uuid returning id into assignment_id;
       elsif p_tool = 'add_admin_session_staff' then
@@ -470,7 +554,7 @@ begin
       raise exception 'Unknown schedule or roster operation' using errcode='22023';
   end case;
   return jsonb_build_object('record',jsonb_build_object('id', record_id), 'href', route || record_id,
-    'operationalResult', result, 'assignment', assignment_id, 'summary', summary);
+    'operationalResult', result, 'assignment', assignment_id, 'summary', summary, 'billingAdjustmentIds', adjustment_ids);
 end;
 $$;
 revoke all on function private.apply_admin_agent_schedule_or_roster(uuid,text,uuid,jsonb,jsonb) from public, anon, authenticated, service_role;

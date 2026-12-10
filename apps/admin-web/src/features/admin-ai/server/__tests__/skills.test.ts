@@ -1,0 +1,33 @@
+/** @jest-environment node */
+import type { ChatMessage } from '../threads';
+import type { getAdminAiClient } from '../settings';
+import { currentSkillContext, isDocumentReadRequest } from '../skills';
+
+jest.mock('server-only', () => ({}));
+
+const live = '11111111-1111-4111-8111-111111111111';
+const revoked = '22222222-2222-4222-8222-222222222222';
+
+function turn(id: string, skillRevisionIds: string[]): ChatMessage[] {
+  return [
+    { id: id + '-request', role: 'user', parts: [{ type: 'text', text: id }] },
+    { id: id + '-answer', role: 'assistant', metadata: { skillRevisionIds }, parts: [{ type: 'text', text: id + ' procedure' }] },
+  ];
+}
+
+it('retains provenance of active current guidance and removes both turns derived from a revoked revision', async () => {
+  const client = {
+    from: () => ({ select: () => ({ in: () => ({ is: async () => ({ data: [{ id: live }] }) }) }) }),
+  } as unknown as NonNullable<Awaited<ReturnType<typeof getAdminAiClient>>>;
+  const activeTurn = turn('active', [live]);
+  const staleTurn = turn('stale', [revoked]);
+  const staleContinuation = turn('stale continuation', [revoked]);
+  const result = await currentSkillContext(client, [...activeTurn, ...staleTurn, ...staleContinuation]);
+  expect(result).toEqual({ messages: activeTurn, revisions: new Set([live]), unavailable: true });
+});
+
+it('allows explicit document reading without classifying a procedure request as a full live Document read', () => {
+  expect(isDocumentReadRequest('Please summarize the Document about the timetable.', false)).toBe(true);
+  expect(isDocumentReadRequest('Show me the policy.', true)).toBe(true);
+  expect(isDocumentReadRequest('Use the policy document to update this student.', true)).toBe(false);
+});

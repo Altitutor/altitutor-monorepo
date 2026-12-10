@@ -146,7 +146,7 @@ select ok(pg_temp.propose('session add staff','add_admin_session_staff',(select 
   '{"person_id":"a5320000-0000-4000-8000-000000000001","role":"MAIN_TUTOR"}') is not null,'prepare the selected Staff role');
 select is(pg_temp.decide('session add staff'),'applied','add the Staff member to one Session');
 select ok(pg_temp.propose('session edit','change_admin_session',(select id from roster_case),
-  jsonb_build_object('session',jsonb_build_object('end_at',now()+interval '5 days 2 hours'))) is not null,'prepare the selected Session time change');
+  jsonb_build_object('send_automated_texts',false,'session',jsonb_build_object('end_at',now()+interval '5 days 2 hours'))) is not null,'prepare the selected Session time change');
 select is(pg_temp.decide('session edit'),'applied','update only the reviewed Session fields');
 select ok(pg_temp.propose('session remove staff','remove_admin_session_staff',(select id from roster_case),
   '{"person_id":"a5320000-0000-4000-8000-000000000001"}') is not null,'prepare removal of an ordinary Staff assignment');
@@ -283,6 +283,10 @@ insert into public.invoice_items(invoice_id,sessions_students_id,stripe_invoice_
   description,is_subsidy,is_fee,line_kind,session_id,student_id)
 select invoice_id,assignment_id,'ii_dev532_fictional_' || state,7000,'Fictional absence',false,false,
   'session_charge',session_id,student_id from absence_billing_cases;
+insert into public.invoice_items(invoice_id,sessions_students_id,stripe_invoice_item_id,amount_cents,
+  description,is_subsidy,is_fee,session_id,student_id)
+select invoice_id,assignment_id,'ii_dev532_fee_' || state,500,'Fictional processing fee',false,true,
+  session_id,student_id from absence_billing_cases;
 grant select on absence_billing_cases to authenticated;
 set local role authenticated;
 select ok(pg_temp.propose('absence invoice ' || state,'log_admin_student_absence',student_id,
@@ -297,13 +301,51 @@ select is(p.domain_review#>>'{affectedSessions,0,originalBilling,expectedEffect}
     when 'draft' then 'Queue the credit until the draft invoice is finalized'
   end,'preview the actual ' || c.state || ' invoice rule')
 from absence_billing_cases c join public.admin_agent_write_proposals p on p.thread_id=md5('absence invoice ' || c.state)::uuid;
+select is((p.domain_review#>>'{affectedSessions,0,originalBilling,expectedAdjustmentCents}')::integer,
+  7500,'the reviewed ' || c.state || ' credit includes the associated fee')
+from absence_billing_cases c join public.admin_agent_write_proposals p on p.thread_id=md5('absence invoice ' || c.state)::uuid;
 select is(pg_temp.decide('absence invoice ' || state),'applied','save an absence with a ' || state || ' invoice')
 from absence_billing_cases;
-select is((select count(*) from public.session_billing_adjustments a where a.sessions_students_id=c.assignment_id and a.kind='credit_note' and a.status='pending'),
+select is((select count(*) from public.session_billing_adjustments a where a.sessions_students_id=c.assignment_id and a.kind='credit_note' and a.status='pending' and a.amount_cents=7500),
   1::bigint,'write one durable pending adjustment for the ' || state || ' invoice')
 from absence_billing_cases c;
 select is(jsonb_array_length(p.domain_result->'billingAdjustmentIds'),1,'receipt retains the ' || c.state || ' adjustment ID')
 from absence_billing_cases c join public.admin_agent_write_proposals p on p.thread_id=md5('absence invoice ' || c.state)::uuid;
+
+reset role;
+insert into public.sessions(id, type, class_id, subject_id, start_at, end_at, status)
+select 'a5320000-0000-4000-8000-000000000050','CLASS',c.id,c.subject_id,
+  now()-interval '2 days',now()-interval '2 days'+interval '1 hour','ACTIVE'
+from public.classes c where c.id='20000000-0000-0000-0000-000000000001';
+insert into public.sessions(id,type,start_at,end_at,status)
+values ('a5320000-0000-4000-8000-000000000051','TRIAL_SESSION',now()+interval '30 days',now()+interval '30 days 1 hour','ACTIVE');
+set local role authenticated;
+select throws_ok($$select pg_temp.propose('mislabelled session','create_admin_session',null,
+  jsonb_build_object('session',jsonb_build_object('type','DRAFTING','start_at',now()+interval '2 days',
+    'end_at',now()+interval '2 days 1 hour','billing_type',null)))$$,
+  'PT422',null,'a billable Drafting Session cannot be proposed as non-billable');
+select throws_ok($$select pg_temp.propose('trial text hold','add_admin_session_student','a5320000-0000-4000-8000-000000000051',
+  jsonb_build_object('person_id',(select student_id from absence_billing_cases where state='open')))$$,
+  'PT422',null,'specialised Trial bookings use the existing confirmation workflow while the direct Agent action is held');
+
+select ok(pg_temp.propose('late enrolment','enrol_admin_student','20000000-0000-0000-0000-000000000001',
+  jsonb_build_object('student_id',(select student_id from absence_billing_cases where state='open'),
+    'effective_date',current_date-4)) is not null,'prepare a date-bound Class placement including an already started Session');
+select ok(exists (
+  select 1 from public.admin_agent_write_proposals p
+  cross join lateral jsonb_array_elements(p.domain_review->'affectedSessions') entry
+  where p.thread_id=md5('late enrolment')::uuid and entry->>'session'='a5320000-0000-4000-8000-000000000050'
+    and entry->>'billingTiming'='Queue late-enrolment charge now'
+),'the approval distinguishes late-enrolment billing from future eligibility');
+select is(pg_temp.decide('late enrolment'),'applied','apply the backdated Class placement through its ordinary domain workflow');
+select ok(exists (
+  select 1 from public.admin_agent_write_proposals p
+  cross join lateral jsonb_array_elements_text(p.domain_result->'billingAdjustmentIds') receipt(adjustment_id)
+  join public.session_billing_adjustments a on a.id=receipt.adjustment_id::uuid
+  join public.sessions_students ss on ss.id=a.sessions_students_id
+  where p.thread_id=md5('late enrolment')::uuid and a.reason_category='late_enrolment'
+    and ss.session_id='a5320000-0000-4000-8000-000000000050'
+),'the approved enrolment receipt retains the queued late-enrolment charge');
 
 reset role;
 select is((select count(*) from public.domain_events e where e.payload->>'admin_agent_proposal_id' = (

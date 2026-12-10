@@ -52,3 +52,23 @@ it('returns the ordinary AdminWeb review link when a billing proposal is blocked
     manualReviewLinks: [session],
   });
 });
+
+it('can read a live Document in a read-only turn without exposing workflow writes or message drafts', async () => {
+  jest.mocked(defineAdminTools).mockImplementation((register) => register('get_admin_entity', {
+    description: 'Read an entity.',
+    inputSchema: z.object({ dataset: z.string(), id: z.string(), full: z.boolean() }),
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  }, async ({ full }) => ({
+    content: [],
+    structuredContent: { result: { record: { id, ...(full ? { content: 'Factual handover note' } : {}) } } },
+  })));
+  const client = { rpc: jest.fn().mockResolvedValue({ data: true }) } as unknown as Parameters<typeof adminChatTools>[0];
+  const tools = adminChatTools(client, {
+    enabled: new Set(['create_admin_database']),
+    propose: jest.fn(),
+  }, new Set(), true);
+  expect(tools.create_admin_database).toBeUndefined();
+  expect(tools.draft_admin_message).toBeUndefined();
+  expect(await tools.get_admin_entity.execute?.({ dataset: 'notes_documents', id, full: true }, options))
+    .toEqual({ result: { record: { id, content: 'Factual handover note' } } });
+});

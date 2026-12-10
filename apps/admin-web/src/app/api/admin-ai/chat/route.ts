@@ -10,7 +10,7 @@ import { resolveAgentMentions } from '@/features/admin-ai/server/references';
 import { createAdminAiModel } from '@/features/admin-ai/server/model';
 import { getAdminAiClient, getChatApiKey, getChatProfiles, getChatProviderKind, getChatSettings } from '@/features/admin-ai/server/settings';
 import { getAgentWriteContext, getEnabledAgentWrites, proposeAgentWrite } from '@/features/admin-ai/server/write-proposals';
-import { agentSkillInstructions } from '@/features/admin-ai/server/skills';
+import { agentSkillInstructions, currentSkillContext, isDocumentReadRequest } from '@/features/admin-ai/server/skills';
 import { adminChatTools } from '@/features/admin-ai/server/tools';
 import { chatMessage, getChatThread, saveChatTurn, selectChatContext } from '@/features/admin-ai/server/threads';
 
@@ -89,7 +89,11 @@ export async function POST(request: Request) {
     return new Response('This model profile does not support explicit reasoning effort.', { status: 400 });
   }
 
-  const writeContext = thread ? await getAgentWriteContext(client, threadId) : [];
+  const [writeContext, skillContext] = await Promise.all([
+    thread ? getAgentWriteContext(client, threadId) : [],
+    currentSkillContext(client, selectChatContext(thread?.messages ?? [])),
+  ]);
+  const documentReadOnly = isDocumentReadRequest(message.parts[0].text, mentions.some(({ entity }) => entity.type === 'note'));
   if (writeContext.some(({ state }) => state === 'pending')) {
     return new Response('Approve or decline the pending change before sending another message.', { status: 409 });
   }
@@ -109,6 +113,8 @@ export async function POST(request: Request) {
     'For recent leads check onboarding journeys and enquiry records ordered by enquiry time. When asked to include unrecorded enquiries, search inbound correspondence for explicit intent and label those candidates separately. For additional-subject interest, use inbound correspondence with existing student links and compare with current enrolments. Cite evidence and avoid counting the same lead twice.',
     ...(writeContext.length ? ['Recent write outcomes from Altitutor: ' + JSON.stringify(writeContext)] : []),
     agentSkillInstructions,
+    ...(skillContext.unavailable ? ['A previous procedure was revoked, replaced, deleted or is unavailable. Discover the current approved guidance again before continuing that procedure.'] : []),
+    ...(documentReadOnly ? ['The operator requested a read-only review of a live Files document. Its content may be summarized as evidence. Use a published snapshot for procedural guidance. This turn cannot propose writes or open message drafts.'] : []),
     settings.system_prompt,
   ].join('\n\n');
   const model = await createAdminAiModel(profile, kind, instructions);
@@ -118,7 +124,7 @@ export async function POST(request: Request) {
   const assistantId = randomUUID();
   const enabled = await getEnabledAgentWrites(client);
   let proposed = false;
-  const invokedSkills = new Set<string>();
+  const invokedSkills = new Set(skillContext.revisions);
   const maxToolSteps = 8;
   const timeout = reasoningEffort === 'max' || reasoningEffort === 'xhigh'
     ? { totalMs: 115000, stepMs: 105000 }
@@ -131,13 +137,16 @@ export async function POST(request: Request) {
     tools: adminChatTools(client, {
       enabled,
       async propose(name, input) {
+        if (skillContext.unavailable && [...invokedSkills].every((id) => skillContext.revisions.has(id))) {
+          throw new Error('The previous published guidance is unavailable. Find and invoke the current approved skill before continuing.');
+        }
         const id = await proposeAgentWrite(client, {
           assistantId, threadId, userMessage, thread, modelProfileId: profile.id, effort: reasoningEffort, skillRevisionIds: invokedSkills,
         }, name, input);
         proposed = true;
         return id;
       },
-    }, invokedSkills),
+    }, invokedSkills, documentReadOnly),
     maxRetries: 0,
     stopWhen: [isStepCount(maxToolSteps + 1), () => proposed],
     prepareStep({ stepNumber }) {
@@ -153,7 +162,7 @@ export async function POST(request: Request) {
 
   return createAgentUIStreamResponse({
     agent,
-    uiMessages: [...selectChatContext(thread?.messages ?? []), modelMessage],
+    uiMessages: [...skillContext.messages, modelMessage],
     timeout,
     sendReasoning: false,
     messageMetadata({ part }) {
@@ -174,7 +183,8 @@ export async function POST(request: Request) {
       const reply = chatMessage.parse({
         id: responseMessage.id,
         role: 'assistant',
-        ...(entities.length || activity.activities.length ? { metadata: { ...activity, entities } } : {}),
+        ...(entities.length || activity.activities.length || invokedSkills.size
+          ? { metadata: { ...activity, entities, skillRevisionIds: [...invokedSkills] } } : {}),
         parts: [{ type: 'text', text: text.slice(0, 16000) }],
       });
       await saveChatTurn(client, threadId, [userMessage, reply], thread, profile.id, reasoningEffort);

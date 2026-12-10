@@ -71,6 +71,7 @@ export async function proposeAgentWrite(client: AdminClient, scope: {
   const proposalReply: ChatMessage = {
     id: scope.assistantId,
     role: 'assistant',
+    ...(skills.length ? { metadata: { skillRevisionIds: skills } } : {}),
     parts: [{ type: 'text', text: 'I’ve prepared a change for your approval.' }],
   };
   const args: Omit<ProposeWriteArgs, NullableProposalArgs> & {
@@ -146,14 +147,16 @@ function describeReviewedValue(value: Json, key: string): string {
   if (Array.isArray(value)) {
     return value.length ? value.map((entry) => describeReviewedValue(entry, key)).join('\n\n') : 'None';
   }
-  const amount = typeof value.amountCents === 'number' && typeof value.currency === 'string' && /^[A-Z]{3}$/i.test(value.currency)
-    ? new Intl.NumberFormat('en-AU', { style: 'currency', currency: value.currency, currencyDisplay: 'code' }).format(value.amountCents / 100)
-    : null;
-  return [
-    ...Object.entries(value).flatMap(([field, entry]) => entry === undefined || entry === null || (amount && ['amountCents','currency'].includes(field))
-      ? [] : [reviewFieldLabel(field.replace(/PriceBasis$/, ' charge')) + '  ' + describeReviewedValue(entry, field)]),
-    ...(amount ? ['Invoice line amount  ' + amount] : []),
-  ].join('\n');
+  const currency = typeof value.currency === 'string' && /^[A-Z]{3}$/i.test(value.currency) ? value.currency : null;
+  const moneyFields = { invoiceLineCents: 'Invoice line amount', expectedAdjustmentCents: 'Expected adjustment' };
+  const money = currency ? new Intl.NumberFormat('en-AU', { style: 'currency', currency, currencyDisplay: 'code' }) : null;
+  return Object.entries(value).flatMap(([field, entry]) => {
+    if (entry === undefined || entry === null || (money && field === 'currency')) return [];
+    if (money && typeof entry === 'number' && Object.hasOwn(moneyFields, field)) {
+      return [moneyFields[field as keyof typeof moneyFields] + '  ' + money.format(entry / 100)];
+    }
+    return [reviewFieldLabel(field.replace(/PriceBasis$/, ' charge')) + '  ' + describeReviewedValue(entry, field)];
+  }).join('\n');
 }
 
 export type WriteValue = { text: string; chips: AgentEntity[]; document?: Json };

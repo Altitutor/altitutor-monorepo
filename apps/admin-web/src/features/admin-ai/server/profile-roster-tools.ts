@@ -124,8 +124,8 @@ export const agentProfileRosterWrites = {
     schema: z.strictObject({ session: occurrence }),
   },
   change_admin_session: {
-    description: 'Edit the selected fields of one Session occurrence. Protected records and series changes use their existing AdminWeb workflow.',
-    schema: z.strictObject({ id: uuid, session: occurrence.partial() }),
+    description: 'Edit the selected fields of one Session occurrence. Ask whether to allow the normal automated schedule-change texts. Protected records and series changes use their existing AdminWeb workflow.',
+    schema: z.strictObject({ id: uuid, session: occurrence.partial(), send_automated_texts: z.boolean().describe('The operator’s explicit choice for routine schedule-change texts') }),
   },
   add_admin_session_student: {
     description: 'Add the eligible Student to one exact Session.',

@@ -51483,6 +51483,14 @@ export type Database = {
         Returns: string
       }
       resolve_overlapping_student_subsidies: { Args: never; Returns: undefined }
+      resolve_session_billing_type: {
+        Args: {
+          p_class_id: string
+          p_start_at: string
+          p_type: Database["public"]["Enums"]["session_type"]
+        }
+        Returns: Database["public"]["Enums"]["billing_type"]
+      }
       resolve_ucat_signup_email_state: {
         Args: { p_client_key: string; p_email: string }
         Returns: string

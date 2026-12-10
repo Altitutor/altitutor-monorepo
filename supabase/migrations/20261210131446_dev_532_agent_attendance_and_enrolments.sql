@@ -1,3 +1,204 @@
+-- The worker and the review agree on which legacy fee rows are refundable.
+create function private.session_billing_credit_fees(p_line public.invoice_items)
+returns table(id uuid, amount_cents integer) language sql stable set search_path = '' as $$
+  select fee.id, fee.amount_cents from public.invoice_items fee
+  where (p_line).line_kind = 'session_charge' and fee.invoice_id = (p_line).invoice_id
+    and fee.sessions_students_id = (p_line).sessions_students_id and fee.is_fee and fee.deleted_at is null;
+$$;
+revoke all on function private.session_billing_credit_fees(public.invoice_items) from public, anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.enqueue_session_billing_adjustment(
+  p_sessions_students_id uuid,
+  p_created_by uuid,
+  p_reason_category text,
+  p_reason_note text DEFAULT NULL,
+  p_depends_on_adjustment_id uuid DEFAULT NULL
+)
+RETURNS uuid
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_is_chargeable boolean;
+  v_source_line public.invoice_items%ROWTYPE;
+  v_source_credit public.credit_notes%ROWTYPE;
+  v_kind public.session_billing_adjustment_kind;
+  v_source_id uuid;
+  v_idempotency_key text;
+  v_adjustment_id uuid;
+  v_next_attempt_at timestamptz;
+BEGIN
+  IF p_reason_category NOT IN (
+    'approved_absence', 'extended_absence', 'admin_discretion',
+    'attendance_correction', 'late_enrolment', 'unplanned_attendance',
+    'treatment_change', 'system_reconciliation'
+  ) THEN
+    RAISE EXCEPTION 'Invalid billing adjustment reason category: %', p_reason_category;
+  END IF;
+
+  PERFORM 1
+  FROM public.sessions_students
+  WHERE id = p_sessions_students_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Session student assignment not found: %', p_sessions_students_id;
+  END IF;
+
+  v_is_chargeable := public.session_student_is_chargeable(p_sessions_students_id);
+
+  SELECT ii.*
+  INTO v_source_line
+  FROM public.invoice_items ii
+  JOIN public.invoices i ON i.id = ii.invoice_id
+  WHERE ii.sessions_students_id = p_sessions_students_id
+    AND ii.line_kind IN ('session_charge', 'restoration_charge')
+    AND ii.is_fee = false
+    AND ii.is_subsidy = false
+    AND ii.deleted_at IS NULL
+    AND i.deleted_at IS NULL
+    AND i.status IN ('draft', 'open', 'paid')
+  ORDER BY ii.created_at DESC, ii.id DESC
+  LIMIT 1;
+
+  IF v_source_line.id IS NOT NULL THEN
+    SELECT cn.*
+    INTO v_source_credit
+    FROM public.credit_notes cn
+    WHERE cn.source_invoice_item_id = v_source_line.id
+      AND cn.status <> 'void'
+    ORDER BY cn.created_at DESC, cn.id DESC
+    LIMIT 1;
+  END IF;
+
+  IF NOT v_is_chargeable AND v_source_line.id IS NOT NULL
+     AND v_source_credit.id IS NULL AND v_source_line.amount_cents > 0 THEN
+    v_kind := 'credit_note';
+    v_source_id := v_source_line.id;
+  ELSIF v_is_chargeable AND v_source_line.id IS NULL THEN
+    v_kind := 'session_charge';
+    v_source_id := p_sessions_students_id;
+  ELSIF v_is_chargeable AND v_source_credit.id IS NOT NULL
+     AND NOT EXISTS (
+       SELECT 1
+       FROM public.invoice_items restoration
+       JOIN public.invoices restoration_invoice ON restoration_invoice.id = restoration.invoice_id
+       WHERE restoration.restores_credit_note_id = v_source_credit.id
+         AND restoration.deleted_at IS NULL
+         AND restoration_invoice.deleted_at IS NULL
+         AND restoration_invoice.status IN ('draft', 'open', 'paid')
+     ) THEN
+    v_kind := 'restoration_charge';
+    v_source_id := v_source_credit.id;
+  ELSE
+    UPDATE public.session_billing_adjustments
+    SET
+      status = 'superseded',
+      completed_at = now(),
+      last_error = 'Superseded because the current session obligation is already satisfied'
+    WHERE sessions_students_id = p_sessions_students_id
+      AND status IN ('pending', 'retryable')
+      AND stripe_credit_note_command IS NULL;
+
+    RETURN NULL;
+  END IF;
+
+  v_idempotency_key := concat(
+    'session-billing:', p_sessions_students_id::text, ':', v_kind::text, ':', v_source_id::text
+  );
+
+  UPDATE public.session_billing_adjustments
+  SET
+    status = 'superseded',
+    completed_at = now(),
+    last_error = 'Superseded by a newer session billing obligation'
+  WHERE sessions_students_id = p_sessions_students_id
+    AND status IN ('pending', 'retryable')
+      AND stripe_credit_note_command IS NULL
+    AND idempotency_key <> v_idempotency_key;
+
+  v_next_attempt_at := CASE
+      WHEN v_kind = 'session_charge' THEN GREATEST(
+        now(),
+        COALESCE(
+          (
+            SELECT private.session_billing_cutoff_at(s.start_at)
+            FROM public.sessions s
+            JOIN public.sessions_students ss ON ss.session_id = s.id
+            WHERE ss.id = p_sessions_students_id
+          ),
+          now()
+        )
+      )
+      ELSE now()
+    END;
+
+  INSERT INTO public.session_billing_adjustments (
+    sessions_students_id,
+    kind,
+    source_invoice_item_id,
+    source_credit_note_id,
+    depends_on_adjustment_id,
+    amount_cents,
+    currency,
+    reason_category,
+    reason_note,
+    idempotency_key,
+    created_by,
+    next_attempt_at
+  )
+  VALUES (
+    p_sessions_students_id,
+    v_kind,
+    CASE WHEN v_kind = 'credit_note' THEN v_source_line.id END,
+    CASE WHEN v_kind = 'restoration_charge' THEN v_source_credit.id END,
+    p_depends_on_adjustment_id,
+    CASE
+      WHEN v_kind = 'credit_note' THEN v_source_line.amount_cents + COALESCE((
+        SELECT sum(fee.amount_cents)::integer
+        FROM private.session_billing_credit_fees(v_source_line) fee
+      ), 0)
+      WHEN v_kind = 'restoration_charge' THEN v_source_line.amount_cents
+      ELSE NULL
+    END,
+    CASE
+      WHEN v_kind = 'credit_note' THEN COALESCE(
+        (SELECT currency FROM public.invoices WHERE id = v_source_line.invoice_id),
+        'AUD'
+      )
+      WHEN v_kind = 'restoration_charge' THEN v_source_credit.currency
+      ELSE 'AUD'
+    END,
+    p_reason_category,
+    NULLIF(trim(p_reason_note), ''),
+    v_idempotency_key,
+    p_created_by,
+    v_next_attempt_at
+  )
+  ON CONFLICT (idempotency_key) DO UPDATE
+  SET
+    reason_note = COALESCE(EXCLUDED.reason_note, public.session_billing_adjustments.reason_note),
+    depends_on_adjustment_id = COALESCE(
+      EXCLUDED.depends_on_adjustment_id,
+      public.session_billing_adjustments.depends_on_adjustment_id
+    )
+  RETURNING id INTO v_adjustment_id;
+
+  -- Reopen the same obligation if it was superseded before any credit note
+  -- could have been sent. Version 1 saves the immutable command before sending it.
+  UPDATE public.session_billing_adjustments
+  SET status = 'pending', attempt_count = 0, next_attempt_at = v_next_attempt_at,
+    completed_at = NULL, last_error = NULL,
+    depends_on_adjustment_id = p_depends_on_adjustment_id
+  WHERE id = v_adjustment_id AND status = 'superseded'
+    AND stripe_credit_note_command IS NULL
+    AND (attempt_count = 0 OR kind <> 'credit_note' OR stripe_credit_note_request_version = 1);
+
+  RETURN v_adjustment_id;
+END;
+$$;
+
 create function private.admin_agent_session_billing_review(p_assignment uuid, p_chargeable boolean)
 returns jsonb language plpgsql set search_path = '' as $$
 declare
@@ -5,6 +206,8 @@ declare
   invoice public.invoices;
   credit public.credit_notes;
   adjustments jsonb;
+  fees jsonb;
+  fee_amount integer;
   effect text;
 begin
   SELECT ii.* INTO line
@@ -20,6 +223,11 @@ begin
     select * into credit from public.credit_notes
       where source_invoice_item_id = line.id and status <> 'void'
       order by created_at desc, id desc limit 1 for share;
+    perform 1 from public.invoice_items fee where fee.id in (
+      select id from private.session_billing_credit_fees(line)
+    ) order by fee.id for share;
+    select coalesce(sum(fee.amount_cents), 0), coalesce(jsonb_agg(to_jsonb(fee) order by fee.id), '[]')
+      into fee_amount, fees from private.session_billing_credit_fees(line) fee;
   end if;
   perform 1 from public.session_billing_adjustments
     where sessions_students_id = p_assignment and status in ('pending','retryable','processing','failed') order by id for share;
@@ -40,7 +248,13 @@ begin
     else 'Credit note against the open invoice'
   end;
   return jsonb_strip_nulls(jsonb_build_object('invoice', invoice.id, 'invoiceStatus', invoice.status,
-    'amountCents', line.amount_cents, 'currency', invoice.currency, 'creditNote', credit.id,
+    'invoiceLineCents', line.amount_cents,
+    'expectedAdjustmentCents', case
+      when not p_chargeable and credit.id is null and line.amount_cents > 0 then line.amount_cents + coalesce(fee_amount,0)
+      when p_chargeable and credit.id is not null then line.amount_cents
+    end,
+    'currency', coalesce(case when p_chargeable and credit.id is not null then credit.currency end, invoice.currency),
+    'creditNote', credit.id, 'refundableFeeLines', fees,
     'existingAdjustments', adjustments, 'expectedEffect', effect));
 end;
 $$;
@@ -95,11 +309,11 @@ declare
   billable boolean;
 begin
   select * into student from public.students where id = (p_properties->>'student_id')::uuid for update;
-  if not found or student.deleted_at is not null or (not ending and student.status <> 'ACTIVE') then
+  if not found or student.deleted_at is not null or (not ending and student.status is distinct from 'ACTIVE') then
     raise exception 'The Student is unavailable for this enrolment change. Review the Student record.' using errcode = 'PT422';
   end if;
   select * into class from public.classes where id = p_class_id for update;
-  if not found or class.deleted_at is not null or (not ending and class.status <> 'ACTIVE') then
+  if not found or class.deleted_at is not null or (not ending and class.status is distinct from 'ACTIVE') then
     raise exception 'The Class is unavailable for this enrolment change. Review the Class record.' using errcode = 'PT422';
   end if;
   if boundary is null then raise exception 'Enter an Adelaide effective date.' using errcode = 'PT422'; end if;
@@ -173,6 +387,9 @@ begin
     perform 1 from public.sessions where class_id = class.id and start_at >= boundary order by id for update;
     select coalesce(jsonb_agg(jsonb_build_object('session', s.id, 'start_at', s.start_at,
       'billable', s.billing_type is not null and not coalesce(ss.was_trial,false), 'existingAssignment', ss.id,
+      'billingTiming', case when s.billing_type is not null and ss.id is null and s.start_at <= now()
+        then 'Queue late-enrolment charge now' when s.billing_type is not null then 'Eligible for future billing'
+        else 'Non-billable Session' end,
       'futurePriceBasis', case when not coalesce(ss.was_trial,false) then private.admin_agent_future_price_basis(s,student.id) end) order by s.start_at, s.id), '[]')
     into affected from public.sessions s left join public.sessions_students ss on ss.session_id = s.id and ss.student_id = student.id
     where s.class_id = class.id and s.start_at >= boundary and s.status = 'ACTIVE' and s.calendar_tombstone_until is null and s.deleted_at is null;
@@ -373,6 +590,14 @@ begin
     when 'enrol_admin_student' then
       effective_at := (p_properties->>'effective_date')::date::timestamp at time zone 'Australia/Adelaide';
       record_id := public.enroll_student_in_class(p_target, (p_properties->>'student_id')::uuid, effective_at, actor);
+      adjustment_ids := array(
+        select a.id from jsonb_array_elements(p_review->'affectedSessions') entry
+        join public.sessions_students assignment on assignment.session_id = (entry->>'session')::uuid
+          and assignment.student_id = (p_properties->>'student_id')::uuid
+        join public.session_billing_adjustments a on a.sessions_students_id = assignment.id
+          and a.reason_category = 'late_enrolment'
+        where entry->>'existingAssignment' is null order by a.id
+      );
     when 'unenrol_admin_student' then
       effective_at := (p_properties->>'effective_date')::date::timestamp at time zone 'Australia/Adelaide';
       record_id := (p_properties->>'enrolment_id')::uuid;
@@ -416,7 +641,7 @@ begin
     'operationalResult', coalesce(result, jsonb_build_object('saved', true)),
     'billingAdjustmentIds', adjustment_ids,
     'billing', case when p_tool = 'log_admin_staff_absence' then 'Staffing saved. Pay follows payroll and recorded attendance.'
-      when p_tool = 'enrol_admin_student' then 'Enrolment saved. Future Session eligibility follows billing policy.'
+      when p_tool = 'enrol_admin_student' and cardinality(adjustment_ids) = 0 then 'Enrolment saved. Future Session eligibility follows billing policy.'
       when cardinality(adjustment_ids) = 0 then 'Saved. No invoice adjustment required.'
       else 'Saved. Billing adjustments queued.' end);
 end;

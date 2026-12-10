@@ -1,6 +1,7 @@
 import 'server-only';
 import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
+import { extractTextFromNoteContent } from '@/shared/utils/noteContentUtils';
 import { defineAdminTools } from '@/features/admin-mcp/server/register-tools';
 import { adminChatFilesReads } from './files-tools';
 import { draftMessageInput, prepareMessageDraft } from './message-draft';
@@ -16,7 +17,7 @@ import type { getAdminAiClient } from './settings';
 export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof getAdminAiClient>>>, writes?: {
   enabled: ReadonlySet<string>;
   propose: (name: string, input: unknown) => Promise<string>;
-}, invokedSkills = new Set<string>()) {
+}, invokedSkills = new Set<string>(), documentReadOnly = false) {
   const tools: ToolSet = { ...adminChatSkillTools(client, invokedSkills), ...adminChatFilesReads(client) };
   const referenceLookups = new Map<string, Promise<AgentEntity | null>>();
   function getToolReference(candidate: Pick<AgentEntity, 'type' | 'id'>) {
@@ -29,7 +30,7 @@ export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof get
     return found;
   }
   defineAdminTools((name, definition, execute) => {
-    if (name in tools) return;
+    if (name in tools || (documentReadOnly && !definition.annotations.readOnlyHint)) return;
     if (!definition.annotations.readOnlyHint) {
       if (!writes?.enabled.has(name)) return;
       const inputSchema = definition.inputSchema.omit({ idempotencyKey: true });
@@ -52,9 +53,8 @@ export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof get
         if (error || data !== true) throw new Error('Administrator access required.');
         const parsed: Record<string, unknown> = definition.inputSchema.parse(input);
         const dataset = z.string().safeParse(parsed.dataset).data?.trim().replace(/^admin_reporting\./i, '').toLowerCase();
-        if (name === 'get_admin_entity' && dataset === 'notes_documents') {
-          parsed.full = false;
-        }
+        const liveDocument = name === 'get_admin_entity' && dataset === 'notes_documents';
+        if (liveDocument && !documentReadOnly) parsed.full = false;
         const result = await execute(definition.inputSchema.parse(parsed), {
           userClient: () => client, signal: abortSignal, includeFileDownloadUrl: false, publishedProceduresOnly: true,
         });
@@ -66,6 +66,14 @@ export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof get
         }
         const output = result.structuredContent ?? result.content;
         if (JSON.stringify(output).length > 24000) {
+          if (liveDocument && documentReadOnly) {
+            const document = z.object({ result: z.object({
+              record: z.object({ id: z.guid(), title: z.string(), content: z.json() }),
+            }) }).safeParse(output).data?.result.record;
+            if (document) return { result: { record: {
+              ...document, content: extractTextFromNoteContent(document.content).slice(0, 6000),
+            }, truncated: true } };
+          }
           return { error: 'The result is too large for chat. Narrow the query or request an aggregate.' };
         }
         const references = (await Promise.all(toolReferenceCandidates(name, input, output).map(getToolReference)))
@@ -74,7 +82,7 @@ export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof get
       },
     });
   });
-  if (writes) {
+  if (writes && !documentReadOnly) {
     for (const [name, { description, schema }] of Object.entries(agentOperationalWrites)) {
       if (!writes.enabled.has(name)) continue;
       const inputSchema: z.ZodType<unknown> = schema;
@@ -94,7 +102,7 @@ export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof get
     }
   }
   let opened = false;
-  tools.draft_admin_message = tool({
+  if (!documentReadOnly) tools.draft_admin_message = tool({
     description: 'Prefill an editable Messages composer in a verified conversation. Resolve ambiguous senders and destinations before drafting. The operator controls Send and scheduling. This tool only creates a local draft in the Messages pane.',
     inputSchema: draftMessageInput,
     async execute(input) {
