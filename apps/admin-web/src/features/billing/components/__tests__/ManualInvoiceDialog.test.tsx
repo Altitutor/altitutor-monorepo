@@ -44,3 +44,40 @@ it('replays the same request after reopening the invoice dialog', async () => {
   expect(localStorage.getItem(storageKey)).toBeNull();
   expect(localStorage.getItem('pending-manual-invoice:staff-1:another')).toBe('student-2');
 });
+
+it('defers a blocked request and keeps its recovery reference', async () => {
+  const storageKey = `pending-manual-invoice:staff-1:${reference}`;
+  localStorage.setItem(storageKey, '51c3b007-9872-4efd-b75b-eaa542ee0964');
+  globalThis.fetch = jest.fn().mockResolvedValue({
+    ok: false, status: 409, json: async () => ({ error: 'The saved card has changed.' }),
+  } as Response);
+  render(<QueryClientProvider client={new QueryClient()}><ManualInvoiceDialog /></QueryClientProvider>);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Create invoice' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry invoice' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('The saved card has changed.');
+  fireEvent.click(screen.getByRole('button', { name: 'Create invoice for another student' }));
+
+  expect(screen.getByRole('button', { name: 'Review invoice' })).toBeDisabled();
+  expect(localStorage.getItem(storageKey)).toBe('51c3b007-9872-4efd-b75b-eaa542ee0964');
+});
+
+it('removes an unstarted request only after the server confirms cancellation', async () => {
+  const studentId = '51c3b007-9872-4efd-b75b-eaa542ee0964';
+  const storageKey = `pending-manual-invoice:staff-1:${reference}`;
+  localStorage.setItem(storageKey, studentId);
+  const request = jest.fn()
+    .mockResolvedValueOnce({ ok: false, status: 404, json: async () => ({ operationUnrecorded: true }) } as Response)
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ cancelled: true }) } as Response);
+  globalThis.fetch = request;
+  render(<QueryClientProvider client={new QueryClient()}><ManualInvoiceDialog /></QueryClientProvider>);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Create invoice' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry invoice' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Cancel unstarted request' }));
+
+  await waitFor(() => expect(request).toHaveBeenLastCalledWith('/api/billing/manual-invoice', expect.objectContaining({
+    method: 'DELETE', body: JSON.stringify({ resumeId: reference, studentId }),
+  })));
+  await waitFor(() => expect(localStorage.getItem(storageKey)).toBeNull());
+});
