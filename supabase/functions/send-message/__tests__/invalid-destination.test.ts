@@ -35,7 +35,7 @@ if (!sendHandler) {
 function fixture(
   rejectedRecipients: number,
   providerCode = 21211,
-  options: { recovery?: boolean; loseProviderResponse?: boolean; stripWorkerBearer?: boolean; rejectWorkerKey?: boolean } = {},
+  options: { recovery?: boolean; loseProviderResponse?: boolean; stripWorkerBearer?: boolean; rejectWorkerKey?: boolean; allowStaff?: boolean } = {},
 ) {
   const db: Record<string, Row[]> = {
     automation_executions: [{
@@ -148,7 +148,7 @@ function fixture(
       return response;
     }
     const table = url.pathname.split("/").at(-1)!;
-    if (table === "is_adminstaff_active") return Response.json(false);
+    if (table === "is_adminstaff_active") return Response.json(options.allowStaff ?? false);
     if (table === "claim_staff_sms_retry") {
       const args = await req.json() as { p_message_id: string };
       const message = db.messages.find((row) => row.id === args.p_message_id);
@@ -287,16 +287,42 @@ Deno.test("linked staff SMS pins the sender, claims once, and keeps a lost ackno
   assertEquals(f.providerAttempts, [1, 0]);
 });
 
-Deno.test("a lost first staff SMS acknowledgement is not a confirmed failure", async () => {
-  const f = fixture(0, 21211, { loseProviderResponse: true });
+Deno.test("a lost first staff SMS acknowledgement stays unconfirmed even without a stored staff actor", async () => {
+  const f = fixture(0, 21211, { loseProviderResponse: true, allowStaff: true });
   f.db.conversations.push({ id: "staff-conversation", owned_number_id: "sender", contact_id: "recipient-0", is_group_chat: false });
   f.db.messages.push({
     id: "staff-first-send", conversation_id: "staff-conversation", direction: "OUTBOUND", body: "Synthetic first send",
-    to_number_e164: "+15555550100", created_by_staff_id: "synthetic-staff", status: "QUEUED",
+    to_number_e164: "+15555550100", status: "QUEUED",
   });
-  await f.client.functions.invoke("send-message", { body: { messageId: "staff-first-send" } });
+  const response = await sendHandler!(new Request("http://synthetic.invalid/functions/v1/send-message", {
+    method: "POST", headers: { Authorization: "Bearer synthetic-staff-token" },
+    body: JSON.stringify({ messageId: "staff-first-send" }),
+  }));
+  await response.body?.cancel();
   assertEquals(f.providerAttempts, [1, 0]);
   assertEquals(f.db.messages[0].status, "AMBIGUOUS");
+});
+
+Deno.test("missing Twilio credentials fail before dispatch with a definitive result", async () => {
+  const f = fixture(0, 21211, { allowStaff: true });
+  f.db.conversations.push({ id: "staff-conversation", owned_number_id: "sender", contact_id: "recipient-0", is_group_chat: false });
+  f.db.messages.push({
+    id: "staff-config-rejection", conversation_id: "staff-conversation", direction: "OUTBOUND", body: "Synthetic configuration rejection",
+    to_number_e164: "+15555550100", status: "QUEUED",
+  });
+  const previousAccount = Deno.env.get("TWILIO_ACCOUNT_SID");
+  Deno.env.delete("TWILIO_ACCOUNT_SID");
+  try {
+    const response = await sendHandler!(new Request("http://synthetic.invalid/functions/v1/send-message", {
+      method: "POST", headers: { Authorization: "Bearer synthetic-staff-token" },
+      body: JSON.stringify({ messageId: "staff-config-rejection" }),
+    }));
+    await response.body?.cancel();
+    assertEquals(f.providerAttempts, [0, 0]);
+    assertEquals(f.db.messages[0].status, "FAILED");
+  } finally {
+    if (previousAccount) Deno.env.set("TWILIO_ACCOUNT_SID", previousAccount);
+  }
 });
 
 Deno.test("Twilio rejection retains its structured provider code", async () => {

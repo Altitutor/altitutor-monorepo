@@ -16,26 +16,26 @@ const cors = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-async function authorize(request: Request): Promise<number> {
+async function authorize(request: Request): Promise<{ status: number; staffRequest?: boolean }> {
   const scheduledCredential = request.headers.get("x-scheduled-text-dispatch") ?? request.headers.get("x-staff-sms-dispatch");
   if (scheduledCredential !== null) {
     const secret = Deno.env.get("SCHEDULED_TEXT_DISPATCH_SECRET");
-    return secret && scheduledCredential === secret ? 200 : 401;
+    return { status: secret && scheduledCredential === secret ? 200 : 401 };
   }
   const token = /^Bearer (.+)$/i.exec(request.headers.get("Authorization") ?? "")?.[1];
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (serviceKey && (token === serviceKey || request.headers.get("apikey") === serviceKey)) return 200;
-  if (!token) return 401;
+  if (serviceKey && (token === serviceKey || request.headers.get("apikey") === serviceKey)) return { status: 200 };
+  if (!token) return { status: 401 };
   const url = Deno.env.get("SUPABASE_URL");
   const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
-  if (!url || !anonKey) return 503;
+  if (!url || !anonKey) return { status: 503 };
 
   const client = createClient(url, anonKey, {
     auth: { persistSession: false, autoRefreshToken: false },
     global: { headers: { Authorization: `Bearer ${token}` } },
   });
   const { data, error } = await client.rpc("is_adminstaff_active");
-  return !error && data === true ? 200 : 403;
+  return !error && data === true ? { status: 200, staffRequest: true } : { status: 403 };
 }
 
 class TwilioSendError extends Error {
@@ -69,13 +69,13 @@ async function callTwilioSend(
   const apiKeySecret = apiKeySecretRaw.trim();
 
   if (!accountSid) {
-    throw new Error("Twilio credentials missing (TWILIO_ACCOUNT_SID)");
+    throw new TwilioSendError("Twilio credentials missing (TWILIO_ACCOUNT_SID)", null);
   }
 
   const basicUser = apiKeySid || accountSid;
   const basicPass = apiKeySid ? apiKeySecret : authToken;
   if (!basicUser || !basicPass) {
-    throw new Error("Twilio credentials missing (username/password)");
+    throw new TwilioSendError("Twilio credentials missing (username/password)", null);
   }
 
   const url =
@@ -130,10 +130,11 @@ async function handleTwilio(
   supabase: ReturnType<typeof createSupabaseClient>,
   data: Awaited<ReturnType<typeof loadMessageSendData>>,
   messageId: string,
+  staffRequest: boolean,
 ) {
   const { message, contact, ownedNumber } = data;
   const staffRetry = message.staff_retry_provider === "TWILIO";
-  const immediateStaffSend = !message.scheduled_at && Boolean(message.created_by_staff_id);
+  const immediateStaffSend = !message.scheduled_at && (staffRequest || Boolean(message.created_by_staff_id));
   const destination = staffRetry ? message.to_number_e164 : contact?.phone_e164;
 
   if (!destination) {
@@ -283,8 +284,8 @@ serveWithSentry("send-message", async (req: Request, sentry) => {
 
   try {
     const access = await authorize(req);
-    if (access !== 200) {
-      return Response.json({ error: "Send not authorized" }, { headers: cors, status: access });
+    if (access.status !== 200) {
+      return Response.json({ error: "Send not authorized" }, { headers: cors, status: access.status });
     }
     const body = (await req.json()) as SendBody;
     messageId = body.messageId;
@@ -373,7 +374,7 @@ serveWithSentry("send-message", async (req: Request, sentry) => {
         result = await handleIMessage(supabase, data, messageId);
         break;
       case "TWILIO":
-        result = await handleTwilio(supabase, data, messageId);
+        result = await handleTwilio(supabase, data, messageId, access.staffRequest === true);
         break;
       default: {
         const exhaustive: never = provider;

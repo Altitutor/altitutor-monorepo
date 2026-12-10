@@ -1055,6 +1055,8 @@ export function MessageThread({
                 .trim() || "";
             const isMacBridge =
               asOwnedNumberProvider(m.sender?.provider) === "IMESSAGE";
+            const canReviewSmsFallback = m.status === "AMBIGUOUS" && isMacBridge && !isGroupThread
+              && !m.resent_from_message_id && !m.staff_retry_provider && !m.is_announcement;
             const isSystemAuthor =
               direction === "OUTBOUND" &&
               Boolean(m.sender) &&
@@ -1262,14 +1264,10 @@ export function MessageThread({
                         )}
                         {direction === "OUTBOUND" && m.status && m.status !== "SCHEDULED" && (
                           <span
-                            className={outboundStatusClassName(
-                              m.status,
-                              asOwnedNumberProvider(m.sender?.provider) ===
-                                "IMESSAGE",
-                            )}
+                            className={outboundStatusClassName(m.status, isMacBridge)}
                             title={
                               m.status === "AMBIGUOUS"
-                                ? UNCONFIRMED_SEND_HINT
+                                ? (canReviewSmsFallback ? UNCONFIRMED_SEND_HINT : "The provider did not confirm this send. Reconcile delivery before retrying.")
                                 : undefined
                             }
                           >
@@ -1277,9 +1275,7 @@ export function MessageThread({
                           </span>
                         )}
                         {direction === "OUTBOUND" && !m.is_reaction && (
-                          m.status === "FAILED" || m.status === "UNDELIVERED" ||
-                          (m.status === "AMBIGUOUS" && !m.resent_from_message_id && !m.staff_retry_provider &&
-                            !m.is_announcement && m.sender?.provider === "IMESSAGE" && !isGroupThread)
+                          m.status === "FAILED" || m.status === "UNDELIVERED" || canReviewSmsFallback
                         ) && <FailedMessageActions key={m.id} messageId={m.id} />}
                         {direction === 'OUTBOUND' && m.error_code === 21211 && !m.created_by_staff_id &&
                           (m.status === 'FAILED' || m.status === 'UNDELIVERED') && (
