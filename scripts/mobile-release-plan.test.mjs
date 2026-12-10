@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { affectedMobileApps, verifyDeployment, verifyReleaseEnvironment } from './mobile-release-plan.mjs';
 import { matchingTeachingRun } from './mobile-teaching.mjs';
 import { assignTeachingPilot } from './teaching-release-build.mjs';
@@ -26,6 +30,10 @@ test('mobile path selection includes shared calendar consumers and independently
 test('production delivery requires the successful exact-SHA deployment and smoke check', () => {
   const jobs = [success('deploy'), success('Smoke production web apps')];
   assert.equal(verifyDeployment({ run, jobs, repository, branchHead: sha }).profile, 'production');
+  assert.equal(verifyDeployment({
+    run, jobs: [...jobs, success('Deploy tutor-web to Vercel production')],
+    repository, branchHead: sha, requireTutorWeb: true,
+  }).profile, 'production');
   assert.throws(() => verifyDeployment({ run, jobs: [success('deploy')], repository, branchHead: sha }), /smoke/i);
   assert.throws(() => verifyDeployment({ run, jobs, repository, branchHead: 'b'.repeat(40) }), /current/i);
   assert.throws(() => verifyDeployment({
@@ -75,4 +83,39 @@ test('preview and store promotion cannot use an implicitly created GitHub enviro
   assert.doesNotThrow(() => verifyReleaseEnvironment('mobile-preview', false, reader()));
   assert.throws(() => verifyReleaseEnvironment('mobile-preview', false, reader({ branch: 'develop' })), /main branch/);
   assert.throws(() => verifyReleaseEnvironment('mobile-store-promotion', true, reader({ bypass: true })), /approval protection/);
+});
+
+test('Tutor keeps legacy production submissions and the separate release-testing profile', () => {
+  const { submit } = JSON.parse(readFileSync(new URL('../apps/tutor-app/eas.json', import.meta.url)));
+  assert.deepEqual(submit.production.android, { track: 'production', releaseStatus: 'completed' });
+  assert.equal(submit.production.ios.ascAppId, '6834382269');
+  assert.equal(submit['release-testing'].android.track, 'internal');
+});
+
+test('an exact Admin-only deployment cannot dispatch production Teaching signing', (context) => {
+  const directory = mkdtempSync(join(tmpdir(), 'mobile-teaching-plan-'));
+  context.after(() => rmSync(directory, { recursive: true, force: true }));
+  const dispatch = join(directory, 'dispatched');
+  writeFileSync(join(directory, 'gh'), `#!/usr/bin/env node
+const args = process.argv.slice(2);
+const route = args[1];
+const jobs = ${JSON.stringify([success('deploy'), success('Smoke production web apps'), success('Deploy admin-web to Vercel production')])};
+if (args.includes('POST')) {
+  require('node:fs').writeFileSync(process.env.TEST_DISPATCH_MARKER, 'posted');
+  process.exit(42);
+}
+if (route.includes('/attempts/')) console.log(JSON.stringify({ jobs, total_count: jobs.length }));
+else if (route.includes('/branches/')) console.log(JSON.stringify({ commit: { sha: '${sha}' } }));
+else if (route.includes('/workflows/')) console.log(JSON.stringify({ workflow_runs: [] }));
+else console.log(JSON.stringify(${JSON.stringify(run)}));
+`, { mode: 0o700 });
+  assert.throws(() => execFileSync(process.execPath, ['scripts/mobile-teaching.mjs'], {
+    env: { ...process.env, PATH: `${directory}:${process.env.PATH}`, TEST_DISPATCH_MARKER: dispatch,
+      GITHUB_REF: 'refs/heads/main', GITHUB_REPOSITORY: repository, MOBILE_DEPLOYMENT_ID: '123', MOBILE_SOURCE: sha },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }), (error) => {
+    assert.match(String(error.stderr), /Tutor Web.*exact release commit/iu);
+    return true;
+  });
+  assert.throws(() => readFileSync(dispatch), { code: 'ENOENT' });
 });

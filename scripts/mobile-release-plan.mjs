@@ -30,7 +30,7 @@ export function affectedMobileApps(files) {
   return mobileApps.filter((app) => affected.has(app));
 }
 
-export function verifyDeployment({ run, jobs, repository, branchHead }) {
+export function verifyDeployment({ run, jobs, repository, branchHead, requireTutorWeb = false }) {
   if (repository !== repositoryName || run?.path !== deploymentPath ||
       run.repository?.full_name !== repository || run.head_repository?.full_name !== repository ||
       !Object.hasOwn(branches, run.head_branch) || !['push', 'workflow_dispatch'].includes(run.event) ||
@@ -45,6 +45,9 @@ export function verifyDeployment({ run, jobs, repository, branchHead }) {
   const profile = branches[run.head_branch];
   if (profile === 'production' && !passed('Smoke production web apps')) {
     throw new Error('The exact production smoke job must complete successfully');
+  }
+  if (profile === 'production' && requireTutorWeb && !passed('Deploy tutor-web to Vercel production')) {
+    throw new Error('Teaching requires Tutor Web on the exact release commit. Run the full production deployment for that commit before retrying Teaching.');
   }
   return { source: run.head_sha, branch: run.head_branch, profile, deployment: run.id, attempt: run.run_attempt };
 }
@@ -67,7 +70,7 @@ export function verifyReleaseEnvironment(name, needsReviewer = false, read = git
   }
 }
 
-export function readDeployment(repository, runId, read = githubJson) {
+export function readDeployment(repository, runId, read = githubJson, { requireTutorWeb = false } = {}) {
   if (repository !== repositoryName || !/^[1-9][0-9]*$/u.test(String(runId))) throw new Error('Invalid release repository or deployment run');
   const prefix = `repos/${repository}`;
   const run = read(`${prefix}/actions/runs/${runId}`);
@@ -75,7 +78,7 @@ export function readDeployment(repository, runId, read = githubJson) {
   const listing = read(`${prefix}/actions/runs/${runId}/attempts/${run.run_attempt}/jobs?per_page=100`);
   if (!Array.isArray(listing.jobs) || listing.jobs.length !== listing.total_count) throw new Error('Incomplete deployment job evidence');
   const branchHead = read(`${prefix}/branches/${run.head_branch}`).commit?.sha;
-  return verifyDeployment({ run, jobs: listing.jobs, repository, branchHead });
+  return verifyDeployment({ run, jobs: listing.jobs, repository, branchHead, requireTutorWeb });
 }
 
 function lastDeliveredSource(release, workflowRunId) {
