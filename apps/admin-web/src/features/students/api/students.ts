@@ -1432,7 +1432,7 @@ export const studentsApi = {
   /**
    * Discontinue a student
    */
-  discontinueStudent: async (studentId: string, staffId: string): Promise<{ success: boolean; error?: string; sessions?: Array<{ id: string; type: string; start_at: string; subject_id: string | null }> }> => {
+  discontinueStudent: async (studentId: string, staffId: string): Promise<{ success: boolean; error?: string; undoId?: string; sessions?: Array<{ id: string; type: string; start_at: string; subject_id: string | null }> }> => {
     try {
       const supabase = (getSupabaseClient() as SupabaseClient<Database>);
       const { data, error } = await supabase.rpc('discontinue_student', {
@@ -1446,7 +1446,7 @@ export const studentsApi = {
         throw new Error('No data returned from discontinue_student');
       }
       
-      const result = data as { success: boolean; error?: string; sessions?: Array<{ id: string; type: string; start_at: string; subject_id: string | null }> };
+      const result = data as { success: boolean; error?: string; undo_id?: string; sessions?: Array<{ id: string; type: string; start_at: string; subject_id: string | null }> };
       
       if (!result.success) {
         return {
@@ -1456,11 +1456,16 @@ export const studentsApi = {
         };
       }
       
-      return { success: true };
+      return { success: true, undoId: result.undo_id };
     } catch (error) {
       console.error('Error discontinuing student:', error);
       throw error;
     }
+  },
+
+  undoDiscontinuation: async (undoId: string): Promise<void> => {
+    const { error } = await getSupabaseClient().rpc('undo_student_discontinuation', { p_undo_id: undoId });
+    if (error) throw new Error(error.message);
   },
 
   /**

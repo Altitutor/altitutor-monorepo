@@ -52793,6 +52793,10 @@ export type Database = {
         }
         Returns: Json
       }
+      undo_student_discontinuation: {
+        Args: { p_undo_id: string }
+        Returns: undefined
+      }
       update_tutor_log: {
         Args: {
           p_logged_for_staff_id: string

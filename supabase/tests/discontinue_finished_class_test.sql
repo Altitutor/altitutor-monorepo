@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(9);
+SELECT plan(12);
 
 INSERT INTO public.students (id, first_name, last_name, status) VALUES
   ('f5290000-0000-4000-8000-000000000011', 'Alex', 'Class Closeout', 'ACTIVE'),
@@ -53,8 +53,9 @@ RESET ROLE;
 UPDATE public.sessions SET status = 'INACTIVE' WHERE id = 'f5290000-0000-4000-8000-000000000032';
 SET LOCAL ROLE authenticated;
 
-SELECT is(public.discontinue_student('f5290000-0000-4000-8000-000000000011',
-  '00000000-0000-0000-0000-000000000001')->>'success', 'true',
+CREATE TEMP TABLE closeout_result AS SELECT public.discontinue_student('f5290000-0000-4000-8000-000000000011',
+  '00000000-0000-0000-0000-000000000001') AS result;
+SELECT is((SELECT result->>'success' FROM closeout_result), 'true',
   'a student with only a finished class can be discontinued');
 SELECT is((SELECT status::text FROM public.students WHERE id = 'f5290000-0000-4000-8000-000000000011'),
   'DISCONTINUED', 'closeout uses the existing in-person relationship status');
@@ -80,6 +81,12 @@ SELECT throws_ok(
   'the ordinary booking operation rejects future sessions for a discontinued relationship'
 );
 
+SELECT lives_ok($$SELECT public.undo_student_discontinuation((SELECT (result->>'undo_id')::uuid FROM closeout_result))$$,
+  'the same staff member can undo their exact closeout');
+SELECT is((SELECT status FROM public.students WHERE id = 'f5290000-0000-4000-8000-000000000011'),
+  'ACTIVE', 'undo restores the previous status');
+SELECT ok(EXISTS (SELECT 1 FROM public.classes_students WHERE student_id = 'f5290000-0000-4000-8000-000000000011'
+  AND unenrolled_at IS NULL AND unenrolled_by IS NULL), 'undo restores the original finished class enrolment');
 RESET ROLE;
 SELECT * FROM finish();
 ROLLBACK;
