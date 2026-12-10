@@ -1,6 +1,7 @@
 "use client";
 
-import { Copy, ExternalLink, PanelsTopLeft } from "lucide-react";
+import { useRef, useState } from "react";
+import { ChevronLeft, ChevronRight, Copy, ExternalLink, PanelsTopLeft } from "lucide-react";
 import { openReferenceInPane } from "@/shared/components/pane-workspace/pane-routing";
 import { toast } from "sonner";
 import type { ActionsMenuProps } from "@/shared/components/ActionsMenu";
@@ -11,6 +12,8 @@ import {
 import { useRunRecordAction } from "@/features/command-palette/RecordActionsContext";
 import { useQuickActions } from "@/shared/contexts/QuickActionsContext";
 import { useOpenPersonMessages } from "@/features/messages/hooks/useOpenPersonMessages";
+import { Button, InlineActionPanel, useSearchableAction } from "@altitutor/ui";
+import { isInlineWorkItemKind, WorkItemPropertyEditor } from "@/features/work-item-editing/WorkItemPropertyEditor";
 import { workItemPropertyActions } from "@/features/work-item-editing/propertyActions";
 import { openEntityReference } from "@/shared/utils/entityReference";
 import type { ReferenceDetails } from "../types";
@@ -134,6 +137,20 @@ function actionProps(
 }
 
 /** Uses the record menu catalogue; execution stays with the record's existing handlers. */
+function PropertyActionButton({ action, open }: {
+  action: ReturnType<typeof workItemPropertyActions>[number];
+  open: () => void;
+}) {
+  const ref = useRef<HTMLButtonElement>(null);
+  useSearchableAction(ref, false, false);
+  return (
+    <Button ref={ref} type="button" variant="ghost" size="sm"
+      className="h-auto w-full justify-start py-1.5" onClick={open}>
+      <action.icon aria-hidden className="mr-2 size-4" />{action.title}<ChevronRight aria-hidden className="ml-auto size-4" />
+    </Button>
+  );
+}
+
 export function ReferenceActions({
   type,
   id,
@@ -148,6 +165,8 @@ export function ReferenceActions({
   onActivate?: () => void;
 }) {
   const launch = useRunRecordAction();
+  const [property, setProperty] = useState<string | null>(null);
+  const workItemKind = isInlineWorkItemKind(type) ? type : null;
   const quickActions = useQuickActions();
   const personType =
     type === "student" || type === "parent" || type === "staff" ? type : null;
@@ -208,7 +227,7 @@ export function ReferenceActions({
           addIssue: !["task", "project", "issue"].includes(type)
             ? () => quickActions.openCreateIssueDialog(reference)
             : undefined,
-        }).concat(workItemPropertyActions(type, run))
+        }).concat(workItemKind ? [] : workItemPropertyActions(type, run))
       : [{ id: "copy-id", title: "Copy ID", icon: Copy, action: copy }]),
   ];
   const withPaneNavigation = actions.map((action) => action.id === "message" ? {
@@ -221,7 +240,25 @@ export function ReferenceActions({
       className="mt-3 space-y-0.5 border-t pt-2"
       onClick={(event) => event.stopPropagation()}
     >
-      <ReferenceActionList actions={withPaneNavigation} onActivate={onActivate} />
+      {property && workItemKind ? (
+        <InlineActionPanel>
+        <div onKeyDown={(event) => {
+          if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setProperty(null); }
+        }}>
+          <Button type="button" variant="ghost" size="sm" onClick={() => setProperty(null)}>
+            <ChevronLeft aria-hidden className="size-4" /> Back to actions
+          </Button>
+          <WorkItemPropertyEditor key={property} kind={workItemKind} id={id} actionId={property} onApplied={onActivate} />
+        </div>
+        </InlineActionPanel>
+      ) : (
+        <>
+          <ReferenceActionList actions={withPaneNavigation} onActivate={onActivate} />
+          {workItemKind && details && !details.actionState?.deleted && workItemPropertyActions(type, run).map((action) => (
+            <PropertyActionButton key={action.id} action={action} open={() => setProperty(action.id)} />
+          ))}
+        </>
+      )}
       {details && (type === "message" || (type === "email" && details.actionState?.emailActionAvailable !== false)) && (
         <CorrespondenceReferenceActions
           type={type}

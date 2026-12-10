@@ -640,3 +640,17 @@ it('opens contextual menus and custom filters from the focused right pane', () =
   fireEvent.keyDown(document.activeElement!,{key:'f'});
   expect(filter).toHaveBeenCalledTimes(1);
 });
+
+it("releases plain text and contenteditable focus on Escape", () => {
+  render(<AdminShortcuts>
+    <input aria-label="Text editor" />
+    <div role="textbox" aria-label="Rich text editor" contentEditable tabIndex={0} />
+  </AdminShortcuts>);
+  for (const name of ["Text editor", "Rich text editor"]) {
+    const editor = screen.getByRole("textbox", { name });
+    editor.focus();
+    expect(editor).toHaveFocus();
+    fireEvent.keyDown(editor, { key: "Escape" });
+    expect(editor).not.toHaveFocus();
+  }
+});

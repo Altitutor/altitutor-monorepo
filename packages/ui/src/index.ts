@@ -154,3 +154,5 @@ export * from "./hooks/use-calendar-timezone";
 export * from "./components/calendar-event-times";
 
 export { ScheduleClockFields, useScheduleClock } from "./components/schedule-clock-fields";
+
+export { InlineActionPanel } from "./components/dropdown-menu-search";
