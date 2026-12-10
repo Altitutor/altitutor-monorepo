@@ -16,12 +16,13 @@ interface NotificationTrayProps {
   isMarkingAllRead: boolean;
   onMarkAllRead: () => void;
   onRetry?: () => void;
+  triggerClassName?: string;
   children: ReactNode;
 }
 
 export function NotificationTray({
   open, onOpenChange, unreadCount, isLoading, isEmpty,
-  isMarkingAllRead, onMarkAllRead, onRetry, children,
+  isMarkingAllRead, onMarkAllRead, onRetry, triggerClassName, children,
 }: NotificationTrayProps) {
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
@@ -33,7 +34,7 @@ export function NotificationTray({
                 type="button"
                 variant="outline"
                 size="icon"
-                className="relative size-8 shrink-0"
+                className={cn('relative size-8 shrink-0', triggerClassName)}
                 aria-label={unreadCount > 0 ? `Notifications (${unreadCount} unread)` : 'Notifications'}
               >
                 <Bell className="size-4" aria-hidden />
