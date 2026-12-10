@@ -25,6 +25,7 @@ function view(id: string, name: string, filters: Record<string, unknown[]>): Qui
 export const conversationListViews: QuickFilter[] = [
   view("all", "All", {}),
   view("unread", "Unread", { read: ["unread"] }),
+  view("failed", "Failed", { delivery: ["failed"] }),
   view("mine", "Assigned to me", { assignee: ["mine"] }),
   view("unreplied", "Unreplied", { reply: ["unreplied"] }),
   view("follow-up", "To follow up", { followUp: ["yes"] }),

@@ -129,9 +129,6 @@ function EntityCommunicationContent({
   renderHeader,
 }: EntityCommunicationPanelProps) {
   const queryClient = useQueryClient();
-  const [preferredSenderId, setPreferredSenderId] = useState<string | null>(
-    null,
-  );
   const [mode, setMode] = useState<ComposeMode | "form">("message");
   const [timeSort, setTimeSort] = useState<CommunicationTimeSort>("logged");
   const [direction, setDirection] = useState<"asc" | "desc">("asc");
@@ -479,7 +476,6 @@ function EntityCommunicationContent({
 
   function selectRecipient(id: string) {
     setDestination(id);
-    setPreferredSenderId(null);
     setFilters((current) => ({
       ...current,
       sources: sourcesAfterRecipientChange(selectedSources(current, defaultSources), recipientSourceId(id)),
@@ -607,7 +603,6 @@ function EntityCommunicationContent({
           searchTerm={searchTerm}
           onSearchTermChange={onSearchTermChange}
           onExitSearch={onExitSearch}
-          onResentViaSms={setPreferredSenderId}
           feed={{
             key: `${entityType}:${entityId}:${timeSort}:${direction}:${sources.join(",")}`,
             direction,
@@ -681,7 +676,6 @@ function EntityCommunicationContent({
           contactId={contact?.id ?? null}
           conversationId={group?.id}
           groupChatId={group?.group_chat_id}
-          preferredSenderId={preferredSenderId}
           initialSenderId={initialSenderId}
           initialDestinationAddress={
             contact?.id === initialContactId

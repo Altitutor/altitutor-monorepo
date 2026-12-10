@@ -7820,6 +7820,7 @@ export type Database = {
       messages: {
         Row: {
           account_sid: string | null
+          announcement_batch_id: string | null
           apple_service: string | null
           associated_message_guid: string | null
           body: string
@@ -7831,6 +7832,9 @@ export type Database = {
           error_code: number | null
           error_message: string | null
           from_number_e164: string | null
+          hidden_from_thread_at: string | null
+          hidden_from_thread_by: string | null
+          hidden_from_thread_historical_route_id: string | null
           id: string
           imessage_guid: string | null
           imessage_temp_guid: string | null
@@ -7850,13 +7854,18 @@ export type Database = {
           scheduled_at: string | null
           scheduled_dispatch_at: string | null
           sent_at: string | null
+          staff_retry_provider: string | null
+          staff_retry_sender_address: string | null
+          staff_sms_claimed_at: string | null
           status: string
           status_updated_at: string | null
           to_number_e164: string
+          twilio_reported_sender_address: string | null
           updated_at: string | null
         }
         Insert: {
           account_sid?: string | null
+          announcement_batch_id?: string | null
           apple_service?: string | null
           associated_message_guid?: string | null
           body: string
@@ -7868,6 +7877,9 @@ export type Database = {
           error_code?: number | null
           error_message?: string | null
           from_number_e164?: string | null
+          hidden_from_thread_at?: string | null
+          hidden_from_thread_by?: string | null
+          hidden_from_thread_historical_route_id?: string | null
           id?: string
           imessage_guid?: string | null
           imessage_temp_guid?: string | null
@@ -7887,13 +7899,18 @@ export type Database = {
           scheduled_at?: string | null
           scheduled_dispatch_at?: string | null
           sent_at?: string | null
+          staff_retry_provider?: string | null
+          staff_retry_sender_address?: string | null
+          staff_sms_claimed_at?: string | null
           status: string
           status_updated_at?: string | null
           to_number_e164: string
+          twilio_reported_sender_address?: string | null
           updated_at?: string | null
         }
         Update: {
           account_sid?: string | null
+          announcement_batch_id?: string | null
           apple_service?: string | null
           associated_message_guid?: string | null
           body?: string
@@ -7905,6 +7922,9 @@ export type Database = {
           error_code?: number | null
           error_message?: string | null
           from_number_e164?: string | null
+          hidden_from_thread_at?: string | null
+          hidden_from_thread_by?: string | null
+          hidden_from_thread_historical_route_id?: string | null
           id?: string
           imessage_guid?: string | null
           imessage_temp_guid?: string | null
@@ -7924,9 +7944,13 @@ export type Database = {
           scheduled_at?: string | null
           scheduled_dispatch_at?: string | null
           sent_at?: string | null
+          staff_retry_provider?: string | null
+          staff_retry_sender_address?: string | null
+          staff_sms_claimed_at?: string | null
           status?: string
           status_updated_at?: string | null
           to_number_e164?: string
+          twilio_reported_sender_address?: string | null
           updated_at?: string | null
         }
         Relationships: [
@@ -7968,6 +7992,34 @@ export type Database = {
           {
             foreignKeyName: "messages_created_by_staff_id_fkey"
             columns: ["created_by_staff_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_profile"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "messages_hidden_from_thread_by_fkey"
+            columns: ["hidden_from_thread_by"]
+            isOneToOne: false
+            referencedRelation: "staff"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "messages_hidden_from_thread_by_fkey"
+            columns: ["hidden_from_thread_by"]
+            isOneToOne: false
+            referencedRelation: "vmarketing_staff_profiles"
+            referencedColumns: ["staff_id"]
+          },
+          {
+            foreignKeyName: "messages_hidden_from_thread_by_fkey"
+            columns: ["hidden_from_thread_by"]
+            isOneToOne: false
+            referencedRelation: "vtutor_pay_tier_profile"
+            referencedColumns: ["staff_id"]
+          },
+          {
+            foreignKeyName: "messages_hidden_from_thread_by_fkey"
+            columns: ["hidden_from_thread_by"]
             isOneToOne: false
             referencedRelation: "vtutor_profile"
             referencedColumns: ["id"]
@@ -49014,6 +49066,10 @@ export type Database = {
           isSetofReturn: true
         }
       }
+      claim_staff_sms_retry: {
+        Args: { p_message_id: string }
+        Returns: boolean
+      }
       claim_teaching_document_expiry: {
         Args: { p_limit?: number }
         Returns: {
@@ -50093,6 +50149,15 @@ export type Database = {
         Returns: string
       }
       generate_public_journey_token: { Args: never; Returns: string }
+      get_announcement_recipient_attempts: {
+        Args: { p_message_ids: string[] }
+        Returns: {
+          error_message: string
+          id: string
+          root_id: string
+          status: string
+        }[]
+      }
       get_available_reschedule_sessions: {
         Args: {
           p_date_range_days?: number
@@ -50174,6 +50239,34 @@ export type Database = {
       get_excluded_fields_for_table: {
         Args: { table_name: string }
         Returns: string[]
+      }
+      get_failed_inbox_conversations: {
+        Args: { p_failed_sender_ids?: string[]; p_owned_number_id?: string }
+        Returns: {
+          assigned_staff_id: string | null
+          contact_id: string | null
+          created_at: string | null
+          created_by_staff_id: string | null
+          group_chat_id: string | null
+          group_chat_name: string | null
+          id: string
+          is_group_chat: boolean
+          is_pinned: boolean
+          last_message_at: string | null
+          last_message_direction: string | null
+          last_message_id: string | null
+          needs_follow_up: boolean
+          owned_number_id: string
+          scheduled_message_at: string | null
+          status: string
+          updated_at: string | null
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "conversations"
+          isOneToOne: false
+          isSetofReturn: true
+        }
       }
       get_form_model_options: {
         Args: { p_source: string }
@@ -50494,6 +50587,10 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      hide_staff_failed_message: {
+        Args: { p_message_id: string }
+        Returns: string
       }
       imessage_connector_wake_topic: { Args: never; Returns: string }
       imessage_is_destructive: {
@@ -50902,6 +50999,10 @@ export type Database = {
       }
       preview_class_deletion: { Args: { p_class_id: string }; Returns: Json }
       preview_class_schedule: { Args: { p_proposal: Json }; Returns: Json }
+      preview_staff_message_retry: {
+        Args: { p_message_id: string }
+        Returns: Json
+      }
       preview_student_merge: {
         Args: { p_retained: string; p_source: string }
         Returns: Json
@@ -50949,6 +51050,26 @@ export type Database = {
           p_subscription_id: string
         }
         Returns: string
+      }
+      queue_rejected_announcement_recipient: {
+        Args: {
+          p_batch_id: string
+          p_body: string
+          p_contact_id: string
+          p_destination: string
+          p_message_id: string
+          p_sender_id: string
+        }
+        Returns: string
+      }
+      queue_staff_message_retry: {
+        Args: {
+          p_confirm_duplicate_risk?: boolean
+          p_destination: string
+          p_message_id: string
+          p_sender_id: string
+        }
+        Returns: Json
       }
       queue_ucat_student_transactional_email: {
         Args: {
@@ -51039,6 +51160,18 @@ export type Database = {
           p_subject_type: string
         }
         Returns: string
+      }
+      record_staff_sms_retry_status: {
+        Args: {
+          p_error_code?: number
+          p_error_message?: string
+          p_from?: string
+          p_message_id: string
+          p_messaging_service_sid?: string
+          p_sid: string
+          p_status: string
+        }
+        Returns: boolean
       }
       record_student_billing_customer: {
         Args: { p_customer_id: string; p_student_id: string }
