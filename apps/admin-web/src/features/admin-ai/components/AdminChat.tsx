@@ -7,7 +7,7 @@ import type { AgentModelOption, AgentReasoningEffort } from '../reasoning';
 import { changeAgentChat, setAgentChatPinned } from '../server/actions';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, useTransition } from 'react';
 import { useChat } from '@ai-sdk/react';
-import { Archive, ArchiveRestore, PanelLeft, Pin, PinOff, SquarePen } from 'lucide-react';
+import { Archive, ArchiveRestore, PanelLeft, Pin, PinOff, SquarePen, X } from 'lucide-react';
 import { Button, DropdownMenuItem, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, type JSONContent } from '@altitutor/ui';
 import { AdminPageActions } from '@/shared/components/AdminPageActions';
 import { AdminPageActionButton } from '@/shared/components/admin-page-action-button';
@@ -58,7 +58,7 @@ export function AdminChat({
   const [draft, setDraft] = useState<JSONContent | null>(null);
   const [notice, setNotice] = useState('');
   const router = useRouter();
-  const { entries, createChat, attach, detach, start, showPane, canAffectView, remove } = useAgentChatSessions();
+  const { entries, createChat, attach, detach, submit: submitPrompt, discardQueuedPrompt, sendNextQueuedPrompt, showPane, canAffectView, remove } = useAgentChatSessions();
   const session = entries.get(id);
   const [chat] = useState(() => createChat(id, initialMessages));
   useLayoutEffect(() => attach(id), [attach, id]);
@@ -82,7 +82,7 @@ export function AdminChat({
   const historyToggle = useRef<HTMLButtonElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
-  const { messages, sendMessage, status, stop, error } = useChat({ chat });
+  const { messages, status, stop, error } = useChat({ chat });
   const retry = session?.retry;
   useEffect(() => {
     if (retry) setDraft(retry.document ?? textDocument(retry.text));
@@ -144,14 +144,18 @@ export function AdminChat({
 
   function submit(document: JSONContent) {
     const parsed = composerDocument.safeParse(document);
-    if (!parsed.success || busy || session?.running || changing || archived || awaitingApproval) return;
+    if (!parsed.success || changing || archived || awaitingApproval) return;
     const { text, mentions } = readComposer(parsed.data);
     if (!text || text.length > 4000) return;
-    if (!start(chat, { model, reasoning, saved, firstMessage: text })) return;
+    if (!submitPrompt(chat, {
+      text, metadata: { document: parsed.data, entities: mentions }, panes: getOtherWorkspacePanes(),
+    }, { model, reasoning, saved })) {
+      setNotice('The message queue is full.');
+      return;
+    }
     follow.current = true;
     setDraft(null);
     setNotice('');
-    void sendMessage({ text, metadata: { document: parsed.data, entities: mentions } }, { body: { panes: getOtherWorkspacePanes(), ...(!saved ? { modelProfileId: model || null, reasoningEffort: reasoning } : {}) } });
   }
 
   return (
@@ -293,13 +297,32 @@ export function AdminChat({
             {session?.pane && <Button type="button" size="sm" variant="outline" className="mb-2"
               onClick={() => showPane(id)}>Open {session.pane.title} alongside</Button>}
             {error && <p role="alert" className="mb-2 text-sm text-destructive">{error.message}</p>}
+            {Boolean(session?.queue.length) && (
+              <ul aria-label="Queued messages" className="mb-2 max-h-36 space-y-1 overflow-y-auto">
+                {session?.queue.map((prompt) => (
+                  <li key={prompt.id} className="flex items-center gap-2 rounded-md bg-muted px-2 py-1 text-sm">
+                    <span className="min-w-0 flex-1 truncate">{prompt.text}</span>
+                    <Button type="button" size="icon" variant="ghost" className="size-7 shrink-0"
+                      aria-label={`Remove queued message: ${prompt.text}`} onClick={() => discardQueuedPrompt(id, prompt.id)}>
+                      <X className="size-4" />
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {Boolean(session?.queue.length) && !archived && !awaitingApproval && !busy && !session?.running && (
+              <Button type="button" size="sm" variant="outline" className="mb-2" disabled={changing}
+                onClick={() => { follow.current = true; sendNextQueuedPrompt(id, true); }}>
+                Send next queued message
+              </Button>
+            )}
             {archived ? (
               <div className="flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm">
                 <p>This chat is archived.</p>
                 <Button size="sm" variant="outline" onClick={updateArchive} disabled={changing}>Restore chat</Button>
               </div>
             ) : awaitingApproval ? <p className="text-sm text-muted-foreground">Approve or decline the proposed action to continue.</p>
-              : <AgentComposer document={draft} onChange={setDraft} onSubmit={submit} busy={busy} onStop={() => void stop()}
+              : <AgentComposer document={draft} onChange={setDraft} onSubmit={submit} busy={busy || Boolean(session?.running)} onStop={() => void stop()}
               modelPicker={!started && !busy ? { models, value: model, reasoning, onReasoningChange: setReasoning, onChange: (id) => {
                 setModel(id);
                 setReasoning(id === defaultModel?.id ? modelDefault : null);

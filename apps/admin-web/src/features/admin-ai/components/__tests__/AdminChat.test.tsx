@@ -113,3 +113,23 @@ it('keeps the live chat instance across switches and defers its pane action when
   fireEvent.click(screen.getByRole('button', { name: 'Open Sessions alongside' }));
   expect(mockOpenPane).toHaveBeenCalledWith(target);
 });
+
+it('queues a follow-up until the previous turn has completed', async () => {
+  render(view(first));
+  const send = screen.getByRole('button', { name: 'Send test message' });
+  fireEvent.click(send);
+  fireEvent.click(send);
+  const chat = mockChats[0];
+  expect(chat.sendMessage).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole('list', { name: 'Queued messages' })).toHaveTextContent('How many enquiries?');
+
+  const message: AgentChatMessage = {
+    id: 'answer', role: 'assistant', parts: [{ type: 'text', text: 'One' }],
+  };
+  await act(async () => chat.options.onFinish?.({
+    message, messages: [staff, message], isAbort: false, isDisconnect: false, isError: false, finishReason: 'stop',
+  }));
+
+  expect(chat.sendMessage).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole('list', { name: 'Queued messages' })).not.toBeInTheDocument();
+});

@@ -5,7 +5,7 @@ import { DefaultChatTransport } from 'ai';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { JSONContent } from '@altitutor/ui';
 import { z } from 'zod';
-import { requestAgentPane, type AgentPaneTarget } from '@/shared/components/pane-workspace/pane-routing';
+import { getOtherWorkspacePanes, requestAgentPane, type AgentPaneTarget } from '@/shared/components/pane-workspace/pane-routing';
 import { readAgentToolParts, type AgentChatMessage } from '../chat-content';
 import { readAgentPaneTarget } from '../navigation';
 import type { AgentReasoningEffort } from '../reasoning';
@@ -17,6 +17,15 @@ const transport = new DefaultChatTransport<AgentChatMessage>({
   },
 });
 
+type Prompt = {
+  text: string;
+  metadata: AgentChatMessage['metadata'];
+  panes: ReturnType<typeof getOtherWorkspacePanes>;
+};
+
+type QueuedPrompt = Prompt & { id: number };
+const MAX_QUEUED_PROMPTS = 10;
+
 type Session = {
   chat: Chat<AgentChatMessage>;
   id: string;
@@ -26,6 +35,7 @@ type Session = {
   reasoning: AgentReasoningEffort | null;
   saved: boolean;
   running: boolean;
+  queue: QueuedPrompt[];
   retry?: { document?: JSONContent; text: string; notice?: string; activity?: AgentChatMessage };
   approval?: string;
   pane?: AgentPaneTarget;
@@ -46,6 +56,7 @@ function useSessions() {
   const [entries, setEntries] = useState(() => new Map<string, Session>());
   const current = useRef(entries);
   const active = useRef<string | null>(null);
+  const nextPromptId = useRef(0);
 
   useEffect(() => () => {
     active.current = null;
@@ -60,7 +71,7 @@ function useSessions() {
     if (session) next.set(id, session);
     else next.delete(id);
     // Settled saved chats can be loaded from the server when their local copy is evicted.
-    const settled = [...next.values()].filter((entry) => entry.saved && !entry.running && !entry.pane && !entry.retry && entry.id !== active.current);
+    const settled = [...next.values()].filter((entry) => entry.saved && !entry.running && !entry.pane && !entry.retry && !entry.queue.length && entry.id !== active.current);
     for (const entry of settled.slice(0, Math.max(0, settled.length - 12))) next.delete(entry.id);
     current.current = next;
     setEntries(next);
@@ -117,6 +128,7 @@ function useSessions() {
           if (!session.saved) setChatUrl(id, true);
           if (pane) requestAgentPane(pane);
         }
+        if (!approval && session.queue.length) queueMicrotask(() => sendNextQueuedPrompt(id));
       },
     });
     return chat;
@@ -131,22 +143,46 @@ function useSessions() {
     if (active.current === id) active.current = null;
   }
 
-  function start(chat: Chat<AgentChatMessage>, selection: {
+  function send(chat: Chat<AgentChatMessage>, prompt: Prompt, session: Session) {
+    save(chat.id, { ...session, running: true, retry: undefined, approval: undefined, pane: undefined });
+    void chat.sendMessage({ text: prompt.text, metadata: prompt.metadata }, {
+      body: {
+        panes: prompt.panes,
+        ...(!session.saved ? { modelProfileId: session.model || null, reasoningEffort: session.reasoning } : {}),
+      },
+    });
+  }
+
+  function submit(chat: Chat<AgentChatMessage>, prompt: Prompt, selection: {
     model: string; reasoning: AgentReasoningEffort | null; saved: boolean;
-    firstMessage: string;
   }) {
     const { id } = chat;
     const previous = current.current.get(id);
-    if (previous?.running) return false;
-    const { firstMessage, ...fields } = selection;
-    const first_message = previous?.first_message ?? firstMessage;
-    save(id, {
-      chat, id, ...fields, first_message,
-      title: Array.from(first_message).slice(0, 100).join(''),
-      running: true,
-    });
+    if (previous?.running) {
+      if (previous.queue.length >= MAX_QUEUED_PROMPTS) return false;
+      save(id, { ...previous, queue: [...previous.queue, { ...prompt, id: ++nextPromptId.current }] });
+      return true;
+    }
+    const first_message = previous?.first_message ?? prompt.text;
     if (!selection.saved) setChatUrl(id, false);
+    send(chat, prompt, {
+      chat, id, ...selection, first_message,
+      title: Array.from(first_message).slice(0, 100).join(''),
+      running: true, queue: previous?.queue ?? [],
+    });
     return true;
+  }
+
+  function sendNextQueuedPrompt(id: string, resume = false) {
+    const session = current.current.get(id);
+    const prompt = session?.queue[0];
+    if (!session || !prompt || session.running || (!resume && (session.approval || session.retry))) return;
+    send(session.chat, prompt, { ...session, queue: session.queue.slice(1) });
+  }
+
+  function discardQueuedPrompt(id: string, promptId: number) {
+    const session = current.current.get(id);
+    if (session) save(id, { ...session, queue: session.queue.filter((prompt) => prompt.id !== promptId) });
   }
 
   function showPane(id: string) {
@@ -156,7 +192,7 @@ function useSessions() {
     save(id, { ...session, pane: undefined });
   }
 
-  return { entries, createChat, attach, detach, start, showPane, canAffectView, remove: (id: string) => save(id, null) };
+  return { entries, createChat, attach, detach, submit, discardQueuedPrompt, sendNextQueuedPrompt, showPane, canAffectView, remove: (id: string) => save(id, null) };
 }
 
 const AgentSessions = createContext<ReturnType<typeof useSessions> | null>(null);
