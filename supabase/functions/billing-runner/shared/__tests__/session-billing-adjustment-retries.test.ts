@@ -77,10 +77,27 @@ function retryFixture() {
         row.reason_note = args.p_reason_note;
         return Promise.resolve({ data: state.obligationCurrent ? row.id : null, error: null });
       }
-      if (name === 'get_admin_agent_billing_dispatch' && state.routeChanged) {
-        return Promise.resolve({
+      if (name === 'get_admin_agent_billing_dispatch') {
+        if (state.routeChanged) return Promise.resolve({
           data: null,
           error: { code: 'PT409', message: 'Payment or invoice recipients changed after approval.' },
+        });
+        return Promise.resolve({
+          error: null,
+          data: {
+            studentId: invoice.student_id,
+            studentEmail: 'fictional@example.test',
+            parentEmails: [],
+            billing: null,
+            credit: {
+              invoice: invoice.id,
+              invoiceStatus: invoice.status,
+              sourceLine: line.id,
+              sourceLineCents: line.amount_cents,
+              feeLines: [],
+              amountCents: line.amount_cents,
+            },
+          },
         });
       }
       if (name === 'fail_session_billing_adjustment') {
@@ -225,6 +242,26 @@ describe('durable session credit retries', () => {
       expect(state.adjustment.last_error).toBe('Payment or invoice recipients changed after approval.');
       expect(state.calls).toHaveLength(0);
       expect(await run()).toEqual({ claimed: 0, succeeded: 0, failed: 0 });
+    });
+  }
+
+  for (const interruption of ['loseResponse', 'creditSaveError'] as const) {
+    it(`reconciles an accepted Agent credit after ${interruption} and a subsequent recipient change`, async () => {
+      const { state, run } = retryFixture();
+      state.adjustment.admin_agent_billing_review = { proposal: 'reviewed-proposal' };
+      state.error = null;
+      state[interruption] = true;
+      expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+      expect(state.credits).toHaveLength(0);
+      expect(state.remoteCredits).toHaveLength(1);
+
+      state[interruption] = false;
+      state.routeChanged = true;
+      expect(await run()).toEqual({ claimed: 1, succeeded: 1, failed: 0 });
+      expect(state.calls).toHaveLength(1);
+      expect(state.credits).toHaveLength(1);
+      expect(state.adjustment.status).toBe('succeeded');
+      expect(state.adjustment.last_error).toBe('Credit processed. Review the changed invoice notification route.');
     });
   }
 

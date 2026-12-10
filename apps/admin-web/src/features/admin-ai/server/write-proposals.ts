@@ -208,7 +208,7 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
   const skillIds = [...new Set(data.flatMap(({ skill_revision_ids }) => skill_revision_ids))];
   const [billing, skillResult] = await Promise.all([
     adjustmentIds.length > 0 ? client.from('session_billing_adjustments')
-      .select('id,status,kind, sessions_students!session_billing_adjustments_sessions_students_id_fkey(session_id), invoice_items!session_billing_adjustments_source_invoice_item_id_fkey(invoice_id)')
+      .select('id,status,kind,last_error, sessions_students!session_billing_adjustments_sessions_students_id_fkey(session_id), invoice_items!session_billing_adjustments_source_invoice_item_id_fkey(invoice_id)')
       .in('id', adjustmentIds) : null,
     skillIds.length > 0 ? client.from('workspace_skill_revisions').select('id,title,document_revision,document_id').in('id', skillIds) : null,
   ]);
@@ -295,7 +295,7 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
       return {
         id,
         label: adjustment?.kind ? reviewFieldLabel(adjustment.kind) : 'Billing adjustment',
-        status: state === 'succeeded' ? 'Processed'
+        status: state === 'succeeded' ? (adjustment?.last_error ? 'Processed. Review invoice notification.' : 'Processed')
           : state === 'failed' ? 'Needs reconciliation'
             : state === 'superseded' ? 'No longer required'
               : state === 'processing' ? 'Processing'

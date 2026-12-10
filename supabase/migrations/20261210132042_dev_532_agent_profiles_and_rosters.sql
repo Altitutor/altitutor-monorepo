@@ -793,7 +793,7 @@ begin
         'estimatedPriceBasis', case when assigned.id is null and should_bill.eligible
           then private.admin_agent_future_price_basis(proposed_session, s.id) end,
         'immediateBillingRoute',case when assigned.id is null and should_bill.late_charge
-          then private.admin_agent_due_charge_review(proposed_session,s.id) end
+          then private.admin_agent_due_charge_review(proposed_session,s.id,prior_session.id is null) end
       ) order by s.id), '[]')
       from (select a.student_id,array_agg(a.id order by a.id) enrolments from public.classes_students a
         where a.class_id = existing.id and a.enrolled_at <= (occurrence->>'placementAt')::timestamptz

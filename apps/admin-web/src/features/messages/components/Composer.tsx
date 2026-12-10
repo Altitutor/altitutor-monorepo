@@ -409,8 +409,16 @@ export function Composer({
       return;
     }
 
-    const address = !groupChatId && (isIMessageSender || savedDraftRouting)
-      ? destinationAddress || undefined : undefined;
+    const draftActor = savedDraftRouting?.agentActor;
+    const address = groupChatId ? undefined : draftActor
+      ? destinationAddress || outboundMessageDestination({
+          ...messagingAddresses, provider: isIMessageSender ? 'IMESSAGE' : 'TWILIO',
+        }) || undefined
+      : (isIMessageSender || savedDraftRouting) && destinationAddress || undefined;
+    if (draftActor && !groupChatId && !address) {
+      toast({ title: 'Choose a current message destination', variant: 'destructive' });
+      return;
+    }
     const linkCopyBody = sendLinkCopy ? getLinkCopyBody(body) : undefined;
     const uploaded = getSuccessfulAttachments().map((att) => ({
       storageUrl: att.storageUrl!,
@@ -418,7 +426,6 @@ export function Composer({
       mimeType: att.file.type,
       sizeBytes: att.file.size,
     }));
-    const draftActor = savedDraftRouting?.agentActor;
     const request: DraftSendPayload = {
       contactId, onboarding, conversationId, groupChatId, body, scheduledAt: sendAt, linkCopyBody,
       selectedSenderId, destinationAddress: address, draftRecipient: savedDraftRouting?.recipient,

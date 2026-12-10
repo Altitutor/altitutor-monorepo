@@ -46,6 +46,9 @@ export function useSendMessage() {
       if (args.draftActor && args.draftActor !== useAuthStore.getState().user?.id) {
         throw new Error('The signed-in operator changed. Ask Alti Agent to prepare a fresh draft.');
       }
+      if (args.draftActor && !args.groupChatId && !args.destinationAddress) {
+        throw new Error('Choose a current message destination.');
+      }
       if (args.draftActor && !args.sendRequestIds) {
         throw new Error('The draft must have a saved send request.');
       }

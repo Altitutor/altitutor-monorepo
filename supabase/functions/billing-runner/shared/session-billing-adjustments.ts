@@ -118,13 +118,13 @@ export interface ProcessSessionBillingAdjustmentsResult {
   failed: number;
 }
 
-async function markSucceeded(supabase: SupabaseClient, adjustmentId: string) {
+async function markSucceeded(supabase: SupabaseClient, adjustmentId: string, followUp: string | null = null) {
   const { error } = await supabase
     .from('session_billing_adjustments')
     .update({
       status: 'succeeded',
       completed_at: new Date().toISOString(),
-      last_error: null,
+      last_error: followUp,
     })
     .eq('id', adjustmentId)
     .eq('status', 'processing');
@@ -321,7 +321,7 @@ async function issueCreditNote(
   stripe: Stripe,
   adjustment: SessionBillingAdjustment,
   reviewedCredit: ReviewedCredit | null,
-  notification: {
+  notification?: {
     onUncertainOutcome?: (diagnostic: OperationalMailDiagnostic) => void;
     resendApiKey?: string;
     billingByStudent: Record<string, {
@@ -344,10 +344,11 @@ async function issueCreditNote(
         break;
       }
     }
-    if (!creditNote && Date.now() - Date.parse(requestedAt) >= 23 * 60 * 60 * 1000) {
+    if (!creditNote && notification && Date.now() - Date.parse(requestedAt) >= 23 * 60 * 60 * 1000) {
       throw new TerminalCreditNoteError('Original credit request is outside the safe idempotency retry window; reconcile before retrying');
     }
   }
+  if (!creditNote && !notification) return false;
   creditNote ??= await stripe.creditNotes.create(command.params, { idempotencyKey: command.idempotencyKey });
   const remainsOnAccount = (command.params.credit_amount ?? 0) > 0;
 
@@ -371,7 +372,7 @@ async function issueCreditNote(
   );
   if (creditError) throw creditError;
 
-  if (notification.resendApiKey || operationalMailboxConfigured()) {
+  if (notification && (notification.resendApiKey || operationalMailboxConfigured())) {
     const preferences = notification.billingByStudent[command.studentId];
     const recipients = [
       ...(preferences?.invoice_email_to_student ? [notification.studentEmailById[command.studentId]] : []),
@@ -410,6 +411,7 @@ async function issueCreditNote(
       );
     }
   }
+  return true;
 }
 
 export async function processSessionBillingAdjustments(
@@ -523,7 +525,20 @@ export async function processSessionBillingAdjustments(
         continue;
       }
 
-      let reviewed = await loadReviewedBillingDispatch(supabase, adjustment);
+      let reviewed: ReviewedBillingDispatch | null;
+      try {
+        reviewed = await loadReviewedBillingDispatch(supabase, adjustment);
+      } catch (reviewError) {
+        if (reviewError instanceof TerminalBillingReviewError &&
+          adjustment.kind === 'credit_note' && adjustment.stripe_credit_note_command &&
+          adjustment.stripe_credit_note_requested_at &&
+          await issueCreditNote(supabase, stripe, adjustment, null)) {
+          await markSucceeded(supabase, adjustment.id, 'Credit processed. Review the changed invoice notification route.');
+          result.succeeded += 1;
+          continue;
+        }
+        throw reviewError;
+      }
       if (reviewed && adjustment.kind === 'session_charge' && !reviewed.billing?.stripe_customer_id) {
         const customer = await createStripeCustomer(
           stripe,

@@ -456,6 +456,28 @@ select is(pg_temp.decide('class late charge'),'applied','ordinary timetable appl
 select is(jsonb_array_length(p.domain_result->'billingAdjustmentIds'),1,
   'the timetable receipt tracks the durable charge')
 from public.admin_agent_write_proposals p where p.thread_id=md5('class late charge')::uuid;
+create temporary table timetable_reviewed_charge as
+select a.id,ss.student_id,ss.session_id
+from public.admin_agent_write_proposals p
+join public.session_billing_adjustments a on p.domain_result->'billingAdjustmentIds' ? a.id::text
+join public.sessions_students ss on ss.id=a.sessions_students_id
+where p.thread_id=md5('class late charge')::uuid;
+grant select on timetable_reviewed_charge to service_role;
+select is(a.admin_agent_billing_review#>>'{price,session,id}',reviewed.session_id::text,
+  'the newly materialized timetable charge binds its actual Session')
+from timetable_reviewed_charge reviewed join public.session_billing_adjustments a using(id);
+savepoint timetable_dispatch_case;
+reset role;
+update public.students set email='dev532.changed.timetable.route@example.test'
+where id=(select student_id from timetable_reviewed_charge);
+set local role service_role;
+set local request.jwt.claims = '{"role":"service_role"}';
+select is((select count(*) from public.claim_session_billing_adjustments_by_ids(
+  array(select id from timetable_reviewed_charge),1)),1::bigint,'claim the actual materialized charge');
+select throws_ok($$select public.get_admin_agent_billing_dispatch((select id from timetable_reviewed_charge))$$,
+  'PT409','Payment or invoice recipients changed after approval. Review the adjustment before retrying.',
+  'a recipient change after timetable approval holds the newly materialized charge');
+rollback to timetable_dispatch_case;
 select throws_ok($$select pg_temp.propose('omitted schedule timezone','change_admin_class','a5320000-0000-4000-8000-000000000054',(
   select jsonb_set(properties,'{schedule}',(properties->'schedule')-'timezone') from public.admin_agent_write_proposals
   where thread_id=md5('class late charge')::uuid
@@ -1979,6 +2001,7 @@ select id,admin_agent_billing_review from public.session_billing_adjustments
 where sessions_students_id='a5320000-0000-4000-8000-000000000187' and kind='credit_note' and status='superseded';
 select is((select count(*) from prior_approved_credit),1::bigint,'the manual clear supersedes the unused credit');
 update public.parents set email='dev532.credit.reapproved@example.test' where id='a5320000-0000-4000-8000-000000000180';
+update public.invoice_items set amount_cents=6275 where stripe_invoice_item_id='ii_dev532_reviewed_fictional_credit';
 set local role authenticated;
 select ok(pg_temp.propose('second reviewed draft invoice credit','log_admin_student_absence','10000000-0000-0000-0000-000000000010',
   '{"notice":"extended","reasonCategory":"approved_absence","operations":[
@@ -1991,6 +2014,8 @@ select ok((select a.admin_agent_billing_review->>'proposal' is distinct from p.a
   and a.status='pending'
   from public.session_billing_adjustments a join prior_approved_credit p using(id)),
   'the reopened credit retains its durable ID and takes the fresh approved recipient facts');
+select is((select a.amount_cents from public.session_billing_adjustments a join prior_approved_credit p using(id)),
+  6275,'the safely reopened obligation takes the newly reviewed draft invoice amount');
 
 select * from finish();
 rollback;

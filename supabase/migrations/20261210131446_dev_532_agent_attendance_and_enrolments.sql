@@ -30,6 +30,8 @@ DECLARE
   v_idempotency_key text;
   v_adjustment_id uuid;
   v_next_attempt_at timestamptz;
+  v_amount_cents integer;
+  v_currency text;
 BEGIN
   IF p_reason_category NOT IN (
     'approved_absence', 'extended_absence', 'admin_discretion',
@@ -136,6 +138,23 @@ BEGIN
       ELSE now()
     END;
 
+  v_amount_cents := CASE
+      WHEN v_kind = 'credit_note' THEN v_source_line.amount_cents + COALESCE((
+        SELECT sum(fee.amount_cents)::integer
+        FROM private.session_billing_credit_fees(v_source_line) fee
+      ), 0)
+      WHEN v_kind = 'restoration_charge' THEN v_source_line.amount_cents
+      ELSE NULL
+    END;
+  v_currency := CASE
+      WHEN v_kind = 'credit_note' THEN COALESCE(
+        (SELECT currency FROM public.invoices WHERE id = v_source_line.invoice_id),
+        'AUD'
+      )
+      WHEN v_kind = 'restoration_charge' THEN v_source_credit.currency
+      ELSE 'AUD'
+    END;
+
   INSERT INTO public.session_billing_adjustments (
     sessions_students_id,
     kind,
@@ -156,22 +175,8 @@ BEGIN
     CASE WHEN v_kind = 'credit_note' THEN v_source_line.id END,
     CASE WHEN v_kind = 'restoration_charge' THEN v_source_credit.id END,
     p_depends_on_adjustment_id,
-    CASE
-      WHEN v_kind = 'credit_note' THEN v_source_line.amount_cents + COALESCE((
-        SELECT sum(fee.amount_cents)::integer
-        FROM private.session_billing_credit_fees(v_source_line) fee
-      ), 0)
-      WHEN v_kind = 'restoration_charge' THEN v_source_line.amount_cents
-      ELSE NULL
-    END,
-    CASE
-      WHEN v_kind = 'credit_note' THEN COALESCE(
-        (SELECT currency FROM public.invoices WHERE id = v_source_line.invoice_id),
-        'AUD'
-      )
-      WHEN v_kind = 'restoration_charge' THEN v_source_credit.currency
-      ELSE 'AUD'
-    END,
+    v_amount_cents,
+    v_currency,
     p_reason_category,
     NULLIF(trim(p_reason_note), ''),
     v_idempotency_key,
@@ -193,6 +198,8 @@ BEGIN
   SET status = 'pending', attempt_count = 0, next_attempt_at = v_next_attempt_at,
     completed_at = NULL, last_error = NULL,
     depends_on_adjustment_id = p_depends_on_adjustment_id,
+    amount_cents = v_amount_cents,
+    currency = v_currency,
     admin_agent_billing_review = NULL
   WHERE id = v_adjustment_id AND status = 'superseded'
     AND stripe_credit_note_command IS NULL
@@ -429,7 +436,9 @@ returns jsonb language sql set search_path = '' as $$
 $$;
 revoke all on function private.admin_agent_charge_snapshot(public.sessions,uuid) from public, anon, authenticated, service_role;
 
-create function private.admin_agent_due_charge_review(p_session public.sessions, p_student uuid)
+create function private.admin_agent_due_charge_review(
+  p_session public.sessions, p_student uuid, p_materialize_session boolean default false
+)
 returns jsonb language plpgsql set search_path = '' as $$
 declare
   route jsonb := private.admin_agent_billing_route(p_student,false);
@@ -437,32 +446,56 @@ begin
   return (route - 'routeFingerprint' - 'customerId') || jsonb_build_object('billingBinding',
     jsonb_build_object('kind','session_charge','student',p_student,'routeFingerprint',route->'routeFingerprint',
       'customerId',route->'customerId',
+      'materializeForClass',case when p_materialize_session then p_session.class_id end,
       'price',private.admin_agent_charge_snapshot(p_session,p_student)));
 end;
 $$;
-revoke all on function private.admin_agent_due_charge_review(public.sessions,uuid) from public, anon, authenticated, service_role;
+revoke all on function private.admin_agent_due_charge_review(public.sessions,uuid,boolean) from public, anon, authenticated, service_role;
 
 -- Persist the approved facts before an adjustment becomes visible to either
 -- billing worker entry point. Receipts expose only the human-readable review.
 create function private.bind_admin_agent_billing(p_proposal uuid, p_review jsonb, p_result jsonb)
-returns void language sql set search_path = '' as $$
+returns void language plpgsql set search_path = '' as $$
+begin
   with routes as (
     select distinct binding from jsonb_path_query(p_review,'$.**.billingBinding') binding
   ), matched as (
     select a.id, (
-      select route.binding from routes route
+      select case when route.binding->>'materializeForClass' is null then route.binding
+        else jsonb_set(route.binding,'{price,session,id}',to_jsonb(session.id)) end
+      from routes route
       where a.kind::text=route.binding->>'kind'
         and assigned.student_id=(route.binding->>'student')::uuid
-        and (assigned.id=(route.binding->>'assignment')::uuid
-          or (a.kind='session_charge' and assigned.session_id=(route.binding#>>'{price,session,id}')::uuid))
+        and (
+          assigned.id=(route.binding->>'assignment')::uuid
+          or (a.kind='session_charge' and route.binding->>'materializeForClass' is null
+            and session.id=(route.binding#>>'{price,session,id}')::uuid)
+          or (a.kind='session_charge' and session.class_id=(route.binding->>'materializeForClass')::uuid
+            and (session.start_at,session.end_at)=((route.binding#>>'{price,session,startAt}')::timestamptz,
+              (route.binding#>>'{price,session,endAt}')::timestamptz)
+            and session.deleted_at is null and session.calendar_tombstone_until is null
+            and session.status='ACTIVE'
+            and private.admin_agent_charge_snapshot(session,assigned.student_id)=
+              jsonb_set(route.binding->'price','{session,id}',to_jsonb(session.id)))
+        )
     ) binding
     from public.session_billing_adjustments a
     join public.sessions_students assigned on assigned.id=a.sessions_students_id
+    join public.sessions session on session.id=assigned.session_id
     where p_result->'billingAdjustmentIds' ? a.id::text
   )
   update public.session_billing_adjustments a
   set admin_agent_billing_review=matched.binding || jsonb_build_object('proposal',p_proposal)
   from matched where a.id=matched.id and matched.binding is not null and a.admin_agent_billing_review is null;
+
+  if exists (select 1 from public.session_billing_adjustments a
+    where p_result->'billingAdjustmentIds' ? a.id::text
+      and a.kind='session_charge' and a.status in ('pending','retryable')
+      and a.next_attempt_at<=now() and a.admin_agent_billing_review is null
+  ) then
+    raise exception 'A due charge could not be bound to the reviewed Session. Review the action again.' using errcode='PT409';
+  end if;
+end;
 $$;
 revoke all on function private.bind_admin_agent_billing(uuid,jsonb,jsonb) from public, anon, authenticated, service_role;
 
