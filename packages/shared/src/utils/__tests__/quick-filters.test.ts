@@ -61,6 +61,14 @@ describe('resolveQuickFilterPlaceholders', () => {
     })).toEqual({ start: ['2024-01-22'], end: ['2024-01-28'], offset: ['2024-01-24'] });
   });
 
+  it('uses the selected calendar timezone for relative days', () => {
+    jest.setSystemTime(new Date('2024-01-21T14:00:00Z'));
+    const config = { date__relative: [{ token: '$TODAY$', fromKey: 'from', toKey: 'to', operator: 'between' }] };
+    expect(resolveQuickFilterPlaceholders(config, undefined, 'America/Los_Angeles')).toMatchObject({
+      from: ['2024-01-21'], to: ['2024-01-21'],
+    });
+  });
+
   it('passes through non-placeholder strings', () => {
     const config = { status: ['ACTIVE', 'INACTIVE'] };
     expect(resolveQuickFilterPlaceholders(config)).toEqual(config);

@@ -88,17 +88,18 @@ export function readViewSettings(
   config: QuickFilterConfig,
   defaults: DisplaySettings,
   userId?: string,
+  timezone?: string,
 ): DisplaySettings {
   const settings = getViewSettings(config);
   if (settings)
     return {
       ...settings,
-      filters: resolveQuickFilterPlaceholders(settings.filters, userId),
+      filters: resolveQuickFilterPlaceholders(settings.filters, userId, timezone),
     };
   const legacy = Object.fromEntries(
     Object.entries(config).filter(([key]) => !key.startsWith("$")),
   );
-  const filters = resolveQuickFilterPlaceholders(legacy, userId);
+  const filters = resolveQuickFilterPlaceholders(legacy, userId, timezone);
   for (const alias of ["assigned_to", "assignedTo"]) {
     if (filters[alias] && !filters.assignee) filters.assignee = filters[alias];
     delete filters[alias];
@@ -107,9 +108,9 @@ export function readViewSettings(
     const raw = legacy[key]?.[0];
     if (!raw) continue;
     const value = String(raw);
-    const from = resolveQuickFilterPlaceholders({ from: [value] }, userId)
+    const from = resolveQuickFilterPlaceholders({ from: [value] }, userId, timezone)
       .from[0];
-    const to = resolveQuickFilterPlaceholders({ to: [value] }, userId).to[0];
+    const to = resolveQuickFilterPlaceholders({ to: [value] }, userId, timezone).to[0];
     if (
       value === "$THIS_WEEK$" ||
       value === "$TODAY$" ||

@@ -77,6 +77,7 @@ export interface DataTableToolbarProps {
   displayInline?: boolean;
   hideViews?: boolean;
   editingSavedView?: boolean;
+  dateFilterTimezone?: string;
   columnHeading?: string;
   conditionFilters?: ToolbarConditionFilters;
   view?: ToolbarView;
@@ -350,6 +351,7 @@ export function DataTableToolbar(props: DataTableToolbarProps) {
     persistenceKey: filterPersistenceKey,
     clearVersion,
     editingSavedView: props.editingSavedView,
+    dateFilterTimezone: props.dateFilterTimezone,
   };
 
   const activeSearchFromValues =
@@ -568,7 +570,7 @@ export function DataTableToolbar(props: DataTableToolbarProps) {
   );
   const applySavedView = (saved: SavedView) => {
     if (props.onSavedViewApply) return props.onSavedViewApply(saved);
-    const settings = readViewSettings(saved.config, defaultsRef.current);
+    const settings = readViewSettings(saved.config, defaultsRef.current, undefined, props.dateFilterTimezone);
     onQuickFilterApply({ ...saved, config: encodeViewConfig(settings) });
     conditionFilters?.onChange(settings.conditions ?? []);
     for (const group of columnViewGroups) {

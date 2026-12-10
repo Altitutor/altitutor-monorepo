@@ -58,6 +58,7 @@ export interface ToolbarFiltersProps {
   persistenceKey: string;
   clearVersion?: number;
   editingSavedView?: boolean;
+  dateFilterTimezone?: string;
 }
 
 const relativeDateOptions = [
@@ -203,7 +204,7 @@ function FilterValueEditor({
             const operator = String(filters[`${definition.key}__operator`]?.[0] ?? "between");
             delete next[`${definition.key}__anchor`];
             next[relativeKey] = [{ token, fromKey: definition.fromKey, toKey: definition.toKey, operator }];
-            onChange(resolveQuickFilterPlaceholders(next));
+            onChange(resolveQuickFilterPlaceholders(next, undefined, props.dateFilterTimezone));
           }}
         />
       </>
@@ -361,6 +362,7 @@ function changeDateOperator(
   definition: DataTableFilterDefinition,
   filters: Record<string, unknown[]>,
   operator: string,
+  timezone?: string,
 ) {
   const next = { ...filters };
   const anchor = String(
@@ -374,7 +376,7 @@ function changeDateOperator(
   const token = getRelativeDateToken(filters[relativeKey]?.[0]);
   if (token) {
     next[relativeKey] = [{ token, fromKey: definition.fromKey, toKey: definition.toKey, operator }];
-    return resolveQuickFilterPlaceholders(next);
+    return resolveQuickFilterPlaceholders(next, undefined, timezone);
   }
   if (operator === "between") {
     delete next[`${definition.key}__anchor`];
@@ -779,7 +781,7 @@ export function ToolbarFilterPills(
         onOperatorChange={(value) =>
           props.onChange(
             isDateRange
-              ? changeDateOperator(definition, props.filters, value)
+              ? changeDateOperator(definition, props.filters, value, props.dateFilterTimezone)
               : { ...props.filters, [`${definition.key}__operator`]: [value] },
           )
         }
