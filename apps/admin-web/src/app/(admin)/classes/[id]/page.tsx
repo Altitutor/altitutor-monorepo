@@ -90,11 +90,11 @@ export default function ClassDetailPage(props: { params: Promise<{ id: string }>
     }
   };
 
-  const handleRemoveStaff = async (staffId: string) => {
+  const handleRemoveStaff = async (staffId: string, assignmentId?: string) => {
     if (!classData) return;
 
     try {
-      await classesApi.unassignStaff(classData.id, staffId);
+      await classesApi.unassignStaff(classData.id, staffId, undefined, assignmentId);
       await invalidateClassSurfaces(queryClient, classData.id);
       toast({
         title: 'Success',

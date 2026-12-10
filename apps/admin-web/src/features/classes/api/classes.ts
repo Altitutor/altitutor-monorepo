@@ -44,7 +44,7 @@ export type MinimalClass = Pick<
 };
 
 export type ClassStudent = Tables<'students'> & { enrolled_at: string };
-export type ClassStaff = Tables<'staff'> & { assigned_at: string; unassigned_at?: string | null };
+export type ClassStaff = Tables<'staff'> & { assignment_id?: string; assigned_at: string; unassigned_at?: string | null };
 
 export interface ClassDeleteImpact {
   futureSessionCount: number;
@@ -744,14 +744,15 @@ export const classesApi = {
       const { data: staffData, error: staffError } = await supabase
         .from('classes_staff')
         .select(`
+          id,
           assigned_at,
           unassigned_at,
           staff:staff!class_assignments_staff_id_fkey(*)
         `)
         .eq('class_id', classId)
         .or(`unassigned_at.is.null,unassigned_at.gt.${new Date().toISOString()}`)
-        .order('unassigned_at', { ascending: false, nullsFirst: true })
-        .order('assigned_at');
+        .order('assigned_at')
+        .order('id');
       
       if (staffError) throw staffError;
       
@@ -761,13 +762,9 @@ export const classesApi = {
       const students = ((studentsData as Array<{ enrolled_at: string; student: Tables<'students'> | null }> | null) ?? [])
         .filter((row): row is { enrolled_at: string; student: Tables<'students'> } => row.student != null)
         .map((row) => ({ ...row.student, enrolled_at: row.enrolled_at }));
-      const staffById = new Map<string, ClassStaff>();
-      for (const { staff, assigned_at, unassigned_at } of staffData ?? []) {
-        if (staff && !staffById.has(staff.id)) {
-          staffById.set(staff.id, { ...staff, assigned_at, unassigned_at });
-        }
-      }
-      const staff = [...staffById.values()];
+      const staff = (staffData ?? []).flatMap(({ staff, id, assigned_at, unassigned_at }) =>
+        staff ? [{ ...staff, assignment_id: id, assigned_at, unassigned_at }] : [],
+      );
 
       return { class: cls, subject, students, staff };
       
@@ -1247,9 +1244,10 @@ export const classesApi = {
    * Remove a staff member from a class
    */
   unassignStaff: async (
-    classId: string, 
-    staffId: string, 
-    currentStaffId?: string
+    classId: string,
+    staffId: string,
+    currentStaffId?: string,
+    assignmentId?: string,
   ): Promise<void> => {
     try {
       const supabase = (getSupabaseClient() as SupabaseClient<Database>);
@@ -1270,7 +1268,7 @@ export const classesApi = {
         }
       }
       
-      const { error } = await supabase
+      const update = supabase
         .from('classes_staff')
         .update({ 
           unassigned_at: new Date().toISOString(),
@@ -1279,6 +1277,7 @@ export const classesApi = {
         .eq('class_id', classId)
         .eq('staff_id', staffId)
         .is('unassigned_at', null);
+      const { error } = await (assignmentId ? update.eq('id', assignmentId) : update);
       if (error) throw error;
     } catch (error) {
       console.error('Error unassigning staff:', error);

@@ -873,5 +873,108 @@ select throws_ok($$select pg_temp.propose('gap in Adelaide clocks','create_admin
 ))$$,'PT422','The timetable times overlap after timezone conversion. Review the slots at /classes.',
   'non-overlapping wall times cannot collapse into one active occurrence at a daylight-saving transition');
 
+select throws_ok($$select pg_temp.propose('duplicate workbook coordinate','change_admin_workbook',
+  (select id from public.workspace_workbooks where title='Fictional DEV-532 Workbook'),
+  jsonb_build_object('sheetId',(select public.read_workspace_workbook(id)#>>'{sheets,0,id}'
+    from public.workspace_workbooks where title='Fictional DEV-532 Workbook'),
+    'expectedGridRevision',(select (public.read_workspace_workbook(id)#>>'{sheets,0,gridRevision}')::bigint
+      from public.workspace_workbooks where title='Fictional DEV-532 Workbook'),
+    'changes','[{"row":1,"column":1,"input":"First","expectedVersion":1},
+    {"row":1,"column":1,"input":"Second","expectedVersion":1}]'::jsonb))$$,
+  'PT422','Each worksheet cell may be edited only once per proposal.','reject repeated Workbook coordinates before approval');
+
+select throws_ok($$select pg_temp.propose('nonfinite standalone end','create_admin_session',null,
+  jsonb_build_object('session',jsonb_build_object('type','ADMIN_MEETING','start_at',now()+interval '23 days','end_at','infinity')))$$,
+  'PT422',null,'reject a nonfinite Session end before approval');
+
+select throws_ok($$select pg_temp.propose('same Class time across types','create_admin_session',null,
+  jsonb_build_object('session',jsonb_build_object('type','ADMIN_MEETING','class_id',s.class_id,
+    'start_at',s.start_at,'end_at',s.end_at)))
+  from public.sessions s where s.id='a5320000-0000-4000-8000-000000000002'$$,
+  'PT422','A matching Session already exists.','review the ordinary active Class slot uniqueness even across different Session types');
+
+select throws_ok($$select pg_temp.propose('single missing Adelaide time','create_admin_class',null,(
+  select jsonb_build_object('schedule',jsonb_build_object('class_id','a5320000-0000-4000-8000-000000000094',
+    'session_type','CLASS','subject_id',c.subject_id,'billing_type','CLASS','cohort_label','Fictional Spring Clock',
+    'status','ACTIVE','schedule_type','CUSTOM','start_date',spring.switch_date,'end_date',spring.switch_date,
+    'effective_from',spring.switch_date,'timezone','Australia/Adelaide','custom_sessions',jsonb_build_array(
+      jsonb_build_object('date',spring.switch_date,'start_time','02:15','end_time','03:45'))))
+  from public.classes c cross join lateral (select make_date(extract(year from current_date)::integer+1,10,1) first_oct) oct
+    cross join lateral (select oct.first_oct+(7-extract(dow from oct.first_oct)::integer)%7 as switch_date) spring
+  where c.id='20000000-0000-0000-0000-000000000001'
+))$$,'PT422','A timetable slot has an ambiguous source or a local time that does not exist in its timezone.',
+  'reject a single slot in the missing local hour even when its UTC interval appears valid');
+
+select ok(pg_temp.propose('time with seconds','create_admin_class',null,(
+  select jsonb_build_object('schedule',jsonb_build_object('class_id','a5320000-0000-4000-8000-000000000095',
+    'session_type','CLASS','subject_id',c.subject_id,'billing_type','CLASS','cohort_label','Fictional Exact Seconds',
+    'status','ACTIVE','schedule_type','CUSTOM','start_date',current_date+71,'end_date',current_date+71,
+    'effective_from',current_date+71,'timezone','Australia/Adelaide','custom_sessions',jsonb_build_array(
+      jsonb_build_object('date',current_date+71,'start_time','17:00:30','end_time','18:00:30'))))
+  from public.classes c where c.id='20000000-0000-0000-0000-000000000001'
+)) is not null,'both tool and SQL accept the timetable clock with seconds');
+select is(pg_temp.decide('time with seconds'),'applied','save the reviewed seconds through the normal timetable API');
+select is((select (start_at at time zone 'Australia/Adelaide')::time from public.sessions
+  where class_id='a5320000-0000-4000-8000-000000000095' and status='ACTIVE'),'17:00:30'::time,
+  'stored start matches the exact clock time that was reviewed');
+
+insert into public.classes_staff(id,class_id,staff_id,assigned_at,unassigned_at,assigned_by)
+values ('a5320000-0000-4000-8000-000000000096','a5320000-0000-4000-8000-000000000095',
+  '00000000-0000-0000-0000-000000000010',now()-interval '1 day',now()+interval '10 days',
+  '00000000-0000-0000-0000-000000000001');
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000010","role":"authenticated"}';
+select is((select count(*) from public.vtutor_classes where id='a5320000-0000-4000-8000-000000000095'),
+  1::bigint,'Tutor keeps Class access before a scheduled end');
+select is((select count(*) from public.vtutor_class_detail where class_id='a5320000-0000-4000-8000-000000000095'),
+  1::bigint,'Tutor keeps Class Details before a scheduled end');
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}';
+update public.classes_staff set unassigned_at=now() where id='a5320000-0000-4000-8000-000000000096';
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000010","role":"authenticated"}';
+select is((select count(*) from public.vtutor_classes where id='a5320000-0000-4000-8000-000000000095'),
+  0::bigint,'Tutor Class access ends on the recorded boundary');
+select is((select count(*) from public.vtutor_class_detail where class_id='a5320000-0000-4000-8000-000000000095'),
+  0::bigint,'Tutor Class Details follows the same end boundary');
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}';
+
+update public.classes_staff set unassigned_at=now()+interval '10 days'
+where id='a5320000-0000-4000-8000-000000000096';
+insert into public.classes_staff(id,class_id,staff_id,assigned_at,assigned_by)
+values ('a5320000-0000-4000-8000-000000000099','a5320000-0000-4000-8000-000000000095',
+  '00000000-0000-0000-0000-000000000010',now()+interval '11 days','00000000-0000-0000-0000-000000000001');
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000010","role":"authenticated"}';
+select is((select json_array_length(staff) from public.vtutor_class_detail
+  where class_id='a5320000-0000-4000-8000-000000000095'),1,'Tutor Class Details lists each Staff member once');
+select is((select staff#>>'{0,classes_staff_id}' from public.vtutor_class_detail
+  where class_id='a5320000-0000-4000-8000-000000000095'),'a5320000-0000-4000-8000-000000000096',
+  'the Tutor roster prefers the effective assignment to a later assignment');
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}';
+
+insert into public.sessions(id,type,class_id,subject_id,billing_type,start_at,end_at,status)
+select 'a5320000-0000-4000-8000-000000000097','CLASS',c.id,c.subject_id,'CLASS',
+  now()-interval '2 hours',now()-interval '1 hour','ACTIVE'
+from public.classes c where c.id='a5320000-0000-4000-8000-000000000095';
+insert into public.sessions_staff(session_id,staff_id,type)
+values ('a5320000-0000-4000-8000-000000000097','00000000-0000-0000-0000-000000000010','MAIN_TUTOR');
+insert into public.tutor_logs(id,session_id,created_by,logged_for_staff_id,session_type)
+values ('a5320000-0000-4000-8000-000000000098','a5320000-0000-4000-8000-000000000097',
+  '00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000010','CLASS');
+insert into public.tutor_logs_student_attendance(tutor_log_id,student_id,attended,was_trial,created_by)
+values ('a5320000-0000-4000-8000-000000000098','10000000-0000-0000-0000-000000000010',true,true,
+  '00000000-0000-0000-0000-000000000001');
+-- Preserve the historical Trial snapshot after the ordinary insert derives current status.
+update public.tutor_logs_student_attendance set was_trial=true
+where tutor_log_id='a5320000-0000-4000-8000-000000000098';
+select ok(pg_temp.propose('STA trial log booking','add_admin_session_student','a5320000-0000-4000-8000-000000000097',
+  '{"person_id":"10000000-0000-0000-0000-000000000010"}') is not null,'review a late placement with existing trial attendance');
+select is(p.domain_review->>'futureBilling','This assignment is ineligible for billing.',
+  'the recorded trial controls the preview for a currently Active Student')
+from public.admin_agent_write_proposals p where p.thread_id=md5('STA trial log booking')::uuid;
+select is(p.domain_review->>'futurePriceBasis',null::text,'a recorded trial has no estimated charge')
+from public.admin_agent_write_proposals p where p.thread_id=md5('STA trial log booking')::uuid;
+select is(pg_temp.decide('STA trial log booking'),'applied','apply the reviewed placement separately from billing');
+select is((select count(*) from public.session_billing_adjustments
+  where sessions_students_id in (select id from public.sessions_students
+    where session_id='a5320000-0000-4000-8000-000000000097')),0::bigint,'no late charge is queued for the trial');
+
 select * from finish();
 rollback;

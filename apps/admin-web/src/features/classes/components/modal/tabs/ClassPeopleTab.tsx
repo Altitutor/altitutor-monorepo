@@ -15,7 +15,7 @@ interface ClassPeopleTabProps {
   allStaff: Tables<'staff'>[];
   onStudentsUpdated?: () => void;
   onAssignStaff: (staffId: string) => void;
-  onRemoveStaff: (staffId: string) => void;
+  onRemoveStaff: (staffId: string, assignmentId?: string) => void;
   allowStudentEnrollment?: boolean;
 }
 

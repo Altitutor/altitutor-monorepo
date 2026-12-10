@@ -225,7 +225,7 @@ returns void language plpgsql set search_path = '' as $$
 declare
   recurring boolean := schedule->>'schedule_type'='RECURRING';
   date_pattern constant text := '^\d{4}-\d{2}-\d{2}$';
-  clock_pattern constant text := '^([01][0-9]|2[0-3]):[0-5][0-9]$';
+  clock_pattern constant text := '^([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?$';
   slots jsonb;
 begin
   if nullif(btrim(schedule->>'timezone'),'') is null or schedule->>'effective_from' is null
@@ -388,6 +388,30 @@ begin
   ) then
     raise exception using message = format('The timetable times overlap after timezone conversion. Review the slots at %s.',
       coalesce('/classes/' || existing.id,'/classes')), errcode='PT422';
+  end if;
+
+  if exists (
+    with source_slots as (
+      select coalesce(raw->>'id', (case when schedule->>'schedule_type'='RECURRING' then raw->>'day_of_week' else (raw->>'date')::date::text end)
+        || ':' || (raw->>'start_time') || ':' || (raw->>'end_time')) source_key,raw
+      from jsonb_array_elements(case when schedule->>'schedule_type'='RECURRING' then schedule->'recurring_rows'
+        else schedule->'custom_sessions' end) raw
+    ), unique_sources as (
+      select source_key from source_slots group by source_key having count(*)=1
+    )
+    select 1 from jsonb_array_elements(plan->'occurrences') occurrence
+    cross join lateral (select (occurrence->>'start_at')::timestamptz at time zone (schedule->>'timezone') starts,
+      (occurrence->>'end_at')::timestamptz at time zone (schedule->>'timezone') ends) local_slot
+    where not exists (
+      select 1 from source_slots source join unique_sources using (source_key)
+      where source.source_key=occurrence->>'source_key' and local_slot.starts::time=(source.raw->>'start_time')::time
+        and local_slot.ends::time=(source.raw->>'end_time')::time
+        and case when schedule->>'schedule_type'='RECURRING'
+          then extract(dow from local_slot.starts)::integer=(source.raw->>'day_of_week')::integer
+          else local_slot.starts::date=(source.raw->>'date')::date end
+    )
+  ) then
+    raise exception 'A timetable slot has an ambiguous source or a local time that does not exist in its timezone.' using errcode='PT422';
   end if;
 
   select coalesce(jsonb_agg(jsonb_build_object('placementAt',slot.starts,
@@ -644,11 +668,12 @@ begin
       select coalesce(jsonb_agg(jsonb_build_object('enrolments', a.enrolments, 'student', s.id,
         'name', concat_ws(' ', s.first_name, s.last_name), 'status', s.status,
         'existingAssignment', assigned.id,
+        'recordedTrial', attendance.trial,
+        'recordedAttendance', attendance.attended,
         'queueLateCharge', assigned.id is null and should_bill.late_charge,
         'billingEffect', case when assigned.id is null and should_bill.late_charge
           then 'Queue a late-enrolment charge eligible for immediate processing'
-          when assigned.id is null and proposed_session.billing_type is not null and s.status is distinct from 'TRIAL'
-            and proposed_session.status = 'ACTIVE' then 'Eligible for future billing' end,
+          when assigned.id is null and should_bill.eligible then 'Eligible for future billing' end,
         'estimatedPriceBasis', case when assigned.id is null and should_bill.eligible
           then private.admin_agent_future_price_basis(proposed_session, s.id) end
       ) order by s.id), '[]')
@@ -658,8 +683,11 @@ begin
         group by a.student_id) a
       join public.students s on s.id = a.student_id
       left join public.sessions_students assigned on assigned.session_id = prior_session.id and assigned.student_id = a.student_id
-      cross join lateral (select proposed_session.billing_type is not null and proposed_session.status='ACTIVE'
-        and s.status is distinct from 'TRIAL' eligible) eligibility
+      cross join lateral (select coalesce(bool_or(atn.was_trial),false) trial,coalesce(bool_or(atn.attended),false) attended
+        from public.tutor_logs tl join public.tutor_logs_student_attendance atn on atn.tutor_log_id=tl.id
+        where tl.session_id=prior_session.id and atn.student_id=s.id) attendance
+      cross join lateral (select public.session_billing_obligation_is_chargeable(proposed_session.status='ACTIVE',
+        proposed_session.billing_type,s.status='TRIAL',attendance.trial,attendance.attended,false,null) eligible) eligibility
       cross join lateral (select eligibility.eligible, eligibility.eligible and proposed_session.start_at<=now() late_charge) should_bill
     ) else '[]'::jsonb end,
     'staffAssignments', (
@@ -985,6 +1013,9 @@ declare
   desired public.sessions;
   billing_type public.billing_type;
   student_was_trial boolean;
+  recorded_student_trial boolean;
+  recorded_student_attendance boolean;
+  eligible_booking boolean;
   timing_changed boolean;
   price_inputs_changed boolean;
   participant uuid;
@@ -1013,7 +1044,8 @@ begin
       raise exception 'Choose whether normal schedule-change texts may be sent.' using errcode = 'PT422';
     end if;
     desired := jsonb_populate_record(session, patch);
-    if desired.start_at is null or desired.end_at is null or desired.end_at <= desired.start_at
+    if desired.start_at is null or desired.end_at is null or not isfinite(desired.start_at) or not isfinite(desired.end_at)
+      or desired.end_at <= desired.start_at
       or desired.type is null or (desired.type not in ('CLASS','HOMEWORK_HELP','DRAFTING','EXAM_COURSE','ADMIN_MEETING')
         and not (changing and desired.type in ('TRIAL_SESSION','SUBSIDY_INTERVIEW') and desired.type = session.type))
       or (desired.type in ('CLASS','HOMEWORK_HELP') and desired.class_id is null)
@@ -1030,10 +1062,10 @@ begin
     end if;
     if exists (
       select 1 from public.sessions s where s.id is distinct from p_session_id
-        and s.status = 'ACTIVE' and s.calendar_tombstone_until is null and s.deleted_at is null
-        and s.class_id is not distinct from desired.class_id and s.type = desired.type
-        and s.start_at = desired.start_at and s.end_at = desired.end_at
-        and s.subject_id is not distinct from desired.subject_id
+        and s.status='ACTIVE' and s.class_id is not distinct from desired.class_id
+        and s.start_at=desired.start_at and s.end_at=desired.end_at
+        and (desired.class_id is not null or (s.calendar_tombstone_until is null and s.deleted_at is null
+          and s.type=desired.type and s.subject_id is not distinct from desired.subject_id))
     ) then raise exception 'A matching Session already exists.' using errcode = 'PT422'; end if;
     if changing then
       perform 1 from public.sessions_students a where a.session_id=session.id order by a.id for update;
@@ -1123,6 +1155,15 @@ begin
       perform private.admin_agent_require_no_invoice_reservation(student_assignment.id);
     end if;
     student_was_trial := coalesce(student_assignment.was_trial, student.status = 'TRIAL');
+    perform 1 from public.tutor_logs tl join public.tutor_logs_student_attendance a on a.tutor_log_id=tl.id
+      where tl.session_id=session.id and a.student_id=participant order by a.id for share of a;
+    select coalesce(bool_or(a.was_trial),false),coalesce(bool_or(a.attended),false)
+      into recorded_student_trial,recorded_student_attendance from public.tutor_logs tl
+      join public.tutor_logs_student_attendance a on a.tutor_log_id=tl.id
+      where tl.session_id=session.id and a.student_id=participant;
+    eligible_booking := case when student_assignment.id is not null then public.session_student_is_chargeable(student_assignment.id)
+      else public.session_billing_obligation_is_chargeable(true,session.billing_type,student_was_trial,
+        recorded_student_trial,recorded_student_attendance,false,null) end;
     if not adding and student_assignment.id is not null and (
       student_assignment.planned_absence or student_assignment.is_rescheduled or student_assignment.is_credited
       or exists (select 1 from public.sessions_students source where source.rescheduled_sessions_students_id = student_assignment.id)
@@ -1134,11 +1175,12 @@ begin
     review := jsonb_build_object('student',concat_ws(' ',student.first_name,student.last_name), 'assignment',student_assignment.id,
       'alreadyCurrent', (student_assignment.id is not null) = adding,
       'studentStatus',student.status,
-      'futureBilling',case when session.billing_type is null or student_was_trial then 'This assignment is ineligible for billing.'
+      'recordedTrial',recorded_student_trial,'recordedAttendance',recorded_student_attendance,
+      'futureBilling',case when not eligible_booking then 'This assignment is ineligible for billing.'
         when adding and student_assignment.id is null and session.start_at <= now() then 'Queue the late-enrolment charge now.'
         when adding then 'The assignment is eligible for future billing, subject to normal attendance and pricing.'
         else 'Remove future billing eligibility for this unprotected assignment.' end,
-      'futurePriceBasis',case when adding and student_assignment.id is null and not student_was_trial
+      'futurePriceBasis',case when adding and student_assignment.id is null and eligible_booking
         then private.admin_agent_future_price_basis(session,student.id) end);
   else
     select * into person from public.staff where id = participant and deleted_at is null for share;

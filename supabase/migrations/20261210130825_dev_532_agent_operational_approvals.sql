@@ -132,6 +132,10 @@ begin
         or jsonb_array_length(p_properties->'changes') not between 1 and 50 then
         raise exception 'Choose between 1 and 50 worksheet cells.' using errcode = 'PT422';
       end if;
+      if exists (select 1 from jsonb_to_recordset(p_properties->'changes') coordinate("row" integer,"column" integer)
+        group by coordinate."row",coordinate."column" having count(*)>1) then
+        raise exception 'Each worksheet cell may be edited only once per proposal.' using errcode='PT422';
+      end if;
       select jsonb_agg(jsonb_build_object('row', edit."row", 'column', edit."column",
         'before', saved.input, 'after', edit.input, 'version', coalesce(saved.version, 0)) order by edit."row", edit."column")
       into edits

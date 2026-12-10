@@ -589,13 +589,15 @@ begin
       'futurePriceBasis', case when eligibility.billable then private.admin_agent_future_price_basis(s,student.id) end
       ) order by s.start_at, s.id), '[]')
     into affected from public.sessions s left join public.sessions_students ss on ss.session_id = s.id and ss.student_id = student.id
-    cross join lateral (select case when ss.id is null then s.billing_type is not null
-      else public.session_student_is_chargeable(ss.id) end as billable) eligibility
     cross join lateral (select coalesce(jsonb_agg(jsonb_build_object('id',a.id,'attended',a.attended,'wasTrial',a.was_trial)
-      order by a.id),'[]') as records from public.tutor_logs tl
+      order by a.id),'[]') as records,coalesce(bool_or(a.attended),false) attended,coalesce(bool_or(a.was_trial),false) trial
+      from public.tutor_logs tl
       join public.tutor_logs_student_attendance a on a.tutor_log_id=tl.id
       where tl.session_id=s.id and a.student_id=student.id
     ) attendance
+    cross join lateral (select case when ss.id is not null then public.session_student_is_chargeable(ss.id)
+      else public.session_billing_obligation_is_chargeable(true,s.billing_type,student.status='TRIAL',
+        attendance.trial,attendance.attended,false,null) end billable) eligibility
     where s.class_id = class.id and s.start_at >= boundary and s.status = 'ACTIVE' and s.calendar_tombstone_until is null and s.deleted_at is null;
   end if;
   if jsonb_array_length(affected) > 50 or octet_length(affected::text) > 16000 then
