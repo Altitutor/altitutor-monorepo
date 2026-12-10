@@ -27,7 +27,7 @@ interface ClassStaffTabProps {
   classStaff: ClassStaff[];
   allStaff: Tables<'staff'>[];
   loadingStaff: boolean;
-  onAssignStaff: (staffId: string, assignedAt: Date) => void;
+  onAssignStaff: (staffId: string, assignedAt: Date) => Promise<void>;
   onRemoveStaff: (staffId: string, assignmentId?: string) => void;
 }
 

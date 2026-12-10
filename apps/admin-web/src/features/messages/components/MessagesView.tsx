@@ -43,13 +43,14 @@ import {
 } from '@/features/messages/types';
 import { GroupConversationActions } from '@/features/messages/imessage/GroupConversationActions';
 import {
+  currentMessageDraftKey,
   getMessagingDraftKey,
   useMessagingListFilters,
   useMessagingUiStore,
 } from '@/features/messages/state/messagingUiStore';
 
 import { takeAgentMessageDraft, type AgentMessageDraft } from '../agent-draft';
-import { useCurrentStaff } from '@/features/staff/hooks/useStaffQuery';
+import { useAuthStore } from '@/shared/lib/supabase/auth';
 
 export function MessagesView() {
   const { searchParams, router } = usePaneNavigation();
@@ -59,16 +60,16 @@ export function MessagesView() {
   const contactParam = searchParams.get('contact');
   const groupParam = searchParams.get('group');
   const agentDraftId = searchParams.get('agentDraft');
-  const { data: draftActor } = useCurrentStaff();
+  const draftActor = useAuthStore((state) => state.loading ? null : state.user?.id ?? null);
   const [agentDraft, setAgentDraft] = useState<AgentMessageDraft | null>(null);
   const [draftConflict, setDraftConflict] = useState(false);
   const [draftError, setDraftError] = useState('');
   const { data: senders } = useAvailableSenders();
   useEffect(() => {
-    if (!agentDraftId || !draftActor?.user_id) return;
-    const draft = takeAgentMessageDraft(agentDraftId, draftActor.user_id);
+    if (!agentDraftId || !draftActor) return;
+    const draft = takeAgentMessageDraft(agentDraftId, draftActor);
     if (draft) setAgentDraft(draft);
-  }, [agentDraftId, draftActor?.user_id]);
+  }, [agentDraftId, draftActor]);
   const [activeContactId, setActiveContactId] = useState<string | null>(contactParam);
   const [composeIntent, setComposeIntent] = useState<{ contactId: string; destinationAddress?: string; senderId?: string } | null>(null);
   const [activeGroupId, setActiveGroupId] = useState<string | null>(groupParam);
@@ -202,7 +203,7 @@ export function MessagesView() {
     },
   });
   const activeGroup = listedGroup ?? groupDetails;
-  const readyDraft = agentDraft && (
+  const readyDraft = agentDraft?.actor === draftActor && (
     (agentDraft.contactId && agentDraft.contactId === activeContact?.id) ||
     (!agentDraft.contactId && agentDraft.conversationId === activeGroup?.conversationId)
   ) ? agentDraft : null;
@@ -222,18 +223,17 @@ export function MessagesView() {
     void Promise.resolve(useMessagingUiStore.persist.rehydrate()).then(() => {
       if (!currentRequest) return;
       const storage = useMessagingUiStore.getState();
-      const existing = storage.drafts[draftKey];
-      const routing = storage.draftRouting[draftKey];
+      if (useAuthStore.getState().user?.id !== readyDraft.actor) return;
+      const currentKey = currentMessageDraftKey(storage.drafts, draftKey, readyDraft.actor);
+      const existing = storage.drafts[currentKey];
+      const routing = storage.draftRouting[currentKey];
       if (existing?.trim() && (existing !== readyDraft.body ||
         routing?.senderId !== readyDraft.senderId || routing.destinationAddress !== readyDraft.destinationAddress)) {
         setDraftConflict(true);
         return;
       }
-      storage.setDraft(draftKey, readyDraft.body, {
+      storage.importAgentDraft(draftKey, readyDraft.actor, readyDraft.body, {
         senderId: readyDraft.senderId, destinationAddress: readyDraft.destinationAddress,
-      });
-      if (readyDraft.contactId) setComposeIntent({
-        contactId: readyDraft.contactId, destinationAddress: readyDraft.destinationAddress ?? undefined, senderId: readyDraft.senderId,
       });
       setAgentDraft(null);
     });
@@ -241,12 +241,9 @@ export function MessagesView() {
   }, [readyDraft, draftKey, senders, activeContact, activeGroup?.ownedNumberId]);
 
   function decideDraft(replace: boolean) {
-    if (replace && readyDraft && draftKey) {
-      useMessagingUiStore.getState().setDraft(draftKey, readyDraft.body, {
+    if (replace && readyDraft && draftKey && useAuthStore.getState().user?.id === readyDraft.actor) {
+      useMessagingUiStore.getState().importAgentDraft(draftKey, readyDraft.actor, readyDraft.body, {
         senderId: readyDraft.senderId, destinationAddress: readyDraft.destinationAddress,
-      });
-      if (readyDraft.contactId) setComposeIntent({
-        contactId: readyDraft.contactId, destinationAddress: readyDraft.destinationAddress ?? undefined, senderId: readyDraft.senderId,
       });
     }
     setDraftConflict(false);

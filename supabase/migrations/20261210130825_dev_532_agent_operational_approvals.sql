@@ -5,6 +5,12 @@ alter table public.admin_agent_write_proposals
   add column skill_citations jsonb not null default '[]',
   add column decided_by_staff_id uuid references public.staff(id) on delete set null;
 
+-- Pre-cutover pending proposals have no reliable procedure provenance.
+-- Preserve their receipts and require a fresh review through the current flow.
+update public.admin_agent_write_proposals
+set state = 'expired', decided_at = now()
+where state = 'pending';
+
 -- Use the same live publication and document checks as the Files read policy.
 -- Lock the document before its publication row, as publish/revoke does.
 create function private.require_current_admin_agent_skills(p_ids uuid[])

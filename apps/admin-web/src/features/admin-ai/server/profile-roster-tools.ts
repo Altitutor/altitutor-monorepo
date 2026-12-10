@@ -137,7 +137,7 @@ export const agentProfileRosterWrites = {
     description: 'Edit the selected fields of one Session occurrence. Ask whether to allow the normal automated schedule-change texts. Protected records and series changes use their existing AdminWeb workflow.',
     schema: z.strictObject({
       id: uuid,
-      session: occurrence.partial().extend({ type: occurrence.shape.type.or(z.enum(['TRIAL_SESSION', 'SUBSIDY_INTERVIEW'])).optional() }),
+      session: occurrence.partial().extend({ type: occurrence.shape.type.or(z.enum(['TRIAL_SESSION', 'SUBSIDY_INTERVIEW', 'CHECK_IN'])).optional() }),
       send_automated_texts: z.boolean().describe('The operator’s explicit choice for routine schedule-change texts'),
     }),
   },

@@ -57,6 +57,23 @@ export interface ClassDeleteImpact {
  * Classes API client for working with class data
  */
 export const classesApi = {
+  getUpcomingStaffAssignmentSessions: async (classIds: string[], from: string) => {
+    const supabase = (getSupabaseClient() as SupabaseClient<Database>);
+    const { data, error } = await supabase
+      .from('sessions')
+      .select('*')
+      .in('class_id', classIds)
+      .eq('status', 'ACTIVE')
+      .is('deleted_at', null)
+      .is('calendar_tombstone_until', null)
+      .gte('start_at', from)
+      .order('start_at')
+      .order('id')
+      .limit(256);
+    if (error) throw error;
+    return data ?? [];
+  },
+
   getLatestSchedule: async (classId: string): Promise<StoredClassSchedule | null> => {
     const supabase = getSupabaseClient() as SupabaseClient<Database>;
     const { data, error } = await supabase
@@ -1220,9 +1237,13 @@ export const classesApi = {
         .order('assigned_at')
         .limit(1)
         .maybeSingle();
+      const confirmCoverage = (assignment: Tables<'classes_staff'>) => {
+        if (new Date(assignment.assigned_at) <= startAt && !assignment.unassigned_at) return assignment;
+        throw new Error('An existing assignment does not cover the requested start onward. Review it in Class staffing.');
+      };
       const { data: existing, error: existingError } = await readCoverage();
       if (existingError) throw existingError;
-      if (existing) return existing;
+      if (existing) return confirmCoverage(existing);
 
       const payload: TablesInsert<'classes_staff'> = {
         id: crypto.randomUUID(),
@@ -1239,7 +1260,7 @@ export const classesApi = {
       if (error?.code === '23505') {
         const { data: current, error: currentError } = await readCoverage();
         if (currentError) throw currentError;
-        if (current) return current;
+        if (current) return confirmCoverage(current);
       }
       if (error) throw error;
       return data;

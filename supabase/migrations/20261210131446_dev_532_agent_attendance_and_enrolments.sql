@@ -560,9 +560,14 @@ begin
         coalesce(after_trial,false), assignment.actual_trial, assignment.attended, true,
         coalesce(assignment.absence_billing_treatment, 'credit'));
       current_billing := private.admin_agent_session_billing_review(assignment.id, billable);
-      if billable and not (current_billing ? 'invoice') then
+      if not (current_billing ? 'invoice') then
         select * into source_session from public.sessions s where s.id = assignment.session_id;
-        current_billing := current_billing || private.admin_agent_unbilled_absence_charge(source_session,student.id);
+        if billable then
+          current_billing := current_billing || private.admin_agent_unbilled_absence_charge(source_session,student.id);
+        elsif public.session_student_is_chargeable(assignment.id) then
+          current_billing := current_billing || jsonb_build_object(
+            'removedPriceBasis', private.admin_agent_future_price_basis(source_session,student.id));
+        end if;
       end if;
       affected := affected || jsonb_build_array(jsonb_build_object(
         'session', assignment.session_id, 'assignment', assignment.id, 'start_at', assignment.start_at,
@@ -686,6 +691,14 @@ begin
         select 1 from public.sessions_staff sf where sf.session_id = session.id and sf.staff_id = replacement.id
       ) then
         raise exception 'The replacement is inactive, unavailable or already assigned.' using errcode = 'PT422';
+      end if;
+      if exists (
+        select 1 from public.tutor_logs tl join public.tutor_logs_staff_attendance a on a.tutor_log_id = tl.id
+          where tl.session_id = session.id and a.staff_id = replacement.id
+      ) then
+        raise exception using message = format(
+          'The replacement has recorded attendance or pay inputs. Review Staff in Session Details at /sessions/%s.', session.id
+        ), errcode = 'PT422';
       end if;
     elsif operation->>'action' is distinct from 'log' then
       raise exception 'Choose log-only or swap.' using errcode = 'PT422';

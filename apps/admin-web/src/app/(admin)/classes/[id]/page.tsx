@@ -73,21 +73,8 @@ export default function ClassDetailPage(props: { params: Promise<{ id: string }>
   const handleAssignStaff = async (staffId: string, assignedAt: Date) => {
     if (!classData) return;
 
-    try {
-      await classesApi.assignStaff(classData.id, staffId, undefined, assignedAt);
-      await invalidateClassSurfaces(queryClient, classData.id);
-      toast({
-        title: 'Success',
-        description: 'Staff assigned successfully.',
-      });
-    } catch (err) {
-      console.error('Failed to assign staff:', err);
-      toast({
-        title: 'Assignment failed',
-        description: 'There was an error assigning the staff. Please try again.',
-        variant: 'destructive',
-      });
-    }
+    await classesApi.assignStaff(classData.id, staffId, undefined, assignedAt);
+    await invalidateClassSurfaces(queryClient, classData.id);
   };
 
   const handleRemoveStaff = async (staffId: string, assignmentId?: string) => {

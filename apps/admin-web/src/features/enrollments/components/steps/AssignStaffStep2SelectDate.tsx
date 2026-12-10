@@ -1,13 +1,10 @@
 'use client';
 
-import { useMemo, useEffect } from 'react';
+import { useMemo } from 'react';
 import { SessionSelect } from '@/features/sessions/components/SessionSelect';
 import { formatDate, cn } from '@/shared/utils';
-import { calculateFirstSessionDate } from '@/shared/utils/schedule';
-import { getMidnightAdelaide } from '@/shared/utils/enrollment';
 import type { Tables, ClassWithExpandedSubject } from '@altitutor/shared';
 import type { AssignStaffContext } from '../../types/enrollment';
-import { adelaideCalendarDate } from '../../utils/enrollmentStartDates';
 import { AssignStaffWeekCalendar } from '../AssignStaffWeekCalendar';
 
 function staffDisplayName(s: Tables<'staff'>): string {
@@ -18,6 +15,10 @@ interface AssignStaffStep2SelectDateProps {
   context: AssignStaffContext;
   assignmentDate: string;
   onDateChange: (date: string) => void;
+  assignmentDates: string[];
+  upcomingSessions: Tables<'sessions'>[];
+  sessionsUnavailable: boolean;
+  sessionsLoading: boolean;
 
   // Class context props
   classData?: Tables<'classes'>;
@@ -35,6 +36,10 @@ export function AssignStaffStep2SelectDate({
   context,
   assignmentDate,
   onDateChange,
+  assignmentDates,
+  upcomingSessions,
+  sessionsUnavailable,
+  sessionsLoading,
   classData,
   classSubject,
   classStaff,
@@ -43,44 +48,10 @@ export function AssignStaffStep2SelectDate({
   staffSubjects: _staffSubjects,
   selectedClasses,
 }: AssignStaffStep2SelectDateProps) {
-  // Class(es) for date validation: staff context = first selected class; class context = classData
-  const classForDates = useMemo(() => {
-    if (context === 'class' && classData) {
-      return { ...classData, subject: classSubject } as ClassWithExpandedSubject;
-    }
-    if (context === 'staff' && selectedClasses && selectedClasses.length > 0) {
-      return selectedClasses[0];
-    }
-    return undefined;
-  }, [context, classData, classSubject, selectedClasses]);
-
-  // Future session dates (next 16 weeks) for the class
-  const futureSessionDates = useMemo(() => {
-    if (!classForDates || classForDates.day_of_week === null || classForDates.day_of_week === undefined) {
-      return [];
-    }
-
-    const today = getMidnightAdelaide(new Date());
-    const firstSession = calculateFirstSessionDate(
-      { ...classForDates, start_time: classForDates.start_time || '09:00' },
-      today
-    );
-
-    const dates: Array<{ value: string; label: string }> = [];
-    const currentDate = new Date(firstSession);
-
-    for (let i = 0; i < 16; i++) {
-      const dateStr = adelaideCalendarDate(currentDate);
-      const formattedDate = formatDate(new Date(`${dateStr}T12:00:00`));
-      dates.push({
-        value: dateStr,
-        label: formattedDate,
-      });
-      currentDate.setDate(currentDate.getDate() + 7);
-    }
-
-    return dates;
-  }, [classForDates]);
+  const futureSessionDates = useMemo(() => assignmentDates.map((date) => ({
+    value: date,
+    label: formatDate(new Date(`${date}T12:00:00`)),
+  })), [assignmentDates]);
 
   // Staff display for card
   const staffLabel = context === 'staff'
@@ -95,17 +66,7 @@ export function AssignStaffStep2SelectDate({
         ? selectedClasses.map(c => c.long_name?.trim() ?? '').join(', ')
         : 'choose class');
 
-  const isDateChosen = !!assignmentDate && assignmentDate.trim() !== '' && futureSessionDates.length > 0;
-
-  // When future session dates load, set date to first option if current date is not in list
-  useEffect(() => {
-    if (futureSessionDates.length > 0) {
-      const inList = futureSessionDates.some((d) => d.value === assignmentDate);
-      if (!assignmentDate || !inList) {
-        onDateChange(futureSessionDates[0].value);
-      }
-    }
-  }, [futureSessionDates, assignmentDate, onDateChange]);
+  const isDateChosen = assignmentDates.includes(assignmentDate);
 
   return (
     <div className="flex flex-col flex-1 min-h-0 space-y-4">
@@ -149,12 +110,12 @@ export function AssignStaffStep2SelectDate({
               />
             ) : (
               <span className="px-2 py-1 rounded-md bg-muted-foreground/10 text-muted-foreground border border-muted-foreground/20 text-sm font-semibold">
-                choose class
+                {sessionsLoading ? 'Loading Sessions' : sessionsUnavailable ? 'Could not load Sessions' : 'No upcoming Sessions'}
               </span>
             )}
           </span>
         </p>
-        {classForDates && futureSessionDates.length > 0 && (
+        {futureSessionDates.length > 0 && (
           <p className="text-xs text-muted-foreground">
             Staff will be assigned to all sessions on or after this date
           </p>
@@ -167,7 +128,7 @@ export function AssignStaffStep2SelectDate({
           <AssignStaffWeekCalendar
             context={context}
             assignmentDate={assignmentDate}
-            onDateChange={onDateChange}
+            upcomingSessions={upcomingSessions}
             staffId={context === 'staff' ? staff?.id : undefined}
             staff={context === 'staff' ? staff : undefined}
             selectedClasses={context === 'staff' ? selectedClasses : undefined}

@@ -1,4 +1,5 @@
-import { renderHook } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
+import { useAuthStore, type User } from '@/shared/lib/supabase/auth';
 import { getMessagingDraftKey, useMessagingUiStore, usePersistedConversationDraft } from '../messagingUiStore';
 
 describe('getMessagingDraftKey', () => {
@@ -46,5 +47,36 @@ test('restores the persisted draft when the composer mounts without the messages
   const { result } = renderHook(() => usePersistedConversationDraft('contact:fixture'));
 
   expect(result.current.draft).toBe('Restored text');
+  useMessagingUiStore.persist.clearStorage();
+});
+
+test('keeps an imported draft and its routing with its actor across account changes', () => {
+  const key = 'contact:fictional-agent-draft';
+  const route = { senderId: 'fictional-sender', destinationAddress: '+61491570162' };
+  const signIn = (id: string) => {
+    useAuthStore.setState({ user: { id } as User, loading: false });
+  };
+
+  signIn('first-actor');
+  useMessagingUiStore.getState().importAgentDraft(key, 'first-actor', 'Private draft', route);
+  const { result } = renderHook(() => usePersistedConversationDraft(key));
+  expect(result.current.draft).toBe('Private draft');
+  expect(result.current.routing).toEqual(route);
+  act(() => result.current.onDraftChange('Private edited draft', route));
+
+  act(() => signIn('second-actor'));
+  expect(result.current.draft).toBe('');
+  expect(result.current.routing).toBeUndefined();
+  act(() => result.current.onDraftChange('Ordinary draft'));
+
+  act(() => signIn('first-actor'));
+  expect(result.current.draft).toBe('Private edited draft');
+  expect(result.current.routing).toEqual(route);
+  act(() => result.current.onDraftClear());
+
+  act(() => signIn('second-actor'));
+  expect(result.current.draft).toBe('Ordinary draft');
+  act(() => result.current.onDraftClear());
+  act(() => useAuthStore.setState({ user: null, loading: true }));
   useMessagingUiStore.persist.clearStorage();
 });

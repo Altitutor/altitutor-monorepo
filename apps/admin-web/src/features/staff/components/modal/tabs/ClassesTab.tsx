@@ -111,7 +111,7 @@ export function ClassesTab({
       console.error('Failed to assign to class:', error);
       toast({
         title: "Assignment failed",
-        description: "There was an error assigning the staff member to the class. Please try again.",
+        description: error instanceof Error ? error.message : "Could not assign Staff to the Class.",
         variant: "destructive",
       });
       throw error;

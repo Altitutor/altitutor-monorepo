@@ -56,7 +56,6 @@ export function useAssignStaffFlow({
         onClose();
       } catch (error) {
         console.error('Error assigning staff:', error);
-        throw error;
       } finally {
         setIsAssigning(false);
       }
@@ -80,7 +79,6 @@ export function useAssignStaffFlow({
         onClose();
       } catch (error) {
         console.error('Error assigning staff:', error);
-        throw error;
       } finally {
         setIsAssigning(false);
       }

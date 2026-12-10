@@ -2,6 +2,9 @@
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { Button } from '@altitutor/ui';
+import { useQuery } from '@tanstack/react-query';
+import { BUSINESS_TIMEZONE, schedulingDayBounds } from '@altitutor/shared';
+import { classesApi } from '@/features/classes/api/classes';
 import { Loader2, ChevronLeft, ChevronRight } from 'lucide-react';
 import {
   useAssignStaffData,
@@ -34,9 +37,8 @@ export function AssignStaffModal({
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [selectedClassIds, setSelectedClassIds] = useState<string[]>([]);
   const [selectedStaffIds, setSelectedStaffIds] = useState<string[]>([]);
-  const [assignmentDate, setAssignmentDate] = useState<string>(
-    adelaideCalendarDate(new Date())
-  );
+  const [assignmentDate, setAssignmentDate] = useState('');
+  const today = adelaideCalendarDate(new Date());
   const [searchQuery, setSearchQuery] = useState('');
   const [dayFilters, setDayFilters] = useState<number[]>([]);
   const [subjectFilters, setSubjectFilters] = useState<string[]>([]);
@@ -76,6 +78,22 @@ export function AssignStaffModal({
   // Get selected items for display
   const selectedClasses = filteredClasses.filter(c => selectedClassIds.includes(c.id));
   const selectedStaff = filteredStaff.filter(s => selectedStaffIds.includes(s.id));
+
+  const assignmentClassIds = context === 'class' && classData ? [classData.id] : selectedClassIds;
+  const { data: upcomingSessions, isError: sessionsUnavailable, isPending: sessionsLoading } = useQuery({
+    queryKey: ['classes', 'staff-assignment-sessions', assignmentClassIds, today],
+    queryFn: () => classesApi.getUpcomingStaffAssignmentSessions(
+      assignmentClassIds, schedulingDayBounds(today, BUSINESS_TIMEZONE).start,
+    ),
+    enabled: isOpen && step >= 2 && assignmentClassIds.length > 0,
+  });
+  const assignmentDates = useMemo(() => Array.from(new Set(
+    (upcomingSessions ?? []).flatMap((session) => session.start_at ? [adelaideCalendarDate(new Date(session.start_at))] : []),
+  )).slice(0, 16), [upcomingSessions]);
+  const availableDate = assignmentDates.includes(assignmentDate);
+  useEffect(() => {
+    if (step === 2 && !availableDate) setAssignmentDate(assignmentDates[0] ?? '');
+  }, [assignmentDates, availableDate, step]);
 
   // Check conflicts
   const {
@@ -117,7 +135,7 @@ export function AssignStaffModal({
       setStep(1);
       setSelectedClassIds([]);
       setSelectedStaffIds([]);
-      setAssignmentDate(adelaideCalendarDate(new Date()));
+      setAssignmentDate('');
       setSearchQuery('');
       setDayFilters([]);
       setSubjectFilters([]);
@@ -183,9 +201,7 @@ export function AssignStaffModal({
   const canProceed =
     step === 1
       ? (context === 'staff' && selectedClassIds.length > 0) || (context === 'class' && selectedStaffIds.length > 0)
-      : step === 2
-        ? !!assignmentDate && assignmentDate.trim() !== ''
-        : true;
+      : !sessionsUnavailable && availableDate;
 
   const stepDescription =
     step === 1 ? 'Choose Class or Staff' : step === 2 ? 'Choose Date' : 'Summary & Confirm';
@@ -239,7 +255,7 @@ export function AssignStaffModal({
                 <ChevronRight className="h-4 w-4 ml-2" />
               </Button>
             ) : (
-              <Button onClick={handleConfirm} disabled={isAssigning}>
+              <Button onClick={handleConfirm} disabled={isAssigning || !canProceed}>
                 {isAssigning ? (
                   <>
                     <Loader2 className="h-4 w-4 mr-2 animate-spin" />
@@ -291,6 +307,10 @@ export function AssignStaffModal({
               context={context}
               assignmentDate={assignmentDate}
               onDateChange={setAssignmentDate}
+              assignmentDates={assignmentDates}
+              upcomingSessions={upcomingSessions ?? []}
+              sessionsUnavailable={sessionsUnavailable}
+              sessionsLoading={sessionsLoading}
               classData={classData}
               classSubject={classSubject}
               classStaff={classStaff}

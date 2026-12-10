@@ -244,6 +244,12 @@ select ok(jsonb_array_length(p.domain_review->'affectedSessions')>0 and not exis
   select 1 from jsonb_array_elements(p.domain_review->'affectedSessions') booking where booking->>'bookingAction' is null
 ),'review identifies what happens to every booking')
 from public.admin_agent_write_proposals p where p.thread_id=md5('enrolment end')::uuid;
+select ok(exists (
+  select 1 from jsonb_array_elements(p.domain_review->'affectedSessions') booking
+  where booking->>'bookingAction'='Delete this Session assignment'
+    and jsonb_typeof(booking#>'{billing,removedPriceBasis}')='object'
+),'the Class end separately estimates the unbilled bookings that will disappear')
+from public.admin_agent_write_proposals p where p.thread_id=md5('enrolment end')::uuid;
 select is(pg_temp.decide('enrolment end'),'applied','apply ordinary class end and preserve absence history');
 select ok(not exists (
   select 1 from jsonb_array_elements(p.domain_review->'affectedSessions') booking
@@ -1297,5 +1303,53 @@ select is((select count(*) from public.session_billing_adjustments a join public
   where ss.session_id='a5320000-0000-4000-8000-000000000126' and ss.student_id='10000000-0000-0000-0000-000000000010'),
   0::bigint,'the protected Trial attendance does not create a replacement adjustment');
 
+
+insert into public.tutor_logs_staff_attendance(tutor_log_id,staff_id,attended,type,was_trial)
+values ('a5320000-0000-4000-8000-000000000128','a5320000-0000-4000-8000-000000000001',true,'MAIN_TUTOR',false);
+select throws_ok($$select pg_temp.propose('staff replacement attendance','log_admin_staff_absence',
+  '00000000-0000-0000-0000-000000000010',jsonb_build_object('operations',jsonb_build_array(jsonb_build_object(
+    'action','swap','replacement_staff_id','a5320000-0000-4000-8000-000000000001',
+    'original_sessions_staff_id',(select id from public.sessions_staff where session_id='a5320000-0000-4000-8000-000000000126'
+      and staff_id='00000000-0000-0000-0000-000000000010')))))$$,
+  'PT422','The replacement has recorded attendance or pay inputs. Review Staff in Session Details at /sessions/a5320000-0000-4000-8000-000000000126.',
+  'replacement attendance uses the established Session handoff before any swap');
+select is((select count(*) from public.sessions_staff where session_id='a5320000-0000-4000-8000-000000000126'
+  and staff_id='a5320000-0000-4000-8000-000000000001'),0::bigint,'the protected replacement stays unassigned');
+
+insert into public.sessions(id,type,start_at,end_at,status)
+values ('a5320000-0000-4000-8000-000000000129','CHECK_IN',now()+interval '90 days',now()+interval '90 days 1 hour','ACTIVE');
+select ok(pg_temp.propose('check-in timing','change_admin_session','a5320000-0000-4000-8000-000000000129',
+  jsonb_build_object('session',jsonb_build_object('end_at',now()+interval '90 days 90 minutes'),
+    'send_automated_texts',false)) is not null,'an eligible Check-in timing edit can be reviewed');
+select is(pg_temp.decide('check-in timing'),'applied','the eligible Check-in timing edit can be approved');
+select is((select type from public.sessions where id='a5320000-0000-4000-8000-000000000129'),
+  'CHECK_IN'::public.session_type,'the omitted Check-in type is preserved');
+
+insert into public.sessions(id,type,subject_id,start_at,end_at,status)
+select 'a5320000-0000-4000-8000-000000000130','DRAFTING',subject_id,
+  now()+interval '90 days',now()+interval '90 days 1 hour','ACTIVE'
+from public.classes where id='20000000-0000-0000-0000-000000000001';
+insert into public.sessions_students(id,session_id,student_id)
+values ('a5320000-0000-4000-8000-000000000131','a5320000-0000-4000-8000-000000000130','10000000-0000-0000-0000-000000000010');
+select ok(pg_temp.propose('remove priced assignment','remove_admin_session_student','a5320000-0000-4000-8000-000000000130',
+  '{"person_id":"10000000-0000-0000-0000-000000000010"}') is not null,'review removing the unbilled Session assignment');
+select ok(jsonb_typeof(domain_review->'removedPriceBasis')='object','removal shows the charge estimate from the reviewed rate')
+from public.admin_agent_write_proposals where thread_id=md5('remove priced assignment')::uuid;
+select is(pg_temp.decide('remove priced assignment'),'applied','the reviewed future eligibility is removed');
+select is((select count(*) from public.invoice_items where sessions_students_id='a5320000-0000-4000-8000-000000000131'),
+  0::bigint,'removing estimated future billing creates no invoice line');
+
+reset role;
+insert into public.sessions(id,type,start_at,end_at,status)
+values ('a5320000-0000-4000-8000-000000000132','ADMIN_MEETING',now()-interval '91 days',now()-interval '91 days'+interval '1 hour','ACTIVE');
+insert into public.sessions_staff(id,session_id,staff_id,type)
+values ('a5320000-0000-4000-8000-000000000133','a5320000-0000-4000-8000-000000000132','00000000-0000-0000-0000-000000000010','MAIN_TUTOR');
+set local role authenticated;
+select public.retire_business_record('session','a5320000-0000-4000-8000-000000000132');
+select is(public.log_staff_absences(
+  '[{"staff_id":"00000000-0000-0000-0000-000000000010","original_sessions_staff_id":"A5320000-0000-4000-8000-000000000133","action":"log"}]',
+  '00000000-0000-0000-0000-000000000001')->>'success','false','native UUID resolution rejects the retired occurrence');
+select is((select planned_absence from public.sessions_staff where id='a5320000-0000-4000-8000-000000000133'),
+  false,'the native refusal leaves attendance unchanged');
 select * from finish();
 rollback;

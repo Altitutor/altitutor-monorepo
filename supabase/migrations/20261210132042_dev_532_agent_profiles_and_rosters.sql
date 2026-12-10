@@ -1188,7 +1188,7 @@ begin
     if desired.start_at is null or desired.end_at is null or not isfinite(desired.start_at) or not isfinite(desired.end_at)
       or desired.end_at <= desired.start_at
       or desired.type is null or (desired.type not in ('CLASS','HOMEWORK_HELP','DRAFTING','EXAM_COURSE','ADMIN_MEETING')
-        and not (changing and desired.type in ('TRIAL_SESSION','SUBSIDY_INTERVIEW') and desired.type = session.type))
+        and not (changing and desired.type in ('TRIAL_SESSION','SUBSIDY_INTERVIEW','CHECK_IN') and desired.type = session.type))
       or (desired.type in ('CLASS','HOMEWORK_HELP') and desired.class_id is null)
       or (desired.type = 'DRAFTING' and desired.subject_id is null)
       or (desired.type = 'HOMEWORK_HELP' and (desired.subject_id is not null or desired.billing_type is not null)) then
@@ -1337,11 +1337,14 @@ begin
       'alreadyCurrent', (student_assignment.id is not null) = adding,
       'studentStatus',student.status,
       'recordedTrial',recorded_student_trial,'recordedAttendance',recorded_student_attendance,
-      'futureBilling',case when not eligible_booking then 'This assignment is ineligible for billing.'
+      'futureBilling',case when not adding and student_assignment.id is null then 'No Session assignment to remove.'
+        when not eligible_booking then 'This assignment is ineligible for billing.'
         when adding and student_assignment.id is null and session.start_at <= now() then 'Queue the late-enrolment charge now.'
         when adding then 'The assignment is eligible for future billing, subject to normal attendance and pricing.'
         else 'Remove future billing eligibility for this unprotected assignment.' end,
       'futurePriceBasis',case when adding and student_assignment.id is null and eligible_booking
+        then private.admin_agent_future_price_basis(session,student.id) end,
+      'removedPriceBasis',case when not adding and student_assignment.id is not null and eligible_booking
         then private.admin_agent_future_price_basis(session,student.id) end);
   else
     select * into person from public.staff where id = participant and deleted_at is null for share;

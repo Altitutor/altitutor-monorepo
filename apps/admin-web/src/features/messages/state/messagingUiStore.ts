@@ -4,6 +4,7 @@ import { useEffect } from 'react';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import type { ConversationSelection } from '../types';
+import { useAuthStore } from '@/shared/lib/supabase/auth';
 
 export type ConversationListFilter = 'all' | 'unread' | 'unreplied' | 'to_follow_up';
 export type MessagingFilterScope = 'dropdown' | 'page' | `tab:${string}`;
@@ -31,6 +32,7 @@ type MessagingUiState = {
   setOwnedNumberFilter: (scope: MessagingFilterScope, ownedNumberId: string | null) => void;
   setDraft: (key: string, text: string, routing?: DraftRouting) => void;
   clearDraft: (key: string) => void;
+  importAgentDraft: (key: string, actor: string, text: string, routing: DraftRouting) => void;
 };
 
 const sessionStorageImpl = {
@@ -56,6 +58,13 @@ export function getMessagingDraftKey(
     return selection.contactId ? `contact:${selection.contactId}` : null;
   }
   return `group:${selection.conversationId}`;
+}
+
+const actorDraftKey = (key: string, actor: string) => `agent:${actor}:${key}`;
+
+export function currentMessageDraftKey(drafts: MessagingUiState['drafts'], key: string, actor: string | null) {
+  const scoped = actor ? actorDraftKey(key, actor) : null;
+  return scoped && Object.hasOwn(drafts, scoped) ? scoped : key;
 }
 
 export const useMessagingUiStore = create<MessagingUiState>()(
@@ -95,6 +104,15 @@ export const useMessagingUiStore = create<MessagingUiState>()(
           if (!text.trim()) delete draftRouting[key];
           else if (routing) draftRouting[key] = routing;
           return { drafts: { ...state.drafts, [key]: text }, draftRouting };
+        }),
+      importAgentDraft: (key, actor, text, routing) =>
+        set((state) => {
+          const scoped = actorDraftKey(key, actor);
+          const drafts = { ...state.drafts, [scoped]: text };
+          const draftRouting = { ...state.draftRouting, [scoped]: routing };
+          delete drafts[key];
+          delete draftRouting[key];
+          return { drafts, draftRouting };
         }),
       clearDraft: (key) =>
         set((state) => {
@@ -156,8 +174,10 @@ export function useMessagingListFilters(scope: MessagingFilterScope) {
 
 export function usePersistedConversationDraft(draftKey: string | null) {
   useMessagingUiHydration();
-  const draft = useMessagingUiStore((s) => (draftKey ? (s.drafts[draftKey] ?? '') : ''));
-  const routing = useMessagingUiStore((s) => draftKey ? s.draftRouting[draftKey] : undefined);
+  const actor = useAuthStore((s) => s.loading ? null : s.user?.id ?? null);
+  const key = useMessagingUiStore((s) => draftKey ? currentMessageDraftKey(s.drafts, draftKey, actor) : null);
+  const draft = useMessagingUiStore((s) => (key ? (s.drafts[key] ?? '') : ''));
+  const routing = useMessagingUiStore((s) => key ? s.draftRouting[key] : undefined);
   const setDraft = useMessagingUiStore((s) => s.setDraft);
   const clearDraft = useMessagingUiStore((s) => s.clearDraft);
 
@@ -165,10 +185,10 @@ export function usePersistedConversationDraft(draftKey: string | null) {
     draft,
     routing,
     onDraftChange: (text: string, nextRouting?: DraftRouting) => {
-      if (draftKey) setDraft(draftKey, text, nextRouting);
+      if (key) setDraft(key, text, nextRouting);
     },
     onDraftClear: () => {
-      if (draftKey) clearDraft(draftKey);
+      if (key) clearDraft(key);
     },
   };
 }
