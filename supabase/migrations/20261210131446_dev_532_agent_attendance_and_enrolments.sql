@@ -224,6 +224,7 @@ declare
   fees jsonb;
   fee_amount integer;
   effect text;
+  reviewed_session_id uuid;
 begin
   perform private.admin_agent_require_no_invoice_reservation(p_assignment);
   SELECT ii.* INTO line
@@ -247,11 +248,15 @@ begin
   end if;
   perform 1 from public.session_billing_adjustments
     where sessions_students_id = p_assignment and status in ('pending','retryable','processing','failed') order by id for share;
-  select coalesce(jsonb_agg(jsonb_build_object('id', id, 'status', status, 'kind', kind) order by id), '[]')
+  select coalesce(jsonb_agg(jsonb_build_object('id',id,'status',status,'kind',kind,
+    'savedCreditCommand',stripe_credit_note_command is not null) order by id), '[]')
     into adjustments from public.session_billing_adjustments
     where sessions_students_id = p_assignment and status in ('pending','retryable','processing','failed');
-  if exists (select 1 from jsonb_array_elements(adjustments) a where a->>'status' in ('processing','failed')) then
-    raise exception 'Billing is processing or needs reconciliation. Review the assignment in Session Details.' using errcode = 'PT422';
+  if exists (select 1 from jsonb_array_elements(adjustments) a
+    where a->>'status' in ('processing','failed') or a->'savedCreditCommand'='true'::jsonb) then
+    select session_id into reviewed_session_id from public.sessions_students where id=p_assignment;
+    raise exception using message=format('Billing is processing or needs reconciliation. Review the assignment in Session Details at /sessions/%s.',
+      reviewed_session_id), errcode='PT422';
   end if;
   effect := case
     when p_chargeable and credit.id is not null then 'Restore the charge through billing reconciliation'
@@ -627,7 +632,7 @@ declare
 begin
   if jsonb_typeof(p_properties->'operations') is distinct from 'array'
     or jsonb_array_length(p_properties->'operations') not between 1 and 20
-    or (select count(distinct op->>'original_sessions_staff_id') from jsonb_array_elements(p_properties->'operations') op)
+    or (select count(distinct (op->>'original_sessions_staff_id')::uuid) from jsonb_array_elements(p_properties->'operations') op)
       <> jsonb_array_length(p_properties->'operations') then
     raise exception 'Select distinct Staff assignments.' using errcode = 'PT422';
   end if;
@@ -640,7 +645,7 @@ begin
     select sf.session_id from public.sessions_staff sf join jsonb_array_elements(p_properties->'operations') op on
       sf.id = (op->>'original_sessions_staff_id')::uuid
   ) order by id for update;
-  for operation in select op from jsonb_array_elements(p_properties->'operations') op order by op->>'original_sessions_staff_id' loop
+  for operation in select op from jsonb_array_elements(p_properties->'operations') op order by (op->>'original_sessions_staff_id')::uuid loop
     select * into assignment from public.sessions_staff where id = (operation->>'original_sessions_staff_id')::uuid
       and staff_id = p_staff_id for update;
     if not found then raise exception 'A Staff assignment is unavailable.' using errcode = 'PT422'; end if;

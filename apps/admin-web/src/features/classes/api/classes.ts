@@ -1210,7 +1210,7 @@ export const classesApi = {
       }
       
       const assignedAt = new Date().toISOString();
-      const { data: existing, error: existingError } = await supabase
+      const readCoverage = () => supabase
         .from('classes_staff')
         .select('*')
         .eq('class_id', classId)
@@ -1219,6 +1219,7 @@ export const classesApi = {
         .order('assigned_at')
         .limit(1)
         .maybeSingle();
+      const { data: existing, error: existingError } = await readCoverage();
       if (existingError) throw existingError;
       if (existing) return existing;
 
@@ -1234,8 +1235,13 @@ export const classesApi = {
         .insert(payload)
         .select()
         .single();
+      if (error?.code === '23505') {
+        const { data: current, error: currentError } = await readCoverage();
+        if (currentError) throw currentError;
+        if (current) return current;
+      }
       if (error) throw error;
-      return data as Tables<'classes_staff'>;
+      return data;
     } catch (error) {
       console.error('Error assigning staff:', error);
       throw error;

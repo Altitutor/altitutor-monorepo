@@ -21,6 +21,12 @@ begin
   if current_setting('role') = 'authenticated' then
     perform private.require_staff_absence_actor(logged_by_staff_id);
   end if;
+  if jsonb_typeof(operations) = 'array' and exists (
+    select 1 from jsonb_array_elements(operations) op
+    group by (op->>'original_sessions_staff_id')::uuid having count(*)>1
+  ) then
+    raise exception 'Select distinct Staff assignments.' using errcode='22023';
+  end if;
   return private.run_absence_lifecycle_operation(
     'staff_absence', 'log_staff_absences_rows', operations, logged_by_staff_id
   );

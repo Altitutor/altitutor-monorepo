@@ -60,6 +60,17 @@ on conflict (tool_name) do update set enabled=true,updated_by=(select auth.uid()
 
 select throws_ok($$select public.log_staff_absences('[]','00000000-0000-0000-0000-000000000002')$$,
   '42501',null,'Staff absence RPC binds the actor even when the supplied actor is a different active AdminStaff');
+select throws_ok($$select pg_temp.propose('Staff absence duplicate UUID','log_admin_staff_absence',
+  '00000000-0000-0000-0000-000000000010','{"operations":[
+  {"original_sessions_staff_id":"A5320000-0000-4000-8000-000000000003","action":"log"},
+  {"original_sessions_staff_id":"a5320000-0000-4000-8000-000000000003","action":"log"}]}')$$,
+  'PT422','Select distinct Staff assignments.','the approval validates distinct Staff assignments as UUIDs');
+select throws_ok($$select public.log_staff_absences('[
+  {"staff_id":"00000000-0000-0000-0000-000000000010","original_sessions_staff_id":"A5320000-0000-4000-8000-000000000003","action":"swap","replacement_staff_id":"00000000-0000-0000-0000-000000000011"},
+  {"staff_id":"00000000-0000-0000-0000-000000000010","original_sessions_staff_id":"a5320000-0000-4000-8000-000000000003","action":"swap","replacement_staff_id":"a5320000-0000-4000-8000-000000000001"}
+  ]','00000000-0000-0000-0000-000000000001')$$,'22023','Select distinct Staff assignments.',
+  'the shared Staff absence workflow enforces the same invariant before creating any replacement');
+
 select throws_ok($$select pg_temp.propose('keep-charge','unenrol_admin_student',
   '20000000-0000-0000-0000-000000000001',jsonb_build_object('student_id','10000000-0000-0000-0000-000000000010',
     'enrolment_id','a5320000-0000-4000-8000-000000000004','effective_date',current_date+1,'reason','Fictional end'))$$,
@@ -202,6 +213,12 @@ select ok(pg_temp.propose('class assign','add_admin_class_staff','a5320000-0000-
   jsonb_build_object('staff_id','a5320000-0000-4000-8000-000000000001','effective_date',(now() at time zone 'Australia/Adelaide')::date)) is not null,
   'review a currently effective Class assignment across the future Sessions');
 select is(pg_temp.decide('class assign'),'applied','apply normal Class staffing propagation');
+select throws_ok($$insert into public.classes_staff(id,class_id,staff_id,assigned_at,assigned_by)
+  values ('a5320000-0000-4000-8000-000000000107','a5320000-0000-4000-8000-000000000020',
+    'a5320000-0000-4000-8000-000000000001',now(),'00000000-0000-0000-0000-000000000001')$$,
+  '23505','This Class already has overlapping Staff coverage.',
+  'the ordinary low-level insert shares the transactional admission check after Agent approval');
+
 
 select ok(pg_temp.propose('fresh enrolment','enrol_admin_student','a5320000-0000-4000-8000-000000000020',
   jsonb_build_object('student_id',(select result_id from public.admin_agent_write_proposals where thread_id=md5('student create')::uuid),
@@ -466,6 +483,21 @@ select throws_ok($$select pg_temp.propose('overwrite completed timetable Session
   select jsonb_set(properties,'{schedule,custom_sessions,1,room}','"Different room"')
   from public.admin_agent_write_proposals where thread_id=md5('class late charge')::uuid
 ))$$,'PT422',null,'the timetable cannot overwrite the completed Session room');
+-- The existing elapsed occurrence must not gain assignments even when
+-- its reviewed room and status would remain the same.
+insert into public.classes_staff(id,class_id,staff_id,assigned_at,assigned_by)
+values ('a5320000-0000-4000-8000-000000000108','a5320000-0000-4000-8000-000000000054',
+  '00000000-0000-0000-0000-000000000011',now()-interval '2 days','00000000-0000-0000-0000-000000000001');
+delete from public.sessions_staff a using public.sessions s
+where s.id=a.session_id and s.class_id='a5320000-0000-4000-8000-000000000054' and s.start_at<now()
+  and a.staff_id='00000000-0000-0000-0000-000000000011';
+select throws_ok($$select pg_temp.propose('protected historical roster','change_admin_class','a5320000-0000-4000-8000-000000000054',(
+  select properties from public.admin_agent_write_proposals where thread_id=md5('class late charge')::uuid
+))$$,'PT422',null,'the timetable hands off new roster assignments on an elapsed Session');
+select is((select count(*) from public.sessions_staff a join public.sessions s on s.id=a.session_id
+  where s.class_id='a5320000-0000-4000-8000-000000000054' and s.start_at<now()
+    and a.staff_id='00000000-0000-0000-0000-000000000011'),0::bigint,
+  'the elapsed Session gains no Staff roster row');
 reset role;
 create temporary table class_future_billing_fixture as
 select id from public.sessions where class_id='a5320000-0000-4000-8000-000000000054'
@@ -1128,6 +1160,59 @@ select is(pg_temp.decide('disclose retained Session restoration'),'applied','app
 select is((select count(*) from public.sessions where class_id='a5320000-0000-4000-8000-000000000095'
   and start_at>now() and status='ACTIVE' and room='Fictional Room Change' and calendar_tombstone_until is null),
   1::bigint,'the retained Session matches the exact reviewed effects');
+
+reset role;
+insert into public.sessions(id,type,subject_id,billing_type,start_at,end_at,status)
+select 'a5320000-0000-4000-8000-000000000110','DRAFTING',c.subject_id,'DRAFTING',
+  now()+interval '47 days',now()+interval '47 days 1 hour','ACTIVE'
+from public.classes c where id='20000000-0000-0000-0000-000000000001';
+insert into public.sessions_students(id,session_id,student_id)
+values ('a5320000-0000-4000-8000-000000000111','a5320000-0000-4000-8000-000000000110','10000000-0000-0000-0000-000000000010');
+insert into public.invoices(id,student_id,stripe_invoice_id,invoice_date,amount_due_cents,amount_paid_cents,currency,status)
+values ('a5320000-0000-4000-8000-000000000112','10000000-0000-0000-0000-000000000010',
+  'in_fictional_prepared_credit_dev532',current_date,7000,0,'AUD','open');
+insert into public.invoice_items(id,invoice_id,sessions_students_id,stripe_invoice_item_id,amount_cents,
+  description,is_subsidy,is_fee,line_kind,session_id,student_id)
+values ('a5320000-0000-4000-8000-000000000113','a5320000-0000-4000-8000-000000000112',
+  'a5320000-0000-4000-8000-000000000111','ii_fictional_prepared_credit_dev532',7000,'Fictional booked Session',
+  false,false,'session_charge','a5320000-0000-4000-8000-000000000110','10000000-0000-0000-0000-000000000010');
+set local role authenticated;
+select ok(pg_temp.propose('credit prepared after review','log_admin_student_absence',
+  '10000000-0000-0000-0000-000000000010','{"notice":"late","reasonCategory":"approved_absence","operations":[
+  {"original_sessions_students_id":"a5320000-0000-4000-8000-000000000111","billing_treatment":"charge"}]}') is not null,
+  'review keep-charge while the source invoice has no prepared command');
+reset role;
+insert into public.session_billing_adjustments(id,sessions_students_id,kind,status,reason_category,source_invoice_item_id,
+  idempotency_key,attempt_count,stripe_credit_note_request_version,stripe_credit_note_command)
+values ('a5320000-0000-4000-8000-000000000114','a5320000-0000-4000-8000-000000000111','credit_note',
+  'processing','approved_absence','a5320000-0000-4000-8000-000000000113','fictional-prepared-credit-dev532',1,1,
+  '{"params":{},"idempotencyKey":"fictional-prepared-credit-dev532","sourceInvoiceItemId":"a5320000-0000-4000-8000-000000000113","invoiceId":"a5320000-0000-4000-8000-000000000112","studentId":"10000000-0000-0000-0000-000000000010"}');
+update public.session_billing_adjustments set status='retryable' where id='a5320000-0000-4000-8000-000000000114';
+set local role authenticated;
+select is(pg_temp.decide('credit prepared after review'),'failed',
+  'a command prepared after review invalidates the old approval before any absence write');
+select throws_ok($$select pg_temp.propose('prepared credit keep charge','log_admin_student_absence',
+  '10000000-0000-0000-0000-000000000010','{"notice":"late","reasonCategory":"approved_absence","operations":[
+  {"original_sessions_students_id":"a5320000-0000-4000-8000-000000000111","billing_treatment":"charge"}]}')$$,
+  'PT422','Billing is processing or needs reconciliation. Review the assignment in Session Details at /sessions/a5320000-0000-4000-8000-000000000110.',
+  'a saved retryable credit command hands off before a keep-charge proposal');
+select is((select planned_absence from public.sessions_students where id='a5320000-0000-4000-8000-000000000111'),
+  false,'the prepared credit handoff leaves the existing absence state unchanged');
+select is((select status::text from public.session_billing_adjustments where id='a5320000-0000-4000-8000-000000000114'),
+  'retryable','the handoff preserves the immutable work for reconciliation');
+
+select ok(pg_temp.propose('subjectless Homework Help offering','create_admin_class',null,jsonb_build_object('schedule',
+  jsonb_build_object('class_id','a5320000-0000-4000-8000-000000000115','session_type','HOMEWORK_HELP',
+  'subject_id',null,'billing_type',null,'cohort_label','Fictional Homework Help','status','ACTIVE','schedule_type','CUSTOM',
+  'start_date',current_date+77,'end_date',current_date+77,'effective_from',current_date+77,
+  'timezone','Australia/Adelaide','custom_sessions',jsonb_build_array(
+    jsonb_build_object('date',current_date+77,'start_time','04:00','end_time','05:00'))))) is not null,
+  'review a native non-billable Homework Help offering without a Subject');
+select is(pg_temp.decide('subjectless Homework Help offering'),'applied','apply the ordinary Homework Help schedule');
+select throws_ok($$select pg_temp.propose('subjectless attachment to Homework Help','create_admin_session',null,
+  jsonb_build_object('session',jsonb_build_object('type','ADMIN_MEETING','class_id','a5320000-0000-4000-8000-000000000115',
+    'start_at',now()+interval '78 days','end_at',now()+interval '78 days 1 hour')))$$,
+  'PT422','Choose an eligible Subject for this Class attachment.','the Agent surfaces the native attachment invariant before approval');
 
 select * from finish();
 rollback;

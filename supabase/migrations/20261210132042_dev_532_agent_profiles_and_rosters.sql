@@ -476,10 +476,26 @@ begin
       or (
         (s.start_at<=now() or not public.is_pristine_generated_class_session(s.id))
         and (
-          (not s.is_schedule_exception and slot.occurrence is not null and
-            (s.room,s.status::text,s.subject_id) is distinct from (
-              nullif(slot.occurrence->>'room',''),schedule->>'status',(schedule->>'subject_id')::uuid
+          (slot.occurrence is not null and (
+            (not s.is_schedule_exception and (s.calendar_tombstone_until is not null
+              or (s.room,s.status::text,s.subject_id) is distinct from (
+                nullif(slot.occurrence->>'room',''),schedule->>'status',(schedule->>'subject_id')::uuid
+              )))
+            or (schedule->>'session_type'='CLASS' and exists (
+              select 1 from public.classes_students e where e.class_id=existing.id
+                and e.enrolled_at<=(slot.occurrence->>'placementAt')::timestamptz
+                and (e.unenrolled_at is null or e.unenrolled_at>(slot.occurrence->>'placementAt')::timestamptz)
+                and not exists (select 1 from public.sessions_students a
+                  where a.session_id=s.id and a.student_id=e.student_id)
             ))
+            or exists (
+              select 1 from public.classes_staff coverage where coverage.class_id=existing.id
+                and coverage.assigned_at<=(slot.occurrence->>'placementAt')::timestamptz
+                and (coverage.unassigned_at is null or coverage.unassigned_at>(slot.occurrence->>'placementAt')::timestamptz)
+                and not exists (select 1 from public.sessions_staff a
+                  where a.session_id=s.id and a.staff_id=coverage.staff_id)
+            )
+          ))
           or ((s.start_at at time zone (schedule->>'timezone'))::date
               between (schedule->>'effective_from')::date and (schedule->>'end_date')::date
             and ((s.type::text,s.billing_type) is distinct from (schedule->>'session_type',proposed_billing)
@@ -833,6 +849,30 @@ end;
 $$;
 revoke all on function private.admin_agent_class_schedule_review(text,uuid,jsonb,boolean) from public, anon, authenticated, service_role;
 
+-- Serialize open staffing admissions through the Class row before the same
+-- pair lock used by propagation. Historical finite coverage remains auditable.
+create function private.require_class_staff_start_available()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  perform 1 from public.classes where id=new.class_id for update;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(new.class_id::text || ':' || new.staff_id::text, 0));
+  if exists (
+    select 1 from public.classes_staff
+    where class_id=new.class_id and staff_id=new.staff_id
+      and (unassigned_at is null or unassigned_at>new.assigned_at)
+  ) then
+    raise exception 'This Class already has overlapping Staff coverage.' using errcode='23505';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function private.require_class_staff_start_available() from public, anon, authenticated, service_role;
+
+create trigger require_class_staff_start_available
+before insert on public.classes_staff for each row
+when (new.unassigned_at is null)
+execute function private.require_class_staff_start_available();
+
 -- Keep the ordinary live-Session propagation boundary when called by approvals.
 CREATE OR REPLACE FUNCTION public.sync_staff_sessions_on_assignment()
 RETURNS TRIGGER
@@ -1132,17 +1172,22 @@ begin
       or (desired.type = 'HOMEWORK_HELP' and (desired.subject_id is not null or desired.billing_type is not null)) then
       raise exception 'Check the Session type, Class, timing, subject and billing. Use the specialised AdminWeb flow if applicable.' using errcode = 'PT422';
     end if;
+    if desired.class_id is not null then
+      select * into class from public.classes where id = desired.class_id and deleted_at is null and status in ('ACTIVE','FULL') for share;
+      if not found or (desired.type in ('CLASS','HOMEWORK_HELP') and class.session_type is distinct from desired.type) then
+        raise exception 'The Class is ineligible for this Session.' using errcode='PT422';
+      end if;
+      if desired.type <> 'HOMEWORK_HELP' then
+        desired.subject_id := coalesce(desired.subject_id,class.subject_id);
+        if desired.subject_id is null or (desired.type='CLASS' and desired.subject_id is distinct from class.subject_id) then
+          raise exception 'Choose an eligible Subject for this Class attachment.' using errcode='PT422';
+        end if;
+      end if;
+    end if;
     if desired.subject_id is not null then
       perform 1 from public.subjects where id=desired.subject_id and deleted_at is null for share;
       if not found then
         raise exception 'The Session Subject is unavailable. Review it in Subjects.' using errcode='PT422';
-      end if;
-    end if;
-    if desired.class_id is not null then
-      select * into class from public.classes where id = desired.class_id and deleted_at is null and status in ('ACTIVE','FULL') for share;
-      if not found or (desired.type in ('CLASS','HOMEWORK_HELP') and class.session_type is distinct from desired.type)
-        or (desired.type = 'CLASS' and desired.subject_id is distinct from class.subject_id) then
-        raise exception 'The Class or Subject is ineligible for this Session.' using errcode = 'PT422';
       end if;
     end if;
     if exists (
@@ -1226,7 +1271,7 @@ begin
       'currentBookings',roster,'sessionVersion',session.updated_at,
       'previousSession',case when changing then jsonb_build_object('type',session.type,'start_at',session.start_at,'end_at',session.end_at,
         'class_id',session.class_id,'subject_id',session.subject_id,'billing_type',session.billing_type) end,
-      'billing_type',coalesce(billing_type::text, 'Non-billable'),
+      'billing_type',coalesce(billing_type::text, 'Non-billable'),'subject_id',desired.subject_id,
       'notifications', case when changing and timing_changed then 'Normal in-app and mobile push schedule notifications may be sent for the reviewed Session roster.' end,
       'automatedTexts',case when changing and timing_changed and (p_properties->>'send_automated_texts')::boolean
         then 'Existing schedule-change texts may be sent for the reviewed Session roster.'
