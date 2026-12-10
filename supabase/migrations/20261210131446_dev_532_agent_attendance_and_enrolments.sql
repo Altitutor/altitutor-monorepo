@@ -310,19 +310,23 @@ end;
 $$;
 revoke all on function private.admin_agent_future_price_basis(public.sessions,uuid) from public, anon, authenticated, service_role;
 
--- Match the ordinary billing rate, subsidy cap and rounding while retaining the
--- full price basis in the proposal for drift detection.
+-- Match the runner's millisecond durations and double-precision half-up
+-- rounding while keeping the full price basis for approval drift detection.
 create function private.admin_agent_reviewed_booking_charge(p_basis jsonb)
 returns jsonb language sql stable strict set search_path = '' as $$
   select case when jsonb_typeof(p_basis) = 'object' then jsonb_build_object(
-    'billingDay', ((p_basis#>>'{session,startAt}')::timestamptz at time zone 'Australia/Adelaide')::date,
-    'amountCents', round(least(rate.hourly_cents, (p_basis#>>'{subsidies,0,price_cents}')::integer) *
-      extract(epoch from ((p_basis#>>'{session,endAt}')::timestamptz -
-        (p_basis#>>'{session,startAt}')::timestamptz)) / 3600),
+    'billingDay', (times.start_at at time zone 'Australia/Adelaide')::date,
+    'amountCents', floor(amount.cents) + case when amount.cents - floor(amount.cents) >= 0.5 then 1 else 0 end,
     'currency', lower(coalesce(p_basis#>>'{subsidies,0,currency}', rate.currency))
   ) end
-  from (select coalesce(p_basis#>>'{pricingOverrides,0,hourly_rate_cents}',p_basis#>>'{pricing,0,hourly_rate_cents}')::integer hourly_cents,
-    coalesce(p_basis#>>'{pricingOverrides,0,currency}',p_basis#>>'{pricing,0,currency}') currency) rate;
+  from (select (p_basis#>>'{session,startAt}')::timestamptz start_at,
+    (p_basis#>>'{session,endAt}')::timestamptz end_at) times
+  cross join lateral (select coalesce(p_basis#>>'{pricingOverrides,0,hourly_rate_cents}',
+      p_basis#>>'{pricing,0,hourly_rate_cents}')::integer hourly_cents,
+    coalesce(p_basis#>>'{pricingOverrides,0,currency}',p_basis#>>'{pricing,0,currency}') currency) rate
+  cross join lateral (select (trunc(extract(epoch from times.end_at) * 1000) -
+    trunc(extract(epoch from times.start_at) * 1000))::double precision / 3600000 hours) duration
+  cross join lateral (select least(rate.hourly_cents, (p_basis#>>'{subsidies,0,price_cents}')::integer) * duration.hours cents) amount;
 $$;
 revoke all on function private.admin_agent_reviewed_booking_charge(jsonb) from public, anon, authenticated, service_role;
 

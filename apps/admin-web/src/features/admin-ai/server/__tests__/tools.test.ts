@@ -1,6 +1,7 @@
 /** @jest-environment node */
 import { z } from 'zod';
 import { defineAdminTools } from '@/features/admin-mcp/server/register-tools';
+import { adminChatFilesReads } from '../files-tools';
 import { adminChatTools } from '../tools';
 
 jest.mock('server-only', () => ({}));
@@ -71,4 +72,18 @@ it('can read a live Document in a read-only turn without exposing workflow write
   expect(tools.draft_admin_message).toBeUndefined();
   expect(await tools.get_admin_entity.execute?.({ dataset: 'notes_documents', id, full: true }, options))
     .toEqual({ result: { record: { id, content: 'Factual handover note' } } });
+});
+
+
+it('finds named folders in the same authorised source used by Files', async () => {
+  const folder = { id, name: 'Fictional % folder', folder_id: null, deleted_at: null };
+  const page = { select: jest.fn().mockReturnThis(), ilike: jest.fn().mockReturnThis(),
+    order: jest.fn().mockReturnThis(), range: jest.fn().mockResolvedValue({ data: [folder], error: null }) };
+  const from = jest.fn().mockReturnValue(page);
+  const client = { from } as unknown as Parameters<typeof adminChatFilesReads>[0];
+  const result = await adminChatFilesReads(client).find_admin_files_item.execute?.({ kind: 'folder', query: 'Fictional %', offset: 0 }, options);
+  expect(from).toHaveBeenCalledWith('notes_folders');
+  expect(page.select).toHaveBeenCalledWith('id,name,folder_id:parent_id,deleted_at');
+  expect(page.ilike).toHaveBeenCalledWith('name', '%Fictional \\%%');
+  expect(result).toEqual({ items: [{ ...folder, kind: 'folder' }], nextOffset: null });
 });

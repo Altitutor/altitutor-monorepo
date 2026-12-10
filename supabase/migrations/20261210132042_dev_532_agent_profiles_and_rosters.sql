@@ -226,8 +226,10 @@ declare
   reviewed_class_id uuid := coalesce(p_target, (schedule->>'class_id')::uuid);
   existing public.classes;
   plan jsonb;
+  occurrences jsonb;
   roster jsonb;
   cancellations jsonb;
+  cancelled_bookings jsonb;
   retained_billing jsonb;
   notice_recipients jsonb;
   billed_session_id uuid;
@@ -283,28 +285,6 @@ begin
   if jsonb_array_length(plan->'conflicts') > 0 then
     raise exception using message = coalesce(plan#>>'{conflicts,0,message}', 'Review the Class timetable conflicts.'), errcode = 'PT422';
   end if;
-  if exists (
-    select 1 from jsonb_array_elements(plan->'occurrences') occurrence
-    cross join lateral (select (occurrence->>'start_at')::timestamptz as starts,
-      (occurrence->>'end_at')::timestamptz as ends) slot
-    join public.classes_students own on own.class_id=existing.id and own.enrolled_at<=slot.starts
-      and (own.unenrolled_at is null or own.unenrolled_at>slot.starts)
-    join public.sessions_students peer_assignment on peer_assignment.student_id=own.student_id
-    join public.sessions peer on peer.id=peer_assignment.session_id and peer.status='ACTIVE'
-      and peer.class_id is distinct from existing.id and peer.start_at<slot.ends and peer.end_at>slot.starts
-    where schedule->>'session_type'='CLASS'
-  ) or exists (
-    select 1 from jsonb_array_elements(plan->'occurrences') occurrence
-    cross join lateral (select (occurrence->>'start_at')::timestamptz as starts,
-      (occurrence->>'end_at')::timestamptz as ends) slot
-    join public.classes_staff own on own.class_id=existing.id and own.assigned_at<=slot.starts
-      and (own.unassigned_at is null or own.unassigned_at>slot.starts)
-    join public.sessions_staff peer_assignment on peer_assignment.staff_id=own.staff_id
-    join public.sessions peer on peer.id=peer_assignment.session_id and peer.status='ACTIVE'
-      and peer.class_id is distinct from existing.id and peer.start_at<slot.ends and peer.end_at>slot.starts
-  ) then
-    raise exception using message = format('A date-effective Student or Staff assignment overlaps another Session. Review the timetable at /classes/%s.',existing.id), errcode='PT422';
-  end if;
   perform 1 from public.classes_students a where a.class_id = existing.id order by a.id for share;
   perform 1 from public.classes_staff a where a.class_id = existing.id order by a.id for share;
   perform 1 from public.students s where exists (
@@ -331,6 +311,54 @@ begin
   perform 1 from public.tutor_logs_student_attendance a join public.tutor_logs tl on tl.id=a.tutor_log_id
     join public.sessions s on s.id=tl.session_id where s.class_id=existing.id order by a.id for share of a;
 
+  select coalesce(jsonb_agg(jsonb_build_object('placementAt',slot.starts,
+    'start_at',case when prior.is_schedule_exception then prior.start_at else slot.starts end,
+    'end_at',case when prior.is_schedule_exception then prior.end_at else slot.ends end,
+    'session',prior.id,
+    'active',case when prior.is_schedule_exception then prior.status='ACTIVE' and prior.calendar_tombstone_until is null
+      else schedule->>'status'='ACTIVE' end
+  ) order by slot.starts,slot.ends),'[]') into occurrences
+  from jsonb_array_elements(plan->'occurrences') occurrence
+  cross join lateral (select (occurrence->>'start_at')::timestamptz starts,(occurrence->>'end_at')::timestamptz ends) slot
+  left join public.sessions prior on prior.class_id=existing.id and (
+    (prior.start_at,prior.end_at) = (slot.starts,slot.ends)
+    or (prior.is_schedule_exception and (prior.original_start_at,prior.original_end_at) = (slot.starts,slot.ends))
+  );
+  if exists (
+    select 1 from jsonb_array_elements(occurrences) occurrence
+    cross join lateral (
+      select own.student_id from public.classes_students own
+      where own.class_id=existing.id and schedule->>'session_type'='CLASS'
+        and own.enrolled_at<=(occurrence->>'placementAt')::timestamptz
+        and (own.unenrolled_at is null or own.unenrolled_at>(occurrence->>'placementAt')::timestamptz)
+      union
+      select a.student_id from public.sessions_students a where a.session_id=(occurrence->>'session')::uuid
+    ) participant
+    join public.sessions_students peer_assignment on peer_assignment.student_id=participant.student_id
+    join public.sessions peer on peer.id=peer_assignment.session_id and peer.status='ACTIVE'
+      and peer.class_id is distinct from existing.id and peer.start_at<(occurrence->>'end_at')::timestamptz
+      and peer.end_at>(occurrence->>'start_at')::timestamptz
+    where occurrence->'active'='true'::jsonb
+  ) or exists (
+    select 1 from jsonb_array_elements(occurrences) occurrence
+    cross join lateral (
+      select own.staff_id from public.classes_staff own
+      where own.class_id=existing.id and own.assigned_at<=(occurrence->>'placementAt')::timestamptz
+        and (own.unassigned_at is null or own.unassigned_at>(occurrence->>'placementAt')::timestamptz)
+        and not exists (select 1 from public.sessions_staff a where a.session_id=(occurrence->>'session')::uuid
+          and a.staff_id=own.staff_id and (a.is_swapped or a.planned_absence))
+      union
+      select a.staff_id from public.sessions_staff a where a.session_id=(occurrence->>'session')::uuid
+        and not a.is_swapped and not a.planned_absence
+    ) participant
+    join public.sessions_staff peer_assignment on peer_assignment.staff_id=participant.staff_id
+    join public.sessions peer on peer.id=peer_assignment.session_id and peer.status='ACTIVE'
+      and peer.class_id is distinct from existing.id and peer.start_at<(occurrence->>'end_at')::timestamptz
+      and peer.end_at>(occurrence->>'start_at')::timestamptz
+    where occurrence->'active'='true'::jsonb
+  ) then
+    raise exception using message = format('A date-effective Student or Staff assignment overlaps another Session. Review the timetable at /classes/%s.',existing.id), errcode='PT422';
+  end if;
   select coalesce(jsonb_agg(jsonb_build_object('student',s.id,'name',concat_ws(' ',s.first_name,s.last_name))
     order by s.id),'[]') into notice_recipients
     from public.students s where s.deleted_at is null
@@ -362,7 +390,9 @@ begin
     'plannedAbsence',a.planned_absence,
     'absenceTreatment',treatment.current_treatment,
     'previousPriceBasis',case when eligibility.previous_chargeable then private.admin_agent_future_price_basis(s,a.student_id) end,
-    'updatedPriceBasis',case when eligibility.updated_chargeable then private.admin_agent_future_price_basis(
+    'updatedPriceBasis',case when eligibility.updated_chargeable or
+      (eligibility.previous_chargeable and (s.billing_type,s.subject_id) is distinct from (proposed_billing,projected.subject_id))
+      then private.admin_agent_future_price_basis(
       jsonb_populate_record(s, jsonb_build_object('billing_type',proposed_billing,'subject_id',projected.subject_id)),a.student_id) end
   ) order by s.start_at,a.id),'[]') into retained_billing
     from public.sessions s join public.sessions_students a on a.session_id=s.id
@@ -404,7 +434,8 @@ begin
   select (effect->>'session')::uuid into billed_session_id
   from jsonb_array_elements(retained_billing) effect
   where effect->'previousEligibility'='true'::jsonb
-    and (effect->'updatedEligibility'='true'::jsonb or effect->>'updatedBilling'='Non-billable')
+    and (effect->'updatedEligibility'='true'::jsonb or effect->>'updatedBilling'<>effect->>'previousBilling'
+      or jsonb_typeof(effect->'updatedPriceBasis')='object')
     and private.admin_agent_reviewed_booking_charge(effect->'previousPriceBasis') is distinct from
         private.admin_agent_reviewed_booking_charge(effect->'updatedPriceBasis')
   order by effect->>'start_at',effect->>'assignment' limit 1;
@@ -441,10 +472,27 @@ begin
     raise exception using message = format('The timetable change affects an existing invoice or adjustment. Review billing in Session Details at /sessions/%s before changing the Class.', billed_session_id), errcode='PT422';
   end if;
 
+  select coalesce(jsonb_agg(jsonb_build_object('session',s.id,'assignment',a.id,'student',a.student_id,
+    'name',concat_ws(' ',st.first_name,st.last_name),
+    'previousPriceBasis',private.admin_agent_future_price_basis(s,a.student_id)
+  ) order by s.start_at,a.id),'[]') into cancelled_bookings
+  from jsonb_array_elements(cancellations) cancellation
+  join public.sessions s on s.id=(cancellation->>'session')::uuid
+  join public.sessions_students a on a.session_id=s.id
+  join public.students st on st.id=a.student_id
+  where public.session_student_is_chargeable(a.id);
+
   select coalesce(jsonb_agg(jsonb_build_object(
     'start_at', occurrence->>'start_at',
     'end_at', occurrence->>'end_at',
     'session', prior_session.id,
+    'currentStudentAssignments', (select coalesce(jsonb_agg(jsonb_build_object('student',s.id,'assignment',a.id,
+      'name',concat_ws(' ',s.first_name,s.last_name),'plannedAbsence',a.planned_absence) order by a.id),'[]')
+      from public.sessions_students a join public.students s on s.id=a.student_id where a.session_id=prior_session.id),
+    'currentStaffAssignments', (select coalesce(jsonb_agg(jsonb_build_object('staff',s.id,'assignment',a.id,
+      'name',concat_ws(' ',s.first_name,s.last_name),'role',a.type,'plannedAbsence',a.planned_absence,
+      'swappedAssignment',a.swapped_sessions_staff_id,'swapped',a.is_swapped) order by a.id),'[]')
+      from public.sessions_staff a join public.staff s on s.id=a.staff_id where a.session_id=prior_session.id),
     'studentAssignments', case when schedule->>'session_type' = 'CLASS' then (
       select coalesce(jsonb_agg(jsonb_build_object('enrolment', a.id, 'student', s.id,
         'name', concat_ws(' ', s.first_name, s.last_name), 'status', s.status,
@@ -454,32 +502,28 @@ begin
           then 'Queue a late-enrolment charge eligible for immediate processing'
           when assigned.id is null and proposed_session.billing_type is not null and s.status is distinct from 'TRIAL'
             and proposed_session.status = 'ACTIVE' then 'Eligible for future billing' end,
-        'estimatedPriceBasis', case when assigned.id is null and should_bill.late_charge
+        'estimatedPriceBasis', case when assigned.id is null and (should_bill.late_charge or
+          (proposed_session.billing_type is not null and proposed_session.status='ACTIVE' and s.status is distinct from 'TRIAL'
+            and exists (select 1 from jsonb_array_elements(cancelled_bookings) old where (old->>'student')::uuid=s.id)))
           then private.admin_agent_future_price_basis(proposed_session, s.id) end
       ) order by a.id), '[]')
       from public.classes_students a join public.students s on s.id = a.student_id
       left join public.sessions_students assigned on assigned.session_id = prior_session.id and assigned.student_id = a.student_id
       cross join lateral (select proposed_session.start_at <= now() and proposed_session.billing_type is not null
         and proposed_session.status = 'ACTIVE' and s.status is distinct from 'TRIAL' as late_charge) should_bill
-      where a.class_id = existing.id and a.enrolled_at <= (occurrence->>'start_at')::timestamptz
-        and (a.unenrolled_at is null or a.unenrolled_at > (occurrence->>'start_at')::timestamptz)
+      where a.class_id = existing.id and a.enrolled_at <= (occurrence->>'placementAt')::timestamptz
+        and (a.unenrolled_at is null or a.unenrolled_at > (occurrence->>'placementAt')::timestamptz)
     ) else '[]'::jsonb end,
     'staffAssignments', (
       select coalesce(jsonb_agg(jsonb_build_object('assignment', a.id, 'staff', s.id,
         'name', concat_ws(' ', s.first_name, s.last_name)) order by a.id), '[]')
       from public.classes_staff a join public.staff s on s.id = a.staff_id
-      where a.class_id = existing.id and a.assigned_at <= (occurrence->>'start_at')::timestamptz
-        and (a.unassigned_at is null or a.unassigned_at > (occurrence->>'start_at')::timestamptz)
+      where a.class_id = existing.id and a.assigned_at <= (occurrence->>'placementAt')::timestamptz
+        and (a.unassigned_at is null or a.unassigned_at > (occurrence->>'placementAt')::timestamptz)
     )
   ) order by occurrence->>'start_at'), '[]') into roster
-    from jsonb_array_elements(plan->'occurrences') occurrence
-    left join lateral (
-      select s.* from public.sessions s where s.class_id=existing.id and (
-        (s.start_at,s.end_at) = ((occurrence->>'start_at')::timestamptz,(occurrence->>'end_at')::timestamptz)
-        or (s.is_schedule_exception and (s.original_start_at,s.original_end_at) =
-          ((occurrence->>'start_at')::timestamptz,(occurrence->>'end_at')::timestamptz))
-      ) order by s.id limit 1
-    ) prior_session on true
+    from jsonb_array_elements(occurrences) occurrence
+    left join public.sessions prior_session on prior_session.id=(occurrence->>'session')::uuid
     cross join lateral jsonb_populate_record(null::public.sessions, jsonb_build_object(
       'id', coalesce(prior_session.id, reviewed_class_id), 'class_id', reviewed_class_id,
       'start_at', case when prior_session.is_schedule_exception then prior_session.start_at else (occurrence->>'start_at')::timestamptz end,
@@ -491,8 +535,31 @@ begin
           coalesce((schedule->>'effective_from')::date,(schedule->>'start_date')::date) and (schedule->>'end_date')::date
         then prior_session.billing_type else proposed_billing end
     )) proposed_session;
+
+  -- A timetable can move a booking by cancelling and recreating its occurrence.
+  -- Require enough same-day, same-charge placements to replace each cancelled booking.
+  with cancelled as (
+    select (booking->>'student')::uuid student,
+      private.admin_agent_reviewed_booking_charge(booking->'previousPriceBasis') charge,
+      min(booking->>'session')::uuid session, count(*) bookings
+    from jsonb_array_elements(cancelled_bookings) booking group by 1,2
+  ), replacements as (
+    select (placement->>'student')::uuid student,
+      private.admin_agent_reviewed_booking_charge(placement->'estimatedPriceBasis') charge,
+      count(*) bookings
+    from jsonb_array_elements(roster) occurrence
+    cross join lateral jsonb_array_elements(occurrence->'studentAssignments') placement
+    where jsonb_typeof(placement->'estimatedPriceBasis')='object' group by 1,2
+  )
+  select cancelled.session into billed_session_id from cancelled
+  left join replacements on replacements.student=cancelled.student and replacements.charge=cancelled.charge
+  where cancelled.bookings > coalesce(replacements.bookings,0) order by cancelled.session limit 1;
+  if billed_session_id is not null then
+    raise exception using message = format('This timetable change can affect the charge or billing day for a booked Session. Review it at /classes/%s.',existing.id), errcode='PT422';
+  end if;
   if octet_length(plan::text) + octet_length(roster::text) +
-    octet_length(cancellations::text) + octet_length(retained_billing::text) + octet_length(notice_recipients::text) > 28000 then
+    octet_length(cancellations::text) + octet_length(cancelled_bookings::text) +
+    octet_length(retained_billing::text) + octet_length(notice_recipients::text) > 28000 then
     raise exception 'Use the Class timetable workflow to review this larger schedule change.' using errcode = 'PT422';
   end if;
   return jsonb_build_object('title', coalesce(existing.short_name, nullif(btrim(schedule->>'cohort_label'), ''), 'Scheduled offering'),
@@ -500,7 +567,8 @@ begin
     'previousSchedule', case when existing.id is not null then jsonb_build_object('start_date', existing.session_start_date,
       'end_date', existing.session_end_date, 'schedule', existing.schedule_rows, 'billingType', existing.billing_type,
       'status', existing.status, 'Class timezone', existing.schedule_timezone) end,
-    'schedulePlan', plan, 'scheduledRoster', roster, 'cancelledRoster',cancellations,'retainedBilling',retained_billing,
+    'schedulePlan', plan, 'scheduledRoster', roster, 'cancelledRoster',cancellations,
+    'cancelledBookingCharges',cancelled_bookings,'retainedBilling',retained_billing,
     'classScheduleNotificationRecipients',notice_recipients,
     'notifications',case when jsonb_array_length(notice_recipients) > 0
       then 'Standard in-app and mobile push Class notifications may be sent when the timetable or status changes.' end,
@@ -533,7 +601,10 @@ begin
   end if;
   select * into assigned from public.classes_staff where class_id = class.id and staff_id = person.id
     and (removing or unassigned_at is null or unassigned_at > effective)
-    order by (unassigned_at is null) desc, assigned_at desc limit 1 for update;
+    order by case when removing and unassigned_at=effective then 0
+      when assigned_at<=effective and (unassigned_at is null or unassigned_at>effective) then 1
+      when assigned_at>effective then 2 else 3 end,
+      case when assigned_at>effective then assigned_at end, assigned_at desc limit 1 for update;
   if not removing and assigned.assigned_at > effective then
     raise exception 'An existing Class Staff assignment overlaps this start. Review the start date in the Class workflow.' using errcode='PT422';
   end if;

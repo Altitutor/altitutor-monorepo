@@ -64,11 +64,13 @@ export function adminChatFilesReads(client: NonNullable<Awaited<ReturnType<typeo
       description: 'Find an authorised Files folder, native Workbook or native Database by name. Includes retired matches for manual review. Follow nextOffset to see more.',
       inputSchema: filesSearch,
       async execute({ kind, query, offset }) {
-        let items = client.from('vadmin_workspace_items').select('id,kind,name,folder_id,deleted_at').eq('kind', kind);
-        if (query) items = items.ilike('name', '%' + query.replace(/[%_\\]/g, '\\$&') + '%');
-        const { data, error } = await items.order('name').order('id').range(offset, offset + 20);
+        const items = kind === 'folder'
+          ? client.from('notes_folders').select('id,name,folder_id:parent_id,deleted_at')
+          : client.from('vadmin_workspace_items').select('id,name,folder_id,deleted_at').eq('kind', kind);
+        const matches = query ? items.ilike('name', '%' + query.replace(/[%_\\]/g, '\\$&') + '%') : items;
+        const { data, error } = await matches.order('name').order('id').range(offset, offset + 20);
         if (error) return { error: 'Could not search Files.' };
-        return { items: data.slice(0, 20), nextOffset: data.length > 20 ? offset + 20 : null };
+        return { items: data.slice(0, 20).map((item) => ({ ...item, kind })), nextOffset: data.length > 20 ? offset + 20 : null };
       },
     }),
     read_admin_database: tool({
