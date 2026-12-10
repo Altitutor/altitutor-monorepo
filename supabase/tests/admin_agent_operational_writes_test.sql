@@ -1742,15 +1742,19 @@ values ('a5320000-0000-4000-8000-000000000183','a5320000-0000-4000-8000-00000000
 insert into public.sessions(id,class_id,type,subject_id,start_at,end_at,status)
 values ('a5320000-0000-4000-8000-000000000184','a5320000-0000-4000-8000-000000000183','CLASS',
   'a5320000-0000-4000-8000-000000000167',now()+interval '30 days',now()+interval '30 days 1 hour','ACTIVE');
-insert into public.classes_staff(id,class_id,staff_id,assigned_at)
+insert into public.classes_staff(id,class_id,staff_id,assigned_at,unassigned_at)
 values ('a5320000-0000-4000-8000-000000000185','a5320000-0000-4000-8000-000000000183',
-  '00000000-0000-0000-0000-000000000012',now()+interval '1 day');
+  '00000000-0000-0000-0000-000000000012',now()+interval '1 day',now()+interval '2 days');
+select is((select count(*) from public.sessions_staff where session_id='a5320000-0000-4000-8000-000000000184'),
+  0::bigint,'finite Class coverage does not propagate to a Session after its end');
+insert into public.sessions_staff(session_id,staff_id,type)
+values ('a5320000-0000-4000-8000-000000000184','00000000-0000-0000-0000-000000000012','MAIN_TUTOR');
 set local role authenticated;
 select throws_ok($$select pg_temp.propose('enrol Student in future Tutor Class','enrol_admin_student',
   'a5320000-0000-4000-8000-000000000183',jsonb_build_object('student_id','a5320000-0000-4000-8000-000000000182',
     'effective_date',(now() at time zone 'Australia/Adelaide')::date+1))$$,
   'PT422','Adding this Student would expose their Session before scheduled Staff coverage starts. Review Class staffing at /classes/a5320000-0000-4000-8000-000000000183.',
-  'enrolment cannot fill a future Tutor Session with newly visible Students');
+  'enrolment detects an already materialized Session grant beyond the end of a future interval');
 select is((select count(*) from public.classes_students where class_id='a5320000-0000-4000-8000-000000000183'
   and student_id='a5320000-0000-4000-8000-000000000182'),0::bigint,'the held enrolment writes no membership');
 
@@ -1824,5 +1828,65 @@ select is((select array_agg(jsonb_build_object('id',id,'status',status) order by
   (select adjustments from before_due_charge),'the stale reviews leave the pre-existing billing queue unchanged');
 select is((select planned_absence from public.sessions_students where id='a5320000-0000-4000-8000-000000000179'),
   false,'neither stale review writes an absence');
+
+update public.students_billing set auto_bill_enabled=false where student_id='10000000-0000-0000-0000-000000000010';
+select ok(pg_temp.propose('review a due charge before dispatch','log_admin_student_absence','10000000-0000-0000-0000-000000000010',
+  '{"notice":"late","reasonCategory":"approved_absence","operations":[
+    {"original_sessions_students_id":"a5320000-0000-4000-8000-000000000179","billing_treatment":"charge"}]}') is not null,
+  'review the latest due charge before testing the handoff to billing');
+select is(pg_temp.decide('review a due charge before dispatch'),'applied','apply the saved manual-payment charge review');
+reset role;
+create temporary table approved_dispatch_fixture as
+select id from public.session_billing_adjustments where sessions_students_id='a5320000-0000-4000-8000-000000000179'
+  and status in ('pending','retryable') and kind='session_charge';
+grant select on approved_dispatch_fixture to service_role;
+select ok((select admin_agent_billing_review ? 'proposal' from public.session_billing_adjustments
+  where id=(select id from approved_dispatch_fixture)),'approval binds the due adjustment before dispatch');
+set local role service_role;
+set local request.jwt.claims = '{"role":"service_role"}';
+select is((select count(*) from public.claim_session_billing_adjustments_by_ids(
+  array(select id from approved_dispatch_fixture),1)),1::bigint,'the worker claims the approved adjustment');
+select is((public.get_admin_agent_billing_dispatch((select id from approved_dispatch_fixture))#>>'{billing,auto_bill_enabled}'),
+  'false','the worker receives the same reviewed manual collection facts');
+reset role;
+update public.students_billing set auto_bill_enabled=true where student_id='10000000-0000-0000-0000-000000000010';
+set local role service_role;
+select throws_ok($$select public.get_admin_agent_billing_dispatch((select id from approved_dispatch_fixture))$$,
+  'PT409','Payment or invoice recipients changed after approval. Review the adjustment before retrying.',
+  'a routing change during the deferred interval is rejected at dispatch');
+reset role;
+update public.students_billing set auto_bill_enabled=false where student_id='10000000-0000-0000-0000-000000000010';
+update public.sessions set end_at=end_at+interval '1 hour' where id='a5320000-0000-4000-8000-000000000178';
+set local role service_role;
+select throws_ok($$select public.get_admin_agent_billing_dispatch((select id from approved_dispatch_fixture))$$,
+  'PT409','The Session charge changed after approval. Review the adjustment before retrying.',
+  'dispatch holds a now-different charge before any provider request');
+
+reset role;
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}';
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}';
+insert into public.sessions(id,type,subject_id,start_at,end_at,status)
+values ('a5320000-0000-4000-8000-000000000186','DRAFTING','a5320000-0000-4000-8000-000000000167',
+  now()+interval '12 days',now()+interval '12 days 1 hour','ACTIVE');
+insert into public.sessions_students(id,session_id,student_id)
+values ('a5320000-0000-4000-8000-000000000187','a5320000-0000-4000-8000-000000000186','10000000-0000-0000-0000-000000000010');
+insert into public.invoices(id,student_id,stripe_invoice_id,invoice_date,amount_due_cents,amount_paid_cents,currency,status)
+values ('a5320000-0000-4000-8000-000000000188','10000000-0000-0000-0000-000000000010','in_dev532_reviewed_fictional_credit',
+  current_date,5900,0,'AUD','open');
+insert into public.invoice_items(invoice_id,sessions_students_id,stripe_invoice_item_id,amount_cents,
+  description,is_subsidy,is_fee,line_kind,session_id,student_id)
+values ('a5320000-0000-4000-8000-000000000188','a5320000-0000-4000-8000-000000000187','ii_dev532_reviewed_fictional_credit',
+  5900,'Fictional reviewed credit',false,false,'session_charge','a5320000-0000-4000-8000-000000000186',
+  '10000000-0000-0000-0000-000000000010');
+set local role authenticated;
+select ok(pg_temp.propose('review credit email destinations','log_admin_student_absence','10000000-0000-0000-0000-000000000010',
+  '{"notice":"extended","reasonCategory":"approved_absence","operations":[
+    {"original_sessions_students_id":"a5320000-0000-4000-8000-000000000187","billing_treatment":"credit"}]}') is not null,
+  'preview a credit against a fictional open invoice');
+select ok((domain_review#>'{affectedSessions,0,originalBilling,creditNotificationRoute,parentInvoiceEmails}') @>
+  '[{"email":"dev532.changed.parent@example.test"}]'::jsonb,'the credit preview names the configured Parent email')
+from public.admin_agent_write_proposals where thread_id=md5('review credit email destinations')::uuid;
+update public.parents set email='dev532.credit.changed@example.test' where id='a5320000-0000-4000-8000-000000000180';
+select is(pg_temp.decide('review credit email destinations'),'failed','changed credit notice recipients require fresh approval');
 select * from finish();
 rollback;

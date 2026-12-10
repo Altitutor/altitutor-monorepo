@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { act, renderHook } from '@testing-library/react';
 import { useAuthStore, type User } from '@/shared/lib/supabase/auth';
 import { getMessagingDraftKey, useMessagingUiStore, usePersistedConversationDraft } from '../messagingUiStore';
@@ -86,6 +87,51 @@ test('keeps an imported draft and its routing with its actor across account chan
   act(() => signIn('second-actor'));
   expect(result.current.draft).toBe('Ordinary draft');
   act(() => result.current.onDraftClear());
+  act(() => useAuthStore.setState({ user: null, loading: true }));
+  useMessagingUiStore.persist.clearStorage();
+});
+
+test('isolates ordinary drafts when another account opens its first Agent draft', () => {
+  const key = 'contact:first-import';
+  const signIn = (id: string) => useAuthStore.setState({ user: { id } as User, loading: false });
+  signIn('one');
+  const { result } = renderHook(() => usePersistedConversationDraft(key));
+  act(() => result.current.onDraftChange('Ordinary draft from one'));
+  act(() => signIn('two'));
+  expect(result.current.draft).toBe('');
+  act(() => useMessagingUiStore.getState().importAgentDraft(key, 'two', 'First import for two', {
+    senderId: 'sender', destinationAddress: null,
+  }));
+  expect(result.current.draft).toBe('First import for two');
+  act(() => signIn('one'));
+  expect(result.current.draft).toBe('Ordinary draft from one');
+  act(() => result.current.onDraftClear());
+  act(() => useAuthStore.setState({ user: null, loading: true }));
+  useMessagingUiStore.persist.clearStorage();
+});
+
+test('restores an Agent Send identity after losing the response and remounting', async () => {
+  if (!globalThis.crypto.randomUUID) {
+    Object.defineProperty(globalThis.crypto, 'randomUUID', { configurable: true, value: randomUUID });
+  }
+  const key = 'contact:send-replay';
+  useAuthStore.setState({ user: { id: 'send-actor' } as User, loading: false });
+  useMessagingUiStore.getState().importAgentDraft(key, 'send-actor', 'Reviewed text', {
+    senderId: 'sender', destinationAddress: null,
+  });
+  const first = renderHook(() => usePersistedConversationDraft(key));
+  let requestIds: ReturnType<typeof first.result.current.prepareSendRequest> = undefined;
+  act(() => { requestIds = first.result.current.prepareSendRequest('unanswered request'); });
+  expect(requestIds).toBeDefined();
+  first.unmount();
+  const previousStorage = sessionStorage.getItem('admin-messaging-ui');
+  useMessagingUiStore.setState({ draftSendAttempts: {} });
+  sessionStorage.setItem('admin-messaging-ui', previousStorage!);
+  await act(async () => { await useMessagingUiStore.persist.rehydrate(); });
+  const second = renderHook(() => usePersistedConversationDraft(key));
+  act(() => expect(second.result.current.prepareSendRequest('unanswered request')).toEqual(requestIds));
+  act(() => second.result.current.onDraftClear());
+  expect(Object.keys(useMessagingUiStore.getState().draftSendAttempts)).toHaveLength(0);
   act(() => useAuthStore.setState({ user: null, loading: true }));
   useMessagingUiStore.persist.clearStorage();
 });

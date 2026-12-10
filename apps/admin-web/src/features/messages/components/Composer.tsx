@@ -89,6 +89,7 @@ interface Props {
   onDraftChange?: (draft: string, routing?: DraftRouting) => void;
   onDraftClear?: () => void;
   savedDraftRouting?: DraftRouting;
+  prepareSendRequest?: (fingerprint: string) => { message: string; linkCopy: string } | undefined;
   /** Sits immediately before the template button in the bottom toolbar. */
   toolbarBeforeTemplate?: ReactNode;
   recipients?: ComposerRecipientSelection;
@@ -98,11 +99,12 @@ interface Props {
  * Keep the persisted draft subscription next to the input. Typing should
  * update the composer without rendering its conversation list and thread.
  */
-export function PersistedComposer({ draftKey, ...props }: Omit<Props, 'draft' | 'onDraftChange' | 'onDraftClear' | 'savedDraftRouting'> & {
+export function PersistedComposer({ draftKey, ...props }: Omit<Props, 'draft' | 'onDraftChange' | 'onDraftClear' | 'savedDraftRouting' | 'prepareSendRequest'> & {
   draftKey: string | null;
 }) {
-  const { draft, routing, onDraftChange, onDraftClear } = usePersistedConversationDraft(draftKey);
-  return <Composer {...props} draft={draft} savedDraftRouting={routing} onDraftChange={onDraftChange} onDraftClear={onDraftClear} />;
+  const { draft, routing, onDraftChange, onDraftClear, prepareSendRequest } = usePersistedConversationDraft(draftKey);
+  return <Composer {...props} draft={draft} savedDraftRouting={routing} onDraftChange={onDraftChange}
+    onDraftClear={onDraftClear} prepareSendRequest={prepareSendRequest} />;
 }
 
 export function Composer({
@@ -122,6 +124,7 @@ export function Composer({
   onDraftChange,
   onDraftClear,
   savedDraftRouting,
+  prepareSendRequest,
   toolbarBeforeTemplate,
   recipients,
 }: Props) {
@@ -370,19 +373,6 @@ export function Composer({
       sizeBytes: att.file.size,
     }));
     const draftActor = savedDraftRouting?.agentActor;
-    if (sendAt || draftActor) {
-      const fingerprint = JSON.stringify([scheduleRecipient, sendAt, selectedSenderId, address, body, linkCopyBody,
-        uploaded, onboarding, draftActor, savedDraftRouting?.recipient]);
-      if (sendRequest.current?.fingerprint !== fingerprint) {
-        sendRequest.current = {
-          fingerprint,
-          ids: { message: crypto.randomUUID(), linkCopy: crypto.randomUUID() },
-        };
-      }
-    } else {
-      sendRequest.current = null;
-    }
-
     sendingRef.current = true;
     if (!draftActor) {
       if (onDraftClear) onDraftClear();
@@ -390,6 +380,21 @@ export function Composer({
     }
 
     try {
+      let requestIds: { message: string; linkCopy: string } | undefined;
+      if (sendAt || draftActor) {
+        const fingerprint = JSON.stringify([scheduleRecipient, sendAt, selectedSenderId, address, body, linkCopyBody,
+          uploaded, onboarding, draftActor, savedDraftRouting?.recipient]);
+        if (draftActor) {
+          requestIds = prepareSendRequest?.(fingerprint);
+          if (!requestIds) throw new Error('Could not preserve this draft for a safe retry.');
+        } else {
+          if (sendRequest.current?.fingerprint !== fingerprint) {
+            sendRequest.current = { fingerprint, ids: { message: crypto.randomUUID(), linkCopy: crypto.randomUUID() } };
+          }
+          requestIds = sendRequest.current.ids;
+        }
+      } else sendRequest.current = null;
+
       // Call onBeforeSend if provided (for backward compatibility)
       if (onBeforeSend) {
         await onBeforeSend(body, selectedSenderId);
@@ -402,7 +407,7 @@ export function Composer({
         groupChatId,
         body,
         scheduledAt: sendAt,
-        sendRequestIds: sendRequest.current?.ids,
+        sendRequestIds: requestIds,
         linkCopyBody,
         selectedSenderId,
         destinationAddress: address,

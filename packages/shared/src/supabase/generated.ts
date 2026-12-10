@@ -11957,6 +11957,7 @@ export type Database = {
       session_billing_adjustments: {
         Row: {
           additional_dependency_id: string | null
+          admin_agent_billing_review: Json | null
           amount_cents: number | null
           attempt_count: number
           completed_at: string | null
@@ -11983,6 +11984,7 @@ export type Database = {
         }
         Insert: {
           additional_dependency_id?: string | null
+          admin_agent_billing_review?: Json | null
           amount_cents?: number | null
           attempt_count?: number
           completed_at?: string | null
@@ -12009,6 +12011,7 @@ export type Database = {
         }
         Update: {
           additional_dependency_id?: string | null
+          admin_agent_billing_review?: Json | null
           amount_cents?: number | null
           attempt_count?: number
           completed_at?: string | null
@@ -49046,6 +49049,7 @@ export type Database = {
         Args: { p_limit?: number }
         Returns: {
           additional_dependency_id: string | null
+          admin_agent_billing_review: Json | null
           amount_cents: number | null
           attempt_count: number
           completed_at: string | null
@@ -49081,6 +49085,7 @@ export type Database = {
         Args: { p_adjustment_ids: string[]; p_limit?: number }
         Returns: {
           additional_dependency_id: string | null
+          admin_agent_billing_review: Json | null
           amount_cents: number | null
           attempt_count: number
           completed_at: string | null
@@ -50195,6 +50200,10 @@ export type Database = {
         Returns: string
       }
       generate_public_journey_token: { Args: never; Returns: string }
+      get_admin_agent_billing_dispatch: {
+        Args: { p_adjustment: string }
+        Returns: Json
+      }
       get_announcement_recipient_attempts: {
         Args: { p_message_ids: string[] }
         Returns: {

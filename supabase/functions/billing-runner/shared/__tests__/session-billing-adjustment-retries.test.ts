@@ -56,6 +56,7 @@ function retryFixture() {
     calls: [] as Array<{ params: Stripe.CreditNoteCreateParams; key: string | undefined }>,
     credits: [] as Array<Record<string, unknown>>,
     remoteCredits: [] as Stripe.CreditNote[],
+    routeChanged: false,
   };
   const supabase = {
     rpc(name: string, args: Record<string, unknown>) {
@@ -75,6 +76,12 @@ function retryFixture() {
         )!;
         row.reason_note = args.p_reason_note;
         return Promise.resolve({ data: state.obligationCurrent ? row.id : null, error: null });
+      }
+      if (name === 'get_admin_agent_billing_dispatch' && state.routeChanged) {
+        return Promise.resolve({
+          data: null,
+          error: { code: 'PT409', message: 'Payment or invoice recipients changed after approval.' },
+        });
       }
       if (name === 'fail_session_billing_adjustment') {
         state.adjustments.find((row) => row.id === args.p_adjustment_id)!.status = 'retryable';
@@ -207,6 +214,20 @@ function retryFixture() {
 }
 
 describe('durable session credit retries', () => {
+  for (const kind of ['session_charge', 'credit_note'] as const) {
+    it(`holds an Agent ${kind} before provider dispatch when its approved routing changes`, async () => {
+      const { state, run } = retryFixture();
+      state.adjustment.kind = kind;
+      state.adjustment.admin_agent_billing_review = { proposal: 'reviewed-proposal' };
+      state.routeChanged = true;
+      expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+      expect(state.adjustment.status).toBe('failed');
+      expect(state.adjustment.last_error).toBe('Payment or invoice recipients changed after approval.');
+      expect(state.calls).toHaveLength(0);
+      expect(await run()).toEqual({ claimed: 0, succeeded: 0, failed: 0 });
+    });
+  }
+
   it('issues a credit against a manually linked Stripe invoice line', async () => {
     const { state, run } = retryFixture();
     state.line.stripe_invoice_item_id = state.stripeLineId;

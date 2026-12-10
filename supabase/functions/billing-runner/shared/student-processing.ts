@@ -186,7 +186,7 @@ export async function processStudentInvoicing(
       const { session, subject, sessions_students_id, student_id } = item;
 
       // Calculate price from hourly rate and duration
-      const priceResult = billingAdjustment?.kind === 'restoration_charge'
+      const priceResult = billingAdjustment?.kind === 'restoration_charge' || billingAdjustment?.amountCents !== undefined
         ? {
           amount_cents: billingAdjustment.amountCents ?? 0,
           currency: billingAdjustment.currency ?? 'AUD',
@@ -286,7 +286,8 @@ export async function processStudentInvoicing(
         const stripeCustomer = await createStripeCustomer(
           stripe,
           studentId,
-          studentEmail || studentData?.email || undefined,
+          studentEmail || (billingAdjustment?.kind === 'session_charge' && billingAdjustment.amountCents !== undefined
+            ? undefined : studentData?.email || undefined),
           studentData ? `${studentData.first_name} ${studentData.last_name}`.trim() : undefined,
         );
 

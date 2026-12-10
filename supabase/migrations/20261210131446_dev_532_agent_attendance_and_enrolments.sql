@@ -1,3 +1,5 @@
+alter table public.session_billing_adjustments add column admin_agent_billing_review jsonb;
+
 -- The worker and the review agree on which legacy fee rows are refundable.
 create function private.session_billing_credit_fees(p_line public.invoice_items)
 returns table(id uuid, amount_cents integer) language sql stable set search_path = '' as $$
@@ -214,6 +216,71 @@ end;
 $$;
 revoke all on function private.admin_agent_require_no_invoice_reservation(uuid) from public, anon, authenticated, service_role;
 
+-- The invoice worker chooses collection and delivery from these live rows.
+-- Include their current values in any proposal that can start invoicing immediately.
+create function private.admin_agent_billing_route(p_student uuid, p_credit boolean, p_dispatch boolean default false)
+returns jsonb language plpgsql set search_path = '' as $$
+declare
+  student_email text;
+  preferences public.students_billing;
+  card public.student_payment_methods;
+  parent_routes jsonb;
+  route_fingerprint text;
+  to_student boolean;
+  to_parents boolean;
+begin
+  select nullif(email,'') into student_email from public.students where id=p_student for update nowait;
+  select * into preferences from public.students_billing where student_id=p_student for share nowait;
+  if not p_credit and preferences.student_id is not null and preferences.auto_bill_enabled then
+    select * into card from public.student_payment_methods
+    where student_id=p_student and is_default order by id limit 1 for share nowait;
+  end if;
+  to_student := coalesce(preferences.invoice_email_to_student,not p_credit);
+  to_parents := coalesce(preferences.invoice_email_to_parents,not p_credit);
+  perform 1 from public.parents_students where student_id=p_student order by id for share nowait;
+  perform 1 from public.parents parent where exists (
+    select 1 from public.parents_students link where link.student_id=p_student and link.parent_id=parent.id
+  ) order by parent.id for share nowait;
+  select coalesce(jsonb_agg(jsonb_build_object('parent',concat_ws(' ',parent.first_name,parent.last_name),
+    'email',parent.email) order by parent.id),'[]') into parent_routes
+  from public.parents parent where nullif(parent.email,'') is not null and exists (
+    select 1 from public.parents_students link where link.student_id=p_student and link.parent_id=parent.id
+  );
+  route_fingerprint := encode(extensions.digest(jsonb_build_array(
+    case when not p_credit then preferences.stripe_customer_id end,
+    case when not p_credit then coalesce(preferences.auto_bill_enabled,true) end,
+    card.stripe_payment_method_id,card.card_country,to_student,to_parents,
+    case when to_student or not p_credit then student_email end,
+    case when to_parents or not p_credit then parent_routes end)::text,'sha256'),'hex');
+  if p_dispatch then
+    return jsonb_build_object('routeFingerprint',route_fingerprint,
+      'studentEmail',student_email,
+      'parentEmails',(select coalesce(jsonb_agg(email order by position),'[]')
+        from (select entry->'email' email,min(position) position
+          from jsonb_array_elements(parent_routes) with ordinality route(entry,position) group by entry->'email') addresses),
+      'billing',case when preferences.student_id is null then null else jsonb_build_object(
+        'student_id',p_student,'stripe_customer_id',preferences.stripe_customer_id,
+        'payment_methods',case when card.id is null then '[]'::jsonb else jsonb_build_array(jsonb_build_object(
+          'stripe_payment_method_id',card.stripe_payment_method_id,'card_country',card.card_country)) end,
+        'auto_bill_enabled',preferences.auto_bill_enabled,
+        'invoice_email_to_student',to_student,'invoice_email_to_parents',to_parents) end);
+  end if;
+  return jsonb_build_object(
+    'collection',case when p_credit then null when card.id is null then 'Invoice for manual payment'
+      else 'Attempt automatic payment' end,
+    'paymentMethod',case when card.id is not null then upper(card.card_brand) || ' ending in ' || card.card_last4 end,
+    'cardCountry',card.card_country,
+    'billingCustomer',case when p_credit then null when preferences.student_id is null then 'Create billing customer'
+      else 'Use existing billing customer' end,
+    'billingAccountEmail',case when not p_credit then coalesce(student_email,parent_routes#>>'{0,email}') end,
+    'studentInvoiceEmail',case when to_student then student_email end,
+    'parentInvoiceEmails',case when to_parents then parent_routes else '[]'::jsonb end,
+    'routeFingerprint',route_fingerprint
+  );
+end;
+$$;
+revoke all on function private.admin_agent_billing_route(uuid,boolean,boolean) from public, anon, authenticated, service_role;
+
 create function private.admin_agent_session_billing_review(p_assignment uuid, p_chargeable boolean)
 returns jsonb language plpgsql set search_path = '' as $$
 declare
@@ -225,6 +292,8 @@ declare
   fee_amount integer;
   effect text;
   reviewed_session_id uuid;
+  credit_route jsonb;
+  affected_student uuid;
 begin
   perform private.admin_agent_require_no_invoice_reservation(p_assignment);
   SELECT ii.* INTO line
@@ -268,6 +337,16 @@ begin
     when invoice.status = 'draft' then 'Queue the credit until the draft invoice is finalized'
     else 'Credit note against the open invoice'
   end;
+  if not p_chargeable and credit.id is null and line.amount_cents > 0 then
+    select student_id into affected_student from public.sessions_students where id=p_assignment;
+    credit_route := private.admin_agent_billing_route(affected_student,true);
+    credit_route := (credit_route - 'routeFingerprint') || jsonb_build_object(
+      'billingBinding',jsonb_build_object('kind','credit_note','student',affected_student,
+        'assignment',p_assignment,'routeFingerprint',credit_route->'routeFingerprint',
+        'credit',jsonb_build_object('invoice',invoice.id,'invoiceStatus',invoice.status,
+          'sourceLine',line.id,'sourceLineCents',line.amount_cents,'feeLines',fees,
+          'amountCents',line.amount_cents + coalesce(fee_amount,0))));
+  end if;
   return jsonb_strip_nulls(jsonb_build_object('invoice', invoice.id, 'invoiceStatus', invoice.status,
     'invoiceLineCents', line.amount_cents,
     'expectedAdjustmentCents', case
@@ -276,7 +355,7 @@ begin
     end,
     'currency', coalesce(case when p_chargeable and credit.id is not null then credit.currency end, invoice.currency),
     'creditNote', credit.id, 'refundableFeeLines', fees,
-    'existingAdjustments', adjustments, 'expectedEffect', effect,
+    'existingAdjustments', adjustments, 'expectedEffect', effect, 'creditNotificationRoute',credit_route,
     'queueEffect', case when not p_chargeable and invoice.id is null and jsonb_array_length(adjustments) > 0
       then 'Supersede the pending billing adjustments for the original assignment' end));
 end;
@@ -339,49 +418,86 @@ returns jsonb language sql stable strict set search_path = '' as $$
 $$;
 revoke all on function private.admin_agent_reviewed_booking_charge(jsonb) from public, anon, authenticated, service_role;
 
--- The invoice worker chooses collection and delivery from these live rows.
--- Include their current values in any proposal that can start invoicing immediately.
-create function private.admin_agent_immediate_billing_route(p_student uuid)
+create function private.admin_agent_charge_snapshot(p_session public.sessions, p_student uuid)
+returns jsonb language sql set search_path = '' as $$
+  select jsonb_build_object('session',(basis->'session') - 'id'::text,
+    'charge',private.admin_agent_reviewed_booking_charge(basis))
+  from (select private.admin_agent_future_price_basis(p_session,p_student) basis) pricing;
+$$;
+revoke all on function private.admin_agent_charge_snapshot(public.sessions,uuid) from public, anon, authenticated, service_role;
+
+create function private.admin_agent_due_charge_review(p_session public.sessions, p_student uuid)
 returns jsonb language plpgsql set search_path = '' as $$
 declare
-  student_email text;
-  preferences public.students_billing;
-  card public.student_payment_methods;
-  parent_routes jsonb;
-  to_student boolean;
-  to_parents boolean;
+  route jsonb := private.admin_agent_billing_route(p_student,false);
 begin
-  select nullif(email,'') into student_email from public.students where id=p_student for update nowait;
-  select * into preferences from public.students_billing where student_id=p_student for share nowait;
-  if preferences.student_id is not null and preferences.auto_bill_enabled then
-    select * into card from public.student_payment_methods
-    where student_id=p_student and is_default order by id limit 1 for share nowait;
-  end if;
-  to_student := coalesce(preferences.invoice_email_to_student,true);
-  to_parents := coalesce(preferences.invoice_email_to_parents,true);
-  perform 1 from public.parents_students where student_id=p_student order by id for share nowait;
-  perform 1 from public.parents parent where exists (
-    select 1 from public.parents_students link where link.student_id=p_student and link.parent_id=parent.id
-  ) order by parent.id for share nowait;
-  select coalesce(jsonb_agg(jsonb_build_object('parent',concat_ws(' ',parent.first_name,parent.last_name),
-    'email',parent.email) order by parent.id),'[]') into parent_routes
-  from public.parents parent where nullif(parent.email,'') is not null and exists (
-    select 1 from public.parents_students link where link.student_id=p_student and link.parent_id=parent.id
-  );
-  return jsonb_build_object(
-    'collection',case when card.id is null then 'Invoice for manual payment' else 'Attempt automatic payment' end,
-    'paymentMethod',case when card.id is not null then upper(card.card_brand) || ' ending in ' || card.card_last4 end,
-    'cardCountry',card.card_country,
-    'billingCustomer',case when preferences.student_id is null then 'Create billing customer' else 'Use existing billing customer' end,
-    'studentInvoiceEmail',case when to_student then student_email end,
-    'parentInvoiceEmails',case when to_parents then parent_routes else '[]'::jsonb end,
-    'reviewFingerprint',encode(extensions.digest(jsonb_build_array(preferences.stripe_customer_id,
-      coalesce(preferences.auto_bill_enabled,true),card.stripe_payment_method_id,to_student,to_parents,
-      student_email,parent_routes)::text,'sha256'),'hex')
-  );
+  return (route - 'routeFingerprint') || jsonb_build_object('billingBinding',
+    jsonb_build_object('kind','session_charge','student',p_student,'routeFingerprint',route->'routeFingerprint',
+      'price',private.admin_agent_charge_snapshot(p_session,p_student)));
 end;
 $$;
-revoke all on function private.admin_agent_immediate_billing_route(uuid) from public, anon, authenticated, service_role;
+revoke all on function private.admin_agent_due_charge_review(public.sessions,uuid) from public, anon, authenticated, service_role;
+
+-- Persist the approved facts before an adjustment becomes visible to either
+-- billing worker entry point. Receipts expose only the human-readable review.
+create function private.bind_admin_agent_billing(p_proposal uuid, p_review jsonb, p_result jsonb)
+returns void language sql set search_path = '' as $$
+  with routes as (
+    select distinct binding from jsonb_path_query(p_review,'$.**.billingBinding') binding
+  ), matched as (
+    select a.id, route.binding from routes route
+    join public.session_billing_adjustments a on a.kind::text=route.binding->>'kind'
+    join public.sessions_students assigned on assigned.id=a.sessions_students_id
+      and assigned.student_id=(route.binding->>'student')::uuid
+    join public.sessions session on session.id=assigned.session_id
+    where p_result->'billingAdjustmentIds' ? a.id::text
+      and (assigned.id=(route.binding->>'assignment')::uuid
+        or (a.kind='session_charge' and session.start_at=(route.binding#>>'{price,session,startAt}')::timestamptz
+          and session.end_at=(route.binding#>>'{price,session,endAt}')::timestamptz))
+  )
+  update public.session_billing_adjustments a
+  set admin_agent_billing_review=matched.binding || jsonb_build_object('proposal',p_proposal)
+  from matched where a.id=matched.id and a.admin_agent_billing_review is null;
+$$;
+revoke all on function private.bind_admin_agent_billing(uuid,jsonb,jsonb) from public, anon, authenticated, service_role;
+
+-- Give the worker the very same authoritative route it just checked, so it
+-- does not fall back to separately loaded payment settings or recipients.
+create function public.get_admin_agent_billing_dispatch(p_adjustment uuid)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  adjustment public.session_billing_adjustments;
+  assignment public.sessions_students;
+  session public.sessions;
+  route jsonb;
+  price jsonb;
+begin
+  select * into adjustment from public.session_billing_adjustments
+    where id=p_adjustment and status='processing' for share nowait;
+  if not found or adjustment.admin_agent_billing_review is null then
+    raise exception 'The reviewed billing adjustment is unavailable.' using errcode='PT409';
+  end if;
+  select * into assignment from public.sessions_students where id=adjustment.sessions_students_id for share nowait;
+  route := private.admin_agent_billing_route(assignment.student_id,adjustment.kind='credit_note',true);
+  if route->'routeFingerprint' is distinct from adjustment.admin_agent_billing_review->'routeFingerprint' then
+    raise exception 'Payment or invoice recipients changed after approval. Review the adjustment before retrying.' using errcode='PT409';
+  end if;
+  if adjustment.kind='session_charge' then
+    select * into session from public.sessions where id=assignment.session_id for share nowait;
+    price := private.admin_agent_charge_snapshot(session,assignment.student_id);
+    if price is distinct from adjustment.admin_agent_billing_review->'price' then
+      raise exception 'The Session charge changed after approval. Review the adjustment before retrying.' using errcode='PT409';
+    end if;
+  end if;
+  return (route - 'routeFingerprint') || jsonb_build_object('studentId',assignment.student_id,'charge',price->'charge',
+    'credit',adjustment.admin_agent_billing_review->'credit',
+    'session',case when adjustment.kind='session_charge' then jsonb_build_object('id',session.id,
+      'start_at',session.start_at,'end_at',session.end_at,'subject_id',session.subject_id,
+      'class_id',session.class_id,'billing_type',session.billing_type) end);
+end;
+$$;
+revoke all on function public.get_admin_agent_billing_dispatch(uuid) from public, anon, authenticated, service_role;
+grant execute on function public.get_admin_agent_billing_dispatch(uuid) to service_role;
 
 create function private.admin_agent_unbilled_absence_charge(p_session public.sessions, p_student uuid)
 returns jsonb language sql set search_path = '' as $$
@@ -391,7 +507,7 @@ returns jsonb language sql set search_path = '' as $$
       else 'Queue a Session charge eligible for immediate processing' end,
     'charge_cutoff_at', cutoff,
     'estimatedPriceBasis', private.admin_agent_future_price_basis(p_session, p_student),
-    'immediateBillingRoute', case when cutoff<=now() then private.admin_agent_immediate_billing_route(p_student) end)
+    'immediateBillingRoute', case when cutoff<=now() then private.admin_agent_due_charge_review(p_session,p_student) end)
   from (select private.session_billing_cutoff_at(p_session.start_at) as cutoff) billing;
 $$;
 revoke all on function private.admin_agent_unbilled_absence_charge(public.sessions,uuid) from public, anon, authenticated, service_role;
@@ -542,7 +658,6 @@ begin
   join public.sessions session on session.id=assigned.session_id and session.class_id=coverage.class_id
   where coverage.class_id=p_class and session.id=any(p_sessions) and coverage.assigned_at>now()
     and coverage.assigned_at<=session.start_at
-    and (coverage.unassigned_at is null or coverage.unassigned_at>session.start_at)
   order by coverage.id,assigned.id for share of coverage,assigned;
   if found then
     raise exception using message=format(
@@ -683,7 +798,7 @@ begin
         else 'Ineligible for billing under current attendance and absence treatment' end,
       'futurePriceBasis', case when eligibility.billable then private.admin_agent_future_price_basis(s,student.id) end,
       'immediateBillingRoute',case when eligibility.billable and ss.id is null and s.start_at <= now()
-        then private.admin_agent_immediate_billing_route(student.id) end
+        then private.admin_agent_due_charge_review(s,student.id) end
       ) order by s.start_at, s.id), '[]')
     into affected from public.sessions s left join public.sessions_students ss on ss.session_id = s.id and ss.student_id = student.id
     cross join lateral (select coalesce(jsonb_agg(jsonb_build_object('id',a.id,'attended',a.attended,'wasTrial',a.was_trial)

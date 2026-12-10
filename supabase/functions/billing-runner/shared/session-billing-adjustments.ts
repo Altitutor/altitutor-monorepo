@@ -25,6 +25,26 @@ interface StoredCreditNoteCommand {
 }
 
 class TerminalCreditNoteError extends Error {}
+class TerminalBillingReviewError extends Error {}
+
+interface ReviewedCredit {
+  invoice: string;
+  invoiceStatus: 'draft' | 'open' | 'paid';
+  sourceLine: string;
+  sourceLineCents: number;
+  feeLines: Array<{ id: string; amount_cents: number }>;
+  amountCents: number;
+}
+
+interface ReviewedBillingDispatch {
+  studentId: string;
+  studentEmail: string | null;
+  parentEmails: string[];
+  billing: Awaited<ReturnType<typeof loadBillingInfo>>[string] | null;
+  charge: { amountCents: number; currency: string } | null;
+  credit: ReviewedCredit | null;
+  session: AdjustmentSession | null;
+}
 
 interface SessionBillingAdjustment {
   id: string;
@@ -42,6 +62,7 @@ interface SessionBillingAdjustment {
   stripe_credit_note_request_version: number | null;
   stripe_credit_note_command: StoredCreditNoteCommand | null;
   stripe_credit_note_requested_at: string | null;
+  admin_agent_billing_review?: unknown;
 }
 
 interface AdjustmentSessionStudent {
@@ -57,6 +78,24 @@ interface AdjustmentSession {
   subject_id: string | null;
   class_id: string | null;
   billing_type: string | null;
+}
+
+async function loadReviewedBillingDispatch(
+  supabase: SupabaseClient,
+  adjustment: SessionBillingAdjustment,
+): Promise<ReviewedBillingDispatch | null> {
+  if (!adjustment.admin_agent_billing_review) return null;
+  const { data, error } = await supabase.rpc('get_admin_agent_billing_dispatch', {
+    p_adjustment: adjustment.id,
+  });
+  if (error?.code === 'PT409') throw new TerminalBillingReviewError(error.message);
+  if (error) throw new Error(error.message);
+  const route = data as ReviewedBillingDispatch | null;
+  if (!route || (adjustment.kind === 'session_charge' && (!route.session || !route.charge)) ||
+    (adjustment.kind === 'credit_note' && !route.credit)) {
+    throw new TerminalBillingReviewError('The reviewed billing adjustment is unavailable.');
+  }
+  return route;
 }
 
 export interface ProcessSessionBillingAdjustmentsOptions {
@@ -124,6 +163,7 @@ async function planCreditNote(
   supabase: SupabaseClient,
   stripe: Stripe,
   adjustment: SessionBillingAdjustment,
+  reviewedCredit: ReviewedCredit | null,
 ): Promise<StoredCreditNoteCommand> {
   if (!adjustment.source_invoice_item_id || !adjustment.amount_cents) {
     throw new Error(
@@ -170,6 +210,20 @@ async function planCreditNote(
       item.id === invoiceItem.id ||
       (invoiceItem.line_kind === 'session_charge' && item.is_fee),
   );
+
+  if (reviewedCredit) {
+    const expectedLines = new Map<string, number>([
+      [reviewedCredit.sourceLine, reviewedCredit.sourceLineCents],
+      ...reviewedCredit.feeLines.map((fee): [string, number] => [fee.id, fee.amount_cents]),
+    ]);
+    if (invoice.id !== reviewedCredit.invoice ||
+      (reviewedCredit.invoiceStatus !== 'draft' && invoice.status !== reviewedCredit.invoiceStatus) ||
+      invoiceItem.id !== reviewedCredit.sourceLine || adjustment.amount_cents !== reviewedCredit.amountCents ||
+      creditableLines.length !== expectedLines.size ||
+      creditableLines.some((line) => expectedLines.get(line.id) !== line.amount_cents)) {
+      throw new TerminalBillingReviewError('The reviewed invoice or credit amount changed after approval.');
+    }
+  }
 
   const stripeLines = await stripe.invoices.listLineItems(
     invoice.stripe_invoice_id,
@@ -226,6 +280,7 @@ async function prepareCreditNote(
   supabase: SupabaseClient,
   stripe: Stripe,
   adjustment: SessionBillingAdjustment,
+  reviewedCredit: ReviewedCredit | null,
 ): Promise<{ command: StoredCreditNoteCommand; requestedAt: string }> {
   if (adjustment.stripe_credit_note_command && adjustment.stripe_credit_note_requested_at) {
     return { command: adjustment.stripe_credit_note_command, requestedAt: adjustment.stripe_credit_note_requested_at };
@@ -235,7 +290,7 @@ async function prepareCreditNote(
   if (adjustment.stripe_credit_note_request_version !== 1) {
     throw new TerminalCreditNoteError('Credit retry has no original Stripe request; reconcile before retrying');
   }
-  const planned = await planCreditNote(supabase, stripe, adjustment);
+  const planned = await planCreditNote(supabase, stripe, adjustment, reviewedCredit);
   const { data, error } = await supabase.from('session_billing_adjustments')
     .update({ stripe_credit_note_command: planned })
     .eq('id', adjustment.id)
@@ -262,6 +317,7 @@ async function issueCreditNote(
   supabase: SupabaseClient,
   stripe: Stripe,
   adjustment: SessionBillingAdjustment,
+  reviewedCredit: ReviewedCredit | null,
   notification: {
     onUncertainOutcome?: (diagnostic: OperationalMailDiagnostic) => void;
     resendApiKey?: string;
@@ -273,7 +329,7 @@ async function issueCreditNote(
     studentEmailById: Record<string, string | undefined>;
   },
 ) {
-  const { command, requestedAt } = await prepareCreditNote(supabase, stripe, adjustment);
+  const { command, requestedAt } = await prepareCreditNote(supabase, stripe, adjustment, reviewedCredit);
   let creditNote: Stripe.CreditNote | undefined;
   if (adjustment.stripe_credit_note_command) {
     // Recover a successful create even when its response, local write or email
@@ -464,17 +520,22 @@ export async function processSessionBillingAdjustments(
         continue;
       }
 
+      const reviewed = await loadReviewedBillingDispatch(supabase, adjustment);
+      const routing = reviewed ? {
+        billingByStudent: reviewed.billing ? { [reviewed.studentId]: reviewed.billing } : {},
+        parentEmailsByStudent: { [reviewed.studentId]: reviewed.parentEmails },
+        studentEmailById: { [reviewed.studentId]: reviewed.studentEmail ?? undefined },
+      } : { billingByStudent, parentEmailsByStudent, studentEmailById };
+
       if (adjustment.kind === 'credit_note') {
-        await issueCreditNote(supabase, stripe, adjustment, {
+        await issueCreditNote(supabase, stripe, adjustment, reviewed?.credit ?? null, {
           resendApiKey: options.resendApiKey,
           onUncertainOutcome: options.onUncertainOutcome,
-          billingByStudent,
-          parentEmailsByStudent,
-          studentEmailById,
+          ...routing,
         });
       } else {
         const assignment = assignmentsById.get(adjustment.sessions_students_id);
-        const session = assignment ? sessionsById.get(assignment.session_id) : null;
+        const session = reviewed?.session ?? (assignment ? sessionsById.get(assignment.session_id) : null);
         const rawSubject = session?.subject_id ? subjectById[session.subject_id] : null;
         const subject = rawSubject
           ? {
@@ -503,9 +564,7 @@ export async function processSessionBillingAdjustments(
           subsidies,
           classById,
           subjectById: normalizedSubjectById,
-          billingByStudent,
-          parentEmailsByStudent,
-          studentEmailById,
+          ...routing,
           billingAdjustment: adjustment.kind === 'restoration_charge'
             ? buildRestorationBillingContext({
               adjustmentId: adjustment.id,
@@ -513,7 +572,7 @@ export async function processSessionBillingAdjustments(
               amountCents: adjustment.amount_cents!,
               currency: adjustment.currency,
             })
-            : { id: adjustment.id, kind: 'session_charge' },
+            : { id: adjustment.id, kind: 'session_charge', ...(reviewed?.charge ?? {}) },
         });
         if (invoiceResult.error || !invoiceResult.invoiceId) {
           throw new Error(
@@ -539,7 +598,8 @@ async function recordAdjustmentFailure(
   processingError: unknown,
 ) {
   const message = processingError instanceof Error ? processingError.message : String(processingError);
-  const terminal = adjustment.kind === 'credit_note' && isTerminalCreditNoteFailure(processingError);
+  const terminal = processingError instanceof TerminalBillingReviewError ||
+    (adjustment.kind === 'credit_note' && isTerminalCreditNoteFailure(processingError));
   const { error: failureError } = terminal
     ? await supabase.from('session_billing_adjustments').update({
       status: 'failed', last_error: message.slice(0, 4000), completed_at: new Date().toISOString(),

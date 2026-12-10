@@ -793,7 +793,7 @@ begin
         'estimatedPriceBasis', case when assigned.id is null and should_bill.eligible
           then private.admin_agent_future_price_basis(proposed_session, s.id) end,
         'immediateBillingRoute',case when assigned.id is null and should_bill.late_charge
-          then private.admin_agent_immediate_billing_route(s.id) end
+          then private.admin_agent_due_charge_review(proposed_session,s.id) end
       ) order by s.id), '[]')
       from (select a.student_id,array_agg(a.id order by a.id) enrolments from public.classes_students a
         where a.class_id = existing.id and a.enrolled_at <= (occurrence->>'placementAt')::timestamptz
@@ -830,19 +830,22 @@ begin
         then prior_session.billing_type else proposed_billing end
     )) proposed_session;
 
-  -- Existing future Class coverage can still be materialized by a timetable save.
-  -- Hold new Session grants from those intervals at the same staffing boundary.
+  -- Check both new grants and any already propagated Staff rows. Older
+  -- finite intervals may have materialized a Session row outside their end.
+  perform private.check_admin_agent_student_visibility(existing.id,array(
+    select (reviewed->>'session')::uuid from jsonb_array_elements(roster) reviewed
+    where reviewed->>'session' is not null and exists (
+      select 1 from jsonb_array_elements(reviewed->'studentAssignments') placement
+      where placement->>'existingAssignment' is null
+    )
+  ));
   if exists (
     select 1 from jsonb_array_elements(occurrences) occurrence
     join public.classes_staff a on a.class_id=existing.id
       and a.assigned_at > now() and a.assigned_at <= (occurrence->>'placementAt')::timestamptz
       and (a.unassigned_at is null or a.unassigned_at > (occurrence->>'placementAt')::timestamptz)
     where not exists (select 1 from public.sessions_staff s where s.session_id=(occurrence->>'session')::uuid
-      and s.staff_id=a.staff_id) or exists (
-      select 1 from jsonb_array_elements(roster) reviewed
-      cross join lateral jsonb_array_elements(reviewed->'studentAssignments') student
-      where reviewed->>'session'=occurrence->>'session' and student->>'existingAssignment' is null
-    )
+      and s.staff_id=a.staff_id)
   ) then
     raise exception using message = format('This timetable would extend Session access before scheduled Staff coverage starts. Review the Class staffing at /classes/%s.',existing.id), errcode='PT422';
   end if;
@@ -964,6 +967,7 @@ BEGIN
       AND s.deleted_at IS NULL
       AND s.calendar_tombstone_until IS NULL
       AND s.start_at >= NEW.assigned_at
+      AND (NEW.unassigned_at IS NULL OR s.start_at < NEW.unassigned_at)
     ON CONFLICT (session_id, staff_id) DO NOTHING;
 
     GET DIAGNOSTICS sessions_affected = ROW_COUNT;
@@ -1410,7 +1414,7 @@ begin
       'futurePriceBasis',case when adding and student_assignment.id is null and eligible_booking
         then private.admin_agent_future_price_basis(session,student.id) end,
       'immediateBillingRoute',case when adding and student_assignment.id is null and eligible_booking and session.start_at<=now()
-        then private.admin_agent_immediate_billing_route(student.id) end,
+        then private.admin_agent_due_charge_review(session,student.id) end,
       'removedPriceBasis',case when not adding and student_assignment.id is not null and eligible_booking
         then private.admin_agent_future_price_basis(session,student.id) end);
   else
@@ -1585,23 +1589,31 @@ revoke all on function private.admin_agent_write_review(text,uuid,jsonb,boolean)
 
 create function private.apply_admin_agent_write_operation(
   p_id uuid, p_tool text, p_target uuid, p_revision bigint, p_properties jsonb
-) returns jsonb language sql set search_path = '' as $$
-  select case
+) returns jsonb language plpgsql set search_path = '' as $$
+declare
+  review jsonb;
+  result jsonb;
+begin
+  select domain_review into review from public.admin_agent_write_proposals where id=p_id;
+  result := case
     when p_tool in ('create_admin_database','change_admin_database','create_admin_workbook','change_admin_workbook')
       then private.apply_admin_agent_files(p_id, p_tool, p_target, p_properties)
     when p_tool in ('enrol_admin_student','unenrol_admin_student','log_admin_student_absence','log_admin_staff_absence')
-      then private.apply_admin_agent_attendance(p_tool, p_target, p_properties, proposal.domain_review)
+      then private.apply_admin_agent_attendance(p_tool, p_target, p_properties, review)
     when private.admin_agent_profile_table(p_tool) is not null
-      then private.apply_admin_agent_profile(p_id, p_tool, p_target, p_properties,proposal.domain_review)
+      then private.apply_admin_agent_profile(p_id, p_tool, p_target, p_properties,review)
     when p_tool in ('link_admin_parent','unlink_admin_parent')
       then private.apply_admin_agent_parent_relationship(p_tool, p_target, p_properties)
     when p_tool in ('create_admin_class','change_admin_class','add_admin_class_staff','remove_admin_class_staff',
       'create_admin_session','change_admin_session','add_admin_session_student','remove_admin_session_student',
       'add_admin_session_staff','remove_admin_session_staff')
-      then private.apply_admin_agent_schedule_or_roster(p_id,p_tool,p_target,p_properties,proposal.domain_review)
+      then private.apply_admin_agent_schedule_or_roster(p_id,p_tool,p_target,p_properties,review)
     else public.admin_work_item_change(regexp_replace(p_tool,'^(create|change)_admin_',''), p_target,
       p_revision, 'agent-approval:' || p_id::text, p_properties)
-  end from public.admin_agent_write_proposals proposal where proposal.id = p_id;
+  end;
+  perform private.bind_admin_agent_billing(p_id,review,result);
+  return result;
+end;
 $$;
 
 revoke all on function private.apply_admin_agent_write_operation(uuid,text,uuid,bigint,jsonb) from public, anon, authenticated, service_role;
