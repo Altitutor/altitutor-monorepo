@@ -228,7 +228,7 @@ jest.mock("@/features/sessions/components/SessionDetailsTab", () => ({
         {props.onAddStudentToSession && (
           <button
             onClick={() =>
-              void props.onAddStudentToSession?.(mockPerson as Tables<"students">)
+              void props.onAddStudentToSession?.(mockPerson as Tables<"students">).catch(() => undefined)
             }
           >
             Add student
@@ -237,7 +237,7 @@ jest.mock("@/features/sessions/components/SessionDetailsTab", () => ({
         {props.onAddStaffToSession && (
           <button
             onClick={() =>
-              void props.onAddStaffToSession?.(mockPerson as Tables<"staff">)
+              void props.onAddStaffToSession?.(mockPerson as Tables<"staff">).catch(() => undefined)
             }
           >
             Add staff

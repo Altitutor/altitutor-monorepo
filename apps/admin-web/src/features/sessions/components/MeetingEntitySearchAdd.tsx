@@ -10,6 +10,7 @@ import { staffApi } from '@/features/staff/api/staff';
 import { parentsApi } from '@/features/parents/api/parents';
 
 export type MeetingEntityKind = 'student' | 'staff' | 'parent';
+type Entity = Tables<'students'> | Tables<'staff'> | Tables<'parents'>;
 
 type BaseMeetingEntitySearchAddProps = {
   placeholder: string;
@@ -63,12 +64,11 @@ export function MeetingEntitySearchAdd(props: MeetingEntitySearchAddProps) {
   const { data: rows = [], isFetching } = useQuery({
     queryKey: ['meeting-entity-search', kind, debounced, props.includeInactive ?? false, props.scope],
     queryFn: async () => {
+      const search = { search: debounced, limit: searchLimit, offset: 0 };
       if (kind === 'student') {
         const { students } = await studentsApi.listMinimal({
-          search: debounced,
+          ...search,
           statuses: props.includeInactive ? [] : ['ACTIVE', 'TRIAL'],
-          limit: searchLimit,
-          offset: 0,
           orderBy: 'first_name',
           ascending: true,
         });
@@ -77,17 +77,15 @@ export function MeetingEntitySearchAdd(props: MeetingEntitySearchAddProps) {
       if (kind === 'staff') {
         if (isClassSession) {
           const { staff } = await staffApi.listMinimal({
-            search: debounced,
+            ...search,
             statuses: ['ACTIVE', 'TRIAL'],
-            limit: searchLimit,
-            offset: 0,
             orderBy: 'first_name',
             ascending: true,
           });
           return staff as Tables<'staff'>[];
         }
         const { staff } = props.includeInactive
-          ? await staffApi.listMinimal({ search: debounced, limit: 20, offset: 0 })
+          ? await staffApi.listMinimal(search)
           : await staffApi.searchForAbsence({ search: debounced, page: 0, pageSize: 20 });
         return staff as Tables<'staff'>[];
       }
@@ -104,12 +102,12 @@ export function MeetingEntitySearchAdd(props: MeetingEntitySearchAddProps) {
     staleTime: 20_000,
   });
 
-  const label = (row: Tables<'students'> | Tables<'staff'> | Tables<'parents'>) =>
+  const label = (row: Entity) =>
     `${row.first_name ?? ''} ${row.last_name ?? ''}`.trim();
 
   const filtered = rows.filter((r) => !excluded.has(r.id));
 
-  const handlePick = async (item: Tables<'students'> | Tables<'staff'> | Tables<'parents'> | null) => {
+  const handlePick = async (item: Entity | null) => {
     if (!item || disabled) return;
     if (kind === 'student') {
       await onPick(item as Tables<'students'>);
@@ -120,6 +118,21 @@ export function MeetingEntitySearchAdd(props: MeetingEntitySearchAddProps) {
     }
   };
 
+  const selection = isClassSession
+    ? {
+        awaitSelection: true as const,
+        onValueChange: async (item: Entity | null) => {
+          try {
+            await handlePick(item);
+            return true;
+          } catch {
+            // The Session detail reports the error. Keep the search ready for retry.
+            return false;
+          }
+        },
+      }
+    : { onValueChange: (item: Entity | null) => void handlePick(item) };
+
   return (
     <div className="inline-flex max-w-sm">
       <SearchableSelect
@@ -127,7 +140,7 @@ export function MeetingEntitySearchAdd(props: MeetingEntitySearchAddProps) {
         onOpenChange={setMenuOpen}
         items={filtered}
         value={null}
-        onValueChange={(v) => void handlePick(v)}
+        {...selection}
         getItemId={(r) => r.id}
         getItemLabel={label}
         onSearchChange={setLiveSearch}
@@ -143,6 +156,7 @@ export function MeetingEntitySearchAdd(props: MeetingEntitySearchAddProps) {
             size="sm"
             variant="outline"
             className="shrink-0 aria-disabled:opacity-50"
+            // Keep the Class trigger focusable while the popover is saving.
             disabled={!isClassSession && disabled}
             aria-disabled={isClassSession && disabled ? true : undefined}
             aria-busy={props.saving || undefined}

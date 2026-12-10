@@ -333,6 +333,7 @@ function SessionDetailView({ id }: { id: string }) {
   const parentsData = sessionsParents.flatMap((row) =>
     row.parent ? [{ parent: row.parent, sessionsParentsId: row.id }] : [],
   );
+  // Class candidates exclude all assignment IDs, including rows whose person did not join.
   const existingStudentIds = meetingMode
     ? studentsData.map(({ student }) => student.id)
     : sessionsStudents.map((row) => row.student_id).filter((id): id is string => !!id);
@@ -361,6 +362,7 @@ function SessionDetailView({ id }: { id: string }) {
           error instanceof Error ? error.message : "Please try again.",
         variant: "destructive",
       });
+      if (!meetingMode) throw error;
     } finally {
       setAddingParticipant(null);
     }

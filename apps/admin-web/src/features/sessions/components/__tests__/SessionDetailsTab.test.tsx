@@ -243,6 +243,38 @@ describe('SessionDetailsTab', () => {
     expect(staffApi.searchForAbsence).toHaveBeenCalledWith({ search: '', page: 0, pageSize: 20 });
   });
 
+  it('keeps the Class Session search open to retry an unsuccessful save', async () => {
+    const user = userEvent.setup();
+    const staff = { id: 'staff-trial', first_name: 'Sam', last_name: 'Fictional', status: 'TRIAL' };
+    jest.mocked(staffApi.listMinimal).mockResolvedValue({
+      staff: [staff] as Awaited<ReturnType<typeof staffApi.listMinimal>>['staff'],
+      total: 1,
+    });
+    let rejectSave!: (reason: Error) => void;
+    const onAddStaffToSession = jest.fn().mockImplementationOnce(() => new Promise<void>((_, reject) => {
+      rejectSave = reject;
+    })).mockResolvedValue(undefined);
+    renderComponent({ onAddStaffToSession });
+
+    const trigger = screen.getByRole('button', { name: 'Add to this session (staff)' });
+    await user.click(trigger);
+    const search = screen.getByPlaceholderText('Search staff…');
+    await user.type(search, 'Sam Fictional');
+    await waitFor(() => expect(staffApi.listMinimal).toHaveBeenCalledWith(expect.objectContaining({
+      search: 'Sam Fictional',
+    })));
+    await screen.findByRole('option', { name: 'Sam Fictional' });
+    await user.keyboard('{Enter}{Enter}');
+    expect(onAddStaffToSession).toHaveBeenCalledTimes(1);
+    expect(search).toHaveFocus();
+    rejectSave(new Error('Save failed'));
+    await waitFor(() => expect(screen.getByRole('option', { name: 'Sam Fictional' })).toHaveAttribute('aria-disabled', 'false'));
+    expect(search).toHaveValue('Sam Fictional');
+    await user.keyboard('{Enter}');
+    expect(onAddStaffToSession).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
   it('shows remove from session only for extra students', async () => {
     const user = userEvent.setup();
     renderComponent({
