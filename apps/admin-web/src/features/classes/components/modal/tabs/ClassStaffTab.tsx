@@ -15,6 +15,8 @@ import { AssignStaffModal } from '@/features/enrollments';
 import { useCurrentStaff } from '@/shared/hooks';
 import type { ClassStaff } from '@/features/classes/api/classes';
 
+const adelaideDate = new Intl.DateTimeFormat('en-AU', { timeZone: 'Australia/Adelaide', dateStyle: 'medium' });
+
 interface ClassStaffTabProps {
   classData: Tables<'classes'>;
   classSubject?: Tables<'subjects'>;
@@ -117,7 +119,7 @@ export function ClassStaffTab({
     }
   };
 
-  useRegisterRecordActions('class',classData.id,classData.short_name ?? 'Class',classStaff.flatMap(staff=>classStaffReferenceActions(
+  useRegisterRecordActions('class',classData.id,classData.short_name ?? 'Class',classStaff.filter(staff => !staff.unassigned_at).flatMap(staff=>classStaffReferenceActions(
     {id:staff.id,label:[staff.first_name,staff.last_name].filter(Boolean).join(' ') || 'Staff'},
     {id:classData.id,label:classData.short_name || classSubject?.short_name || 'Class'},
     ()=>{void handleRemoveStaff(staff.id);},
@@ -175,20 +177,25 @@ export function ClassStaffTab({
                 .sort((a, b) => `${a.last_name} ${a.first_name}`.localeCompare(`${b.last_name} ${b.first_name}`))
                 .map((staff) => (
                   <TableRow key={staff.id}>
-                    <TableCell><EntityActionChip entityType="staff" entityId={staff.id} label={[staff.first_name,staff.last_name].filter(Boolean).join(' ') || 'Staff'} onClick={()=>handleViewStaff(staff.id)} hoverActions={classStaffReferenceActions(
+                    <TableCell><EntityActionChip entityType="staff" entityId={staff.id} label={[staff.first_name,staff.last_name].filter(Boolean).join(' ') || 'Staff'} onClick={()=>handleViewStaff(staff.id)} hoverActions={staff.unassigned_at ? [] : classStaffReferenceActions(
                       {id:staff.id,label:[staff.first_name,staff.last_name].filter(Boolean).join(' ') || 'Staff'},
                       {id:classData.id,label:classData.short_name || classSubject?.short_name || 'Class'},
                       ()=>{void handleRemoveStaff(staff.id);},
                     ).map(action=>({...action,disabled:removingStaff.has(staff.id)}))} /></TableCell>
-                    <TableCell>{new Date(staff.assigned_at).toLocaleDateString('en-AU', { timeZone: 'Australia/Adelaide', dateStyle: 'medium' })}</TableCell>
+                    <TableCell>
+                      {adelaideDate.format(new Date(staff.assigned_at))}
+                      {staff.unassigned_at && <div className="text-xs text-muted-foreground">Ends {adelaideDate.format(new Date(staff.unassigned_at))}</div>}
+                    </TableCell>
                     <TableCell>
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild><Button type="button" variant="outline" size="icon" className="h-8 w-8" aria-label={`Actions for ${staff.first_name} ${staff.last_name}`}><MoreVertical className="h-4 w-4" /></Button></DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
                           <DropdownMenuItem onClick={() => handleViewStaff(staff.id)}><Eye className="mr-2 h-4 w-4" />View staff</DropdownMenuItem>
                           <DropdownMenuItem onClick={(event) => void handleMessageStaff(staff.id, event.shiftKey)}><MessageSquare className="mr-2 h-4 w-4" />Message</DropdownMenuItem>
-                          <DropdownMenuSeparator />
-                          <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => handleRemoveStaff(staff.id)}><UserMinus className="mr-2 h-4 w-4" />Remove from Class</DropdownMenuItem>
+                          {!staff.unassigned_at && <>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => handleRemoveStaff(staff.id)}><UserMinus className="mr-2 h-4 w-4" />Remove from Class</DropdownMenuItem>
+                          </>}
                         </DropdownMenuContent>
                       </DropdownMenu>
                     </TableCell>

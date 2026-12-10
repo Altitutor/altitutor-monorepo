@@ -44,7 +44,7 @@ export type MinimalClass = Pick<
 };
 
 export type ClassStudent = Tables<'students'> & { enrolled_at: string };
-export type ClassStaff = Tables<'staff'> & { assigned_at: string };
+export type ClassStaff = Tables<'staff'> & { assigned_at: string; unassigned_at?: string | null };
 
 export interface ClassDeleteImpact {
   futureSessionCount: number;
@@ -745,10 +745,13 @@ export const classesApi = {
         .from('classes_staff')
         .select(`
           assigned_at,
+          unassigned_at,
           staff:staff!class_assignments_staff_id_fkey(*)
         `)
         .eq('class_id', classId)
-        .is('unassigned_at', null);
+        .or(`unassigned_at.is.null,unassigned_at.gt.${new Date().toISOString()}`)
+        .order('unassigned_at', { ascending: false, nullsFirst: true })
+        .order('assigned_at');
       
       if (staffError) throw staffError;
       
@@ -758,11 +761,14 @@ export const classesApi = {
       const students = ((studentsData as Array<{ enrolled_at: string; student: Tables<'students'> | null }> | null) ?? [])
         .filter((row): row is { enrolled_at: string; student: Tables<'students'> } => row.student != null)
         .map((row) => ({ ...row.student, enrolled_at: row.enrolled_at }));
-      const staffRows: Array<{ assigned_at: string; staff: Tables<'staff'> | null }> = staffData ? ((staffData as unknown) as Array<{ assigned_at: string; staff: Tables<'staff'> | null }>) : [];
-      const staff = staffRows
-        .filter((row): row is { assigned_at: string; staff: Tables<'staff'> } => row.staff != null)
-        .map((row) => ({ ...row.staff, assigned_at: row.assigned_at }));
-      
+      const staffById = new Map<string, ClassStaff>();
+      for (const { staff, assigned_at, unassigned_at } of staffData ?? []) {
+        if (staff && !staffById.has(staff.id)) {
+          staffById.set(staff.id, { ...staff, assigned_at, unassigned_at });
+        }
+      }
+      const staff = [...staffById.values()];
+
       return { class: cls, subject, students, staff };
       
     } catch (error) {

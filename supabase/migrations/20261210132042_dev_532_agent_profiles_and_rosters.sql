@@ -220,6 +220,44 @@ end;
 $$;
 revoke all on function private.apply_admin_agent_parent_relationship(text,uuid,jsonb) from public, anon, authenticated, service_role;
 
+create function private.admin_agent_validate_class_schedule(schedule jsonb)
+returns void language plpgsql set search_path = '' as $$
+declare
+  recurring boolean := schedule->>'schedule_type'='RECURRING';
+  date_pattern constant text := '^\d{4}-\d{2}-\d{2}$';
+  clock_pattern constant text := '^([01][0-9]|2[0-3]):[0-5][0-9]$';
+  slots jsonb;
+begin
+  if nullif(btrim(schedule->>'timezone'),'') is null or schedule->>'effective_from' is null
+    or coalesce(schedule->>'status','') not in ('ACTIVE','INACTIVE')
+    or coalesce(schedule->>'session_type','') not in ('CLASS','HOMEWORK_HELP') then
+    raise exception 'Enter the Class type, status, effective date and timezone explicitly.' using errcode='PT422';
+  end if;
+  if (schedule->>'start_date' ~ date_pattern and schedule->>'end_date' ~ date_pattern
+    and schedule->>'effective_from' ~ date_pattern and schedule->>'schedule_type' in ('RECURRING','CUSTOM')) is not true then
+    raise exception 'Enter the timetable date range and schedule type.' using errcode='PT422';
+  end if;
+  if recurring and (schedule->>'anchor_date' ~ date_pattern and jsonb_typeof(schedule->'frequency_weeks')='number'
+    and schedule->>'frequency_weeks' in ('1','2')) is not true then
+    raise exception 'Enter the recurring timetable anchor and frequency.' using errcode='PT422';
+  end if;
+  slots := case when recurring then schedule->'recurring_rows' else schedule->'custom_sessions' end;
+  if jsonb_typeof(slots) is distinct from 'array' then
+    raise exception 'Enter the timetable slots.' using errcode='PT422';
+  end if;
+  if jsonb_array_length(slots) not between 1 and (case when recurring then 14 else 50 end) or exists (
+    select 1 from jsonb_array_elements(slots) slot where (
+      slot->>'start_time' ~ clock_pattern and slot->>'end_time' ~ clock_pattern and
+      case when recurring then jsonb_typeof(slot->'day_of_week')='number' and slot->>'day_of_week' ~ '^[0-6]$'
+        else slot->>'date' ~ date_pattern end
+    ) is not true
+  ) then
+    raise exception 'Each timetable slot needs its required weekday or date and valid start and end times.' using errcode='PT422';
+  end if;
+end;
+$$;
+revoke all on function private.admin_agent_validate_class_schedule(jsonb) from public, anon, authenticated, service_role;
+
 create function private.admin_agent_class_schedule_review(p_tool text, p_target uuid, p_properties jsonb, p_lock boolean)
 returns jsonb language plpgsql set search_path = '' as $$
 declare
@@ -231,6 +269,7 @@ declare
   roster jsonb;
   cancellations jsonb;
   cancelled_bookings jsonb;
+  inactive_cancellations jsonb;
   retained_billing jsonb;
   notice_recipients jsonb;
   billed_session_id uuid;
@@ -242,11 +281,7 @@ begin
   if reviewed_class_id is null or jsonb_typeof(schedule) is distinct from 'object' then
     raise exception 'Enter the Class schedule.' using errcode = 'PT422';
   end if;
-  if nullif(btrim(schedule->>'timezone'),'') is null or schedule->>'effective_from' is null
-    or coalesce(schedule->>'status','') not in ('ACTIVE','INACTIVE')
-    or coalesce(schedule->>'session_type','') not in ('CLASS','HOMEWORK_HELP') then
-    raise exception 'Enter the Class type, status, effective date and timezone explicitly.' using errcode='PT422';
-  end if;
+  perform private.admin_agent_validate_class_schedule(schedule);
   perform pg_advisory_xact_lock(hashtextextended(reviewed_class_id::text, 0));
   if p_tool = 'create_admin_class' and p_lock then lock table public.classes in share row exclusive mode; end if;
   select * into existing from public.classes where id = reviewed_class_id for update;
@@ -348,7 +383,8 @@ begin
       select starts, ends, max(ends) over (order by starts,ends rows between unbounded preceding and 1 preceding) previous_end
       from slots
     )
-    select 1 from ordered where starts>=ends or previous_end>starts
+    select 1 from ordered where starts is null or ends is null or not isfinite(starts) or not isfinite(ends)
+      or starts>=ends or previous_end>starts
   ) then
     raise exception using message = format('The timetable times overlap after timezone conversion. Review the slots at %s.',
       coalesce('/classes/' || existing.id,'/classes')), errcode='PT422';
@@ -392,6 +428,25 @@ begin
         where r->>'action'='CANCEL' and (r->>'session_id')::uuid=peer.id)
   ) then
     raise exception using message = format('A room overlaps another Session. Review the timetable at %s.',coalesce('/classes/' || existing.id,'/classes')), errcode='PT422';
+  end if;
+
+  if exists (
+    with active_slots as (
+      select row_number,(slot->>'start_at')::timestamptz starts,(slot->>'end_at')::timestamptz ends
+      from jsonb_array_elements(occurrences) with ordinality as planned(slot,row_number)
+      where slot->'active'='true'::jsonb
+    )
+    select 1 from active_slots first join active_slots second on first.row_number<second.row_number
+      and first.starts<second.ends and first.ends>second.starts
+    union all
+    select 1 from active_slots slot join public.sessions peer on peer.class_id=existing.id and peer.status='ACTIVE'
+      and peer.deleted_at is null and peer.calendar_tombstone_until is null and peer.start_at<slot.ends and peer.end_at>slot.starts
+    where not exists (select 1 from jsonb_array_elements(occurrences) occurrence where (occurrence->>'session')::uuid=peer.id)
+      and not exists (select 1 from jsonb_array_elements(plan->'removals') r
+        where r->>'action'='CANCEL' and (r->>'session_id')::uuid=peer.id)
+  ) then
+    raise exception using message = format('Actual Sessions in this Class overlap. Review the timetable at %s.',
+      coalesce('/classes/' || existing.id,'/classes')), errcode='PT422';
   end if;
 
   with projected as (
@@ -455,6 +510,18 @@ begin
       where a.session_id=(removal->>'session_id')::uuid)
   ) order by removal->>'start_at', removal->>'session_id'),'[]') into cancellations
     from jsonb_array_elements(plan->'removals') removal where removal->>'action'='CANCEL';
+
+  -- The existing materializer also refreshes unmatched, pristine inactive
+  -- occurrences. Bind their IDs and prior calendar state in the review.
+  select coalesce(jsonb_agg(jsonb_build_object('session',s.id,'start_at',s.start_at,'end_at',s.end_at,
+    'previousCalendarCancellationUntil',s.calendar_tombstone_until,
+    'effect','Keep the Session inactive and reset its calendar cancellation record to 90 days.'
+  ) order by s.start_at,s.id),'[]') into inactive_cancellations
+  from public.sessions s where s.class_id=existing.id and s.deleted_at is null
+    and s.type in ('CLASS','HOMEWORK_HELP') and s.status is distinct from 'ACTIVE'
+    and s.start_at >= (schedule->>'effective_from')::date::timestamp at time zone (schedule->>'timezone')
+    and public.is_pristine_generated_class_session(s.id)
+    and not exists (select 1 from jsonb_array_elements(occurrences) slot where (slot->>'session')::uuid=s.id);
 
   select coalesce(jsonb_agg(jsonb_build_object(
     'session', s.id, 'start_at', s.start_at, 'student', a.student_id, 'assignment', a.id,
@@ -643,7 +710,7 @@ begin
     raise exception using message = format('This timetable change can affect the charge or billing day for a booked Session. Review it at /classes/%s.',existing.id), errcode='PT422';
   end if;
   if octet_length(plan::text) + octet_length(roster::text) +
-    octet_length(cancellations::text) + octet_length(cancelled_bookings::text) +
+    octet_length(cancellations::text) + octet_length(inactive_cancellations::text) + octet_length(cancelled_bookings::text) +
     octet_length(retained_billing::text) + octet_length(notice_recipients::text) > 28000 then
     raise exception 'Use the Class timetable workflow to review this larger schedule change.' using errcode = 'PT422';
   end if;
@@ -653,6 +720,7 @@ begin
       'end_date', existing.session_end_date, 'schedule', existing.schedule_rows, 'billingType', existing.billing_type,
       'status', existing.status, 'Class timezone', existing.schedule_timezone) end,
     'schedulePlan', plan, 'scheduledRoster', roster, 'cancelledRoster',cancellations,
+    'existingCalendarCancellations',inactive_cancellations,
     'cancelledBookingCharges',cancelled_bookings,'retainedBilling',retained_billing,
     'classScheduleNotificationRecipients',notice_recipients,
     'notifications',case when jsonb_array_length(notice_recipients) > 0
@@ -686,6 +754,7 @@ BEGIN
     FROM public.sessions s
     WHERE s.class_id = NEW.class_id
       AND s.deleted_at IS NULL
+      AND s.calendar_tombstone_until IS NULL
       AND s.start_at >= NEW.assigned_at
     ON CONFLICT (session_id, staff_id) DO NOTHING;
 
@@ -722,6 +791,7 @@ BEGIN
         AND ss.staff_id = NEW.staff_id
         AND s.class_id = NEW.class_id
         AND s.deleted_at IS NULL
+        AND s.calendar_tombstone_until IS NULL
         AND s.start_at >= NEW.unassigned_at
         AND ss.is_swapped = FALSE
         AND ss.planned_absence = FALSE
@@ -789,19 +859,19 @@ begin
   if removing and not changes_coverage then
     affected := '[]';
   else
-    perform 1 from public.sessions s where s.class_id = class.id and s.deleted_at is null and s.start_at >= effective order by id for update;
+    perform 1 from public.sessions s where s.class_id = class.id and s.deleted_at is null and s.calendar_tombstone_until is null and s.start_at >= effective order by id for update;
     if removing and changes_coverage then
       perform 1 from public.tutor_logs tl join public.sessions s on s.id = tl.session_id
-        where s.class_id = class.id and s.deleted_at is null and s.start_at >= effective order by tl.id for update of tl;
+        where s.class_id = class.id and s.deleted_at is null and s.calendar_tombstone_until is null and s.start_at >= effective order by tl.id for update of tl;
       perform 1 from public.tutor_logs_staff_attendance a join public.tutor_logs tl on tl.id = a.tutor_log_id
         join public.sessions s on s.id = tl.session_id
-        where s.class_id = class.id and s.deleted_at is null and s.start_at >= effective and a.staff_id = person.id order by a.id for share of a;
+        where s.class_id = class.id and s.deleted_at is null and s.calendar_tombstone_until is null and s.start_at >= effective and a.staff_id = person.id order by a.id for share of a;
     end if;
     perform 1 from public.sessions_staff a where a.session_id in
-      (select id from public.sessions s where s.class_id = class.id and s.deleted_at is null and s.start_at >= effective) order by id for share;
+      (select id from public.sessions s where s.class_id = class.id and s.deleted_at is null and s.calendar_tombstone_until is null and s.start_at >= effective) order by id for share;
     if removing and changes_coverage and exists (
       select 1 from public.sessions_staff a join public.sessions s on s.id = a.session_id
-      where s.class_id = class.id and s.deleted_at is null and s.start_at >= effective and a.staff_id = person.id
+      where s.class_id = class.id and s.deleted_at is null and s.calendar_tombstone_until is null and s.start_at >= effective and a.staff_id = person.id
         and not exists (select 1 from public.classes_staff other where other.class_id=class.id and other.staff_id=person.id
           and other.id<>assigned.id and other.assigned_at<=s.start_at
           and (other.unassigned_at is null or other.unassigned_at>s.start_at))
@@ -825,7 +895,7 @@ begin
         where removing and other.class_id=class.id and other.staff_id=person.id and other.id<>assigned.id
           and other.assigned_at<=s.start_at and (other.unassigned_at is null or other.unassigned_at>s.start_at)
       ) covering on true
-      where s.class_id = class.id and s.deleted_at is null and s.start_at >= effective
+      where s.class_id = class.id and s.deleted_at is null and s.calendar_tombstone_until is null and s.start_at >= effective
         and (removing or assigned.unassigned_at is null or s.start_at < assigned.unassigned_at);
   end if;
   if jsonb_array_length(affected) > 50 then raise exception 'Review this staffing change in the Class workflow.' using errcode = 'PT422'; end if;

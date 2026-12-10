@@ -371,7 +371,8 @@ select throws_ok($$select pg_temp.propose('same Class exception overlap','change
   select jsonb_set(properties,'{schedule,custom_sessions}', (properties#>'{schedule,custom_sessions}') ||
     jsonb_build_array(jsonb_build_object('date',current_date+12,'start_time','19:45','end_time','20:15')))
   from public.admin_agent_write_proposals where thread_id=md5('custom schedule')::uuid
-))$$,'PT422',null,'a new slot cannot overlap a retained exception for the same Student');
+))$$,'PT422','Actual Sessions in this Class overlap. Review the timetable at /classes/a5320000-0000-4000-8000-000000000054.',
+  'actual same-Class intervals cannot overlap even without depending on a matched room or person');
 select throws_ok($$select pg_temp.propose('same Class exception room','change_admin_class','a5320000-0000-4000-8000-000000000054',(
   select jsonb_set(properties,'{schedule,custom_sessions}', (properties#>'{schedule,custom_sessions}') ||
     jsonb_build_array(jsonb_build_object('date',current_date+12,'start_time','19:45','end_time','20:15','room','Fictional')))
@@ -381,6 +382,10 @@ select throws_ok($$select pg_temp.propose('same Class exception room','change_ad
 select ok(pg_temp.propose('moved exception coverage','change_admin_class','a5320000-0000-4000-8000-000000000054',(
   select properties from public.admin_agent_write_proposals where thread_id=md5('custom schedule')::uuid
 )) is not null,'review the manually staffed exception at its actual time');
+select ok(jsonb_array_length(p.domain_review->'existingCalendarCancellations')=1
+  and p.domain_review#>>'{existingCalendarCancellations,0,previousCalendarCancellationUntil}' is not null,
+  'the preview binds the unmatched inactive Session and existing calendar cancellation interval')
+from public.admin_agent_write_proposals p where p.thread_id=md5('moved exception coverage')::uuid;
 select is(p.domain_review#>>'{scheduledRoster,0,currentStaffAssignments,0,staff}','a5320000-0000-4000-8000-000000000077',
   'the review shows Staff attached directly to the occurrence')
 from public.admin_agent_write_proposals p where p.thread_id=md5('moved exception coverage')::uuid;
@@ -409,6 +414,15 @@ select throws_ok($$select pg_temp.propose('omitted schedule timezone','change_ad
 select throws_ok($$select pg_temp.propose('null schedule status','change_admin_class','a5320000-0000-4000-8000-000000000054',(
   select jsonb_set(properties,'{schedule,status}','null') from public.admin_agent_write_proposals where thread_id=md5('class late charge')::uuid
 ))$$,'PT422',null,'the RPC requires an explicit status for an exact timetable review');
+select throws_ok($$select pg_temp.propose('missing later timetable time','change_admin_class','a5320000-0000-4000-8000-000000000054',(
+  select jsonb_set(properties,'{schedule,custom_sessions,1}',(properties#>'{schedule,custom_sessions,1}')-'end_time')
+  from public.admin_agent_write_proposals where thread_id=md5('class late charge')::uuid
+))$$,'PT422','Each timetable slot needs its required weekday or date and valid start and end times.',
+  'a raw proposal cannot materialize a later custom occurrence without its end time');
+select throws_ok($$select pg_temp.propose('recurring weekday missing','change_admin_class','a5320000-0000-4000-8000-000000000020',(
+  select jsonb_set(properties,'{schedule,recurring_rows,0}',(properties#>'{schedule,recurring_rows,0}')-'day_of_week')
+  from public.admin_agent_write_proposals where thread_id=md5('normal class')::uuid
+))$$,'PT422',null,'a raw recurring proposal cannot omit the weekday');
 select throws_ok($$select pg_temp.propose('blank schedule status','change_admin_class','a5320000-0000-4000-8000-000000000054',(
   select jsonb_set(properties,'{schedule,status}','""') from public.admin_agent_write_proposals
   where thread_id=md5('class late charge')::uuid
@@ -823,6 +837,17 @@ select is((select count(*) from public.sessions_staff a join public.sessions s o
   2::bigint,'the ordinary trigger retains both live assignments covered by the second interval');
 select is((select count(*) from public.sessions_staff a where a.staff_id='00000000-0000-0000-0000-000000000011'
   and a.session_id='a5320000-0000-4000-8000-000000000087'),1::bigint,'retired coverage is preserved');
+
+insert into public.sessions(id,type,class_id,subject_id,start_at,end_at,status,calendar_tombstone_until)
+select 'a5320000-0000-4000-8000-000000000093','CLASS',c.id,c.subject_id,
+  (current_date+63)::timestamptz,(current_date+63)::timestamptz+interval '1 hour','INACTIVE',now()+interval '50 days'
+from public.classes c where c.id='a5320000-0000-4000-8000-000000000084';
+select ok(pg_temp.propose('Staff assignment without cancellation tombstones','add_admin_class_staff','a5320000-0000-4000-8000-000000000084',
+  jsonb_build_object('staff_id','a5320000-0000-4000-8000-000000000001','effective_date',current_date+55)) is not null,
+  'review Class coverage without canceled calendar occurrences');
+select is(pg_temp.decide('Staff assignment without cancellation tombstones'),'applied','the ordinary Staff placement completes');
+select is((select count(*) from public.sessions_staff where session_id='a5320000-0000-4000-8000-000000000093'),
+  0::bigint,'canceled Sessions cannot gain coverage');
 
 insert into public.sessions(id,type,class_id,subject_id,start_at,end_at,status)
 select 'a5320000-0000-4000-8000-000000000090','CLASS',c.id,c.subject_id,now()-interval '2 days 1 hour',now()-interval '2 days','ACTIVE'

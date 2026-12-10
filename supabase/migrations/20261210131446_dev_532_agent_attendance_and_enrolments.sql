@@ -435,7 +435,7 @@ BEGIN
     FOR v_assignment IN
       SELECT ss.* FROM public.sessions_students ss
       JOIN public.sessions s ON s.id=ss.session_id
-      WHERE ss.student_id=NEW.student_id AND s.class_id=NEW.class_id
+      WHERE ss.student_id=NEW.student_id AND s.class_id=NEW.class_id AND s.deleted_at IS NULL
         AND ss.enrolment_absence_snapshot->>'enrolment_id'=NEW.id::text
         AND s.start_at >= GREATEST(NEW.enrolled_at,OLD.unenrolled_at)
         AND (NEW.unenrolled_at IS NULL OR s.start_at < NEW.unenrolled_at)
