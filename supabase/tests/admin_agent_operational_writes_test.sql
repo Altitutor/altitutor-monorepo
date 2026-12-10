@@ -1535,9 +1535,11 @@ select is((select count(*) from public.vtutor_class_detail where class_id='a5320
   1::bigint,'the held correction preserves current Tutor access');
 
 reset role;
+insert into public.subjects(id,name)
+values ('a5320000-0000-4000-8000-000000000167','Fictional date-bound Course');
 insert into public.classes(id,subject_id,day_of_week,start_time,end_time,status,session_type,session_start_date,session_end_date)
-select 'a5320000-0000-4000-8000-000000000160',subject_id,1,'10:00','11:00','ACTIVE','CLASS',current_date-1,current_date+2
-from public.classes where id='20000000-0000-0000-0000-000000000001';
+values ('a5320000-0000-4000-8000-000000000160',
+  'a5320000-0000-4000-8000-000000000167',1,'10:00','11:00','ACTIVE','CLASS',current_date-1,current_date+2);
 insert into public.classes_students(id,class_id,student_id,enrolled_at,unenrolled_at,enrolled_by)
 values ('a5320000-0000-4000-8000-000000000161','a5320000-0000-4000-8000-000000000160',
   '10000000-0000-0000-0000-000000000001',now()+interval '1 day',null,'00000000-0000-0000-0000-000000000001'),
@@ -1549,11 +1551,15 @@ select is((select count(*) from public.vstudent_class_detail where class_id='a53
   0::bigint,'the Student cannot view Class Details before the effective start');
 select is((select count(*) from public.vstudent_classes where class_id='a5320000-0000-4000-8000-000000000160'),
   0::bigint,'future Class membership does not appear before its effective start');
+select is((select count(*) from public.vstudent_my_subject_access where subject_id='a5320000-0000-4000-8000-000000000167'),
+  0::bigint,'A future Class grants no Subject resources before its effective start');
 set local request.jwt.claims = '{"sub":"10000000-0000-0000-0000-000000000002","role":"authenticated"}';
 select is((select count(*) from public.vstudent_class_detail where class_id='a5320000-0000-4000-8000-000000000160'),
   1::bigint,'the other Student retains Class Details until their scheduled end');
 select is((select enrollment_status from public.vstudent_classes where class_id='a5320000-0000-4000-8000-000000000160'),
   'ACTIVE','a future end preserves the current Class listing');
+select is((select count(*) from public.vstudent_my_subject_access where subject_id='a5320000-0000-4000-8000-000000000167'),
+  1::bigint,'Subject resource access remains through a scheduled end');
 select is((select json_array_length(students) from public.vstudent_class_detail where class_id='a5320000-0000-4000-8000-000000000160'),
   1,'the visible peer roster excludes a Student before their start');
 reset role;
@@ -1566,11 +1572,15 @@ set local role authenticated;
 set local request.jwt.claims = '{"sub":"10000000-0000-0000-0000-000000000001","role":"authenticated"}';
 select is((select count(*) from public.vstudent_class_detail where class_id='a5320000-0000-4000-8000-000000000160'),
   1::bigint,'the Student gains Class Detail access at the effective start');
+select is((select count(*) from public.vstudent_my_subject_access where subject_id='a5320000-0000-4000-8000-000000000167'),
+  1::bigint,'Subject resources become visible at the effective start');
 select is((select json_array_length(students) from public.vstudent_class_detail where class_id='a5320000-0000-4000-8000-000000000160'),
   1,'the visible roster excludes the other Student at their effective end');
 set local request.jwt.claims = '{"sub":"10000000-0000-0000-0000-000000000002","role":"authenticated"}';
 select is((select count(*) from public.vstudent_class_detail where class_id='a5320000-0000-4000-8000-000000000160'),
   0::bigint,'the Student loses Class Detail access at their effective end');
+select is((select count(*) from public.vstudent_my_subject_access where subject_id='a5320000-0000-4000-8000-000000000167'),
+  0::bigint,'The prior Class no longer grants Subject resources at the effective end');
 select is((select enrollment_status from public.vstudent_classes where class_id='a5320000-0000-4000-8000-000000000160'),
   'INACTIVE','the prior Class remains historical at the effective end');
 
@@ -1588,16 +1598,106 @@ select jsonb_build_object('contactId',contact_id,'studentId','a5320000-0000-4000
 from public.conversations where id='a5320000-0000-4000-8000-000000000164';
 grant select on draft_recipient_fixture to authenticated;
 set local role authenticated;
-select ok((select public.queue_admin_agent_draft_text(recipient,message) is not null from draft_recipient_fixture),
+select ok((select public.queue_admin_agent_draft_text(recipient,message,'00000000-0000-0000-0000-000000000001') is not null from draft_recipient_fixture),
   'the native queue confirms a draft whose recipient still matches');
+select throws_ok($$select public.queue_admin_agent_draft_text(recipient,message,'00000000-0000-0000-0000-000000000002')
+  from draft_recipient_fixture$$,'42501','Active AdminWeb Staff required','a different actor cannot submit the reviewed draft');
+select is((select public.queue_admin_agent_draft_text(recipient,message,'00000000-0000-0000-0000-000000000001',
+    now()+interval '1 day','a5320000-0000-4000-8000-000000000168') from draft_recipient_fixture),
+  'a5320000-0000-4000-8000-000000000168'::uuid,'the reviewed contact identity persists on a scheduled draft');
+select is((select admin_agent_draft_recipient->>'studentId' from public.messages
+  where id='a5320000-0000-4000-8000-000000000168'),'a5320000-0000-4000-8000-000000000163',
+  'the scheduled text stores its exact linked Student');
 reset role;
 update public.students set phone='+61491570199' where id='a5320000-0000-4000-8000-000000000163';
 set local role authenticated;
-select throws_ok($$select public.queue_admin_agent_draft_text(recipient,message) from draft_recipient_fixture$$,
+select throws_ok($$select public.queue_admin_agent_draft_text(recipient,message,'00000000-0000-0000-0000-000000000001') from draft_recipient_fixture$$,
   'PT409','The recipient changed. Ask Alti Agent to prepare a fresh draft.','the same old address cannot receive a draft after its owner detaches');
-select throws_ok($$select public.queue_admin_agent_draft_text(recipient,message,now()+interval '1 day') from draft_recipient_fixture$$,
+select throws_ok($$select public.queue_admin_agent_draft_text(recipient,message,'00000000-0000-0000-0000-000000000001',now()+interval '1 day') from draft_recipient_fixture$$,
   'PT409','The recipient changed. Ask Alti Agent to prepare a fresh draft.','the scheduler also rejects the previously linked recipient');
 select is((select count(*) from public.messages where conversation_id='a5320000-0000-4000-8000-000000000164'),
-  1::bigint,'the stale draft attempts add no queued or scheduled rows');
+  2::bigint,'the stale draft attempts add no queued or scheduled rows');
+reset role;
+set local role service_role;
+set local request.jwt.claims = '{"role":"service_role"}';
+select throws_ok($$select public.claim_automation_message_send('a5320000-0000-4000-8000-000000000168','+61491570198')$$,
+  'P0001','The reviewed recipient changed or opted out. Review the recipient before sending.',
+  'Twilio dispatch rejects old linked identity even though the address still exists');
+reset role;
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}';
+select is((select count(*) from public.search_admin_agent_published_skills('{}',0)),0::bigint,
+  'a skill search without meaningful terms exposes no procedure');
+
+select ok(pg_temp.propose('review new phone before lead appears','change_admin_parent',
+  (select result_id from public.admin_agent_write_proposals where thread_id=md5('parent create')::uuid),
+  '{"profile":{"phone":"+61491570197"}}') is not null,'review the new phone with no existing Messages contact');
+insert into public.contacts(id,phone_e164,contact_type)
+values ('a5320000-0000-4000-8000-000000000169','+61491570197','LEAD');
+select is(pg_temp.decide('review new phone before lead appears'),'failed','a new lead invalidates the old contact review');
+select is((select parent_id from public.contacts where id='a5320000-0000-4000-8000-000000000169'),
+  null::uuid,'the stale proposal does not claim the lead');
+select ok(pg_temp.propose('review exact phone lead','change_admin_parent',
+  (select result_id from public.admin_agent_write_proposals where thread_id=md5('parent create')::uuid),
+  '{"profile":{"phone":"+61491570197"}}') is not null,'an explicit fresh review can link the known lead');
+select is(domain_review#>>'{phoneContact,contactId}','a5320000-0000-4000-8000-000000000169',
+  'the fresh review identifies the exact Messages contact whose history will be linked')
+from public.admin_agent_write_proposals where thread_id=md5('review exact phone lead')::uuid;
+select is(pg_temp.decide('review exact phone lead'),'applied','link only the reviewed lead contact');
+
+reset role;
+insert into public.sessions(id,type,subject_id,start_at,end_at,status)
+values ('a5320000-0000-4000-8000-000000000170','DRAFTING','a5320000-0000-4000-8000-000000000167',
+  now()+interval '22 days',now()+interval '22 days 1 hour','ACTIVE');
+insert into public.sessions_staff(session_id,staff_id,type) values
+ ('a5320000-0000-4000-8000-000000000170','00000000-0000-0000-0000-000000000010','MAIN_TUTOR'),
+ ('a5320000-0000-4000-8000-000000000170','00000000-0000-0000-0000-000000000011','MAIN_TUTOR');
+set local role authenticated;
+select ok(pg_temp.propose('review remaining Session Staff','remove_admin_session_staff','a5320000-0000-4000-8000-000000000170',
+  '{"person_id":"00000000-0000-0000-0000-000000000010"}') is not null,'review removal with another Staff member still assigned');
+select is(jsonb_array_length(domain_review->'remainingStaffCoverage'),1,'the approval names the remaining Staff coverage')
+from public.admin_agent_write_proposals where thread_id=md5('review remaining Session Staff')::uuid;
+delete from public.sessions_staff where session_id='a5320000-0000-4000-8000-000000000170'
+  and staff_id='00000000-0000-0000-0000-000000000011';
+select is(pg_temp.decide('review remaining Session Staff'),'failed','removing the other Staff member invalidates the review');
+select is((select staff_id from public.sessions_staff where session_id='a5320000-0000-4000-8000-000000000170'),
+  '00000000-0000-0000-0000-000000000010'::uuid,'the stale review leaves the last Staff member assigned');
+
+reset role;
+insert into public.classes_staff(id,class_id,staff_id,assigned_at)
+values ('a5320000-0000-4000-8000-000000000171','a5320000-0000-4000-8000-000000000054',
+  '00000000-0000-0000-0000-000000000012',now()+interval '1 day');
+set local role authenticated;
+select throws_ok($$select pg_temp.propose('new slot under future Staff','change_admin_class','a5320000-0000-4000-8000-000000000054',(
+  select jsonb_set(properties,'{schedule,custom_sessions}',(properties#>'{schedule,custom_sessions}') ||
+    jsonb_build_array(jsonb_build_object('id','a5320000-0000-4000-8000-000000000172',
+      'date',current_date+29,'start_time','15:00','end_time','16:00','room','Fictional private room')))
+  from public.admin_agent_write_proposals where thread_id=md5('custom schedule')::uuid
+))$$,'PT422',null,'a new slot cannot materialize Session access under a future staffing interval');
+select is((select count(*) from public.sessions where class_id='a5320000-0000-4000-8000-000000000054'
+  and (start_at at time zone 'Australia/Adelaide')::date=current_date+29),
+  0::bigint,'a held timetable adds no occurrence or Session access');
+
+reset role;
+insert into public.classes_students(id,class_id,student_id,enrolled_at,enrolled_by)
+values ('a5320000-0000-4000-8000-000000000173','a5320000-0000-4000-8000-000000000160',
+  '10000000-0000-0000-0000-000000000010',now()-interval '1 day','00000000-0000-0000-0000-000000000001');
+insert into public.sessions(id,type,class_id,subject_id,start_at,end_at,status)
+values ('a5320000-0000-4000-8000-000000000174','CLASS','a5320000-0000-4000-8000-000000000160',
+  'a5320000-0000-4000-8000-000000000167',now()+interval '2 days',now()+interval '2 days 1 hour','ACTIVE');
+insert into public.sessions_students(id,session_id,student_id)
+values ('a5320000-0000-4000-8000-000000000175','a5320000-0000-4000-8000-000000000174','10000000-0000-0000-0000-000000000010');
+select public.enqueue_session_billing_adjustment('a5320000-0000-4000-8000-000000000175',
+  '00000000-0000-0000-0000-000000000001','late_enrolment','Fictional enrolment-end queue');
+set local role authenticated;
+select ok(pg_temp.propose('end enrolment supersedes pending charge','unenrol_admin_student','a5320000-0000-4000-8000-000000000160',
+  jsonb_build_object('student_id','10000000-0000-0000-0000-000000000010','enrolment_id','a5320000-0000-4000-8000-000000000173',
+    'effective_date',(now() at time zone 'Australia/Adelaide')::date+1,'reason','Fictional fixture')) is not null,
+  'review ending an enrolment with an existing queued charge');
+select is(pg_temp.decide('end enrolment supersedes pending charge'),'applied','apply the reviewed enrolment end');
+select ok(domain_result->'supersededBillingAdjustmentIds' ? a.id::text and not (domain_result->'billingAdjustmentIds' ? a.id::text)
+  and a.status='superseded','save the superseded charge in the receipt without scheduling it again')
+from public.admin_agent_write_proposals p cross join public.session_billing_adjustments a
+where p.thread_id=md5('end enrolment supersedes pending charge')::uuid and a.sessions_students_id='a5320000-0000-4000-8000-000000000175';
 select * from finish();
 rollback;

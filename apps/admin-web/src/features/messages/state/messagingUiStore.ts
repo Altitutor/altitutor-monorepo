@@ -13,6 +13,7 @@ export type DraftRouting = {
   senderId: string;
   destinationAddress: string | null;
   recipient?: AgentDraftRecipient;
+  agentActor?: string;
 };
 
 type MessagingListFilters = {
@@ -106,15 +107,18 @@ export const useMessagingUiStore = create<MessagingUiState>()(
             (!routing || (routing.senderId === previous?.senderId &&
               routing.destinationAddress === previous?.destinationAddress))) return state;
           const draftRouting = { ...state.draftRouting };
-          if (!text.trim() && !previous?.recipient) delete draftRouting[key];
-          else if (routing) draftRouting[key] = { ...routing, ...(previous?.recipient && { recipient: previous.recipient }) };
+          if (!text.trim() && !previous?.agentActor) delete draftRouting[key];
+          else if (routing) draftRouting[key] = {
+            ...routing,
+            ...(previous?.agentActor && { agentActor: previous.agentActor, recipient: previous.recipient }),
+          };
           return { drafts: { ...state.drafts, [key]: text }, draftRouting };
         }),
       importAgentDraft: (key, actor, text, routing) =>
         set((state) => {
           const scoped = actorDraftKey(key, actor);
           const drafts = { ...state.drafts, [scoped]: text };
-          const draftRouting = { ...state.draftRouting, [scoped]: routing };
+          const draftRouting = { ...state.draftRouting, [scoped]: { ...routing, agentActor: actor } };
           delete drafts[key];
           delete draftRouting[key];
           return { drafts, draftRouting };

@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(35);
+SELECT plan(39);
 
 -- The local API seed grants more table access than production. Match production
 -- for this test transaction to exercise the authenticated cancellation.
@@ -142,6 +142,32 @@ SELECT is((SELECT status FROM public.imessage_commands WHERE id = current_settin
   'failed', 'A changed recipient makes the command terminal rather than silently retrying');
 SELECT is((SELECT status FROM public.messages WHERE id = 'f9600000-0000-4000-8000-000000000006'),
   'FAILED', 'The original scheduled message records the delivery failure');
+
+-- The address stays the same while its linked owner changes.
+SET LOCAL ROLE authenticated;
+SET LOCAL request.jwt.claims = '{"role":"authenticated","sub":"00000000-0000-0000-0000-000000000001"}';
+SELECT is(public.queue_admin_agent_draft_text(
+  '{"contactId":"f9600000-0000-4000-8000-000000000001","studentId":null,"parentId":null,"staffId":null}',
+  '{"conversation_id":"f9600000-0000-4000-8000-000000000004","body":"Reviewed scheduled draft","from_number_e164":"+61400996903","to_number_e164":"+61400996901"}',
+  '00000000-0000-0000-0000-000000000001',now()+interval '1 hour','f9600000-0000-4000-8000-000000000012'
+), 'f9600000-0000-4000-8000-000000000012'::uuid, 'Save a fictional scheduled draft with its lead identity');
+RESET ROLE;
+UPDATE public.messages SET scheduled_at=now()-interval '1 minute',status='SENDING'
+  WHERE id='f9600000-0000-4000-8000-000000000012';
+SELECT set_config('scheduled_text_test.agent_command',
+  (public.ensure_imessage_send_command('f9600000-0000-4000-8000-000000000012')).id::text,true);
+INSERT INTO public.students(id,first_name,last_name,status)
+VALUES ('f9600000-0000-4000-8000-000000000013','Fictional','Scheduled Draft Student','ACTIVE');
+UPDATE public.contacts SET student_id='f9600000-0000-4000-8000-000000000013',contact_type='STUDENT'
+  WHERE id='f9600000-0000-4000-8000-000000000001';
+SELECT is((SELECT count(*) FROM public.claim_imessage_commands('scheduled-text-test',100) AS item
+  WHERE item->>'id'=current_setting('scheduled_text_test.agent_command')),
+  0::bigint, 'The connector receives no claim after the same address is linked to someone else');
+SELECT is((SELECT status FROM public.imessage_commands WHERE id=current_setting('scheduled_text_test.agent_command')::uuid),
+  'failed','The changed linked identity terminally rejects the connector command');
+SELECT is((SELECT status FROM public.messages WHERE id='f9600000-0000-4000-8000-000000000012'),
+  'FAILED','The rejected draft has an observable delivery failure');
+UPDATE public.contacts SET student_id=null,contact_type='OTHER' WHERE id='f9600000-0000-4000-8000-000000000001';
 
 INSERT INTO public.messages (id, conversation_id, direction, status, body, from_number_e164, to_number_e164, scheduled_at)
 VALUES ('f9600000-0000-4000-8000-000000000007', 'f9600000-0000-4000-8000-000000000004',

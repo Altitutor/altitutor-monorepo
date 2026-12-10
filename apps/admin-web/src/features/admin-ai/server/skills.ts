@@ -10,7 +10,7 @@ type AdminClient = NonNullable<Awaited<ReturnType<typeof getAdminAiClient>>>;
 
 const pageSize = 20;
 const skillSearch = z.object({
-  terms: z.array(z.string().trim().min(2).max(80)).max(8),
+  terms: z.array(z.string().trim().min(2).max(80)).min(1).max(8),
   offset: z.int().min(0).max(100000).default(0),
 });
 

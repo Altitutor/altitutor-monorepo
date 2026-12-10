@@ -65,7 +65,7 @@ test('keeps an imported draft and its routing with its actor across account chan
   useMessagingUiStore.getState().importAgentDraft(key, 'first-actor', 'Private draft', route);
   const { result } = renderHook(() => usePersistedConversationDraft(key));
   expect(result.current.draft).toBe('Private draft');
-  expect(result.current.routing).toEqual(route);
+  expect(result.current.routing).toEqual({ ...route, agentActor: 'first-actor' });
   act(() => result.current.onDraftChange('Private edited draft', {
     senderId: route.senderId, destinationAddress: route.destinationAddress,
   }));
@@ -78,7 +78,7 @@ test('keeps an imported draft and its routing with its actor across account chan
 
   act(() => signIn('first-actor'));
   expect(result.current.draft).toBe('Private edited draft');
-  expect(result.current.routing).toEqual(route);
+  expect(result.current.routing).toEqual({ ...route, agentActor: 'first-actor' });
   act(() => result.current.onDraftClear());
 
   act(() => signIn('second-actor'));

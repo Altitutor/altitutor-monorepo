@@ -5,6 +5,9 @@ returns void language plpgsql set search_path = '' as $$
 declare
   owner_label text;
   owner_id uuid;
+  applied_contact_id uuid;
+  agent_write boolean := coalesce(current_setting('app.admin_agent_write',true)='true',false);
+  expected_contact_id uuid := nullif(current_setting('app.admin_agent_reviewed_phone_contact',true),'')::uuid;
 begin
   if p_phone_changed then
     update public.contacts
@@ -32,11 +35,18 @@ begin
   where contacts.retired_at is null
     and (contacts.student_id is null or contacts.student_id = excluded.student_id)
     and (contacts.parent_id is null or contacts.parent_id = excluded.parent_id)
-    and (contacts.staff_id is null or contacts.staff_id = excluded.staff_id);
-  if found then return; end if;
+    and (contacts.staff_id is null or contacts.staff_id = excluded.staff_id)
+    and (not agent_write or contacts.id=expected_contact_id)
+  returning contacts.id into applied_contact_id;
+  if found then
+    if agent_write and expected_contact_id is not null and applied_contact_id is distinct from expected_contact_id then
+      raise exception 'The Messages contact changed. Request a fresh proposal.' using errcode='PT409';
+    end if;
+    return;
+  end if;
 
-  if current_setting('app.admin_agent_write', true) = 'true' then
-    raise exception 'This phone now belongs to another profile. Request a fresh proposal.' using errcode = 'PT422';
+  if agent_write then
+    raise exception 'The Messages contact changed. Request a fresh proposal.' using errcode = 'PT409';
   end if;
   select case
     when student_id is not null then case when p_kind = 'STUDENT' then 'another student' else 'a student' end

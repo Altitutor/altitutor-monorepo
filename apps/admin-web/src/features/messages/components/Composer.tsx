@@ -383,8 +383,8 @@ export function Composer({
 
     sendingRef.current = true;
 
-    const reviewedRecipient = savedDraftRouting?.recipient;
-    if (!reviewedRecipient) {
+    const draftActor = savedDraftRouting?.agentActor;
+    if (!draftActor) {
       if (onDraftClear) onDraftClear();
       else setText('');
     }
@@ -406,11 +406,12 @@ export function Composer({
         linkCopyBody,
         selectedSenderId,
         destinationAddress: address,
-        draftRecipient: reviewedRecipient,
+        draftRecipient: savedDraftRouting?.recipient,
+        draftActor,
         attachments: uploaded,
       });
 
-      if (reviewedRecipient) onDraftClear?.();
+      if (draftActor) onDraftClear?.();
       // Keep the same scheduled IDs until a successful response is observed.
       scheduledRequest.current = null;
       clearAll();
@@ -429,7 +430,7 @@ export function Composer({
       onQueued?.();
     } catch (e) {
       console.error(e);
-      if (!reviewedRecipient) setText(body);
+      if (!draftActor) setText(body);
       const recipientChanged = e instanceof Error && e.message === 'The recipient changed. Ask Alti Agent to prepare a fresh draft.';
       const destinationChanged = e instanceof Error && e.message === 'Selected destination is not available for this contact and sender';
       toast({

@@ -26,6 +26,12 @@ interface AssignStaffWeekCalendarProps {
   selectedStaff?: Tables<'staff'>[];
 }
 
+function isInStaffingPreview(start: Date, assignmentDate: string, now: Date) {
+  return assignmentDate === adelaideCalendarDate(now)
+    ? start >= now
+    : assignmentDate !== '' && adelaideCalendarDate(start) >= assignmentDate;
+}
+
 export function AssignStaffWeekCalendar({
   context,
   assignmentDate,
@@ -43,6 +49,7 @@ export function AssignStaffWeekCalendar({
   }, [assignmentDate]);
 
   const [weekAnchor, setWeekAnchor] = useState<Date>(assignmentDateObj);
+  const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
     setWeekAnchor(assignmentDateObj);
@@ -62,6 +69,17 @@ export function AssignStaffWeekCalendar({
     includeInactive: false,
   });
 
+  useEffect(() => {
+    const starts = [...(data?.sessions ?? []), ...upcomingSessions];
+    const nowMs = now.getTime();
+    const nextChange = starts.reduce((delay, session) => {
+      const startsAt = Date.parse(session.start_at ?? '');
+      return startsAt > nowMs ? Math.min(delay, startsAt - nowMs + 1) : delay;
+    }, 60_000);
+    const timer = window.setTimeout(() => setNow(new Date()), Math.max(0, nowMs + nextChange - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [data?.sessions, now, upcomingSessions]);
+
   const allSessions = useMemo(() => {
     const existing = (data?.sessions as Tables<'sessions'>[] | undefined) ?? [];
     const sessions = existing.map((session) => ({ ...session, isPotential: false }));
@@ -69,14 +87,15 @@ export function AssignStaffWeekCalendar({
       const existingIds = new Set(existing.map((session) => session.id));
       for (const session of upcomingSessions) {
         if (!session.start_at || existingIds.has(session.id)) continue;
-        const date = adelaideCalendarDate(new Date(session.start_at));
-        if (date >= assignmentDate && date >= rangeStartStr && date <= rangeEndStr) {
+        const start = new Date(session.start_at);
+        const date = adelaideCalendarDate(start);
+        if (date >= rangeStartStr && date <= rangeEndStr && isInStaffingPreview(start, assignmentDate, now)) {
           sessions.push({ ...session, isPotential: true });
         }
       }
     }
     return sessions;
-  }, [data?.sessions, context, assignmentDate, upcomingSessions, rangeStartStr, rangeEndStr]);
+  }, [data?.sessions, context, assignmentDate, upcomingSessions, rangeStartStr, rangeEndStr, now]);
 
   const { firstHour: startHour, slots } = useMemo(
     () => sessionCalendarHours(allSessions),
@@ -99,7 +118,6 @@ export function AssignStaffWeekCalendar({
   };
 
   const days = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
-  const now = new Date();
   const todayDayIndex = days.findIndex((d) => isSameDay(d, now));
   const currentMinutesFromStart = now.getHours() * 60 + now.getMinutes() - startHour * 60;
   const showTodayIndicator =
@@ -234,10 +252,7 @@ export function AssignStaffWeekCalendar({
                             let sessionStaff: Array<Tables<'staff'> & { planned_absence?: boolean; is_swapped_in?: boolean }> =
                               (data?.sessionStaff?.[s.id] as Array<Tables<'staff'> & { planned_absence?: boolean; is_swapped_in?: boolean }>) || [];
 
-                            const isAfterAssignment = assignmentDate &&
-                              (assignmentDate === adelaideCalendarDate(now)
-                                ? Date.parse(s.start_at) >= now.getTime()
-                                : adelaideCalendarDate(new Date(s.start_at)) >= assignmentDate);
+                            const isAfterAssignment = isInStaffingPreview(new Date(s.start_at), assignmentDate, now);
 
                             if (context === 'class' && selectedStaff?.length && isAfterAssignment) {
                               const existingIds = new Set(sessionStaff.map((st) => st.id));

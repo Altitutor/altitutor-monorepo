@@ -937,18 +937,18 @@ begin
       end if;
       result := public.save_student_absence_decisions(operations, actor, p_properties->>'reasonCategory', null);
       adjustment_ids := array(select value::uuid from jsonb_array_elements_text(result->'billing_adjustment_ids'));
-      superseded_adjustment_ids := array(
-        select distinct a.id
-        from jsonb_array_elements(p_review->'affectedSessions') reviewed
-        cross join lateral jsonb_array_elements(reviewed#>'{originalBilling,existingAdjustments}') receipt
-        join public.session_billing_adjustments a on a.id=(receipt->>'id')::uuid
-          and a.sessions_students_id=(reviewed->>'assignment')::uuid
-        where receipt->>'status' in ('pending','retryable') and a.status='superseded'
-        order by a.id
-      );
     else
       raise exception 'Unknown attendance operation' using errcode = '22023';
   end case;
+  if p_tool in ('unenrol_admin_student','log_admin_student_absence') then
+    select coalesce(array_agg(distinct a.id order by a.id),'{}') into superseded_adjustment_ids
+    from jsonb_array_elements(p_review->'affectedSessions') reviewed
+    cross join lateral jsonb_array_elements(case p_tool when 'unenrol_admin_student'
+      then reviewed#>'{billing,existingAdjustments}' else reviewed#>'{originalBilling,existingAdjustments}' end) receipt
+    join public.session_billing_adjustments a on a.id=(receipt->>'id')::uuid
+      and a.sessions_students_id=(reviewed->>'assignment')::uuid
+    where receipt->>'status' in ('pending','retryable') and a.status='superseded';
+  end if;
   if result is not null and result->'success' is distinct from 'true'::jsonb then
     raise exception using message = coalesce(result->>'error', 'The attendance change could not be applied.'), errcode = 'PT422';
   end if;
@@ -958,6 +958,8 @@ begin
     'supersededBillingAdjustmentIds', superseded_adjustment_ids,
     'billing', case when p_tool = 'log_admin_staff_absence' then 'Staffing saved. Pay follows payroll and recorded attendance.'
       when p_tool = 'enrol_admin_student' and cardinality(adjustment_ids) = 0 then 'Enrolment saved. Future Session eligibility follows billing policy.'
+      when cardinality(adjustment_ids) = 0 and cardinality(superseded_adjustment_ids) > 0
+        then 'Saved. Previously queued billing adjustments were superseded.'
       when cardinality(adjustment_ids) = 0 then 'Saved. No invoice adjustment required.'
       else 'Saved. Billing adjustments queued.' end);
 end;

@@ -35,7 +35,8 @@ declare
   routing jsonb;
   name text;
   normalized_phone text;
-  conflicting_contact public.contacts;
+  phone_contact public.contacts;
+  phone_effect jsonb;
 begin
   if target_table is null then raise exception 'Unknown profile' using errcode = '22023'; end if;
   allowed := allowed || phone_key;
@@ -61,19 +62,23 @@ begin
     end if;
     fields := fields || jsonb_build_object(phone_key, normalized_phone);
     if normalized_phone is not null then
-      select * into conflicting_contact from public.contacts c where c.phone_e164=normalized_phone
-        and c.retired_at is null and (
-          (c.student_id is not null and (target_table <> 'students' or c.student_id is distinct from p_id))
-          or (c.parent_id is not null and (target_table <> 'parents' or c.parent_id is distinct from p_id))
-          or (c.staff_id is not null and (target_table <> 'staff' or c.staff_id is distinct from p_id))
-        ) limit 1 for share;
-      if found then
-        raise exception using message = format('This phone belongs to another profile. Review /%s/%s.',
-          case when conflicting_contact.student_id is not null then 'students'
-            when conflicting_contact.parent_id is not null then 'parents' else 'staff' end,
-          coalesce(conflicting_contact.student_id,conflicting_contact.parent_id,conflicting_contact.staff_id)),
-          errcode = 'PT422';
+      select * into phone_contact from public.contacts c where c.phone_e164=normalized_phone for share;
+      if found and phone_contact.retired_at is not null then
+        raise exception 'This phone is reserved by a retired Messages contact. Review it in Messages.' using errcode='PT422';
       end if;
+      if (phone_contact.student_id is not null and (target_table <> 'students' or phone_contact.student_id is distinct from p_id))
+        or (phone_contact.parent_id is not null and (target_table <> 'parents' or phone_contact.parent_id is distinct from p_id))
+        or (phone_contact.staff_id is not null and (target_table <> 'staff' or phone_contact.staff_id is distinct from p_id)) then
+        raise exception using message = format('This phone belongs to another profile. Review /%s/%s.',
+          case when phone_contact.student_id is not null then 'students'
+            when phone_contact.parent_id is not null then 'parents' else 'staff' end,
+          coalesce(phone_contact.student_id,phone_contact.parent_id,phone_contact.staff_id)), errcode='PT422';
+      end if;
+      phone_effect := jsonb_build_object('contactId',phone_contact.id, 'contactType',phone_contact.contact_type,
+        'effect',case when phone_contact.id is null then 'Create a Messages contact for this phone.'
+          when coalesce(phone_contact.student_id,phone_contact.parent_id,phone_contact.staff_id) is null
+            then 'Link the existing Messages contact and its conversation history to this profile.'
+          else 'Keep the existing phone and Messages contact linked to this profile.' end);
     end if;
   end if;
   if not creating then
@@ -134,7 +139,7 @@ begin
   name := concat_ws(' ', proposed_record->>'first_name', proposed_record->>'last_name');
   return jsonb_strip_nulls(jsonb_build_object('title', name,
     'href', case when p_id is not null then '/' || target_table || '/' || p_id end,
-    'recordVersion', current_record->'updated_at', 'futureInvoiceRecipients', routing,
+    'recordVersion', current_record->'updated_at', 'futureInvoiceRecipients', routing, 'phoneContact',phone_effect,
     'role', case when creating and target_table = 'staff' then 'TUTOR' end,
     'status', case when creating and target_table='staff' then 'ACTIVE'
       when creating and target_table='students' then 'TRIAL' end))
@@ -143,7 +148,7 @@ end;
 $$;
 revoke all on function private.admin_agent_profile_review(text,uuid,jsonb,boolean) from public, anon, authenticated, service_role;
 
-create function private.apply_admin_agent_profile(p_request uuid, p_tool text, p_id uuid, p_properties jsonb)
+create function private.apply_admin_agent_profile(p_request uuid, p_tool text, p_id uuid, p_properties jsonb, p_review jsonb)
 returns jsonb language plpgsql set search_path = '' as $$
 declare
   target_table text := private.admin_agent_profile_table(p_tool);
@@ -151,7 +156,9 @@ declare
   assignments text;
   columns text;
   result_id uuid := coalesce(p_id,p_request);
+  previous_contact text := current_setting('app.admin_agent_reviewed_phone_contact',true);
 begin
+  perform set_config('app.admin_agent_reviewed_phone_contact',coalesce(p_review#>>'{phoneContact,contactId}',''),true);
   -- The same base-table mutations back the ordinary AdminWeb profile forms.
   -- Use their normal defaults and triggers, with only the reviewed fields.
   if p_id is null then
@@ -170,10 +177,11 @@ begin
     execute format('update public.%I set %s from jsonb_populate_record(null::public.%I, $1) patch where %I.id = $2',
       target_table, assignments, target_table, target_table) using fields, result_id;
   end if;
+  perform set_config('app.admin_agent_reviewed_phone_contact',coalesce(previous_contact,''),true);
   return jsonb_build_object('record', jsonb_build_object('id',result_id), 'href','/' || target_table || '/' || result_id);
 end;
 $$;
-revoke all on function private.apply_admin_agent_profile(uuid,text,uuid,jsonb) from public, anon, authenticated, service_role;
+revoke all on function private.apply_admin_agent_profile(uuid,text,uuid,jsonb,jsonb) from public, anon, authenticated, service_role;
 
 create function private.admin_agent_parent_relationship_review(p_tool text, p_parent uuid, p_properties jsonb)
 returns jsonb language plpgsql set search_path = '' as $$
@@ -806,6 +814,19 @@ begin
         then prior_session.billing_type else proposed_billing end
     )) proposed_session;
 
+  -- Existing future Class coverage can still be materialized by a timetable save.
+  -- Hold new Session grants from those intervals at the same staffing boundary.
+  if exists (
+    select 1 from jsonb_array_elements(occurrences) occurrence
+    join public.classes_staff a on a.class_id=existing.id
+      and a.assigned_at > now() and a.assigned_at <= (occurrence->>'placementAt')::timestamptz
+      and (a.unassigned_at is null or a.unassigned_at > (occurrence->>'placementAt')::timestamptz)
+    where not exists (select 1 from public.sessions_staff s where s.session_id=(occurrence->>'session')::uuid
+      and s.staff_id=a.staff_id)
+  ) then
+    raise exception using message = format('This timetable would extend Session access before scheduled Staff coverage starts. Review the Class staffing at /classes/%s.',existing.id), errcode='PT422';
+  end if;
+
   -- A timetable can move a booking by cancelling and recreating its occurrence.
   -- Require enough same-day, same-charge placements to replace each cancelled booking.
   with cancelled as (
@@ -1379,8 +1400,17 @@ begin
       or exists (select 1 from public.tutor_logs tl join public.tutor_logs_staff_attendance a on a.tutor_log_id = tl.id
         where tl.session_id = session.id and a.staff_id = participant)
     ) then raise exception using message = format('Use Staff in Session Details at /sessions/%s for this protected assignment.', session.id), errcode = 'PT422'; end if;
+    if not adding then
+      perform 1 from public.sessions_staff a where a.session_id=session.id and a.staff_id<>participant
+        order by a.id for share;
+      select coalesce(jsonb_agg(jsonb_build_object('assignment',a.id,'name',concat_ws(' ',s.first_name,s.last_name),
+        'role',a.type,'plannedAbsence',a.planned_absence) order by a.id),'[]') into roster
+      from public.sessions_staff a join public.staff s on s.id=a.staff_id
+      where a.session_id=session.id and a.staff_id<>participant;
+    end if;
     review := jsonb_build_object('staff',concat_ws(' ',person.first_name,person.last_name), 'assignment',staff_assignment.id,
       'existingRole',staff_assignment.type,'alreadyCurrent',(staff_assignment.id is not null) = adding,
+      'remainingStaffCoverage',roster,
       'notifications',case when (staff_assignment.id is not null) <> adding
         then 'Normal in-app and mobile push assignment notifications may be sent to this Staff member.' end,
       'coverage',case when adding then 'Add this Staff member when no assignment exists.' else 'Remove only this Staff assignment.' end);
@@ -1537,7 +1567,7 @@ create function private.apply_admin_agent_write_operation(
     when p_tool in ('enrol_admin_student','unenrol_admin_student','log_admin_student_absence','log_admin_staff_absence')
       then private.apply_admin_agent_attendance(p_tool, p_target, p_properties, proposal.domain_review)
     when private.admin_agent_profile_table(p_tool) is not null
-      then private.apply_admin_agent_profile(p_id, p_tool, p_target, p_properties)
+      then private.apply_admin_agent_profile(p_id, p_tool, p_target, p_properties,proposal.domain_review)
     when p_tool in ('link_admin_parent','unlink_admin_parent')
       then private.apply_admin_agent_parent_relationship(p_tool, p_target, p_properties)
     when p_tool in ('create_admin_class','change_admin_class','add_admin_class_staff','remove_admin_class_staff',

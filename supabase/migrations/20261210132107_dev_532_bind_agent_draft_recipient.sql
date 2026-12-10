@@ -1,8 +1,12 @@
+alter table public.messages add column admin_agent_draft_recipient jsonb;
+
+-- The normal queue and provider claims preserve the reviewed contact,
+-- profile owner, sender and delivery address of explicitly sent Agent drafts.
 -- An imported draft carries the reviewed contact and linked profile identity.
 -- The operator still uses the ordinary queue and scheduler. Hold the contact
 -- lock until its recipient has been verified and the message has been saved.
 create function public.queue_admin_agent_draft_text(
-  p_recipient jsonb, p_message jsonb, p_scheduled_at timestamptz default null,
+  p_recipient jsonb, p_message jsonb, p_actor uuid, p_scheduled_at timestamptz default null,
   p_message_id uuid default gen_random_uuid(), p_attachments jsonb default '[]'
 )
 returns uuid language plpgsql security invoker set search_path = '' as $$
@@ -10,45 +14,346 @@ declare
   creator_id uuid := public.current_staff_id();
   recipient public.contacts;
   sender_provider text;
+  sender_id uuid;
+  dispatch_recipient jsonb;
   conversation_id uuid := (p_message->>'conversation_id')::uuid;
   destination text := p_message->>'to_number_e164';
   message_id uuid;
 begin
   if creator_id is null or not (select public.is_adminstaff_active())
+    or p_actor is distinct from (select auth.uid())
     or nullif((select auth.jwt())->>'client_id', '') is not null then
     raise exception 'Active AdminWeb Staff required' using errcode='42501';
   end if;
 
-  select * into recipient from public.contacts
-  where id=(p_recipient->>'contactId')::uuid and retired_at is null for share;
-  if not found or jsonb_build_object('contactId',recipient.id,'studentId',recipient.student_id,
-    'parentId',recipient.parent_id,'staffId',recipient.staff_id) is distinct from p_recipient then
-    raise exception 'The recipient changed. Ask Alti Agent to prepare a fresh draft.' using errcode='PT409';
+  if p_recipient is null then
+    select jsonb_build_object('groupChatId',c.group_chat_id,'senderId',sender.id) into dispatch_recipient
+    from public.conversations c join public.owned_numbers sender on sender.id=c.owned_number_id
+    where c.id=conversation_id and c.is_group_chat and c.group_chat_id=destination and sender.provider='IMESSAGE'
+    for no key update of c for share of sender;
+    if not found then
+      raise exception 'The recipient changed. Ask Alti Agent to prepare a fresh draft.' using errcode='PT409';
+    end if;
+  else
+    select * into recipient from public.contacts
+    where id=(p_recipient->>'contactId')::uuid and retired_at is null and not is_opted_out for share;
+    if not found or jsonb_build_object('contactId',recipient.id,'studentId',recipient.student_id,
+      'parentId',recipient.parent_id,'staffId',recipient.staff_id) is distinct from p_recipient then
+      raise exception 'The recipient changed. Ask Alti Agent to prepare a fresh draft.' using errcode='PT409';
+    end if;
+    select sender.provider, sender.id into sender_provider, sender_id from public.conversations conversation
+    join public.owned_numbers sender on sender.id=conversation.owned_number_id
+    where conversation.id=conversation_id and conversation.contact_id=recipient.id and not conversation.is_group_chat
+    for no key update of conversation for share of sender;
+    if not found or (destination=recipient.phone_e164 or
+      (sender_provider='IMESSAGE' and lower(destination)=lower(btrim(recipient.email)))) is not true then
+      raise exception 'The recipient changed. Ask Alti Agent to prepare a fresh draft.' using errcode='PT409';
+    end if;
+    dispatch_recipient := p_recipient || jsonb_build_object('senderId',sender_id);
   end if;
-
-  select sender.provider into sender_provider from public.conversations conversation
-  join public.owned_numbers sender on sender.id=conversation.owned_number_id
-  where conversation.id=conversation_id and conversation.contact_id=recipient.id and not conversation.is_group_chat
-  for share of conversation, sender;
-  if not found or (destination = recipient.phone_e164 or
-    (sender_provider='IMESSAGE' and lower(destination)=lower(btrim(recipient.email)))) is not true then
-    raise exception 'The recipient changed. Ask Alti Agent to prepare a fresh draft.' using errcode='PT409';
-  end if;
-
   if p_scheduled_at is not null then
-    return public.create_scheduled_admin_text(conversation_id,p_message->>'body',destination,p_scheduled_at,
+    message_id := public.create_scheduled_admin_text(conversation_id,p_message->>'body',destination,p_scheduled_at,
       p_message->>'from_number_e164',p_attachments,(p_message->>'resent_from_message_id')::uuid,
       (p_message->>'onboarding_journey_id')::uuid,p_message->>'onboarding_purpose',p_message_id);
+    update public.messages set admin_agent_draft_recipient=dispatch_recipient where id=message_id
+      and (admin_agent_draft_recipient is null or admin_agent_draft_recipient=dispatch_recipient);
+    if not found then
+      raise exception 'The recipient changed. Ask Alti Agent to prepare a fresh draft.' using errcode='PT409';
+    end if;
+  else
+    insert into public.messages (conversation_id, direction, status, body, from_number_e164,
+      to_number_e164, created_by_staff_id, resent_from_message_id, onboarding_journey_id, onboarding_purpose,
+      admin_agent_draft_recipient)
+    values (conversation_id,'OUTBOUND','QUEUED',p_message->>'body',p_message->>'from_number_e164',
+      destination,creator_id,(p_message->>'resent_from_message_id')::uuid,
+      (p_message->>'onboarding_journey_id')::uuid,p_message->>'onboarding_purpose',dispatch_recipient)
+    returning id into message_id;
   end if;
-
-  insert into public.messages (conversation_id, direction, status, body, from_number_e164,
-    to_number_e164, created_by_staff_id, resent_from_message_id, onboarding_journey_id, onboarding_purpose)
-  values (conversation_id,'OUTBOUND','QUEUED',p_message->>'body',p_message->>'from_number_e164',
-    destination,creator_id,(p_message->>'resent_from_message_id')::uuid,
-    (p_message->>'onboarding_journey_id')::uuid,p_message->>'onboarding_purpose')
-  returning id into message_id;
   return message_id;
 end;
 $$;
-revoke all on function public.queue_admin_agent_draft_text(jsonb,jsonb,timestamptz,uuid,jsonb) from public, anon;
-grant execute on function public.queue_admin_agent_draft_text(jsonb,jsonb,timestamptz,uuid,jsonb) to authenticated;
+revoke all on function public.queue_admin_agent_draft_text(jsonb,jsonb,uuid,timestamptz,uuid,jsonb) from public, anon;
+grant execute on function public.queue_admin_agent_draft_text(jsonb,jsonb,uuid,timestamptz,uuid,jsonb) to authenticated;
+
+create function private.admin_agent_draft_recipient_current(
+  p_recipient jsonb, p_conversation uuid, p_destination text, p_provider text
+)
+returns boolean language plpgsql security invoker set search_path = '' as $$
+declare current_recipient jsonb;
+begin
+  if p_recipient is null then return true; end if;
+  if p_recipient ? 'groupChatId' then
+    select jsonb_build_object('groupChatId',c.group_chat_id,'senderId',sender.id) into current_recipient
+    from public.conversations c join public.owned_numbers sender on sender.id=c.owned_number_id
+    where c.id=p_conversation and c.is_group_chat and c.group_chat_id=p_destination and sender.provider=p_provider;
+    return found and p_recipient=current_recipient;
+  end if;
+  select jsonb_build_object('contactId',contact.id,'studentId',contact.student_id,
+    'parentId',contact.parent_id,'staffId',contact.staff_id,'senderId',sender.id)
+  into current_recipient
+  from public.conversations conversation
+  join public.contacts contact on contact.id=conversation.contact_id
+  join public.owned_numbers sender on sender.id=conversation.owned_number_id
+  where conversation.id=p_conversation and not conversation.is_group_chat
+    and not contact.is_opted_out and contact.retired_at is null and sender.provider=p_provider
+    and (p_destination=contact.phone_e164 or
+      (p_provider='IMESSAGE' and lower(p_destination)=lower(btrim(contact.email))))
+  for share of contact;
+  return found and p_recipient=current_recipient;
+end;
+$$;
+revoke all on function private.admin_agent_draft_recipient_current(jsonb,uuid,text,text) from public, anon, authenticated, service_role;
+
+-- Twilio verifies the persisted recipient before any provider call.
+CREATE OR REPLACE FUNCTION public.claim_automation_message_send(p_message_id uuid,p_destination text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  d public.automation_message_deliveries%ROWTYPE;
+  m public.messages%ROWTYPE;
+  sender_id uuid;
+  preview jsonb;
+BEGIN
+  IF COALESCE((SELECT auth.jwt())->>'role','') <> 'service_role' AND session_user <> 'postgres' THEN
+    RAISE EXCEPTION 'Service role required' USING ERRCODE='42501';
+  END IF;
+  SELECT * INTO m FROM public.messages WHERE id=p_message_id;
+  IF m.admin_agent_draft_recipient IS NOT NULL THEN
+    IF m.to_number_e164 IS DISTINCT FROM p_destination OR NOT private.admin_agent_draft_recipient_current(
+      m.admin_agent_draft_recipient,m.conversation_id,p_destination,'TWILIO') THEN
+      RAISE EXCEPTION 'The reviewed recipient changed or opted out. Review the recipient before sending.';
+    END IF;
+  END IF;
+  SELECT * INTO d FROM public.automation_message_deliveries d0
+    WHERE d0.message_id=p_message_id OR EXISTS(SELECT 1 FROM public.automation_message_recovery_attempts a WHERE a.message_id=p_message_id AND a.delivery_id=d0.id);
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('dispatch',NOT EXISTS(SELECT 1 FROM public.automation_message_recovery_attempts WHERE message_id=p_message_id));
+  END IF;
+  -- All message UPDATE triggers lock message then delivery. Match that order.
+  SELECT * INTO m FROM public.messages WHERE id=p_message_id FOR UPDATE;
+  SELECT * INTO d FROM public.automation_message_deliveries WHERE id=d.id FOR UPDATE;
+  IF NOT FOUND THEN RETURN jsonb_build_object('dispatch',false); END IF;
+  IF p_message_id <> d.message_id AND p_message_id IS DISTINCT FROM d.recovery_message_id THEN
+    RETURN jsonb_build_object('dispatch',false);
+  END IF;
+  SELECT owned_number_id INTO sender_id FROM public.conversations WHERE id=m.conversation_id;
+  IF d.recovery_message_id=p_message_id AND m.status <> 'QUEUED' THEN
+    RETURN jsonb_build_object('dispatch',false);
+  ELSIF d.message_id=p_message_id AND d.terminal_failure THEN
+    RETURN jsonb_build_object('dispatch',false);
+  END IF;
+  IF EXISTS(SELECT 1 FROM public.automation_destination_blocks WHERE owned_number_id=sender_id AND destination=p_destination) THEN
+    RETURN jsonb_build_object('dispatch',false,'blocked',true);
+  END IF;
+  IF d.recovery_message_id=p_message_id THEN
+    IF m.status <> 'QUEUED' THEN RETURN jsonb_build_object('dispatch',false); END IF;
+    preview := public.preview_automation_message_recovery(d.message_id);
+    IF preview->>'destination' IS DISTINCT FROM p_destination OR m.to_number_e164 IS DISTINCT FROM p_destination
+      OR (preview->>'contactId')::uuid IS DISTINCT FROM (SELECT contact_id FROM public.conversations WHERE id=m.conversation_id)
+      OR EXISTS(SELECT 1 FROM public.contacts WHERE id=(preview->>'contactId')::uuid AND is_opted_out) THEN
+      RAISE EXCEPTION 'Recipient changed. Review the current details before sending.';
+    END IF;
+    -- Once a dispatch is claimed, a lost response must never blindly resend it.
+    UPDATE public.messages SET status='SENDING' WHERE id=p_message_id;
+  ELSIF d.terminal_failure THEN RETURN jsonb_build_object('dispatch',false);
+  END IF;
+  RETURN jsonb_build_object('dispatch',true,'recovery',d.recovery_message_id=p_message_id);
+END;
+$$;
+REVOKE ALL ON FUNCTION public.claim_automation_message_send(uuid,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.claim_automation_message_send(uuid,text) TO service_role;
+
+
+-- Recheck after scheduling and again when the iMessage connector claims the command.
+CREATE OR REPLACE FUNCTION public.claim_imessage_commands(
+  p_connector_id text,
+  p_limit integer DEFAULT 10
+)
+RETURNS SETOF jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
+  IF COALESCE((SELECT auth.jwt())->>'role', '') <> 'service_role' AND current_user <> 'postgres' THEN
+    RAISE EXCEPTION 'Service role required' USING ERRCODE = '42501';
+  END IF;
+  IF p_connector_id !~ '^[A-Za-z0-9._-]{1,100}$' THEN
+    RAISE EXCEPTION 'Invalid connectorId';
+  END IF;
+  WITH stale AS (
+    UPDATE public.imessage_commands c
+    SET status = 'ambiguous', completed_at = now(),
+        error = 'Connector claim lease expired; provider acceptance is unknown',
+        updated_at = now()
+    WHERE c.status = 'claimed'
+      AND c.claimed_at < now() - interval '5 minutes'
+      AND (
+        c.command_type NOT IN ('mark_chat_read', 'mark_chat_unread', 'mark_alerts_read')
+        OR c.attempts >= c.max_attempts
+      )
+    RETURNING c.message_id
+  )
+  UPDATE public.messages m
+  SET status = 'AMBIGUOUS', status_updated_at = now(),
+      error_message = 'Connector claim lease expired; provider acceptance is unknown'
+  FROM stale
+  WHERE m.id = stale.message_id
+    AND m.status NOT IN ('SENT', 'DELIVERED', 'READ');
+
+  RETURN QUERY
+  WITH claimed AS (
+    SELECT cmd.id,
+      CASE
+        WHEN cmd.command_type = 'send_message' AND m.staff_retry_provider IS NOT NULL THEN
+          CASE
+            WHEN m.status <> 'QUEUED' THEN 'The retry is no longer ready for dispatch.'
+            WHEN m.staff_retry_provider <> 'IMESSAGE' THEN 'The retry is not routed to iMessage.'
+            ELSE private.staff_retry_route_problem(m, c, sender)
+          END
+        WHEN cmd.command_type = 'send_message' AND m.admin_agent_draft_recipient IS NOT NULL
+          AND NOT private.admin_agent_draft_recipient_current(m.admin_agent_draft_recipient,
+            m.conversation_id,m.to_number_e164,'IMESSAGE')
+          THEN 'The reviewed recipient changed or opted out. Review the recipient before sending.'
+        WHEN cmd.command_type <> 'send_message' OR m.scheduled_at IS NULL THEN NULL
+        WHEN m.status <> 'SENDING' THEN 'The scheduled message is no longer ready for dispatch.'
+        WHEN sender.provider IS DISTINCT FROM 'IMESSAGE'
+          OR NOT COALESCE(
+            CASE WHEN c.is_group_chat THEN m.to_number_e164 = c.group_chat_id
+            ELSE NOT ct.is_opted_out AND (m.to_number_e164 = ct.phone_e164 OR m.to_number_e164 = ct.email)
+            END, false
+          )
+          THEN 'The scheduled recipient changed or opted out. Review the recipient before sending.'
+      END AS rejection
+    FROM public.imessage_commands cmd
+    LEFT JOIN public.messages m ON m.id = cmd.message_id AND cmd.command_type = 'send_message'
+    LEFT JOIN public.conversations c ON c.id = m.conversation_id AND (m.scheduled_at IS NOT NULL OR m.staff_retry_provider IS NOT NULL)
+    LEFT JOIN public.owned_numbers sender ON sender.id = c.owned_number_id
+    LEFT JOIN public.contacts ct ON ct.id = c.contact_id
+    WHERE (
+        cmd.status = 'queued'
+        OR (
+          cmd.status = 'claimed'
+          AND cmd.claimed_at < now() - interval '5 minutes'
+          AND cmd.command_type IN ('mark_chat_read', 'mark_chat_unread', 'mark_alerts_read')
+        )
+      )
+      AND cmd.available_at <= now()
+      AND cmd.attempts < cmd.max_attempts
+      AND (m.scheduled_at IS NULL OR (m.scheduled_at <= now() AND m.status NOT IN ('SCHEDULED', 'CANCELED')))
+    ORDER BY cmd.available_at, cmd.created_at
+    FOR UPDATE OF cmd SKIP LOCKED
+    LIMIT LEAST(GREATEST(p_limit, 1), 100)
+  ), updated AS (
+    UPDATE public.imessage_commands c
+    SET status = CASE WHEN claimed.rejection IS NULL THEN 'claimed' ELSE 'failed' END,
+        claimed_at = CASE WHEN claimed.rejection IS NULL THEN now() ELSE c.claimed_at END,
+        claimed_by = CASE WHEN claimed.rejection IS NULL THEN p_connector_id ELSE c.claimed_by END,
+        attempts = c.attempts + CASE WHEN claimed.rejection IS NULL THEN 1 ELSE 0 END,
+        claim_generation = CASE WHEN claimed.rejection IS NULL THEN c.claim_generation + 1 ELSE c.claim_generation END,
+        execution_started_at = CASE WHEN claimed.rejection IS NULL THEN now() ELSE c.execution_started_at END,
+        completed_at = CASE WHEN claimed.rejection IS NULL THEN c.completed_at ELSE now() END,
+        error = COALESCE(claimed.rejection, c.error),
+        updated_at = now(),
+        conversation_id = COALESCE(
+          c.conversation_id,
+          (SELECT m.conversation_id FROM public.messages m WHERE m.id = c.message_id)
+        )
+    FROM claimed
+    WHERE c.id = claimed.id
+    RETURNING c.*, claimed.rejection
+  ), tagged AS (
+    UPDATE public.messages m
+    SET imessage_temp_guid = CASE WHEN u.rejection IS NULL
+          THEN COALESCE(m.imessage_temp_guid, u.id::text) ELSE m.imessage_temp_guid END,
+        status = CASE
+          WHEN u.rejection IS NOT NULL THEN 'FAILED'
+          WHEN m.status = 'QUEUED' THEN 'SENDING'
+          ELSE m.status
+        END,
+        error_message = COALESCE(u.rejection, m.error_message),
+        status_updated_at = CASE
+          WHEN u.rejection IS NOT NULL OR m.status = 'QUEUED' THEN now()
+          ELSE m.status_updated_at
+        END
+    FROM updated u
+    WHERE u.command_type = 'send_message'
+      AND m.id = u.message_id
+      AND (u.rejection IS NULL OR m.status = 'SENDING'
+        OR (m.staff_retry_provider = 'IMESSAGE' AND m.status = 'QUEUED')
+        OR (m.admin_agent_draft_recipient IS NOT NULL AND m.status = 'QUEUED'))
+    RETURNING m.id
+  )
+  SELECT jsonb_build_object(
+    'id', u.id,
+    'type', u.command_type,
+    'payload', jsonb_strip_nulls(
+      (u.payload - ARRAY['imessageGuid', 'participant'])
+      || jsonb_build_object(
+        'text', CASE WHEN u.command_type = 'send_message'
+          THEN COALESCE(u.payload->>'text', m.body)
+        END,
+        'to', CASE WHEN c.is_group_chat IS FALSE THEN recipient.address END,
+        'chatId', CASE WHEN c.is_group_chat THEN recipient.address END,
+        'chatGuid', CASE
+          WHEN c.is_group_chat THEN recipient.address
+          WHEN c.id IS NOT NULL AND recipient.address IS NOT NULL
+            THEN 'iMessage;-;' || recipient.address
+        END,
+        'guid', COALESCE(
+          u.payload->>'guid',
+          u.payload->>'messageGuid',
+          u.payload->>'imessageGuid',
+          m.imessage_guid
+        ),
+        'messageGuid', COALESCE(
+          u.payload->>'messageGuid',
+          u.payload->>'guid',
+          u.payload->>'imessageGuid',
+          m.imessage_guid
+        ),
+        'editedMessage', CASE WHEN u.command_type = 'edit_message'
+          THEN COALESCE(u.payload->>'editedMessage', u.payload->>'text', m.body)
+        END,
+        'backwardsCompatibilityMessage', CASE WHEN u.command_type = 'edit_message'
+          THEN COALESCE(
+            u.payload->>'backwardsCompatibilityMessage',
+            u.payload->>'editedMessage',
+            u.payload->>'text',
+            m.body
+          )
+        END,
+        'address', COALESCE(u.payload->>'address', u.payload->>'participant'),
+        'replyToGuid', COALESCE(
+          u.payload->>'replyToGuid',
+          u.payload->>'replyToMessageGuid'
+        ),
+        'mediaUrls', CASE WHEN u.command_type = 'send_message' THEN COALESCE((
+          SELECT jsonb_agg(a.storage_url ORDER BY a.created_at, a.id)
+          FROM public.message_attachments a
+          WHERE a.message_id = m.id
+        ), '[]'::jsonb) END,
+        'tempGuid', CASE WHEN u.command_type = 'send_message' THEN u.id::text END,
+        'correlation', CASE WHEN u.command_type = 'send_message' THEN u.id::text END
+      )
+    ),
+    'attempts', u.attempts,
+    'claimGeneration', u.claim_generation
+  )
+  FROM updated u
+  LEFT JOIN public.messages m ON m.id = u.message_id
+  LEFT JOIN public.conversations c ON c.id = CASE
+    WHEN u.command_type = 'send_message' AND m.scheduled_at IS NOT NULL THEN m.conversation_id
+    ELSE COALESCE(u.conversation_id, m.conversation_id)
+  END
+  LEFT JOIN public.contacts ct ON ct.id = c.contact_id
+  CROSS JOIN LATERAL (
+    SELECT CASE
+      WHEN u.command_type = 'send_message' AND (m.scheduled_at IS NOT NULL OR m.staff_retry_provider IS NOT NULL
+        OR m.admin_agent_draft_recipient IS NOT NULL) THEN m.to_number_e164
+      WHEN c.is_group_chat THEN c.group_chat_id
+      ELSE COALESCE(ct.phone_e164, ct.email)
+    END AS address
+  ) recipient
+  WHERE u.rejection IS NULL;
+END;
+$$;

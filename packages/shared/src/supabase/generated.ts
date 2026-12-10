@@ -7863,6 +7863,7 @@ export type Database = {
       messages: {
         Row: {
           account_sid: string | null
+          admin_agent_draft_recipient: Json | null
           announcement_batch_id: string | null
           apple_service: string | null
           associated_message_guid: string | null
@@ -7908,6 +7909,7 @@ export type Database = {
         }
         Insert: {
           account_sid?: string | null
+          admin_agent_draft_recipient?: Json | null
           announcement_batch_id?: string | null
           apple_service?: string | null
           associated_message_guid?: string | null
@@ -7953,6 +7955,7 @@ export type Database = {
         }
         Update: {
           account_sid?: string | null
+          admin_agent_draft_recipient?: Json | null
           announcement_batch_id?: string | null
           apple_service?: string | null
           associated_message_guid?: string | null
@@ -51096,6 +51099,7 @@ export type Database = {
       }
       queue_admin_agent_draft_text: {
         Args: {
+          p_actor: string
           p_attachments?: Json
           p_message: Json
           p_message_id?: string

@@ -23,7 +23,7 @@ language sql stable security invoker set search_path = '' as $$
       exists(select 1 from phrases where phrase=lower(btrim(skill.title))) exact_title
     from tokens
   ) relevance
-  where skill.revoked_at is null and (relevance.exact_title or relevance.matches>0 or not exists (select 1 from tokens))
+  where skill.revoked_at is null and (relevance.exact_title or relevance.matches>0)
   order by relevance.exact_title desc,
     relevance.matches desc, relevance.title_matches desc, lower(skill.title), skill.id
   limit 21 offset least(greatest(coalesce(p_offset,0),0),100000);

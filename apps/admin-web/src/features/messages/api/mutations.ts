@@ -28,6 +28,7 @@ export function useSendMessage() {
       selectedSenderId: string;
       destinationAddress?: string | null;
       draftRecipient?: AgentDraftRecipient;
+      draftActor?: string;
       resentFromMessageId?: string;
       scheduledAt?: string;
       scheduleRequestIds?: { message: string; linkCopy: string };
@@ -40,6 +41,9 @@ export function useSendMessage() {
       }>;
     }) => {
       const supabase = (getSupabaseClient() as SupabaseClient<Database>);
+      if (args.draftActor && args.draftActor !== useAuthStore.getState().user?.id) {
+        throw new Error('The signed-in operator changed. Ask Alti Agent to prepare a fresh draft.');
+      }
       if (args.scheduledAt && !(Date.parse(args.scheduledAt) > Date.now())) {
         throw new Error('Choose a future time to schedule this text.');
       }
@@ -118,7 +122,7 @@ export function useSendMessage() {
         size_bytes: att.sizeBytes,
       })) ?? [];
 
-      const reviewedRecipient = args.draftRecipient;
+      const draftActor = args.draftActor;
       const message = {
         ...outboundMessage,
         body: args.body,
@@ -126,9 +130,10 @@ export function useSendMessage() {
         ...(args.onboarding ? { onboarding_journey_id: args.onboarding.journeyId, onboarding_purpose: args.onboarding.purpose } : {}),
       };
       const queueDraft = async (body: string, includeAttachments: boolean) => {
-        if (!reviewedRecipient) throw new Error('The reviewed recipient is unavailable.');
+        if (!draftActor) throw new Error('The draft operator is unavailable.');
         const { data, error } = await supabase.rpc('queue_admin_agent_draft_text', {
-          p_recipient: reviewedRecipient,
+          p_recipient: args.draftRecipient ?? null,
+          p_actor: draftActor,
           p_message: includeAttachments ? { ...message, body } : { ...outboundMessage, body },
           p_scheduled_at: args.scheduledAt,
           p_message_id: includeAttachments ? args.scheduleRequestIds?.message : args.scheduleRequestIds?.linkCopy,
@@ -142,7 +147,7 @@ export function useSendMessage() {
       const scheduleAt = args.scheduledAt;
       if (scheduleAt) {
         const schedule = async (body: string, includeAttachments: boolean) => {
-          if (reviewedRecipient) return queueDraft(body, includeAttachments);
+          if (draftActor) return queueDraft(body, includeAttachments);
           const { data, error } = await supabase.rpc('create_scheduled_admin_text', {
             p_message_id: includeAttachments ? args.scheduleRequestIds?.message : args.scheduleRequestIds?.linkCopy,
             p_conversation_id: conversationId,
@@ -172,7 +177,7 @@ export function useSendMessage() {
       }
 
       const queue = async (body: string, primary: boolean) => {
-        if (reviewedRecipient) return queueDraft(body, primary);
+        if (draftActor) return queueDraft(body, primary);
         const { data, error } = await supabase.from('messages')
           .insert(primary ? { ...message, body } : { ...outboundMessage, body }).select('id').single();
         if (error) throw error;
