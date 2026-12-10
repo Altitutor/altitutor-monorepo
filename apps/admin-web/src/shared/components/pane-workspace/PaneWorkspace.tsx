@@ -315,7 +315,7 @@ export function PaneWorkspace({
     }
     // An Agent turn can update the primary chat URL and open a peer in one
     // tick. Keep that current route while serializing the new pane state.
-    const url = workspaceUrl(currentRoute(location.pathname, location.search) + location.hash);
+    const url = workspaceUrl(currentRoute(location.pathname, location.search.slice(1)) + location.hash);
     if (url !== location.pathname + location.search + location.hash) {
       window.history.replaceState(window.history.state, "", url);
     }
