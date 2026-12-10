@@ -389,6 +389,10 @@ from public.admin_agent_write_proposals p where p.thread_id=md5('moved exception
 select is(p.domain_review#>>'{scheduledRoster,0,currentStaffAssignments,0,staff}','a5320000-0000-4000-8000-000000000077',
   'the review shows Staff attached directly to the occurrence')
 from public.admin_agent_write_proposals p where p.thread_id=md5('moved exception coverage')::uuid;
+select is((p.domain_review#>>'{scheduledRoster,0,actual_start_at}')::timestamptz -
+  (p.domain_review#>>'{scheduledRoster,0,scheduled_start_at}')::timestamptz,interval '3 hours',
+  'review gives the actual moved Session time alongside its original slot')
+from public.admin_agent_write_proposals p where p.thread_id=md5('moved exception coverage')::uuid;
 update public.sessions_staff set type='SECONDARY_TUTOR' where id='a5320000-0000-4000-8000-000000000080';
 select is(pg_temp.decide('moved exception coverage'),'failed','changing the occurrence-only Staff role invalidates approval');
 select ok(pg_temp.propose('class late charge','change_admin_class','a5320000-0000-4000-8000-000000000054',(
@@ -550,6 +554,20 @@ select public.revoke_workspace_skill('a5320000-0000-4000-8000-000000000030','a53
 set local role authenticated;
 select is(pg_temp.decide('skill'),'failed','revoked guidance cannot authorize a pending proposal');
 select is((select count(*) from public.staff where last_name='Revoked Skill'),0::bigint,'revocation leaves business data unchanged');
+select is((select skill_citations#>>'{0,title}' from public.admin_agent_write_proposals where thread_id=md5('skill')::uuid),
+  'Fictional revocation fixture','the actor retains the historical title after revocation');
+select is((select skill_citations#>>'{0,documentId}' from public.admin_agent_write_proposals where thread_id=md5('skill')::uuid),
+  'a5320000-0000-4000-8000-000000000030','the historical attribution retains the Files link target');
+select ok((select skill_citations#>>'{0,revision}' is not null and not (skill_citations->0 ? 'content')
+  from public.admin_agent_write_proposals where thread_id=md5('skill')::uuid),
+  'the receipt retains revision identity without retaining unpublished procedure content');
+select is((select count(*) from public.workspace_skill_revisions where id='a5320000-0000-4000-8000-000000000031'),
+  0::bigint,'the actor still cannot retrieve the revoked procedure through Files');
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000002","role":"authenticated"}';
+select is((select count(*) from public.admin_agent_write_proposals where thread_id=md5('skill')::uuid),
+  0::bigint,'another AdminStaff cannot read private receipt citations');
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}';
+
 
 reset role;
 create temporary table absence_billing_cases as
@@ -948,6 +966,37 @@ select is((select staff#>>'{0,classes_staff_id}' from public.vtutor_class_detail
   where class_id='a5320000-0000-4000-8000-000000000095'),'a5320000-0000-4000-8000-000000000096',
   'the Tutor roster prefers the effective assignment to a later assignment');
 set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}';
+
+update public.classes_staff set unassigned_at=now() where id='a5320000-0000-4000-8000-000000000096';
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000010","role":"authenticated"}';
+select is((select count(*) from public.vtutor_classes where id='a5320000-0000-4000-8000-000000000095'),
+  0::bigint,'a later open interval does not grant Tutor Class access in the coverage gap');
+select is((select count(*) from public.vtutor_class_detail where class_id='a5320000-0000-4000-8000-000000000095'),
+  0::bigint,'the Tutor cannot see the Class roster during that gap');
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}';
+update public.classes_staff set assigned_at=now() where id='a5320000-0000-4000-8000-000000000099';
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000010","role":"authenticated"}';
+select is((select count(*) from public.vtutor_class_detail where class_id='a5320000-0000-4000-8000-000000000095'),
+  1::bigint,'an open assignment grants access at its start boundary');
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}';
+
+select throws_ok($$select pg_temp.propose('subjectless Class', 'change_admin_class',
+  'a5320000-0000-4000-8000-000000000095', (
+    select jsonb_set(properties,'{schedule,subject_id}','null'::jsonb)
+    from public.admin_agent_write_proposals where thread_id=md5('time with seconds')::uuid
+  ))$$,'PT422','A Class Subject is required.','a missing Class subject is surfaced before approval');
+
+insert into public.sessions(id,type,class_id,start_at,end_at,status)
+values ('a5320000-0000-4000-8000-000000000100','ADMIN_MEETING','a5320000-0000-4000-8000-000000000095',
+  ((current_date+71)+time '20:00') at time zone 'Australia/Adelaide',
+  ((current_date+71)+time '21:00') at time zone 'Australia/Adelaide','ACTIVE');
+select throws_ok($$select pg_temp.propose('would retype attached standalone', 'change_admin_class',
+  'a5320000-0000-4000-8000-000000000095', (
+    select properties from public.admin_agent_write_proposals where thread_id=md5('time with seconds')::uuid
+  ))$$,'PT422','This timetable would change the type of an attached Session. Review it at /sessions/a5320000-0000-4000-8000-000000000100.',
+  'an attached standalone Session keeps its type when the timetable would overwrite it');
+select is((select type from public.sessions where id='a5320000-0000-4000-8000-000000000100'),
+  'ADMIN_MEETING'::public.session_type,'the handoff happens before any mutation');
 
 insert into public.sessions(id,type,class_id,subject_id,billing_type,start_at,end_at,status)
 select 'a5320000-0000-4000-8000-000000000097','CLASS',c.id,c.subject_id,'CLASS',

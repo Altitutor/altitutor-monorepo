@@ -329,6 +329,7 @@ export type Database = {
           previous_values: Json
           properties: Json
           result_id: string | null
+          skill_citations: Json
           skill_revision_ids: string[]
           state: string
           target_id: string | null
@@ -350,6 +351,7 @@ export type Database = {
           previous_values?: Json
           properties: Json
           result_id?: string | null
+          skill_citations?: Json
           skill_revision_ids?: string[]
           state?: string
           target_id?: string | null
@@ -371,6 +373,7 @@ export type Database = {
           previous_values?: Json
           properties?: Json
           result_id?: string | null
+          skill_citations?: Json
           skill_revision_ids?: string[]
           state?: string
           target_id?: string | null

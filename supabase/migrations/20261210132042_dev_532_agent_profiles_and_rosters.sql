@@ -241,6 +241,9 @@ begin
     and schedule->>'frequency_weeks' in ('1','2')) is not true then
     raise exception 'Enter the recurring timetable anchor and frequency.' using errcode='PT422';
   end if;
+  if schedule->>'session_type'='CLASS' and nullif(btrim(schedule->>'subject_id'),'') is null then
+    raise exception 'A Class Subject is required.' using errcode='PT422';
+  end if;
   slots := case when recurring then schedule->'recurring_rows' else schedule->'custom_sessions' end;
   if jsonb_typeof(slots) is distinct from 'array' then
     raise exception 'Enter the timetable slots.' using errcode='PT422';
@@ -270,6 +273,8 @@ declare
   cancellations jsonb;
   cancelled_bookings jsonb;
   inactive_cancellations jsonb;
+  session_type_changes jsonb;
+  unrelated_session_id uuid;
   retained_billing jsonb;
   notice_recipients jsonb;
   billed_session_id uuid;
@@ -320,6 +325,25 @@ begin
   exception when raise_exception or invalid_parameter_value or invalid_text_representation then
     raise exception using message = SQLERRM, errcode = 'PT422';
   end;
+  -- The revision trigger retypes all attached Sessions in the range. An
+  -- unrelated standalone Session needs independent review before that write.
+  select s.id into unrelated_session_id from public.sessions s
+  where s.class_id=existing.id and s.type not in ('CLASS','HOMEWORK_HELP')
+    and (s.start_at at time zone (schedule->>'timezone'))::date
+      between (schedule->>'effective_from')::date and (schedule->>'end_date')::date
+  order by s.start_at,s.id limit 1;
+  if unrelated_session_id is not null then
+    raise exception using message=format('This timetable would change the type of an attached Session. Review it at /sessions/%s.',unrelated_session_id),
+      errcode='PT422';
+  end if;
+
+  select coalesce(jsonb_agg(jsonb_build_object('session',s.id,'start_at',s.start_at,'end_at',s.end_at,
+    'previousType',s.type,'newType',schedule->>'session_type') order by s.start_at,s.id),'[]')
+  into session_type_changes from public.sessions s
+  where s.class_id=existing.id and s.type::text is distinct from schedule->>'session_type'
+    and (s.start_at at time zone (schedule->>'timezone'))::date
+      between (schedule->>'effective_from')::date and (schedule->>'end_date')::date;
+
   -- The native plan supplies the schedule hash and generated slots. Compare
   -- room and roster conflicts using the occurrences that will actually live.
   plan := jsonb_set(plan, '{conflicts}', (select coalesce(jsonb_agg(conflict), '[]')
@@ -414,7 +438,7 @@ begin
     raise exception 'A timetable slot has an ambiguous source or a local time that does not exist in its timezone.' using errcode='PT422';
   end if;
 
-  select coalesce(jsonb_agg(jsonb_build_object('placementAt',slot.starts,
+  select coalesce(jsonb_agg(jsonb_build_object('placementAt',slot.starts,'scheduledEndAt',slot.ends,
     'start_at',case when prior.is_schedule_exception then prior.start_at else slot.starts end,
     'end_at',case when prior.is_schedule_exception then prior.end_at else slot.ends end,
     'session',prior.id,
@@ -654,8 +678,11 @@ begin
   where public.session_student_is_chargeable(a.id);
 
   select coalesce(jsonb_agg(jsonb_build_object(
-    'start_at', occurrence->>'start_at',
-    'end_at', occurrence->>'end_at',
+    'actual_start_at', occurrence->>'start_at',
+    'actual_end_at', occurrence->>'end_at',
+    'scheduled_start_at', case when occurrence->>'start_at' is distinct from occurrence->>'placementAt'
+      or prior_session.is_schedule_exception then occurrence->>'placementAt' end,
+    'scheduled_end_at', case when prior_session.is_schedule_exception then occurrence->>'scheduledEndAt' end,
     'session', prior_session.id,
     'currentStudentAssignments', (select coalesce(jsonb_agg(jsonb_build_object('student',s.id,'assignment',a.id,
       'name',concat_ws(' ',s.first_name,s.last_name),'plannedAbsence',a.planned_absence) order by a.id),'[]')
@@ -738,7 +765,7 @@ begin
     raise exception using message = format('This timetable change can affect the charge or billing day for a booked Session. Review it at /classes/%s.',existing.id), errcode='PT422';
   end if;
   if octet_length(plan::text) + octet_length(roster::text) +
-    octet_length(cancellations::text) + octet_length(inactive_cancellations::text) + octet_length(cancelled_bookings::text) +
+    octet_length(cancellations::text) + octet_length(inactive_cancellations::text) + octet_length(session_type_changes::text) + octet_length(cancelled_bookings::text) +
     octet_length(retained_billing::text) + octet_length(notice_recipients::text) > 28000 then
     raise exception 'Use the Class timetable workflow to review this larger schedule change.' using errcode = 'PT422';
   end if;
@@ -748,7 +775,7 @@ begin
       'end_date', existing.session_end_date, 'schedule', existing.schedule_rows, 'billingType', existing.billing_type,
       'status', existing.status, 'Class timezone', existing.schedule_timezone) end,
     'schedulePlan', plan, 'scheduledRoster', roster, 'cancelledRoster',cancellations,
-    'existingCalendarCancellations',inactive_cancellations,
+    'existingCalendarCancellations',inactive_cancellations, 'sessionTypeChanges', session_type_changes,
     'cancelledBookingCharges',cancelled_bookings,'retainedBilling',retained_billing,
     'classScheduleNotificationRecipients',notice_recipients,
     'notifications',case when jsonb_array_length(notice_recipients) > 0
@@ -1235,7 +1262,7 @@ begin
         cross join lateral jsonb_array_elements(occurrence->'studentAssignments') placement
         join public.sessions s on s.class_id=record_id and (
           s.id=(occurrence->>'session')::uuid or ((occurrence->>'session') is null and (s.start_at,s.end_at) =
-            ((occurrence->>'start_at')::timestamptz,(occurrence->>'end_at')::timestamptz))
+            ((occurrence->>'actual_start_at')::timestamptz,(occurrence->>'actual_end_at')::timestamptz))
         )
         join public.sessions_students a on a.session_id=s.id and a.student_id=(placement->>'student')::uuid
         join public.session_billing_adjustments billing on billing.sessions_students_id=a.id and billing.reason_category='late_enrolment'

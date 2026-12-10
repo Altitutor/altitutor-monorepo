@@ -48,3 +48,50 @@ it('shows each processed or unreconciled adjustment and its recovery link', asyn
     { id: failed, label: 'session charge', status: 'Needs reconciliation', href: '/sessions/' + session, linkText: 'Open Session' },
   ]);
 });
+
+it('shows precise Session times and distinguishes repeated local clocks', async () => {
+  const id = 'a5320000-0000-4000-8000-000000000063';
+  const data = [{
+    id, message_id: 'assistant-message', tool_name: 'change_admin_session',
+    state: 'pending', expires_at: new Date(Date.now() + 60_000).toISOString(),
+    domain_review: { title: 'Fictional Adelaide Session', previousSession: {
+      start_at: '2027-04-04T02:30:01.123456+10:30', end_at: '2027-04-04T03:30:01+09:30',
+    } },
+    properties: { session: {
+      start_at: '2027-04-04T02:30:01.123457+09:30', end_at: '2027-04-04T03:30:02+09:30',
+    } },
+    previous_values: {}, domain_result: null, skill_revision_ids: [],
+  }];
+  const client = {
+    from: () => ({ select: () => ({ eq: () => ({ order: () => ({ limit: async () => ({ data }) }) }) }) }),
+  } as unknown as Parameters<typeof getAgentWriteProposals>[0];
+  const [proposal] = await getAgentWriteProposals(client, id);
+  const start = proposal.changes.find(({ key }) => key === 'start_at');
+  const end = proposal.changes.find(({ key }) => key === 'end_at');
+  expect(start?.before?.text).toMatch(/2:30:01\.123456.*GMT\+10:30/);
+  expect(start?.after.text).toMatch(/2:30:01\.123457.*GMT\+9:30/);
+  expect(end?.before?.text).toContain('3:30:01');
+  expect(end?.after.text).toContain('3:30:02');
+});
+
+it('keeps the reviewed citation when the procedure is no longer published', async () => {
+  const id = 'a5320000-0000-4000-8000-000000000063';
+  const documentId = 'a5320000-0000-4000-8000-000000000030';
+  const revisionId = 'a5320000-0000-4000-8000-000000000031';
+  const data = [{
+    id, message_id: 'assistant-message', tool_name: 'create_admin_staff',
+    state: 'failed', expires_at: new Date().toISOString(), domain_review: { title: 'Fictional Staff' },
+    properties: {}, previous_values: {}, domain_result: null, skill_revision_ids: [revisionId],
+    skill_citations: [{ id: revisionId, title: 'Fictional staff guide', revision: 7, documentId }],
+  }];
+  const client = {
+    from: (table: string) => ({
+      select: () => table === 'workspace_skill_revisions'
+        ? { in: async () => ({ data: [], error: null }) } : { eq: () => ({ order: () => ({ limit: async () => ({ data }) }) }) },
+    }),
+  } as unknown as Parameters<typeof getAgentWriteProposals>[0];
+  const [proposal] = await getAgentWriteProposals(client, id);
+  expect(proposal.skills).toEqual([{
+    id: revisionId, title: 'Fictional staff guide', revision: 7, href: '/files/items/' + documentId, currentlyPublished: false,
+  }]);
+});

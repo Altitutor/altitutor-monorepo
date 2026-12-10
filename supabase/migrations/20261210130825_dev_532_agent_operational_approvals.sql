@@ -2,6 +2,7 @@ alter table public.admin_agent_write_proposals
   add column domain_review jsonb,
   add column domain_result jsonb,
   add column skill_revision_ids uuid[] not null default '{}',
+  add column skill_citations jsonb not null default '[]',
   add column decided_by_staff_id uuid references public.staff(id) on delete set null;
 
 -- Use the same live publication and document checks as the Files read policy.
@@ -204,6 +205,7 @@ declare
   v_record jsonb;
   v_previous jsonb := '{}'::jsonb;
   v_review jsonb;
+  v_skill_citations jsonb;
   v_properties jsonb := p_properties - '_skillRevisionIds';
   v_skill_ids uuid[] := ARRAY(
     select value::uuid from jsonb_array_elements_text(coalesce(p_properties->'_skillRevisionIds', '[]'::jsonb))
@@ -235,6 +237,11 @@ begin
   perform 1 from public.admin_agent_write_tools where tool_name=p_tool and enabled for share;
   if not found then raise exception 'Agent write tool disabled' using errcode='42501'; end if;
   perform private.require_current_admin_agent_skills(v_skill_ids);
+  -- Store attribution on the actor's receipt. Procedure content remains in
+  -- Files and publication is still rechecked before a write.
+  select coalesce(jsonb_agg(jsonb_build_object('id',id,'title',title,
+    'revision',document_revision,'documentId',document_id) order by id),'[]')
+  into v_skill_citations from public.workspace_skill_revisions where id=any(v_skill_ids);
   v_review := private.admin_agent_write_review(p_tool, p_target, v_properties, false);
   if p_target is not null and v_review is null then
     v_record := public.admin_work_item_read(v_kind,p_target);
@@ -247,8 +254,8 @@ begin
 
   update public.admin_agent_write_proposals set state='expired',decided_at=now()
     where thread_id=p_thread and state='pending' and expires_at<=now();
-  insert into public.admin_agent_write_proposals(thread_id,user_id,message_id,tool_name,target_id,target_revision,properties,previous_values,domain_review,skill_revision_ids)
-  values(p_thread,(select auth.uid()),p_message,p_tool,p_target,p_revision,v_properties,v_previous,v_review,v_skill_ids)
+  insert into public.admin_agent_write_proposals(thread_id,user_id,message_id,tool_name,target_id,target_revision,properties,previous_values,domain_review,skill_revision_ids,skill_citations)
+  values(p_thread,(select auth.uid()),p_message,p_tool,p_target,p_revision,v_properties,v_previous,v_review,v_skill_ids,v_skill_citations)
   returning id into v_id;
   return v_id;
 end $$;

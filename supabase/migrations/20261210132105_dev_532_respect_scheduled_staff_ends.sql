@@ -1,5 +1,5 @@
 -- A scheduled Staff end takes effect on its recorded boundary. The existing
--- views and policies keep their other access rules, including open assignments.
+-- views and policies require effective coverage and keep their other access rules.
 
 CREATE OR REPLACE VIEW public.vtutor_students AS
  SELECT DISTINCT student.id,
@@ -25,7 +25,7 @@ CREATE OR REPLACE VIEW public.vtutor_students AS
   WHERE (student.id IN ( SELECT class_student.student_id
            FROM (public.classes_students class_student
              JOIN public.classes_staff class_staff ON ((class_staff.class_id = class_student.class_id)))
-          WHERE ((class_staff.staff_id = public.current_tutor_id()) AND ((class_staff.unassigned_at IS NULL OR (class_staff.assigned_at <= now() AND class_staff.unassigned_at > now()))) AND (class_student.unenrolled_at IS NULL))
+          WHERE ((class_staff.staff_id = public.current_tutor_id()) AND ((class_staff.assigned_at <= now() AND (class_staff.unassigned_at IS NULL OR class_staff.unassigned_at > now()))) AND (class_student.unenrolled_at IS NULL))
         UNION
          SELECT session_student.student_id
            FROM (public.sessions_students session_student
@@ -64,7 +64,7 @@ CREATE OR REPLACE VIEW public.vtutor_subjects AS
                  SELECT c.subject_id
                    FROM (public.classes c
                      JOIN public.classes_staff cs ON ((cs.class_id = c.id)))
-                  WHERE ((cs.staff_id = public.current_tutor_id()) AND ((cs.unassigned_at IS NULL OR (cs.assigned_at <= now() AND cs.unassigned_at > now()))) AND (c.subject_id IS NOT NULL))))) retained_view
+                  WHERE ((cs.staff_id = public.current_tutor_id()) AND ((cs.assigned_at <= now() AND (cs.unassigned_at IS NULL OR cs.unassigned_at > now()))) AND (c.subject_id IS NOT NULL))))) retained_view
   WHERE (NOT (EXISTS ( SELECT 1
            FROM public.subjects retired
           WHERE ((retired.id = retained_view.id) AND (retired.deleted_at IS NOT NULL)))));
@@ -89,7 +89,7 @@ CREATE OR REPLACE VIEW public.vadmin_reconciliation_unassigned_classes AS
      LEFT JOIN public.subjects sub ON ((sub.id = c.subject_id)))
   WHERE ((c.status = 'ACTIVE'::text) AND (NOT (EXISTS ( SELECT 1
            FROM public.classes_staff csf
-          WHERE ((csf.class_id = c.id) AND ((csf.unassigned_at IS NULL OR (csf.assigned_at <= now() AND csf.unassigned_at > now()))))))));
+          WHERE ((csf.class_id = c.id) AND ((csf.assigned_at <= now() AND (csf.unassigned_at IS NULL OR csf.unassigned_at > now()))))))));
 
 CREATE OR REPLACE VIEW public.vtutor_classes AS
  SELECT retained_view.id,
@@ -156,7 +156,7 @@ CREATE OR REPLACE VIEW public.vtutor_classes AS
              LEFT JOIN public.subjects subject ON ((subject.id = class.subject_id)))
           WHERE ((class.id IN ( SELECT assignment.class_id
                    FROM public.classes_staff assignment
-                  WHERE ((assignment.staff_id = ( SELECT public.current_tutor_id() AS current_tutor_id)) AND ((assignment.unassigned_at IS NULL OR (assignment.assigned_at <= now() AND assignment.unassigned_at > now())))))) AND (class.status = 'ACTIVE'::text))) retained_view
+                  WHERE ((assignment.staff_id = ( SELECT public.current_tutor_id() AS current_tutor_id)) AND ((assignment.assigned_at <= now() AND (assignment.unassigned_at IS NULL OR assignment.unassigned_at > now())))))) AND (class.status = 'ACTIVE'::text))) retained_view
   WHERE (NOT (EXISTS ( SELECT 1
            FROM public.classes retired
           WHERE ((retired.id = retained_view.id) AND (retired.deleted_at IS NOT NULL)))));
@@ -187,7 +187,7 @@ CREATE OR REPLACE VIEW public.vstudent_class_detail AS
            WHERE EXISTS (
              SELECT 1 FROM public.classes_staff assignment
              WHERE assignment.class_id = class.id AND assignment.staff_id = staff.id
-               AND (assignment.unassigned_at IS NULL OR (assignment.assigned_at <= now() AND assignment.unassigned_at > now()))
+               AND (assignment.assigned_at <= now() AND (assignment.unassigned_at IS NULL OR assignment.unassigned_at > now()))
            )) AS staff,
     class.short_name,
     class.long_name,
@@ -228,7 +228,7 @@ CREATE OR REPLACE VIEW public.vtutor_flashcard_review_history AS
      JOIN public.topics t ON ((t.id = f.topic_id)))
   WHERE (EXISTS ( SELECT 1
            FROM ((public.classes_students cs
-             JOIN public.classes_staff cstaff ON (((cstaff.class_id = cs.class_id) AND ((cstaff.unassigned_at IS NULL OR (cstaff.assigned_at <= now() AND cstaff.unassigned_at > now()))))))
+             JOIN public.classes_staff cstaff ON (((cstaff.class_id = cs.class_id) AND ((cstaff.assigned_at <= now() AND (cstaff.unassigned_at IS NULL OR cstaff.unassigned_at > now()))))))
              JOIN public.classes c ON ((c.id = cs.class_id)))
           WHERE ((cs.student_id = l.student_id) AND (cs.unenrolled_at IS NULL) AND (cstaff.staff_id = public.current_tutor_id()) AND (c.subject_id = t.subject_id))));
 
@@ -260,8 +260,8 @@ CREATE OR REPLACE VIEW public.vtutor_class_detail AS
              SELECT DISTINCT ON (coverage.staff_id) coverage.id, coverage.staff_id
              FROM public.classes_staff coverage
              WHERE coverage.class_id = class.id
-               AND (coverage.unassigned_at IS NULL OR (coverage.assigned_at <= now() AND coverage.unassigned_at > now()))
-             ORDER BY coverage.staff_id, (coverage.assigned_at <= now()) DESC, coverage.assigned_at DESC, coverage.id
+               AND (coverage.assigned_at <= now() AND (coverage.unassigned_at IS NULL OR coverage.unassigned_at > now()))
+             ORDER BY coverage.staff_id, coverage.assigned_at DESC, coverage.id
            ) assignment
            JOIN public.staff staff ON staff.id = assignment.staff_id) AS staff,
     class.schedule_summary_short,
@@ -280,7 +280,7 @@ CREATE OR REPLACE VIEW public.vtutor_class_detail AS
      LEFT JOIN public.subjects subject ON ((subject.id = class.subject_id)))
   WHERE (class.id IN ( SELECT assignment.class_id
            FROM public.classes_staff assignment
-          WHERE ((assignment.staff_id = ( SELECT public.current_tutor_id() AS current_tutor_id)) AND ((assignment.unassigned_at IS NULL OR (assignment.assigned_at <= now() AND assignment.unassigned_at > now()))))));
+          WHERE ((assignment.staff_id = ( SELECT public.current_tutor_id() AS current_tutor_id)) AND ((assignment.assigned_at <= now() AND (assignment.unassigned_at IS NULL OR assignment.unassigned_at > now()))))));
 
 CREATE OR REPLACE FUNCTION public.can_tutor_access_subject(subject_id uuid)
  RETURNS boolean
@@ -319,7 +319,7 @@ BEGIN
     FROM public.classes_staff cs
     JOIN public.classes c ON c.id = cs.class_id
     WHERE cs.staff_id = v_tutor_id
-      AND (cs.unassigned_at IS NULL OR (cs.assigned_at <= now() AND cs.unassigned_at > now()))
+      AND (cs.assigned_at <= now() AND (cs.unassigned_at IS NULL OR cs.unassigned_at > now()))
       AND c.subject_id = can_tutor_access_subject.subject_id
   );
 END;
@@ -343,7 +343,7 @@ AS $function$
     JOIN public.classes_staff cs ON c.id = cs.class_id
     WHERE c.subject_id = (SELECT id FROM public.subjects WHERE name = 'UCAT' LIMIT 1)
       AND cs.staff_id = public.current_tutor_id()
-      AND (cs.unassigned_at IS NULL OR (cs.assigned_at <= now() AND cs.unassigned_at > now()))
+      AND (cs.assigned_at <= now() AND (cs.unassigned_at IS NULL OR cs.unassigned_at > now()))
   );
 $function$;
 
@@ -357,7 +357,7 @@ AS $function$
  AND EXISTS (SELECT 1 FROM public.subjects sub WHERE lower(btrim(sub.name)) = 'medicine interview'
  AND (EXISTS (SELECT 1 FROM public.staff_subjects ss WHERE ss.staff_id=st.id AND ss.subject_id=sub.id)
  OR EXISTS (SELECT 1 FROM public.classes_staff cs JOIN public.classes c ON c.id=cs.class_id
- WHERE cs.staff_id=st.id AND (cs.unassigned_at IS NULL OR (cs.assigned_at <= now() AND cs.unassigned_at > now())) AND c.subject_id=sub.id))) LIMIT 1;
+ WHERE cs.staff_id=st.id AND (cs.assigned_at <= now() AND (cs.unassigned_at IS NULL OR cs.unassigned_at > now())) AND c.subject_id=sub.id))) LIMIT 1;
 $function$;
 
 CREATE OR REPLACE FUNCTION public.tutor_ucat_replace_sessions_resources(p_assignments jsonb)
@@ -391,7 +391,7 @@ BEGIN
   INTO v_allowed_sessions
   FROM public.sessions s
   JOIN public.classes c ON c.id = s.class_id
-  JOIN public.classes_staff cs ON cs.class_id = c.id AND (cs.unassigned_at IS NULL OR (cs.assigned_at <= now() AND cs.unassigned_at > now()))
+  JOIN public.classes_staff cs ON cs.class_id = c.id AND (cs.assigned_at <= now() AND (cs.unassigned_at IS NULL OR cs.unassigned_at > now()))
   WHERE c.subject_id = v_ucat_subject_id
     AND cs.staff_id = v_staff_id;
 

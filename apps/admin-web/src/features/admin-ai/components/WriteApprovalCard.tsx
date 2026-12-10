@@ -70,6 +70,7 @@ export function WriteApprovalCard({ proposal, threadId, archived }: {
       {proposal.skills?.map((skill) => (
         <p key={skill.id} className="text-muted-foreground">
           Published skill <Link href={skill.href} className="underline">{skill.title}</Link> · revision {skill.revision}
+          {skill.currentlyPublished === false && ' · no longer published'}
         </p>
       ))}
       <details open={actionable}>

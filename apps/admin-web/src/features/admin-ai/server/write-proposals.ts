@@ -110,13 +110,19 @@ const referenceKinds: Record<string, string> = {
 };
 
 const calendarDate = new Intl.DateTimeFormat('en-AU', { dateStyle: 'long', timeZone: 'UTC' });
-const dateAndTime = new Intl.DateTimeFormat('en-AU', { dateStyle: 'long', timeStyle: 'short', timeZone: BUSINESS_TIMEZONE });
+const dateAndTime = new Intl.DateTimeFormat('en-AU', {
+  year: 'numeric', month: 'long', day: 'numeric',
+  hour: 'numeric', minute: '2-digit', second: '2-digit', timeZoneName: 'shortOffset', timeZone: BUSINESS_TIMEZONE,
+});
 
 function formatWriteDate(key: string, raw: string) {
   if (!key.endsWith('_date') && !key.endsWith('_at')) return raw;
   const date = new Date(raw);
   if (Number.isNaN(date.getTime())) return raw;
-  return (/^\d{4}-\d{2}-\d{2}$/.test(raw) ? calendarDate : dateAndTime).format(date);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return calendarDate.format(date);
+  const fraction = /T\d{2}:\d{2}:\d{2}(\.\d+)(?:Z|[+-])/.exec(raw)?.[1]?.replace(/0+$/, '');
+  if (!fraction || fraction === '.') return dateAndTime.format(date);
+  return dateAndTime.formatToParts(date).map(({ type, value }) => type === 'second' ? value + fraction : value).join('');
 }
 
 function reviewFieldLabel(key: string) {
@@ -174,13 +180,15 @@ export interface WriteProposal {
   href?: string;
   receipt?: string;
   billingAdjustments?: { id: string; label: string; status: string; href?: string; linkText?: string }[];
-  skills?: { id: string; href: string; title: string; revision: number }[];
+  skills?: { id: string; href: string; title: string; revision: number; currentlyPublished?: boolean }[];
   changes: { key: string; label: string; before: WriteValue | null; after: WriteValue }[];
 }
 
+const skillCitation = z.object({ id: z.guid(), title: z.string(), revision: z.int(), documentId: z.guid() });
+
 export async function getAgentWriteProposals(client: AdminClient, threadId: string): Promise<WriteProposal[]> {
   const { data, error } = await client.from('admin_agent_write_proposals')
-    .select('id, message_id, tool_name, target_id, properties, previous_values, state, expires_at, failure, result_id, domain_review, domain_result, skill_revision_ids')
+    .select('id, message_id, tool_name, target_id, properties, previous_values, state, expires_at, failure, result_id, domain_review, domain_result, skill_revision_ids, skill_citations')
     .eq('thread_id', threadId).order('created_at', { ascending: false }).limit(40);
   if (error) throw error;
   const domainObject = z.record(z.string(), z.json());
@@ -232,6 +240,8 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
     };
     const review = domainObject.safeParse(row.domain_review).data;
     const result = domainObject.safeParse(row.domain_result).data;
+    const reviewedSkills = new Map((z.array(skillCitation).safeParse(row.skill_citations).data ?? [])
+      .map((citation) => [citation.id, citation]));
     const profile = domainObject.safeParse(review?.profile).data;
     const previousProfile = domainObject.safeParse(review?.previousProfile).data;
     const session = domainObject.safeParse(properties.session).data;
@@ -299,8 +309,13 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
       receipt: typeof status === 'string' ? status : undefined,
       billingAdjustments,
       skills: row.skill_revision_ids.flatMap((id) => {
-        const skill = skills.get(id);
-        return skill ? [skill] : [];
+        const current = skills.get(id);
+        const reviewed = reviewedSkills.get(id);
+        if (!reviewed) return current ? [current] : [];
+        return [{
+          id, title: reviewed.title, revision: reviewed.revision, href: '/files/items/' + reviewed.documentId,
+          currentlyPublished: skillResult?.error ? undefined : Boolean(current),
+        }];
       }),
       title: typeof title === 'string' ? title : null,
       target: entityType && !review ? await resolve(entityType, row.result_id ?? row.target_id) : null,
