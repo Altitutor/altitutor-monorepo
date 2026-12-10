@@ -297,6 +297,10 @@ select is(pg_temp.decide('class late charge'),'applied','ordinary timetable appl
 select is(jsonb_array_length(p.domain_result->'billingAdjustmentIds'),1,
   'the timetable receipt tracks the durable charge')
 from public.admin_agent_write_proposals p where p.thread_id=md5('class late charge')::uuid;
+select throws_ok($$select pg_temp.propose('class booked price hold','change_admin_class','a5320000-0000-4000-8000-000000000054',(
+  select jsonb_set(properties,'{schedule,billing_type}','"DRAFTING"') from public.admin_agent_write_proposals
+  where thread_id=md5('class late charge')::uuid
+))$$,'PT422',null,'the timetable uses AdminWeb review for a price-changing edit to an existing billable booking');
 select throws_ok($$select pg_temp.propose('class financial handoff','change_admin_class','a5320000-0000-4000-8000-000000000054',(
   select jsonb_set(properties,'{schedule,status}','"INACTIVE"') from public.admin_agent_write_proposals
   where thread_id=md5('class late charge')::uuid
@@ -494,9 +498,23 @@ select throws_ok($$select pg_temp.propose('retype trial with texts','change_admi
   'PT422',null,'retyping the occurrence cannot bypass the specialised pre-write handoff');
 
 reset role;
+insert into public.sessions(id,type,start_at,end_at,subject_id,status)
+select 'a5320000-0000-4000-8000-000000000075','DRAFTING',now()+interval '30 days',
+  now()+interval '30 days 1 hour',c.subject_id,'ACTIVE' from public.classes c where c.id='20000000-0000-0000-0000-000000000001';
+insert into public.sessions_students(id,session_id,student_id)
+select 'a5320000-0000-4000-8000-000000000076','a5320000-0000-4000-8000-000000000075',student_id from absence_billing_cases where state='paid';
 insert into public.students_billing(student_id,stripe_customer_id)
 select student_id,'cus_dev532_fictional' from absence_billing_cases where state='open';
 set local role authenticated;
+select throws_ok($$select pg_temp.propose('session booked price hold','change_admin_session','a5320000-0000-4000-8000-000000000075',
+  jsonb_build_object('session',jsonb_build_object('end_at',now()+interval '30 days 2 hours'),'send_automated_texts',false))$$,
+  'PT422','This change can reprice a booked Session. Review it in AdminWeb at /sessions/a5320000-0000-4000-8000-000000000075.',
+  'a duration edit that reprices the booking hands off even with no invoice or reservation yet');
+select ok(pg_temp.propose('session booked same price','change_admin_session','a5320000-0000-4000-8000-000000000075',
+  jsonb_build_object('session',jsonb_build_object('start_at',now()+interval '30 days 5 minutes',
+    'end_at',now()+interval '30 days 1 hour 5 minutes'),'send_automated_texts',false)) is not null,
+  'a timing change with the same billable duration and price inputs remains available');
+select is(pg_temp.decide('session booked same price'),'applied','apply the reviewed same-price Session timing through the normal path');
 select throws_ok($$select pg_temp.propose('linked billing name','change_admin_student',
   (select student_id from absence_billing_cases where state='open'),'{"profile":{"first_name":"Fictional Updated"}}')$$,
   'PT422',null,'linked billing names use the normal Student flow pending the owner decision');

@@ -287,7 +287,6 @@ begin
       and own.unenrolled_at>slot.starts
     join public.sessions_students peer_assignment on peer_assignment.student_id=own.student_id
     join public.sessions peer on peer.id=peer_assignment.session_id and peer.status='ACTIVE'
-      and peer.type in ('CLASS','HOMEWORK_HELP')
       and peer.class_id is distinct from existing.id and peer.start_at<slot.ends and peer.end_at>slot.starts
     where schedule->>'session_type'='CLASS'
   ) or exists (
@@ -298,7 +297,6 @@ begin
       and own.unassigned_at>slot.starts
     join public.sessions_staff peer_assignment on peer_assignment.staff_id=own.staff_id
     join public.sessions peer on peer.id=peer_assignment.session_id and peer.status='ACTIVE'
-      and peer.type in ('CLASS','HOMEWORK_HELP')
       and peer.class_id is distinct from existing.id and peer.start_at<slot.ends and peer.end_at>slot.starts
   ) then
     raise exception using message = format('A date-effective Student or Staff assignment overlaps another Session. Review the timetable at /classes/%s.',existing.id), errcode='PT422';
@@ -398,6 +396,16 @@ begin
         coalesce((schedule->>'effective_from')::date,(schedule->>'start_date')::date) and (schedule->>'end_date')::date
       and not exists (select 1 from jsonb_array_elements(plan->'removals') removal
         where removal->>'action'='CANCEL' and (removal->>'session_id')::uuid=s.id);
+
+  select (effect->>'session')::uuid into billed_session_id
+  from jsonb_array_elements(retained_billing) effect
+  where effect->'previousEligibility'='true'::jsonb and effect->'updatedEligibility'='true'::jsonb
+    and private.admin_agent_reviewed_price_inputs(effect->'previousPriceBasis') is distinct from
+        private.admin_agent_reviewed_price_inputs(effect->'updatedPriceBasis')
+  order by effect->>'start_at',effect->>'assignment' limit 1;
+  if billed_session_id is not null then
+    raise exception using message = format('This timetable change can reprice a booked Session. Review it in AdminWeb at /sessions/%s.',billed_session_id), errcode='PT422';
+  end if;
 
   financial_assignments := array(
     select (effect->>'assignment')::uuid from jsonb_array_elements(retained_billing) effect
@@ -551,12 +559,14 @@ begin
       when removing and a.id is null then 'No existing coverage for this Staff member'
       when removing then 'Remove coverage'
       when a.id is not null then 'Existing assignment retained'
+      when assigned.id is not null then 'No current Session coverage is added by this request'
       else 'Add main tutor coverage' end) order by s.start_at, s.id), '[]')
     into affected from public.sessions s left join public.sessions_staff a on a.session_id = s.id and a.staff_id = person.id
-    where s.class_id = class.id and s.start_at >= effective;
+    where s.class_id = class.id and s.start_at >= effective
+      and (removing or assigned.unassigned_at is null or s.start_at < assigned.unassigned_at);
   if jsonb_array_length(affected) > 50 then raise exception 'Review this staffing change in the Class workflow.' using errcode = 'PT422'; end if;
   return jsonb_build_object('title',coalesce(class.short_name,class.long_name,'Class'),'href','/classes/' || class.id,
-    'staff',concat_ws(' ',person.first_name,person.last_name),'currentAssignment',assigned.id,'assigned_at',assigned.assigned_at,
+    'staff',concat_ws(' ',person.first_name,person.last_name),'currentAssignment',assigned.id,'assigned_at',assigned.assigned_at,'unassigned_at',assigned.unassigned_at,
     'alreadyCurrent', (assigned.id is not null) <> removing,
     'notifications',case when (assigned.id is not null) = removing
       then 'Normal in-app and mobile push assignment notifications may be sent to this Staff member.' end,
@@ -739,6 +749,14 @@ begin
           'name',concat_ws(' ',s.first_name,s.last_name),'role',a.type) order by a.id),'[]')
           from public.sessions_staff a join public.staff s on s.id=a.staff_id where a.session_id=session.id)
       ) into roster;
+    end if;
+    if exists (
+      select 1 from jsonb_array_elements(roster->'students') booking
+      where jsonb_typeof(booking->'previousPriceBasis')='object' and jsonb_typeof(booking->'updatedPriceBasis')='object'
+        and private.admin_agent_reviewed_price_inputs(booking->'previousPriceBasis') is distinct from
+            private.admin_agent_reviewed_price_inputs(booking->'updatedPriceBasis')
+    ) then
+      raise exception using message = format('This change can reprice a booked Session. Review it in AdminWeb at /sessions/%s.',session.id), errcode='PT422';
     end if;
     if octet_length(roster::text) > 28000 then
       raise exception using message = format('Use Session Details at /sessions/%s to review this larger roster and billing change.', session.id), errcode = 'PT422';

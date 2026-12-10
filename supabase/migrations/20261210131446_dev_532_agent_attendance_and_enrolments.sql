@@ -310,6 +310,18 @@ end;
 $$;
 revoke all on function private.admin_agent_future_price_basis(public.sessions,uuid) from public, anon, authenticated, service_role;
 
+create function private.admin_agent_reviewed_price_inputs(p_basis jsonb)
+returns jsonb language sql stable strict set search_path = '' as $$
+  select case when jsonb_typeof(p_basis)='object' then jsonb_build_object(
+    'duration', (p_basis#>>'{session,endAt}')::timestamptz - (p_basis#>>'{session,startAt}')::timestamptz,
+    'billingType',p_basis#>'{session,billingType}',
+    'pricing',p_basis->'pricing',
+    'overrides',p_basis->'pricingOverrides',
+    'subsidies',p_basis->'subsidies'
+  ) end;
+$$;
+revoke all on function private.admin_agent_reviewed_price_inputs(jsonb) from public, anon, authenticated, service_role;
+
 create function private.admin_agent_unbilled_absence_charge(p_session public.sessions, p_student uuid)
 returns jsonb language sql set search_path = '' as $$
   select jsonb_build_object(
@@ -528,7 +540,9 @@ begin
     entries := entries || jsonb_build_array(jsonb_build_object(
       'session', session.id, 'start_at', session.start_at, 'assignment', assignment.id, 'version', assignment.updated_at,
       'role', assignment.type, 'remainingCoverage', roster, 'replacement',
-      case when replacement.id is not null then concat_ws(' ', replacement.first_name, replacement.last_name) end));
+      case when replacement.id is not null then concat_ws(' ', replacement.first_name, replacement.last_name) end,
+      'notifications', case when replacement.id is not null
+        then 'Normal in-app and mobile push assignment notifications may be sent to the replacement Staff member.' end));
   end loop;
   return jsonb_build_object('title', concat_ws(' ', subject.first_name, subject.last_name),
     'href', '/staff/' || p_staff_id, 'affectedSessions', entries,
@@ -545,6 +559,7 @@ declare
   source public.sessions;
   replacement public.sessions;
   original_billing jsonb;
+  notification_staff jsonb;
   operation jsonb;
   treatment text;
   recommended text := case p_properties->>'notice'
@@ -619,6 +634,12 @@ begin
     if billable and not original_billing ? 'invoice' then
       original_billing := original_billing || private.admin_agent_unbilled_absence_charge(source, student.id);
     end if;
+    perform 1 from public.sessions_staff a where a.session_id=source.id order by a.id for share;
+    select coalesce(jsonb_agg(jsonb_build_object('staff',s.id,'name',concat_ws(' ',s.first_name,s.last_name))
+      order by s.id),'[]') into notification_staff
+      from public.staff s where exists (
+        select 1 from public.sessions_staff a where a.session_id=source.id and a.staff_id=s.id
+      );
     entries := entries || jsonb_build_array(jsonb_build_object(
       'session', source.id, 'assignment', assignment.id, 'version', assignment.updated_at, 'start_at', source.start_at,
       'attended', attended, 'defaultTreatment', coalesce(recommended, 'Operator choice'),
@@ -628,6 +649,8 @@ begin
         when student.status = 'TRIAL' then 'The replacement assignment is marked as trial and is ineligible for billing'
         else 'Paid replacement under current Session pricing rules' end,
       'originalBilling', original_billing,
+      'notificationStaff',notification_staff,
+      'notifications','Normal in-app and mobile push absence notifications may be sent to this Student and the assigned Staff.',
       'replacementCharge', case when replacement.billing_type is not null and student.status is distinct from 'TRIAL'
         then private.admin_agent_unbilled_absence_charge(replacement, student.id) ||
           case when not billable and original_billing ? 'expectedAdjustmentCents' then
