@@ -275,6 +275,9 @@ export function defineAdminTools(register: RegisterAdminTool) {
     },
     (input, extra) =>
       result(async () => {
+        if (extra.publishedProceduresOnly && input.kind === "document") {
+          throw new Error("Open Files to inspect the document history or use the current published skill.");
+        }
         const { data, error } = await extra.userClient().rpc(
           "admin_work_item_history",
           { p_kind: input.kind, p_id: input.id, p_offset: input.offset },

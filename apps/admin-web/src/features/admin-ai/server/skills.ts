@@ -47,7 +47,7 @@ export async function currentSkillContext(client: AdminClient, history: ChatMess
 
 export function isDocumentReadRequest(text: string, citedDocument: boolean) {
   const request = text.trim();
-  return (/^(?:please\s+)?(?:can you\s+)?(?:read|summari[sz]e|show|describe)\b/i.test(request)
+  return (/^(?:please\s+)?(?:can you\s+)?(?:read|summari[sz]e|show|describe|find|locate)\b/i.test(request)
     || /^(?:please\s+)?(?:tell me\s+)?what\s+(?:does\b.+\bsay|(?:the|this|that)\b.+\bsays)\b/i.test(request))
     && (citedDocument || /\b(?:document|doc|file)\b/i.test(request));
 }

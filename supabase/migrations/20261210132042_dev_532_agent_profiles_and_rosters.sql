@@ -34,6 +34,7 @@ declare
   duplicate_id uuid;
   routing jsonb;
   name text;
+  normalized_phone text;
 begin
   if target_table is null then raise exception 'Unknown profile' using errcode = '22023'; end if;
   allowed := allowed || phone_key;
@@ -46,6 +47,13 @@ begin
   if jsonb_typeof(fields) is distinct from 'object' or fields = '{}'::jsonb
     or exists (select 1 from jsonb_object_keys(fields) as field(key) where not (key = any(allowed))) then
     raise exception using message = format('Use /%s for status, role, account or other restricted profile changes.', target_table), errcode = 'PT422';
+  end if;
+  if fields ? phone_key then
+    normalized_phone := public.standardize_phone_e164(nullif(btrim(fields->>phone_key),''));
+    if not public.validate_phone_e164(normalized_phone) then
+      raise exception 'Check the profile phone number.' using errcode = 'PT422';
+    end if;
+    fields := fields || jsonb_build_object(phone_key, normalized_phone);
   end if;
   if not creating then
     execute format('select to_jsonb(p) from public.%I p where p.id = $1 for update', target_table)
@@ -64,15 +72,15 @@ begin
   if not creating and target_table = 'students'
     and exists (select 1 from unnest(array['first_name','last_name','email']) key
       where fields ? key and fields->key is distinct from current_record->key)
-    and exists (select 1 from public.students_billing b
+    and (exists (select 1 from public.students_billing b
       where b.student_id = p_id and b.stripe_customer_id is not null for share)
+      or exists (select 1 from public.student_payment_customer_setups b where b.student_id = p_id for share))
   then
     raise exception using message = format('This change affects the linked billing customer. Review the Student in AdminWeb at /students/%s.', p_id), errcode = 'PT422';
   end if;
   if nullif(btrim(proposed_record->>'first_name'), '') is null
     or nullif(btrim(proposed_record->>'last_name'), '') is null and target_table = 'staff'
     or (fields->>'email' is not null and fields->>'email' !~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$')
-    or not public.validate_phone_e164(public.standardize_phone_e164(nullif(btrim(fields->>phone_key),'')))
     or (fields->>'year_level' is not null and (fields->>'year_level')::integer not between 1 and 12)
     or (fields->>'curriculum' is not null and fields->>'curriculum' not in ('SACE','IB','PRESACE','PRIMARY','MEDICINE')) then
     raise exception 'Check the profile name, contact details, curriculum or year level.' using errcode = 'PT422';
@@ -104,10 +112,10 @@ begin
   name := concat_ws(' ', proposed_record->>'first_name', proposed_record->>'last_name');
   return jsonb_strip_nulls(jsonb_build_object('title', name,
     'href', case when p_id is not null then '/' || target_table || '/' || p_id end,
-    'recordVersion', current_record->'updated_at', 'previousProfile', reviewed_before,
-    'profile', fields, 'futureInvoiceRecipients', routing,
+    'recordVersion', current_record->'updated_at', 'futureInvoiceRecipients', routing,
     'role', case when creating and target_table = 'staff' then 'TUTOR' end,
-    'status', case when creating and target_table in ('staff','students') then 'ACTIVE' end));
+    'status', case when creating and target_table in ('staff','students') then 'ACTIVE' end))
+    || jsonb_build_object('profile', fields, 'previousProfile', reviewed_before);
 end;
 $$;
 revoke all on function private.admin_agent_profile_review(text,uuid,jsonb,boolean) from public, anon, authenticated, service_role;
@@ -199,6 +207,10 @@ declare
   existing public.classes;
   plan jsonb;
   roster jsonb;
+  cancellations jsonb;
+  retained_billing jsonb;
+  proposed_billing public.billing_type := case when schedule->>'session_type'='CLASS'
+    then coalesce(schedule->>'billing_type','CLASS')::public.billing_type end;
 begin
   if reviewed_class_id is null or jsonb_typeof(schedule) is distinct from 'object' then
     raise exception 'Enter the Class schedule.' using errcode = 'PT422';
@@ -245,6 +257,39 @@ begin
   perform 1 from public.sessions_students a where a.session_id in (
     select s.id from public.sessions s where s.class_id = existing.id
   ) order by a.id for share;
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'session', removal->>'session_id', 'start_at', removal->>'start_at',
+    'notifications', 'Normal Session cancellation notifications may be sent.',
+    'students', (select coalesce(jsonb_agg(jsonb_build_object('student', s.id, 'assignment', a.id,
+      'name', concat_ws(' ', s.first_name, s.last_name)) order by a.id),'[]')
+      from public.sessions_students a join public.students s on s.id=a.student_id
+      where a.session_id=(removal->>'session_id')::uuid)
+  ) order by removal->>'start_at', removal->>'session_id'),'[]') into cancellations
+    from jsonb_array_elements(plan->'removals') removal where removal->>'action'='CANCEL';
+
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'session', s.id, 'start_at', s.start_at, 'student', a.student_id, 'assignment', a.id,
+    'name', concat_ws(' ',student.first_name,student.last_name),
+    'previousBilling',coalesce(s.billing_type::text,'Non-billable'),
+    'updatedBilling',coalesce(proposed_billing::text,'Non-billable'),
+    'previousPriceBasis',case when not a.was_trial then private.admin_agent_future_price_basis(s,a.student_id) end,
+    'updatedPriceBasis',case when not a.was_trial then private.admin_agent_future_price_basis(
+      jsonb_populate_record(s, jsonb_build_object('billing_type',proposed_billing,'subject_id',projected.subject_id)),a.student_id) end
+  ) order by s.start_at,a.id),'[]') into retained_billing
+    from public.sessions s join public.sessions_students a on a.session_id=s.id
+      join public.students student on student.id=a.student_id
+      cross join lateral (select case when schedule->>'session_type'='HOMEWORK_HELP' then null::uuid
+        when not s.is_schedule_exception and exists (
+          select 1 from jsonb_array_elements(plan->'occurrences') occurrence
+          where (s.start_at,s.end_at)=((occurrence->>'start_at')::timestamptz,(occurrence->>'end_at')::timestamptz)
+        ) then (schedule->>'subject_id')::uuid
+        else s.subject_id end as subject_id) projected
+    where s.class_id=existing.id and s.status='ACTIVE' and s.deleted_at is null and s.calendar_tombstone_until is null
+      and (s.billing_type,s.subject_id) is distinct from (proposed_billing,projected.subject_id)
+      and (s.start_at at time zone (schedule->>'timezone'))::date between
+        coalesce((schedule->>'effective_from')::date,(schedule->>'start_date')::date) and (schedule->>'end_date')::date
+      and not exists (select 1 from jsonb_array_elements(plan->'removals') removal
+        where removal->>'action'='CANCEL' and (removal->>'session_id')::uuid=s.id);
 
   select coalesce(jsonb_agg(jsonb_build_object(
     'start_at', occurrence->>'start_at',
@@ -294,7 +339,8 @@ begin
       'billing_type', case when prior_session.is_schedule_exception then prior_session.billing_type::text
         when schedule->>'session_type'='CLASS' then coalesce(schedule->>'billing_type','CLASS') end
     )) proposed_session;
-  if octet_length(plan::text) + octet_length(roster::text) > 28000 then
+  if octet_length(plan::text) + octet_length(roster::text) +
+    octet_length(cancellations::text) + octet_length(retained_billing::text) > 28000 then
     raise exception 'Use the Class timetable workflow to review this larger schedule change.' using errcode = 'PT422';
   end if;
   return jsonb_build_object('title', coalesce(existing.short_name, nullif(btrim(schedule->>'cohort_label'), ''), 'Scheduled offering'),
@@ -302,7 +348,7 @@ begin
     'previousSchedule', case when existing.id is not null then jsonb_build_object('start_date', existing.session_start_date,
       'end_date', existing.session_end_date, 'schedule', existing.schedule_rows, 'billingType', existing.billing_type,
       'status', existing.status, 'Class timezone', existing.schedule_timezone) end,
-    'schedulePlan', plan, 'scheduledRoster', roster,
+    'schedulePlan', plan, 'scheduledRoster', roster, 'cancelledRoster',cancellations,'retainedBilling',retained_billing,
     'futureBilling', 'The schedule preview shows created, retained and protected Sessions. Existing Class billing rules and the selected billing type apply.');
 end;
 $$;
@@ -506,6 +552,10 @@ begin
         coalesce(billing_type::text, 'non-billable')), errcode = 'PT422';
     end if;
     timing_changed := (session.start_at,session.end_at) is distinct from (desired.start_at,desired.end_at);
+    if changing and timing_changed and (p_properties->>'send_automated_texts')::boolean
+      and desired.type in ('TRIAL_SESSION','SUBSIDY_INTERVIEW') then
+      raise exception using message = format('Review automated confirmation recipients in Session Details at /sessions/%s, or choose to skip schedule-change texts.', session.id), errcode = 'PT422';
+    end if;
     price_inputs_changed := timing_changed or
       (session.class_id,session.subject_id,session.billing_type) is distinct from (desired.class_id,desired.subject_id,billing_type);
     desired.billing_type := billing_type;

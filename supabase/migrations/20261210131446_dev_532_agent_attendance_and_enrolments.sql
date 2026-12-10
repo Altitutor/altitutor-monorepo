@@ -319,6 +319,9 @@ declare
   retained jsonb;
   assignment record;
   billable boolean;
+  after_trial boolean;
+  current_billing jsonb;
+  source_session public.sessions;
 begin
   select * into student from public.students where id = (p_properties->>'student_id')::uuid for update;
   if not found or student.deleted_at is not null or (not ending and student.status is distinct from 'ACTIVE') then
@@ -367,20 +370,26 @@ begin
         )
       order by s.start_at, ss.id for update of ss
     loop
+      after_trial := case when assignment.is_rescheduled then assignment.was_trial else student.status = 'TRIAL' end;
       if assignment.planned_absence and assignment.absence_billing_treatment = 'charge' and not assignment.attended
-        and assignment.active and student.status is distinct from 'TRIAL' and not assignment.actual_trial and assignment.billing_type is not null then
+        and assignment.active and not coalesce(after_trial,false) and not assignment.actual_trial and assignment.billing_type is not null then
         raise exception using message = format('An explicit keep-charge absence conflicts with this end date. Review Session Details at /sessions/%s and the Class enrolment at /classes/%s before changing anything.', assignment.session_id, class.id), errcode = 'PT422';
       end if;
       billable := public.session_billing_obligation_is_chargeable(assignment.active, assignment.billing_type,
-        student.status = 'TRIAL', assignment.actual_trial, assignment.attended, true,
-        case when assignment.is_rescheduled then 'credit' else coalesce(assignment.absence_billing_treatment, 'credit') end);
+        coalesce(after_trial,false), assignment.actual_trial, assignment.attended, true,
+        coalesce(assignment.absence_billing_treatment, 'credit'));
+      current_billing := private.admin_agent_session_billing_review(assignment.id, billable);
+      if billable and not (current_billing ? 'invoice') then
+        select * into source_session from public.sessions s where s.id = assignment.session_id;
+        current_billing := current_billing || private.admin_agent_unbilled_absence_charge(source_session,student.id);
+      end if;
       affected := affected || jsonb_build_array(jsonb_build_object(
         'session', assignment.session_id, 'assignment', assignment.id, 'start_at', assignment.start_at,
         'version', assignment.updated_at, 'attendanceRecorded', assignment.has_log, 'attended', assignment.attended,
         'replacement', assignment.rescheduled_sessions_students_id, 'isReplacement', assignment.is_replacement,
         'originalTreatment', public.derive_session_absence_billing_treatment(assignment.planned_absence,
           assignment.is_credited, assignment.is_rescheduled, assignment.absence_billing_treatment),
-        'billing', private.admin_agent_session_billing_review(assignment.id, billable)
+        'billing', current_billing
       ));
     end loop;
     select jsonb_build_object('session', s.id, 'start_at', s.start_at) into retained
@@ -583,7 +592,10 @@ begin
         else 'Paid replacement under current Session pricing rules' end,
       'originalBilling', original_billing,
       'replacementCharge', case when replacement.billing_type is not null and student.status is distinct from 'TRIAL'
-        then private.admin_agent_unbilled_absence_charge(replacement, student.id) end
+        then private.admin_agent_unbilled_absence_charge(replacement, student.id) ||
+          case when not billable and original_billing ? 'expectedAdjustmentCents' then
+            '{"expectedEffect":"Queue the replacement charge. It waits for the original credit and the normal billing cutoff."}'::jsonb
+          else '{}'::jsonb end end
     ));
   end loop;
   return jsonb_build_object('title', concat_ws(' ', student.first_name, student.last_name),

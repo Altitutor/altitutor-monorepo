@@ -236,6 +236,12 @@ select ok(pg_temp.propose('update parent','change_admin_parent',(select result_i
   '{"profile":{"email":"dev532.parent.changed@example.test"}}') is not null,'prepare the Parent email change');
 select is(pg_temp.decide('update parent'),'applied','update the reviewed Parent email');
 select is((select email from public.parents where last_name='New Parent'),'dev532.parent.changed@example.test','read back Parent contact change');
+select ok(pg_temp.propose('clear parent email','change_admin_parent',
+  (select result_id from public.admin_agent_write_proposals where thread_id=md5('parent create')::uuid),
+  '{"profile":{"email":null}}') is not null,'prepare an explicit Parent email clear');
+select is(p.domain_review#>'{profile,email}','null'::jsonb,'the review preserves the exact explicit clear and distinguishes omission')
+from public.admin_agent_write_proposals p where p.thread_id=md5('clear parent email')::uuid;
+select is(pg_temp.decide('clear parent email',false),'declined','discard the review fixture without clearing the Parent email');
 
 select throws_ok($$select pg_temp.propose('withdrawn enrolment','unenrol_admin_student','a5320000-0000-4000-8000-000000000020',
   jsonb_build_object('student_id',(select result_id from public.admin_agent_write_proposals where thread_id=md5('student create')::uuid),
@@ -406,6 +412,9 @@ select ok(pg_temp.propose('trial edit','change_admin_session','a5320000-0000-400
   jsonb_build_object('session',jsonb_build_object('end_at',now()+interval '30 days 2 hours'),'send_automated_texts',false)) is not null,
   'a normal trial occurrence edit is distinct from adding a Student to it');
 select is(pg_temp.decide('trial edit'),'applied','save the reviewed edit using the ordinary text opt-out');
+select throws_ok($$select pg_temp.propose('trial edit with texts','change_admin_session','a5320000-0000-4000-8000-000000000051',
+  jsonb_build_object('session',jsonb_build_object('end_at',now()+interval '30 days 3 hours'),'send_automated_texts',true))$$,
+  'PT422',null,'text-enabled specialised timing changes go to Session Details while the owner decision is pending');
 
 reset role;
 insert into public.students_billing(student_id,stripe_customer_id)

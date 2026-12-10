@@ -137,9 +137,6 @@ export async function POST(request: Request) {
     tools: adminChatTools(client, {
       enabled,
       async propose(name, input) {
-        if (skillContext.unavailable && [...invokedSkills].every((id) => skillContext.revisions.has(id))) {
-          throw new Error('The previous published guidance is unavailable. Find and invoke the current approved skill before continuing.');
-        }
         const id = await proposeAgentWrite(client, {
           assistantId, threadId, userMessage, thread, modelProfileId: profile.id, effort: reasoningEffort, skillRevisionIds: invokedSkills,
         }, name, input);

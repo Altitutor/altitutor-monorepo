@@ -128,8 +128,10 @@ export function Composer({
   // Use controlled draft if provided, otherwise fall back to internal state
   const [internalText, setInternalText] = useState('');
   const text = draft !== undefined ? draft : internalText;
-  const [selectedSenderId, setSelectedSenderId] = useState<string | null>(initialSenderId ?? null);
-  const [destinationAddress, setDestinationAddress] = useState(initialDestinationAddress ?? '');
+  const [selectedSenderId, setSelectedSenderId] = useState<string | null>(savedDraftRouting?.senderId ?? initialSenderId ?? null);
+  const [destinationAddress, setDestinationAddress] = useState(savedDraftRouting
+    ? savedDraftRouting.destinationAddress ?? ''
+    : initialDestinationAddress ?? '');
   const setText = (next: string) => {
     if (draft === undefined || !onDraftChange) {
       setInternalText(next);
@@ -196,22 +198,16 @@ export function Composer({
   } = useMessageAttachments();
 
   useEffect(() => {
-    setSelectedSenderId(initialSenderId ?? preferredSenderId ?? null);
-    setDestinationAddress(initialDestinationAddress ?? '');
-  }, [contactId, groupChatId, initialDestinationAddress, initialSenderId, preferredSenderId]);
-
-  useEffect(() => {
-    if (!savedDraftRouting) return;
-    setSelectedSenderId(savedDraftRouting.senderId);
-    setDestinationAddress(savedDraftRouting.destinationAddress ?? '');
-  }, [savedDraftRouting]);
+    setSelectedSenderId(savedDraftRouting?.senderId ?? initialSenderId ?? preferredSenderId ?? null);
+    setDestinationAddress(savedDraftRouting ? savedDraftRouting.destinationAddress ?? '' : initialDestinationAddress ?? '');
+  }, [contactId, groupChatId, initialDestinationAddress, initialSenderId, preferredSenderId, savedDraftRouting]);
 
   useEffect(() => {
     setSendLinkCopy(false);
   }, [contactId, conversationId, groupChatId]);
 
   useEffect(() => {
-    if (selectedSenderId || !availableSenders || availableSenders.length === 0) return;
+    if (selectedSenderId || savedDraftRouting || !availableSenders || availableSenders.length === 0) return;
     if (!groupChatId && contactId && !lastInboundFetched) return;
 
     const nextSenderId = resolveComposerSenderId({
@@ -226,6 +222,7 @@ export function Composer({
     groupChatId,
     lastInboundFetched,
     lastInboundOwnedNumberId,
+    savedDraftRouting,
     selectedSenderId,
   ]);
 
@@ -363,7 +360,8 @@ export function Composer({
       return;
     }
 
-    const address = isIMessageSender && !groupChatId ? destinationAddress || undefined : undefined;
+    const address = !groupChatId && (isIMessageSender || savedDraftRouting)
+      ? destinationAddress || undefined : undefined;
     const linkCopyBody = sendLinkCopy ? getLinkCopyBody(body) : undefined;
     const uploaded = successfulAttachments.map((att) => ({
       storageUrl: att.storageUrl!,
@@ -432,7 +430,12 @@ export function Composer({
       console.error(e);
       // Restore draft on error
       setText(body);
-      toast({ title: sendAt ? 'Could not schedule text' : 'Could not send text', variant: 'destructive' });
+      const destinationChanged = e instanceof Error && e.message === 'Selected destination is not available for this contact and sender';
+      toast({
+        title: destinationChanged ? 'The recipient address changed. Review it before sending.'
+          : sendAt ? 'Could not schedule text' : 'Could not send text',
+        variant: 'destructive',
+      });
     } finally {
       sendingRef.current = false;
     }
