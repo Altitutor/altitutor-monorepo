@@ -1,6 +1,6 @@
 'use client';
 
-import { usePersistedConversationDraft } from '../state/messagingUiStore';
+import { usePersistedConversationDraft, type DraftRouting } from '../state/messagingUiStore';
 import { useState, useRef, useEffect, useSyncExternalStore, type ReactNode } from 'react';
 import { AdminDialogShell } from '@/shared/components';
 import { formatScheduledTextTime, quietHoursSendTime } from '../utils/textSchedule';
@@ -86,8 +86,9 @@ interface Props {
   quickSuggestions?: QuickSuggestions;
   onBeforeSend?: (messageBody: string, selectedSenderId: string) => Promise<string | null>;
   draft?: string;
-  onDraftChange?: (draft: string) => void;
+  onDraftChange?: (draft: string, routing?: DraftRouting) => void;
   onDraftClear?: () => void;
+  savedDraftRouting?: DraftRouting;
   /** Sits immediately before the template button in the bottom toolbar. */
   toolbarBeforeTemplate?: ReactNode;
   recipients?: ComposerRecipientSelection;
@@ -97,11 +98,11 @@ interface Props {
  * Keep the persisted draft subscription next to the input. Typing should
  * update the composer without rendering its conversation list and thread.
  */
-export function PersistedComposer({ draftKey, ...props }: Omit<Props, 'draft' | 'onDraftChange' | 'onDraftClear'> & {
+export function PersistedComposer({ draftKey, ...props }: Omit<Props, 'draft' | 'onDraftChange' | 'onDraftClear' | 'savedDraftRouting'> & {
   draftKey: string | null;
 }) {
-  const { draft, onDraftChange, onDraftClear } = usePersistedConversationDraft(draftKey);
-  return <Composer {...props} draft={draft} onDraftChange={onDraftChange} onDraftClear={onDraftClear} />;
+  const { draft, routing, onDraftChange, onDraftClear } = usePersistedConversationDraft(draftKey);
+  return <Composer {...props} draft={draft} savedDraftRouting={routing} onDraftChange={onDraftChange} onDraftClear={onDraftClear} />;
 }
 
 export function Composer({
@@ -120,16 +121,22 @@ export function Composer({
   draft,
   onDraftChange,
   onDraftClear,
+  savedDraftRouting,
   toolbarBeforeTemplate,
   recipients,
 }: Props) {
   // Use controlled draft if provided, otherwise fall back to internal state
   const [internalText, setInternalText] = useState('');
   const text = draft !== undefined ? draft : internalText;
-  const setText = draft !== undefined && onDraftChange ? onDraftChange : setInternalText;
-
   const [selectedSenderId, setSelectedSenderId] = useState<string | null>(initialSenderId ?? null);
   const [destinationAddress, setDestinationAddress] = useState(initialDestinationAddress ?? '');
+  const setText = (next: string) => {
+    if (draft === undefined || !onDraftChange) {
+      setInternalText(next);
+      return;
+    }
+    onDraftChange(next, selectedSenderId ? { senderId: selectedSenderId, destinationAddress: destinationAddress || null } : undefined);
+  };
   const { data: messagingAddresses } = useContactMessagingAddresses(groupChatId ? null : contactId);
   const [isGeneratingTokens, setIsGeneratingTokens] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
@@ -194,14 +201,14 @@ export function Composer({
   }, [contactId, groupChatId, initialDestinationAddress, initialSenderId, preferredSenderId]);
 
   useEffect(() => {
-    setSendLinkCopy(false);
-  }, [contactId, conversationId, groupChatId]);
+    if (!savedDraftRouting) return;
+    setSelectedSenderId(savedDraftRouting.senderId);
+    setDestinationAddress(savedDraftRouting.destinationAddress ?? '');
+  }, [savedDraftRouting]);
 
   useEffect(() => {
-    if (preferredSenderId) {
-      setSelectedSenderId(preferredSenderId);
-    }
-  }, [preferredSenderId]);
+    setSendLinkCopy(false);
+  }, [contactId, conversationId, groupChatId]);
 
   useEffect(() => {
     if (selectedSenderId || !availableSenders || availableSenders.length === 0) return;
@@ -278,7 +285,12 @@ export function Composer({
   const recipientName = recipient ? [recipient.first_name, recipient.last_name].filter(Boolean).join(' ') : undefined;
   const addresses = isIMessageSender && messagingAddresses?.phone && messagingAddresses.email ? {
     value: destinationAddress,
-    onChange: setDestinationAddress,
+    onChange: (nextAddress: string) => {
+      setDestinationAddress(nextAddress);
+      if (draft?.trim() && selectedSenderId) {
+        onDraftChange?.(draft, { senderId: selectedSenderId, destinationAddress: nextAddress || null });
+      }
+    },
     options: [
       { value: '', label: `Automatic: ${outboundMessageDestination({ ...messagingAddresses, provider: 'IMESSAGE' })}` },
       { value: messagingAddresses.phone, label: `Phone: ${messagingAddresses.phone}` },
@@ -790,7 +802,12 @@ export function Composer({
               <ComposerControlTooltip label="Select sender" compact={!canExpand}><ComposerSenderSelector
                 availableSenders={groupChatId ? availableSenders.filter((sender) => sender.provider === 'IMESSAGE') : availableSenders}
                 selectedSenderId={selectedSenderId}
-                onSelectSender={setSelectedSenderId}
+                onSelectSender={(senderId) => {
+                  setSelectedSenderId(senderId);
+                  if (draft?.trim()) {
+                    onDraftChange?.(draft, { senderId, destinationAddress: destinationAddress || null });
+                  }
+                }}
                 canExpand={canExpand}
                 disabled={send.isPending || (!contactId && !conversationId)}
               /></ComposerControlTooltip>

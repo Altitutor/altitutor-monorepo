@@ -31,3 +31,14 @@ it('allows explicit document reading without classifying a procedure request as 
   expect(isDocumentReadRequest('Show me the policy.', true)).toBe(true);
   expect(isDocumentReadRequest('Use the policy document to update this student.', true)).toBe(false);
 });
+
+it('keeps live Document answers in read-only context and omits them from writable turns', async () => {
+  const client = {} as Parameters<typeof currentSkillContext>[0];
+  const summary = turn('ordinary document', []);
+  summary[1].metadata = { liveDocumentRead: true };
+  const unrelated = turn('unrelated', []);
+  await expect(currentSkillContext(client, [...summary, ...unrelated]))
+    .resolves.toEqual({ messages: unrelated, revisions: new Set(), unavailable: false });
+  await expect(currentSkillContext(client, [...summary, ...unrelated], true))
+    .resolves.toEqual({ messages: [...summary, ...unrelated], revisions: new Set(), unavailable: false });
+});

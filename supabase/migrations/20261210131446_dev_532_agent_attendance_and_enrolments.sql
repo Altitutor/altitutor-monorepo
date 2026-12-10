@@ -294,6 +294,18 @@ end;
 $$;
 revoke all on function private.admin_agent_future_price_basis(public.sessions,uuid) from public, anon, authenticated, service_role;
 
+create function private.admin_agent_unbilled_absence_charge(p_session public.sessions, p_student uuid)
+returns jsonb language sql set search_path = '' as $$
+  select jsonb_build_object(
+    'expectedEffect', case when cutoff > now()
+      then 'Queue a Session charge for the normal billing cutoff'
+      else 'Queue a Session charge eligible for immediate processing' end,
+    'charge_cutoff_at', cutoff,
+    'estimatedPriceBasis', private.admin_agent_future_price_basis(p_session, p_student))
+  from (select private.session_billing_cutoff_at(p_session.start_at) as cutoff) billing;
+$$;
+revoke all on function private.admin_agent_unbilled_absence_charge(public.sessions,uuid) from public, anon, authenticated, service_role;
+
 create function private.admin_agent_enrolment_review(p_tool text, p_class_id uuid, p_properties jsonb)
 returns jsonb language plpgsql set search_path = '' as $$
 declare
@@ -486,6 +498,7 @@ declare
   assignment public.sessions_students;
   source public.sessions;
   replacement public.sessions;
+  original_billing jsonb;
   operation jsonb;
   treatment text;
   recommended text := case p_properties->>'notice'
@@ -554,17 +567,23 @@ begin
     select coalesce(bool_or(a.attended), false), coalesce(bool_or(a.was_trial), false) into attended, trial_attendance
       from public.tutor_logs tl join public.tutor_logs_student_attendance a on a.tutor_log_id = tl.id
       where tl.session_id = source.id and a.student_id = student.id;
-    billable := public.session_billing_obligation_is_chargeable(true, source.billing_type, assignment.was_trial,
+    billable := public.session_billing_obligation_is_chargeable(true, source.billing_type, student.status = 'TRIAL',
       trial_attendance, attended, true, treatment);
+    original_billing := private.admin_agent_session_billing_review(assignment.id, billable);
+    if billable and not original_billing ? 'invoice' then
+      original_billing := original_billing || private.admin_agent_unbilled_absence_charge(source, student.id);
+    end if;
     entries := entries || jsonb_build_array(jsonb_build_object(
       'session', source.id, 'assignment', assignment.id, 'version', assignment.updated_at, 'start_at', source.start_at,
       'attended', attended, 'defaultTreatment', coalesce(recommended, 'Operator choice'),
       'treatment', treatment, 'overrideReason', operation->>'reason_note',
       'replacementSession', replacement.id, 'replacement_start_at', replacement.start_at,
       'replacementBilling', case when replacement.id is null then 'None' when replacement.type = 'HOMEWORK_HELP' then 'Free Homework Help'
+        when student.status = 'TRIAL' then 'The replacement assignment is marked as trial and is ineligible for billing'
         else 'Paid replacement under current Session pricing rules' end,
-      'originalBilling', private.admin_agent_session_billing_review(assignment.id, billable),
-      'replacementFuturePriceBasis', private.admin_agent_future_price_basis(replacement,student.id)
+      'originalBilling', original_billing,
+      'replacementCharge', case when replacement.billing_type is not null and student.status is distinct from 'TRIAL'
+        then private.admin_agent_unbilled_absence_charge(replacement, student.id) end
     ));
   end loop;
   return jsonb_build_object('title', concat_ws(' ', student.first_name, student.last_name),

@@ -223,11 +223,15 @@ export function MessagesView() {
       if (!currentRequest) return;
       const storage = useMessagingUiStore.getState();
       const existing = storage.drafts[draftKey];
-      if (existing?.trim() && existing !== readyDraft.body) {
+      const routing = storage.draftRouting[draftKey];
+      if (existing?.trim() && (existing !== readyDraft.body ||
+        routing?.senderId !== readyDraft.senderId || routing.destinationAddress !== readyDraft.destinationAddress)) {
         setDraftConflict(true);
         return;
       }
-      storage.setDraft(draftKey, readyDraft.body);
+      storage.setDraft(draftKey, readyDraft.body, {
+        senderId: readyDraft.senderId, destinationAddress: readyDraft.destinationAddress,
+      });
       if (readyDraft.contactId) setComposeIntent({
         contactId: readyDraft.contactId, destinationAddress: readyDraft.destinationAddress ?? undefined, senderId: readyDraft.senderId,
       });
@@ -238,7 +242,9 @@ export function MessagesView() {
 
   function decideDraft(replace: boolean) {
     if (replace && readyDraft && draftKey) {
-      useMessagingUiStore.getState().setDraft(draftKey, readyDraft.body);
+      useMessagingUiStore.getState().setDraft(draftKey, readyDraft.body, {
+        senderId: readyDraft.senderId, destinationAddress: readyDraft.destinationAddress,
+      });
       if (readyDraft.contactId) setComposeIntent({
         contactId: readyDraft.contactId, destinationAddress: readyDraft.destinationAddress ?? undefined, senderId: readyDraft.senderId,
       });

@@ -241,6 +241,26 @@ select ok(pg_temp.propose('class update','change_admin_class','a5320000-0000-400
 select is(pg_temp.decide('class update'),'applied','apply the exact reviewed Class schedule');
 select is((select cohort_label from public.classes where id='a5320000-0000-4000-8000-000000000020'),
   'Fictional revised class','read back reviewed Class field');
+select ok(pg_temp.propose('class roster drift','change_admin_class','a5320000-0000-4000-8000-000000000020',(
+  select properties from public.admin_agent_write_proposals where thread_id=md5('class update')::uuid
+)) is not null,'prepare an update before a single Class Staff assignment changes');
+update public.classes_staff set staff_id='00000000-0000-0000-0000-000000000011'
+  where class_id='a5320000-0000-4000-8000-000000000020' and staff_id='a5320000-0000-4000-8000-000000000001';
+select is(pg_temp.decide('class roster drift'),'failed','replacing a person without changing the Class roster count invalidates approval');
+update public.classes_staff set staff_id='a5320000-0000-4000-8000-000000000001'
+  where class_id='a5320000-0000-4000-8000-000000000020' and staff_id='00000000-0000-0000-0000-000000000011';
+select ok(pg_temp.propose('custom schedule','create_admin_class',null,jsonb_build_object('schedule',jsonb_build_object(
+  'class_id','a5320000-0000-4000-8000-000000000054','session_type','CLASS',
+  'subject_id',(select subject_id from public.classes where id='20000000-0000-0000-0000-000000000001'),
+  'billing_type','CLASS','cohort_label','Fictional Custom Class','status','ACTIVE',
+  'schedule_type','CUSTOM','start_date',current_date+10,'end_date',current_date+31,
+  'effective_from',current_date+10,'timezone','Australia/Adelaide',
+  'custom_sessions',jsonb_build_array(jsonb_build_object('id','a5320000-0000-4000-8000-000000000055',
+    'date',current_date+12,'start_time','17:00','end_time','18:00','room','Fictional'))
+))) is not null,'review a Class using the ordinary custom schedule workflow');
+select is(pg_temp.decide('custom schedule'),'applied','create the reviewed custom Class schedule');
+select is((select count(*) from public.sessions where class_id='a5320000-0000-4000-8000-000000000054'
+  and schedule_origin='CUSTOM'),1::bigint,'the custom Class has the intended occurrence');
 select ok(pg_temp.propose('class remove staff','remove_admin_class_staff','a5320000-0000-4000-8000-000000000020',
   jsonb_build_object('staff_id','a5320000-0000-4000-8000-000000000001','effective_date',current_date+11)) is not null,
   'prepare a date-bound end to a Class staff assignment');
@@ -319,14 +339,55 @@ select 'a5320000-0000-4000-8000-000000000050','CLASS',c.id,c.subject_id,
 from public.classes c where c.id='20000000-0000-0000-0000-000000000001';
 insert into public.sessions(id,type,start_at,end_at,status)
 values ('a5320000-0000-4000-8000-000000000051','TRIAL_SESSION',now()+interval '30 days',now()+interval '30 days 1 hour','ACTIVE');
+insert into public.sessions(id,type,subject_id,start_at,end_at,status)
+select 'a5320000-0000-4000-8000-000000000052','DRAFTING',c.subject_id,
+  now()-interval '2 hours',now()-interval '1 hour','ACTIVE'
+from public.classes c where c.id='20000000-0000-0000-0000-000000000001';
+insert into public.sessions_students(id,session_id,student_id)
+select 'a5320000-0000-4000-8000-000000000053','a5320000-0000-4000-8000-000000000052',student_id
+from absence_billing_cases where state='draft';
 set local role authenticated;
+select ok(pg_temp.propose('unbilled keep charge','log_admin_student_absence',
+  (select student_id from absence_billing_cases where state='draft'),
+  '{"notice":"late","reasonCategory":"approved_absence","operations":[{"original_sessions_students_id":"a5320000-0000-4000-8000-000000000053","billing_treatment":"charge"}]}')
+  is not null,'review an unbilled keep-charge absence after the cutoff');
+select is(p.domain_review#>>'{affectedSessions,0,originalBilling,expectedEffect}',
+  'Queue a Session charge eligible for immediate processing','show that the unbilled charge can run immediately')
+from public.admin_agent_write_proposals p where p.thread_id=md5('unbilled keep charge')::uuid;
+select ok(p.domain_review#>'{affectedSessions,0,originalBilling,estimatedPriceBasis}' is not null,
+  'bind the current pricing evidence for the unbilled charge')
+from public.admin_agent_write_proposals p where p.thread_id=md5('unbilled keep charge')::uuid;
+select is(pg_temp.decide('unbilled keep charge'),'applied','save the reviewed unbilled absence');
+select ok(exists (select 1 from public.session_billing_adjustments
+  where sessions_students_id='a5320000-0000-4000-8000-000000000053' and kind='session_charge'
+    and next_attempt_at<=now()),'the durable charge is ready at the reviewed time');
 select throws_ok($$select pg_temp.propose('mislabelled session','create_admin_session',null,
   jsonb_build_object('session',jsonb_build_object('type','DRAFTING','start_at',now()+interval '2 days',
-    'end_at',now()+interval '2 days 1 hour','billing_type',null)))$$,
+    'end_at',now()+interval '2 days 1 hour','billing_type',null,
+    'subject_id',(select subject_id from public.classes where id='20000000-0000-0000-0000-000000000001'))))$$,
   'PT422',null,'a billable Drafting Session cannot be proposed as non-billable');
+select throws_ok($$select pg_temp.propose('drafting without subject','create_admin_session',null,
+  jsonb_build_object('session',jsonb_build_object('type','DRAFTING','start_at',now()+interval '2 days',
+    'end_at',now()+interval '2 days 1 hour')))$$,'PT422',null,'Drafting uses the ordinary required Subject');
 select throws_ok($$select pg_temp.propose('trial text hold','add_admin_session_student','a5320000-0000-4000-8000-000000000051',
   jsonb_build_object('person_id',(select student_id from absence_billing_cases where state='open')))$$,
   'PT422',null,'specialised Trial bookings use the existing confirmation workflow while the direct Agent action is held');
+select ok(pg_temp.propose('trial edit','change_admin_session','a5320000-0000-4000-8000-000000000051',
+  jsonb_build_object('session',jsonb_build_object('end_at',now()+interval '30 days 2 hours'),'send_automated_texts',false)) is not null,
+  'a normal trial occurrence edit is distinct from adding a Student to it');
+select is(pg_temp.decide('trial edit'),'applied','save the reviewed edit using the ordinary text opt-out');
+
+reset role;
+insert into public.students_billing(student_id,stripe_customer_id)
+select student_id,'cus_dev532_fictional' from absence_billing_cases where state='open';
+set local role authenticated;
+select throws_ok($$select pg_temp.propose('linked billing name','change_admin_student',
+  (select student_id from absence_billing_cases where state='open'),'{"profile":{"first_name":"Fictional Updated"}}')$$,
+  'PT422',null,'linked billing names use the normal Student flow pending the owner decision');
+select ok(pg_temp.propose('linked billing school','change_admin_student',
+  (select student_id from absence_billing_cases where state='open'),'{"profile":{"school":"Fictional Secondary"}}') is not null,
+  'an ordinary Student profile edit remains available when a billing customer exists');
+select is(pg_temp.decide('linked billing school'),'applied','ordinary fields of the linked Student save normally');
 
 select ok(pg_temp.propose('late enrolment','enrol_admin_student','20000000-0000-0000-0000-000000000001',
   jsonb_build_object('student_id',(select student_id from absence_billing_cases where state='open'),

@@ -64,7 +64,9 @@ export async function proposeAgentWrite(client: AdminClient, scope: {
     normalized.schedule = {
       ...operationalInput.schedule,
       class_id: parsed.id ?? scope.assistantId,
-      recurring_rows: operationalInput.schedule.recurring_rows.map((row, position) => ({ ...row, id: randomUUID(), position })),
+      ...(operationalInput.schedule.schedule_type === 'RECURRING'
+        ? { recurring_rows: operationalInput.schedule.recurring_rows.map((row, position) => ({ ...row, id: randomUUID(), position })) }
+        : { custom_sessions: operationalInput.schedule.custom_sessions.map((row) => ({ ...row, id: randomUUID() })) }),
     };
   }
   const skills = [...scope.skillRevisionIds ?? []];

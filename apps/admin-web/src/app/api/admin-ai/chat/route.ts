@@ -89,11 +89,11 @@ export async function POST(request: Request) {
     return new Response('This model profile does not support explicit reasoning effort.', { status: 400 });
   }
 
+  const documentReadOnly = isDocumentReadRequest(message.parts[0].text, mentions.some(({ entity }) => entity.type === 'note'));
   const [writeContext, skillContext] = await Promise.all([
     thread ? getAgentWriteContext(client, threadId) : [],
-    currentSkillContext(client, selectChatContext(thread?.messages ?? [])),
+    currentSkillContext(client, selectChatContext(thread?.messages ?? []), documentReadOnly),
   ]);
-  const documentReadOnly = isDocumentReadRequest(message.parts[0].text, mentions.some(({ entity }) => entity.type === 'note'));
   if (writeContext.some(({ state }) => state === 'pending')) {
     return new Response('Approve or decline the pending change before sending another message.', { status: 409 });
   }
@@ -183,8 +183,8 @@ export async function POST(request: Request) {
       const reply = chatMessage.parse({
         id: responseMessage.id,
         role: 'assistant',
-        ...(entities.length || activity.activities.length || invokedSkills.size
-          ? { metadata: { ...activity, entities, skillRevisionIds: [...invokedSkills] } } : {}),
+        ...(entities.length || activity.activities.length || invokedSkills.size || documentReadOnly
+          ? { metadata: { ...activity, entities, skillRevisionIds: [...invokedSkills], ...(documentReadOnly ? { liveDocumentRead: true } : {}) } } : {}),
         parts: [{ type: 'text', text: text.slice(0, 16000) }],
       });
       await saveChatTurn(client, threadId, [userMessage, reply], thread, profile.id, reasoningEffort);

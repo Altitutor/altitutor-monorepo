@@ -3,7 +3,6 @@
 import { requestSessionBillingAdjustments } from '@/features/billing/api/session-adjustments';
 import { getConnectedCodexProviders } from './codex-model';
 import { after } from 'next/server';
-import { syncStudentToStripeCustomer } from '@/shared/lib/stripe/sync-customer';
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { agentReasoningOptions } from '../reasoning';
@@ -101,14 +100,11 @@ export async function decideAgentWrite(threadId: string, proposalId: string, app
   if (error) return 'This action could not be completed. Refresh and check its status before trying again.';
   if (approve && data === 'applied') {
     const { data: receipt } = await client.from('admin_agent_write_proposals')
-      .select('result_id,domain_result').eq('thread_id', threadId).eq('id', proposalId).maybeSingle();
+      .select('domain_result').eq('thread_id', threadId).eq('id', proposalId).maybeSingle();
     const operations = z.object({
-      syncStudentCustomer: z.boolean().optional(),
       billingAdjustmentIds: z.array(z.guid()).optional(),
     }).safeParse(receipt?.domain_result).data;
-    const studentId = operations?.syncStudentCustomer ? receipt?.result_id : null;
     const adjustmentIds = operations?.billingAdjustmentIds ?? [];
-    if (studentId) after(() => syncStudentToStripeCustomer(studentId, `agent-profile:${proposalId}`));
     if (adjustmentIds.length) after(() => requestSessionBillingAdjustments(client, adjustmentIds));
   }
   revalidatePath('/agent');

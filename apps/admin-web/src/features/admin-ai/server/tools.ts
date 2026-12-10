@@ -56,7 +56,7 @@ export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof get
         const liveDocument = name === 'get_admin_entity' && dataset === 'notes_documents';
         if (liveDocument && !documentReadOnly) parsed.full = false;
         const result = await execute(definition.inputSchema.parse(parsed), {
-          userClient: () => client, signal: abortSignal, includeFileDownloadUrl: false, publishedProceduresOnly: true,
+          userClient: () => client, signal: abortSignal, includeFileDownloadUrl: false, publishedProceduresOnly: !documentReadOnly,
         });
         if (result.isError) {
           const failure = result.content.some((part) =>

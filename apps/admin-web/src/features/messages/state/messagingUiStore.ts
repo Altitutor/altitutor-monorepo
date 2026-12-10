@@ -7,6 +7,7 @@ import type { ConversationSelection } from '../types';
 
 export type ConversationListFilter = 'all' | 'unread' | 'unreplied' | 'to_follow_up';
 export type MessagingFilterScope = 'dropdown' | 'page' | `tab:${string}`;
+export type DraftRouting = { senderId: string; destinationAddress: string | null };
 
 type MessagingListFilters = {
   listFilter: ConversationListFilter;
@@ -23,11 +24,12 @@ type MessagingUiState = {
   dropdownSelection: ConversationSelection | null;
   filters: Record<MessagingFilterScope, MessagingListFilters>;
   drafts: Record<string, string>;
+  draftRouting: Record<string, DraftRouting>;
   setDropdownView: (view: 'list' | 'thread') => void;
   setDropdownSelection: (selection: ConversationSelection | null) => void;
   setListFilter: (scope: MessagingFilterScope, filter: ConversationListFilter) => void;
   setOwnedNumberFilter: (scope: MessagingFilterScope, ownedNumberId: string | null) => void;
-  setDraft: (key: string, text: string) => void;
+  setDraft: (key: string, text: string, routing?: DraftRouting) => void;
   clearDraft: (key: string) => void;
 };
 
@@ -66,6 +68,7 @@ export const useMessagingUiStore = create<MessagingUiState>()(
         page: { ...EMPTY_LIST_FILTERS },
       },
       drafts: {},
+      draftRouting: {},
       setDropdownView: (dropdownView) => set({ dropdownView }),
       setDropdownSelection: (dropdownSelection) => set({ dropdownSelection }),
       setListFilter: (scope, listFilter) =>
@@ -82,17 +85,25 @@ export const useMessagingUiStore = create<MessagingUiState>()(
             [scope]: { ...(state.filters[scope] ?? EMPTY_LIST_FILTERS), ownedNumberFilter },
           },
         })),
-      setDraft: (key, text) =>
+      setDraft: (key, text, routing) =>
         set((state) => {
-          if ((state.drafts[key] ?? '') === text) return state;
-          return { drafts: { ...state.drafts, [key]: text } };
+          const previous = state.draftRouting[key];
+          if ((state.drafts[key] ?? '') === text &&
+            (!routing || (routing.senderId === previous?.senderId &&
+              routing.destinationAddress === previous?.destinationAddress))) return state;
+          const draftRouting = { ...state.draftRouting };
+          if (!text.trim()) delete draftRouting[key];
+          else if (routing) draftRouting[key] = routing;
+          return { drafts: { ...state.drafts, [key]: text }, draftRouting };
         }),
       clearDraft: (key) =>
         set((state) => {
           if (!(key in state.drafts)) return state;
           const rest = { ...state.drafts };
+          const draftRouting = { ...state.draftRouting };
           delete rest[key];
-          return { drafts: rest };
+          delete draftRouting[key];
+          return { drafts: rest, draftRouting };
         }),
     }),
     {
@@ -104,6 +115,7 @@ export const useMessagingUiStore = create<MessagingUiState>()(
         dropdownSelection: state.dropdownSelection,
         filters: state.filters,
         drafts: state.drafts,
+        draftRouting: state.draftRouting,
       }),
       merge: (persistedState, currentState) => {
         const persisted = (persistedState ?? {}) as Partial<MessagingUiState>;
@@ -145,13 +157,15 @@ export function useMessagingListFilters(scope: MessagingFilterScope) {
 export function usePersistedConversationDraft(draftKey: string | null) {
   useMessagingUiHydration();
   const draft = useMessagingUiStore((s) => (draftKey ? (s.drafts[draftKey] ?? '') : ''));
+  const routing = useMessagingUiStore((s) => draftKey ? s.draftRouting[draftKey] : undefined);
   const setDraft = useMessagingUiStore((s) => s.setDraft);
   const clearDraft = useMessagingUiStore((s) => s.clearDraft);
 
   return {
     draft,
-    onDraftChange: (text: string) => {
-      if (draftKey) setDraft(draftKey, text);
+    routing,
+    onDraftChange: (text: string, nextRouting?: DraftRouting) => {
+      if (draftKey) setDraft(draftKey, text, nextRouting);
     },
     onDraftClear: () => {
       if (draftKey) clearDraft(draftKey);

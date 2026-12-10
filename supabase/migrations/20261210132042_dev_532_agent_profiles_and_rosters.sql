@@ -61,6 +61,14 @@ begin
     select jsonb_object_agg(key, current_record->key) into reviewed_before from jsonb_object_keys(fields) key;
   end if;
   proposed_record := coalesce(current_record, '{}') || fields;
+  if not creating and target_table = 'students'
+    and exists (select 1 from unnest(array['first_name','last_name','email']) key
+      where fields ? key and fields->key is distinct from current_record->key)
+    and exists (select 1 from public.students_billing b
+      where b.student_id = p_id and b.stripe_customer_id is not null for share)
+  then
+    raise exception using message = format('This change affects the linked billing customer. Review the Student in AdminWeb at /students/%s.', p_id), errcode = 'PT422';
+  end if;
   if nullif(btrim(proposed_record->>'first_name'), '') is null
     or nullif(btrim(proposed_record->>'last_name'), '') is null and target_table = 'staff'
     or (proposed_record->>'email' is not null and proposed_record->>'email' !~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$')
@@ -131,8 +139,7 @@ begin
     execute format('update public.%I set %s from jsonb_populate_record(null::public.%I, $1) patch where %I.id = $2',
       target_table, assignments, target_table, target_table) using fields, result_id;
   end if;
-  return jsonb_build_object('record', jsonb_build_object('id',result_id), 'href','/' || target_table || '/' || result_id,
-    'syncStudentCustomer', target_table = 'students' and p_id is not null and fields ?| array['first_name','last_name','email']);
+  return jsonb_build_object('record', jsonb_build_object('id',result_id), 'href','/' || target_table || '/' || result_id);
 end;
 $$;
 revoke all on function private.apply_admin_agent_profile(uuid,text,uuid,jsonb) from public, anon, authenticated, service_role;
@@ -204,9 +211,16 @@ begin
       and c.subject_id is not distinct from (schedule->>'subject_id')::uuid
       and lower(coalesce(btrim(c.cohort_label), '')) = lower(coalesce(btrim(schedule->>'cohort_label'), ''))
       and c.session_start_date = (schedule->>'start_date')::date and c.session_end_date = (schedule->>'end_date')::date
-      and c.schedule_weekdays @> array(select (r->>'day_of_week')::smallint from jsonb_array_elements(schedule->'recurring_rows') r)
-      and case when c.start_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?$'
-        then c.start_time::time = (schedule#>>'{recurring_rows,0,start_time}')::time else false end
+      and case when schedule->>'schedule_type' = 'CUSTOM' then not exists (
+        select 1 from jsonb_array_elements(schedule->'custom_sessions') occurrence where not exists (
+          select 1 from public.sessions s where s.class_id = c.id
+            and s.start_at = ((occurrence->>'date')::date + (occurrence->>'start_time')::time) at time zone (schedule->>'timezone')
+            and s.end_at = ((occurrence->>'date')::date + (occurrence->>'end_time')::time) at time zone (schedule->>'timezone')
+        )
+      ) else c.schedule_weekdays @> array(select (r->>'day_of_week')::smallint from jsonb_array_elements(schedule->'recurring_rows') r)
+        and case when c.start_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?$'
+          then c.start_time::time = (schedule#>>'{recurring_rows,0,start_time}')::time else false end
+      end
   )) then
     raise exception 'A matching Class already exists. Review Classes and any retired records.' using errcode = 'PT422';
   end if;
@@ -222,19 +236,39 @@ begin
   if jsonb_array_length(plan->'conflicts') > 0 then
     raise exception using message = coalesce(plan#>>'{conflicts,0,message}', 'Review the Class timetable conflicts.'), errcode = 'PT422';
   end if;
-  if octet_length(plan::text) > 28000 then
+  perform 1 from public.classes_students a where a.class_id = existing.id order by a.id for share;
+  perform 1 from public.classes_staff a where a.class_id = existing.id order by a.id for share;
+  perform 1 from public.students s where exists (
+    select 1 from public.classes_students a where a.class_id = existing.id and a.student_id = s.id
+  ) order by s.id for share nowait;
+
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'start_at', occurrence->>'start_at',
+    'studentAssignments', case when schedule->>'session_type' = 'CLASS' then (
+      select coalesce(jsonb_agg(jsonb_build_object('enrolment', a.id, 'student', s.id,
+        'name', concat_ws(' ', s.first_name, s.last_name), 'status', s.status) order by a.id), '[]')
+      from public.classes_students a join public.students s on s.id = a.student_id
+      where a.class_id = existing.id and a.enrolled_at <= (occurrence->>'start_at')::timestamptz
+        and (a.unenrolled_at is null or a.unenrolled_at > (occurrence->>'start_at')::timestamptz)
+    ) end,
+    'staffAssignments', (
+      select coalesce(jsonb_agg(jsonb_build_object('assignment', a.id, 'staff', s.id,
+        'name', concat_ws(' ', s.first_name, s.last_name)) order by a.id), '[]')
+      from public.classes_staff a join public.staff s on s.id = a.staff_id
+      where a.class_id = existing.id and a.assigned_at <= (occurrence->>'start_at')::timestamptz
+        and (a.unassigned_at is null or a.unassigned_at > (occurrence->>'start_at')::timestamptz)
+    )
+  ) order by occurrence->>'start_at'), '[]') into roster
+    from jsonb_array_elements(plan->'occurrences') occurrence;
+  if octet_length(plan::text) + octet_length(roster::text) > 28000 then
     raise exception 'Use the Class timetable workflow to review this larger schedule change.' using errcode = 'PT422';
   end if;
-  select jsonb_build_object(
-    'students', (select count(*) from public.classes_students a where a.class_id = existing.id and a.unenrolled_at is null),
-    'staff', (select count(*) from public.classes_staff a where a.class_id = existing.id and a.unassigned_at is null)
-  ) into roster;
   return jsonb_build_object('title', coalesce(existing.short_name, nullif(btrim(schedule->>'cohort_label'), ''), 'Scheduled offering'),
     'href', case when existing.id is not null then '/classes/' || existing.id end,
     'previousSchedule', case when existing.id is not null then jsonb_build_object('start_date', existing.session_start_date,
       'end_date', existing.session_end_date, 'schedule', existing.schedule_rows, 'billingType', existing.billing_type,
       'status', existing.status, 'Class timezone', existing.schedule_timezone) end,
-    'schedulePlan', plan, 'currentRoster', roster,
+    'schedulePlan', plan, 'scheduledRoster', roster,
     'futureBilling', 'The schedule preview shows created, retained and protected Sessions. Existing Class billing rules and the selected billing type apply.');
 end;
 $$;
@@ -267,6 +301,13 @@ begin
     raise exception 'The assignment end must follow its start. Review the Class Staff record.' using errcode = 'PT422';
   end if;
   perform 1 from public.sessions s where s.class_id = class.id and s.start_at >= effective order by id for update;
+  if removing then
+    perform 1 from public.tutor_logs tl join public.sessions s on s.id = tl.session_id
+      where s.class_id = class.id and s.start_at >= effective order by tl.id for update of tl;
+    perform 1 from public.tutor_logs_staff_attendance a join public.tutor_logs tl on tl.id = a.tutor_log_id
+      join public.sessions s on s.id = tl.session_id
+      where s.class_id = class.id and s.start_at >= effective and a.staff_id = person.id order by a.id for share of a;
+  end if;
   perform 1 from public.sessions_staff a where a.session_id in
     (select id from public.sessions s where s.class_id = class.id and s.start_at >= effective) order by id for share;
   if removing and exists (
@@ -371,6 +412,7 @@ declare
   patch jsonb := p_properties->'session';
   desired public.sessions;
   billing_type public.billing_type;
+  student_was_trial boolean;
   participant uuid;
   changing boolean := p_tool = 'change_admin_session';
   adding boolean := p_tool like 'add_%';
@@ -392,8 +434,10 @@ begin
     end if;
     desired := jsonb_populate_record(session, patch);
     if desired.start_at is null or desired.end_at is null or desired.end_at <= desired.start_at
-      or desired.type is null or desired.type not in ('CLASS','HOMEWORK_HELP','DRAFTING','EXAM_COURSE','ADMIN_MEETING')
+      or desired.type is null or (desired.type not in ('CLASS','HOMEWORK_HELP','DRAFTING','EXAM_COURSE','ADMIN_MEETING')
+        and not (changing and desired.type in ('TRIAL_SESSION','SUBSIDY_INTERVIEW') and desired.type = session.type))
       or (desired.type in ('CLASS','HOMEWORK_HELP') and desired.class_id is null)
+      or (desired.type = 'DRAFTING' and desired.subject_id is null)
       or (desired.type = 'HOMEWORK_HELP' and (desired.subject_id is not null or desired.billing_type is not null)) then
       raise exception 'Check the Session type, Class, timing, subject and billing. Use the specialised AdminWeb flow if applicable.' using errcode = 'PT422';
     end if;
@@ -449,6 +493,7 @@ begin
       raise exception 'The Student is ineligible for this Session.' using errcode = 'PT422';
     end if;
     select * into student_assignment from public.sessions_students where session_id = session.id and student_id = participant for update;
+    student_was_trial := coalesce(student_assignment.was_trial, student.status = 'TRIAL');
     if not adding and student_assignment.id is not null and (
       student_assignment.planned_absence or student_assignment.is_rescheduled or student_assignment.is_credited
       or exists (select 1 from public.sessions_students source where source.rescheduled_sessions_students_id = student_assignment.id)
@@ -459,11 +504,13 @@ begin
     ) then raise exception using message = format('Use Session Details at /sessions/%s for this protected assignment.', session.id), errcode = 'PT422'; end if;
     review := jsonb_build_object('student',concat_ws(' ',student.first_name,student.last_name), 'assignment',student_assignment.id,
       'alreadyCurrent', (student_assignment.id is not null) = adding,
-      'futureBilling',case when session.billing_type is null or student_assignment.was_trial then 'This assignment is not eligible for billing.'
+      'studentStatus',student.status,
+      'futureBilling',case when session.billing_type is null or student_was_trial then 'This assignment is ineligible for billing.'
         when adding and student_assignment.id is null and session.start_at <= now() then 'Queue the late-enrolment charge now.'
         when adding then 'The assignment is eligible for future billing, subject to normal attendance and pricing.'
         else 'Remove future billing eligibility for this unprotected assignment.' end,
-      'futurePriceBasis',case when adding and student_assignment.id is null then private.admin_agent_future_price_basis(session,student.id) end);
+      'futurePriceBasis',case when adding and student_assignment.id is null and not student_was_trial
+        then private.admin_agent_future_price_basis(session,student.id) end);
   else
     select * into person from public.staff where id = participant for share;
     if not found or (adding and person.status <> 'ACTIVE') then

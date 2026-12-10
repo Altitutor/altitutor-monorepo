@@ -39,25 +39,35 @@ const staff = person.extend({
 });
 const billingType = z.enum(['CLASS','EXAM_COURSE','DRAFTING'] satisfies Enums<'billing_type'>[]).nullable();
 const clockTime = z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?$/);
-const schedule = z.strictObject({
+const scheduleWindow = {
   session_type: z.enum(['CLASS', 'HOMEWORK_HELP']),
   subject_id: uuid.nullable(),
   billing_type: billingType,
   cohort_label: z.string().trim().max(160),
   status: z.enum(['ACTIVE', 'INACTIVE']),
-  schedule_type: z.literal('RECURRING'),
   start_date: z.iso.date(),
   end_date: z.iso.date(),
   effective_from: z.iso.date(),
   timezone: z.string().trim().min(1).max(80).describe('IANA timezone for the Class timetable'),
+};
+const sessionTimes = {
+  start_time: clockTime, end_time: clockTime,
+  room: z.string().trim().max(160).nullable(),
+};
+const schedule = z.discriminatedUnion('schedule_type', [z.strictObject({
+  ...scheduleWindow,
+  schedule_type: z.literal('RECURRING'),
   frequency_weeks: z.union([z.literal(1), z.literal(2)]),
   anchor_date: z.iso.date(),
   recurring_rows: z.array(z.strictObject({
     day_of_week: z.int().min(0).max(6),
-    start_time: clockTime, end_time: clockTime,
-    room: z.string().trim().max(160).nullable(),
+    ...sessionTimes,
   })).min(1).max(14),
-});
+}), z.strictObject({
+  ...scheduleWindow,
+  schedule_type: z.literal('CUSTOM'),
+  custom_sessions: z.array(z.strictObject({ date: z.iso.date(), ...sessionTimes })).min(1).max(50),
+})]);
 const occurrence = z.strictObject({
   type: z.enum(['CLASS', 'HOMEWORK_HELP', 'DRAFTING', 'EXAM_COURSE', 'ADMIN_MEETING']),
   start_at: z.iso.datetime({ offset: true }),
@@ -125,7 +135,11 @@ export const agentProfileRosterWrites = {
   },
   change_admin_session: {
     description: 'Edit the selected fields of one Session occurrence. Ask whether to allow the normal automated schedule-change texts. Protected records and series changes use their existing AdminWeb workflow.',
-    schema: z.strictObject({ id: uuid, session: occurrence.partial(), send_automated_texts: z.boolean().describe('The operator’s explicit choice for routine schedule-change texts') }),
+    schema: z.strictObject({
+      id: uuid,
+      session: occurrence.partial().extend({ type: occurrence.shape.type.or(z.enum(['TRIAL_SESSION', 'SUBSIDY_INTERVIEW'])).optional() }),
+      send_automated_texts: z.boolean().describe('The operator’s explicit choice for routine schedule-change texts'),
+    }),
   },
   add_admin_session_student: {
     description: 'Add the eligible Student to one exact Session.',
