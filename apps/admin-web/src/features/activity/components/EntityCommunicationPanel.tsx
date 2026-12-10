@@ -573,8 +573,8 @@ function EntityCommunicationContent({
                     key={id}
                     size="sm"
                     type="button"
-                    variant={selected ? "secondary" : "outline"}
-                    className="h-7 rounded-full px-2.5 text-xs"
+                    variant="outline"
+                    className="h-7 rounded-full px-2.5 text-xs aria-pressed:bg-muted aria-pressed:text-foreground"
                     aria-pressed={selected}
                     onClick={() => onChange(withSource(draft, draftSources, id, !selected))}
                   >

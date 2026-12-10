@@ -76,6 +76,7 @@ export interface DataTableToolbarProps {
   };
   displayInline?: boolean;
   hideViews?: boolean;
+  editingSavedView?: boolean;
   columnHeading?: string;
   conditionFilters?: ToolbarConditionFilters;
   view?: ToolbarView;
@@ -348,6 +349,7 @@ export function DataTableToolbar(props: DataTableToolbarProps) {
     onSearchChange: onFilterSearchChange,
     persistenceKey: filterPersistenceKey,
     clearVersion,
+    editingSavedView: props.editingSavedView,
   };
 
   const activeSearchFromValues =
@@ -918,6 +920,7 @@ export function DataTableToolbar(props: DataTableToolbarProps) {
                   {...props}
                   displayInline
                   hideViews
+                  editingSavedView
                   hideSearch
                   filterFooter={undefined}
                   viewContent={

@@ -55,8 +55,12 @@ export function resolveQuickFilterPlaceholders(
           return formatDate(mondayThisWeek);
         case '$SUNDAY_THIS_WEEK$':
           return formatDate(sundayThisWeek);
-        default:
-          return val;
+        default: {
+          const offset = /^\$TODAY([+-]\d{1,4})\$$/.exec(val);
+          return offset && Math.abs(Number(offset[1])) <= 3650
+            ? formatDate(addDays(now, Number(offset[1])))
+            : val;
+        }
       }
     });
   }
