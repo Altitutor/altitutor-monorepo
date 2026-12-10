@@ -181,7 +181,7 @@ export function AdminShortcuts({ children, peerGoHintsActive = false, peerPalett
       const key = event.key.toLowerCase();
       const currentDialog = activeDialog();
       if (typing || currentDialog) cancelGo();
-      if (bare && key === "escape" && event.target instanceof HTMLElement &&
+      if (bare && key === "escape" && !currentDialog && event.target instanceof HTMLElement &&
         event.target === document.activeElement &&
         event.target.matches('input:not([type]), input[type="text"], input[type="search"], input[type="url"], input[type="email"], input[type="tel"], input[type="number"], input[type="password"], textarea, [contenteditable]:not([contenteditable="false"]):not(.tiptap)') &&
         !event.target.closest('[role="combobox"], [role="menu"], [role="listbox"], [aria-expanded="true"], [cmdk-input]')) {

@@ -654,3 +654,18 @@ it("releases plain text and contenteditable focus on Escape", () => {
     expect(editor).not.toHaveFocus();
   }
 });
+
+
+it("lets an active dialog handle Escape before the global text shortcut", () => {
+  const dialogKeyDown = jest.fn();
+  render(<AdminShortcuts>
+    <div role="dialog" aria-label="Editor dialog" onKeyDown={dialogKeyDown}>
+      <input aria-label="Dialog text" />
+    </div>
+  </AdminShortcuts>);
+  const field = screen.getByRole("textbox", { name: "Dialog text" });
+  field.focus();
+  fireEvent.keyDown(field, { key: "Escape" });
+  expect(dialogKeyDown).toHaveBeenCalledTimes(1);
+  expect(field).toHaveFocus();
+});
