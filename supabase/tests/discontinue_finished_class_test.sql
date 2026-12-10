@@ -1,9 +1,12 @@
 BEGIN;
-SELECT plan(12);
+SELECT plan(14);
 
 INSERT INTO public.students (id, first_name, last_name, status) VALUES
   ('f5290000-0000-4000-8000-000000000011', 'Alex', 'Class Closeout', 'ACTIVE'),
   ('f5290000-0000-4000-8000-000000000012', 'Robin', 'Class Closeout', 'ACTIVE');
+
+UPDATE public.students SET active_at = '2026-01-20T00:00:00Z'
+WHERE id = 'f5290000-0000-4000-8000-000000000011';
 
 INSERT INTO public.classes
   (id, subject_id, status, session_start_date, session_end_date, day_of_week, start_time, end_time)
@@ -87,6 +90,10 @@ SELECT is((SELECT status FROM public.students WHERE id = 'f5290000-0000-4000-800
   'ACTIVE', 'undo restores the previous status');
 SELECT ok(EXISTS (SELECT 1 FROM public.classes_students WHERE student_id = 'f5290000-0000-4000-8000-000000000011'
   AND unenrolled_at IS NULL AND unenrolled_by IS NULL), 'undo restores the original finished class enrolment');
+SELECT is((SELECT active_at FROM public.students WHERE id = 'f5290000-0000-4000-8000-000000000011'),
+  '2026-01-20T00:00:00Z'::timestamptz, 'undo preserves the original activation timestamp');
+SELECT ok((SELECT discontinued_at IS NULL AND discontinued_by IS NULL FROM public.students
+  WHERE id = 'f5290000-0000-4000-8000-000000000011'), 'undo removes the accidental discontinuation from reporting');
 RESET ROLE;
 SELECT * FROM finish();
 ROLLBACK;

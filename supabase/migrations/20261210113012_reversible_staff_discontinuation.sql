@@ -3,6 +3,9 @@ CREATE TABLE private.student_discontinuation_undo (
   student_id uuid NOT NULL UNIQUE REFERENCES public.students(id) ON DELETE CASCADE,
   actor_id uuid NOT NULL REFERENCES public.staff(id) ON DELETE CASCADE,
   previous_status text NOT NULL,
+  previous_active_at timestamptz,
+  previous_discontinued_at timestamptz,
+  previous_discontinued_by uuid,
   change_at timestamptz NOT NULL,
   student_updated_at timestamptz NOT NULL,
   enrolments jsonb NOT NULL
@@ -20,8 +23,17 @@ BEGIN
   v_student_status TEXT;
   v_undo_id uuid;
   v_updated_at timestamptz;
-  v_enrolments jsonb;$patch$);
+  v_enrolments jsonb;
+  v_previous_active_at timestamptz;
+  v_previous_discontinued_at timestamptz;
+  v_previous_discontinued_by uuid;$patch$);
   IF updated_definition = definition THEN RAISE EXCEPTION 'Discontinuation declarations changed'; END IF;
+  definition := updated_definition;
+
+  updated_definition := replace(definition, '  SELECT status INTO v_student_status', $patch$
+  SELECT status, active_at, discontinued_at, discontinued_by
+  INTO v_student_status, v_previous_active_at, v_previous_discontinued_at, v_previous_discontinued_by$patch$);
+  IF updated_definition = definition THEN RAISE EXCEPTION 'Discontinuation row lock changed'; END IF;
   definition := updated_definition;
 
   updated_definition := replace(definition, '  UPDATE public.classes_students
@@ -51,11 +63,16 @@ $old$, $patch$
 
   IF p_discontinued_by IS NOT NULL THEN
     INSERT INTO private.student_discontinuation_undo (
-      student_id, actor_id, previous_status, change_at, student_updated_at, enrolments
-    ) VALUES (p_student_id, p_discontinued_by, v_student_status, v_now, v_updated_at, v_enrolments)
+      student_id, actor_id, previous_status, previous_active_at, previous_discontinued_at,
+      previous_discontinued_by, change_at, student_updated_at, enrolments
+    ) VALUES (
+      p_student_id, p_discontinued_by, v_student_status, v_previous_active_at, v_previous_discontinued_at,
+      v_previous_discontinued_by, v_now, v_updated_at, v_enrolments
+    )
     ON CONFLICT (student_id) DO UPDATE SET
       id = gen_random_uuid(), actor_id = excluded.actor_id, previous_status = excluded.previous_status,
-      change_at = excluded.change_at, student_updated_at = excluded.student_updated_at, enrolments = excluded.enrolments
+      previous_active_at = excluded.previous_active_at, previous_discontinued_at = excluded.previous_discontinued_at,
+      previous_discontinued_by = excluded.previous_discontinued_by, change_at = excluded.change_at, student_updated_at = excluded.student_updated_at, enrolments = excluded.enrolments
     RETURNING id INTO v_undo_id;
   END IF;
 
@@ -116,6 +133,14 @@ BEGIN
   END IF;
 
   UPDATE public.students SET status = receipt.previous_status, updated_at = statement_timestamp()
+  WHERE id = receipt.student_id;
+
+  -- Lifecycle status triggers maintain normal edits. Restore the original
+  -- reporting fields on the same locked row after the status transition.
+  UPDATE public.students
+  SET active_at = receipt.previous_active_at,
+      discontinued_at = receipt.previous_discontinued_at,
+      discontinued_by = receipt.previous_discontinued_by
   WHERE id = receipt.student_id;
 
   UPDATE public.classes_students enrolment
