@@ -23,6 +23,8 @@ interface AddPaymentMethodModalProps {
   isOpen: boolean;
   onClose: () => void;
   studentId: string;
+  studentEmail?: string;
+  studentName?: string;
   onSuccess?: () => void;
 }
 
@@ -183,6 +185,8 @@ export function AddPaymentMethodModal({
   isOpen,
   onClose,
   studentId,
+  studentEmail,
+  studentName,
   onSuccess,
 }: AddPaymentMethodModalProps) {
   const [clientSecret, setClientSecret] = useState<string | null>(null);
@@ -205,7 +209,7 @@ export function AddPaymentMethodModal({
 
     if (isOpen && !clientSecret && !isLoading) {
       setIsLoading(true);
-      paymentMethodsApi.createSetupIntent(studentId)
+      paymentMethodsApi.createSetupIntent(studentId, studentEmail, studentName)
         .then((data) => {
           setClientSecret(data.client_secret);
           setIsLoading(false);
@@ -226,7 +230,7 @@ export function AddPaymentMethodModal({
     if (!isOpen && clientSecret) {
       setClientSecret(null);
     }
-  }, [isOpen, studentId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isOpen, studentId, studentEmail, studentName]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSuccess = useCallback(() => {
     setClientSecret(null);

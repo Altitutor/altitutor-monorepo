@@ -88,11 +88,8 @@ begin
   if not creating and target_table = 'students'
     and exists (select 1 from unnest(array['first_name','last_name','email']) key
       where fields ? key and fields->key is distinct from current_record->key)
-    and (exists (select 1 from public.students_billing b
-      where b.student_id = p_id and b.stripe_customer_id is not null for share)
-      or exists (select 1 from public.student_payment_customer_setups b where b.student_id = p_id for share))
   then
-    raise exception using message = format('This change affects the linked billing customer. Review the Student in AdminWeb at /students/%s.', p_id), errcode = 'PT422';
+    raise exception using message = format('Review the Student name or email in the existing Student flow at /students/%s.', p_id), errcode = 'PT422';
   end if;
   if nullif(btrim(proposed_record->>'first_name'), '') is null
     or nullif(btrim(proposed_record->>'last_name'), '') is null and target_table = 'staff'
@@ -226,6 +223,7 @@ declare
   cancellations jsonb;
   retained_billing jsonb;
   notice_recipients jsonb;
+  billed_session_id uuid;
   proposed_billing public.billing_type := case when schedule->>'session_type'='CLASS'
     then coalesce(schedule->>'billing_type','CLASS')::public.billing_type end;
 begin
@@ -235,7 +233,15 @@ begin
   perform pg_advisory_xact_lock(hashtextextended(reviewed_class_id::text, 0));
   if p_tool = 'create_admin_class' and p_lock then lock table public.classes in share row exclusive mode; end if;
   select * into existing from public.classes where id = reviewed_class_id for update;
-  if p_tool = 'create_admin_class' and (found or exists (
+  if p_lock then
+    -- Freeze overlapping time slots and attendance claims while the reviewed plan is applied.
+    begin
+      lock table public.sessions, public.sessions_students, public.sessions_staff in exclusive mode nowait;
+    exception when lock_not_available then
+      raise exception 'A timetable or roster is changing. Review the current schedule again.' using errcode='PT409';
+    end;
+  end if;
+  if p_tool = 'create_admin_class' and (existing.id is not null or exists (
     select 1 from public.classes c where c.session_type::text = schedule->>'session_type'
       and c.subject_id is not distinct from (schedule->>'subject_id')::uuid
       and lower(coalesce(btrim(c.cohort_label), '')) = lower(coalesce(btrim(schedule->>'cohort_label'), ''))
@@ -273,7 +279,19 @@ begin
   perform 1 from public.sessions s where s.class_id = existing.id order by s.id for update;
   perform 1 from public.sessions_students a where a.session_id in (
     select s.id from public.sessions s where s.class_id = existing.id
-  ) order by a.id for share;
+  ) order by a.id for update;
+  if exists (
+    select 1 from jsonb_array_elements(plan->'occurrences') occurrence
+    join public.sessions s on s.class_id=existing.id and (
+      (s.start_at,s.end_at)=((occurrence->>'start_at')::timestamptz,(occurrence->>'end_at')::timestamptz)
+      or (s.is_schedule_exception and (s.original_start_at,s.original_end_at)=
+        ((occurrence->>'start_at')::timestamptz,(occurrence->>'end_at')::timestamptz))
+    )
+    group by occurrence having count(*) > 1
+  ) then
+    raise exception using message = format('More than one Session matches the timetable slot. Review the schedule at /classes/%s.',existing.id), errcode='PT422';
+  end if;
+
   perform 1 from public.tutor_logs tl join public.sessions s on s.id=tl.session_id
     where s.class_id=existing.id order by tl.id for share of tl;
   perform 1 from public.tutor_logs_student_attendance a join public.tutor_logs tl on tl.id=a.tutor_log_id
@@ -288,7 +306,7 @@ begin
 
   select coalesce(jsonb_agg(jsonb_build_object(
     'session', removal->>'session_id', 'start_at', removal->>'start_at',
-    'notifications', 'Normal Session cancellation notifications may be sent.',
+    'notifications', 'Normal in-app and mobile push Session cancellation notifications may be sent.',
     'students', (select coalesce(jsonb_agg(jsonb_build_object('student', s.id, 'assignment', a.id,
       'name', concat_ws(' ', s.first_name, s.last_name)) order by a.id),'[]')
       from public.sessions_students a join public.students s on s.id=a.student_id
@@ -348,6 +366,30 @@ begin
         coalesce((schedule->>'effective_from')::date,(schedule->>'start_date')::date) and (schedule->>'end_date')::date
       and not exists (select 1 from jsonb_array_elements(plan->'removals') removal
         where removal->>'action'='CANCEL' and (removal->>'session_id')::uuid=s.id);
+
+  perform 1 from public.session_billing_adjustments adjustment
+    where adjustment.sessions_students_id in (
+      select (effect->>'assignment')::uuid from jsonb_array_elements(retained_billing) effect
+    ) order by adjustment.id for share;
+  perform 1 from public.invoice_items i join public.invoices invoice on invoice.id=i.invoice_id
+    where i.sessions_students_id in (
+      select (effect->>'assignment')::uuid from jsonb_array_elements(retained_billing) effect
+    ) order by i.id for share of i, invoice;
+  select (effect->>'session')::uuid into billed_session_id
+    from jsonb_array_elements(retained_billing) effect
+    where (effect->'previousEligibility' is distinct from effect->'updatedEligibility'
+      or effect->'previousPriceBasis' is distinct from effect->'updatedPriceBasis')
+      and (
+        exists (select 1 from public.invoice_items i join public.invoices invoice on invoice.id=i.invoice_id
+          where i.sessions_students_id=(effect->>'assignment')::uuid and i.deleted_at is null and invoice.deleted_at is null
+            and invoice.status in ('draft','open','paid') and not i.is_fee and not i.is_subsidy)
+        or exists (select 1 from public.session_billing_adjustments adjustment
+          where adjustment.sessions_students_id=(effect->>'assignment')::uuid and adjustment.status <> 'superseded')
+      )
+    order by effect->>'start_at',effect->>'assignment' limit 1;
+  if billed_session_id is not null then
+    raise exception using message = format('The timetable change affects an existing invoice or adjustment. Review billing in Session Details at /sessions/%s before changing the Class.', billed_session_id), errcode='PT422';
+  end if;
 
   select coalesce(jsonb_agg(jsonb_build_object(
     'start_at', occurrence->>'start_at',
@@ -411,7 +453,7 @@ begin
     'schedulePlan', plan, 'scheduledRoster', roster, 'cancelledRoster',cancellations,'retainedBilling',retained_billing,
     'classScheduleNotificationRecipients',notice_recipients,
     'notifications',case when jsonb_array_length(notice_recipients) > 0
-      then 'Standard in-app Class notifications may be sent when the timetable or status changes.' end,
+      then 'Standard in-app and mobile push Class notifications may be sent when the timetable or status changes.' end,
     'futureBilling', 'The schedule preview shows created, retained and protected Sessions. Existing Class billing rules and the selected billing type apply.');
 end;
 $$;
@@ -653,7 +695,7 @@ begin
       'previousSession',case when changing then jsonb_build_object('type',session.type,'start_at',session.start_at,'end_at',session.end_at,
         'class_id',session.class_id,'subject_id',session.subject_id,'billing_type',session.billing_type) end,
       'billing_type',coalesce(billing_type::text, 'Non-billable'),
-      'notifications', case when changing and timing_changed then 'Normal in-app schedule notifications may be sent for the reviewed Session roster.' end,
+      'notifications', case when changing and timing_changed then 'Normal in-app and mobile push schedule notifications may be sent for the reviewed Session roster.' end,
       'automatedTexts',case when changing and timing_changed and (p_properties->>'send_automated_texts')::boolean
         then 'Existing schedule-change texts may be sent for the reviewed Session roster.'
         when changing and timing_changed then 'Skip schedule-change texts for this edit.' end,
@@ -843,48 +885,3 @@ create function private.apply_admin_agent_write_operation(
 $$;
 
 revoke all on function private.apply_admin_agent_write_operation(uuid,text,uuid,bigint,jsonb) from public, anon, authenticated, service_role;
-
--- Read default billing identity while it is locked against concurrent profile edits.
-CREATE OR REPLACE FUNCTION public.service_prepare_student_payment_customer(
-  p_student_id uuid, p_email text, p_name text
-)
-RETURNS TABLE (
-  stripe_customer_id text,
-  reservation_id uuid,
-  customer_email text,
-  customer_name text,
-  reserved_at timestamptz
-)
-LANGUAGE plpgsql
-SET search_path = ''
-AS $$
-DECLARE
-  v_customer_id text;
-  v_default_email text;
-  v_default_name text;
-BEGIN
-  -- Serialize preparation and completion for one student without holding a
-  -- database lock during the Stripe request.
-  SELECT s.email, concat_ws(' ',s.first_name,s.last_name)
-  INTO v_default_email, v_default_name
-  FROM public.students s WHERE s.id = p_student_id FOR NO KEY UPDATE;
-  IF NOT FOUND THEN
-    RETURN;
-  END IF;
-
-  SELECT b.stripe_customer_id INTO v_customer_id
-  FROM public.students_billing b WHERE b.student_id = p_student_id;
-  IF v_customer_id IS NOT NULL THEN
-    RETURN QUERY SELECT v_customer_id, NULL::uuid, NULL::text, NULL::text, NULL::timestamptz;
-    RETURN;
-  END IF;
-
-  INSERT INTO public.student_payment_customer_setups (student_id, email, name)
-  VALUES (p_student_id, coalesce(nullif(p_email,''),v_default_email),
-    coalesce(nullif(p_name,''),v_default_name))
-  ON CONFLICT (student_id) DO NOTHING;
-
-  RETURN QUERY SELECT NULL::text, s.id, s.email, s.name, s.created_at
-  FROM public.student_payment_customer_setups s WHERE s.student_id = p_student_id;
-END;
-$$;

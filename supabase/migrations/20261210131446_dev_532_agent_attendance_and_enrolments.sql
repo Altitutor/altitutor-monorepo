@@ -406,13 +406,33 @@ begin
       raise exception 'This Class does not accept an enrolment on that date.' using errcode = 'PT422';
     end if;
     perform 1 from public.sessions where class_id = class.id and start_at >= boundary order by id for update;
+    perform 1 from public.sessions_students a join public.sessions s on s.id=a.session_id
+      where s.class_id=class.id and s.start_at>=boundary and a.student_id=student.id order by a.id for share of a;
+    perform 1 from public.tutor_logs tl join public.sessions s on s.id=tl.session_id
+      where s.class_id=class.id and s.start_at>=boundary order by tl.id for share of tl;
+    perform 1 from public.tutor_logs_student_attendance a join public.tutor_logs tl on tl.id=a.tutor_log_id
+      join public.sessions s on s.id=tl.session_id where s.class_id=class.id and s.start_at>=boundary
+        and a.student_id=student.id order by a.id for share of a;
     select coalesce(jsonb_agg(jsonb_build_object('session', s.id, 'start_at', s.start_at,
-      'billable', s.billing_type is not null and not coalesce(ss.was_trial,false), 'existingAssignment', ss.id,
-      'billingTiming', case when s.billing_type is not null and ss.id is null and s.start_at <= now()
-        then 'Queue late-enrolment charge now' when s.billing_type is not null then 'Eligible for future billing'
-        else 'Non-billable Session' end,
-      'futurePriceBasis', case when not coalesce(ss.was_trial,false) then private.admin_agent_future_price_basis(s,student.id) end) order by s.start_at, s.id), '[]')
+      'billable', eligibility.billable, 'existingAssignment', ss.id,
+      'existingVersion', ss.updated_at, 'plannedAbsence', ss.planned_absence, 'attendance', attendance.records,
+      'absenceTreatment', public.derive_session_absence_billing_treatment(ss.planned_absence,ss.is_credited,
+        ss.is_rescheduled,ss.absence_billing_treatment),
+      'billingTiming', case when eligibility.billable and ss.id is null and s.start_at <= now()
+        then 'Queue late-enrolment charge now'
+        when eligibility.billable and ss.id is null then 'Eligible for future billing'
+        when eligibility.billable then 'Retain the existing assignment under its current billing rule'
+        else 'Ineligible for billing under current attendance and absence treatment' end,
+      'futurePriceBasis', case when eligibility.billable then private.admin_agent_future_price_basis(s,student.id) end
+      ) order by s.start_at, s.id), '[]')
     into affected from public.sessions s left join public.sessions_students ss on ss.session_id = s.id and ss.student_id = student.id
+    cross join lateral (select case when ss.id is null then s.billing_type is not null
+      else public.session_student_is_chargeable(ss.id) end as billable) eligibility
+    cross join lateral (select coalesce(jsonb_agg(jsonb_build_object('id',a.id,'attended',a.attended,'wasTrial',a.was_trial)
+      order by a.id),'[]') as records from public.tutor_logs tl
+      join public.tutor_logs_student_attendance a on a.tutor_log_id=tl.id
+      where tl.session_id=s.id and a.student_id=student.id
+    ) attendance
     where s.class_id = class.id and s.start_at >= boundary and s.status = 'ACTIVE' and s.calendar_tombstone_until is null and s.deleted_at is null;
   end if;
   if jsonb_array_length(affected) > 50 or octet_length(affected::text) > 16000 then

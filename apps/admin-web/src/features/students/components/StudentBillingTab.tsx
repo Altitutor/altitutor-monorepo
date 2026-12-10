@@ -202,6 +202,8 @@ function PaymentMethodsTab({ student }: PaymentMethodsTabProps) {
         isOpen={isPaymentMethodModalOpen}
         onClose={() => setIsPaymentMethodModalOpen(false)}
         studentId={student.id}
+        studentEmail={student.email || undefined}
+        studentName={student.first_name && student.last_name ? `${student.first_name} ${student.last_name}` : undefined}
         onSuccess={handleAddSuccess}
       />
     </div>

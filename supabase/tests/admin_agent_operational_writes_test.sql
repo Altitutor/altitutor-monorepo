@@ -297,6 +297,32 @@ select is(pg_temp.decide('class late charge'),'applied','ordinary timetable appl
 select is(jsonb_array_length(p.domain_result->'billingAdjustmentIds'),1,
   'the timetable receipt tracks the durable charge')
 from public.admin_agent_write_proposals p where p.thread_id=md5('class late charge')::uuid;
+select throws_ok($$select pg_temp.propose('class financial handoff','change_admin_class','a5320000-0000-4000-8000-000000000054',(
+  select jsonb_set(properties,'{schedule,status}','"INACTIVE"') from public.admin_agent_write_proposals
+  where thread_id=md5('class late charge')::uuid
+))$$,'PT422',null,'financial reconciliation is required before changing a booked occurrence with a queued charge');
+reset role;
+update public.session_billing_adjustments set status='superseded' where id in (
+  select value::uuid from public.admin_agent_write_proposals p
+  cross join lateral jsonb_array_elements_text(p.domain_result->'billingAdjustmentIds')
+  where p.thread_id=md5('class late charge')::uuid
+);
+insert into public.invoices(id,student_id,stripe_invoice_id,invoice_date,amount_due_cents,amount_paid_cents,currency,status)
+values ('a5320000-0000-4000-8000-000000000058','10000000-0000-0000-0000-000000000002',
+  'in_dev532_class_hold',current_date,7000,0,'AUD','open');
+insert into public.invoice_items(invoice_id,sessions_students_id,stripe_invoice_item_id,amount_cents,
+  description,is_subsidy,is_fee,line_kind,session_id,student_id)
+select 'a5320000-0000-4000-8000-000000000058',a.id,'ii_dev532_class_hold',7000,'Fictional booked Class',false,false,
+  'session_charge',s.id,a.student_id from public.sessions_students a join public.sessions s on s.id=a.session_id
+where s.class_id='a5320000-0000-4000-8000-000000000054' and s.start_at < now() and a.student_id='10000000-0000-0000-0000-000000000002';
+set local role authenticated;
+select throws_ok($$select pg_temp.propose('class invoice handoff','change_admin_class','a5320000-0000-4000-8000-000000000054',(
+  select jsonb_set(properties,'{schedule,status}','"INACTIVE"') from public.admin_agent_write_proposals
+  where thread_id=md5('class late charge')::uuid
+))$$,'PT422',null,'a booked occurrence with an open invoice requires manual review before changing status');
+reset role;
+update public.invoices set deleted_at=now() where id='a5320000-0000-4000-8000-000000000058';
+set local role authenticated;
 select ok(pg_temp.propose('class deactivate','change_admin_class','a5320000-0000-4000-8000-000000000054',(
   select jsonb_set(properties,'{schedule,status}','"INACTIVE"') from public.admin_agent_write_proposals
   where thread_id=md5('class late charge')::uuid
@@ -323,6 +349,12 @@ select is(p.domain_review#>>'{retainedBilling,0,updatedEligibility}','false',
   'restoring the Session preserves the explicit credit and keeps the assignment ineligible')
 from public.admin_agent_write_proposals p where p.thread_id=md5('class reactivate with credit')::uuid;
 select is(pg_temp.decide('class reactivate with credit'),'applied','save the reactivation with the reviewed absence treatment');
+insert into public.sessions(id,type,class_id,subject_id,start_at,end_at,status,calendar_tombstone_until)
+select 'a5320000-0000-4000-8000-000000000057',s.type,s.class_id,s.subject_id,s.start_at,s.end_at,'INACTIVE',now()+interval '1 day'
+from public.sessions s where s.class_id='a5320000-0000-4000-8000-000000000054' and s.start_at < now() and s.status='ACTIVE';
+select throws_ok($$select pg_temp.propose('ambiguous occurrence','change_admin_class','a5320000-0000-4000-8000-000000000054',(
+  select properties from public.admin_agent_write_proposals where thread_id=md5('class late charge')::uuid
+))$$,'PT422',null,'an active occurrence and a matching tombstone cannot produce an ambiguous approval');
 select ok(pg_temp.propose('class remove staff','remove_admin_class_staff','a5320000-0000-4000-8000-000000000020',
   jsonb_build_object('staff_id','a5320000-0000-4000-8000-000000000001','effective_date',current_date+11)) is not null,
   'prepare a date-bound end to a Class staff assignment');
@@ -457,14 +489,23 @@ select ok(pg_temp.propose('linked billing school','change_admin_student',
   (select student_id from absence_billing_cases where state='open'),'{"profile":{"school":"Fictional Secondary"}}') is not null,
   'an ordinary Student profile edit remains available when a billing customer exists');
 select is(pg_temp.decide('linked billing school'),'applied','ordinary fields of the linked Student save normally');
-
-set local role service_role;
-select is(snapshot.customer_name,'Fictional New Student','payment setup reads the current default identity while holding the profile lock')
-from public.service_prepare_student_payment_customer(
+select throws_ok($$select pg_temp.propose('unlinked student identity hold','change_admin_student',
   (select result_id from public.admin_agent_write_proposals where thread_id=md5('student create')::uuid),
-  '', ''
-) snapshot;
-set local role authenticated;
+  '{"profile":{"first_name":"A changed fictional name"}}')$$,
+  'PT422',null,'an existing Student identity hands off even before a first invoice or Stripe setup');
+
+insert into public.sessions_students(id,session_id,student_id,planned_absence,absence_billing_treatment)
+select 'a5320000-0000-4000-8000-000000000059','a5320000-0000-4000-8000-000000000050',student_id,true,'credit'
+from absence_billing_cases where state='paid';
+select ok(pg_temp.propose('enrolment retains credit','enrol_admin_student','20000000-0000-0000-0000-000000000001',
+  jsonb_build_object('student_id',(select student_id from absence_billing_cases where state='paid'),
+    'effective_date',current_date-4)) is not null,'review Class enrolment with an existing credit-treatment assignment');
+select is(entry->>'billable','false','the retained credit treatment makes the existing assignment ineligible')
+from public.admin_agent_write_proposals p
+cross join lateral jsonb_array_elements(p.domain_review->'affectedSessions') entry
+where p.thread_id=md5('enrolment retains credit')::uuid and entry->>'existingAssignment'='a5320000-0000-4000-8000-000000000059';
+update public.sessions_students set absence_billing_treatment='charge' where id='a5320000-0000-4000-8000-000000000059';
+select is(pg_temp.decide('enrolment retains credit'),'failed','a change to the retained assignment requires fresh approval');
 
 select ok(pg_temp.propose('late enrolment','enrol_admin_student','20000000-0000-0000-0000-000000000001',
   jsonb_build_object('student_id',(select student_id from absence_billing_cases where state='open'),

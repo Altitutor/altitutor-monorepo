@@ -173,6 +173,7 @@ export interface WriteProposal {
   failure: string | null;
   href?: string;
   receipt?: string;
+  billingAdjustments?: { id: string; label: string; status: string; href?: string; linkText?: string }[];
   skills?: { id: string; href: string; title: string; revision: number }[];
   changes: { key: string; label: string; before: WriteValue | null; after: WriteValue }[];
 }
@@ -188,13 +189,15 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
     adjustments.safeParse(domainObject.safeParse(domain_result).data?.billingAdjustmentIds).data ?? []))];
   const skillIds = [...new Set(data.flatMap(({ skill_revision_ids }) => skill_revision_ids))];
   const [billing, skillResult] = await Promise.all([
-    adjustmentIds.length > 0 ? client.from('session_billing_adjustments').select('id,status').in('id', adjustmentIds) : null,
+    adjustmentIds.length > 0 ? client.from('session_billing_adjustments')
+      .select('id,status,kind, sessions_students!session_billing_adjustments_sessions_students_id_fkey(session_id), invoice_items!session_billing_adjustments_source_invoice_item_id_fkey(invoice_id)')
+      .in('id', adjustmentIds) : null,
     skillIds.length > 0 ? client.from('workspace_skill_revisions').select('id,title,document_revision,document_id').in('id', skillIds) : null,
   ]);
   const skills = new Map((skillResult?.data ?? []).map(({ id, title, document_revision, document_id }) => [id, {
     id, title, revision: document_revision, href: '/files/items/' + document_id,
   }]));
-  const billingStatuses = new Map((billing?.data ?? []).map(({ id, status }) => [id, status]));
+  const billingRows = new Map((billing?.data ?? []).map((adjustment) => [adjustment.id, adjustment]));
   const resolved = new Map<string, Promise<AgentEntity | null>>();
   const resolve = (type: string, id: unknown) => {
     const parsed = entityIdentity.safeParse({ type, id });
@@ -263,7 +266,24 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
     const title = review?.title ?? properties.title ?? properties.name;
     const href = result?.href ?? review?.href;
     const savedAdjustments = adjustments.safeParse(result?.billingAdjustmentIds).data ?? [];
-    const statuses = savedAdjustments.map((id) => billingStatuses.get(id));
+    const statuses = savedAdjustments.map((id) => billingRows.get(id)?.status);
+    const billingAdjustments = savedAdjustments.map((id) => {
+      const adjustment = billingRows.get(id);
+      const invoiceId = adjustment?.invoice_items?.invoice_id;
+      const sessionId = adjustment?.sessions_students?.session_id;
+      const state = adjustment?.status;
+      return {
+        id,
+        label: adjustment?.kind ? reviewFieldLabel(adjustment.kind) : 'Billing adjustment',
+        status: state === 'succeeded' ? 'Processed'
+          : state === 'failed' ? 'Needs reconciliation'
+            : state === 'superseded' ? 'No longer required'
+              : state === 'processing' ? 'Processing'
+                : state ? 'Queued' : 'Status unavailable',
+        href: invoiceId ? '/invoices/' + invoiceId : sessionId ? '/sessions/' + sessionId : undefined,
+        linkText: invoiceId ? 'Open invoice' : sessionId ? 'Open Session' : undefined,
+      };
+    });
     const status = !savedAdjustments.length ? result?.billing ?? result?.summary
       : statuses.some((entry) => entry === 'failed') ? 'Saved. Billing requires reconciliation.'
         : statuses.some((entry) => entry === undefined) ? 'Saved. Billing status is currently unavailable.'
@@ -277,6 +297,7 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
       noun,
       href: typeof href === 'string' && /^\/(?:files|classes|sessions|students|parents|staff)\/[a-z0-9/#?=&-]+$/i.test(href) ? href : undefined,
       receipt: typeof status === 'string' ? status : undefined,
+      billingAdjustments,
       skills: row.skill_revision_ids.flatMap((id) => {
         const skill = skills.get(id);
         return skill ? [skill] : [];

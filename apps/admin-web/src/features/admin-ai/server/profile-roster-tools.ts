@@ -86,7 +86,7 @@ export const agentProfileRosterWrites = {
     schema: z.strictObject({ profile: student }),
   },
   change_admin_student: {
-    description: 'Patch only the selected ordinary Student profile fields. Use the AdminWeb account or status workflow for special changes.',
+    description: 'Patch only ordinary Student profile fields. Use the Student record for name, email, account, identity or status changes.',
     schema: z.strictObject({ id: uuid, profile: student.partial() }),
   },
   create_admin_parent: {

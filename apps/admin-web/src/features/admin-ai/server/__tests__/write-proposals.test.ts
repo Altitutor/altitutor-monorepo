@@ -21,3 +21,30 @@ it('shows both the old value and an explicit Database cell clear in approval', a
     before: { text: '17', chips: [] }, after: { text: 'Cleared', chips: [] },
   });
 });
+
+it('shows each processed or unreconciled adjustment and its recovery link', async () => {
+  const processed = 'a5320000-0000-4000-8000-000000000060';
+  const failed = 'a5320000-0000-4000-8000-000000000061';
+  const invoice = 'a5320000-0000-4000-8000-000000000062';
+  const session = 'a5320000-0000-4000-8000-000000000063';
+  const data = [{
+    id: session, message_id: 'assistant-message', tool_name: 'log_admin_student_absence',
+    state: 'applied', expires_at: new Date().toISOString(), domain_review: { title: 'Fictional Student' },
+    properties: {}, previous_values: {}, domain_result: { billingAdjustmentIds: [processed, failed] }, skill_revision_ids: [],
+  }];
+  const billing = [
+    { id: processed, status: 'succeeded', kind: 'credit_note', invoice_items: { invoice_id: invoice } },
+    { id: failed, status: 'failed', kind: 'session_charge', sessions_students: { session_id: session } },
+  ];
+  const client = {
+    from: (table: string) => ({
+      select: () => table === 'session_billing_adjustments'
+        ? { in: async () => ({ data: billing }) } : { eq: () => ({ order: () => ({ limit: async () => ({ data }) }) }) },
+    }),
+  } as unknown as Parameters<typeof getAgentWriteProposals>[0];
+  const [proposal] = await getAgentWriteProposals(client, session);
+  expect(proposal.billingAdjustments).toEqual([
+    { id: processed, label: 'credit note', status: 'Processed', href: '/invoices/' + invoice, linkText: 'Open invoice' },
+    { id: failed, label: 'session charge', status: 'Needs reconciliation', href: '/sessions/' + session, linkText: 'Open Session' },
+  ]);
+});

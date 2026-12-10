@@ -85,6 +85,17 @@ export function WriteApprovalCard({ proposal, threadId, archived }: {
         </dl>
       </details>
       {proposal.receipt && <p role="status">{proposal.receipt}</p>}
+      {Boolean(proposal.billingAdjustments?.length) && (
+        <ul aria-label="Billing adjustments" className="space-y-1">
+          {proposal.billingAdjustments?.map((adjustment) => (
+            <li key={adjustment.id} className="flex flex-wrap items-baseline gap-x-2">
+              <span className="capitalize">{adjustment.label}</span>
+              <span className="text-muted-foreground">{adjustment.status}</span>
+              {adjustment.href && <Link href={adjustment.href} className="underline">{adjustment.linkText}</Link>}
+            </li>
+          ))}
+        </ul>
+      )}
       {(failure || proposal.failure) && <p role="alert" className="text-destructive">{failure || proposal.failure}</p>}
       {actionable && (
         <div className="flex gap-2">
