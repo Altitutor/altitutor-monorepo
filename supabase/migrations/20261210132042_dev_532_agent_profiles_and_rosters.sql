@@ -117,6 +117,13 @@ begin
   end if;
 
   if target_table = 'parents' and fields ? 'email' and not creating then
+    perform 1 from public.parents_students ps where ps.parent_id=p_id order by ps.id for share;
+    perform 1 from public.students s where s.id in (
+      select ps.student_id from public.parents_students ps where ps.parent_id=p_id
+    ) order by s.id for update nowait;
+    perform 1 from public.students_billing b where b.student_id in (
+      select ps.student_id from public.parents_students ps where ps.parent_id=p_id
+    ) order by b.student_id for share;
     select coalesce(jsonb_agg(jsonb_build_object('student', concat_ws(' ', s.first_name, s.last_name), 'studentId', s.id,
       'parentInvoiceEmailsEnabled', coalesce(b.invoice_email_to_parents, true)) order by s.id), '[]')
       into routing from public.parents_students ps join public.students s on s.id = ps.student_id
@@ -224,6 +231,7 @@ declare
   retained_billing jsonb;
   notice_recipients jsonb;
   billed_session_id uuid;
+  financial_assignments uuid[];
   proposed_billing public.billing_type := case when schedule->>'session_type'='CLASS'
     then coalesce(schedule->>'billing_type','CLASS')::public.billing_type end;
 begin
@@ -270,6 +278,30 @@ begin
   end;
   if jsonb_array_length(plan->'conflicts') > 0 then
     raise exception using message = coalesce(plan#>>'{conflicts,0,message}', 'Review the Class timetable conflicts.'), errcode = 'PT422';
+  end if;
+  if exists (
+    select 1 from jsonb_array_elements(plan->'occurrences') occurrence
+    cross join lateral (select (occurrence->>'start_at')::timestamptz as starts,
+      (occurrence->>'end_at')::timestamptz as ends) slot
+    join public.classes_students own on own.class_id=existing.id and own.enrolled_at<=slot.starts
+      and own.unenrolled_at>slot.starts
+    join public.sessions_students peer_assignment on peer_assignment.student_id=own.student_id
+    join public.sessions peer on peer.id=peer_assignment.session_id and peer.status='ACTIVE'
+      and peer.type in ('CLASS','HOMEWORK_HELP')
+      and peer.class_id is distinct from existing.id and peer.start_at<slot.ends and peer.end_at>slot.starts
+    where schedule->>'session_type'='CLASS'
+  ) or exists (
+    select 1 from jsonb_array_elements(plan->'occurrences') occurrence
+    cross join lateral (select (occurrence->>'start_at')::timestamptz as starts,
+      (occurrence->>'end_at')::timestamptz as ends) slot
+    join public.classes_staff own on own.class_id=existing.id and own.assigned_at<=slot.starts
+      and own.unassigned_at>slot.starts
+    join public.sessions_staff peer_assignment on peer_assignment.staff_id=own.staff_id
+    join public.sessions peer on peer.id=peer_assignment.session_id and peer.status='ACTIVE'
+      and peer.type in ('CLASS','HOMEWORK_HELP')
+      and peer.class_id is distinct from existing.id and peer.start_at<slot.ends and peer.end_at>slot.starts
+  ) then
+    raise exception using message = format('A date-effective Student or Staff assignment overlaps another Session. Review the timetable at /classes/%s.',existing.id), errcode='PT422';
   end if;
   perform 1 from public.classes_students a where a.class_id = existing.id order by a.id for share;
   perform 1 from public.classes_staff a where a.class_id = existing.id order by a.id for share;
@@ -367,26 +399,31 @@ begin
       and not exists (select 1 from jsonb_array_elements(plan->'removals') removal
         where removal->>'action'='CANCEL' and (removal->>'session_id')::uuid=s.id);
 
+  financial_assignments := array(
+    select (effect->>'assignment')::uuid from jsonb_array_elements(retained_billing) effect
+    where effect->'previousEligibility' is distinct from effect->'updatedEligibility'
+      or effect->'previousPriceBasis' is distinct from effect->'updatedPriceBasis'
+    union
+    select a.id from jsonb_array_elements(cancellations) cancellation
+    join public.sessions_students a on a.session_id=(cancellation->>'session')::uuid
+  );
+  perform private.admin_agent_require_no_invoice_reservation(assignment)
+    from unnest(financial_assignments) assignment;
   perform 1 from public.session_billing_adjustments adjustment
-    where adjustment.sessions_students_id in (
-      select (effect->>'assignment')::uuid from jsonb_array_elements(retained_billing) effect
-    ) order by adjustment.id for share;
+    where adjustment.sessions_students_id = any(financial_assignments) order by adjustment.id for share;
   perform 1 from public.invoice_items i join public.invoices invoice on invoice.id=i.invoice_id
-    where i.sessions_students_id in (
-      select (effect->>'assignment')::uuid from jsonb_array_elements(retained_billing) effect
-    ) order by i.id for share of i, invoice;
-  select (effect->>'session')::uuid into billed_session_id
-    from jsonb_array_elements(retained_billing) effect
-    where (effect->'previousEligibility' is distinct from effect->'updatedEligibility'
-      or effect->'previousPriceBasis' is distinct from effect->'updatedPriceBasis')
+    where i.sessions_students_id = any(financial_assignments) order by i.id for share of i, invoice;
+  select a.session_id into billed_session_id
+    from public.sessions_students a
+    where a.id = any(financial_assignments)
       and (
         exists (select 1 from public.invoice_items i join public.invoices invoice on invoice.id=i.invoice_id
-          where i.sessions_students_id=(effect->>'assignment')::uuid and i.deleted_at is null and invoice.deleted_at is null
+          where i.sessions_students_id=a.id and i.deleted_at is null and invoice.deleted_at is null
             and invoice.status in ('draft','open','paid') and not i.is_fee and not i.is_subsidy)
         or exists (select 1 from public.session_billing_adjustments adjustment
-          where adjustment.sessions_students_id=(effect->>'assignment')::uuid and adjustment.status <> 'superseded')
+          where adjustment.sessions_students_id=a.id and adjustment.status <> 'superseded')
       )
-    order by effect->>'start_at',effect->>'assignment' limit 1;
+    order by a.id limit 1;
   if billed_session_id is not null then
     raise exception using message = format('The timetable change affects an existing invoice or adjustment. Review billing in Session Details at /sessions/%s before changing the Class.', billed_session_id), errcode='PT422';
   end if;
@@ -480,8 +517,12 @@ begin
   if effective is null or (effective at time zone 'Australia/Adelaide')::date < (now() at time zone 'Australia/Adelaide')::date then
     raise exception 'Choose a current or future Adelaide date.' using errcode = 'PT422';
   end if;
-  select * into assigned from public.classes_staff where class_id = class.id and staff_id = person.id and unassigned_at is null
+  select * into assigned from public.classes_staff where class_id = class.id and staff_id = person.id
+    and (unassigned_at is null or (not removing and unassigned_at > effective))
     order by assigned_at desc limit 1 for update;
+  if not removing and assigned.assigned_at > effective then
+    raise exception 'An existing Class Staff assignment overlaps this start. Review the start date in the Class workflow.' using errcode='PT422';
+  end if;
   if removing and assigned.id is not null and effective <= assigned.assigned_at then
     raise exception 'The assignment end must follow its start. Review the Class Staff record.' using errcode = 'PT422';
   end if;
@@ -517,6 +558,8 @@ begin
   return jsonb_build_object('title',coalesce(class.short_name,class.long_name,'Class'),'href','/classes/' || class.id,
     'staff',concat_ws(' ',person.first_name,person.last_name),'currentAssignment',assigned.id,'assigned_at',assigned.assigned_at,
     'alreadyCurrent', (assigned.id is not null) <> removing,
+    'notifications',case when (assigned.id is not null) = removing
+      then 'Normal in-app and mobile push assignment notifications may be sent to this Staff member.' end,
     'affectedSessions',affected);
 end;
 $$;
@@ -605,6 +648,13 @@ declare
   adding boolean := p_tool like 'add_%';
   proposed_session boolean := p_tool in ('create_admin_session','change_admin_session');
 begin
+  if p_lock and proposed_session then
+    begin
+      lock table public.sessions in exclusive mode nowait;
+    exception when lock_not_available then
+      raise exception 'Session timings are changing. Review the current Session again.' using errcode='PT409';
+    end;
+  end if;
   if p_session_id is not null then
     select * into session from public.sessions where id = p_session_id and status = 'ACTIVE' and
       deleted_at is null and calendar_tombstone_until is null for update;
@@ -615,7 +665,6 @@ begin
     if jsonb_typeof(patch) is distinct from 'object' or patch = '{}' or exists (
       select 1 from jsonb_object_keys(patch) key where key not in ('type','start_at','end_at','subject_id','class_id','billing_type')
     ) then raise exception 'Review the supported Session fields.' using errcode = 'PT422'; end if;
-    if p_lock and not changing then lock table public.sessions in share row exclusive mode; end if;
     if changing and jsonb_typeof(p_properties->'send_automated_texts') is distinct from 'boolean' then
       raise exception 'Choose whether normal schedule-change texts may be sent.' using errcode = 'PT422';
     end if;
@@ -642,6 +691,11 @@ begin
         and s.start_at = desired.start_at and s.end_at = desired.end_at
         and s.subject_id is not distinct from desired.subject_id
     ) then raise exception 'A matching Session already exists.' using errcode = 'PT422'; end if;
+    if changing then
+      perform 1 from public.sessions_students a where a.session_id=session.id order by a.id for update;
+      perform private.admin_agent_require_no_invoice_reservation(a.id)
+        from public.sessions_students a where a.session_id=session.id order by a.id;
+    end if;
     if changing and (exists(select 1 from public.tutor_logs tl where tl.session_id = session.id)
       or exists(select 1 from public.invoice_items i where i.session_id = session.id)
       or exists(select 1 from public.sessions_students a where a.session_id = session.id and
@@ -713,6 +767,9 @@ begin
       raise exception 'The Student is ineligible for this Session.' using errcode = 'PT422';
     end if;
     select * into student_assignment from public.sessions_students where session_id = session.id and student_id = participant for update;
+    if not adding and student_assignment.id is not null then
+      perform private.admin_agent_require_no_invoice_reservation(student_assignment.id);
+    end if;
     student_was_trial := coalesce(student_assignment.was_trial, student.status = 'TRIAL');
     if not adding and student_assignment.id is not null and (
       student_assignment.planned_absence or student_assignment.is_rescheduled or student_assignment.is_credited
@@ -745,6 +802,8 @@ begin
     ) then raise exception using message = format('Use Staff in Session Details at /sessions/%s for this protected assignment.', session.id), errcode = 'PT422'; end if;
     review := jsonb_build_object('staff',concat_ws(' ',person.first_name,person.last_name), 'assignment',staff_assignment.id,
       'existingRole',staff_assignment.type,'alreadyCurrent',(staff_assignment.id is not null) = adding,
+      'notifications',case when (staff_assignment.id is not null) <> adding
+        then 'Normal in-app and mobile push assignment notifications may be sent to this Staff member.' end,
       'coverage',case when adding then 'Add this Staff member when no assignment exists.' else 'Remove only this Staff assignment.' end);
   end if;
   return review || jsonb_build_object('title',coalesce(session.short_name,initcap(replace(session.type::text,'_',' '))),

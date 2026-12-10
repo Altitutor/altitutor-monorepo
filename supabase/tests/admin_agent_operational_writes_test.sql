@@ -359,6 +359,12 @@ select ok(pg_temp.propose('class remove staff','remove_admin_class_staff','a5320
   jsonb_build_object('staff_id','a5320000-0000-4000-8000-000000000001','effective_date',current_date+11)) is not null,
   'prepare a date-bound end to a Class staff assignment');
 select is(pg_temp.decide('class remove staff'),'applied','end Class staffing through its ordinary propagation');
+select ok(pg_temp.propose('class staff active until end','add_admin_class_staff','a5320000-0000-4000-8000-000000000020',
+  jsonb_build_object('staff_id','a5320000-0000-4000-8000-000000000001','effective_date',current_date+10)) is not null,
+  'an assignment with a scheduled end is still effective before that date');
+select is(pg_temp.decide('class staff active until end'),'applied','the effective assignment needs no duplicate');
+select is((select count(*) from public.classes_staff where class_id='a5320000-0000-4000-8000-000000000020'
+  and staff_id='a5320000-0000-4000-8000-000000000001'),1::bigint,'an overlapping Class Staff re-add leaves one assignment');
 
 reset role;
 insert into public.notes_documents(id,title,content,created_by) values
@@ -440,6 +446,15 @@ from public.classes c where c.id='20000000-0000-0000-0000-000000000001';
 insert into public.sessions_students(id,session_id,student_id)
 select 'a5320000-0000-4000-8000-000000000053','a5320000-0000-4000-8000-000000000052',student_id
 from absence_billing_cases where state='draft';
+insert into public.invoice_session_reservations(sessions_students_id,operation_id,origin)
+values ('a5320000-0000-4000-8000-000000000053','a5320000-0000-4000-8000-000000000070','session_runner');
+set local role authenticated;
+select throws_ok($$select pg_temp.propose('reserved invoice absence','log_admin_student_absence',
+  (select student_id from absence_billing_cases where state='draft'),
+  '{"notice":"late","reasonCategory":"approved_absence","operations":[{"original_sessions_students_id":"a5320000-0000-4000-8000-000000000053","billing_treatment":"charge"}]}')$$,
+  'PT422',null,'invoice reservation forces handoff before an absence changes billing');
+reset role;
+delete from public.invoice_session_reservations where operation_id='a5320000-0000-4000-8000-000000000070';
 set local role authenticated;
 select ok(pg_temp.propose('unbilled keep charge','log_admin_student_absence',
   (select student_id from absence_billing_cases where state='draft'),

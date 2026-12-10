@@ -199,6 +199,21 @@ BEGIN
 END;
 $$;
 
+create function private.admin_agent_require_no_invoice_reservation(p_assignment uuid)
+returns void language plpgsql set search_path = '' as $$
+declare
+  session_id uuid;
+begin
+  select a.session_id into session_id from public.sessions_students a
+    join public.invoice_session_reservations reservation on reservation.sessions_students_id=a.id
+    where a.id=p_assignment;
+  if found then
+    raise exception using message = format('Invoice creation is already reserved. Review billing in Session Details at /sessions/%s before changing the assignment.',session_id), errcode='PT422';
+  end if;
+end;
+$$;
+revoke all on function private.admin_agent_require_no_invoice_reservation(uuid) from public, anon, authenticated, service_role;
+
 create function private.admin_agent_session_billing_review(p_assignment uuid, p_chargeable boolean)
 returns jsonb language plpgsql set search_path = '' as $$
 declare
@@ -210,6 +225,7 @@ declare
   fee_amount integer;
   effect text;
 begin
+  perform private.admin_agent_require_no_invoice_reservation(p_assignment);
   SELECT ii.* INTO line
   FROM public.invoice_items ii JOIN public.invoices i ON i.id = ii.invoice_id
   WHERE ii.sessions_students_id = p_assignment
@@ -441,6 +457,7 @@ begin
   return jsonb_build_object('title', coalesce(class.short_name, class.long_name, 'Class'),
     'href', '/classes/' || class.id, 'student', concat_ws(' ', student.first_name, student.last_name),
     'effective_date', effective_date, 'enrolment', enrolment.id, 'enrolled_at', enrolment.enrolled_at,
+    'notifications', 'Normal in-app and mobile push enrolment notifications may be sent to this Student.',
     'futureBilling', case when ending then 'End enrolment-derived billing from the effective date, preserving payable attendance and protected history'
       else 'Eligible Sessions can be billed under existing Class and Student pricing rules' end,
     'lastRetainedSession', retained, 'affectedSessions', affected);
