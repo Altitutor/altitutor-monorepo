@@ -3,6 +3,7 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
+import type { SendMessageInput } from '../api/mutations';
 import type { AgentDraftRecipient } from '../agent-draft';
 import type { ConversationSelection } from '../types';
 import { useAuthStore } from '@/shared/lib/supabase/auth';
@@ -16,9 +17,11 @@ export type DraftRouting = {
   agentActor?: string;
 };
 
-type DraftSendAttempt = {
+export type DraftSendPayload = Omit<SendMessageInput, 'sendRequestIds'>;
+export type DraftSendAttempt = {
   fingerprint: string;
   ids: { message: string; linkCopy: string };
+  payload?: DraftSendPayload;
 };
 
 type MessagingListFilters = {
@@ -44,7 +47,8 @@ type MessagingUiState = {
   setOwnedNumberFilter: (scope: MessagingFilterScope, ownedNumberId: string | null) => void;
   setDraft: (key: string, text: string, routing?: DraftRouting) => void;
   clearDraft: (key: string, keepLegacy: boolean) => void;
-  prepareDraftSend: (key: string, fingerprint: string) => DraftSendAttempt['ids'];
+  prepareDraftSend: (key: string, fingerprint: string, payload?: DraftSendPayload) => DraftSendAttempt['ids'];
+  clearDraftSend: (key: string) => void;
   importAgentDraft: (key: string, actor: string, text: string, routing: DraftRouting) => void;
 };
 
@@ -140,13 +144,21 @@ export const useMessagingUiStore = create<MessagingUiState>()(
           delete draftSendAttempts[key];
           return { drafts, draftRouting, draftSendAttempts };
         }),
-      prepareDraftSend: (key, fingerprint) => {
+      prepareDraftSend: (key, fingerprint, payload) => {
         const previous = get().draftSendAttempts[key];
-        if (previous?.fingerprint === fingerprint) return previous.ids;
-        const ids = { message: crypto.randomUUID(), linkCopy: crypto.randomUUID() };
-        set((state) => ({ draftSendAttempts: { ...state.draftSendAttempts, [key]: { fingerprint, ids } } }));
+        if (previous?.payload) return previous.ids;
+        const ids = previous?.fingerprint === fingerprint ? previous.ids
+          : { message: crypto.randomUUID(), linkCopy: crypto.randomUUID() };
+        set((state) => ({ draftSendAttempts: {
+          ...state.draftSendAttempts, [key]: { fingerprint, ids, payload },
+        } }));
         return ids;
       },
+      clearDraftSend: (key) => set((state) => {
+        const draftSendAttempts = { ...state.draftSendAttempts };
+        delete draftSendAttempts[key];
+        return { draftSendAttempts };
+      }),
     }),
     {
       name: 'admin-messaging-ui',
@@ -207,6 +219,8 @@ export function usePersistedConversationDraft(draftKey: string | null) {
   const setDraft = useMessagingUiStore((s) => s.setDraft);
   const clearDraft = useMessagingUiStore((s) => s.clearDraft);
   const prepareDraftSend = useMessagingUiStore((s) => s.prepareDraftSend);
+  const clearDraftSend = useMessagingUiStore((s) => s.clearDraftSend);
+  const pendingAttempt = useMessagingUiStore((s) => scopedKey ? s.draftSendAttempts[scopedKey] : undefined);
 
   return {
     draft,
@@ -217,6 +231,9 @@ export function usePersistedConversationDraft(draftKey: string | null) {
     onDraftClear: () => {
       if (scopedKey) clearDraft(scopedKey, Boolean(draftKey && Object.hasOwn(useMessagingUiStore.getState().drafts, draftKey)));
     },
-    prepareSendRequest: (fingerprint: string) => scopedKey ? prepareDraftSend(scopedKey, fingerprint) : undefined,
+    pendingAttempt,
+    prepareSendRequest: (fingerprint: string, payload?: DraftSendPayload) =>
+      scopedKey ? prepareDraftSend(scopedKey, fingerprint, payload) : undefined,
+    clearSendRequest: () => { if (scopedKey) clearDraftSend(scopedKey); },
   };
 }

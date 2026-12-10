@@ -192,7 +192,8 @@ BEGIN
   UPDATE public.session_billing_adjustments
   SET status = 'pending', attempt_count = 0, next_attempt_at = v_next_attempt_at,
     completed_at = NULL, last_error = NULL,
-    depends_on_adjustment_id = p_depends_on_adjustment_id
+    depends_on_adjustment_id = p_depends_on_adjustment_id,
+    admin_agent_billing_review = NULL
   WHERE id = v_adjustment_id AND status = 'superseded'
     AND stripe_credit_note_command IS NULL
     AND (attempt_count = 0 OR kind <> 'credit_note' OR stripe_credit_note_request_version = 1);
@@ -222,6 +223,7 @@ create function private.admin_agent_billing_route(p_student uuid, p_credit boole
 returns jsonb language plpgsql set search_path = '' as $$
 declare
   student_email text;
+  student_name text;
   preferences public.students_billing;
   card public.student_payment_methods;
   parent_routes jsonb;
@@ -229,7 +231,8 @@ declare
   to_student boolean;
   to_parents boolean;
 begin
-  select nullif(email,'') into student_email from public.students where id=p_student for update nowait;
+  select nullif(email,''), nullif(btrim(concat_ws(' ',first_name,last_name)),'')
+  into student_email,student_name from public.students where id=p_student for update nowait;
   select * into preferences from public.students_billing where student_id=p_student for share nowait;
   if not p_credit and preferences.student_id is not null and preferences.auto_bill_enabled then
     select * into card from public.student_payment_methods
@@ -247,14 +250,14 @@ begin
     select 1 from public.parents_students link where link.student_id=p_student and link.parent_id=parent.id
   );
   route_fingerprint := encode(extensions.digest(jsonb_build_array(
-    case when not p_credit then preferences.stripe_customer_id end,
+    case when not p_credit then student_name end,
     case when not p_credit then coalesce(preferences.auto_bill_enabled,true) end,
     card.stripe_payment_method_id,card.card_country,to_student,to_parents,
     case when to_student or not p_credit then student_email end,
     case when to_parents or not p_credit then parent_routes end)::text,'sha256'),'hex');
   if p_dispatch then
     return jsonb_build_object('routeFingerprint',route_fingerprint,
-      'studentEmail',student_email,
+      'studentName',student_name,'studentEmail',student_email,
       'parentEmails',(select coalesce(jsonb_agg(email order by position),'[]')
         from (select entry->'email' email,min(position) position
           from jsonb_array_elements(parent_routes) with ordinality route(entry,position) group by entry->'email') addresses),
@@ -275,7 +278,7 @@ begin
     'billingAccountEmail',case when not p_credit then coalesce(student_email,parent_routes#>>'{0,email}') end,
     'studentInvoiceEmail',case when to_student then student_email end,
     'parentInvoiceEmails',case when to_parents then parent_routes else '[]'::jsonb end,
-    'routeFingerprint',route_fingerprint
+    'routeFingerprint',route_fingerprint,'customerId',preferences.stripe_customer_id
   );
 end;
 $$;
@@ -340,7 +343,7 @@ begin
   if not p_chargeable and credit.id is null and line.amount_cents > 0 then
     select student_id into affected_student from public.sessions_students where id=p_assignment;
     credit_route := private.admin_agent_billing_route(affected_student,true);
-    credit_route := (credit_route - 'routeFingerprint') || jsonb_build_object(
+    credit_route := (credit_route - 'routeFingerprint' - 'customerId') || jsonb_build_object(
       'billingBinding',jsonb_build_object('kind','credit_note','student',affected_student,
         'assignment',p_assignment,'routeFingerprint',credit_route->'routeFingerprint',
         'credit',jsonb_build_object('invoice',invoice.id,'invoiceStatus',invoice.status,
@@ -420,7 +423,7 @@ revoke all on function private.admin_agent_reviewed_booking_charge(jsonb) from p
 
 create function private.admin_agent_charge_snapshot(p_session public.sessions, p_student uuid)
 returns jsonb language sql set search_path = '' as $$
-  select jsonb_build_object('session',(basis->'session') - 'id'::text,
+  select jsonb_build_object('session',basis->'session',
     'charge',private.admin_agent_reviewed_booking_charge(basis))
   from (select private.admin_agent_future_price_basis(p_session,p_student) basis) pricing;
 $$;
@@ -431,8 +434,9 @@ returns jsonb language plpgsql set search_path = '' as $$
 declare
   route jsonb := private.admin_agent_billing_route(p_student,false);
 begin
-  return (route - 'routeFingerprint') || jsonb_build_object('billingBinding',
+  return (route - 'routeFingerprint' - 'customerId') || jsonb_build_object('billingBinding',
     jsonb_build_object('kind','session_charge','student',p_student,'routeFingerprint',route->'routeFingerprint',
+      'customerId',route->'customerId',
       'price',private.admin_agent_charge_snapshot(p_session,p_student)));
 end;
 $$;
@@ -445,19 +449,20 @@ returns void language sql set search_path = '' as $$
   with routes as (
     select distinct binding from jsonb_path_query(p_review,'$.**.billingBinding') binding
   ), matched as (
-    select a.id, route.binding from routes route
-    join public.session_billing_adjustments a on a.kind::text=route.binding->>'kind'
+    select a.id, (
+      select route.binding from routes route
+      where a.kind::text=route.binding->>'kind'
+        and assigned.student_id=(route.binding->>'student')::uuid
+        and (assigned.id=(route.binding->>'assignment')::uuid
+          or (a.kind='session_charge' and assigned.session_id=(route.binding#>>'{price,session,id}')::uuid))
+    ) binding
+    from public.session_billing_adjustments a
     join public.sessions_students assigned on assigned.id=a.sessions_students_id
-      and assigned.student_id=(route.binding->>'student')::uuid
-    join public.sessions session on session.id=assigned.session_id
     where p_result->'billingAdjustmentIds' ? a.id::text
-      and (assigned.id=(route.binding->>'assignment')::uuid
-        or (a.kind='session_charge' and session.start_at=(route.binding#>>'{price,session,startAt}')::timestamptz
-          and session.end_at=(route.binding#>>'{price,session,endAt}')::timestamptz))
   )
   update public.session_billing_adjustments a
   set admin_agent_billing_review=matched.binding || jsonb_build_object('proposal',p_proposal)
-  from matched where a.id=matched.id and a.admin_agent_billing_review is null;
+  from matched where a.id=matched.id and matched.binding is not null and a.admin_agent_billing_review is null;
 $$;
 revoke all on function private.bind_admin_agent_billing(uuid,jsonb,jsonb) from public, anon, authenticated, service_role;
 
@@ -483,6 +488,11 @@ begin
     raise exception 'Payment or invoice recipients changed after approval. Review the adjustment before retrying.' using errcode='PT409';
   end if;
   if adjustment.kind='session_charge' then
+    if (route#>>'{billing,stripe_customer_id}') is distinct from coalesce(
+        adjustment.admin_agent_billing_review->>'createdCustomerId',
+        adjustment.admin_agent_billing_review->>'customerId') then
+      raise exception 'The billing customer changed after approval. Review the adjustment before retrying.' using errcode='PT409';
+    end if;
     select * into session from public.sessions where id=assignment.session_id for share nowait;
     price := private.admin_agent_charge_snapshot(session,assignment.student_id);
     if price is distinct from adjustment.admin_agent_billing_review->'price' then
@@ -491,6 +501,7 @@ begin
   end if;
   return (route - 'routeFingerprint') || jsonb_build_object('studentId',assignment.student_id,'charge',price->'charge',
     'credit',adjustment.admin_agent_billing_review->'credit',
+    'proposalId',adjustment.admin_agent_billing_review->>'proposal',
     'session',case when adjustment.kind='session_charge' then jsonb_build_object('id',session.id,
       'start_at',session.start_at,'end_at',session.end_at,'subject_id',session.subject_id,
       'class_id',session.class_id,'billing_type',session.billing_type) end);
@@ -498,6 +509,45 @@ end;
 $$;
 revoke all on function public.get_admin_agent_billing_dispatch(uuid) from public, anon, authenticated, service_role;
 grant execute on function public.get_admin_agent_billing_dispatch(uuid) to service_role;
+
+-- The worker's own customer setup is an expected part of the reviewed charge.
+-- Link it atomically without replacing an independently created billing account.
+create function public.record_admin_agent_billing_customer(p_adjustment uuid,p_customer text)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  adjustment public.session_billing_adjustments;
+  route jsonb;
+  student uuid;
+begin
+  select * into adjustment from public.session_billing_adjustments
+    where id=p_adjustment and kind='session_charge' and status='processing' for update nowait;
+  if not found or adjustment.admin_agent_billing_review is null or nullif(p_customer,'') is null then
+    raise exception 'The reviewed customer setup is unavailable.' using errcode='PT409';
+  end if;
+  if adjustment.admin_agent_billing_review->>'createdCustomerId'=p_customer then
+    return;
+  end if;
+  route := public.get_admin_agent_billing_dispatch(p_adjustment);
+  if route#>>'{billing,stripe_customer_id}' is not null then
+    raise exception 'The billing customer changed after approval. Review the adjustment before retrying.' using errcode='PT409';
+  end if;
+  student := (route->>'studentId')::uuid;
+  insert into public.students_billing(student_id,stripe_customer_id) values(student,p_customer)
+    on conflict (student_id) do nothing;
+  if not found then
+    raise exception 'The billing customer changed after approval. Review the adjustment before retrying.' using errcode='PT409';
+  end if;
+  -- One approval can create several charges for the same Student. They all
+  -- reviewed the same account setup, even though each has its own Session.
+  update public.session_billing_adjustments a
+  set admin_agent_billing_review=a.admin_agent_billing_review || jsonb_build_object('createdCustomerId',p_customer)
+  where a.kind='session_charge' and a.admin_agent_billing_review->>'proposal'=route->>'proposalId'
+    and a.admin_agent_billing_review->>'student'=student::text
+    and a.admin_agent_billing_review->>'customerId' is null;
+end;
+$$;
+revoke all on function public.record_admin_agent_billing_customer(uuid,text) from public, anon, authenticated, service_role;
+grant execute on function public.record_admin_agent_billing_customer(uuid,text) to service_role;
 
 create function private.admin_agent_unbilled_absence_charge(p_session public.sessions, p_student uuid)
 returns jsonb language sql set search_path = '' as $$

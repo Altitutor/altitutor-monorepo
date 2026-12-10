@@ -63,7 +63,7 @@ jest.mock("@/features/messages/components/MessageThread", () => ({
   MessageThread: () => <div>Thread</div>,
 }));
 jest.mock("@/features/messages/components/Composer", () => ({
-  Composer: ({
+  PersistedComposer: ({
     toolbarBeforeTemplate,
   }: {
     toolbarBeforeTemplate?: React.ReactNode;
@@ -81,7 +81,6 @@ jest.mock("@/features/feedback/components/FormResponseDialog", () => ({
 }));
 jest.mock("@/features/messages/state/messagingUiStore", () => ({
   getMessagingDraftKey: () => "draft",
-  usePersistedConversationDraft: () => ({ draft: "" }),
 }));
 
 function renderPanel(defaultShowActivity = true) {

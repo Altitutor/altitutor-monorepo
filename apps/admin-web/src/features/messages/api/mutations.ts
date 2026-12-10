@@ -15,36 +15,41 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AgentDraftRecipient } from '../agent-draft';
 import { outboundMessageDestination } from '../utils/messagingHandle';
 
+export interface SendMessageInput {
+  contactId?: string | null;
+  conversationId?: string | null;
+  groupChatId?: string | null;
+  body: string;
+  linkCopyBody?: string;
+  selectedSenderId: string;
+  destinationAddress?: string | null;
+  draftRecipient?: AgentDraftRecipient;
+  draftActor?: string;
+  resentFromMessageId?: string;
+  scheduledAt?: string;
+  sendRequestIds?: { message: string; linkCopy: string };
+  onboarding?: { journeyId: string; purpose: 'registration_link' | 'ucat_link' | 'followup' };
+  attachments?: Array<{
+    storageUrl: string;
+    filename: string;
+    mimeType: string;
+    sizeBytes: number;
+  }>;
+}
+
 export function useSendMessage() {
   const qc = useQueryClient();
   const user = useAuthStore(s => s.user);
   return useMutation({
-    mutationFn: async (args: { 
-      contactId?: string | null;
-      conversationId?: string | null;
-      groupChatId?: string | null;
-      body: string;
-      linkCopyBody?: string;
-      selectedSenderId: string;
-      destinationAddress?: string | null;
-      draftRecipient?: AgentDraftRecipient;
-      draftActor?: string;
-      resentFromMessageId?: string;
-      scheduledAt?: string;
-      sendRequestIds?: { message: string; linkCopy: string };
-      onboarding?: { journeyId: string; purpose: 'registration_link' | 'ucat_link' | 'followup' };
-      attachments?: Array<{
-        storageUrl: string;
-        filename: string;
-        mimeType: string;
-        sizeBytes: number;
-      }>;
-    }) => {
+    mutationFn: async (args: SendMessageInput) => {
       const supabase = (getSupabaseClient() as SupabaseClient<Database>);
       if (args.draftActor && args.draftActor !== useAuthStore.getState().user?.id) {
         throw new Error('The signed-in operator changed. Ask Alti Agent to prepare a fresh draft.');
       }
-      if (args.scheduledAt && !(Date.parse(args.scheduledAt) > Date.now())) {
+      if (args.draftActor && !args.sendRequestIds) {
+        throw new Error('The draft must have a saved send request.');
+      }
+      if (args.scheduledAt && !args.draftActor && !(Date.parse(args.scheduledAt) > Date.now())) {
         throw new Error('Choose a future time to schedule this text.');
       }
 
@@ -171,6 +176,7 @@ export function useSendMessage() {
           await schedule(args.linkCopyBody, false);
           return result;
         } catch (error) {
+          if (draftActor) throw error;
           console.error('[useSendMessage] Could not schedule link copy', error);
           return { ...result, linkCopyFailed: true };
         }
@@ -224,6 +230,7 @@ export function useSendMessage() {
         dispatch(copyId);
         return result;
       } catch (error) {
+        if (draftActor) throw error;
         // The original is already queued. Report the copy failure separately.
         console.error('[useSendMessage] Could not queue link copy', error);
         return { ...result, linkCopyFailed: true };

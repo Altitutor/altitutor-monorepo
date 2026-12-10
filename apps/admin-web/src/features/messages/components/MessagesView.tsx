@@ -238,6 +238,11 @@ export function MessagesView() {
       const storage = useMessagingUiStore.getState();
       if (useAuthStore.getState().user?.id !== readyDraft.actor) return;
       const currentKey = currentMessageDraftKey(storage.drafts, draftKey, readyDraft.actor);
+      if (storage.draftSendAttempts[currentKey]?.payload) {
+        setDraftError('Resolve the pending send before opening another draft.');
+        setAgentDraft(null);
+        return;
+      }
       const existing = storage.drafts[currentKey];
       const routing = storage.draftRouting[currentKey];
       const previousRecipient = routing?.recipient;
@@ -267,8 +272,12 @@ export function MessagesView() {
     if (replace && readyDraft && draftKey) {
       const recipientMatches = await checkDraftRecipient(readyDraft);
       if (draftDecision.current !== decision || useAuthStore.getState().user?.id !== readyDraft.actor) return;
-      if (recipientMatches) {
-        useMessagingUiStore.getState().importAgentDraft(draftKey, readyDraft.actor, readyDraft.body, {
+      const storage = useMessagingUiStore.getState();
+      const currentKey = currentMessageDraftKey(storage.drafts, draftKey, readyDraft.actor);
+      if (storage.draftSendAttempts[currentKey]?.payload) {
+        setDraftError('Resolve the pending send before opening another draft.');
+      } else if (recipientMatches) {
+        storage.importAgentDraft(draftKey, readyDraft.actor, readyDraft.body, {
           senderId: readyDraft.senderId, destinationAddress: readyDraft.destinationAddress,
           recipient: readyDraft.recipient ?? undefined,
         });

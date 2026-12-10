@@ -1637,6 +1637,10 @@ select is((select public.queue_admin_agent_draft_text(recipient,message,'0000000
 select is((select admin_agent_draft_recipient->>'studentId' from public.messages
   where id='a5320000-0000-4000-8000-000000000168'),'a5320000-0000-4000-8000-000000000163',
   'the scheduled text stores its exact linked Student');
+update public.messages set scheduled_at=now()-interval '1 day' where id='a5320000-0000-4000-8000-000000000168';
+select is((select public.queue_admin_agent_draft_text(recipient,message,'00000000-0000-0000-0000-000000000001',
+    now()-interval '1 day','a5320000-0000-4000-8000-000000000168') from draft_recipient_fixture),
+  'a5320000-0000-4000-8000-000000000168'::uuid,'recover the saved schedule after the delivery time has elapsed');
 reset role;
 set local role service_role;
 set local request.jwt.claims = '{"role":"service_role"}';
@@ -1888,5 +1892,105 @@ select ok((domain_review#>'{affectedSessions,0,originalBilling,creditNotificatio
 from public.admin_agent_write_proposals where thread_id=md5('review credit email destinations')::uuid;
 update public.parents set email='dev532.credit.changed@example.test' where id='a5320000-0000-4000-8000-000000000180';
 select is(pg_temp.decide('review credit email destinations'),'failed','changed credit notice recipients require fresh approval');
+reset role;
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}';
+insert into public.students(id,first_name,last_name,status,email)
+values ('a5320000-0000-4000-8000-000000000190','Fictional','First Charge','ACTIVE','dev532.first.customer@example.test');
+insert into public.sessions(id,type,subject_id,start_at,end_at,status)
+values
+  ('a5320000-0000-4000-8000-000000000191','DRAFTING','a5320000-0000-4000-8000-000000000167',
+    now()-interval '3 days',now()-interval '71 hours','ACTIVE'),
+  ('a5320000-0000-4000-8000-000000000192','DRAFTING',
+    (select subject_id from public.classes where id='20000000-0000-0000-0000-000000000001'),
+    now()-interval '3 days',now()-interval '71 hours','ACTIVE');
+insert into public.billing_pricing_overrides(subject_id,billing_type,hourly_rate_cents,currency,effective_from)
+select subject_id,'DRAFTING',6123,'AUD',now()-interval '10 days'
+from public.sessions where id='a5320000-0000-4000-8000-000000000192'
+on conflict (subject_id,billing_type) do update set hourly_rate_cents=excluded.hourly_rate_cents,
+  currency=excluded.currency,effective_from=excluded.effective_from,effective_until=null;
+insert into public.sessions_students(id,session_id,student_id)
+values ('a5320000-0000-4000-8000-000000000193','a5320000-0000-4000-8000-000000000191','a5320000-0000-4000-8000-000000000190'),
+  ('a5320000-0000-4000-8000-000000000194','a5320000-0000-4000-8000-000000000192','a5320000-0000-4000-8000-000000000190');
+set local role authenticated;
+select ok(pg_temp.propose('sibling due charges share customer setup','log_admin_student_absence',
+  'a5320000-0000-4000-8000-000000000190',
+  '{"notice":"late","reasonCategory":"approved_absence","operations":[
+    {"original_sessions_students_id":"a5320000-0000-4000-8000-000000000193","billing_treatment":"charge"},
+    {"original_sessions_students_id":"a5320000-0000-4000-8000-000000000194","billing_treatment":"charge"}]}') is not null,
+  'review two otherwise eligible absences at the same time with different Subjects and no billing account');
+select is(pg_temp.decide('sibling due charges share customer setup'),'applied','apply both same-time due charges');
+reset role;
+create temp table charge_siblings as
+select a.id,assignment.session_id from public.session_billing_adjustments a
+join public.sessions_students assignment on assignment.id=a.sessions_students_id
+where assignment.student_id='a5320000-0000-4000-8000-000000000190' and a.kind='session_charge';
+grant select on charge_siblings to service_role;
+select is((select count(*) from charge_siblings),2::bigint,'two distinct durable charges');
+select is((select count(*) from charge_siblings s join public.session_billing_adjustments a using(id)
+  where (a.admin_agent_billing_review#>>'{price,session,id}')::uuid=s.session_id),2::bigint,
+  'both charges bind their exact occurrences even when the times are identical');
+select is((select count(distinct a.admin_agent_billing_review#>>'{price,charge,amountCents}')
+  from charge_siblings s join public.session_billing_adjustments a using(id)),2::bigint,
+  'the exact occurrence binding preserves distinct reviewed rates');
+set local role service_role;
+set local request.jwt.claims = '{"role":"service_role"}';
+select is((select count(*) from public.claim_session_billing_adjustments_by_ids(array(select id from charge_siblings),2)),
+  2::bigint,'the worker claims both approved first-account charges');
+select is(public.get_admin_agent_billing_dispatch((select id from charge_siblings where
+  session_id='a5320000-0000-4000-8000-000000000191'))->>'studentName','Fictional First Charge',
+  'the first account will use the reviewed Student identity');
+select lives_ok($$select public.record_admin_agent_billing_customer((select id from charge_siblings
+  where session_id='a5320000-0000-4000-8000-000000000191'),'cus_dev532_fictional_owned_batch')$$,
+  'record the provider fixture response once for the approved group');
+select lives_ok($$select public.record_admin_agent_billing_customer((select id from charge_siblings
+  where session_id='a5320000-0000-4000-8000-000000000191'),'cus_dev532_fictional_owned_batch')$$,
+  'a lost setup response replays idempotently');
+select is((select public.get_admin_agent_billing_dispatch(id)#>>'{billing,stripe_customer_id}'
+  from charge_siblings where session_id='a5320000-0000-4000-8000-000000000192'),
+  'cus_dev532_fictional_owned_batch','the second charge recognises the customer created by this approval');
+select public.fail_session_billing_adjustment((select id from charge_siblings
+  where session_id='a5320000-0000-4000-8000-000000000191'),'Fictional transient invoice failure');
+reset role;
+update public.session_billing_adjustments set next_attempt_at=now()-interval '1 minute' where id in(select id from charge_siblings)
+  and status='retryable';
+set local role service_role;
+select is((select count(*) from public.claim_session_billing_adjustments_by_ids(
+  array(select id from charge_siblings where session_id='a5320000-0000-4000-8000-000000000191'),1)),
+  1::bigint,'the failed invoice can be reclaimed after backoff');
+select is((select public.get_admin_agent_billing_dispatch(id)#>>'{billing,stripe_customer_id}'
+  from charge_siblings where session_id='a5320000-0000-4000-8000-000000000191'),
+  'cus_dev532_fictional_owned_batch','a retry recognises its own durable customer setup');
+
+reset role;
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}';
+update public.invoices set status='draft' where id='a5320000-0000-4000-8000-000000000188';
+set local role authenticated;
+select ok(pg_temp.propose('first reviewed draft invoice credit','log_admin_student_absence','10000000-0000-0000-0000-000000000010',
+  '{"notice":"extended","reasonCategory":"approved_absence","operations":[
+    {"original_sessions_students_id":"a5320000-0000-4000-8000-000000000187","billing_treatment":"credit"}]}') is not null,
+  'review the credit against the ordinary draft invoice');
+select is(pg_temp.decide('first reviewed draft invoice credit'),'applied','save the first reviewed absence');
+reset role;
+update public.sessions_students set planned_absence=false,is_credited=false where id='a5320000-0000-4000-8000-000000000187';
+select public.enqueue_session_billing_adjustment('a5320000-0000-4000-8000-000000000187',
+  '00000000-0000-0000-0000-000000000001','attendance_correction');
+create temp table prior_approved_credit as
+select id,admin_agent_billing_review from public.session_billing_adjustments
+where sessions_students_id='a5320000-0000-4000-8000-000000000187' and kind='credit_note' and status='superseded';
+select is((select count(*) from prior_approved_credit),1::bigint,'the manual clear supersedes the unused credit');
+update public.parents set email='dev532.credit.reapproved@example.test' where id='a5320000-0000-4000-8000-000000000180';
+set local role authenticated;
+select ok(pg_temp.propose('second reviewed draft invoice credit','log_admin_student_absence','10000000-0000-0000-0000-000000000010',
+  '{"notice":"extended","reasonCategory":"approved_absence","operations":[
+    {"original_sessions_students_id":"a5320000-0000-4000-8000-000000000187","billing_treatment":"credit"}]}') is not null,
+  'review the current route before saving a fresh absence');
+select is(pg_temp.decide('second reviewed draft invoice credit'),'applied','save the fresh absence with its new review');
+reset role;
+select ok((select a.admin_agent_billing_review->>'proposal' is distinct from p.admin_agent_billing_review->>'proposal'
+  and a.admin_agent_billing_review->>'routeFingerprint' is distinct from p.admin_agent_billing_review->>'routeFingerprint'
+  and a.status='pending'
+  from public.session_billing_adjustments a join prior_approved_credit p using(id)),
+  'the reopened credit retains its durable ID and takes the fresh approved recipient facts');
+
 select * from finish();
 rollback;

@@ -121,7 +121,15 @@ test('restores an Agent Send identity after losing the response and remounting',
   });
   const first = renderHook(() => usePersistedConversationDraft(key));
   let requestIds: ReturnType<typeof first.result.current.prepareSendRequest> = undefined;
-  act(() => { requestIds = first.result.current.prepareSendRequest('unanswered request'); });
+  const request = {
+    body: 'Reviewed text',
+    selectedSenderId: 'sender',
+    draftActor: 'send-actor',
+    linkCopyBody: 'https://example.test/fictional',
+    scheduledAt: '2030-02-03T09:00:00Z',
+    attachments: [{ storageUrl: 'fictional/attachment.pdf', filename: 'attachment.pdf', mimeType: 'application/pdf', sizeBytes: 42 }],
+  };
+  act(() => { requestIds = first.result.current.prepareSendRequest('unanswered request', request); });
   expect(requestIds).toBeDefined();
   first.unmount();
   const previousStorage = sessionStorage.getItem('admin-messaging-ui');
@@ -129,7 +137,13 @@ test('restores an Agent Send identity after losing the response and remounting',
   sessionStorage.setItem('admin-messaging-ui', previousStorage!);
   await act(async () => { await useMessagingUiStore.persist.rehydrate(); });
   const second = renderHook(() => usePersistedConversationDraft(key));
-  act(() => expect(second.result.current.prepareSendRequest('unanswered request')).toEqual(requestIds));
+  expect(second.result.current.pendingAttempt).toEqual({
+    fingerprint: 'unanswered request', ids: requestIds, payload: request,
+  });
+  act(() => expect(second.result.current.prepareSendRequest('unanswered request', request)).toEqual(requestIds));
+  act(() => useAuthStore.setState({ user: { id: 'other-actor' } as User, loading: false }));
+  expect(second.result.current.pendingAttempt).toBeUndefined();
+  act(() => useAuthStore.setState({ user: { id: 'send-actor' } as User, loading: false }));
   act(() => second.result.current.onDraftClear());
   expect(Object.keys(useMessagingUiStore.getState().draftSendAttempts)).toHaveLength(0);
   act(() => useAuthStore.setState({ user: null, loading: true }));

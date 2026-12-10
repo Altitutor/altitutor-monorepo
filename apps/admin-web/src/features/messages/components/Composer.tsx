@@ -1,12 +1,17 @@
 'use client';
 
-import { usePersistedConversationDraft, type DraftRouting } from '../state/messagingUiStore';
+import {
+  usePersistedConversationDraft,
+  type DraftRouting,
+  type DraftSendAttempt,
+  type DraftSendPayload,
+} from '../state/messagingUiStore';
 import { useState, useRef, useEffect, useSyncExternalStore, type ReactNode } from 'react';
 import { AdminDialogShell } from '@/shared/components';
 import { formatScheduledTextTime, quietHoursSendTime } from '../utils/textSchedule';
 import { outboundMessageDestination } from '../utils/messagingHandle';
 import { useContactMessagingAddresses } from '../api/queries';
-import { useSendMessage } from '../api/mutations';
+import { useSendMessage, type SendMessageInput } from '../api/mutations';
 import { MessageTemplatesPicker } from './MessageTemplatesPicker';
 import { replaceVariables } from '../utils/variableReplacer';
 import { replaceVariablesForParent } from '../utils/variableReplacerParent';
@@ -89,7 +94,9 @@ interface Props {
   onDraftChange?: (draft: string, routing?: DraftRouting) => void;
   onDraftClear?: () => void;
   savedDraftRouting?: DraftRouting;
-  prepareSendRequest?: (fingerprint: string) => { message: string; linkCopy: string } | undefined;
+  pendingAttempt?: DraftSendAttempt;
+  prepareSendRequest?: (fingerprint: string, payload: DraftSendPayload) => DraftSendAttempt['ids'] | undefined;
+  clearSendRequest?: () => void;
   /** Sits immediately before the template button in the bottom toolbar. */
   toolbarBeforeTemplate?: ReactNode;
   recipients?: ComposerRecipientSelection;
@@ -99,12 +106,13 @@ interface Props {
  * Keep the persisted draft subscription next to the input. Typing should
  * update the composer without rendering its conversation list and thread.
  */
-export function PersistedComposer({ draftKey, ...props }: Omit<Props, 'draft' | 'onDraftChange' | 'onDraftClear' | 'savedDraftRouting' | 'prepareSendRequest'> & {
+export function PersistedComposer({ draftKey, ...props }: Omit<Props,
+  'draft' | 'onDraftChange' | 'onDraftClear' | 'savedDraftRouting' | 'pendingAttempt' | 'prepareSendRequest' | 'clearSendRequest'
+> & {
   draftKey: string | null;
 }) {
-  const { draft, routing, onDraftChange, onDraftClear, prepareSendRequest } = usePersistedConversationDraft(draftKey);
-  return <Composer {...props} draft={draft} savedDraftRouting={routing} onDraftChange={onDraftChange}
-    onDraftClear={onDraftClear} prepareSendRequest={prepareSendRequest} />;
+  const { routing, ...persistedDraft } = usePersistedConversationDraft(draftKey);
+  return <Composer {...props} {...persistedDraft} savedDraftRouting={routing} />;
 }
 
 export function Composer({
@@ -124,7 +132,9 @@ export function Composer({
   onDraftChange,
   onDraftClear,
   savedDraftRouting,
+  pendingAttempt,
   prepareSendRequest,
+  clearSendRequest,
   toolbarBeforeTemplate,
   recipients,
 }: Props) {
@@ -335,44 +345,9 @@ export function Composer({
     if (onTyping) onTyping();
   };
 
-  const onSend = async () => {
-    const body = text.trim();
-    const sendAt = scheduledAt ?? (autoSchedule ? quietHoursSendTime(new Date()) : undefined);
-    if (sendAt && !(Date.parse(sendAt) > Date.now())) {
-      toast({ title: 'Choose a future time to schedule this text', variant: 'destructive' });
-      return;
-    }
-    // Allow sending if there's text OR attachments (for iMessage, can send attachments without text)
-    const hasContent = body || (isIMessageSender && hasAttachments);
-    if (sendingRef.current || !hasContent || (!contactId && !conversationId) || !selectedSenderId) return;
-
-    // Get successful attachments
-    const successfulAttachments = getSuccessfulAttachments();
-
-    // Don't send if there are failed uploads
-    const hasFailedUploads = attachments.some(att => att.status === 'error');
-    if (hasFailedUploads) {
-      alert('Please remove failed uploads before sending');
-      return;
-    }
-
-    // Don't send if there are still uploading files
-    const hasUploadingFiles = attachments.some(att => att.status === 'uploading');
-    if (hasUploadingFiles) {
-      alert('Please wait for all files to finish uploading');
-      return;
-    }
-
-    const address = !groupChatId && (isIMessageSender || savedDraftRouting)
-      ? destinationAddress || undefined : undefined;
-    const linkCopyBody = sendLinkCopy ? getLinkCopyBody(body) : undefined;
-    const uploaded = successfulAttachments.map((att) => ({
-      storageUrl: att.storageUrl!,
-      filename: att.file.name,
-      mimeType: att.file.type,
-      sizeBytes: att.file.size,
-    }));
-    const draftActor = savedDraftRouting?.agentActor;
+  const submitMessage = async (request: SendMessageInput) => {
+    if (sendingRef.current) return;
+    const { body, draftActor, scheduledAt: sendAt, selectedSenderId: senderId } = request;
     sendingRef.current = true;
     if (!draftActor) {
       if (onDraftClear) onDraftClear();
@@ -380,44 +355,10 @@ export function Composer({
     }
 
     try {
-      let requestIds: { message: string; linkCopy: string } | undefined;
-      if (sendAt || draftActor) {
-        const fingerprint = JSON.stringify([scheduleRecipient, sendAt, selectedSenderId, address, body, linkCopyBody,
-          uploaded, onboarding, draftActor, savedDraftRouting?.recipient]);
-        if (draftActor) {
-          requestIds = prepareSendRequest?.(fingerprint);
-          if (!requestIds) throw new Error('Could not preserve this draft for a safe retry.');
-        } else {
-          if (sendRequest.current?.fingerprint !== fingerprint) {
-            sendRequest.current = { fingerprint, ids: { message: crypto.randomUUID(), linkCopy: crypto.randomUUID() } };
-          }
-          requestIds = sendRequest.current.ids;
-        }
-      } else sendRequest.current = null;
-
-      // Call onBeforeSend if provided (for backward compatibility)
-      if (onBeforeSend) {
-        await onBeforeSend(body, selectedSenderId);
-      }
-
-      const result = await send.mutateAsync({
-        contactId,
-        onboarding,
-        conversationId,
-        groupChatId,
-        body,
-        scheduledAt: sendAt,
-        sendRequestIds: requestIds,
-        linkCopyBody,
-        selectedSenderId,
-        destinationAddress: address,
-        draftRecipient: savedDraftRouting?.recipient,
-        draftActor,
-        attachments: uploaded,
-      });
+      await onBeforeSend?.(body, senderId);
+      const result = await send.mutateAsync(request);
 
       if (draftActor) onDraftClear?.();
-      // Keep the same send IDs until a successful response is observed.
       sendRequest.current = null;
       clearAll();
       setSendLinkCopy(false);
@@ -447,6 +388,63 @@ export function Composer({
     } finally {
       sendingRef.current = false;
     }
+  };
+
+  const onSend = async () => {
+    const body = text.trim();
+    const sendAt = scheduledAt ?? (autoSchedule ? quietHoursSendTime(new Date()) : undefined);
+    if (sendAt && !(Date.parse(sendAt) > Date.now())) {
+      toast({ title: 'Choose a future time to schedule this text', variant: 'destructive' });
+      return;
+    }
+    const hasContent = body || (isIMessageSender && hasAttachments);
+    if (sendingRef.current || !hasContent || (!contactId && !conversationId) || !selectedSenderId) return;
+
+    if (attachments.some(att => att.status === 'error')) {
+      alert('Please remove failed uploads before sending');
+      return;
+    }
+    if (attachments.some(att => att.status === 'uploading')) {
+      alert('Please wait for all files to finish uploading');
+      return;
+    }
+
+    const address = !groupChatId && (isIMessageSender || savedDraftRouting)
+      ? destinationAddress || undefined : undefined;
+    const linkCopyBody = sendLinkCopy ? getLinkCopyBody(body) : undefined;
+    const uploaded = getSuccessfulAttachments().map((att) => ({
+      storageUrl: att.storageUrl!,
+      filename: att.file.name,
+      mimeType: att.file.type,
+      sizeBytes: att.file.size,
+    }));
+    const draftActor = savedDraftRouting?.agentActor;
+    const request: DraftSendPayload = {
+      contactId, onboarding, conversationId, groupChatId, body, scheduledAt: sendAt, linkCopyBody,
+      selectedSenderId, destinationAddress: address, draftRecipient: savedDraftRouting?.recipient,
+      draftActor, attachments: uploaded,
+    };
+    let requestIds: DraftSendAttempt['ids'] | undefined;
+    if (sendAt || draftActor) {
+      const fingerprint = JSON.stringify([scheduleRecipient, sendAt, selectedSenderId, address, body, linkCopyBody,
+        uploaded, onboarding, draftActor, savedDraftRouting?.recipient]);
+      if (draftActor) {
+        try {
+          requestIds = prepareSendRequest?.(fingerprint, request);
+          if (!requestIds) throw new Error('The draft operator is unavailable.');
+        } catch {
+          toast({ title: 'Could not preserve this draft for a safe retry', variant: 'destructive' });
+          return;
+        }
+      } else {
+        if (sendRequest.current?.fingerprint !== fingerprint) {
+          sendRequest.current = { fingerprint, ids: { message: crypto.randomUUID(), linkCopy: crypto.randomUUID() } };
+        }
+        requestIds = sendRequest.current.ids;
+      }
+    } else sendRequest.current = null;
+
+    await submitMessage({ ...request, sendRequestIds: requestIds });
   };
   const handleTemplateSelect = async (template: Tables<'message_templates'>) => {
     let content = template.content;
@@ -644,6 +642,28 @@ export function Composer({
     if (!reply || text.trim()) return;
     handleTextChange(reply);
     textareaRef.current?.focus();
+  }
+
+  if (pendingAttempt?.payload) {
+    const { payload, ids } = pendingAttempt;
+    return (
+      <div className="flex flex-shrink-0 flex-col gap-2 border-t p-3">
+        <div role="status" className="text-sm">
+          {send.isPending ? 'Submitting text…' : 'Send confirmation is pending.'}
+          {payload.scheduledAt && ` Scheduled for ${formatScheduledTextTime(payload.scheduledAt)} Adelaide time.`}
+        </div>
+        <p className="max-h-32 overflow-auto whitespace-pre-wrap text-sm">{payload.body}</p>
+        {!send.isPending && (
+          <>
+            <p className="text-xs text-muted-foreground">Retry uses the original text, attachments and schedule. Check the conversation before clearing this attempt.</p>
+            <div className="flex gap-2">
+              <Button type="button" size="sm" onClick={() => void submitMessage({ ...payload, sendRequestIds: ids })}>Retry send</Button>
+              <Button type="button" size="sm" variant="outline" onClick={clearSendRequest}>Clear retry</Button>
+            </div>
+          </>
+        )}
+      </div>
+    );
   }
 
   return (

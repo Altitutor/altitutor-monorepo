@@ -13,7 +13,7 @@ import { CommunicationSourceFilter } from "./CommunicationSourceFilter";
 import { useEntityEmails } from "@/features/email/api/client";
 import { ActivityEmailComposer } from "./ActivityEmailComposer";
 import { EmailCorrespondenceCard } from "@/features/email/components/EmailCorrespondenceCard";
-import { Composer } from "@/features/messages/components/Composer";
+import { PersistedComposer } from "@/features/messages/components/Composer";
 import {
   MessageThread,
   type ThreadFeedEntry,
@@ -30,7 +30,6 @@ import { isTiptapContentEmpty } from "@/shared/utils/plainTextToTiptapJson";
 import { isMessageComposerSendShortcut } from "@/features/messages/utils/composerShortcut";
 import {
   getMessagingDraftKey,
-  usePersistedConversationDraft,
 } from "@/features/messages/state/messagingUiStore";
 import {
   useParentActivity,
@@ -264,8 +263,6 @@ function EntityCommunicationContent({
             : { kind: "contact", contactId: contact?.id ?? null },
         )
       : null;
-  const { draft, routing, onDraftChange, onDraftClear } =
-    usePersistedConversationDraft(draftKey);
 
   function sourceFor(conversationId: string) {
     const conversation = messageConversations.find(
@@ -669,7 +666,7 @@ function EntityCommunicationContent({
           <ComposerRecipientSelector recipients={recipientSelection} />
         </div>
       ) : selected && (contact || group) ? (
-        <Composer
+        <PersistedComposer
           key={selected}
           quickReplyThread={quickReplyThread}
           quickSuggestions={quickSuggestions}
@@ -682,10 +679,7 @@ function EntityCommunicationContent({
               ? initialDestinationAddress
               : undefined
           }
-          draft={draft}
-          savedDraftRouting={routing}
-          onDraftChange={onDraftChange}
-          onDraftClear={onDraftClear}
+          draftKey={draftKey}
           toolbarBeforeTemplate={modeControl}
           recipients={recipientSelection}
           onQueued={() => {

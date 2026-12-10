@@ -19,6 +19,7 @@ declare
   draft_conversation_id uuid := (p_message->>'conversation_id')::uuid;
   destination text := p_message->>'to_number_e164';
   message_id uuid;
+  existing public.messages;
 begin
   if creator_id is null or not (select public.is_adminstaff_active())
     or p_actor is distinct from (select auth.uid())
@@ -54,14 +55,39 @@ begin
     end if;
     dispatch_recipient := p_recipient || jsonb_build_object('senderId',sender_id);
   end if;
+  -- Recover the exact saved attempt even if it is now past its schedule.
+  select * into existing from public.messages where id=p_message_id;
+  if found then
+    if existing.created_by_staff_id is distinct from creator_id
+      or existing.conversation_id is distinct from draft_conversation_id
+      or existing.scheduled_at is distinct from p_scheduled_at
+      or existing.body is distinct from p_message->>'body'
+      or existing.to_number_e164 is distinct from destination
+      or existing.resent_from_message_id is distinct from (p_message->>'resent_from_message_id')::uuid
+      or existing.onboarding_journey_id is distinct from (p_message->>'onboarding_journey_id')::uuid
+      or existing.onboarding_purpose is distinct from p_message->>'onboarding_purpose'
+      or existing.admin_agent_draft_recipient is distinct from dispatch_recipient
+      or array(select jsonb_build_array(a.storage_url,a.filename,a.mime_type,a.size_bytes)
+        from public.message_attachments a where a.message_id=existing.id order by 1)
+      is distinct from array(select jsonb_build_array(a.storage_url,a.filename,a.mime_type,a.size_bytes)
+        from jsonb_to_recordset(p_attachments) as a(storage_url text,filename text,mime_type text,size_bytes bigint)
+        order by 1) then
+      raise exception 'This message request was already used for a different text.' using errcode='23505';
+    end if;
+    if existing.status='CANCELED' then
+      raise exception 'This scheduled text was already canceled.' using errcode='22023';
+    end if;
+    return existing.id;
+  end if;
+
   if p_scheduled_at is not null then
     message_id := public.create_scheduled_admin_text(draft_conversation_id,p_message->>'body',destination,p_scheduled_at,
       p_message->>'from_number_e164',p_attachments,(p_message->>'resent_from_message_id')::uuid,
       (p_message->>'onboarding_journey_id')::uuid,p_message->>'onboarding_purpose',p_message_id);
     update public.messages set admin_agent_draft_recipient=dispatch_recipient where id=message_id
-      and (admin_agent_draft_recipient is null or admin_agent_draft_recipient=dispatch_recipient);
+      and admin_agent_draft_recipient is null;
     if not found then
-      raise exception 'The recipient changed. Ask Alti Agent to prepare a fresh draft.' using errcode='PT409';
+      raise exception 'This message request was already used for a different text.' using errcode='23505';
     end if;
   else
     insert into public.messages (id, conversation_id, direction, status, body, from_number_e164,
@@ -70,30 +96,10 @@ begin
     values (p_message_id,draft_conversation_id,'OUTBOUND','QUEUED',p_message->>'body',p_message->>'from_number_e164',
       destination,creator_id,(p_message->>'resent_from_message_id')::uuid,
       (p_message->>'onboarding_journey_id')::uuid,p_message->>'onboarding_purpose',dispatch_recipient)
-    on conflict (id) do nothing returning id into message_id;
-    if found then
-      insert into public.message_attachments(message_id,storage_url,filename,mime_type,size_bytes)
-      select message_id,a.storage_url,a.filename,a.mime_type,a.size_bytes
-      from jsonb_to_recordset(p_attachments) as a(storage_url text,filename text,mime_type text,size_bytes bigint);
-    else
-      select m.id into message_id from public.messages m
-      where m.id=p_message_id and m.created_by_staff_id=creator_id and m.conversation_id=draft_conversation_id
-        and m.scheduled_at is null and m.body=p_message->>'body'
-        -- The binding compares the sender, whose reported phone can change at dispatch.
-        and m.to_number_e164=destination
-        and m.resent_from_message_id is not distinct from (p_message->>'resent_from_message_id')::uuid
-        and m.onboarding_journey_id is not distinct from (p_message->>'onboarding_journey_id')::uuid
-        and m.onboarding_purpose is not distinct from p_message->>'onboarding_purpose'
-        and m.admin_agent_draft_recipient=dispatch_recipient
-        and array(select jsonb_build_array(a.storage_url,a.filename,a.mime_type,a.size_bytes)
-          from public.message_attachments a where a.message_id=m.id order by 1)
-        = array(select jsonb_build_array(a.storage_url,a.filename,a.mime_type,a.size_bytes)
-          from jsonb_to_recordset(p_attachments) as a(storage_url text,filename text,mime_type text,size_bytes bigint)
-          order by 1);
-      if not found then
-        raise exception 'This message request was already used for a different text.' using errcode='23505';
-      end if;
-    end if;
+    returning id into message_id;
+    insert into public.message_attachments(message_id,storage_url,filename,mime_type,size_bytes)
+    select message_id,a.storage_url,a.filename,a.mime_type,a.size_bytes
+    from jsonb_to_recordset(p_attachments) as a(storage_url text,filename text,mime_type text,size_bytes bigint);
   end if;
   return message_id;
 end;
