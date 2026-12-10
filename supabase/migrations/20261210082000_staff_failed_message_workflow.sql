@@ -223,6 +223,7 @@ BEGIN
     ) ORDER BY (n.id = original_sender.id) DESC, n.label, n.id), '[]'::jsonb) INTO routes
     FROM public.owned_numbers n
     WHERE (NOT needs_duplicate_confirmation OR (n.provider = 'TWILIO' AND n.sender_type = 'PHONE'))
+      AND (n.id = original_sender.id OR n.sender_type = 'PHONE')
       AND (n.id IS DISTINCT FROM original_sender.id OR original_problem IS NULL)
       AND private.staff_retry_route_problem(source, thread, n) IS NULL;
   END IF;

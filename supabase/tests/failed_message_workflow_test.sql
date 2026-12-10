@@ -8,6 +8,8 @@ VALUES ('fd587000-0000-4000-8000-000000000001', '+61400587001', 'OTHER');
 INSERT INTO public.owned_numbers (id, phone_e164, provider)
 VALUES ('fd587000-0000-4000-8000-000000000002', '+61400587002', 'TWILIO'),
        ('fd587000-0000-4000-8000-000000000003', '+61400587003', 'TWILIO');
+INSERT INTO public.owned_numbers (id, alphanumeric_sender_id, provider, sender_type)
+VALUES ('fd587000-0000-4000-8000-000000000011', 'Fixture587', 'TWILIO', 'ALPHANUMERIC');
 INSERT INTO public.conversations (id, contact_id, owned_number_id)
 VALUES ('fd587000-0000-4000-8000-000000000004', 'fd587000-0000-4000-8000-000000000001', 'fd587000-0000-4000-8000-000000000002'),
        ('fd587000-0000-4000-8000-000000000005', 'fd587000-0000-4000-8000-000000000001', 'fd587000-0000-4000-8000-000000000003');
@@ -25,6 +27,9 @@ $$, $$VALUES ('fd587000-0000-4000-8000-000000000004'::uuid), ('fd587000-0000-400
 
 SELECT is((public.preview_staff_message_retry('fd587000-0000-4000-8000-000000000006')->'routes'->0->>'senderId')::uuid,
   'fd587000-0000-4000-8000-000000000002'::uuid, 'The original eligible sender is offered first');
+SELECT ok(NOT (public.preview_staff_message_retry('fd587000-0000-4000-8000-000000000006')->'routes'
+  @> '[{"senderId":"fd587000-0000-4000-8000-000000000011"}]'::jsonb),
+  'A brand sender is not offered as an alternate phone number');
 SELECT is((public.queue_staff_message_retry('fd587000-0000-4000-8000-000000000006',
   'fd587000-0000-4000-8000-000000000003', '+61400587001')->>'created')::boolean, true,
   'The confirmed retry creates a linked attempt from the selected alternate number');
