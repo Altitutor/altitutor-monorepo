@@ -129,6 +129,19 @@ create temporary table roster_case as select result_id as id from public.admin_a
 select ok(pg_temp.propose('student create','create_admin_student',null,
   '{"profile":{"first_name":"Fictional","last_name":"New Student","year_level":10}}') is not null,'prepare a Student profile');
 select is(pg_temp.decide('student create'),'applied','create the Student without an account');
+select ok(st.status='TRIAL' and st.user_id is null and not exists
+  (select 1 from public.classes_students enrolment where enrolment.student_id=st.id),
+  'the normal Student create defaults to Trial and leaves login and enrolment separate')
+from public.students st join public.admin_agent_write_proposals p on p.result_id=st.id
+where p.thread_id=md5('student create')::uuid;
+select is(p.domain_review->>'status','TRIAL','the operator reviewed the Trial default before the write')
+from public.admin_agent_write_proposals p where p.thread_id=md5('student create')::uuid;
+select throws_ok($$select pg_temp.propose('trial enrolment separate','enrol_admin_student','20000000-0000-0000-0000-000000000001',
+  jsonb_build_object('student_id',(select result_id from public.admin_agent_write_proposals where thread_id=md5('student create')::uuid),
+    'effective_date',current_date+10))$$,'PT422',null,'the Trial record is ineligible until ordinary Active conversion');
+-- This fixture simulates a separate operator conversion for the later enrolment and roster checks.
+update public.students set status='ACTIVE' where id=(select result_id from public.admin_agent_write_proposals
+  where thread_id=md5('student create')::uuid);
 select ok(pg_temp.propose('parent create','create_admin_parent',null,
   '{"profile":{"first_name":"Fictional","last_name":"New Parent","email":"dev532.parent@example.test"}}') is not null,'prepare a Parent profile');
 select is(pg_temp.decide('parent create'),'applied','create the Parent');
@@ -318,7 +331,11 @@ select ok(pg_temp.propose('class move same charge','change_admin_class','a532000
     '{schedule,custom_sessions,0,end_time}','"18:15"')
   from public.admin_agent_write_proposals where thread_id=md5('custom schedule')::uuid
 )) is not null,'a Class timetable can replace a slot at the same day and price');
-select is(pg_temp.decide('class move same charge',false),'declined','leave the original slot in place for the remaining fixtures');
+select is(pg_temp.decide('class move same charge'),'applied','apply the same-day replacement through the native timetable');
+select ok(pg_temp.propose('restore same charge class slot','change_admin_class','a5320000-0000-4000-8000-000000000054',(
+  select properties from public.admin_agent_write_proposals where thread_id=md5('custom schedule')::uuid
+)) is not null,'moving back restores the tombstoned Session and counts its existing Student assignment');
+select is(pg_temp.decide('restore same charge class slot'),'applied','the same-day restore retains one chargeable booking');
 insert into public.billing_pricing_overrides(subject_id,billing_type,hourly_rate_cents,currency,effective_from)
 select subject_id,'DRAFTING',12345,'AUD',now()-interval '1 day'
 from public.classes where id='a5320000-0000-4000-8000-000000000054'
@@ -331,12 +348,12 @@ select throws_ok($$select pg_temp.propose('class deactivate and reprice','change
 
 insert into public.sessions_staff(id,session_id,staff_id,type) select 'a5320000-0000-4000-8000-000000000080',s.id,
   'a5320000-0000-4000-8000-000000000077','MAIN_TUTOR'
-from public.sessions s where s.class_id='a5320000-0000-4000-8000-000000000054';
+from public.sessions s where s.class_id='a5320000-0000-4000-8000-000000000054' and s.status='ACTIVE';
 update public.sessions set start_at=start_at+interval '3 hours',end_at=end_at+interval '3 hours',is_schedule_exception=true
-where class_id='a5320000-0000-4000-8000-000000000054';
+where class_id='a5320000-0000-4000-8000-000000000054' and status='ACTIVE';
 insert into public.sessions(id,type,start_at,end_at,status)
 select 'a5320000-0000-4000-8000-000000000081','ADMIN_MEETING',s.start_at,s.end_at,'ACTIVE'
-from public.sessions s where s.class_id='a5320000-0000-4000-8000-000000000054';
+from public.sessions s where s.class_id='a5320000-0000-4000-8000-000000000054' and s.status='ACTIVE';
 insert into public.sessions_staff(id,session_id,staff_id,type) values
   ('a5320000-0000-4000-8000-000000000082','a5320000-0000-4000-8000-000000000081',
     'a5320000-0000-4000-8000-000000000077','MAIN_TUTOR');
@@ -344,6 +361,17 @@ select throws_ok($$select pg_temp.propose('moved exception overlaps','change_adm
   select properties from public.admin_agent_write_proposals where thread_id=md5('custom schedule')::uuid
 ))$$,'PT422',null,'the persisted exception time is used to detect a conflict for occurrence-only Staff');
 delete from public.sessions_staff where id='a5320000-0000-4000-8000-000000000082';
+select throws_ok($$select pg_temp.propose('duplicate moved exception','change_admin_class','a5320000-0000-4000-8000-000000000054',(
+  select jsonb_set(properties,'{schedule,custom_sessions}', (properties#>'{schedule,custom_sessions}') ||
+    jsonb_build_array(jsonb_build_object('date',current_date+12,'start_time','20:00','end_time','21:00')))
+  from public.admin_agent_write_proposals where thread_id=md5('custom schedule')::uuid
+))$$,'PT422','More than one timetable slot matches the same Session. Review the schedule at /classes/a5320000-0000-4000-8000-000000000054.',
+  'one retained Session cannot be resolved from both the original and actual timetable slot');
+select throws_ok($$select pg_temp.propose('same Class exception overlap','change_admin_class','a5320000-0000-4000-8000-000000000054',(
+  select jsonb_set(properties,'{schedule,custom_sessions}', (properties#>'{schedule,custom_sessions}') ||
+    jsonb_build_array(jsonb_build_object('date',current_date+12,'start_time','19:45','end_time','20:15')))
+  from public.admin_agent_write_proposals where thread_id=md5('custom schedule')::uuid
+))$$,'PT422',null,'a new slot cannot overlap a retained exception for the same Student');
 select ok(pg_temp.propose('moved exception coverage','change_admin_class','a5320000-0000-4000-8000-000000000054',(
   select properties from public.admin_agent_write_proposals where thread_id=md5('custom schedule')::uuid
 )) is not null,'review the manually staffed exception at its actual time');
@@ -448,6 +476,11 @@ select ok(pg_temp.propose('staff later assignment','add_admin_class_staff','a532
   jsonb_build_object('staff_id','a5320000-0000-4000-8000-000000000001','effective_date',current_date+16)) is not null,
   'review a later separate Staff assignment');
 select is(pg_temp.decide('staff later assignment'),'applied','preserve a later Staff interval independently of the scheduled end');
+insert into public.sessions(id,type,class_id,subject_id,start_at,end_at,status)
+select gen_random_uuid(),'CLASS',c.id,c.subject_id,fixture.start_at,fixture.start_at+interval '1 hour','ACTIVE'
+from public.classes c cross join lateral (
+  select (current_date+offset_day+45)::timestamptz start_at from generate_series(1,51) offset_day
+) fixture where c.id='a5320000-0000-4000-8000-000000000020';
 select ok(pg_temp.propose('staff scheduled end retry','remove_admin_class_staff','a5320000-0000-4000-8000-000000000020',
   jsonb_build_object('staff_id','a5320000-0000-4000-8000-000000000001','effective_date',current_date+13)) is not null,
   'an exact retry receives the scheduled Staff end');
@@ -456,6 +489,8 @@ select ok(p.domain_review->'alreadyCurrent'='true'::jsonb and p.domain_review->>
   'the retry binds the actual end without claiming removal')
 from public.admin_agent_write_proposals p where p.thread_id=md5('staff scheduled end retry')::uuid;
 select is(pg_temp.decide('staff scheduled end retry'),'applied','the exact Staff end retry leaves current staffing in place');
+select is(p.domain_review->'affectedSessions','[]'::jsonb,'an unchanged end excludes later staffing even when it covers more than 50 Sessions')
+from public.admin_agent_write_proposals p where p.thread_id=md5('staff scheduled end retry')::uuid;
 
 reset role;
 insert into public.notes_documents(id,title,content,created_by) values
@@ -608,6 +643,19 @@ select throws_ok($$select pg_temp.propose('session booked day hold','change_admi
 select throws_ok($$select pg_temp.propose('session booked remove charge','change_admin_session','a5320000-0000-4000-8000-000000000075',
   '{"session":{"type":"ADMIN_MEETING","subject_id":null},"send_automated_texts":false}')$$,
   'PT422',null,'removing a booked Session charge also hands off');
+update public.sessions set start_at=start_at+interval '200 microseconds',end_at=end_at+interval '200 microseconds'
+where id='a5320000-0000-4000-8000-000000000075';
+insert into public.billing_pricing_overrides(subject_id,billing_type,hourly_rate_cents,currency,effective_from,effective_until)
+select s.subject_id,s.billing_type,b.hourly_rate_cents+500,'AUD',s.start_at+interval '300 microseconds',s.start_at+interval '5 minutes'
+from public.sessions s join public.billing_pricing b on b.billing_type=s.billing_type
+where s.id='a5320000-0000-4000-8000-000000000075'
+on conflict (subject_id,billing_type) do update set hourly_rate_cents=excluded.hourly_rate_cents,currency=excluded.currency,
+  effective_from=excluded.effective_from,effective_until=excluded.effective_until;
+select throws_ok($$select pg_temp.propose('session crosses millisecond pricing','change_admin_session','a5320000-0000-4000-8000-000000000075',(
+  select jsonb_build_object('session',jsonb_build_object('start_at',start_at+interval '5 minutes',
+    'end_at',end_at+interval '5 minutes'),'send_automated_texts',false)
+  from public.sessions where id='a5320000-0000-4000-8000-000000000075'
+))$$,'PT422',null,'the rate selection matches Date millisecond precision at the start and expiry');
 update public.sessions set end_at=start_at+interval '11 minutes' where id='a5320000-0000-4000-8000-000000000075';
 update public.billing_pricing set hourly_rate_cents=2551 where billing_type='DRAFTING';
 insert into public.billing_pricing_overrides(subject_id,billing_type,hourly_rate_cents,currency,effective_from,effective_until)

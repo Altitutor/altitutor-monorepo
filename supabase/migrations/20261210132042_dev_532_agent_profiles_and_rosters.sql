@@ -134,7 +134,8 @@ begin
     'href', case when p_id is not null then '/' || target_table || '/' || p_id end,
     'recordVersion', current_record->'updated_at', 'futureInvoiceRecipients', routing,
     'role', case when creating and target_table = 'staff' then 'TUTOR' end,
-    'status', case when creating and target_table in ('staff','students') then 'ACTIVE' end))
+    'status', case when creating and target_table='staff' then 'ACTIVE'
+      when creating and target_table='students' then 'TRIAL' end))
     || jsonb_build_object('profile', fields, 'previousProfile', reviewed_before);
 end;
 $$;
@@ -156,7 +157,7 @@ begin
     if target_table = 'staff' then
       fields := fields || '{"role":"TUTOR","status":"ACTIVE","user_id":null}'::jsonb;
     elsif target_table = 'students' then
-      fields := fields || jsonb_build_object('status','ACTIVE','created_by',admin_operations.assert_actor());
+      fields := fields || jsonb_build_object('status','TRIAL','created_by',admin_operations.assert_actor());
     end if;
     select string_agg(format('%I', key), ', ' order by key) into columns from jsonb_object_keys(fields) key;
     execute format('insert into public.%I (%s) select %s from jsonb_populate_record(null::public.%I, $1)',
@@ -233,6 +234,7 @@ declare
   retained_billing jsonb;
   notice_recipients jsonb;
   billed_session_id uuid;
+  conflicting_roster boolean;
   financial_assignments uuid[];
   proposed_billing public.billing_type := case when schedule->>'session_type'='CLASS'
     then coalesce(schedule->>'billing_type','CLASS')::public.billing_type end;
@@ -324,39 +326,54 @@ begin
     (prior.start_at,prior.end_at) = (slot.starts,slot.ends)
     or (prior.is_schedule_exception and (prior.original_start_at,prior.original_end_at) = (slot.starts,slot.ends))
   );
-  if exists (
-    select 1 from jsonb_array_elements(occurrences) occurrence
-    cross join lateral (
-      select own.student_id from public.classes_students own
-      where own.class_id=existing.id and schedule->>'session_type'='CLASS'
-        and own.enrolled_at<=(occurrence->>'placementAt')::timestamptz
-        and (own.unenrolled_at is null or own.unenrolled_at>(occurrence->>'placementAt')::timestamptz)
+  if exists (select 1 from jsonb_array_elements(occurrences) slot where slot->>'session' is not null
+    group by slot->>'session' having count(*) > 1) then
+    raise exception using message = format('More than one timetable slot matches the same Session. Review the schedule at /classes/%s.',existing.id), errcode='PT422';
+  end if;
+
+  with projected as (
+    select row_number, (slot->>'session')::uuid session_id, (slot->>'placementAt')::timestamptz placement_at,
+      (slot->>'start_at')::timestamptz starts,(slot->>'end_at')::timestamptz ends
+    from jsonb_array_elements(occurrences) with ordinality as planned(slot,row_number)
+    where slot->'active'='true'::jsonb
+  ), participants as (
+    select slot.*, 'Student' kind, roster.person_id from projected slot cross join lateral (
+      select own.student_id person_id from public.classes_students own
+      where own.class_id=existing.id and schedule->>'session_type'='CLASS' and own.enrolled_at<=slot.placement_at
+        and (own.unenrolled_at is null or own.unenrolled_at>slot.placement_at)
       union
-      select a.student_id from public.sessions_students a where a.session_id=(occurrence->>'session')::uuid
-    ) participant
-    join public.sessions_students peer_assignment on peer_assignment.student_id=participant.student_id
-    join public.sessions peer on peer.id=peer_assignment.session_id and peer.status='ACTIVE'
-      and peer.class_id is distinct from existing.id and peer.start_at<(occurrence->>'end_at')::timestamptz
-      and peer.end_at>(occurrence->>'start_at')::timestamptz
-    where occurrence->'active'='true'::jsonb
-  ) or exists (
-    select 1 from jsonb_array_elements(occurrences) occurrence
-    cross join lateral (
-      select own.staff_id from public.classes_staff own
-      where own.class_id=existing.id and own.assigned_at<=(occurrence->>'placementAt')::timestamptz
-        and (own.unassigned_at is null or own.unassigned_at>(occurrence->>'placementAt')::timestamptz)
-        and not exists (select 1 from public.sessions_staff a where a.session_id=(occurrence->>'session')::uuid
+      select a.student_id from public.sessions_students a where a.session_id=slot.session_id
+    ) roster
+    union all
+    select slot.*, 'Staff' kind, roster.person_id from projected slot cross join lateral (
+      select own.staff_id person_id from public.classes_staff own
+      where own.class_id=existing.id and own.assigned_at<=slot.placement_at
+        and (own.unassigned_at is null or own.unassigned_at>slot.placement_at)
+        and not exists (select 1 from public.sessions_staff a where a.session_id=slot.session_id
           and a.staff_id=own.staff_id and (a.is_swapped or a.planned_absence))
       union
-      select a.staff_id from public.sessions_staff a where a.session_id=(occurrence->>'session')::uuid
+      select a.staff_id from public.sessions_staff a where a.session_id=slot.session_id
         and not a.is_swapped and not a.planned_absence
-    ) participant
-    join public.sessions_staff peer_assignment on peer_assignment.staff_id=participant.staff_id
-    join public.sessions peer on peer.id=peer_assignment.session_id and peer.status='ACTIVE'
-      and peer.class_id is distinct from existing.id and peer.start_at<(occurrence->>'end_at')::timestamptz
-      and peer.end_at>(occurrence->>'start_at')::timestamptz
-    where occurrence->'active'='true'::jsonb
-  ) then
+    ) roster
+  ), other_bookings as (
+    select 'Student' kind, a.student_id person_id, a.session_id from public.sessions_students a
+    union all
+    select 'Staff' kind, a.staff_id person_id, a.session_id from public.sessions_staff a
+      where not a.is_swapped and not a.planned_absence
+  )
+  select exists (
+    select 1 from participants first join participants second using (kind,person_id)
+    where first.row_number < second.row_number and first.starts < second.ends and first.ends > second.starts
+  ) or exists (
+    select 1 from participants p join other_bookings booking using (kind,person_id)
+    join public.sessions peer on peer.id=booking.session_id and peer.status='ACTIVE'
+      and peer.deleted_at is null and peer.calendar_tombstone_until is null
+      and peer.start_at<p.ends and peer.end_at>p.starts
+    where not exists (select 1 from jsonb_array_elements(occurrences) slot where (slot->>'session')::uuid=peer.id)
+      and not exists (select 1 from jsonb_array_elements(plan->'removals') r
+        where r->>'action'='CANCEL' and (r->>'session_id')::uuid=peer.id)
+  ) into conflicting_roster;
+  if conflicting_roster then
     raise exception using message = format('A date-effective Student or Staff assignment overlaps another Session. Review the timetable at /classes/%s.',existing.id), errcode='PT422';
   end if;
   select coalesce(jsonb_agg(jsonb_build_object('student',s.id,'name',concat_ws(' ',s.first_name,s.last_name))
@@ -543,13 +560,17 @@ begin
       private.admin_agent_reviewed_booking_charge(booking->'previousPriceBasis') charge,
       min(booking->>'session')::uuid session, count(*) bookings
     from jsonb_array_elements(cancelled_bookings) booking group by 1,2
-  ), replacements as (
-    select (placement->>'student')::uuid student,
-      private.admin_agent_reviewed_booking_charge(placement->'estimatedPriceBasis') charge,
-      count(*) bookings
+  ), replacement_placements as (
+    select (placement->>'student')::uuid student, placement->'estimatedPriceBasis' price_basis
     from jsonb_array_elements(roster) occurrence
     cross join lateral jsonb_array_elements(occurrence->'studentAssignments') placement
-    where jsonb_typeof(placement->'estimatedPriceBasis')='object' group by 1,2
+    where jsonb_typeof(placement->'estimatedPriceBasis')='object'
+    union all
+    select (effect->>'student')::uuid, effect->'updatedPriceBasis' from jsonb_array_elements(retained_billing) effect
+    where effect->'previousEligibility'='false'::jsonb and effect->'updatedEligibility'='true'::jsonb
+  ), replacements as (
+    select student, private.admin_agent_reviewed_booking_charge(price_basis) charge, count(*) bookings
+    from replacement_placements group by 1,2
   )
   select cancelled.session into billed_session_id from cancelled
   left join replacements on replacements.student=cancelled.student and replacements.charge=cancelled.charge
@@ -617,36 +638,40 @@ begin
   end if;
   changes_coverage := (not removing and assigned.id is null)
     or (removing and assigned.id is not null and assigned.unassigned_at is null);
-  perform 1 from public.sessions s where s.class_id = class.id and s.start_at >= effective order by id for update;
-  if removing and changes_coverage then
-    perform 1 from public.tutor_logs tl join public.sessions s on s.id = tl.session_id
-      where s.class_id = class.id and s.start_at >= effective order by tl.id for update of tl;
-    perform 1 from public.tutor_logs_staff_attendance a join public.tutor_logs tl on tl.id = a.tutor_log_id
-      join public.sessions s on s.id = tl.session_id
-      where s.class_id = class.id and s.start_at >= effective and a.staff_id = person.id order by a.id for share of a;
+  if removing and not changes_coverage then
+    affected := '[]';
+  else
+    perform 1 from public.sessions s where s.class_id = class.id and s.start_at >= effective order by id for update;
+    if removing and changes_coverage then
+      perform 1 from public.tutor_logs tl join public.sessions s on s.id = tl.session_id
+        where s.class_id = class.id and s.start_at >= effective order by tl.id for update of tl;
+      perform 1 from public.tutor_logs_staff_attendance a join public.tutor_logs tl on tl.id = a.tutor_log_id
+        join public.sessions s on s.id = tl.session_id
+        where s.class_id = class.id and s.start_at >= effective and a.staff_id = person.id order by a.id for share of a;
+    end if;
+    perform 1 from public.sessions_staff a where a.session_id in
+      (select id from public.sessions s where s.class_id = class.id and s.start_at >= effective) order by id for share;
+    if removing and changes_coverage and exists (
+      select 1 from public.sessions_staff a join public.sessions s on s.id = a.session_id
+      where s.class_id = class.id and s.start_at >= effective and a.staff_id = person.id
+        and (exists (select 1 from public.sessions_staff source where source.swapped_sessions_staff_id = a.id)
+          or exists (select 1 from public.tutor_logs tl join public.tutor_logs_staff_attendance att on att.tutor_log_id = tl.id
+             where tl.session_id = s.id and att.staff_id = person.id))
+    ) then
+      raise exception 'A replacement or recorded attendance is protected. Review the affected Session in AdminWeb.' using errcode = 'PT422';
+    end if;
+    select coalesce(jsonb_agg(jsonb_build_object('session', s.id, 'start_at', s.start_at, 'assignment', a.id,
+      'role', coalesce(a.type, 'MAIN_TUTOR'), 'coverage', case
+        when removing and a.id is null then 'No existing coverage for this Staff member'
+        when removing and (a.is_swapped or a.planned_absence) then 'Protected assignment retained'
+        when removing and changes_coverage then 'Remove coverage'
+        when a.id is not null then 'Existing assignment retained'
+        when assigned.id is not null then 'No current Session coverage is added by this request'
+        else 'Add main tutor coverage' end) order by s.start_at, s.id), '[]')
+      into affected from public.sessions s left join public.sessions_staff a on a.session_id = s.id and a.staff_id = person.id
+      where s.class_id = class.id and s.start_at >= effective
+        and (removing or assigned.unassigned_at is null or s.start_at < assigned.unassigned_at);
   end if;
-  perform 1 from public.sessions_staff a where a.session_id in
-    (select id from public.sessions s where s.class_id = class.id and s.start_at >= effective) order by id for share;
-  if removing and changes_coverage and exists (
-    select 1 from public.sessions_staff a join public.sessions s on s.id = a.session_id
-    where s.class_id = class.id and s.start_at >= effective and a.staff_id = person.id
-      and (exists (select 1 from public.sessions_staff source where source.swapped_sessions_staff_id = a.id)
-        or exists (select 1 from public.tutor_logs tl join public.tutor_logs_staff_attendance att on att.tutor_log_id = tl.id
-           where tl.session_id = s.id and att.staff_id = person.id))
-  ) then
-    raise exception 'A replacement or recorded attendance is protected. Review the affected Session in AdminWeb.' using errcode = 'PT422';
-  end if;
-  select coalesce(jsonb_agg(jsonb_build_object('session', s.id, 'start_at', s.start_at, 'assignment', a.id,
-    'role', coalesce(a.type, 'MAIN_TUTOR'), 'coverage', case
-      when removing and a.id is null then 'No existing coverage for this Staff member'
-      when removing and (a.is_swapped or a.planned_absence) then 'Protected assignment retained'
-      when removing and changes_coverage then 'Remove coverage'
-      when a.id is not null then 'Existing assignment retained'
-      when assigned.id is not null then 'No current Session coverage is added by this request'
-      else 'Add main tutor coverage' end) order by s.start_at, s.id), '[]')
-    into affected from public.sessions s left join public.sessions_staff a on a.session_id = s.id and a.staff_id = person.id
-    where s.class_id = class.id and s.start_at >= effective
-      and (removing or assigned.unassigned_at is null or s.start_at < assigned.unassigned_at);
   if jsonb_array_length(affected) > 50 then raise exception 'Review this staffing change in the Class workflow.' using errcode = 'PT422'; end if;
   return jsonb_build_object('title',coalesce(class.short_name,class.long_name,'Class'),'href','/classes/' || class.id,
     'staff',concat_ws(' ',person.first_name,person.last_name),'currentAssignment',assigned.id,'assigned_at',assigned.assigned_at,'unassigned_at',assigned.unassigned_at,

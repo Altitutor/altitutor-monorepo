@@ -82,7 +82,7 @@ const sessionParticipant = z.strictObject({ id: uuid.describe('Session ID'), per
 
 export const agentProfileRosterWrites = {
   create_admin_student: {
-    description: 'Create an ordinary Student profile. Resolve possible existing matches first. Login, Class enrolment and Parent linking are separate actions.',
+    description: 'Create an ordinary Student profile with the existing Trial default. Resolve possible matches first. Active conversion, login, Class enrolment and Parent linking are separate actions.',
     schema: z.strictObject({ profile: student }),
   },
   change_admin_student: {

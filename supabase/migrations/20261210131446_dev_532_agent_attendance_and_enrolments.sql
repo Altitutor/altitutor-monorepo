@@ -282,6 +282,7 @@ declare
   pricing public.billing_pricing;
   override_price public.billing_pricing_overrides;
   subsidy public.student_subsidies;
+  billing_instant timestamptz := date_trunc('milliseconds',p_session.start_at);
   resolved_subject_id uuid := coalesce(p_session.subject_id, (select subject_id from public.classes where id = p_session.class_id));
 begin
   if p_session.billing_type is null then return null; end if;
@@ -291,13 +292,14 @@ begin
   select * into pricing from public.billing_pricing where billing_type = p_session.billing_type for share;
   select * into override_price from public.billing_pricing_overrides price
     where price.subject_id = resolved_subject_id and price.billing_type = p_session.billing_type
-      and price.effective_from <= p_session.start_at and (price.effective_until is null or price.effective_until > p_session.start_at)
+      and date_trunc('milliseconds',price.effective_from) <= billing_instant
+      and (price.effective_until is null or date_trunc('milliseconds',price.effective_until) > billing_instant)
     order by price.created_at desc, price.id desc limit 1 for share;
   select * into subsidy from public.student_subsidies s
     where s.student_id = p_student and s.subject_id = resolved_subject_id and s.billing_type = p_session.billing_type
-      and (s.effective_from is null or s.effective_from <= p_session.start_at)
-      and (s.effective_until is null or s.effective_until > p_session.start_at)
-    order by s.effective_from desc nulls last, s.id desc limit 1 for share;
+      and (s.effective_from is null or date_trunc('milliseconds',s.effective_from) <= billing_instant)
+      and (s.effective_until is null or date_trunc('milliseconds',s.effective_until) > billing_instant)
+    order by date_trunc('milliseconds',s.effective_from) desc nulls last, s.id desc limit 1 for share;
   if pricing.billing_type is null and override_price.id is null then
     raise exception using message = format('The applicable hourly rate is unavailable. Review billing for /sessions/%s.', p_session.id), errcode = 'PT422';
   end if;
