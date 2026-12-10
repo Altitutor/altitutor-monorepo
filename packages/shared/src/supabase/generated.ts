@@ -3104,7 +3104,6 @@ export type Database = {
           needs_follow_up: boolean
           owned_number_id: string
           scheduled_message_at: string | null
-          staff_removal_historical_unread: boolean
           status: string
           updated_at: string | null
         }
@@ -3124,7 +3123,6 @@ export type Database = {
           needs_follow_up?: boolean
           owned_number_id: string
           scheduled_message_at?: string | null
-          staff_removal_historical_unread?: boolean
           status?: string
           updated_at?: string | null
         }
@@ -3144,7 +3142,6 @@ export type Database = {
           needs_follow_up?: boolean
           owned_number_id?: string
           scheduled_message_at?: string | null
-          staff_removal_historical_unread?: boolean
           status?: string
           updated_at?: string | null
         }
@@ -7837,6 +7834,7 @@ export type Database = {
           from_number_e164: string | null
           hidden_from_thread_at: string | null
           hidden_from_thread_by: string | null
+          hidden_from_thread_historical_route_id: string | null
           id: string
           imessage_guid: string | null
           imessage_temp_guid: string | null
@@ -7858,9 +7856,11 @@ export type Database = {
           sent_at: string | null
           staff_retry_provider: string | null
           staff_retry_sender_address: string | null
+          staff_sms_claimed_at: string | null
           status: string
           status_updated_at: string | null
           to_number_e164: string
+          twilio_reported_sender_address: string | null
           updated_at: string | null
         }
         Insert: {
@@ -7879,6 +7879,7 @@ export type Database = {
           from_number_e164?: string | null
           hidden_from_thread_at?: string | null
           hidden_from_thread_by?: string | null
+          hidden_from_thread_historical_route_id?: string | null
           id?: string
           imessage_guid?: string | null
           imessage_temp_guid?: string | null
@@ -7900,9 +7901,11 @@ export type Database = {
           sent_at?: string | null
           staff_retry_provider?: string | null
           staff_retry_sender_address?: string | null
+          staff_sms_claimed_at?: string | null
           status: string
           status_updated_at?: string | null
           to_number_e164: string
+          twilio_reported_sender_address?: string | null
           updated_at?: string | null
         }
         Update: {
@@ -7921,6 +7924,7 @@ export type Database = {
           from_number_e164?: string | null
           hidden_from_thread_at?: string | null
           hidden_from_thread_by?: string | null
+          hidden_from_thread_historical_route_id?: string | null
           id?: string
           imessage_guid?: string | null
           imessage_temp_guid?: string | null
@@ -7942,9 +7946,11 @@ export type Database = {
           sent_at?: string | null
           staff_retry_provider?: string | null
           staff_retry_sender_address?: string | null
+          staff_sms_claimed_at?: string | null
           status?: string
           status_updated_at?: string | null
           to_number_e164?: string
+          twilio_reported_sender_address?: string | null
           updated_at?: string | null
         }
         Relationships: [
@@ -50252,7 +50258,6 @@ export type Database = {
           needs_follow_up: boolean
           owned_number_id: string
           scheduled_message_at: string | null
-          staff_removal_historical_unread: boolean
           status: string
           updated_at: string | null
         }[]
@@ -51046,6 +51051,17 @@ export type Database = {
         }
         Returns: string
       }
+      queue_rejected_announcement_recipient: {
+        Args: {
+          p_batch_id: string
+          p_body: string
+          p_contact_id: string
+          p_destination: string
+          p_message_id: string
+          p_sender_id: string
+        }
+        Returns: string
+      }
       queue_staff_message_retry: {
         Args: {
           p_confirm_duplicate_risk?: boolean
@@ -51144,6 +51160,18 @@ export type Database = {
           p_subject_type: string
         }
         Returns: string
+      }
+      record_staff_sms_retry_status: {
+        Args: {
+          p_error_code?: number
+          p_error_message?: string
+          p_from?: string
+          p_message_id: string
+          p_messaging_service_sid?: string
+          p_sid: string
+          p_status: string
+        }
+        Returns: boolean
       }
       record_student_billing_customer: {
         Args: { p_customer_id: string; p_student_id: string }

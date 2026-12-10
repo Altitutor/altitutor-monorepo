@@ -1,14 +1,20 @@
 ALTER TABLE public.messages
   ADD COLUMN hidden_from_thread_at timestamptz,
   ADD COLUMN hidden_from_thread_by uuid REFERENCES public.staff(id) ON DELETE RESTRICT,
+  ADD COLUMN hidden_from_thread_historical_route_id uuid,
   ADD COLUMN staff_retry_provider text CHECK (staff_retry_provider IN ('IMESSAGE', 'TWILIO')),
   ADD COLUMN staff_retry_sender_address text,
+  ADD COLUMN staff_sms_claimed_at timestamptz,
+  ADD COLUMN twilio_reported_sender_address text,
   ADD COLUMN announcement_batch_id uuid,
   ADD CONSTRAINT messages_staff_retry_has_source CHECK ((staff_retry_provider IS NULL AND staff_retry_sender_address IS NULL)
-    OR (staff_retry_provider IS NOT NULL AND staff_retry_sender_address IS NOT NULL AND resent_from_message_id IS NOT NULL)),
-  ADD CONSTRAINT messages_thread_removal_has_actor CHECK ((hidden_from_thread_at IS NULL) = (hidden_from_thread_by IS NULL));
+    OR (staff_retry_provider IS NOT NULL AND staff_retry_sender_address IS NOT NULL
+      AND (resent_from_message_id IS NOT NULL OR (is_announcement AND announcement_batch_id IS NOT NULL)))),
+  ADD CONSTRAINT messages_thread_removal_has_actor CHECK ((hidden_from_thread_at IS NULL) = (hidden_from_thread_by IS NULL)),
+  ADD CONSTRAINT messages_thread_removal_route_has_removal CHECK (hidden_from_thread_historical_route_id IS NULL OR hidden_from_thread_at IS NOT NULL);
 
-ALTER TABLE public.conversations ADD COLUMN staff_removal_historical_unread boolean NOT NULL DEFAULT false;
+CREATE INDEX messages_removed_historical_route ON public.messages(hidden_from_thread_historical_route_id)
+WHERE hidden_from_thread_historical_route_id IS NOT NULL;
 
 CREATE INDEX messages_visible_outbound_failures ON public.messages(conversation_id, id)
 WHERE direction = 'OUTBOUND' AND status IN ('FAILED', 'UNDELIVERED')
@@ -81,6 +87,12 @@ GRANT EXECUTE ON FUNCTION public.get_failed_inbox_conversations(uuid, uuid[]) TO
 
 -- The bridge has one sending identity. A second configured iMessage number
 -- does not prove that the connector can select it for this message.
+CREATE FUNCTION private.owned_sender_address(sender public.owned_numbers) RETURNS text
+LANGUAGE sql IMMUTABLE SET search_path = '' AS $$
+  SELECT CASE WHEN sender.sender_type = 'ALPHANUMERIC' THEN sender.alphanumeric_sender_id ELSE sender.phone_e164 END;
+$$;
+REVOKE ALL ON FUNCTION private.owned_sender_address(public.owned_numbers) FROM PUBLIC, anon, authenticated;
+
 CREATE FUNCTION private.staff_retry_route_problem(
   source public.messages, thread public.conversations, sender public.owned_numbers
 ) RETURNS text LANGUAGE plpgsql STABLE SET search_path = '' AS $$
@@ -88,15 +100,15 @@ DECLARE
   recipient public.contacts;
   attachment_count integer;
   attachments_supported boolean;
-  sender_address text := CASE WHEN sender.sender_type = 'ALPHANUMERIC'
-    THEN sender.alphanumeric_sender_id ELSE sender.phone_e164 END;
+  sender_address text := private.owned_sender_address(sender);
 BEGIN
   IF sender.id IS NULL OR sender.provider NOT IN ('TWILIO', 'IMESSAGE') OR sender.provider IS NULL
     OR NULLIF(btrim(sender_address), '') IS NULL THEN
     RETURN 'This sender has no supported sending address.';
   END IF;
   IF sender.id = thread.owned_number_id AND (
-    (source.from_number_e164 IS NOT NULL AND source.from_number_e164 IS DISTINCT FROM sender.phone_e164)
+    (source.from_number_e164 IS NOT NULL AND source.twilio_reported_sender_address IS NULL
+      AND source.from_number_e164 IS DISTINCT FROM sender.phone_e164)
     OR (source.staff_retry_provider IS NOT NULL AND source.staff_retry_provider IS DISTINCT FROM sender.provider)
     OR (source.staff_retry_sender_address IS NOT NULL AND source.staff_retry_sender_address IS DISTINCT FROM sender_address)
     OR ((source.imessage_guid IS NOT NULL OR source.imessage_temp_guid IS NOT NULL OR source.provider_error_code IS NOT NULL) AND sender.provider <> 'IMESSAGE')
@@ -121,6 +133,11 @@ BEGIN
   ELSE
     SELECT * INTO recipient FROM public.contacts WHERE id = thread.contact_id;
     IF recipient.id IS NULL OR recipient.retired_at IS NOT NULL THEN RETURN 'This recipient is no longer eligible.'; END IF;
+    IF (recipient.student_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.students s WHERE s.id = recipient.student_id AND s.deleted_at IS NULL))
+      OR (recipient.parent_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.parents p WHERE p.id = recipient.parent_id AND p.deleted_at IS NULL))
+      OR (recipient.staff_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.staff s WHERE s.id = recipient.staff_id AND s.deleted_at IS NULL AND s.status = 'ACTIVE')) THEN
+      RETURN 'This recipient is no longer eligible.';
+    END IF;
     IF recipient.is_opted_out THEN RETURN 'This recipient has opted out of messages.'; END IF;
     IF NOT COALESCE((source.to_number_e164 = recipient.phone_e164 AND source.to_number_e164 ~ '^\+[1-9][0-9]{6,14}$')
       OR (sender.provider = 'IMESSAGE' AND lower(source.to_number_e164) = lower(recipient.email)
@@ -155,6 +172,7 @@ DECLARE
   source public.messages;
   thread public.conversations;
   original_sender public.owned_numbers;
+  original_problem text;
   attempt_state text;
   reason text;
   routes jsonb := '[]'::jsonb;
@@ -168,11 +186,25 @@ BEGIN
   IF NOT FOUND THEN RAISE EXCEPTION 'Message unavailable'; END IF;
   SELECT * INTO thread FROM public.conversations WHERE id = source.conversation_id;
   SELECT * INTO original_sender FROM public.owned_numbers WHERE id = thread.owned_number_id;
+  original_problem := private.staff_retry_route_problem(source, thread, original_sender);
+  IF source.twilio_reported_sender_address IS NOT NULL THEN
+    -- A Messaging Service may have used another number in its sender pool.
+    SELECT * INTO original_sender FROM public.owned_numbers n WHERE n.provider = 'TWILIO'
+      AND private.owned_sender_address(n) = source.twilio_reported_sender_address
+      AND (source.messaging_service_sid IS NULL OR n.messaging_service_sid = source.messaging_service_sid)
+    ORDER BY (n.id = thread.owned_number_id) DESC, n.id LIMIT 1;
+    original_problem := CASE WHEN original_sender.id IS NULL THEN 'The original Twilio sender is no longer available.'
+      ELSE private.staff_retry_route_problem(source, thread, original_sender) END;
+  ELSIF original_sender.provider = 'TWILIO' AND source.message_sid IS NOT NULL AND source.staff_retry_provider IS NULL THEN
+    original_problem := 'Twilio did not record the original sending number. Choose a reviewed alternate sender.';
+    original_sender := NULL;
+  END IF;
   attempt_state := private.message_retry_outcome(source.id);
   is_confirmed_failure := source.direction = 'OUTBOUND' AND NOT source.is_reaction
     AND source.status IN ('FAILED', 'UNDELIVERED');
   needs_duplicate_confirmation := source.direction = 'OUTBOUND' AND NOT source.is_reaction AND NOT thread.is_group_chat
-    AND source.status = 'AMBIGUOUS' AND original_sender.provider = 'IMESSAGE' AND source.resent_from_message_id IS NULL;
+    AND source.status = 'AMBIGUOUS' AND COALESCE(original_sender.provider = 'IMESSAGE', false)
+    AND source.resent_from_message_id IS NULL AND source.staff_retry_provider IS NULL AND NOT source.is_announcement;
 
   IF source.hidden_from_thread_at IS NOT NULL THEN reason := 'This message was removed from the thread.';
   ELSIF thread.status NOT IN ('OPEN', 'SNOOZED') THEN reason := 'The original conversation is no longer active.';
@@ -186,16 +218,17 @@ BEGIN
     THEN reason := 'Review the verified-destination recovery for this automated message.';
   ELSE
     SELECT COALESCE(jsonb_agg(jsonb_build_object(
-      'senderId', n.id, 'provider', n.provider, 'address', COALESCE(n.alphanumeric_sender_id, n.phone_e164),
+      'senderId', n.id, 'provider', n.provider, 'address', private.owned_sender_address(n),
       'label', n.label
     ) ORDER BY (n.id = original_sender.id) DESC, n.label, n.id), '[]'::jsonb) INTO routes
     FROM public.owned_numbers n
     WHERE (NOT needs_duplicate_confirmation OR (n.provider = 'TWILIO' AND n.sender_type = 'PHONE'))
+      AND (n.id IS DISTINCT FROM original_sender.id OR original_problem IS NULL)
       AND private.staff_retry_route_problem(source, thread, n) IS NULL;
   END IF;
 
   RETURN jsonb_build_object('originalSenderId', original_sender.id, 'destination', source.to_number_e164,
-    'routes', routes, 'reason', reason, 'originalRouteProblem', private.staff_retry_route_problem(source, thread, original_sender),
+    'routes', routes, 'reason', reason, 'originalRouteProblem', original_problem,
     'attemptState', attempt_state, 'requiresDuplicateConfirmation', needs_duplicate_confirmation,
     'canRemove', is_confirmed_failure AND source.hidden_from_thread_at IS NULL
       AND attempt_state IS DISTINCT FROM 'queued' AND attempt_state IS DISTINCT FROM 'unconfirmed');
@@ -206,6 +239,24 @@ GRANT EXECUTE ON FUNCTION public.preview_staff_message_retry(uuid) TO authentica
 
 CREATE UNIQUE INDEX messages_one_staff_retry_per_source ON public.messages(resent_from_message_id)
 WHERE staff_retry_provider IS NOT NULL;
+
+CREATE FUNCTION private.ensure_staff_message_route(p_contact_id uuid, p_sender_id uuid) RETURNS uuid
+LANGUAGE plpgsql SET search_path = '' AS $$
+DECLARE
+  route_id uuid;
+BEGIN
+  INSERT INTO public.conversations (contact_id, owned_number_id, status)
+  VALUES (p_contact_id, p_sender_id, 'OPEN')
+  ON CONFLICT (contact_id, owned_number_id) WHERE status IN ('OPEN', 'SNOOZED') AND NOT is_group_chat
+  DO NOTHING RETURNING id INTO route_id;
+  IF route_id IS NULL THEN
+    SELECT id INTO STRICT route_id FROM public.conversations
+    WHERE contact_id = p_contact_id AND owned_number_id = p_sender_id AND status IN ('OPEN', 'SNOOZED') AND NOT is_group_chat;
+  END IF;
+  RETURN route_id;
+END;
+$$;
+REVOKE ALL ON FUNCTION private.ensure_staff_message_route(uuid, uuid) FROM PUBLIC, anon, authenticated;
 
 CREATE FUNCTION public.queue_staff_message_retry(
   p_message_id uuid, p_sender_id uuid, p_destination text, p_confirm_duplicate_risk boolean DEFAULT false
@@ -229,7 +280,7 @@ BEGIN
   -- Serialize repeat clicks, including two staff picking different senders.
   SELECT * INTO source FROM public.messages WHERE id = p_message_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'Message unavailable'; END IF;
-  SELECT id, CASE WHEN status = 'QUEUED' THEN staff_retry_provider END INTO attempt_id, existing_provider
+  SELECT id, CASE WHEN status = 'QUEUED' AND staff_sms_claimed_at IS NULL THEN staff_retry_provider END INTO attempt_id, existing_provider
     FROM public.messages WHERE resent_from_message_id = p_message_id
     AND staff_retry_provider IS NOT NULL;
   IF FOUND THEN RETURN jsonb_strip_nulls(jsonb_build_object('messageId', attempt_id, 'created', false, 'provider', existing_provider)); END IF;
@@ -246,19 +297,13 @@ BEGIN
     RAISE EXCEPTION 'Confirm the duplicate delivery risk before resending.';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM jsonb_array_elements(preview->'routes') r WHERE r->>'senderId' = p_sender_id::text) THEN
-    RAISE EXCEPTION '%', COALESCE(private.staff_retry_route_problem(source, thread, sender), 'This sender is unavailable for retry.');
+    RAISE EXCEPTION '%', COALESCE(CASE WHEN preview->>'originalSenderId' = p_sender_id::text THEN preview->>'originalRouteProblem' END,
+      private.staff_retry_route_problem(source, thread, sender), 'This sender is unavailable for retry.');
   END IF;
 
   destination_thread_id := thread.id;
   IF sender.id <> thread.owned_number_id THEN
-    INSERT INTO public.conversations (contact_id, owned_number_id, status)
-      VALUES (thread.contact_id, sender.id, 'OPEN')
-      ON CONFLICT (contact_id, owned_number_id) WHERE status IN ('OPEN', 'SNOOZED') AND NOT is_group_chat
-      DO NOTHING RETURNING id INTO destination_thread_id;
-    IF destination_thread_id IS NULL THEN
-      SELECT id INTO STRICT destination_thread_id FROM public.conversations
-      WHERE contact_id = thread.contact_id AND owned_number_id = sender.id AND status IN ('OPEN', 'SNOOZED') AND NOT is_group_chat;
-    END IF;
+    destination_thread_id := private.ensure_staff_message_route(thread.contact_id, sender.id);
   END IF;
 
   INSERT INTO public.messages (conversation_id, body, status, direction, from_number_e164, to_number_e164,
@@ -266,7 +311,7 @@ BEGIN
   VALUES (destination_thread_id, source.body, 'QUEUED', 'OUTBOUND',
     CASE WHEN sender.sender_type = 'PHONE' THEN sender.phone_e164 END, source.to_number_e164,
     actor, source.id, source.is_announcement, sender.provider,
-    CASE WHEN sender.sender_type = 'ALPHANUMERIC' THEN sender.alphanumeric_sender_id ELSE sender.phone_e164 END,
+    private.owned_sender_address(sender),
     source.announcement_batch_id)
   RETURNING id INTO attempt_id;
   INSERT INTO public.message_attachments (message_id, storage_url, filename, mime_type, size_bytes, created_at)
@@ -280,20 +325,73 @@ $$;
 REVOKE ALL ON FUNCTION public.queue_staff_message_retry(uuid, uuid, text, boolean) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.queue_staff_message_retry(uuid, uuid, text, boolean) TO authenticated;
 
+CREATE INDEX messages_announcement_batch ON public.messages(announcement_batch_id, conversation_id)
+WHERE announcement_batch_id IS NOT NULL;
+
+CREATE FUNCTION public.queue_rejected_announcement_recipient(
+  p_message_id uuid, p_batch_id uuid, p_contact_id uuid, p_sender_id uuid, p_destination text, p_body text
+) RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  actor uuid;
+  existing_id uuid;
+  draft public.messages;
+  thread public.conversations;
+  sender public.owned_numbers;
+  problem text;
+BEGIN
+  IF NOT (SELECT public.is_adminstaff_active()) THEN
+    RAISE EXCEPTION 'Active AdminStaff required' USING ERRCODE = '42501';
+  END IF;
+  actor := public.current_staff_id();
+  IF actor IS NULL THEN RAISE EXCEPTION 'Staff attribution required' USING ERRCODE = '42501'; END IF;
+  IF p_batch_id IS NULL OR p_message_id IS NULL OR p_contact_id IS NULL OR p_sender_id IS NULL
+    OR p_destination IS NULL OR p_body IS NULL THEN RAISE EXCEPTION 'Reviewed announcement details are required'; END IF;
+
+  PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_batch_id::text || ':' || p_contact_id::text, 0));
+  SELECT m.id INTO existing_id FROM public.messages m JOIN public.conversations c ON c.id = m.conversation_id
+  WHERE m.announcement_batch_id = p_batch_id AND c.contact_id = p_contact_id AND m.is_announcement
+    AND m.resent_from_message_id IS NULL ORDER BY m.created_at LIMIT 1;
+  IF existing_id IS NOT NULL THEN RETURN existing_id; END IF;
+
+  SELECT * INTO sender FROM public.owned_numbers WHERE id = p_sender_id FOR SHARE;
+  PERFORM 1 FROM public.contacts WHERE id = p_contact_id FOR SHARE;
+  draft.to_number_e164 := p_destination;
+  draft.body := p_body;
+  thread.contact_id := p_contact_id;
+  thread.owned_number_id := p_sender_id;
+  thread.is_group_chat := false;
+  problem := private.staff_retry_route_problem(draft, thread, sender);
+  IF problem IS NOT NULL THEN RAISE EXCEPTION '%', problem; END IF;
+
+  INSERT INTO public.messages (id, conversation_id, body, status, direction, from_number_e164, to_number_e164,
+    created_by_staff_id, is_announcement, announcement_batch_id, staff_retry_provider, staff_retry_sender_address)
+  VALUES (p_message_id, private.ensure_staff_message_route(p_contact_id, p_sender_id), p_body, 'QUEUED', 'OUTBOUND',
+    CASE WHEN sender.sender_type = 'PHONE' THEN sender.phone_e164 END, p_destination,
+    actor, true, p_batch_id, sender.provider, private.owned_sender_address(sender));
+  RETURN p_message_id;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.queue_rejected_announcement_recipient(uuid, uuid, uuid, uuid, text, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.queue_rejected_announcement_recipient(uuid, uuid, uuid, uuid, text, text) TO authenticated;
+
 CREATE FUNCTION private.guard_staff_failure_metadata() RETURNS trigger
 LANGUAGE plpgsql SET search_path = '' AS $$
 BEGIN
   IF current_user IN ('authenticated', 'anon') AND (
-    (TG_OP = 'INSERT' AND (NEW.hidden_from_thread_at IS NOT NULL OR NEW.staff_retry_provider IS NOT NULL))
-    OR (TG_OP = 'UPDATE' AND (NEW.hidden_from_thread_at, NEW.hidden_from_thread_by, NEW.staff_retry_provider, NEW.staff_retry_sender_address)
-       IS DISTINCT FROM (OLD.hidden_from_thread_at, OLD.hidden_from_thread_by, OLD.staff_retry_provider, OLD.staff_retry_sender_address))
+    (TG_OP = 'INSERT' AND (NEW.hidden_from_thread_at IS NOT NULL OR NEW.staff_retry_provider IS NOT NULL
+      OR NEW.staff_sms_claimed_at IS NOT NULL OR NEW.twilio_reported_sender_address IS NOT NULL))
+    OR (TG_OP = 'UPDATE' AND (NEW.hidden_from_thread_at, NEW.hidden_from_thread_by, NEW.hidden_from_thread_historical_route_id,
+      NEW.staff_retry_provider, NEW.staff_retry_sender_address, NEW.staff_sms_claimed_at, NEW.twilio_reported_sender_address)
+       IS DISTINCT FROM (OLD.hidden_from_thread_at, OLD.hidden_from_thread_by, OLD.hidden_from_thread_historical_route_id,
+      OLD.staff_retry_provider, OLD.staff_retry_sender_address, OLD.staff_sms_claimed_at, OLD.twilio_reported_sender_address))
   ) THEN RAISE EXCEPTION 'Use the failed-message workflow to change staff failure metadata' USING ERRCODE = '42501'; END IF;
   RETURN NEW;
 END;
 $$;
 REVOKE ALL ON FUNCTION private.guard_staff_failure_metadata() FROM PUBLIC, anon, authenticated;
 CREATE TRIGGER guard_staff_failure_metadata
-BEFORE INSERT OR UPDATE OF hidden_from_thread_at, hidden_from_thread_by, staff_retry_provider, staff_retry_sender_address ON public.messages
+BEFORE INSERT OR UPDATE OF hidden_from_thread_at, hidden_from_thread_by, hidden_from_thread_historical_route_id,
+  staff_retry_provider, staff_retry_sender_address, staff_sms_claimed_at, twilio_reported_sender_address ON public.messages
 FOR EACH ROW EXECUTE FUNCTION private.guard_staff_failure_metadata();
 
 CREATE OR REPLACE FUNCTION public.update_conversation_last_message()
@@ -314,6 +412,15 @@ BEGIN
 END;
 $$;
 
+CREATE FUNCTION private.latest_visible_inbox_message(p_route_ids uuid[], p_excluded_id uuid DEFAULT NULL)
+RETURNS public.messages LANGUAGE sql STABLE SET search_path = '' AS $$
+  SELECT m.* FROM public.messages m
+  WHERE m.conversation_id = ANY(p_route_ids) AND m.hidden_from_thread_at IS NULL
+    AND m.id IS DISTINCT FROM p_excluded_id AND NOT m.is_reaction AND m.status NOT IN ('SCHEDULED', 'CANCELED')
+  ORDER BY COALESCE(m.scheduled_dispatch_at, m.sent_at, m.received_at, m.created_at) DESC, m.id DESC LIMIT 1;
+$$;
+REVOKE ALL ON FUNCTION private.latest_visible_inbox_message(uuid[], uuid) FROM PUBLIC, anon, authenticated;
+
 CREATE FUNCTION public.hide_staff_failed_message(p_message_id uuid) RETURNS uuid
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 DECLARE
@@ -324,6 +431,7 @@ DECLARE
   old_tip_id uuid;
   new_tip public.messages;
   exposed_route_id uuid;
+  exposed_historical_route_id uuid;
 BEGIN
   IF NOT (SELECT public.is_adminstaff_active()) THEN
     RAISE EXCEPTION 'Active AdminStaff required' USING ERRCODE = '42501';
@@ -345,36 +453,24 @@ BEGIN
     ORDER BY c.id FOR NO KEY UPDATE
   ) scoped;
 
-  SELECT m.id INTO old_tip_id FROM public.messages m
-  WHERE m.conversation_id = ANY(route_ids) AND m.hidden_from_thread_at IS NULL
-    AND NOT m.is_reaction AND m.status NOT IN ('SCHEDULED', 'CANCELED')
-  ORDER BY COALESCE(m.scheduled_dispatch_at, m.sent_at, m.received_at, m.created_at) DESC, m.id DESC LIMIT 1;
-
-  UPDATE public.messages SET hidden_from_thread_at = clock_timestamp(), hidden_from_thread_by = actor WHERE id = source.id;
-
-  SELECT m.* INTO new_tip FROM public.messages m
-  WHERE m.conversation_id = thread.id AND m.hidden_from_thread_at IS NULL
-    AND NOT m.is_reaction AND m.status NOT IN ('SCHEDULED', 'CANCELED')
-  ORDER BY COALESCE(m.scheduled_dispatch_at, m.sent_at, m.received_at, m.created_at) DESC, m.id DESC LIMIT 1;
+  old_tip_id := (private.latest_visible_inbox_message(route_ids)).id;
+  new_tip := private.latest_visible_inbox_message(ARRAY[thread.id], source.id);
   UPDATE public.conversations SET last_message_id = new_tip.id, last_message_direction = new_tip.direction,
     last_message_at = COALESCE(new_tip.scheduled_dispatch_at, new_tip.sent_at, new_tip.received_at, new_tip.created_at)
   WHERE id = thread.id;
 
   IF old_tip_id = source.id THEN
-    SELECT m.* INTO new_tip FROM public.messages m
-    WHERE m.conversation_id = ANY(route_ids) AND m.hidden_from_thread_at IS NULL
-      AND NOT m.is_reaction AND m.status NOT IN ('SCHEDULED', 'CANCELED')
-    ORDER BY COALESCE(m.scheduled_dispatch_at, m.sent_at, m.received_at, m.created_at) DESC, m.id DESC LIMIT 1;
+    new_tip := private.latest_visible_inbox_message(route_ids, source.id);
     IF new_tip.direction = 'INBOUND' THEN
       -- Use the same read-state lock as confirmed human replies.
       PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(new_tip.conversation_id::text, 0));
       DELETE FROM public.conversation_reads WHERE conversation_id = new_tip.conversation_id;
-      IF new_tip.is_historical_import THEN
-        UPDATE public.conversations SET staff_removal_historical_unread = true WHERE id = new_tip.conversation_id;
-      END IF;
       exposed_route_id := new_tip.conversation_id;
+      IF new_tip.is_historical_import THEN exposed_historical_route_id := new_tip.conversation_id; END IF;
     END IF;
   END IF;
+  UPDATE public.messages SET hidden_from_thread_at = clock_timestamp(), hidden_from_thread_by = actor,
+    hidden_from_thread_historical_route_id = exposed_historical_route_id WHERE id = source.id;
   RETURN exposed_route_id;
 END;
 $$;
@@ -392,10 +488,9 @@ BEGIN
     WHERE c.status IN ('OPEN', 'SNOOZED')
       AND (p_conversation_ids IS NULL OR c.id = ANY(p_conversation_ids))
       AND NOT EXISTS (SELECT 1 FROM public.conversation_reads r WHERE r.conversation_id = c.id)
-      AND (c.staff_removal_historical_unread OR EXISTS (
-        SELECT 1 FROM public.messages m WHERE m.conversation_id = c.id
-          AND m.direction = 'INBOUND' AND NOT m.is_historical_import AND NOT m.is_reaction
-      ))
+      AND (EXISTS (SELECT 1 FROM public.messages removed WHERE removed.hidden_from_thread_historical_route_id = c.id)
+        OR EXISTS (SELECT 1 FROM public.messages m WHERE m.conversation_id = c.id
+          AND m.direction = 'INBOUND' AND NOT m.is_historical_import AND NOT m.is_reaction))
   );
 END;
 $$;
@@ -408,10 +503,9 @@ BEGIN
     SELECT count(*)::integer FROM public.conversations c
     WHERE NOT c.is_group_chat AND c.status IN ('OPEN', 'SNOOZED')
       AND NOT EXISTS (SELECT 1 FROM public.conversation_reads r WHERE r.conversation_id = c.id)
-      AND (c.staff_removal_historical_unread OR EXISTS (
-        SELECT 1 FROM public.messages m WHERE m.conversation_id = c.id
-          AND m.direction = 'INBOUND' AND NOT m.is_historical_import AND NOT m.is_reaction
-      ))
+      AND (EXISTS (SELECT 1 FROM public.messages removed WHERE removed.hidden_from_thread_historical_route_id = c.id)
+        OR EXISTS (SELECT 1 FROM public.messages m WHERE m.conversation_id = c.id
+          AND m.direction = 'INBOUND' AND NOT m.is_historical_import AND NOT m.is_reaction))
   );
 END;
 $$;
@@ -442,18 +536,103 @@ DECLARE
   sender public.owned_numbers;
   route_problem text;
 BEGIN
+  IF (SELECT auth.role()) IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'Service role required' USING ERRCODE = '42501';
+  END IF;
   SELECT * INTO attempt FROM public.messages WHERE id = p_message_id FOR UPDATE;
-  IF NOT FOUND OR attempt.status <> 'QUEUED' OR attempt.staff_retry_provider IS DISTINCT FROM 'TWILIO' THEN RETURN false; END IF;
+  IF NOT FOUND OR attempt.status <> 'QUEUED' OR attempt.staff_retry_provider IS DISTINCT FROM 'TWILIO'
+    OR attempt.staff_sms_claimed_at IS NOT NULL OR attempt.message_sid IS NOT NULL THEN RETURN false; END IF;
   SELECT * INTO thread FROM public.conversations WHERE id = attempt.conversation_id;
   SELECT * INTO sender FROM public.owned_numbers WHERE id = thread.owned_number_id;
   route_problem := private.staff_retry_route_problem(attempt, thread, sender);
   UPDATE public.messages SET status = CASE WHEN route_problem IS NULL THEN 'SENDING' ELSE 'FAILED' END,
+    staff_sms_claimed_at = CASE WHEN route_problem IS NULL THEN clock_timestamp() END,
     status_updated_at = clock_timestamp(), error_message = route_problem WHERE id = p_message_id;
   RETURN route_problem IS NULL;
 END;
 $$;
 REVOKE ALL ON FUNCTION public.claim_staff_sms_retry(uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.claim_staff_sms_retry(uuid) TO service_role;
+
+CREATE FUNCTION public.record_staff_sms_retry_status(
+  p_message_id uuid, p_sid text, p_status text, p_from text DEFAULT NULL,
+  p_messaging_service_sid text DEFAULT NULL, p_error_code integer DEFAULT NULL, p_error_message text DEFAULT NULL
+) RETURNS boolean LANGUAGE plpgsql SECURITY INVOKER SET search_path = '' AS $$
+BEGIN
+  IF (SELECT auth.role()) IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'Service role required' USING ERRCODE = '42501';
+  END IF;
+  IF nullif(p_sid, '') IS NULL OR p_status IS NULL OR p_status NOT IN ('QUEUED', 'SENDING', 'SENT', 'DELIVERED', 'UNDELIVERED', 'FAILED') THEN
+    RETURN false;
+  END IF;
+  UPDATE public.messages m SET message_sid = p_sid,
+    twilio_reported_sender_address = COALESCE(nullif(p_from, ''), m.twilio_reported_sender_address),
+    messaging_service_sid = COALESCE(p_messaging_service_sid, m.messaging_service_sid),
+    status = CASE
+      WHEN m.status IN ('READ', 'DELIVERED') THEN m.status
+      WHEN m.status IN ('UNDELIVERED', 'FAILED') AND p_status <> 'DELIVERED' THEN m.status
+      WHEN m.status = 'SENT' AND p_status IN ('QUEUED', 'SENDING') THEN m.status
+      WHEN p_status = 'QUEUED' THEN 'SENDING'
+      ELSE p_status
+    END,
+    status_updated_at = clock_timestamp(),
+    sent_at = CASE WHEN p_status IN ('SENDING', 'SENT', 'DELIVERED') THEN COALESCE(m.sent_at, clock_timestamp()) ELSE m.sent_at END,
+    delivered_at = CASE WHEN p_status = 'DELIVERED' THEN COALESCE(m.delivered_at, clock_timestamp()) ELSE m.delivered_at END,
+    error_code = CASE WHEN m.status IN ('DELIVERED', 'READ') THEN m.error_code
+      WHEN p_status IN ('FAILED', 'UNDELIVERED') THEN p_error_code WHEN p_status = 'DELIVERED' THEN NULL ELSE m.error_code END,
+    error_message = CASE WHEN m.status IN ('DELIVERED', 'READ') THEN m.error_message
+      WHEN p_status IN ('FAILED', 'UNDELIVERED') THEN p_error_message
+      WHEN p_status = 'DELIVERED' OR m.status = 'AMBIGUOUS' THEN NULL ELSE m.error_message END
+  WHERE m.id = p_message_id AND m.staff_retry_provider = 'TWILIO' AND m.staff_sms_claimed_at IS NOT NULL
+    AND (m.message_sid IS NULL OR m.message_sid = p_sid);
+  RETURN FOUND;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.record_staff_sms_retry_status(uuid, text, text, text, text, integer, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.record_staff_sms_retry_status(uuid, text, text, text, text, integer, text) TO service_role;
+
+CREATE INDEX messages_unclaimed_staff_sms ON public.messages(created_at, id)
+WHERE staff_retry_provider = 'TWILIO' AND staff_sms_claimed_at IS NULL AND status = 'QUEUED';
+
+-- A committed SMS retry survives a closed tab. The same single-use claim
+-- guards the interactive request and this background dispatch.
+CREATE FUNCTION private.dispatch_queued_staff_sms_retries() RETURNS void
+LANGUAGE plpgsql SET search_path = '' AS $$
+DECLARE
+  endpoint text;
+  dispatch_secret text;
+BEGIN
+  UPDATE public.messages AS m
+  SET status = 'AMBIGUOUS', status_updated_at = clock_timestamp(), error_message = 'The retry acknowledgement was not received.'
+  WHERE m.staff_retry_provider = 'TWILIO' AND m.staff_sms_claimed_at < now() - interval '15 minutes'
+    AND m.status IN ('QUEUED', 'SENDING') AND m.message_sid IS NULL;
+
+  IF NOT EXISTS (SELECT 1 FROM public.messages WHERE staff_retry_provider = 'TWILIO' AND staff_sms_claimed_at IS NULL
+    AND status = 'QUEUED' AND created_at < now() - interval '15 seconds') THEN RETURN; END IF;
+  endpoint := public.get_supabase_url();
+  SELECT decrypted_secret INTO dispatch_secret FROM vault.decrypted_secrets WHERE name = 'scheduled_text_dispatch_secret';
+  IF nullif(endpoint, '') IS NULL OR nullif(dispatch_secret, '') IS NULL THEN
+    RAISE EXCEPTION 'Staff SMS retry dispatch is missing its URL or credential';
+  END IF;
+
+  PERFORM net.http_post(url := endpoint || '/functions/v1/send-message',
+    headers := jsonb_build_object('x-staff-sms-dispatch', dispatch_secret, 'Content-Type', 'application/json'),
+    body := jsonb_build_object('messageId', pending.id), timeout_milliseconds := 60000)
+  FROM (SELECT m.id FROM public.messages m
+    WHERE m.staff_retry_provider = 'TWILIO' AND m.staff_sms_claimed_at IS NULL AND m.status = 'QUEUED'
+      AND m.created_at < now() - interval '15 seconds'
+    ORDER BY m.created_at, m.id LIMIT 50) pending;
+END;
+$$;
+REVOKE ALL ON FUNCTION private.dispatch_queued_staff_sms_retries() FROM PUBLIC, anon, authenticated, service_role;
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_cron')
+    AND EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_net') THEN
+    PERFORM cron.schedule('dispatch-queued-staff-sms-retries', '* * * * *', 'SELECT private.dispatch_queued_staff_sms_retries()');
+  END IF;
+END;
+$$;
 
 -- Keep the connector lease and scheduled paths intact. Linked staff retries
 -- additionally recheck their route at claim and use their persisted destination.

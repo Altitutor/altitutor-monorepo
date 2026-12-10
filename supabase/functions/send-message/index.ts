@@ -17,7 +17,7 @@ const cors = {
 };
 
 async function authorize(request: Request): Promise<number> {
-  const scheduledCredential = request.headers.get("x-scheduled-text-dispatch");
+  const scheduledCredential = request.headers.get("x-scheduled-text-dispatch") ?? request.headers.get("x-staff-sms-dispatch");
   if (scheduledCredential !== null) {
     const secret = Deno.env.get("SCHEDULED_TEXT_DISPATCH_SECRET");
     return secret && scheduledCredential === secret ? 200 : 401;
@@ -132,7 +132,7 @@ async function handleTwilio(
   messageId: string,
 ) {
   const { message, contact, ownedNumber } = data;
-  const staffRetry = message.staff_retry_provider === 'TWILIO';
+  const staffRetry = message.staff_retry_provider === "TWILIO";
   const destination = staffRetry ? message.to_number_e164 : contact?.phone_e164;
 
   if (!destination) {
@@ -166,34 +166,35 @@ async function handleTwilio(
   });
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-  const statusCallback = new URL("/functions/v1/twilio-status", supabaseUrl)
-    .toString();
+  const defaultCallback = new URL("/functions/v1/twilio-status", supabaseUrl);
+  const statusCallback = new URL((staffRetry && Deno.env.get("TWILIO_PUBLIC_URL_STATUS")) || defaultCallback.href);
+  if (staffRetry) statusCallback.searchParams.set("staffRetryId", messageId);
 
   try {
-  const tw = await callTwilioSend(
-    destination,
-    message.body,
-    fromValue || undefined,
-    ownedNumber.messaging_service_sid || undefined,
-    statusCallback,
-    staffRetry,
-  );
+    const tw = await callTwilioSend(
+      destination, message.body, fromValue || undefined,
+      ownedNumber.messaging_service_sid || undefined, statusCallback.toString(), staffRetry,
+    );
+    const reportedSender = typeof tw.from === "string" ? tw.from : null;
+    const serviceSid = typeof tw.messaging_service_sid === "string" ? tw.messaging_service_sid : ownedNumber.messaging_service_sid;
+    if (staffRetry) {
+      const { data: recorded, error } = await supabase.rpc("record_staff_sms_retry_status", {
+        p_message_id: messageId, p_sid: tw.sid, p_status: "SENDING",
+        p_from: reportedSender, p_messaging_service_sid: serviceSid,
+      });
+      if (error || !recorded) throw new RecoveryOutcomeUnknownError("Could not record the retry acknowledgement.");
+    } else {
+      await updateMessageStatus(supabase, messageId, "SENDING", {
+        message_sid: tw.sid,
+        messaging_service_sid: serviceSid,
+        twilio_reported_sender_address: reportedSender,
+        sent_at: new Date().toISOString(),
+        from_number_e164: reportedSender?.startsWith("+") ? reportedSender : ownedNumber.sender_type === "PHONE" ? ownedNumber.phone_e164 : null,
+        to_number_e164: destination,
+      });
+    }
 
-  await updateMessageStatus(supabase, messageId, "SENDING", {
-    message_sid: tw.sid,
-    sent_at: new Date().toISOString(),
-    from_number_e164: ownedNumber.sender_type === "PHONE"
-      ? ownedNumber.phone_e164
-      : null,
-    to_number_e164: destination,
-  });
-
-  console.log("[send-message] Updated message to SENDING", {
-    id: messageId,
-    sid: tw.sid,
-  });
-
-  return { success: true, sid: tw.sid };
+    return { success: true, sid: tw.sid };
   } catch (error) {
     if (((sendClaim?.recovery || message.scheduled_at) && !(error instanceof TwilioSendError)) ||
         (staffRetry && (!(error instanceof TwilioSendError) || !error.confirmed))) {
@@ -274,7 +275,9 @@ serveWithSentry("send-message", async (req: Request, sentry) => {
   let messageId: string | undefined;
   let canMarkFailed = false;
   let dispatchLoaded = false;
+  let claimedStaffSms = false;
   const scheduledRequest = req.headers.has("x-scheduled-text-dispatch");
+  const staffSmsRequest = req.headers.has("x-staff-sms-dispatch");
 
   try {
     const access = await authorize(req);
@@ -308,6 +311,9 @@ serveWithSentry("send-message", async (req: Request, sentry) => {
     if (scheduledRequest && !data.message.scheduled_at) {
       return Response.json({ error: "Scheduled text required" }, { headers: cors, status: 403 });
     }
+    if (staffSmsRequest && data.message.staff_retry_provider !== "TWILIO") {
+      return Response.json({ error: "Staff SMS retry required" }, { headers: cors, status: 403 });
+    }
     dispatchLoaded = true;
     console.log("[send-message] Loaded data", {
       messageId: data.message.id,
@@ -325,6 +331,7 @@ serveWithSentry("send-message", async (req: Request, sentry) => {
         : null;
       if (claim?.error) throw claim.error;
       if (!claim?.data) return Response.json({ success: true, queued: true }, { headers: cors });
+      claimedStaffSms = true;
     }
     if (data.message.scheduled_at) {
       // Repeated cron requests and simultaneous invocations must claim the same
@@ -399,10 +406,19 @@ serveWithSentry("send-message", async (req: Request, sentry) => {
     console.error("[send-message] Error", msg);
 
     // Best effort: if we have messageId (captured before error), mark message as failed
-    if (messageId && (canMarkFailed || (!scheduledRequest && !dispatchLoaded))) {
+    if (messageId && (canMarkFailed || (!scheduledRequest && !staffSmsRequest && !dispatchLoaded))) {
       try {
         const supabase = createSupabaseClient();
-        if (canMarkFailed) {
+        if (claimedStaffSms) {
+          // A signed callback can reconcile even if the HTTP send response was lost.
+          // Do not overwrite that callback's result when the send then times out.
+          const { error } = await supabase.from("messages").update({
+            status: e instanceof RecoveryOutcomeUnknownError ? "AMBIGUOUS" : "FAILED",
+            status_updated_at: new Date().toISOString(), error_message: msg,
+            ...(e instanceof TwilioSendError ? { error_code: e.code } : {}),
+          }).eq("id", messageId).is("message_sid", null).in("status", ["SENDING", "QUEUED"]);
+          if (error) throw error;
+        } else if (canMarkFailed) {
           await updateMessageStatus(supabase, messageId, e instanceof RecoveryOutcomeUnknownError ? "AMBIGUOUS" : "FAILED", {
             error_message: msg,
             ...(e instanceof TwilioSendError ? { error_code: e.code } : {}),

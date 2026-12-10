@@ -4,7 +4,7 @@ import { useState, useMemo, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { AdminPageActionButton } from '@/shared/components/admin-page-action-button';
 import { usePanelMediaQuery } from '@/shared/hooks/usePanelMediaQuery';
-import { useActiveAdminStaff, useAvailableSenders, useConversationList } from '../api/queries';
+import { CONVERSATION_LIST_LIMIT, useActiveAdminStaff, useAvailableSenders, useConversationList } from '../api/queries';
 import { getSupabaseClient } from '@/shared/lib/supabase/client';
 import { useQueryClient } from '@tanstack/react-query';
 import { formatContactName } from '../utils/formatContactName';
@@ -71,7 +71,7 @@ export function ConversationList({
   });
   const failed = state.filters.delivery?.includes('failed');
   const from = (state.filters.from ?? []).filter((id): id is string => typeof id === 'string');
-  const { data, isPending, isError } = useConversationList(selectedOwnedNumberId, { failedSenderIds: failed ? from : undefined });
+  const { data, isPending, isError } = useConversationList(selectedOwnedNumberId, { failed: failed ? { senderIds: from } : undefined });
   const qc = useQueryClient();
   useMessageSubscription();
   const [isNewConversationDialogOpen, setIsNewConversationDialogOpen] = useState(false);
@@ -99,7 +99,7 @@ export function ConversationList({
   const filteredItems = useMemo(
     () => (data ?? []).filter((item) => matchesConversationListItem(item, {
       search: state.search, filters: state.filters, staffId: currentStaff?.id ?? null,
-    }, selectedOwnedNumberId)),
+    }, selectedOwnedNumberId)).slice(0, CONVERSATION_LIST_LIMIT),
     [data, selectedOwnedNumberId, state.search, state.filters, currentStaff?.id],
   );
 

@@ -466,7 +466,7 @@ export async function queueBulkMessages(
         throw new Error('The recipient or destination changed. Review the recipient before sending.');
       }
       let conversationId = conversations.get(contact.id);
-      if (!conversationId) {
+      if (!conversationId && !revalidateRecipient) {
         const { data, error } = await db
           .from("conversations")
           .insert({
@@ -495,11 +495,14 @@ export async function queueBulkMessages(
       }
       const candidateId = crypto.randomUUID();
       messageId = candidateId;
-      const { data, error: insertError } = await db
-        .from("messages")
-        .insert({
+      const queued = revalidateRecipient
+        ? await db.rpc('queue_rejected_announcement_recipient', {
+            p_message_id: candidateId, p_batch_id: announcementId, p_sender_id: sender.id,
+            p_contact_id: contact.id, p_destination: recipient.phone, p_body: recipient.body,
+          })
+        : await db.from("messages").insert({
           id: candidateId,
-          conversation_id: conversationId,
+          conversation_id: conversationId!,
           direction: "OUTBOUND",
           body: recipient.body,
           status: "QUEUED",
@@ -508,11 +511,10 @@ export async function queueBulkMessages(
           to_number_e164: recipient.phone,
           is_announcement: true,
           announcement_batch_id: announcementId,
-        })
-        .select("id")
-        .single();
+        }).select("id").single();
+      const insertError = queued.error;
       if (insertError) {
-        if (wasRejectedBeforeQueueing(insertError.code))
+        if (wasRejectedBeforeQueueing(insertError.code) || (revalidateRecipient && insertError.code === 'P0001'))
           messageId = undefined;
         else {
           onResult({
@@ -526,7 +528,11 @@ export async function queueBulkMessages(
         }
         throw insertError;
       }
-      messageId = data.id;
+      messageId = typeof queued.data === 'string' ? queued.data : queued.data?.id;
+      if (!messageId) {
+        onResult({ ...recipient, messageId: candidateId, status: 'UNCONFIRMED', error: 'Queue acknowledgement was missing.' });
+        continue;
+      }
       onResult({ ...recipient, messageId, status: "QUEUED" });
       // iMessage commands are created transactionally by the existing trigger.
       // Twilio needs explicit dispatch. Transport failure leaves a queued row.

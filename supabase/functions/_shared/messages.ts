@@ -201,6 +201,8 @@ export async function updateMessageStatus(
   status: 'FAILED' | 'SENT' | 'SENDING' | 'AMBIGUOUS',
   updates?: {
     message_sid?: string | null;
+    messaging_service_sid?: string | null;
+    twilio_reported_sender_address?: string | null;
     imessage_guid?: string | null;
     sent_at?: string;
     from_number_e164?: string | null;
@@ -216,6 +218,8 @@ export async function updateMessageStatus(
 
   if (updates) {
     if (updates.message_sid !== undefined) updateData.message_sid = updates.message_sid;
+    if (updates.messaging_service_sid !== undefined) updateData.messaging_service_sid = updates.messaging_service_sid;
+    if (updates.twilio_reported_sender_address !== undefined) updateData.twilio_reported_sender_address = updates.twilio_reported_sender_address;
     if (updates.imessage_guid !== undefined) updateData.imessage_guid = updates.imessage_guid;
     if (updates.sent_at !== undefined) updateData.sent_at = updates.sent_at;
     if (updates.from_number_e164 !== undefined) updateData.from_number_e164 = updates.from_number_e164;

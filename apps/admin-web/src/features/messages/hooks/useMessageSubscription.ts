@@ -10,7 +10,7 @@ import {
 } from "@tanstack/react-query";
 import { getSupabaseClient } from "@/shared/lib/supabase/client";
 import { useToast } from "@altitutor/ui";
-import { messagesKeys } from "../api/queryKeys";
+import { isFailureDetailQuery, messagesKeys } from "../api/queryKeys";
 import type { Tables } from "@altitutor/shared";
 import { useChatStore } from "../state/chatStore";
 import { formatContactName } from "../utils/formatContactName";
@@ -125,7 +125,7 @@ function startSubscription(queryClient: QueryClient, notify: Notify) {
               )
             : conversationIds.length > 0;
         }
-        if (family === "retry-preview") return messageIds.includes(String(id));
+        if (isFailureDetailQuery(query.queryKey, messageIds)) return true;
         return [
           "conversations",
           "conversations-by-contact",

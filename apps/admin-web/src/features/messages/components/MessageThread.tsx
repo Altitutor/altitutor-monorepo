@@ -496,7 +496,7 @@ export function MessageThread({
   const [activeEnquiryMessage, setActiveEnquiryMessage] = useState<string>();
   const [recoveryMessageId, setRecoveryMessageId] = useState<string | null>(null);
   const { data: retainedMessage } = useQuery({
-    queryKey: [...messagesKeys.all, 'retained-message', targetMessageId],
+    queryKey: messagesKeys.retainedMessage(targetMessageId),
     enabled: Boolean(targetMessageId),
     queryFn: async ({ signal }) => {
       const { data, error } = await getSupabaseClient().from('messages')
@@ -1278,7 +1278,8 @@ export function MessageThread({
                         )}
                         {direction === "OUTBOUND" && !m.is_reaction && (
                           m.status === "FAILED" || m.status === "UNDELIVERED" ||
-                          (m.status === "AMBIGUOUS" && !m.resent_from_message_id && m.sender?.provider === "IMESSAGE" && !isGroupThread)
+                          (m.status === "AMBIGUOUS" && !m.resent_from_message_id && !m.staff_retry_provider &&
+                            !m.is_announcement && m.sender?.provider === "IMESSAGE" && !isGroupThread)
                         ) && <FailedMessageActions key={m.id} messageId={m.id} />}
                         {direction === 'OUTBOUND' && m.error_code === 21211 && !m.created_by_staff_id &&
                           (m.status === 'FAILED' || m.status === 'UNDELIVERED') && (

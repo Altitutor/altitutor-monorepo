@@ -281,6 +281,7 @@ Deno.test("linked staff SMS pins the sender, claims once, and keeps a lost ackno
   assertEquals(f.providerForms[0].get("From"), "+15555550199");
   assertEquals(f.providerForms[0].get("MessagingServiceSid"), "MGsynthetic");
   assertEquals(f.providerForms[0].get("Body"), "Retained synthetic body");
+  assertEquals(new URL(f.providerForms[0].get("StatusCallback")!).searchParams.get("staffRetryId"), "linked-retry");
   assertEquals(f.db.messages[0].status, "AMBIGUOUS");
   await dispatch();
   assertEquals(f.providerAttempts, [1, 0]);

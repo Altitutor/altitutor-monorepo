@@ -45,12 +45,18 @@ SELECT is((SELECT count(*) FROM public.get_failed_inbox_conversations(NULL, ARRA
   'The alternate queued attempt does not turn its route into a separate failed conversation');
 
 RESET ROLE;
+SELECT set_config('request.jwt.claims', '{"role":"service_role"}', true);
 SET LOCAL ROLE service_role;
 SELECT ok(public.claim_staff_sms_retry((SELECT id FROM public.messages WHERE resent_from_message_id = 'fd587000-0000-4000-8000-000000000006')),
   'Exactly one dispatch can claim the queued SMS');
+SELECT ok(public.record_staff_sms_retry_status((SELECT id FROM public.messages
+  WHERE resent_from_message_id = 'fd587000-0000-4000-8000-000000000006'), 'SMfixtures587', 'QUEUED', '+61400587003'),
+  'A correlated provider callback can record the SID before an HTTP acknowledgement');
+UPDATE public.messages SET status = 'QUEUED' WHERE resent_from_message_id = 'fd587000-0000-4000-8000-000000000006';
 SELECT ok(NOT public.claim_staff_sms_retry((SELECT id FROM public.messages WHERE resent_from_message_id = 'fd587000-0000-4000-8000-000000000006')),
-  'A second dispatch cannot reach the provider');
+  'A queued status cannot reopen a consumed dispatch claim');
 RESET ROLE;
+SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
 UPDATE public.messages SET status = 'FAILED' WHERE resent_from_message_id = 'fd587000-0000-4000-8000-000000000006';
 SET LOCAL ROLE authenticated;
 SELECT is((SELECT count(*) FROM public.get_failed_inbox_conversations(NULL, ARRAY['fd587000-0000-4000-8000-000000000003'::uuid])
@@ -123,6 +129,32 @@ SELECT is((SELECT claim->'payload'->>'chatId' FROM public.claim_imessage_command
   WHERE claim->'payload'->>'text' = 'Synthetic personalized message'), 'iMessage;+;failed-workflow-fixture',
   'The connector claim sends the pinned group destination');
 RESET ROLE;
+
+INSERT INTO public.messages (id, conversation_id, direction, body, from_number_e164, to_number_e164, status, message_sid, twilio_reported_sender_address)
+VALUES ('fd587000-0000-4000-8000-00000000000d','fd587000-0000-4000-8000-000000000004','OUTBOUND','Fixture actual Twilio route',
+  '+61400587002','+61400587001','FAILED','SMprior587','+61400587003');
+SET LOCAL ROLE authenticated;
+SELECT is((public.preview_staff_message_retry('fd587000-0000-4000-8000-00000000000d')->>'originalSenderId')::uuid,
+  'fd587000-0000-4000-8000-000000000003'::uuid, 'Use the provider-reported sender of a Messaging Service send');
+SELECT is(public.queue_rejected_announcement_recipient('fd587000-0000-4000-8000-00000000000e','fd587000-0000-4000-8000-00000000000f',
+  'fd587000-0000-4000-8000-000000000001','fd587000-0000-4000-8000-000000000002','+61400587001','Fresh reviewed announcement'),
+  'fd587000-0000-4000-8000-00000000000e'::uuid, 'A rejected recipient can queue with the shared protected route');
+SELECT is(public.queue_rejected_announcement_recipient('fd587000-0000-4000-8000-000000000010','fd587000-0000-4000-8000-00000000000f',
+  'fd587000-0000-4000-8000-000000000001','fd587000-0000-4000-8000-000000000002','+61400587001','Fresh reviewed announcement'),
+  'fd587000-0000-4000-8000-00000000000e'::uuid, 'Even a second candidate ID cannot queue the same rejected recipient twice');
+RESET ROLE;
+UPDATE public.contacts SET is_opted_out = TRUE WHERE id = 'fd587000-0000-4000-8000-000000000001';
+SELECT set_config('request.jwt.claims', '{"role":"service_role"}', true);
+SET LOCAL ROLE service_role;
+SELECT ok(NOT public.claim_staff_sms_retry('fd587000-0000-4000-8000-00000000000e'),
+  'A changed opt-out after queueing a fresh announcement blocks provider dispatch');
+RESET ROLE;
+SELECT CASE WHEN to_regclass('cron.job') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_net')
+  THEN results_eq($$ SELECT jobname::text FROM cron.job WHERE jobname = 'dispatch-queued-staff-sms-retries' AND active $$,
+    $$ VALUES ('dispatch-queued-staff-sms-retries') $$, 'The durable background dispatcher is scheduled')
+  ELSE has_function('private', 'dispatch_queued_staff_sms_retries', ARRAY[]::text[],
+    'The background dispatcher exists on local stacks that omit cron or pg_net')
+END;
 
 SELECT * FROM finish();
 ROLLBACK;

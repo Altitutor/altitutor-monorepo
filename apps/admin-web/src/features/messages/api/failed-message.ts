@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { getSupabaseClient } from '@/shared/lib/supabase/client';
-import { messagesKeys } from './queryKeys';
+import { isFailureDetailQuery, messagesKeys } from './queryKeys';
 
 const provider = z.enum(['TWILIO', 'IMESSAGE']);
 const retryRoute = z.object({
@@ -14,7 +14,7 @@ const retryRoute = z.object({
 });
 
 const previewSchema = z.object({
-  originalSenderId: z.string(),
+  originalSenderId: z.string().nullable(),
   destination: z.string(),
   routes: z.array(retryRoute),
   reason: z.string().nullable(),
@@ -29,10 +29,11 @@ const attemptSchema = z.object({ messageId: z.string(), created: z.boolean(), pr
 export type MessageRetryRoute = z.infer<typeof retryRoute>;
 
 function refreshFailedMessage(client: QueryClient, messageId: string) {
-  void client.invalidateQueries({ predicate: ({ queryKey: [root, family, id] }) => {
+  void client.invalidateQueries({ predicate: ({ queryKey }) => {
+    const [root, family] = queryKey;
     if (root === 'entity-communication') return family === 'messages';
     if (root !== messagesKeys.all[0]) return false;
-    if (family === 'retry-preview' || family === 'retained-message') return id === messageId;
+    if (isFailureDetailQuery(queryKey, [messageId])) return true;
     return ['messages', 'messages-for-contact', 'conversations', 'conversations-by-contact', 'unread-count'].includes(String(family));
   } }, { cancelRefetch: false });
 }
@@ -44,7 +45,7 @@ export function retryRouteLabel(route: MessageRetryRoute) {
 
 export function useFailedMessagePreview(messageId: string, enabled: boolean) {
   return useQuery({
-    queryKey: [...messagesKeys.all, 'retry-preview', messageId],
+    queryKey: messagesKeys.retryPreview(messageId),
     enabled,
     retry: false,
     queryFn: async ({ signal }) => {
