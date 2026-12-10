@@ -547,8 +547,18 @@ serveWithSentry("imessage-inbound", async (request: Request, sentry) => {
     if (error) throw error;
     return json({ ok: true, eventId: inbox.id });
   } catch (error: unknown) {
-    sentry.captureException(error);
     const message = getErrorMessage(error);
+    if (providerIdentityConflict(message)) {
+      if (inboxId) {
+        const supabase = createSupabaseClient();
+        await supabase.from("imessage_events").update({
+          processed_at: new Date().toISOString(),
+          processing_error: null,
+        }).eq("id", inboxId);
+      }
+      return json({ ok: true, acknowledged: true, eventId: inboxId });
+    }
+    sentry.captureException(error);
     console.error("[imessage-inbound] processing failed", { inboxId, message });
     if (inboxId) {
       const supabase = createSupabaseClient();
@@ -559,5 +569,10 @@ serveWithSentry("imessage-inbound", async (request: Request, sentry) => {
     return json({ error: message, eventId: inboxId }, 500);
   }
 });
+
+/** Parent/student echoes share a guid. Ack them so the bridge stops retrying; do not move the guid. */
+export function providerIdentityConflict(message: string): boolean {
+  return message.includes("Conflicting iMessage provider identity");
+}
 
 export { dispatchEvent, normalizeMessage };
