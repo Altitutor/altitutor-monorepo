@@ -45,7 +45,7 @@ const outcomes = [
   {
     name: "Josh L.",
     photo: "/assets/ucat/josh-l.png",
-    detail: "Scored 2470 · UCAT ANZ 2025",
+    detail: "Scored 2430 · UCAT ANZ 2025",
     outcome: "Accepted into Bachelor of Medical Studies / Doctor of Medicine",
     comment: "I found it invaluable practice which helped me get an offer to study Medicine at Adelaide Uni."
   },
