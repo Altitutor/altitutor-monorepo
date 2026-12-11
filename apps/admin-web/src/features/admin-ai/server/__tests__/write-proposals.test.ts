@@ -208,7 +208,7 @@ it('links all original and replacement Sessions after an absence batch with no a
   expect(proposal.billingAdjustments).toEqual([]);
 });
 
-it('retains a link to the issued charge when its provider facts need reconciliation', async () => {
+it.each([true, false])('keeps an issued mismatch visible during reconciliation (linked line: %s)', async (hasLine) => {
   const id = 'a5320000-0000-4000-8000-000000000060';
   const invoice = 'a5320000-0000-4000-8000-000000000062';
   const data = [{
@@ -220,8 +220,9 @@ it('retains a link to the issued charge when its provider facts need reconciliat
     from: (table: string) => ({
       select: () => table === 'session_billing_adjustments'
         ? { in: async () => ({ data: [{
-          id, status: 'failed', kind: 'session_charge', admin_agent_billing_review: {},
-          issued_lines: [{ invoice_id: invoice, line_kind: 'session_charge', deleted_at: null }],
+          id, status: 'retryable', kind: 'session_charge', admin_agent_billing_review: {},
+          reviewed_issued_invoice: { stripeInvoiceId: 'in_fictional', matchesApproval: false },
+          issued_lines: hasLine ? [{ invoice_id: invoice, line_kind: 'session_charge', deleted_at: null }] : [],
         }] }) }
         : { eq: () => ({ order: () => ({ limit: async () => ({ data }) }) }) },
     }),
@@ -229,7 +230,12 @@ it('retains a link to the issued charge when its provider facts need reconciliat
   const [proposal] = await getAgentWriteProposals(client, id);
   expect(proposal.receipt).toBe('Saved. Billing requires reconciliation.');
   expect(proposal.billingAdjustments).toEqual([{
-    id, label: 'session charge', status: 'Charge issued. Needs reconciliation.',
-    href: '/invoices/' + invoice, linkText: 'Open invoice', needsReview: true,
+    id, label: 'session charge', needsReview: true,
+    ...(hasLine ? {
+      status: 'Charge issued. Needs reconciliation.', href: '/invoices/' + invoice, linkText: 'Open invoice',
+    } : {
+      status: 'Provider invoice in_fictional needs reconciliation.',
+      href: '/billing/adjustments', linkText: 'Open Billing Adjustments',
+    }),
   }]);
 });

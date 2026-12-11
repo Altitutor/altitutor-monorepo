@@ -44,9 +44,34 @@ export async function currentSkillContext(client: AdminClient, history: ChatMess
   return { messages, unavailable };
 }
 
+export function namedPublishedProcedure(text: string): string | undefined {
+  const quoted = /\b(?:published|approved)\s+(?:(?:procedure|skill)\s+)?["“]([^"”]+)["”]/i.exec(text);
+  const named = /\b(?:published|approved)\s+((?:(?!\b(?:and|then)\b)[\p{L}\p{N}'’&()/_-]+[ \t]+){1,12})(?:procedure|skill)\b/iu.exec(text);
+  const title = (quoted?.[1] ?? named?.[1])?.trim();
+  return title && !/^(?:staff|files)$/i.test(title) ? title : undefined;
+}
+
 export function requestsPublishedProcedure(text: string) {
-  return /\b(?:published|approved)\s+(?:staff\s+)?(?:procedure|procedures|skill|skills)\b/i.test(text)
+  return Boolean(namedPublishedProcedure(text))
+    || /\b(?:published|approved)\s+(?:staff\s+)?(?:procedure|procedures|skill|skills)\b/i.test(text)
     || /\b(?:published|approved)\s+(?:Files\s+)?(?:document|doc)\b/i.test(text);
+}
+
+export async function resolveNamedPublishedProcedure(client: AdminClient, title: string): Promise<string | null> {
+  const response = title.length >= 2 && title.length <= 80
+    ? await client.rpc('search_admin_agent_published_skills', { p_terms: [title], p_offset: 0 })
+    : await client.from('workspace_skill_revisions').select('id,title').eq('title', title).is('revoked_at', null).limit(2);
+  const matches = response.data?.filter((row) => row.title.trim().toLowerCase() === title.toLowerCase());
+  return !response.error && matches?.length === 1 ? matches[0].id : null;
+}
+
+export function checkPublishedProcedure(
+  invoked: ReadonlySet<string>,
+  requiredRevision: string | null | undefined,
+): void {
+  if (requiredRevision === undefined ? invoked.size === 0 : !requiredRevision || !invoked.has(requiredRevision)) {
+    throw new Error('Find and read the requested published procedure before preparing the change.');
+  }
 }
 
 export function isDocumentReadRequest(text: string, citedDocument: boolean) {

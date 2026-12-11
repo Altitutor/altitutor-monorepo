@@ -39,6 +39,7 @@ import { ClassPeopleTab } from '@/features/classes/components/modal/tabs/ClassPe
 import { ClassSessionsTab } from '@/features/classes/components/modal/tabs/ClassSessionsTab';
 import { ClassActivityTab } from '@/features/activity/components/tabs/ClassActivityTab';
 import { AdminLoadingSkeleton } from '@/shared/components';
+import { getErrorMessage } from '@/shared/utils';
 import {
   invalidateClassDetail,
   invalidateClassSurfaces,
@@ -89,9 +90,10 @@ export default function ClassDetailPage(props: { params: Promise<{ id: string }>
       });
     } catch (err) {
       console.error('Failed to remove staff:', err);
+      await invalidateClassDetail(queryClient, classData.id);
       toast({
         title: 'Removal failed',
-        description: 'There was an error removing the staff. Please try again.',
+        description: getErrorMessage(err),
         variant: 'destructive',
       });
     }

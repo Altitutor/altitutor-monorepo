@@ -1,4 +1,6 @@
-alter table public.session_billing_adjustments add column admin_agent_billing_review jsonb;
+alter table public.session_billing_adjustments
+  add column admin_agent_billing_review jsonb,
+  add column reviewed_issued_invoice jsonb;
 
 -- The worker and the review agree on which legacy fee rows are refundable.
 create function private.session_billing_credit_fees(p_line public.invoice_items)
@@ -56,24 +58,28 @@ BEGIN
   UPDATE public.session_billing_adjustments adjustment
   SET status='succeeded', completed_at=now(), last_error='Charge processed. Review the invoice notification.'
   WHERE adjustment.sessions_students_id=p_sessions_students_id AND adjustment.kind='session_charge'
-    AND adjustment.status IN ('pending','retryable') AND adjustment.admin_agent_billing_review IS NOT NULL
+    AND adjustment.status IN ('pending','retryable')
+    AND adjustment.reviewed_issued_invoice->'matchesApproval' = 'true'::jsonb
     AND EXISTS (
       SELECT 1 FROM public.invoice_items issued
       JOIN public.invoices invoice ON invoice.id=issued.invoice_id
       WHERE issued.billing_adjustment_id=adjustment.id AND issued.sessions_students_id=p_sessions_students_id
         AND issued.line_kind='session_charge' AND issued.deleted_at IS NULL
         AND invoice.deleted_at IS NULL AND invoice.status IN ('open','paid')
+        AND invoice.stripe_invoice_id=adjustment.reviewed_issued_invoice->>'stripeInvoiceId'
     );
 
   -- A charge with a provider reference may have finalized even when
   -- the runner has not saved its local invoice line yet.
   SELECT adjustment.id INTO v_reserved_agent_charge_id
-  FROM public.invoice_session_reservations reservation
-  JOIN public.session_billing_adjustments adjustment ON adjustment.id=reservation.operation_id
-    AND adjustment.sessions_students_id=reservation.sessions_students_id
-  WHERE reservation.sessions_students_id=p_sessions_students_id AND reservation.origin='session_runner'
-    AND reservation.stripe_invoice_id IS NOT NULL AND adjustment.kind='session_charge'
-    AND adjustment.admin_agent_billing_review IS NOT NULL;
+  FROM public.session_billing_adjustments adjustment
+  WHERE adjustment.sessions_students_id=p_sessions_students_id AND adjustment.kind='session_charge'
+    AND adjustment.admin_agent_billing_review IS NOT NULL
+    AND (adjustment.reviewed_issued_invoice IS NOT NULL OR EXISTS (
+      SELECT 1 FROM public.invoice_session_reservations reservation
+      WHERE reservation.operation_id=adjustment.id AND reservation.sessions_students_id=p_sessions_students_id
+        AND reservation.origin='session_runner' AND reservation.stripe_invoice_id IS NOT NULL
+    ));
 
   v_is_chargeable := public.session_student_is_chargeable(p_sessions_students_id);
 
@@ -896,7 +902,24 @@ begin
     if class.session_type = 'HOMEWORK_HELP' or effective_date > class.session_end_date then
       raise exception 'This Class does not accept an enrolment on that date.' using errcode = 'PT422';
     end if;
-    perform 1 from public.sessions where class_id = class.id and start_at >= boundary order by id for update;
+    perform 1 from public.sessions where class_id = class.id order by id for update;
+    -- Match the ordinary selector: a current or later Session date, or the
+    -- Adelaide date of the most recent eligible Session that already started.
+    if not exists (
+      select 1 from public.sessions s
+      where s.class_id=class.id and s.status='ACTIVE' and s.type<>'ADMIN_MEETING'
+        and s.deleted_at is null and s.calendar_tombstone_until is null
+        and (s.start_at at time zone 'Australia/Adelaide')::date=effective_date
+        and (effective_date >= (now() at time zone 'Australia/Adelaide')::date OR s.start_at=(
+          select max(previous.start_at) from public.sessions previous
+          where previous.class_id=class.id and previous.status='ACTIVE' and previous.type<>'ADMIN_MEETING'
+            and previous.deleted_at is null and previous.calendar_tombstone_until is null
+            and previous.start_at<=now()
+        ))
+    ) then
+      raise exception using message=format(
+        'Choose a Session date offered in the Class enrolment at /classes/%s.',class.id), errcode='PT422';
+    end if;
     perform 1 from public.sessions_students a join public.sessions s on s.id=a.session_id
       where s.class_id=class.id and s.start_at>=boundary and a.student_id=student.id order by a.id for share of a;
     perform 1 from public.tutor_logs tl join public.sessions s on s.id=tl.session_id
@@ -1204,6 +1227,8 @@ declare
   record_id uuid := p_target;
   adjustment_ids uuid[] := '{}';
   superseded_adjustment_ids uuid[] := '{}';
+  reviewed_assignments uuid[];
+  previous_adjustments jsonb;
   reason text := p_properties->>'reason';
 begin
   case p_tool
@@ -1221,16 +1246,22 @@ begin
     when 'unenrol_admin_student' then
       effective_at := (p_properties->>'effective_date')::date::timestamp at time zone 'Australia/Adelaide';
       record_id := (p_properties->>'enrolment_id')::uuid;
+      reviewed_assignments := array(
+        select (entry->>'assignment')::uuid from jsonb_array_elements(p_review->'affectedSessions') entry
+        where entry->'isReplacement' is distinct from 'true'::jsonb
+      );
+      select coalesce(jsonb_object_agg(a.id,to_jsonb(a)),'{}') into previous_adjustments
+      from public.session_billing_adjustments a where a.sessions_students_id=any(reviewed_assignments);
       adjustment_ids := public.end_student_class_enrolment((p_properties->>'student_id')::uuid,
         p_target, effective_at, actor, jsonb_build_object('type','doc','content',jsonb_build_array(
           jsonb_build_object('type','paragraph','content',jsonb_build_array(jsonb_build_object('type','text','text',reason)))
         )));
-      -- This older domain function can return other queued work for the same
-      -- Class and Student. Only claim adjustments in the reviewed interval.
+      -- The native function returns all queued work for the Class. Only this
+      -- end's created or changed adjustments belong to its receipt and dispatch.
       adjustment_ids := array(
-        select a.id from public.session_billing_adjustments a where a.id = any(adjustment_ids)
-          and a.sessions_students_id in (select (entry->>'assignment')::uuid
-            from jsonb_array_elements(p_review->'affectedSessions') entry)
+        select a.id from public.session_billing_adjustments a where a.id=any(adjustment_ids)
+          and a.sessions_students_id=any(reviewed_assignments)
+          and to_jsonb(a) is distinct from previous_adjustments->a.id::text
         order by a.id
       );
     when 'log_admin_staff_absence' then

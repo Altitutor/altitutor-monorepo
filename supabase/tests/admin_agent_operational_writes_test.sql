@@ -255,7 +255,8 @@ select throws_ok($$insert into public.classes_staff(id,class_id,staff_id,assigne
 
 select ok(pg_temp.propose('fresh enrolment','enrol_admin_student','a5320000-0000-4000-8000-000000000020',
   jsonb_build_object('student_id',(select result_id from public.admin_agent_write_proposals where thread_id=md5('student create')::uuid),
-    'effective_date',current_date+10)) is not null,'prepare one Class enrolment');
+    'effective_date',(select (min(start_at) at time zone 'Australia/Adelaide')::date from public.sessions
+      where class_id='a5320000-0000-4000-8000-000000000020' and status='ACTIVE'))) is not null,'prepare one Class enrolment');
 select is(pg_temp.decide('fresh enrolment'),'applied','apply date-bound Class enrolment');
 select is(pg_temp.decide('fresh enrolment'),'applied','Class enrolment replay remains idempotent');
 select ok(pg_temp.propose('student absence','log_admin_student_absence',
@@ -275,7 +276,9 @@ select is(pg_temp.decide('student absence'),'applied','replay student absence wi
 select ok(pg_temp.propose('enrolment end','unenrol_admin_student','a5320000-0000-4000-8000-000000000020',
   jsonb_build_object('student_id',(select result_id from public.admin_agent_write_proposals where thread_id=md5('student create')::uuid),
     'enrolment_id',(select result_id from public.admin_agent_write_proposals where thread_id=md5('fresh enrolment')::uuid),
-    'effective_date',current_date+11,'reason','Fictional schedule change')) is not null,'prepare enrolment end where explicit credit is compatible');
+    'effective_date',(select (enrolled_at at time zone 'Australia/Adelaide')::date+1
+      from public.classes_students where id=(select result_id from public.admin_agent_write_proposals
+      where thread_id=md5('fresh enrolment')::uuid)),'reason','Fictional schedule change')) is not null,'prepare enrolment end where explicit credit is compatible');
 select ok(jsonb_array_length(p.domain_review->'affectedSessions')>0 and not exists (
   select 1 from jsonb_array_elements(p.domain_review->'affectedSessions') booking where booking->>'bookingAction' is null
 ),'review identifies what happens to every booking')
@@ -965,7 +968,8 @@ select 'a5320000-0000-4000-8000-000000000059','a5320000-0000-4000-8000-000000000
 from absence_billing_cases where state='paid';
 select ok(pg_temp.propose('enrolment retains credit','enrol_admin_student','20000000-0000-0000-0000-000000000001',
   jsonb_build_object('student_id',(select student_id from absence_billing_cases where state='paid'),
-    'effective_date',current_date-4)) is not null,'review Class enrolment with an existing credit-treatment assignment');
+     'effective_date',(select (start_at at time zone 'Australia/Adelaide')::date from public.sessions
+      where id='a5320000-0000-4000-8000-000000000050'))) is not null,'review Class enrolment with an existing credit-treatment assignment');
 select is(entry->>'billable','false','the retained credit treatment makes the existing assignment ineligible')
 from public.admin_agent_write_proposals p
 cross join lateral jsonb_array_elements(p.domain_review->'affectedSessions') entry
@@ -975,7 +979,8 @@ select is(pg_temp.decide('enrolment retains credit'),'failed','a change to the r
 
 select ok(pg_temp.propose('late enrolment','enrol_admin_student','20000000-0000-0000-0000-000000000001',
   jsonb_build_object('student_id',(select student_id from absence_billing_cases where state='open'),
-    'effective_date',current_date-4)) is not null,'prepare a date-bound Class placement including an already started Session');
+     'effective_date',(select (start_at at time zone 'Australia/Adelaide')::date from public.sessions
+      where id='a5320000-0000-4000-8000-000000000050'))) is not null,'prepare a date-bound Class placement including an already started Session');
 select ok(exists (
   select 1 from public.admin_agent_write_proposals p
   cross join lateral jsonb_array_elements(p.domain_review->'affectedSessions') entry
@@ -1069,10 +1074,32 @@ insert into public.sessions(id,type,class_id,subject_id,start_at,end_at,status)
 select 'a5320000-0000-4000-8000-000000000090','CLASS',c.id,c.subject_id,now()-interval '2 days 1 hour',now()-interval '2 days','ACTIVE'
 from public.classes c where c.id='a5320000-0000-4000-8000-000000000084';
 delete from public.sessions where id='a5320000-0000-4000-8000-000000000090';
+insert into public.sessions(id,type,class_id,subject_id,start_at,end_at,status)
+select fixture.id::uuid,'CLASS',c.id,c.subject_id,now()-fixture.age,now()-fixture.age+interval '1 hour','ACTIVE'
+from public.classes c cross join (values
+  ('a5320000-0000-4000-8000-000000000980',interval '5 days'),
+  ('a5320000-0000-4000-8000-000000000981',interval '3 days')
+) fixture(id,age) where c.id='a5320000-0000-4000-8000-000000000084';
+insert into public.students_billing(student_id,stripe_customer_id)
+select result_id,'cus_dev532_fictional_historical' from public.admin_agent_write_proposals
+where thread_id=md5('student create')::uuid on conflict (student_id) do nothing;
+select pg_temp.use_fictional_default_card(result_id) from public.admin_agent_write_proposals
+where thread_id=md5('student create')::uuid;
+select throws_ok($$select pg_temp.propose('too early historical enrolment','enrol_admin_student',
+  'a5320000-0000-4000-8000-000000000084',
+  jsonb_build_object('student_id',(select result_id from public.admin_agent_write_proposals where thread_id=md5('student create')::uuid),
+    'effective_date',(now() at time zone 'Australia/Adelaide')::date-5))$$,'PT422',
+  'Choose a Session date offered in the Class enrolment at /classes/a5320000-0000-4000-8000-000000000084.',
+  'an older past Session cannot start enrolment after another Session has already occurred');
+select throws_ok($$select pg_temp.propose('no Session on enrolment date','enrol_admin_student',
+  'a5320000-0000-4000-8000-000000000084',
+  jsonb_build_object('student_id',(select result_id from public.admin_agent_write_proposals where thread_id=md5('student create')::uuid),
+    'effective_date',(now() at time zone 'Australia/Adelaide')::date+5))$$,'PT422',null,
+  'an enrolment date without an eligible Session cannot start enrolment');
 select throws_ok($$select pg_temp.propose('backdated enrolment with future Staff coverage','enrol_admin_student',
   'a5320000-0000-4000-8000-000000000084',
   jsonb_build_object('student_id',(select result_id from public.admin_agent_write_proposals where thread_id=md5('student create')::uuid),
-    'effective_date',current_date-3))$$,
+    'effective_date',(now() at time zone 'Australia/Adelaide')::date-3))$$,
   'PT422','Adding this Student would expose their Session before scheduled Staff coverage starts. Review Class staffing at /classes/a5320000-0000-4000-8000-000000000084.',
   'the already propagated future interval holds later Student additions before proposal');
 delete from public.sessions_staff a using public.sessions s
@@ -1081,7 +1108,7 @@ where a.session_id=s.id and s.class_id='a5320000-0000-4000-8000-000000000084'
 delete from public.classes_staff where id in ('a5320000-0000-4000-8000-000000000088','a5320000-0000-4000-8000-000000000089');
 select ok(pg_temp.propose('backdated enrolment with retired slot','enrol_admin_student','a5320000-0000-4000-8000-000000000084',
   jsonb_build_object('student_id',(select result_id from public.admin_agent_write_proposals where thread_id=md5('student create')::uuid),
-    'effective_date',current_date-3)) is not null,'review backdated enrolment across live occurrences');
+    'effective_date',(now() at time zone 'Australia/Adelaide')::date-3)) is not null,'review backdated enrolment across live occurrences');
 select is(pg_temp.decide('backdated enrolment with retired slot'),'applied','the native enrolment trigger skips archived slots');
 select is((select count(*) from public.sessions_students where session_id='a5320000-0000-4000-8000-000000000090'),0::bigint,
   'archived past Session has no new Student assignment');
@@ -1943,7 +1970,8 @@ values ('a5320000-0000-4000-8000-000000000184','00000000-0000-0000-0000-00000000
 set local role authenticated;
 select throws_ok($$select pg_temp.propose('enrol Student in future Tutor Class','enrol_admin_student',
   'a5320000-0000-4000-8000-000000000183',jsonb_build_object('student_id','a5320000-0000-4000-8000-000000000182',
-    'effective_date',(now() at time zone 'Australia/Adelaide')::date+1))$$,
+    'effective_date',(select (start_at at time zone 'Australia/Adelaide')::date from public.sessions
+      where id='a5320000-0000-4000-8000-000000000184')))$$,
   'PT422','Adding this Student would expose their Session before scheduled Staff coverage starts. Review Class staffing at /classes/a5320000-0000-4000-8000-000000000183.',
   'enrolment detects an already materialized Session grant beyond the end of a future interval');
 select is((select count(*) from public.classes_students where class_id='a5320000-0000-4000-8000-000000000183'
@@ -2173,6 +2201,9 @@ select 'a5320000-0000-4000-8000-000000000196','a5320000-0000-4000-8000-000000000
   'a5320000-0000-4000-8000-000000000193','ii_dev532_issued_fixture',6100,'Fictional issued charge',
   false,false,'session_charge',session_id,'a5320000-0000-4000-8000-000000000190',id
 from charge_siblings where session_id='a5320000-0000-4000-8000-000000000191';
+update public.session_billing_adjustments set reviewed_issued_invoice=
+  '{"stripeInvoiceId":"in_dev532_issued_fixture","matchesApproval":false}'
+where id=(select id from charge_siblings where session_id='a5320000-0000-4000-8000-000000000191');
 insert into public.sessions_staff(session_id,staff_id,type,created_by)
 values ('a5320000-0000-4000-8000-000000000191','00000000-0000-0000-0000-000000000010','MAIN_TUTOR',
   '00000000-0000-0000-0000-000000000001');
@@ -2183,8 +2214,15 @@ insert into public.tutor_logs_student_attendance(tutor_log_id,student_id,attende
 values ('a5320000-0000-4000-8000-000000000197','a5320000-0000-4000-8000-000000000190',
   true,false,'00000000-0000-0000-0000-000000000001');
 select is((select a.status::text from charge_siblings s join public.session_billing_adjustments a using(id)
+  where s.session_id='a5320000-0000-4000-8000-000000000191'),'retryable'::text,
+  'an ordinary Tutor Log save cannot mark a mismatched invoice processed despite its saved line');
+update public.session_billing_adjustments set reviewed_issued_invoice=
+  '{"stripeInvoiceId":"in_dev532_issued_fixture","matchesApproval":true}'
+where id=(select id from charge_siblings where session_id='a5320000-0000-4000-8000-000000000191');
+select public.enqueue_session_billing_adjustment('a5320000-0000-4000-8000-000000000193',null,'system_reconciliation');
+select is((select a.status::text from charge_siblings s join public.session_billing_adjustments a using(id)
   where s.session_id='a5320000-0000-4000-8000-000000000191'),'succeeded'::text,
-  'an ordinary Tutor Log save preserves the issued charge as processed after a completion error');
+  'the native path can record an issued invoice whose saved verdict confirms the exact charge');
 select is((select count(*) from public.session_billing_adjustments
   where sessions_students_id='a5320000-0000-4000-8000-000000000193'),1::bigint,'attendance does not create a second charge');
 insert into public.credit_notes(invoice_id,stripe_credit_note_id,amount_cents,currency,status,source_invoice_item_id)
@@ -2512,6 +2550,11 @@ values ('a5320000-0000-4000-8000-000000000969','a5320000-0000-4000-8000-00000000
 insert into public.classes_students(id,class_id,student_id,enrolled_at)
 values ('a5320000-0000-4000-8000-000000000970','a5320000-0000-4000-8000-000000000975',
   'a5320000-0000-4000-8000-000000000960',now()+interval '19 days');
+insert into public.session_billing_adjustments(
+  id,sessions_students_id,kind,source_invoice_item_id,amount_cents,currency,idempotency_key,reason_category)
+select 'a5320000-0000-4000-8000-000000000982',sessions_students_id,'credit_note',id,amount_cents,'AUD',
+  'fixture-prior-independent-credit','admin_discretion'
+from public.invoice_items where stripe_invoice_item_id='ii_fictional_independent_replacement';
 set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}';
 set local role authenticated;
 select ok(pg_temp.propose('preserve independent replacements','unenrol_admin_student','a5320000-0000-4000-8000-000000000975',
@@ -2530,7 +2573,12 @@ select is((select count(*) from public.sessions_students original join public.se
     and not linked.planned_absence),2::bigint,'original links and both replacement bookings survive unenrolment');
 select is((select count(*) from public.session_billing_adjustments where sessions_students_id in (
   'a5320000-0000-4000-8000-000000000967','a5320000-0000-4000-8000-000000000968')),
-  0::bigint,'the paid and unbilled independent replacements get no cancellation adjustment');
+  1::bigint,'the independent replacements retain only their pre-existing adjustment');
+select is((select status::text from public.session_billing_adjustments where id='a5320000-0000-4000-8000-000000000982'),
+  'pending','ending the Class does not change the prior credit');
+select is((select domain_result->'billingAdjustmentIds' from public.admin_agent_write_proposals
+  where thread_id=md5('preserve independent replacements')::uuid),'[]'::jsonb,
+  'the enrolment-end receipt does not dispatch a prior credit unrelated to the change');
 reset role;
 
 insert into auth.users(id,email) values ('a5320000-0000-4000-8000-000000000971','dev532-cohort@example.test');

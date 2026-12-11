@@ -16,6 +16,7 @@ import type { getAdminAiClient } from './settings';
 
 export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof getAdminAiClient>>>, writes?: {
   enabled: ReadonlySet<string>;
+  requireProcedure?: () => void;
   propose: (name: string, input: unknown) => Promise<string>;
 }, invokedSkills = new Set<string>(), documentReadOnly = false) {
   const tools: ToolSet = { ...adminChatSkillTools(client, invokedSkills), ...adminChatFilesReads(client) };
@@ -114,6 +115,11 @@ export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof get
     inputSchema: draftMessageInput,
     async execute(input) {
       if (opened) return { error: 'A pane has already been requested this turn.' };
+      try {
+        writes?.requireProcedure?.();
+      } catch (error) {
+        return { error: error instanceof Error ? error.message : 'Review the requested procedure before drafting.' };
+      }
       opened = true;
       try {
         const result = await prepareMessageDraft(client, input);

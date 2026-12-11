@@ -10,7 +10,8 @@ import { resolveAgentMentions } from '@/features/admin-ai/server/references';
 import { createAdminAiModel } from '@/features/admin-ai/server/model';
 import { getAdminAiClient, getChatApiKey, getChatProfiles, getChatProviderKind, getChatSettings } from '@/features/admin-ai/server/settings';
 import { getAgentWriteContext, getEnabledAgentWrites, proposeAgentWrite } from '@/features/admin-ai/server/write-proposals';
-import { agentSkillInstructions, currentSkillContext, isDocumentReadRequest, requestsPublishedProcedure } from '@/features/admin-ai/server/skills';
+import { agentSkillInstructions, checkPublishedProcedure, currentSkillContext, isDocumentReadRequest,
+  namedPublishedProcedure, requestsPublishedProcedure, resolveNamedPublishedProcedure } from '@/features/admin-ai/server/skills';
 import { adminChatTools } from '@/features/admin-ai/server/tools';
 import { chatMessage, getChatThread, saveChatTurn, selectChatContext } from '@/features/admin-ai/server/threads';
 
@@ -89,7 +90,9 @@ export async function POST(request: Request) {
     return new Response('This model profile does not support explicit reasoning effort.', { status: 400 });
   }
 
+  const namedProcedure = namedPublishedProcedure(message.parts[0].text);
   const publishedProcedureRequested = requestsPublishedProcedure(message.parts[0].text);
+  const requiredRevision = namedProcedure ? await resolveNamedPublishedProcedure(client, namedProcedure) : undefined;
   const documentReadOnly = isDocumentReadRequest(message.parts[0].text, mentions.some(({ entity }) => entity.type === 'note'));
   const [writeContext, skillContext] = await Promise.all([
     thread ? getAgentWriteContext(client, threadId) : [],
@@ -127,6 +130,9 @@ export async function POST(request: Request) {
   const enabled = await getEnabledAgentWrites(client);
   let proposed = false;
   const invokedSkills = new Set<string>();
+  function requireProcedure() {
+    if (publishedProcedureRequested) checkPublishedProcedure(invokedSkills, requiredRevision);
+  }
   const maxToolSteps = 8;
   const timeout = reasoningEffort === 'max' || reasoningEffort === 'xhigh'
     ? { totalMs: 115000, stepMs: 105000 }
@@ -138,10 +144,9 @@ export async function POST(request: Request) {
     instructions: kind === 'codex' ? undefined : instructions,
     tools: adminChatTools(client, {
       enabled,
+      requireProcedure,
       async propose(name, input) {
-        if (publishedProcedureRequested && invokedSkills.size === 0) {
-          throw new Error('Find and read the requested published procedure before preparing the change.');
-        }
+        requireProcedure();
         const id = await proposeAgentWrite(client, {
           assistantId, threadId, userMessage, thread, modelProfileId: profile.id, effort: reasoningEffort, skillRevisionIds: invokedSkills,
         }, name, input);

@@ -209,6 +209,8 @@ const studentAbsenceSessions = z.array(z.object({
   replacement_start_at: z.string().nullable(),
 }));
 
+const reviewedIssuedInvoice = z.object({ stripeInvoiceId: z.string(), matchesApproval: z.boolean() });
+
 const skillCitation = z.object({ id: z.guid(), title: z.string(), revision: z.int(), documentId: z.guid() });
 
 export async function getAgentWriteProposals(client: AdminClient, threadId: string): Promise<WriteProposal[]> {
@@ -222,7 +224,7 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
   const skillIds = [...new Set(data.flatMap(({ skill_revision_ids }) => skill_revision_ids))];
   const [billing, skillResult] = await Promise.all([
     adjustmentIds.length > 0 ? client.from('session_billing_adjustments')
-      .select('id,status,kind,last_error, admin_agent_billing_review, sessions_students!session_billing_adjustments_sessions_students_id_fkey(session_id,student_id), issued_credits:credit_notes!credit_notes_billing_adjustment_id_fkey(invoice_id,status,voided_at), invoice_items!session_billing_adjustments_source_invoice_item_id_fkey(invoice_id), issued_lines:invoice_items!invoice_items_billing_adjustment_id_fkey(invoice_id,line_kind,deleted_at)')
+      .select('id,status,kind,last_error, admin_agent_billing_review, reviewed_issued_invoice, sessions_students!session_billing_adjustments_sessions_students_id_fkey(session_id,student_id), issued_credits:credit_notes!credit_notes_billing_adjustment_id_fkey(invoice_id,status,voided_at), invoice_items!session_billing_adjustments_source_invoice_item_id_fkey(invoice_id), issued_lines:invoice_items!invoice_items_billing_adjustment_id_fkey(invoice_id,line_kind,deleted_at)')
       .in('id', adjustmentIds) : null,
     skillIds.length > 0 ? client.from('workspace_skill_revisions').select('id,title,document_revision,document_id').in('id', skillIds) : null,
   ]);
@@ -326,7 +328,11 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
     const title = review?.title ?? properties.title ?? properties.name;
     const href = result?.href ?? review?.href;
     const savedAdjustments = receiptAdjustmentIds(result);
-    const statuses = savedAdjustments.map((id) => billingRows.get(id)?.status);
+    const statuses = savedAdjustments.map((id) => {
+      const adjustment = billingRows.get(id);
+      return reviewedIssuedInvoice.safeParse(adjustment?.reviewed_issued_invoice).data?.matchesApproval === false
+        ? 'failed' : adjustment?.status;
+    });
     const creditNotificationPending = new Set<string>();
     const billingAdjustments = savedAdjustments.map((id) => {
       const adjustment = billingRows.get(id);
@@ -335,22 +341,26 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
       if (issuedCredit && adjustment?.status !== 'succeeded') creditNotificationPending.add(id);
       const issuedCharge = adjustment?.issued_lines?.find((line) => !line.deleted_at && line.line_kind === 'session_charge');
       const invoiceId = issuedCredit?.invoice_id ?? adjustment?.invoice_items?.invoice_id ?? issuedCharge?.invoice_id;
+      const providerInvoice = reviewedIssuedInvoice.safeParse(adjustment?.reviewed_issued_invoice).data;
       const sessionId = adjustment?.sessions_students?.session_id;
       const studentId = adjustment?.sessions_students?.student_id;
       const state = adjustment?.status;
-      const needsReview = state === 'failed' && Boolean(adjustment?.admin_agent_billing_review);
+      const needsReview = providerInvoice?.matchesApproval === false ||
+        (state === 'failed' && Boolean(adjustment?.admin_agent_billing_review));
       const billingEmailUnavailable = needsReview && adjustment?.last_error?.endsWith('Review Student Billing.');
       const link = billingEmailUnavailable && studentId ? { href: '/students/' + studentId + '?tab=billing', linkText: 'Open Student Billing' }
         : invoiceId ? { href: '/invoices/' + invoiceId, linkText: 'Open invoice' }
           : needsReview ? { href: '/billing/adjustments', linkText: 'Open Billing Adjustments' }
             : { href: sessionId ? '/sessions/' + sessionId : undefined, linkText: sessionId ? 'Open Session' : undefined };
       const status = issuedCredit && state !== 'succeeded' ? 'Credit issued. Review invoice notification.'
-        : state === 'succeeded' ? (adjustment?.last_error ? 'Processed. Review invoice notification.' : 'Processed')
-          : billingEmailUnavailable ? 'Held. The existing customer invoice email needs review.'
-            : state === 'failed' ? (issuedCharge ? 'Charge issued. Needs reconciliation.' : 'Needs reconciliation')
-              : state === 'superseded' ? 'No longer required'
-                : state === 'processing' ? 'Processing'
-                  : state ? 'Queued' : 'Status unavailable';
+        : providerInvoice?.matchesApproval === false ? (invoiceId ? 'Charge issued. Needs reconciliation.'
+          : 'Provider invoice ' + providerInvoice.stripeInvoiceId + ' needs reconciliation.')
+          : state === 'succeeded' ? (adjustment?.last_error ? 'Processed. Review invoice notification.' : 'Processed')
+            : billingEmailUnavailable ? 'Held. The existing customer invoice email needs review.'
+              : state === 'failed' ? (issuedCharge ? 'Charge issued. Needs reconciliation.' : 'Needs reconciliation')
+                : state === 'superseded' ? 'No longer required'
+                  : state === 'processing' ? 'Processing'
+                    : state ? 'Queued' : 'Status unavailable';
       return {
         id,
         label: adjustment?.kind ? reviewFieldLabel(adjustment.kind) : 'Billing adjustment',

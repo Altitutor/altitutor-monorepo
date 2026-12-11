@@ -1,7 +1,7 @@
 /** @jest-environment node */
 import type { ChatMessage } from '../threads';
 import type { getAdminAiClient } from '../settings';
-import { currentSkillContext, isDocumentReadRequest } from '../skills';
+import { checkPublishedProcedure, currentSkillContext, isDocumentReadRequest, namedPublishedProcedure, resolveNamedPublishedProcedure } from '../skills';
 
 jest.mock('server-only', () => ({}));
 
@@ -55,4 +55,23 @@ it('does not carry a full set of prior skills into the current turn', async () =
     from: () => ({ select: () => ({ in: () => ({ is: async () => ({ data: revisions.map((id) => ({ id })) }) }) }) }),
   } as unknown as Parameters<typeof currentSkillContext>[0];
   await expect(currentSkillContext(client, previous)).resolves.toEqual({ messages: [previous[0]], unavailable: false });
+});
+
+it('requires the exact current explicitly named skill before preparing an action', async () => {
+  const title = namedPublishedProcedure('Use the published Weekend Roster skill and update this Class.');
+  expect(title).toBe('Weekend Roster');
+  expect(namedPublishedProcedure('Read the approved skill “Weekend Roster” and create a Staff record.')).toBe(title);
+  expect(namedPublishedProcedure('Read the published procedure document and create a Staff record.')).toBeUndefined();
+  const mockSearch = jest.fn().mockResolvedValue({ data: [{ id: live, title: 'Other published skill' }], error: null });
+  const client = { rpc: mockSearch } as unknown as Parameters<typeof currentSkillContext>[0];
+  const noMatch = await resolveNamedPublishedProcedure(client, title!);
+  expect(noMatch).toBeNull();
+  expect(() => checkPublishedProcedure(new Set([live]), noMatch)).toThrow('requested published procedure');
+  mockSearch.mockResolvedValue({ data: [{ id: live, title }], error: null });
+  const exactMatch = await resolveNamedPublishedProcedure(client, title!);
+  expect(exactMatch).toBe(live);
+  expect(() => checkPublishedProcedure(new Set([revoked]), exactMatch)).toThrow('requested published procedure');
+  expect(() => checkPublishedProcedure(new Set([live]), exactMatch)).not.toThrow();
+  mockSearch.mockResolvedValue({ data: [{ id: live, title }, { id: revoked, title }], error: null });
+  expect(await resolveNamedPublishedProcedure(client, title!)).toBeNull();
 });

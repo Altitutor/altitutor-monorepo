@@ -1268,8 +1268,9 @@ export const classesApi = {
         .eq('class_id', classId)
         .eq('staff_id', staffId)
         .is('unassigned_at', null);
-      const { error } = await (assignmentId ? update.eq('id', assignmentId) : update);
+      const { data: ended, error } = await (assignmentId ? update.eq('id', assignmentId) : update).select('id');
       if (error) throw error;
+      if (!ended.length) throw new Error('This Class Staff assignment has changed. Reload Class staffing before trying again.');
     } catch (error) {
       console.error('Error unassigning staff:', error);
       throw error;

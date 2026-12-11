@@ -11979,6 +11979,7 @@ export type Database = {
           next_attempt_at: string
           reason_category: string
           reason_note: string | null
+          reviewed_issued_invoice: Json | null
           sessions_students_id: string
           source_credit_note_id: string | null
           source_invoice_item_id: string | null
@@ -12006,6 +12007,7 @@ export type Database = {
           next_attempt_at?: string
           reason_category: string
           reason_note?: string | null
+          reviewed_issued_invoice?: Json | null
           sessions_students_id: string
           source_credit_note_id?: string | null
           source_invoice_item_id?: string | null
@@ -12033,6 +12035,7 @@ export type Database = {
           next_attempt_at?: string
           reason_category?: string
           reason_note?: string | null
+          reviewed_issued_invoice?: Json | null
           sessions_students_id?: string
           source_credit_note_id?: string | null
           source_invoice_item_id?: string | null
@@ -49092,6 +49095,7 @@ export type Database = {
           next_attempt_at: string
           reason_category: string
           reason_note: string | null
+          reviewed_issued_invoice: Json | null
           sessions_students_id: string
           source_credit_note_id: string | null
           source_invoice_item_id: string | null
@@ -49128,6 +49132,7 @@ export type Database = {
           next_attempt_at: string
           reason_category: string
           reason_note: string | null
+          reviewed_issued_invoice: Json | null
           sessions_students_id: string
           source_credit_note_id: string | null
           source_invoice_item_id: string | null

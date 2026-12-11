@@ -85,7 +85,7 @@ function retryFixture() {
     changeRouteOnItems: false,
     changeRouteAfterFinalization: false,
     changeProviderDraft: null as 'card' | 'line' | null,
-    changeFinalizedInvoice: null as 'card' | 'total' | null,
+    changeFinalizedInvoice: null as 'card' | 'total' | 'missing-line' | 'duplicate-line' | null,
     failFinalizationBeforeSend: false,
     loseFinalizationResponse: false,
     reconciliationEnqueues: 0,
@@ -98,6 +98,7 @@ function retryFixture() {
     chargeLines: [] as Record<string, unknown>[],
     chargeReceipt: false,
     failCompletion: false,
+    failHoldCompletion: false,
     notify: false,
   };
   const supabase = {
@@ -128,7 +129,7 @@ function retryFixture() {
         return Promise.resolve({ data: true, error: null });
       }
       if (name === 'settle_runner_invoice_reservations') {
-        expect(args.p_stripe_invoice_id).toBe(state.chargeRef);
+        expect(args.p_stripe_invoice_id).toBe('in_synthetic_charge');
         state.chargeRef = null;
         return Promise.resolve({ data: 1, error: null });
       }
@@ -205,7 +206,7 @@ function retryFixture() {
             filters.every(([column, value]) => row[column] === value)
           );
           if (patch && table === 'session_billing_adjustments') {
-            if (state.failCompletion && patch.status === 'succeeded') {
+            if ((state.failCompletion && patch.status === 'succeeded') || (state.failHoldCompletion && patch.status === 'failed')) {
               return Promise.resolve(resolve({ data: null, error: new Error('Completion write failed') }));
             }
             if (
@@ -248,7 +249,7 @@ function retryFixture() {
           if (table === 'invoices' && inserted) state.chargeReceipt = true;
           const rows = table === 'invoice_items'
             ? (filters.some(([column]) => column === 'billing_adjustment_id')
-              ? (state.persistedCharge ? [{ id: 'issued-line' }] : []) : [line, ...state.feeLines])
+              ? (state.persistedCharge ? [{ id: 'issued-line', invoices: { stripe_invoice_id: 'in_synthetic_charge' } }] : []) : [line, ...state.feeLines])
             : table === 'invoices'
             ? (!state.reviewedAutomaticCharge || state.chargeReceipt ? [invoice] : [])
             : table === 'sessions_students' && state.reviewedAutomaticCharge
@@ -287,6 +288,10 @@ function retryFixture() {
         state.providerCharge!.status = 'paid';
         if (state.changeFinalizedInvoice === 'card') state.providerCharge!.default_payment_method = 'pm_changed_after_finalizing';
         if (state.changeFinalizedInvoice === 'total') state.providerCharge!.total = 9200;
+        if (state.changeFinalizedInvoice === 'missing-line') state.providerCharge!.lines.data = [];
+        if (state.changeFinalizedInvoice === 'duplicate-line') {
+          state.providerCharge!.lines.data.push({ ...state.providerCharge!.lines.data[0], id: 'second-provider-line' });
+        }
         if (state.changeRouteAfterFinalization) state.routeChanged = true;
         return state.loseFinalizationResponse
           ? Promise.reject(state.error) : Promise.resolve(state.providerCharge);
@@ -599,21 +604,57 @@ describe('durable session credit retries', () => {
     expect(state.reconciliationEnqueues).toBe(1);
   });
 
-  it('recovers the issued invoice from its durable line after a completion write failure', async () => {
-    const { state, run } = retryFixture();
-    state.adjustment.kind = 'session_charge';
-    state.adjustment.admin_agent_billing_review = { proposal: 'reviewed-proposal' };
-    state.persistedCharge = true;
+  it('recovers the issued invoice after a completion failure and reservation settlement', async () => {
+    const { state, run, useReviewedAutomaticCharge } = retryFixture();
+    useReviewedAutomaticCharge();
     state.failCompletion = true;
-    state.obligationCurrent = false;
     expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
     expect(state.adjustment.status).toBe('retryable');
+    expect(state.adjustment.reviewed_issued_invoice).toEqual({
+      stripeInvoiceId: 'in_synthetic_charge', matchesApproval: true,
+    });
+    state.chargeRef = null;
     state.failCompletion = false;
     expect(await run()).toEqual({ claimed: 1, succeeded: 1, failed: 0 });
     expect(state.adjustment.status).toBe('succeeded');
-    expect(state.adjustment.last_error).toBe('Charge processed. Review the invoice notification.');
-    expect(state.calls).toHaveLength(0);
+    expect(state.finalizations).toBe(1);
   });
+
+  it('keeps a mismatched issued invoice held after losing the failed-status write and the reservation', async () => {
+    const { state, run, useReviewedAutomaticCharge } = retryFixture();
+    useReviewedAutomaticCharge();
+    state.changeFinalizedInvoice = 'total';
+    state.failHoldCompletion = true;
+    expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+    expect(state.adjustment.status).toBe('retryable');
+    expect(state.chargeLines).toHaveLength(1);
+    expect(state.adjustment.reviewed_issued_invoice).toEqual({
+      stripeInvoiceId: 'in_synthetic_charge', matchesApproval: false,
+    });
+    state.chargeRef = null;
+    state.failHoldCompletion = false;
+    // Even if provider fields now look right, the issued mismatch was recorded.
+    state.providerCharge!.total = 9000;
+    expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+    expect(state.adjustment.status).toBe('failed');
+    expect(state.finalizations).toBe(1);
+  });
+
+  for (const drift of ['missing-line', 'duplicate-line'] as const) {
+    it(`keeps the issued provider reference without attributing a ${drift}`, async () => {
+      const { state, run, useReviewedAutomaticCharge } = retryFixture();
+      useReviewedAutomaticCharge();
+      state.changeFinalizedInvoice = drift;
+      expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+      expect(state.adjustment.reviewed_issued_invoice).toEqual({
+        stripeInvoiceId: 'in_synthetic_charge', matchesApproval: false,
+      });
+      expect(state.chargeLines).toHaveLength(0);
+      expect(state.adjustment.status).toBe('failed');
+      expect(state.chargeRef).toBe('in_synthetic_charge');
+      expect(state.finalizations).toBe(1);
+    });
+  }
 
   it('issues a credit against a manually linked Stripe invoice line', async () => {
     const { state, run } = retryFixture();
