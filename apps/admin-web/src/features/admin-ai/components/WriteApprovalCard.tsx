@@ -86,6 +86,13 @@ export function WriteApprovalCard({ proposal, threadId, archived }: {
         </dl>
       </details>
       {proposal.receipt && <p role="status">{proposal.receipt}</p>}
+      {Boolean(proposal.relatedSessions?.length) && (
+        <ul aria-label="Affected Sessions" className="space-y-1">
+          {proposal.relatedSessions?.map(({ href, label }) => (
+            <li key={href + label}><Link href={href} className="underline">{label}</Link></li>
+          ))}
+        </ul>
+      )}
       {Boolean(proposal.billingAdjustments?.length) && (
         <ul aria-label="Billing adjustments" className="space-y-1">
           {proposal.billingAdjustments?.map((adjustment) => (

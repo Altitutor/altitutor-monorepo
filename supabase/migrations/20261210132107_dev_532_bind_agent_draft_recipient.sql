@@ -514,7 +514,7 @@ BEGIN
   UPDATE public.messages m SET message_sid = p_sid,
     twilio_reported_sender_address = COALESCE(nullif(p_from, ''), m.twilio_reported_sender_address),
     messaging_service_sid = COALESCE(p_messaging_service_sid, m.messaging_service_sid),
-    from_number_e164 = CASE WHEN p_attempt='agent' AND p_from ~ '^\+[0-9]+$'
+    from_number_e164 = CASE WHEN p_attempt in ('agent','scheduled') AND p_from ~ '^\+[0-9]+$'
       THEN p_from ELSE m.from_number_e164 END,
     status = CASE
       WHEN m.status IN ('READ', 'DELIVERED') THEN m.status
@@ -533,9 +533,10 @@ BEGIN
       WHEN p_status = 'DELIVERED' OR m.status = 'AMBIGUOUS' THEN NULL ELSE m.error_message END
   WHERE m.id=p_message_id AND (m.message_sid IS NULL OR m.message_sid=p_sid)
     AND ((p_attempt='staff' AND m.staff_retry_provider='TWILIO' AND m.staff_sms_claimed_at IS NOT NULL)
-      OR (p_attempt='agent' AND m.direction='OUTBOUND' AND m.staff_retry_provider IS NULL
-        AND m.admin_agent_draft_recipient#>>'{senderRoute,provider}'='TWILIO'
-        AND (m.message_sid=p_sid OR m.status IN ('SENDING','AMBIGUOUS'))));
+      OR (m.direction='OUTBOUND' AND m.staff_retry_provider IS NULL
+        AND (m.message_sid=p_sid OR m.status IN ('SENDING','AMBIGUOUS'))
+        AND ((p_attempt='agent' AND m.admin_agent_draft_recipient#>>'{senderRoute,provider}'='TWILIO')
+          OR (p_attempt='scheduled' AND m.scheduled_at IS NOT NULL AND m.admin_agent_draft_recipient IS NULL))));
   RETURN FOUND;
 END;
 $$;
@@ -559,3 +560,13 @@ CREATE FUNCTION public.record_admin_agent_sms_status(
 $$;
 REVOKE ALL ON FUNCTION public.record_admin_agent_sms_status(uuid,text,text,text,text,integer,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.record_admin_agent_sms_status(uuid,text,text,text,text,integer,text) TO service_role;
+
+CREATE FUNCTION public.record_scheduled_sms_status(
+  p_message_id uuid, p_sid text, p_status text, p_from text DEFAULT NULL,
+  p_messaging_service_sid text DEFAULT NULL, p_error_code integer DEFAULT NULL, p_error_message text DEFAULT NULL
+) RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path='' AS $$
+  SELECT private.record_correlated_twilio_status('scheduled',p_message_id,p_sid,p_status,p_from,
+    p_messaging_service_sid,p_error_code,p_error_message);
+$$;
+REVOKE ALL ON FUNCTION public.record_scheduled_sms_status(uuid,text,text,text,text,integer,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.record_scheduled_sms_status(uuid,text,text,text,text,integer,text) TO service_role;

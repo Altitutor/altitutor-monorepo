@@ -1381,6 +1381,11 @@ begin
       and (jsonb_array_length(roster->'students')>0 or jsonb_array_length(roster->'parents')>0) then
       raise exception using message = format('An Admin Meeting cannot retain Student or Parent bookings. Review those bookings in Session Details at /sessions/%s.',session.id), errcode='PT422';
     end if;
+    if changing and session.type is distinct from desired.type and (session.type='CHECK_IN' or desired.type='CHECK_IN')
+      and jsonb_array_length(roster->'staff')>0 then
+      raise exception using message = format('The staffing roles depend on the Session type. Review them in Session Details at /sessions/%s.',session.id),
+        errcode='PT422';
+    end if;
     if exists (
       select 1 from jsonb_array_elements(roster->'students') booking
       where (jsonb_typeof(booking->'previousPriceBasis')='object'
@@ -1477,6 +1482,12 @@ begin
     select * into person from public.staff where id = participant and deleted_at is null for share;
     if not found or (adding and person.status <> 'ACTIVE') then
       raise exception 'The Staff member is ineligible for this Session.' using errcode = 'PT422';
+    end if;
+    if adding and (
+      (session.type='CHECK_IN' and coalesce(p_properties->>'role','') not in ('CHECK_IN_HOST','CHECK_IN_RECEIVER'))
+      or (session.type<>'CHECK_IN' and coalesce(p_properties->>'role','') not in ('MAIN_TUTOR','SECONDARY_TUTOR','TRIAL_TUTOR'))
+    ) then
+      raise exception using message = format('Choose a Staff role for this Session type in Session Details at /sessions/%s.',session.id), errcode='PT422';
     end if;
     select * into staff_assignment from public.sessions_staff where session_id = session.id and staff_id = participant for update;
     if not adding and staff_assignment.id is not null and (

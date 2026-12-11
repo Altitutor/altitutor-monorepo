@@ -10,6 +10,8 @@ import {
   loadSubsidies,
 } from './data-loading.ts';
 import { processStudentInvoicing } from './student-processing.ts';
+import { deleteDraftInvoice, saveInvoiceItemsToDatabase, saveInvoiceToDatabase } from './invoice-creation.ts';
+import { retrieveInvoiceWithLines } from '../../stripe-webhooks/shared/invoice-retrieval.ts';
 import { getAdelaideDateString } from './utils.ts';
 import { buildRestorationBillingContext, buildSessionCreditNoteCommand } from './session-billing-adjustment-policy.ts';
 import { buildCreditNoteNotificationEmail } from '../../_shared/email.generated.ts';
@@ -98,6 +100,74 @@ async function loadReviewedBillingDispatch(
     throw new TerminalBillingReviewError('The reviewed billing adjustment is unavailable.');
   }
   return route;
+}
+
+async function settleReviewedInvoiceReservation(
+  supabase: SupabaseClient,
+  invoiceId: string,
+  cancelled: boolean,
+) {
+  const { error } = await supabase.rpc('settle_runner_invoice_reservations', {
+    p_stripe_invoice_id: invoiceId,
+    p_cancelled: cancelled,
+  });
+  if (error) throw error;
+}
+
+async function readReservedReviewedInvoice(
+  supabase: SupabaseClient,
+  stripe: Stripe,
+  adjustment: SessionBillingAdjustment,
+): Promise<Stripe.Invoice | null> {
+  const { data, error } = await supabase.from('invoice_session_reservations')
+    .select('stripe_invoice_id')
+    .eq('operation_id', adjustment.id)
+    .eq('origin', 'session_runner')
+    .eq('sessions_students_id', adjustment.sessions_students_id)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data?.stripe_invoice_id) return null;
+
+  try {
+    return await retrieveInvoiceWithLines(stripe, data.stripe_invoice_id);
+  } catch (error) {
+    if (!(error instanceof Stripe.errors.StripeInvalidRequestError) || error.code !== 'resource_missing') throw error;
+    await settleReviewedInvoiceReservation(supabase, data.stripe_invoice_id, true);
+    return null;
+  }
+}
+
+async function recoverAcceptedReviewedCharge(
+  supabase: SupabaseClient,
+  adjustment: SessionBillingAdjustment,
+  invoice: Stripe.Invoice,
+) {
+  const reviewed = adjustment.admin_agent_billing_review as {
+    student: string;
+    customerId: string;
+    price: { charge: { amountCents: number; currency: string }; session: { id: string; startAt: string } };
+  };
+  const customerId = typeof invoice.customer === 'string' ? invoice.customer : invoice.customer?.id;
+  const [line] = invoice.lines.data;
+  const itemId = typeof line?.invoice_item === 'string' ? line.invoice_item : line?.invoice_item?.id;
+  if (!['open', 'paid', 'uncollectible'].includes(invoice.status ?? '') ||
+    invoice.collection_method !== 'charge_automatically' || customerId !== reviewed.customerId ||
+    invoice.lines.data.length !== 1 || !itemId ||
+    line.metadata?.billing_adjustment_id !== adjustment.id ||
+    line.metadata?.sessions_students_id !== adjustment.sessions_students_id ||
+    line.metadata?.student_id !== reviewed.student || line.metadata?.session_id !== reviewed.price.session.id ||
+    line.amount !== reviewed.price.charge.amountCents || line.currency.toUpperCase() !== reviewed.price.charge.currency.toUpperCase()) {
+    throw new TerminalBillingReviewError('The previously issued invoice requires reconciliation.');
+  }
+  const saved = await saveInvoiceToDatabase(supabase, reviewed.student, invoice,
+    getAdelaideDateString(reviewed.price.session.startAt));
+  await saveInvoiceItemsToDatabase(supabase, saved.id, [{
+    stripe_invoice_item_id: itemId, sessions_students_id: adjustment.sessions_students_id,
+    session_id: reviewed.price.session.id, student_id: reviewed.student, line_kind: 'session_charge',
+    amount_cents: line.amount, description: line.description ?? 'Session charge', is_subsidy: false,
+    billing_adjustment_id: adjustment.id,
+  }]);
+  await settleReviewedInvoiceReservation(supabase, invoice.id, false);
 }
 
 export interface ProcessSessionBillingAdjustmentsOptions {
@@ -557,6 +627,7 @@ export async function processSessionBillingAdjustments(
 
   for (const adjustment of adjustments) {
     if (unavailableAdjustments.has(adjustment.id)) continue;
+    let reservedDraft: Stripe.Invoice | null = null;
     try {
       if (adjustment.admin_agent_billing_review && adjustment.kind === 'session_charge') {
         const { data: invoiceLines, error: invoiceError } = await supabase.from('invoice_items')
@@ -566,7 +637,7 @@ export async function processSessionBillingAdjustments(
           .eq('line_kind', 'session_charge')
           .is('deleted_at', null)
           .is('invoices.deleted_at', null)
-          .in('invoices.status', ['open', 'paid'])
+          .in('invoices.status', ['open', 'paid', 'uncollectible'])
           .limit(1);
         if (invoiceError) throw invoiceError;
         if (invoiceLines?.length) {
@@ -574,9 +645,21 @@ export async function processSessionBillingAdjustments(
           result.succeeded += 1;
           continue;
         }
+        const reservedInvoice = await readReservedReviewedInvoice(supabase, stripe, adjustment);
+        if (reservedInvoice?.status === 'draft') reservedDraft = reservedInvoice;
+        else if (reservedInvoice) {
+          await recoverAcceptedReviewedCharge(supabase, adjustment, reservedInvoice);
+          await markSucceeded(supabase, adjustment.id);
+          result.succeeded += 1;
+          continue;
+        }
       }
       if (!(adjustment.kind === 'credit_note' && adjustment.stripe_credit_note_command) &&
         !(await revalidateAdjustment(supabase, adjustment))) {
+        if (reservedDraft) {
+          await deleteDraftInvoice(stripe, reservedDraft.id);
+          await settleReviewedInvoiceReservation(supabase, reservedDraft.id, true);
+        }
         await markSuperseded(supabase, adjustment.id);
         continue;
       }
@@ -648,6 +731,17 @@ export async function processSessionBillingAdjustments(
           classById,
           subjectById: normalizedSubjectById,
           ...routing,
+          getAutomaticChargeHoldReason: reviewed?.charge
+            ? async () => {
+              try {
+                await loadReviewedBillingDispatch(supabase, adjustment);
+                return null;
+              } catch (error) {
+                if (error instanceof TerminalBillingReviewError) return error.message;
+                throw error;
+              }
+            }
+            : undefined,
           billingAdjustment: adjustment.kind === 'restoration_charge'
             ? buildRestorationBillingContext({
               adjustmentId: adjustment.id,
@@ -659,6 +753,10 @@ export async function processSessionBillingAdjustments(
         });
         if (invoiceResult.customerEmailUnavailable) {
           throw new TerminalBillingReviewError(invoiceResult.error ?? 'Review the existing customer in Student Billing.');
+        }
+        if (invoiceResult.reviewedChargeHeld) {
+          reservedDraft = null;
+          throw new TerminalBillingReviewError(invoiceResult.error ?? 'Review the adjustment before retrying.');
         }
         if (invoiceResult.error || !invoiceResult.invoiceId) {
           throw new Error(
@@ -673,6 +771,17 @@ export async function processSessionBillingAdjustments(
       await markSucceeded(supabase, adjustment.id, successNote);
       result.succeeded += 1;
     } catch (processingError) {
+      if (reservedDraft && processingError instanceof TerminalBillingReviewError) {
+        try {
+          await deleteDraftInvoice(stripe, reservedDraft.id);
+          await settleReviewedInvoiceReservation(supabase, reservedDraft.id, true);
+        } catch (cleanupError) {
+          // An unresolved draft remains reserved for the next reconciliation attempt.
+          await recordAdjustmentFailure(supabase, adjustment, cleanupError);
+          result.failed += 1;
+          continue;
+        }
+      }
       await recordAdjustmentFailure(supabase, adjustment, processingError);
       result.failed += 1;
     }

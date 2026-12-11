@@ -255,7 +255,7 @@ export function useSendMessage() {
         return data.id;
       };
       const messageId = await queue(args.body, true);
-      if (staffRow?.id) {
+      if (staffRow?.id && !(draftActor && args.draftSenderRoute?.provider === 'TWILIO')) {
         const { error: unassignError } = await supabase
           .from('conversations')
           .update({ assigned_staff_id: null })

@@ -53,9 +53,9 @@ Deno.test("the existing scheduler sends an already-confirmed Agent SMS only once
         providerCalls++;
         const form = new URLSearchParams(await request.text());
         assertEquals(form.get("MessagingServiceSid"), "MGfictional");
-        assertEquals(form.get("From"), "+61491570007");
+        assertEquals(form.get("From"), ordinary ? null : "+61491570007");
         confirmedCallbackUrl = form.get("StatusCallback");
-        assertEquals(new URL(confirmedCallbackUrl!).searchParams.get("agentSmsId"), messageId);
+        assertEquals(new URL(confirmedCallbackUrl!).searchParams.get(ordinary ? "scheduledSmsId" : "agentSmsId"), messageId);
         if (providerHttpStatus) {
           return Response.json({ message: "Fictional uncertain response" }, { status: providerHttpStatus });
         }
@@ -136,7 +136,9 @@ Deno.test("the existing scheduler sends an already-confirmed Agent SMS only once
               is_opted_out: false,
             }]),
           );
-        case "/rest/v1/rpc/record_admin_agent_sms_status": {
+        case "/rest/v1/rpc/record_admin_agent_sms_status":
+        case "/rest/v1/rpc/record_scheduled_sms_status": {
+          assertEquals(url.pathname.endsWith(ordinary ? "record_scheduled_sms_status" : "record_admin_agent_sms_status"), true);
           const recorded = await request.json();
           assertEquals(recorded, {
             p_message_id: messageId, p_sid: loseProviderResponse ? "SMaccepted" : "SMfictional",
@@ -230,26 +232,40 @@ Deno.test("the existing scheduler sends an already-confirmed Agent SMS only once
       assertEquals((await dispatch()).status, 500);
       assertEquals(persistedDeliveryState, "AMBIGUOUS");
     }
+    const agentCallback = { url: confirmedCallbackUrl!, id: messageId };
+    ordinary = true;
+    providerHttpStatus = 503;
+    messageId = "ordinary-scheduled";
+    persistedDeliveryState = undefined;
+    assertEquals((await dispatch()).status, 500);
+    assertEquals(persistedDeliveryState, "AMBIGUOUS");
+    const ordinaryCallback = { url: confirmedCallbackUrl!, id: messageId };
     loseProviderResponse = true;
     const expectedProviderCalls = providerCalls;
     await import("../../twilio-status/index.ts");
-    const callbackUrl = confirmedCallbackUrl!;
-    const fields = { From: "+61491570007", MessageSid: "SMaccepted", MessageStatus: "delivered", MessagingServiceSid: "MGfictional" };
-    const canonical = callbackUrl + Object.entries(fields).sort(([a], [b]) => a.localeCompare(b))
-      .map(([key, value]) => key + value).join("");
-    const encoder = new TextEncoder();
-    const key = await crypto.subtle.importKey("raw", encoder.encode(fixtureEnv.TWILIO_AUTH_TOKEN),
-      { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
-    const signed = await crypto.subtle.sign("HMAC", key, encoder.encode(canonical));
-    const callback = await handler!(new Request(callbackUrl, {
-      method: "POST",
-      headers: { "X-Twilio-Signature": btoa(String.fromCharCode(...new Uint8Array(signed))) },
-      body: new URLSearchParams(fields),
-    }));
-    assertEquals(callback.status, 200);
-    await callback.body?.cancel();
-    assertEquals(persistedDeliveryState, "DELIVERED");
-    assertEquals(providerCalls, expectedProviderCalls);
+    for (const target of [agentCallback, ordinaryCallback]) {
+      ordinary = target === ordinaryCallback;
+      messageId = target.id;
+      await confirmDelivery(target.url);
+    }
+    async function confirmDelivery(callbackUrl: string) {
+      const fields = { From: "+61491570007", MessageSid: "SMaccepted", MessageStatus: "delivered", MessagingServiceSid: "MGfictional" };
+      const canonical = callbackUrl + Object.entries(fields).sort(([a], [b]) => a.localeCompare(b))
+        .map(([key, value]) => key + value).join("");
+      const encoder = new TextEncoder();
+      const key = await crypto.subtle.importKey("raw", encoder.encode(fixtureEnv.TWILIO_AUTH_TOKEN),
+        { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
+      const signed = await crypto.subtle.sign("HMAC", key, encoder.encode(canonical));
+      const callback = await handler!(new Request(callbackUrl, {
+        method: "POST",
+        headers: { "X-Twilio-Signature": btoa(String.fromCharCode(...new Uint8Array(signed))) },
+        body: new URLSearchParams(fields),
+      }));
+      assertEquals(callback.status, 200);
+      await callback.body?.cancel();
+      assertEquals(persistedDeliveryState, "DELIVERED");
+      assertEquals(providerCalls, expectedProviderCalls);
+    }
   } finally {
     globalThis.fetch = originalFetch;
     Reflect.set(Deno, "serve", originalServe);

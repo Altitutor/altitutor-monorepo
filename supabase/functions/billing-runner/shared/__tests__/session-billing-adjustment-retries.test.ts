@@ -39,6 +39,11 @@ function retryFixture() {
     line_kind: 'session_charge',
     is_fee: false,
   };
+  const session = {
+    id: 'session-1', subject_id: 'subject-1', class_id: null, billing_type: 'CLASS',
+    start_at: '2030-05-02T06:00:00.000Z', end_at: '2030-05-02T07:00:00.000Z',
+  };
+  const charge = { amountCents: 9000, currency: 'AUD' };
   const state = {
     adjustment,
     adjustments: [adjustment],
@@ -76,6 +81,17 @@ function retryFixture() {
     paginatedLines: false,
     stripePageCursors: [] as Array<string | undefined>,
     persistedCharge: false,
+    reviewedAutomaticCharge: false,
+    changeRouteOnItems: false,
+    changeRouteAfterFinalization: false,
+    loseFinalizationResponse: false,
+    chargeRef: null as string | null,
+    providerCharge: null as Stripe.Invoice | null,
+    finalizations: 0,
+    deletedDrafts: 0,
+    invoiceCreates: 0,
+    chargeLines: [] as Record<string, unknown>[],
+    chargeReceipt: false,
     failCompletion: false,
     notify: false,
   };
@@ -98,6 +114,15 @@ function retryFixture() {
         row.reason_note = args.p_reason_note;
         return Promise.resolve({ data: state.obligationCurrent ? row.id : null, error: null });
       }
+      if (name === 'reserve_invoice_sessions') {
+        expect(args.p_operation_id).toBe(adjustment.id);
+        return Promise.resolve({ data: true, error: null });
+      }
+      if (name === 'settle_runner_invoice_reservations') {
+        expect(args.p_stripe_invoice_id).toBe(state.chargeRef);
+        state.chargeRef = null;
+        return Promise.resolve({ data: 1, error: null });
+      }
       if (name === 'get_admin_agent_billing_dispatch') {
         state.routeReads++;
         if (state.routeChanged) return Promise.resolve({
@@ -110,8 +135,11 @@ function retryFixture() {
             studentId: invoice.student_id,
             studentEmail: 'fictional@example.test',
             parentEmails: [],
-            billing: state.notify ? { invoice_email_to_student: true } : null,
-            credit: state.reviewedCredit,
+            billing: state.reviewedAutomaticCharge ? {
+              stripe_customer_id: 'cus_reviewed', auto_bill_enabled: true, invoice_email_to_student: false,
+              invoice_email_to_parents: false, payment_methods: [{ stripe_payment_method_id: 'pm_reviewed', card_country: 'AU' }],
+            } : state.notify ? { invoice_email_to_student: true } : null,
+            ...(state.reviewedAutomaticCharge ? { session, charge } : { credit: state.reviewedCredit }),
           },
         });
       }
@@ -125,6 +153,8 @@ function retryFixture() {
       let single = false;
       const filters: Array<[string, unknown]> = [];
       let patch: Record<string, unknown> | undefined;
+      let deleted = false;
+      let inserted = false;
       const builder = {
         select: (_columns?: string) => builder,
         limit: (_count: number) => builder,
@@ -147,6 +177,14 @@ function retryFixture() {
         },
         update: (value: Record<string, unknown>) => {
           patch = value;
+          return builder;
+        },
+        delete: () => {
+          deleted = true;
+          return builder;
+        },
+        insert: () => {
+          inserted = true;
           return builder;
         },
         upsert: (value: Record<string, unknown>) => {
@@ -189,11 +227,27 @@ function retryFixture() {
             }
             state.credits.push(structuredClone(patch));
           }
+          if (table === 'invoice_session_reservations') {
+            if (deleted) state.chargeRef = null;
+            if (patch) state.chargeRef = String(patch.stripe_invoice_id);
+            const reservation = state.chargeRef ? { stripe_invoice_id: state.chargeRef, sessions_students_id: 'ss-1' } : null;
+            return Promise.resolve(resolve({ data: single ? reservation : reservation ? [reservation] : [], error: null }));
+          }
+          if (table === 'invoice_items' && patch && state.reviewedAutomaticCharge) {
+            state.chargeLines.push(...structuredClone(patch as unknown as Record<string, unknown>[]));
+          }
+          if (table === 'invoices' && inserted) state.chargeReceipt = true;
           const rows = table === 'invoice_items'
             ? (filters.some(([column]) => column === 'billing_adjustment_id')
               ? (state.persistedCharge ? [{ id: 'issued-line' }] : []) : [line, ...state.feeLines])
             : table === 'invoices'
-            ? [invoice]
+            ? (!state.reviewedAutomaticCharge || state.chargeReceipt ? [invoice] : [])
+            : table === 'sessions_students' && state.reviewedAutomaticCharge
+            ? [{ id: 'ss-1', student_id: invoice.student_id, session_id: session.id }]
+            : table === 'sessions' && state.reviewedAutomaticCharge
+            ? [session]
+            : table === 'subjects' && state.reviewedAutomaticCharge
+            ? [{ id: session.subject_id, name: 'Fictional Subject' }]
             : table === 'session_billing_adjustments'
             ? selectedAdjustments
             : [];
@@ -205,7 +259,31 @@ function retryFixture() {
   } as unknown as SupabaseClient;
   const stripe = {
     invoices: {
-      retrieve: () => Promise.resolve(state.providerInvoice),
+      retrieve: () => Promise.resolve(state.reviewedAutomaticCharge ? state.providerCharge : state.providerInvoice),
+      create: (params: Stripe.InvoiceCreateParams) => {
+        state.invoiceCreates++;
+        expect(params.auto_advance).toBe(false);
+        expect(params.default_payment_method).toBe('pm_reviewed');
+        state.providerCharge = {
+          id: 'in_synthetic_charge', status: 'draft', customer: 'cus_reviewed',
+          collection_method: 'charge_automatically', lines: { data: [], has_more: false },
+        } as unknown as Stripe.Invoice;
+        return Promise.resolve(state.providerCharge);
+      },
+      finalizeInvoice: (_id: string, params: Stripe.InvoiceFinalizeInvoiceParams) => {
+        state.finalizations++;
+        expect(params.auto_advance).toBe(true);
+        state.providerCharge!.status = 'paid';
+        if (state.changeRouteAfterFinalization) state.routeChanged = true;
+        return state.loseFinalizationResponse
+          ? Promise.reject(state.error) : Promise.resolve(state.providerCharge);
+      },
+      del: () => {
+        expect(state.providerCharge?.status).toBe('draft');
+        state.deletedDrafts++;
+        state.providerCharge = null;
+        return Promise.resolve();
+      },
       listLineItems: (_invoice: string, params?: Stripe.InvoiceListLineItemsParams) => {
         state.stripePageCursors.push(params?.starting_after);
         if (state.paginatedLines && !params?.starting_after) {
@@ -217,6 +295,16 @@ function retryFixture() {
             id: 'il_fee', invoice_item: line.stripe_invoice_item_id, amount: state.providerFeeAmount, currency: 'aud',
           })),
         ], has_more: false });
+      },
+    },
+    invoiceItems: {
+      create: (params: Stripe.InvoiceItemCreateParams) => {
+        state.providerCharge!.lines.data.push({
+          id: 'il_synthetic_charge', invoice_item: 'ii_synthetic_charge', amount: params.amount,
+          currency: 'aud', description: params.description, metadata: params.metadata,
+        } as Stripe.InvoiceLineItem);
+        if (state.changeRouteOnItems) state.routeChanged = true;
+        return Promise.resolve({ id: 'ii_synthetic_charge' });
       },
     },
     creditNotes: {
@@ -252,6 +340,14 @@ function retryFixture() {
   } as unknown as Stripe;
   return {
     state,
+    useReviewedAutomaticCharge: () => {
+      state.reviewedAutomaticCharge = true;
+      adjustment.kind = 'session_charge';
+      adjustment.admin_agent_billing_review = {
+        student: invoice.student_id, customerId: 'cus_reviewed',
+        price: { charge, session: { id: session.id, startAt: session.start_at } },
+      };
+    },
     run: () =>
       processSessionBillingAdjustments({
         supabase,
@@ -395,6 +491,40 @@ describe('durable session credit retries', () => {
     expect(state.credits).toHaveLength(1);
     expect((await run()).claimed).toBe(0);
     expect(state.calls).toHaveLength(1);
+  });
+
+  it('rechecks the approved card after attaching items to the paused draft', async () => {
+    const { state, run, useReviewedAutomaticCharge } = retryFixture();
+    useReviewedAutomaticCharge();
+    state.changeRouteOnItems = true;
+    expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+    expect(state.routeReads).toBe(2);
+    expect(state.finalizations).toBe(0);
+    expect(state.deletedDrafts).toBe(1);
+    expect(state.adjustment.status).toBe('failed');
+    expect(state.adjustment.last_error).toBe('Payment or invoice recipients changed after approval.');
+  });
+
+  it('recovers a finalized automatic invoice after acknowledgement loss and route drift', async () => {
+    const { state, run, useReviewedAutomaticCharge } = retryFixture();
+    useReviewedAutomaticCharge();
+    state.loseFinalizationResponse = true;
+    state.changeRouteAfterFinalization = true;
+    expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+    expect(state.adjustment.status).toBe('retryable');
+    expect(state.chargeRef).toBe('in_synthetic_charge');
+    expect(state.providerCharge?.status).toBe('paid');
+    expect(await run()).toEqual({ claimed: 1, succeeded: 1, failed: 0 });
+    expect(state.routeReads).toBe(2);
+    expect(state.finalizations).toBe(1);
+    expect(state.invoiceCreates).toBe(1);
+    expect(state.deletedDrafts).toBe(0);
+    expect(state.chargeReceipt).toBe(true);
+    expect(state.chargeLines).toMatchObject([{
+      billing_adjustment_id: 'adjustment-1', amount_cents: 9000, sessions_students_id: 'ss-1',
+      stripe_invoice_item_id: 'ii_synthetic_charge', invoice_id: 'invoice-1',
+    }]);
+    expect(state.chargeRef).toBeNull();
   });
 
   it('recovers the issued invoice from its durable line after a completion write failure', async () => {

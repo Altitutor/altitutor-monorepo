@@ -177,3 +177,33 @@ it('compares the previous and reviewed Class label and Subject', async () => {
     before: { chips: [before] }, after: { chips: [after] },
   });
 });
+
+it('links all original and replacement Sessions after an absence batch with no adjustments', async () => {
+  const first = 'a5320000-0000-4000-8000-000000000630';
+  const second = 'a5320000-0000-4000-8000-000000000631';
+  const replacement = 'a5320000-0000-4000-8000-000000000632';
+  const data = [{
+    id: first, message_id: 'student-absence', tool_name: 'log_admin_student_absence',
+    state: 'applied', expires_at: new Date().toISOString(),
+    properties: {}, previous_values: {}, skill_revision_ids: [],
+    domain_review: { affectedSessions: [{
+      session: first, start_at: '2030-01-10T03:00:00Z',
+      replacementSession: replacement, replacement_start_at: '2030-01-11T03:00:00Z',
+    }, {
+      session: second, start_at: '2030-01-12T03:00:00Z',
+      replacementSession: null, replacement_start_at: null,
+    }] },
+    domain_result: { billing: 'Saved. No invoice adjustment required.', billingAdjustmentIds: [] },
+  }];
+  const client = {
+    from: () => ({ select: () => ({ eq: () => ({ order: () => ({ limit: async () => ({ data }) }) }) }) }),
+  } as unknown as Parameters<typeof getAgentWriteProposals>[0];
+  const [proposal] = await getAgentWriteProposals(client, first);
+  expect(proposal.relatedSessions).toEqual([
+    { href: '/sessions/' + first, label: expect.stringContaining('Original Session') },
+    { href: '/sessions/' + replacement, label: expect.stringContaining('Replacement Session') },
+    { href: '/sessions/' + second, label: expect.stringContaining('Original Session') },
+  ]);
+  expect(proposal.receipt).toBe('Saved. No invoice adjustment required.');
+  expect(proposal.billingAdjustments).toEqual([]);
+});

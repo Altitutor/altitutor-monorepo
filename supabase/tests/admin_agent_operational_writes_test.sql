@@ -185,9 +185,28 @@ select ok(pg_temp.propose('session add student','add_admin_session_student',(sel
   jsonb_build_object('person_id',(select result_id from public.admin_agent_write_proposals where thread_id=md5('student create')::uuid))) is not null,
   'prepare a Student Session assignment');
 select is(pg_temp.decide('session add student'),'applied','add the Student to one Session');
+select throws_ok($$select pg_temp.propose('Class with Check-in role','add_admin_session_staff',
+  'a5320000-0000-4000-8000-000000000002',
+  '{"person_id":"a5320000-0000-4000-8000-000000000001","role":"CHECK_IN_RECEIVER"}')$$,
+  'PT422','Choose a Staff role for this Session type in Session Details at /sessions/a5320000-0000-4000-8000-000000000002.',
+  'reject a Check-in role on a regular Class Session before proposal');
+select throws_ok($$select pg_temp.propose('Check-in with Class role','add_admin_session_staff',
+  'a5320000-0000-4000-8000-000000000600',
+  '{"person_id":"a5320000-0000-4000-8000-000000000001","role":"MAIN_TUTOR"}')$$,
+  'PT422','Choose a Staff role for this Session type in Session Details at /sessions/a5320000-0000-4000-8000-000000000600.',
+  'reject a regular Class role on a Check-in Session before proposal');
 select ok(pg_temp.propose('session add staff','add_admin_session_staff',(select id from roster_case),
-  '{"person_id":"a5320000-0000-4000-8000-000000000001","role":"MAIN_TUTOR"}') is not null,'prepare the selected Staff role');
+  '{"person_id":"a5320000-0000-4000-8000-000000000001","role":"CHECK_IN_HOST"}') is not null,'prepare the selected Check-in Staff role');
 select is(pg_temp.decide('session add staff'),'applied','add the Staff member to one Session');
+insert into public.sessions(id,type,start_at,end_at,status)
+values ('a5320000-0000-4000-8000-000000000952','CHECK_IN',now()+interval '43 days',
+  now()+interval '43 days 1 hour','ACTIVE');
+insert into public.sessions_staff(session_id,staff_id,type) values ('a5320000-0000-4000-8000-000000000952',
+  'a5320000-0000-4000-8000-000000000001','CHECK_IN_RECEIVER');
+select throws_ok($$select pg_temp.propose('Check-in role reclassified','change_admin_session',
+  'a5320000-0000-4000-8000-000000000952','{"session":{"type":"ADMIN_MEETING"},"send_automated_texts":false}')$$,
+  'PT422','The staffing roles depend on the Session type. Review them in Session Details at /sessions/a5320000-0000-4000-8000-000000000952.',
+  'hold a type conversion that would silently inherit Check-in staffing roles');
 select ok(pg_temp.propose('session edit','change_admin_session',(select id from roster_case),
   jsonb_build_object('send_automated_texts',false,'session',jsonb_build_object('end_at',now()+interval '5 days 2 hours'))) is not null,'prepare the selected Session time change');
 select is(pg_temp.decide('session edit'),'applied','update only the reviewed Session fields');
@@ -2355,6 +2374,26 @@ select ok(pg_temp.propose('distinct recurring Class','create_admin_class',null,
   jsonb_build_object('schedule',(select jsonb_set(jsonb_set(value,'{recurring_rows,1,start_time}','"16:00"'),
     '{recurring_rows,1,end_time}','"17:00"') || '{"class_id":"a5320000-0000-4000-8000-000000000614"}'::jsonb
     from duplicate_class_recurrence))) is not null,'the first matching start and weekdays do not hide different later slots');
+
+reset role;
+insert into public.messages(id,conversation_id,direction,body,status,scheduled_at,to_number_e164)
+values ('a5320000-0000-4000-8000-000000000951','a5320000-0000-4000-8000-000000000164','OUTBOUND',
+  'Fictional ordinary scheduled text','SCHEDULED',now()-interval '1 minute','+61491570198');
+set local role service_role;
+set local request.jwt.claims = '{"role":"service_role"}';
+select is(public.record_scheduled_sms_status(
+  'a5320000-0000-4000-8000-000000000951','SMordinaryaccepted','DELIVERED'),false,
+  'a callback cannot acquire an unclaimed ordinary scheduled attempt');
+update public.messages set status='AMBIGUOUS' where id='a5320000-0000-4000-8000-000000000951';
+select is(public.record_scheduled_sms_status(
+  'a5320000-0000-4000-8000-000000000951','SMordinaryaccepted','DELIVERED'),true,
+  'a signed callback can reconcile an ordinary scheduled attempt with no acknowledgement SID');
+select is(public.record_scheduled_sms_status(
+  'a5320000-0000-4000-8000-000000000951','SMordinaryaccepted','SENDING'),true,
+  'a late acknowledgement uses the same provider SID');
+select is((select status from public.messages where id='a5320000-0000-4000-8000-000000000951'),
+  'DELIVERED','a late acknowledgement preserves the scheduled delivery outcome');
+reset role;
 
 select * from finish();
 rollback;

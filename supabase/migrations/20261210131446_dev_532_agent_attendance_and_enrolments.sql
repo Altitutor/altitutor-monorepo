@@ -568,6 +568,9 @@ begin
     raise exception 'Payment or invoice recipients changed after approval. Review the adjustment before retrying.' using errcode='PT409';
   end if;
   if adjustment.kind='session_charge' then
+    if not public.session_student_is_chargeable(assignment.id) then
+      raise exception 'The reviewed Session is no longer chargeable. Review the adjustment before retrying.' using errcode='PT409';
+    end if;
     if route#>>'{billing,stripe_customer_id}' is null OR (route#>>'{billing,stripe_customer_id}')
         is distinct from adjustment.admin_agent_billing_review->>'customerId' then
       raise exception 'The billing customer changed after approval. Review the adjustment before retrying.' using errcode='PT409';

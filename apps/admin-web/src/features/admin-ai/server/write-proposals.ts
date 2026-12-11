@@ -190,6 +190,7 @@ export interface WriteProposal {
   failure: string | null;
   href?: string;
   receipt?: string;
+  relatedSessions?: { href: string; label: string }[];
   billingAdjustments?: { id: string; label: string; status: string; href?: string; linkText?: string; needsReview?: true }[];
   skills?: { id: string; href: string; title: string; revision: number; currentlyPublished?: boolean }[];
   changes: { key: string; label: string; before: WriteValue | null; after: WriteValue }[];
@@ -200,6 +201,13 @@ const staffReplacement = z.object({
   start_at: z.string(),
   replacementStaffId: z.guid(),
 });
+
+const studentAbsenceSessions = z.array(z.object({
+  session: z.guid(),
+  start_at: z.string(),
+  replacementSession: z.guid().nullable(),
+  replacement_start_at: z.string().nullable(),
+}));
 
 const skillCitation = z.object({ id: z.guid(), title: z.string(), revision: z.int(), documentId: z.guid() });
 
@@ -305,6 +313,16 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
         after: await value('replacement_staff_id', replacementStaffId),
       }))));
     }
+    const absenceSessions = row.tool_name === 'log_admin_student_absence'
+      ? studentAbsenceSessions.safeParse(review?.affectedSessions).data
+      : undefined;
+    const relatedSessions = absenceSessions?.flatMap((entry) => [
+      { href: '/sessions/' + entry.session, label: 'Original Session · ' + formatWriteDate('start_at', entry.start_at) },
+      ...(entry.replacementSession && entry.replacement_start_at ? [{
+        href: '/sessions/' + entry.replacementSession,
+        label: 'Replacement Session · ' + formatWriteDate('start_at', entry.replacement_start_at),
+      }] : []),
+    ]);
     const title = review?.title ?? properties.title ?? properties.name;
     const href = result?.href ?? review?.href;
     const savedAdjustments = receiptAdjustmentIds(result);
@@ -357,6 +375,7 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
       noun,
       href: typeof href === 'string' && /^\/(?:files|classes|sessions|students|parents|staff)\/[a-z0-9/#?=&-]+$/i.test(href) ? href : undefined,
       receipt: typeof status === 'string' ? status : undefined,
+      relatedSessions,
       billingAdjustments,
       skills: row.skill_revision_ids.flatMap((id) => {
         const current = skills.get(id);

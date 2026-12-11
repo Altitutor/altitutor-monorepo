@@ -139,6 +139,10 @@ async function handleTwilio(
   const staffRetry = message.staff_retry_provider === "TWILIO";
   const immediateStaffSend = !message.scheduled_at && (staffRequest || Boolean(message.created_by_staff_id));
   const reviewedAgentDraft = !staffRetry && Boolean(message.admin_agent_draft_recipient);
+  const ordinaryScheduledText = !staffRetry && !reviewedAgentDraft && Boolean(message.scheduled_at);
+  const callback = staffRetry ? { parameter: "staffRetryId", rpc: "record_staff_sms_retry_status" } :
+    reviewedAgentDraft ? { parameter: "agentSmsId", rpc: "record_admin_agent_sms_status" } :
+    ordinaryScheduledText ? { parameter: "scheduledSmsId", rpc: "record_scheduled_sms_status" } : null;
   const destination = staffRetry || reviewedAgentDraft ? message.to_number_e164 : contact?.phone_e164;
 
   if (!destination) {
@@ -177,9 +181,8 @@ async function handleTwilio(
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
   const defaultCallback = new URL("/functions/v1/twilio-status", supabaseUrl);
   const callbackOverride = Deno.env.get("TWILIO_PUBLIC_URL_STATUS") || Deno.env.get("TWILIO_PUBLIC_URL");
-  const statusCallback = new URL(((staffRetry || reviewedAgentDraft) && callbackOverride) || defaultCallback.href);
-  if (staffRetry) statusCallback.searchParams.set("staffRetryId", messageId);
-  if (reviewedAgentDraft) statusCallback.searchParams.set("agentSmsId", messageId);
+  const statusCallback = new URL((callback && callbackOverride) || defaultCallback.href);
+  if (callback) statusCallback.searchParams.set(callback.parameter, messageId);
 
   try {
     const tw = await callTwilioSend(
@@ -189,9 +192,8 @@ async function handleTwilio(
     );
     const reportedSender = typeof tw.from === "string" ? tw.from : null;
     const serviceSid = typeof tw.messaging_service_sid === "string" ? tw.messaging_service_sid : ownedNumber.messaging_service_sid;
-    if (staffRetry || reviewedAgentDraft) {
-      const { data: recorded, error } = await supabase.rpc(
-        staffRetry ? "record_staff_sms_retry_status" : "record_admin_agent_sms_status", {
+    if (callback) {
+      const { data: recorded, error } = await supabase.rpc(callback.rpc, {
         p_message_id: messageId, p_sid: tw.sid, p_status: "SENDING",
         p_from: reportedSender, p_messaging_service_sid: serviceSid,
       });

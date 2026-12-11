@@ -51261,6 +51261,18 @@ export type Database = {
         }
         Returns: string
       }
+      record_scheduled_sms_status: {
+        Args: {
+          p_error_code?: number
+          p_error_message?: string
+          p_from?: string
+          p_message_id: string
+          p_messaging_service_sid?: string
+          p_sid: string
+          p_status: string
+        }
+        Returns: boolean
+      }
       record_staff_sms_retry_status: {
         Args: {
           p_error_code?: number
