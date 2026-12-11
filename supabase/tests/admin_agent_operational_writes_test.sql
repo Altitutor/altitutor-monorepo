@@ -2773,6 +2773,14 @@ select is((select count(*) from public.vtutor_ucat_student_progress_summary wher
 reset role;
 
 -- A credit reversal can be persisted after its adjustment succeeded.
+-- Reuse the invoice fixture as an absent, waived booking for the
+-- equivalent-credit case. Its earlier recorded attendance must be cleared.
+update public.sessions_students
+set planned_absence=true,absence_billing_treatment='credit',is_credited=true
+where id='a5320000-0000-4000-8000-000000000193';
+update public.tutor_logs_student_attendance set attended=false
+where tutor_log_id='a5320000-0000-4000-8000-000000000197'
+  and student_id='a5320000-0000-4000-8000-000000000190';
 insert into public.session_billing_adjustments(id,sessions_students_id,kind,status,source_invoice_item_id,
   amount_cents,currency,reason_category,idempotency_key)
 values (md5('dev532-reversed-dependency')::uuid,'a5320000-0000-4000-8000-000000000193','credit_note',
@@ -2931,6 +2939,61 @@ insert into public.credit_notes (invoice_id,stripe_credit_note_id,amount_cents,c
 values (md5('dev532-successor-invoice')::uuid,'cn_dev532_successor_credit',7100,'AUD','issued',md5('dev532-successor-line')::uuid);
 select is(public.get_session_billing_credit_dispatch(md5('dev532-successor-replacement')::uuid)#>>'{credits,0,creditNoteId}',
   'cn_dev532_successor_credit','a sufficient provider credit for the current line releases the replacement');
+
+-- The completed credit is valid while its booking remains waived. Native
+-- attendance can subsequently restore the charge without voiding that credit.
+update public.session_billing_adjustments
+set status='succeeded',source_invoice_item_id=md5('dev532-successor-line')::uuid,amount_cents=7100
+where id=md5('dev532-superseded-earlier-credit')::uuid;
+update public.credit_notes set billing_adjustment_id=md5('dev532-superseded-earlier-credit')::uuid
+where stripe_credit_note_id='cn_dev532_successor_credit';
+select is(public.session_billing_credit_prerequisite_hold(md5('dev532-successor-replacement')::uuid),
+  null::text,'a completed issued credit authorizes the replacement while the original remains waived');
+insert into public.sessions_staff(session_id,staff_id,type)
+values (md5('dev532-successor-original-session')::uuid,'00000000-0000-0000-0000-000000000010','MAIN_TUTOR');
+insert into public.tutor_logs(id,session_id,created_by,logged_for_staff_id,session_type)
+values (md5('dev532-successor-original-log')::uuid,md5('dev532-successor-original-session')::uuid,
+  '00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000010','CLASS');
+insert into public.tutor_logs_student_attendance(tutor_log_id,student_id,attended,was_trial,created_by)
+values (md5('dev532-successor-original-log')::uuid,'a5320000-0000-4000-8000-000000000960',true,false,
+  '00000000-0000-0000-0000-000000000001');
+select ok(exists (select 1 from public.session_billing_adjustments where kind='restoration_charge' and status='pending'
+  and sessions_students_id=md5('dev532-successor-original-booking')::uuid),
+  'native attendance queues restoration while the earlier credit remains issued');
+select is((select status::text from public.credit_notes where stripe_credit_note_id='cn_dev532_successor_credit'),
+  'issued','native attendance preserves the completed credit instrument');
+select ok(public.get_session_billing_credit_dispatch(md5('dev532-successor-replacement')::uuid)->>'hold'
+  like 'The original booking is payable again despite its earlier credit.%','deferred finalization sees the changed obligation');
+select is(public.get_session_billing_credit_dispatch(md5('dev532-successor-replacement')::uuid)->'credits',
+  '[]'::jsonb,'the old issued credit is excluded from the current collection evidence');
+select is((select count(*) from private.claim_session_billing_adjustments_matching(1,
+  array[md5('dev532-successor-replacement')::uuid])),0::bigint,'a completed old credit cannot release the replacement claim');
+update public.session_billing_adjustments
+set status='processing',admin_agent_billing_review='{}'
+where id=md5('dev532-successor-replacement')::uuid;
+select throws_ok($$select public.get_admin_agent_billing_dispatch(md5('dev532-successor-replacement')::uuid)$$,
+  'PT409','The original booking is payable again despite its earlier credit. Review Billing Adjustments before collecting the replacement charge.',
+  'reviewed collection also blocks on the restored original charge');
+
+insert into public.invoices(id,student_id,stripe_invoice_id,invoice_date,amount_due_cents,amount_paid_cents,currency,status)
+values (md5('dev532-issued-restoration')::uuid,'a5320000-0000-4000-8000-000000000960',
+  'in_dev532_issued_restoration',current_date,7100,7100,'AUD','paid');
+insert into public.invoice_items(id,invoice_id,sessions_students_id,stripe_invoice_item_id,amount_cents,
+  description,is_fee,is_subsidy,line_kind,session_id,student_id,restores_credit_note_id)
+select md5('dev532-issued-restoration-line')::uuid,md5('dev532-issued-restoration')::uuid,
+  md5('dev532-successor-original-booking')::uuid,'ii_dev532_issued_restoration',7100,'Fictional restoration',
+  false,false,'restoration_charge',md5('dev532-successor-original-session')::uuid,
+  'a5320000-0000-4000-8000-000000000960',credit.id
+from public.credit_notes credit where credit.stripe_credit_note_id='cn_dev532_successor_credit';
+update public.session_billing_adjustments set status='succeeded'
+where sessions_students_id=md5('dev532-successor-original-booking')::uuid and kind='restoration_charge';
+select ok(public.get_session_billing_credit_dispatch(md5('dev532-successor-replacement')::uuid)->>'hold'
+  like 'The original booking is payable again despite its earlier credit.%','deferred finalization still holds after issuance of the restoration');
+select throws_ok($$select public.get_admin_agent_billing_dispatch(md5('dev532-successor-replacement')::uuid)$$,
+  'PT409','The original booking is payable again despite its earlier credit. Review Billing Adjustments before collecting the replacement charge.',
+  'reviewed collection still holds after issuance of the restoration');
+select is((select status::text from public.credit_notes where stripe_credit_note_id='cn_dev532_successor_credit'),
+  'issued','the old provider credit remains in financial history after restoration');
 
 set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}';
 set local role authenticated;

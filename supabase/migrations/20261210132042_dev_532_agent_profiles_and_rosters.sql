@@ -69,8 +69,19 @@ begin
       raise exception 'Check the profile phone number.' using errcode = 'PT422';
     end if;
     fields := fields || jsonb_build_object(phone_key, normalized_phone);
+    if p_lock then
+      perform 1 from public.contacts contact
+      where contact.phone_e164=normalized_phone OR (
+        fields->phone_key is distinct from current_record->phone_key AND (
+          (target_table='parents' and contact.parent_id=p_id)
+          OR (target_table='students' and contact.student_id=p_id)
+          OR (target_table='staff' and contact.staff_id=p_id)
+        )
+      )
+      order by contact.id for no key update;
+    end if;
     if normalized_phone is not null then
-      select * into phone_contact from public.contacts c where c.phone_e164=normalized_phone for share;
+      select * into phone_contact from public.contacts c where c.phone_e164=normalized_phone;
       if found and phone_contact.retired_at is not null then
         raise exception 'This phone is reserved by a retired Messages contact. Review it in Messages.' using errcode='PT422';
       end if;
@@ -116,7 +127,7 @@ begin
         where (target_table='parents' and c.parent_id=p_id)
           or (target_table='students' and c.student_id=p_id)
           or (target_table='staff' and c.staff_id=p_id)
-        order by c.id for share
+        order by c.id
       ) locked;
     end if;
     select jsonb_object_agg(key, current_record->key) into reviewed_before from jsonb_object_keys(fields) key;

@@ -1213,9 +1213,9 @@ begin
       end if;
     end if;
 
-    perform 1 from public.tutor_logs where session_id in (source.id,replacement.id) order by id for update;
+    perform 1 from public.tutor_logs where session_id in (source.id,replacement.id) order by id for update nowait;
     perform 1 from public.tutor_logs_student_attendance a join public.tutor_logs tl on tl.id=a.tutor_log_id
-      where tl.session_id=replacement.id and a.student_id=student.id order by a.id for share of a;
+      where tl.session_id=replacement.id and a.student_id=student.id order by a.id for share of a nowait;
     select coalesce(bool_or(a.attended),false),coalesce(bool_or(a.was_trial),false),
       coalesce(jsonb_agg(jsonb_build_object('record',a.id,'attended',a.attended,'wasTrial',a.was_trial) order by a.id),'[]')
       into replacement_attended,replacement_trial,replacement_attendance
@@ -1224,7 +1224,7 @@ begin
     replacement_is_chargeable := public.session_billing_obligation_is_chargeable(replacement.id is not null,
       replacement.billing_type,student.status='TRIAL',replacement_trial,replacement_attended,false,null);
     perform 1 from public.tutor_logs_student_attendance a join public.tutor_logs tl on tl.id = a.tutor_log_id
-      where tl.session_id = source.id and a.student_id = student.id order by a.id for share of a;
+      where tl.session_id = source.id and a.student_id = student.id order by a.id for share of a nowait;
     select coalesce(bool_or(a.attended), false), coalesce(bool_or(a.was_trial), false),
       coalesce(jsonb_agg(jsonb_build_object('record',a.id,'attended',a.attended,'wasTrial',a.was_trial) order by a.id),'[]')
       into attended, trial_attendance, original_attendance
@@ -1275,6 +1275,8 @@ begin
     'reasonCategory',case p_properties->>'notice'
       when 'extended' then 'extended_absence' when 'late' then 'admin_discretion' else 'approved_absence' end,
     'attendanceDecision', 'Log a planned absence. Recorded attendance continues to govern billing.');
+exception when lock_not_available then
+  raise exception 'Session attendance is being updated. Refresh Session Details and request a fresh absence review.' using errcode='PT409';
 end;
 $$;
 revoke all on function private.admin_agent_student_absence_review(uuid,jsonb) from public, anon, authenticated, service_role;
@@ -1384,28 +1386,30 @@ revoke all on function private.apply_admin_agent_attendance(text,uuid,jsonb,json
 CREATE FUNCTION private.session_billing_credit_prerequisites(p_adjustment uuid)
 RETURNS TABLE(dependency_id uuid, dependency_ready boolean, provider_credit jsonb, hold text)
 LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $$
-  SELECT dependency.id, dependency.status IN ('succeeded','superseded'), issued.provider_credit,
+  SELECT dependency.id, dependency.status IN ('succeeded','superseded'),
+    CASE WHEN live_source.payable THEN NULL ELSE issued.provider_credit END,
     CASE
       WHEN dependency.status='failed' THEN 'Held. A required billing adjustment needs reconciliation.'
+      WHEN live_source.payable THEN CASE WHEN dependency.status='superseded' THEN
+        'The original booking remains payable after its required credit was superseded. Review Billing Adjustments before collecting the replacement charge.'
+        ELSE 'The original booking is payable again despite its earlier credit. Review Billing Adjustments before collecting the replacement charge.' END
       WHEN issued.provider_credit IS NOT NULL THEN NULL
       WHEN EXISTS (
         SELECT 1 FROM public.credit_notes credit
         WHERE credit.billing_adjustment_id=dependency.id
           AND (credit.status='void' OR credit.voided_at IS NOT NULL)
       ) THEN 'A required credit was voided. Review Billing Adjustments before collecting the replacement charge.'
-      WHEN dependency.status='superseded' AND (live_source.item).id IS NOT NULL THEN
-        CASE WHEN public.session_student_is_chargeable(dependency.sessions_students_id) THEN
-          'The original booking remains payable after its required credit was superseded. Review Billing Adjustments before collecting the replacement charge.'
-        ELSE 'The current original charge still requires credit. Review Billing Adjustments before collecting the replacement charge.' END
+      WHEN (live_source.item).id IS NOT NULL THEN
+        'The current original charge still requires credit. Review Billing Adjustments before collecting the replacement charge.'
     END
   FROM public.session_billing_adjustments adjustment
   JOIN public.session_billing_adjustments dependency
     ON dependency.id IN (adjustment.depends_on_adjustment_id, adjustment.additional_dependency_id)
   LEFT JOIN LATERAL (
-    SELECT line AS item, invoice.currency
+    SELECT line AS item, invoice.currency, public.session_student_is_chargeable(dependency.sessions_students_id) AS payable
     FROM public.invoice_items line
     JOIN public.invoices invoice ON invoice.id=line.invoice_id
-    WHERE dependency.status='superseded' AND line.sessions_students_id=dependency.sessions_students_id
+    WHERE dependency.status IN ('succeeded','superseded') AND line.sessions_students_id=dependency.sessions_students_id
       AND line.line_kind IN ('session_charge','restoration_charge') AND NOT line.is_fee AND NOT line.is_subsidy
       AND line.amount_cents>0 AND line.deleted_at IS NULL
       AND invoice.deleted_at IS NULL AND invoice.status IN ('draft','open','paid')
@@ -1416,7 +1420,7 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $$
     SELECT jsonb_build_object('creditNoteId',credit.stripe_credit_note_id,'invoiceId',invoice.stripe_invoice_id,
       'amountCents',credit.amount_cents,'currency',lower(credit.currency)) provider_credit
     FROM public.credit_notes credit JOIN public.invoices invoice ON invoice.id=credit.invoice_id
-    WHERE credit.status='issued' AND credit.voided_at IS NULL AND (
+    WHERE live_source.payable IS DISTINCT FROM true AND credit.status='issued' AND credit.voided_at IS NULL AND (
       ((live_source.item).id IS NULL OR (live_source.item).id=dependency.source_invoice_item_id)
         AND credit.billing_adjustment_id=dependency.id
       OR credit.source_invoice_item_id=coalesce((live_source.item).id,dependency.source_invoice_item_id)

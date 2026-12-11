@@ -9,6 +9,18 @@ declare
   agent_write boolean := coalesce(current_setting('app.admin_agent_write',true)='true',false);
   expected_contact_id uuid := nullif(current_setting('app.admin_agent_reviewed_phone_contact',true),'')::uuid;
 begin
+  -- Native writes hold the profile row first, then reserve the same contact
+  -- rows in the order used by Agent approvals.
+  perform 1 from public.contacts contact
+  where contact.phone_e164=p_phone OR (
+    p_phone_changed AND (
+      (p_kind='STUDENT' and contact.student_id=p_id)
+      OR (p_kind='PARENT' and contact.parent_id=p_id)
+      OR (p_kind='STAFF' and contact.staff_id=p_id)
+    )
+  )
+  order by contact.id for no key update;
+
   if p_phone_changed then
     update public.contacts
     set student_id = case when p_kind = 'STUDENT' then null else student_id end,
