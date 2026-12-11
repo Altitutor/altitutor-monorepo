@@ -57,6 +57,8 @@ export function useAssignStaffData({
         room: string | null;
         subject_id: string | null;
         level: string | null;
+        long_name: string | null;
+        short_name: string | null;
       }
       
       interface RPCSubject {
@@ -115,6 +117,8 @@ export function useAssignStaffData({
         room: c.room,
         level: c.level,
         subject_id: c.subject_id,
+        long_name: c.long_name,
+        short_name: c.short_name,
         created_at: null,
         updated_at: null,
         created_by: null,

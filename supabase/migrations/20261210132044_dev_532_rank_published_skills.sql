@@ -7,16 +7,14 @@ language sql stable security invoker set search_path = '' as $$
     select lower(btrim(term)) as phrase
     from unnest(p_terms[1:8]) term
     where length(btrim(term)) between 2 and 80
-  ),
-  tokens as (
-    select distinct token
+  ), phrase_words as (
+    select phrase, array_agg(distinct word order by word) as words
     from phrases cross join lateral regexp_split_to_table(phrase, '[^[:alnum:]]+') token
+    cross join lateral unnest(tsvector_to_array(to_tsvector('pg_catalog.english',token))) word
     where length(token)>=2
-    order by token
-    limit 16
+    group by phrase
   ), search_words as (
-    select distinct word
-    from tokens cross join lateral unnest(tsvector_to_array(to_tsvector('pg_catalog.english',token))) word
+    select distinct word from phrase_words cross join lateral unnest(words) word
   )
   select skill.id, skill.document_id, skill.title, skill.description, skill.document_revision, skill.approved_at
   from public.workspace_skill_revisions skill
@@ -28,10 +26,16 @@ language sql stable security invoker set search_path = '' as $$
     select count(*) terms,
       count(*) filter (where word=any(words.title) or word=any(words.description)) matches,
       count(*) filter (where word=any(words.title)) title_matches,
-      exists(select 1 from phrases where phrase=lower(btrim(skill.title))) exact_title
+      exists(select 1 from phrases where phrase=lower(btrim(skill.title))) exact_title,
+      exists(select 1 from phrase_words topic where cardinality(topic.words)>1) has_topics,
+      exists(select 1 from phrase_words topic where cardinality(topic.words)>1
+        and topic.words <@ (words.title || words.description)) full_topic
     from search_words
   ) relevance
-  where skill.revoked_at is null and (relevance.exact_title or (relevance.terms>0 and relevance.matches=relevance.terms))
+  -- Match each multiword topic as a unit. Single keywords combined in a
+  -- query must all match when the search does not supply a longer phrase.
+  where skill.revoked_at is null and (relevance.exact_title or relevance.full_topic
+    or (not relevance.has_topics and relevance.terms>0 and relevance.matches=relevance.terms))
   order by relevance.exact_title desc,
     relevance.matches desc, relevance.title_matches desc, lower(skill.title), skill.id
   limit 21 offset least(greatest(coalesce(p_offset,0),0),100000);

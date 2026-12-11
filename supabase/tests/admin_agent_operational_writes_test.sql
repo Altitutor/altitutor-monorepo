@@ -1624,6 +1624,12 @@ values (md5('dev532-unrelated-staff-skill-doc')::uuid,'Staff Lunch',
 insert into public.workspace_skill_revisions(id,document_id,document_revision,title,description,content,approved_by)
 select md5('dev532-unrelated-staff-skill')::uuid,id,1,title,'Kitchen and lunch break procedure',content,created_by
 from public.notes_documents where id=md5('dev532-unrelated-staff-skill-doc')::uuid;
+insert into public.notes_documents(id,title,content,created_by)
+values (md5('dev532-staff-absence-skill-doc')::uuid,'Staff Absence Workflow',
+  '{"type":"doc","content":[]}','00000000-0000-0000-0000-000000000001');
+insert into public.workspace_skill_revisions(id,document_id,document_revision,title,description,content,approved_by)
+select md5('dev532-staff-absence-skill')::uuid,id,1,title,'Handling sickness and roster coverage',content,created_by
+from public.notes_documents where id=md5('dev532-staff-absence-skill-doc')::uuid;
 set local role authenticated;
 select is((select id from public.search_admin_agent_published_skills(array['attendance','Fictional exact attendance replacement'],0) limit 1),
   md5('dev532-large-search-skill-170')::uuid,'the matching procedure ranks first ahead of 169 generic results');
@@ -1633,6 +1639,10 @@ select is((select count(*) from public.search_admin_agent_published_skills(array
   1::bigint,'multiword discovery requires all relevant words in title and description');
 select is((select count(*) from public.search_admin_agent_published_skills(array['Staff absence'],0)
   where id=md5('dev532-unrelated-staff-skill')::uuid),0::bigint,'one overlapping word cannot surface an unrelated published procedure');
+select is((select id from public.search_admin_agent_published_skills(array['Staff absence','tutor leave'],0) limit 1),
+  md5('dev532-staff-absence-skill')::uuid,'matching a complete phrase suffices when alternative wording is absent');
+select is((select count(*) from public.search_admin_agent_published_skills(array['Staff absence','tutor leave'],0)
+  where id=md5('dev532-unrelated-staff-skill')::uuid),0::bigint,'alternative wording still rejects unrelated partial matches');
 select is((select count(*) from public.search_admin_agent_published_skills(array['generic attendance policy 171'],0)
   where id=md5('dev532-large-search-skill-171')::uuid),0::bigint,'ranked discovery cannot surface a revoked revision');
 select is((select count(*) from public.search_admin_agent_published_skills(array['art'],0)
@@ -3150,6 +3160,76 @@ select pg_sleep(0.1);
 set local role authenticated;
 select is(pg_temp.decide('wall clock expiry'),'expired','an approval expiring within an open transaction cannot apply');
 select is((select count(*) from public.staff where last_name='Wall Clock Expiry'),0::bigint,'expired approval makes no Staff write');
+reset role;
+
+insert into public.students(id,first_name,last_name,status)
+values (md5('dev532-partial-credit-student')::uuid,'Fictional','Partial Credit Student','ACTIVE');
+insert into public.subjects(id,name)
+values (md5('dev532-partial-credit-subject')::uuid,'Fictional Partial Credit Subject');
+insert into public.classes(id,subject_id,cohort_label,day_of_week,start_time,end_time,status,session_type,session_start_date,session_end_date)
+values (md5('dev532-partial-credit-class')::uuid,md5('dev532-partial-credit-subject')::uuid,'Fictional Replacement Class',
+  1,'10:00','11:00','ACTIVE','CLASS',current_date,current_date+40);
+insert into public.sessions(id,type,subject_id,billing_type,start_at,end_at,status)
+values (md5('dev532-partial-credit-session')::uuid,'DRAFTING',md5('dev532-partial-credit-subject')::uuid,'DRAFTING',
+  now()+interval '17 days',now()+interval '17 days 1 hour','ACTIVE');
+insert into public.sessions(id,class_id,type,subject_id,billing_type,start_at,end_at,status)
+values (md5('dev532-partial-credit-replacement-session')::uuid,md5('dev532-partial-credit-class')::uuid,
+  'CLASS',md5('dev532-partial-credit-subject')::uuid,'CLASS',now()+interval '18 days',now()+interval '18 days 1 hour','ACTIVE');
+insert into public.sessions_students(id,session_id,student_id)
+values (md5('dev532-partial-credit-booking')::uuid,md5('dev532-partial-credit-session')::uuid,md5('dev532-partial-credit-student')::uuid);
+insert into public.invoices(id,student_id,stripe_invoice_id,invoice_date,amount_due_cents,amount_paid_cents,currency,status)
+values (md5('dev532-partial-credit-invoice')::uuid,md5('dev532-partial-credit-student')::uuid,'in_dev532_partial_credit',
+  current_date,7100,7100,'AUD','paid');
+insert into public.invoice_items(id,invoice_id,sessions_students_id,stripe_invoice_item_id,amount_cents,
+  description,is_subsidy,is_fee,line_kind,session_id,student_id)
+values (md5('dev532-partial-credit-line')::uuid,md5('dev532-partial-credit-invoice')::uuid,md5('dev532-partial-credit-booking')::uuid,
+  'ii_dev532_partial_credit',7100,'Fictional original charge',false,false,'session_charge',
+  md5('dev532-partial-credit-session')::uuid,md5('dev532-partial-credit-student')::uuid);
+insert into public.credit_notes(invoice_id,stripe_credit_note_id,amount_cents,currency,status,source_invoice_item_id)
+values (md5('dev532-partial-credit-invoice')::uuid,'cn_dev532_partial_credit',7000,'AUD','issued',md5('dev532-partial-credit-line')::uuid);
+
+create function pg_temp.propose_credit_fixture(p_name text,p_treatment text,p_replacement boolean)
+returns uuid language sql as $$
+  select pg_temp.propose(p_name,'log_admin_student_absence',md5('dev532-partial-credit-student')::uuid,
+    jsonb_build_object('notice',case when p_treatment='credit' then 'extended' else 'late' end,
+      'operations',jsonb_build_array(jsonb_build_object(
+        'original_sessions_students_id',md5('dev532-partial-credit-booking')::uuid,'billing_treatment',p_treatment,
+        'target_session_id',case when p_replacement then md5('dev532-partial-credit-replacement-session')::uuid end))));
+$$;
+
+set local role authenticated;
+select throws_ok($$select pg_temp.propose_credit_fixture('short existing credit before replacement','credit',true)$$,
+  'PT422',format('The existing credit does not cover the reviewed invoice charge. Review the invoice at /invoices/%s before changing the booking.',
+    md5('dev532-partial-credit-invoice')::uuid),'hold the unpaid portion of an already credited original before paid replacement');
+reset role;
+update public.credit_notes set amount_cents=7100 where stripe_credit_note_id='cn_dev532_partial_credit';
+set local role authenticated;
+select throws_ok($$select pg_temp.propose_credit_fixture('unbound existing full credit before replacement','credit',true)$$,
+  'PT422',format('The original already has a credit. Review it at /invoices/%s before booking a paid replacement in Session Details at /sessions/%s.',
+    md5('dev532-partial-credit-invoice')::uuid,md5('dev532-partial-credit-session')::uuid),
+  'hand off an existing credit that cannot be bound by the normal paid replacement path');
+select ok(pg_temp.propose_credit_fixture('full credit with no paid replacement','credit',false) is not null,
+  'review the existing full credit for an ordinary absence without a paid replacement');
+select is((select domain_review#>>'{affectedSessions,0,originalBilling,creditedAmountCents}' from public.admin_agent_write_proposals
+  where thread_id=md5('full credit with no paid replacement')::uuid),'7100','show the actual existing credit amount');
+reset role;
+update public.invoices set status='uncollectible' where id=md5('dev532-partial-credit-invoice')::uuid;
+set local role authenticated;
+select throws_ok($$select pg_temp.propose_credit_fixture('keep uncollectible charge','charge',false)$$,
+  'PT422',format('This assignment is on an invoice with status uncollectible. Review the invoice at /invoices/%s before changing the booking.',
+    md5('dev532-partial-credit-invoice')::uuid),'the uncollectible invoice is disclosed before any absence or billing write');
+reset role;
+update public.invoices set status='disputed' where id=md5('dev532-partial-credit-invoice')::uuid;
+set local role authenticated;
+select throws_ok($$select pg_temp.propose_credit_fixture('keep disputed charge','charge',false)$$,
+  'PT422',format('This assignment is on an invoice with status disputed. Review the invoice at /invoices/%s before changing the booking.',
+    md5('dev532-partial-credit-invoice')::uuid),'a disputed invoice is not treated as an unbilled original');
+select is((select planned_absence from public.sessions_students where id=md5('dev532-partial-credit-booking')::uuid),
+  false,'the existing invoice hold does not mark the original absent');
+select is((select count(*) from public.sessions_students where session_id=md5('dev532-partial-credit-replacement-session')::uuid
+  and student_id=md5('dev532-partial-credit-student')::uuid),0::bigint,'existing credit handoffs do not add the replacement');
+select is((select count(*) from public.session_billing_adjustments where sessions_students_id=md5('dev532-partial-credit-booking')::uuid),
+  0::bigint,'pre-proposal billing handoffs enqueue no invoice adjustments');
 reset role;
 
 select * from finish();

@@ -88,9 +88,9 @@ export function AssignStaffStep3Summary({
         : '—');
 
   const className = context === 'class' && classData
-    ? (classData.long_name?.trim() ?? '')
+    ? (classData.long_name?.trim() || classData.short_name?.trim() || 'Class')
     : (selectedClasses && selectedClasses.length > 0
-        ? selectedClasses.map(c => c.long_name?.trim() ?? '').join(', ')
+        ? selectedClasses.map(c => c.long_name?.trim() || c.short_name?.trim() || 'Class').join(', ')
         : '—');
 
   const dateDisplay = assignmentDate

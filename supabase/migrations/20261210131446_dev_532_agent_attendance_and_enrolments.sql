@@ -355,11 +355,17 @@ begin
   WHERE ii.sessions_students_id = p_assignment
     AND ii.line_kind IN ('session_charge', 'restoration_charge')
     AND NOT ii.is_fee AND NOT ii.is_subsidy AND ii.deleted_at IS NULL AND i.deleted_at IS NULL
-    AND i.status IN ('draft', 'open', 'paid')
+    AND (i.status <> 'void' OR ii.line_kind = 'session_charge')
   ORDER BY ii.created_at DESC, ii.id DESC LIMIT 1 FOR SHARE OF ii, i;
 
   if found then
     select * into invoice from public.invoices where id = line.invoice_id;
+    if invoice.status not in ('draft','open','paid') then
+      raise exception using message=format(
+        'This assignment is on an invoice with status %s. Review the invoice at /invoices/%s before changing the booking.',
+        invoice.status,invoice.id
+      ),errcode='PT422';
+    end if;
     select * into credit from public.credit_notes
       where source_invoice_item_id = line.id and status <> 'void'
       order by created_at desc, id desc limit 1 for share;
@@ -386,6 +392,14 @@ begin
     raise exception using message=format(
       'This assignment already has a credit. Restore the charge through Session Details at /sessions/%s.',
       reviewed_session_id
+    ),errcode='PT422';
+  end if;
+  if credit.id is not null and (credit.status <> 'issued' or credit.voided_at is not null
+    or credit.invoice_id is distinct from invoice.id or upper(credit.currency) is distinct from upper(invoice.currency)
+    or credit.amount_cents < line.amount_cents + coalesce(fee_amount,0)) then
+    raise exception using message=format(
+      'The existing credit does not cover the reviewed invoice charge. Review the invoice at /invoices/%s before changing the booking.',
+      invoice.id
     ),errcode='PT422';
   end if;
   effect := case
@@ -421,7 +435,7 @@ begin
       when not p_chargeable and credit.id is null and line.amount_cents > 0 then line.amount_cents + coalesce(fee_amount,0)
     end,
     'currency', invoice.currency,
-    'creditNote', credit.id, 'refundableFeeLines', fees,
+    'creditNote', credit.id, 'creditedAmountCents', credit.amount_cents, 'refundableFeeLines', fees,
     'existingAdjustments', adjustments, 'expectedEffect', effect, 'creditNotificationRoute',credit_route,
     'queueEffect', case when not p_chargeable and invoice.id is null and jsonb_array_length(adjustments) > 0
       then 'Supersede the pending billing adjustments for the original assignment' end));
@@ -974,7 +988,7 @@ begin
     if class.session_type = 'HOMEWORK_HELP' or effective_date > class.session_end_date then
       raise exception 'This Class does not accept an enrolment on that date.' using errcode = 'PT422';
     end if;
-    perform 1 from public.sessions where class_id = class.id order by id for update;
+    perform 1 from public.sessions where class_id = class.id order by id for update nowait;
     -- Match the ordinary selector: a current or later Session date, or the
     -- Adelaide date of the most recent eligible Session that already started.
     if not exists (
@@ -992,13 +1006,15 @@ begin
       raise exception using message=format(
         'Choose a Session date offered in the Class enrolment at /classes/%s.',class.id), errcode='PT422';
     end if;
-    perform 1 from public.sessions_students a join public.sessions s on s.id=a.session_id
-      where s.class_id=class.id and s.start_at>=boundary and a.student_id=student.id order by a.id for share of a;
+    -- Tutor Log writes first lock attendance and then its booking for billing.
+    -- Review the same records in that order and report any contention.
     perform 1 from public.tutor_logs tl join public.sessions s on s.id=tl.session_id
-      where s.class_id=class.id and s.start_at>=boundary order by tl.id for share of tl;
+      where s.class_id=class.id and s.start_at>=boundary order by tl.id for share of tl nowait;
     perform 1 from public.tutor_logs_student_attendance a join public.tutor_logs tl on tl.id=a.tutor_log_id
       join public.sessions s on s.id=tl.session_id where s.class_id=class.id and s.start_at>=boundary
-        and a.student_id=student.id order by a.id for share of a;
+        and a.student_id=student.id order by a.id for share of a nowait;
+    perform 1 from public.sessions_students a join public.sessions s on s.id=a.session_id
+      where s.class_id=class.id and s.start_at>=boundary and a.student_id=student.id order by a.id for share of a nowait;
     select coalesce(jsonb_agg(jsonb_build_object('session', s.id, 'start_at', s.start_at,
       'billable', eligibility.billable, 'existingAssignment', ss.id,
       'existingVersion', ss.updated_at, 'plannedAbsence', ss.planned_absence, 'attendance', attendance.records,
@@ -1067,6 +1083,8 @@ begin
     'futureBilling', case when ending then 'End enrolment-derived billing from the effective date, preserving payable attendance and protected history'
       else 'Eligible Sessions can be billed under existing Class and Student pricing rules' end,
     'lastRetainedSession', retained, 'affectedSessions', affected,'placementWarnings',warnings,'subjectLink',subject_link);
+exception when lock_not_available then
+  raise exception 'Class enrolment or attendance is being updated. Reload and request a fresh proposal.' using errcode='PT409';
 end;
 $$;
 revoke all on function private.admin_agent_enrolment_review(text,uuid,jsonb) from public, anon, authenticated, service_role;
@@ -1298,6 +1316,14 @@ begin
     billable := public.session_billing_obligation_is_chargeable(true, source.billing_type, student.status = 'TRIAL',
       trial_attendance, attended, true, treatment);
     original_billing := private.admin_agent_session_billing_review(assignment.id, billable);
+    if replacement_is_chargeable and original_billing ? 'creditNote' then
+      -- DEV-248 creates a dependency for a newly queued credit. A pre-existing
+      -- credit cannot be bound to this replacement through that workflow.
+      raise exception using message=format(
+        'The original already has a credit. Review it at /invoices/%s before booking a paid replacement in Session Details at /sessions/%s.',
+        original_billing->>'invoice',source.id
+      ),errcode='PT422';
+    end if;
     if not original_billing ? 'invoice' then
       if billable then
         original_billing := original_billing || private.admin_agent_unbilled_absence_charge(source, student.id);
