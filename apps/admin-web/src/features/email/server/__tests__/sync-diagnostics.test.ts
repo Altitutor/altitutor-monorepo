@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import { getClient } from "@sentry/nextjs";
-import { createSyncDiagnostics } from "../sync-diagnostics";
+import { classifyUnvisitedRetry, createSyncDiagnostics } from "../sync-diagnostics";
 
 jest.mock("server-only", () => ({}));
 jest.mock("@sentry/nextjs", () => ({ getClient: jest.fn() }));
@@ -80,4 +80,35 @@ it("bounds emission even if the sink throws", () => {
     expect(() => report(`folder-${index}`, "page_apply", "failed")).not.toThrow();
   }
   expect(sink).toHaveBeenCalledTimes(20);
+});
+
+it("reserves a bounded pass marker when later folder records are dropped", () => {
+  const sink = jest.spyOn(console, "info").mockImplementation(() => {});
+  const report = createSyncDiagnostics()!;
+  for (let index = 0; index < 19; index++) {
+    report(`synthetic-folder-${index}`, "page_apply", "failed");
+  }
+  expect(sink).toHaveBeenCalledTimes(19);
+  expect(sink.mock.calls.flat().join("\n")).not.toContain("truncated");
+  for (let index = 0; index < 6; index++) {
+    report(`omitted-private-folder-${index}`, "schedule", "deferred");
+  }
+  const records = sink.mock.calls.map(([line]) => JSON.parse(line));
+  expect(records).toHaveLength(20);
+  expect(records.at(-1)).toEqual({
+    event: "admin_mailbox_sync_retry",
+    version: 1,
+    release,
+    pass: records[0].pass,
+    stage: "pass",
+    outcome: "truncated",
+  });
+  expect(sink.mock.calls.flat().join("\n")).not.toContain("omitted-private");
+});
+
+it("distinguishes exhausted-queue omission from inventory absence and recorded stops", () => {
+  expect(classifyUnvisitedRetry(false, false, ["budget", "failed"])).toBe("absent");
+  expect(classifyUnvisitedRetry(true, false, ["exhausted", "failed"])).toBe("omitted");
+  expect(classifyUnvisitedRetry(true, true, ["budget", "failed"])).toBe("deferred");
+  expect(classifyUnvisitedRetry(true, true, ["failed", "failed"])).toBe("pass_failed");
 });

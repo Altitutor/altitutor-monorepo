@@ -1,9 +1,11 @@
 /** @jest-environment node */
 import { createClient } from "@supabase/supabase-js";
+import { getClient } from "@sentry/nextjs";
 import type { Database } from "@altitutor/shared";
 import { syncMailbox } from "../sync";
 import { createGraphMailbox } from "../graph";
 jest.mock("server-only", () => ({}));
+jest.mock("@sentry/nextjs", () => ({ getClient: jest.fn() }));
 it("resets an expired development cursor through the existing RPC and releases the sync lease", async () => {
   const rpcCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
   const address = "admin@development.altitutor.com";
@@ -201,4 +203,175 @@ it("reuses recent inventory across workers while keeping deltas and due sends on
     scheduled: 1,
   });
   expect({ inventories, deltas, sent }).toEqual({ inventories: 3, deltas: 3, sent: 4 });
+});
+
+const diagnosticKey = "a".repeat(64);
+const release = "b".repeat(40);
+const retryFolder = "synthetic-retry-folder";
+const fixtureAddress = "admin@development.altitutor.com";
+
+function retryFixture({
+  inventory = [retryFolder],
+  markedFolders = [],
+  applyFault = () => undefined,
+  markerStatus,
+  onPage,
+}: {
+  inventory?: string[];
+  markedFolders?: string[];
+  applyFault?: (folder: string) => Error | number | undefined;
+  markerStatus?: number;
+  onPage?: (folder: string) => void;
+} = {}) {
+  const cursor = (folder: string, page: string) =>
+    `https://graph.microsoft.com/v1.0/users/${fixtureAddress}/mailFolders/${folder}/messages/delta?$deltatoken=${page}`;
+  const states = new Map([...new Set([...inventory, ...markedFolders])].map((folder) => [folder, {
+    folder_id: folder,
+    cursor_url: cursor(folder, "before"),
+    last_error: markedFolders.includes(folder) ? "existing retry" : null,
+  }]));
+  const requests: string[] = [];
+  const persisted: Array<{ id: string }> = [];
+  const releases: string[] = [];
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    const path = url.pathname;
+    if (url.origin === "https://graph.microsoft.com" && path.endsWith("/messages/delta")) {
+      const folder = path.split("/").at(-3)!;
+      requests.push(String(input));
+      onPage?.(folder);
+      return Response.json({
+        value: [{ id: "synthetic-private-message", conversationId: "synthetic-thread" }],
+        "@odata.deltaLink": cursor(folder, "after"),
+      });
+    }
+    if (url.origin !== "http://127.0.0.1:1") throw new Error("Unexpected transport");
+    if (path.endsWith("/rpc/email_assert_mailbox")) return Response.json(fixtureAddress);
+    if (path.endsWith("/rpc/email_claim_sync")) return Response.json(true);
+    if (path.endsWith("/rpc/email_release_sync")) {
+      releases.push(path);
+      return Response.json(true);
+    }
+    if (path.endsWith("/rpc/email_claim_scheduled_sends") || path.endsWith("/email_operational_sends"))
+      return Response.json([]);
+    if (path.endsWith("/rpc/email_read_sync_folder_inventory")) return Response.json(inventory);
+    if (path.endsWith("/email_sync_state") && init?.method === "POST") {
+      if (markerStatus)
+        return Response.json({ message: "synthetic-private-marker-error" }, { status: markerStatus });
+      const marker = JSON.parse(String(init.body)) as { folder_id: string; last_error: string };
+      Object.assign(states.get(marker.folder_id)!, marker);
+      return new Response(null, { status: 204 });
+    }
+    if (path.endsWith("/email_sync_state")) return Response.json([...states.values()]);
+    if (path.endsWith("/rpc/email_apply_sync_page")) {
+      const page = JSON.parse(String(init?.body)) as {
+        p_folder_id: string;
+        p_expected_cursor: string;
+        p_cursor: string;
+        p_messages: Array<{ id: string }>;
+      };
+      const fault = applyFault(page.p_folder_id);
+      if (fault instanceof Error) throw fault;
+      if (fault) return Response.json({ message: "synthetic-private-apply-error" }, { status: fault });
+      const state = states.get(page.p_folder_id)!;
+      if (state.cursor_url !== page.p_expected_cursor) return Response.json(false);
+      state.cursor_url = page.p_cursor;
+      state.last_error = null;
+      persisted.push(...page.p_messages);
+      return Response.json(true);
+    }
+    throw new Error("Unexpected fake mailbox boundary");
+  };
+  const db = createClient<Database>("http://127.0.0.1:1", "fixture-key", {
+    global: { fetch: fetchImpl },
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const mailbox = createGraphMailbox({
+    mailbox: { environment: "development", address: fixtureAddress, allowedRecipients: [] },
+    accessToken: "fixture-token",
+    fetchImpl,
+  });
+  return { sync: () => syncMailbox(db, mailbox), cursor, states, persisted, requests, releases };
+}
+
+describe("opt-in sync diagnostics", () => {
+  beforeEach(() => {
+    jest.mocked(getClient).mockReset();
+    jest.replaceProperty(process, "env", {
+      ...process.env,
+      EMAIL_SYNC_DIAGNOSTIC_KEY: diagnosticKey,
+      VERCEL_GIT_COMMIT_SHA: release,
+    });
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it.each(["recording sink", "throwing sink", "throwing release lookup"])(
+    "retries a failed page and persists it with a %s",
+    async (mode) => {
+      if (mode === "throwing release lookup") {
+        delete process.env.VERCEL_GIT_COMMIT_SHA;
+        jest.mocked(getClient).mockImplementation(() => { throw new Error("release unavailable"); });
+      }
+      const sink = jest.spyOn(console, "info").mockImplementation(() => {
+        if (mode === "throwing sink") throw new Error("sink unavailable");
+      });
+      let fail = true;
+      const f = retryFixture({ applyFault: () => fail ? new TypeError("synthetic-private-network-error") : undefined });
+
+      await expect(f.sync()).resolves.toMatchObject({ pages: 1, imported: 0, errors: 1, more: true });
+      expect(f.states.get(retryFolder)).toMatchObject({
+        cursor_url: f.cursor(retryFolder, "before"),
+        last_error: "Mailbox sync failed; retry to resume this folder.",
+      });
+      expect(f.persisted).toEqual([]);
+      fail = false;
+      await expect(f.sync()).resolves.toMatchObject({ pages: 1, imported: 1, errors: 0, more: false });
+      expect(f.states.get(retryFolder)).toMatchObject({ cursor_url: f.cursor(retryFolder, "after"), last_error: null });
+      expect(f.persisted.map(({ id }) => id)).toEqual(["synthetic-private-message"]);
+      expect(f.requests).toEqual(Array(2).fill(f.cursor(retryFolder, "before")));
+      expect(f.releases).toHaveLength(2);
+
+      if (mode === "throwing release lookup") {
+        expect(getClient).toHaveBeenCalledTimes(2);
+        expect(sink).not.toHaveBeenCalled();
+        return;
+      }
+      expect(sink).toHaveBeenCalledTimes(2);
+      const [failed, recovered] = sink.mock.calls.map(([line]) => JSON.parse(line));
+      expect(failed).toMatchObject({ release, stage: "page_apply", outcome: "failed", http_status: null });
+      expect(recovered).toMatchObject({ release, folder: failed.folder, stage: "page_apply", outcome: "advanced" });
+      expect(recovered.pass).not.toBe(failed.pass);
+      expect(failed.folder).toMatch(/^[0-9a-f]{24}$/);
+      const serialized = sink.mock.calls.flat().join("\n");
+      for (const privateValue of [retryFolder, diagnosticKey, fixtureAddress, "https:", "deltatoken", "synthetic-private"])
+        expect(serialized).not.toContain(privateValue);
+    },
+  );
+
+  it.each([true, false])("classifies a queued retry when a peer fails (surviving budget stop: %s)", async (budget) => {
+    const sink = jest.spyOn(console, "info").mockImplementation(() => {});
+    let now = Date.now();
+    jest.spyOn(Date, "now").mockImplementation(() => now);
+    const f = retryFixture({
+      inventory: ["failing-peer", "other-peer", retryFolder],
+      markedFolders: [retryFolder, "absent-retry-folder"],
+      applyFault: (folder) => folder === "failing-peer" || !budget ? 422 : undefined,
+      markerStatus: 409,
+      onPage: (folder) => { if (budget && folder === "other-peer") now += 40_000; },
+    });
+
+    await expect(f.sync()).rejects.toMatchObject({ message: "synthetic-private-marker-error" });
+    expect(f.requests).toHaveLength(2);
+    expect(f.persisted).toHaveLength(budget ? 1 : 0);
+    expect(f.states.get(retryFolder)?.last_error).toBe("existing retry");
+    expect(f.releases).toHaveLength(1);
+    const entries = sink.mock.calls.map(([line]) => JSON.parse(line));
+    expect(entries).toHaveLength(budget ? 3 : 4);
+    expect(entries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ stage: "page_apply", outcome: "retry_marker_failed", http_status: 422, retry_marker_http_status: 409 }),
+      expect.objectContaining({ stage: "schedule", outcome: budget ? "deferred" : "pass_failed" }),
+      expect.objectContaining({ stage: "schedule", outcome: "absent" }),
+    ]));
+  });
 });

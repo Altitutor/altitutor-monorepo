@@ -9,6 +9,7 @@ import { reconcileOperationalMail } from "./reconcile-operational";
 import { connectMailbox } from "./connection";
 import { GraphMailboxError, type createGraphMailbox } from "./graph";
 import {
+  classifyUnvisitedRetry,
   createSyncDiagnostics,
   type SyncOutcome,
   type SyncStage,
@@ -135,6 +136,7 @@ async function synchronize(
       let stage: SyncStage = "provider";
       let outcome: SyncOutcome = "failed";
       let status: number | undefined;
+      let retryMarkerStatus: number | undefined;
       try {
         const page = await mailbox.changes(folder.id, folder.cursor);
         stage = "page_apply";
@@ -182,7 +184,10 @@ async function synchronize(
             last_error: providerError?.message ??
               "Mailbox sync failed; retry to resume this folder.",
           });
-          if (marked.error) throw marked.error;
+          if (marked.error) {
+            retryMarkerStatus = marked.status;
+            throw marked.error;
+          }
           outcome = "failed";
         }
         // Other folders still progress; the error remains visible until this
@@ -191,18 +196,19 @@ async function synchronize(
         const applyFailed = stage === "page_apply" &&
           (outcome === "failed" || outcome === "retry_marker_failed");
         if (retry || applyFailed) {
-          report?.(folder.id, stage, outcome, status);
+          report?.(folder.id, stage, outcome, status, retryMarkerStatus);
         }
       }
     }
+    return queue.length ? "budget" : "exhausted";
   }
   const workers = await Promise.allSettled([worker(), worker()]);
   if (report && pendingRetries?.size) {
     const present = new Set(folderIds);
-    const incomplete = workers.some((result) => result.status === "rejected");
+    const queued = new Set(queue.map((folder) => folder.id));
+    const stops = workers.map((result) => result.status === "rejected" ? "failed" : result.value);
     for (const folder of pendingRetries) {
-      let outcome: SyncOutcome = incomplete ? "pass_failed" : "deferred";
-      if (!present.has(folder)) outcome = "absent";
+      const outcome = classifyUnvisitedRetry(present.has(folder), queued.has(folder), stops);
       report(folder, "schedule", outcome);
     }
   }
