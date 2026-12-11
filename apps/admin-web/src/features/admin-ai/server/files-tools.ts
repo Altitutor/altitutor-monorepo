@@ -67,7 +67,8 @@ export function adminChatFilesReads(client: NonNullable<Awaited<ReturnType<typeo
         const items = kind === 'folder'
           ? client.from('notes_folders').select('id,name,folder_id:parent_id,deleted_at')
           : client.from('vadmin_workspace_items').select('id,name,folder_id,deleted_at').eq('kind', kind);
-        const matches = query ? items.ilike('name', '%' + query.replace(/[%_\\]/g, '\\$&') + '%') : items;
+        const liveItems = items.is('deleted_at', null);
+        const matches = query ? liveItems.ilike('name', '%' + query.replace(/[%_\\]/g, '\\$&') + '%') : liveItems;
         const { data, error } = await matches.order('name').order('id').range(offset, offset + 20);
         if (error) return { error: 'Could not search Files.' };
         return {

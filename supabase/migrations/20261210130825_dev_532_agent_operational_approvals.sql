@@ -65,16 +65,17 @@ begin
         or (p_tool = 'create_admin_workbook' and (requested_title ~ '[[:cntrl:]/]' or strpos(requested_title, chr(92)) <> 0)) then
         raise exception 'Enter a valid Files name.' using errcode = 'PT422';
       end if;
+      if requested_folder is not null then
+        -- Native creation serializes against the folder before inserting the item.
+        select name into folder_name from public.notes_folders where id = requested_folder and deleted_at is null for no key update;
+        if not found then raise exception 'The Files folder is unavailable.' using errcode = 'PT422'; end if;
+      end if;
       if p_lock then
         if p_tool = 'create_admin_database' then
           lock table public.workspace_databases in share row exclusive mode;
         else
           lock table public.workspace_workbooks in share row exclusive mode;
         end if;
-      end if;
-      if requested_folder is not null then
-        select name into folder_name from public.notes_folders where id = requested_folder and deleted_at is null for share;
-        if not found then raise exception 'The Files folder is unavailable.' using errcode = 'PT422'; end if;
       end if;
       if (p_tool = 'create_admin_database' and exists (
           select 1 from public.workspace_databases d where lower(d.name) = lower(requested_title) and d.folder_id is not distinct from requested_folder

@@ -56,6 +56,13 @@ begin
   if p_lock and (creating or fields->>'email' is not null) then
     execute format('lock table public.%I in share row exclusive mode nowait', target_table);
   end if;
+  if not creating then
+    execute format('select to_jsonb(p) from public.%I p where p.id = $1 for update', target_table)
+      into current_record using p_id;
+    if current_record is null or current_record->>'deleted_at' is not null then
+      raise exception using message = format('This profile is unavailable. Review it in /%s.', target_table), errcode = 'PT422';
+    end if;
+  end if;
   if fields ? phone_key then
     normalized_phone := public.standardize_phone_e164(nullif(btrim(fields->>phone_key),''));
     if not public.validate_phone_e164(normalized_phone) then
@@ -83,11 +90,6 @@ begin
     end if;
   end if;
   if not creating then
-    execute format('select to_jsonb(p) from public.%I p where p.id = $1 for update', target_table)
-      into current_record using p_id;
-    if current_record is null or current_record->>'deleted_at' is not null then
-      raise exception using message = format('This profile is unavailable. Review it in /%s.', target_table), errcode = 'PT422';
-    end if;
     if target_table = 'students'
       and exists (select 1 from unnest(array['first_name','last_name','email']) key
         where fields ? key and fields->key is distinct from current_record->key)

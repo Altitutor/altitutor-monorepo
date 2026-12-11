@@ -79,7 +79,7 @@ BEGIN
   FROM public.session_billing_adjustments adjustment
   WHERE adjustment.sessions_students_id=p_sessions_students_id
     AND adjustment.status IN ('pending','retryable','processing')
-    AND (adjustment.deferred_invoice_attempt->>'stripeInvoiceId' IS NOT NULL
+    AND (adjustment.deferred_invoice_attempt ?| array['requestedAt', 'stripeInvoiceId']
       OR (adjustment.kind='session_charge' AND adjustment.admin_agent_billing_review IS NOT NULL
         AND (adjustment.reviewed_stripe_invoice_id IS NOT NULL OR adjustment.reviewed_issued_invoice IS NOT NULL OR EXISTS (
           SELECT 1 FROM public.invoice_session_reservations reservation
@@ -1393,26 +1393,40 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $$
         WHERE credit.billing_adjustment_id=dependency.id
           AND (credit.status='void' OR credit.voided_at IS NOT NULL)
       ) THEN 'A required credit was voided. Review Billing Adjustments before collecting the replacement charge.'
-      WHEN dependency.status='superseded'
-        AND public.session_student_is_chargeable(dependency.sessions_students_id)
-        AND EXISTS (
-          SELECT 1 FROM public.invoice_items line JOIN public.invoices invoice ON invoice.id=line.invoice_id
-          WHERE line.id=dependency.source_invoice_item_id AND line.amount_cents>0 AND line.deleted_at IS NULL
-            AND invoice.deleted_at IS NULL AND invoice.status IN ('draft','open','paid')
-        ) THEN 'The original booking remains payable after its required credit was superseded. Review Billing Adjustments before collecting the replacement charge.'
+      WHEN dependency.status='superseded' AND (live_source.item).id IS NOT NULL THEN
+        CASE WHEN public.session_student_is_chargeable(dependency.sessions_students_id) THEN
+          'The original booking remains payable after its required credit was superseded. Review Billing Adjustments before collecting the replacement charge.'
+        ELSE 'The current original charge still requires credit. Review Billing Adjustments before collecting the replacement charge.' END
     END
   FROM public.session_billing_adjustments adjustment
   JOIN public.session_billing_adjustments dependency
     ON dependency.id IN (adjustment.depends_on_adjustment_id, adjustment.additional_dependency_id)
   LEFT JOIN LATERAL (
+    SELECT line AS item, invoice.currency
+    FROM public.invoice_items line
+    JOIN public.invoices invoice ON invoice.id=line.invoice_id
+    WHERE dependency.status='superseded' AND line.sessions_students_id=dependency.sessions_students_id
+      AND line.line_kind IN ('session_charge','restoration_charge') AND NOT line.is_fee AND NOT line.is_subsidy
+      AND line.amount_cents>0 AND line.deleted_at IS NULL
+      AND invoice.deleted_at IS NULL AND invoice.status IN ('draft','open','paid')
+    ORDER BY line.created_at DESC, line.id DESC
+    LIMIT 1
+  ) live_source ON true
+  LEFT JOIN LATERAL (
     SELECT jsonb_build_object('creditNoteId',credit.stripe_credit_note_id,'invoiceId',invoice.stripe_invoice_id,
       'amountCents',credit.amount_cents,'currency',lower(credit.currency)) provider_credit
     FROM public.credit_notes credit JOIN public.invoices invoice ON invoice.id=credit.invoice_id
     WHERE credit.status='issued' AND credit.voided_at IS NULL AND (
-      credit.billing_adjustment_id=dependency.id OR (
-        credit.source_invoice_item_id=dependency.source_invoice_item_id
-        AND credit.amount_cents>=dependency.amount_cents AND upper(credit.currency)=upper(dependency.currency)
-      )
+      ((live_source.item).id IS NULL OR (live_source.item).id=dependency.source_invoice_item_id)
+        AND credit.billing_adjustment_id=dependency.id
+      OR credit.source_invoice_item_id=coalesce((live_source.item).id,dependency.source_invoice_item_id)
+        AND upper(credit.currency)=upper(coalesce(live_source.currency,dependency.currency))
+        AND credit.amount_cents>=CASE
+          WHEN (live_source.item).id IS NOT NULL AND (live_source.item).id IS DISTINCT FROM dependency.source_invoice_item_id
+          THEN (live_source.item).amount_cents+coalesce((
+            SELECT sum(fee.amount_cents) FROM private.session_billing_credit_fees(live_source.item) fee
+          ),0)
+          ELSE dependency.amount_cents END
     )
     ORDER BY (credit.billing_adjustment_id=dependency.id) DESC NULLS LAST, credit.id
     LIMIT 1
@@ -1508,7 +1522,7 @@ BEGIN
       -- A saved provider reference can require recovery regardless of the
       -- current prerequisite. Only the collection boundary can enable payment.
       AND (adjustment.reviewed_stripe_invoice_id IS NOT NULL OR adjustment.reviewed_issued_invoice IS NOT NULL
-        OR adjustment.deferred_invoice_attempt->>'stripeInvoiceId' IS NOT NULL
+        OR adjustment.deferred_invoice_attempt ?| array['requestedAt', 'stripeInvoiceId']
         OR ((adjustment.depends_on_adjustment_id IS NULL OR dependency.status IN ('succeeded','superseded'))
           AND (adjustment.additional_dependency_id IS NULL OR additional_dependency.status IN ('succeeded','superseded'))
           AND ((adjustment.depends_on_adjustment_id IS NULL AND adjustment.additional_dependency_id IS NULL)

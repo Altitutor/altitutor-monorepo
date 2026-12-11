@@ -133,13 +133,27 @@ it('only exposes the cited live Document and its existing change tool in an amen
 
 it('finds named folders in the same authorised source used by Files', async () => {
   const folder = { id, name: 'Fictional % folder', folder_id: null, deleted_at: null };
-  const page = { select: jest.fn().mockReturnThis(), ilike: jest.fn().mockReturnThis(),
+  const page = { select: jest.fn().mockReturnThis(), is: jest.fn().mockReturnThis(), ilike: jest.fn().mockReturnThis(),
     order: jest.fn().mockReturnThis(), range: jest.fn().mockResolvedValue({ data: [folder], error: null }) };
   const from = jest.fn().mockReturnValue(page);
   const client = { from } as unknown as Parameters<typeof adminChatFilesReads>[0];
   const result = await adminChatFilesReads(client).find_admin_files_item.execute?.({ kind: 'folder', query: 'Fictional %', offset: 0 }, options);
   expect(from).toHaveBeenCalledWith('notes_folders');
   expect(page.select).toHaveBeenCalledWith('id,name,folder_id:parent_id,deleted_at');
+  expect(page.is).toHaveBeenCalledWith('deleted_at', null);
   expect(page.ilike).toHaveBeenCalledWith('name', '%Fictional \\%%');
   expect(result).toEqual({ items: [{ ...folder, kind: 'folder' }], nextOffset: null });
+});
+
+it.each(['database', 'workbook'] as const)('filters trashed %s items before paginating', async (kind) => {
+  const page = { select: jest.fn().mockReturnThis(), eq: jest.fn().mockReturnThis(), is: jest.fn().mockReturnThis(),
+    order: jest.fn().mockReturnThis(), range: jest.fn().mockResolvedValue({ data: [], error: null }) };
+  const from = jest.fn().mockReturnValue(page);
+  const client = { from } as unknown as Parameters<typeof adminChatFilesReads>[0];
+  await adminChatFilesReads(client).find_admin_files_item.execute?.({ kind, offset: 20 }, options);
+  expect(from).toHaveBeenCalledWith('vadmin_workspace_items');
+  expect(page.eq).toHaveBeenCalledWith('kind', kind);
+  expect(page.is).toHaveBeenCalledWith('deleted_at', null);
+  expect(page.is.mock.invocationCallOrder[0]).toBeLessThan(page.range.mock.invocationCallOrder[0]);
+  expect(page.range).toHaveBeenCalledWith(20, 40);
 });

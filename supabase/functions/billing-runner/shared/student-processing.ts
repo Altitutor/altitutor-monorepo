@@ -34,6 +34,7 @@ export interface ProcessStudentResult {
   reviewedChargeHeld?: true;
   reviewedAutomaticInvoiceId?: string;
   notificationNeedsReview?: true;
+  collectionNeedsReview?: true;
 }
 
 interface StudentSessionInput {
@@ -82,6 +83,10 @@ export interface DeferredInvoiceAttempt {
 
 export class DeferredInvoiceReviewError extends Error {}
 
+export function deferredInvoiceAttemptKey(adjustmentId: string, generation: number) {
+  return adjustmentId + ':attempt:' + generation;
+}
+
 function matchDeferredInvoiceLines(request: DeferredInvoiceRequest, invoice: Stripe.Invoice) {
   const customerId = typeof invoice.customer === 'string' ? invoice.customer : invoice.customer?.id;
   const paymentMethodId = typeof invoice.default_payment_method === 'string'
@@ -125,7 +130,7 @@ export async function recoverDeferredInvoice(
     }
     throw error;
   });
-  if (invoice.status === 'draft') return { draft: invoice, followUp: null };
+  if (invoice.status === 'draft') return { draft: invoice, followUp: null, collectionNeedsReview: false };
 
   const lines = matchDeferredInvoiceLines(request, invoice);
   if (!lines || !['open', 'paid', 'uncollectible'].includes(invoice.status ?? '')) {
@@ -140,9 +145,8 @@ export async function recoverDeferredInvoice(
     p_cancelled: false,
   });
   if (error) throw error;
-  const followUp = invoice.status === 'uncollectible' ? 'Review collection for the issued invoice.'
-    : invoice.collection_method === 'send_invoice' ? 'Invoice recovered. Review its notification in Student Billing.' : null;
-  return { draft: null, followUp };
+  const followUp = invoice.collection_method === 'send_invoice' ? 'Invoice recovered. Review its notification in Student Billing.' : null;
+  return { draft: null, followUp, collectionNeedsReview: invoice.status === 'uncollectible' };
 }
 
 export interface ProcessStudentDependencies {
@@ -502,9 +506,8 @@ export async function processStudentInvoicing(
     const hasPriorInvoiceLines = sessionsStudentsIds.length > 0 &&
       (await hasAnyInvoiceItemForSessions(supabase, sessionsStudentsIds));
     const generation = deferredAttempt?.generation ?? 0;
-    const stripeInvoiceCreateNonce = deferred && billingAdjustment
-      ? billingAdjustment.id + ':attempt:' + generation
-      : billingAdjustment?.id ?? (hasPriorInvoiceLines ? `${timestamp}_${crypto.randomUUID()}` : undefined);
+    const deferredKey = deferred && billingAdjustment ? deferredInvoiceAttemptKey(billingAdjustment.id, generation) : undefined;
+    const stripeInvoiceCreateNonce = deferredKey ?? billingAdjustment?.id ?? (hasPriorInvoiceLines ? `${timestamp}_${crypto.randomUUID()}` : undefined);
 
     if (sessionsStudentsIds.length > 0) {
       // Keep the same reservation identity through partial provider success.
@@ -575,6 +578,7 @@ export async function processStudentInvoicing(
           stripeInvoiceCreateNonce,
           // Reviewed Agent charges use the existing customer identity as saved.
           reviewedCharge ? undefined : studentEmailById[studentId] || parentEmailsByStudent[studentId]?.[0],
+          deferredKey,
         );
 
         await recordStripeInvoice(draftInvoice.id);
@@ -623,6 +627,10 @@ export async function processStudentInvoicing(
         if (dependencyHold) return { invoiceId: null, error: dependencyHold, reviewedChargeHeld: true };
 
         stripeInvoiceItems = await checkedDeferredLines(draftInvoice.id) ?? stripeInvoiceItems;
+        if (deferred) {
+          const hold = await checkDraftFinalization(draftInvoice.id, billingAdjustment?.getCreditDependencyHold);
+          if (hold) return { invoiceId: null, error: hold, reviewedChargeHeld: true };
+        }
         let finalizedInvoice: Stripe.Invoice;
         try {
           finalizedInvoice = await finalizeInvoice(stripe, draftInvoice.id);
@@ -717,6 +725,10 @@ export async function processStudentInvoicing(
           throw itemsErr;
         }
 
+        if (deferred && finalizedInvoice.status === 'uncollectible') {
+          return { invoiceId: dbInvoice.id, error: null, collectionNeedsReview: true };
+        }
+
         // Send invoice email based on billing preferences
         const studentEmail = studentEmailById[studentId];
         const parentEmails = parentEmailsByStudent[studentId] || [];
@@ -803,6 +815,7 @@ export async function processStudentInvoicing(
           timestamp,
           sessionsStudentsIds,
           stripeInvoiceCreateNonce,
+          deferredKey,
         );
 
         await recordStripeInvoice(draftInvoice.id);
@@ -852,9 +865,8 @@ export async function processStudentInvoicing(
         }
 
         await reviewedAutomaticCharge?.rememberFinalization(draftInvoice.id);
-        const collectionHold = await checkDraftFinalization(draftInvoice.id,
-          reviewedAutomaticCharge?.getHoldReason ?? billingAdjustment?.getCreditDependencyHold,
-          Boolean(reviewedAutomaticCharge));
+        const getHold = reviewedAutomaticCharge?.getHoldReason ?? billingAdjustment?.getCreditDependencyHold;
+        const collectionHold = await checkDraftFinalization(draftInvoice.id, getHold, Boolean(reviewedAutomaticCharge));
         if (collectionHold) return { invoiceId: null, error: collectionHold, reviewedChargeHeld: true };
 
         // Finalization can apply a customer balance even when collection is
@@ -889,6 +901,11 @@ export async function processStudentInvoicing(
         }
 
         stripeInvoiceItems = await checkedDeferredLines(draftInvoice.id) ?? stripeInvoiceItems;
+        if (reviewedAutomaticCharge || deferred) {
+          // A prerequisite can change while the draft and its lines are loading.
+          const hold = await checkDraftFinalization(draftInvoice.id, getHold, Boolean(reviewedAutomaticCharge));
+          if (hold) return { invoiceId: null, error: hold, reviewedChargeHeld: true };
+        }
         let finalizedInvoice: Stripe.Invoice;
         try {
           finalizedInvoice = await finalizeInvoice(stripe, draftInvoice.id, {
@@ -1000,7 +1017,8 @@ export async function processStudentInvoicing(
         }
 
         // For automatic collection, rely on Stripe's billing + webhooks to handle payment status
-        return { invoiceId: dbInvoice.id, error: null };
+        return { invoiceId: dbInvoice.id, error: null,
+          ...(deferred && finalizedInvoice.status === 'uncollectible' && { collectionNeedsReview: true as const }) };
       } catch (e: unknown) {
         console.error(
           `${LOG_PREFIX} Failed to create invoice for student ${studentId}:`,

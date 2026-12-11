@@ -106,6 +106,10 @@ function retryFixture() {
     loseDraftCreationResponse: false,
     loseDeferredFinalizationResponse: false,
     draftCreateReplays: 0,
+    hideUnacknowledgedDraftOnce: false,
+    creditVoidsDuringDraftRead: false,
+    deferredFinalizationUncollectible: false,
+    postIssueReconciliations: 0,
     failDeferredPrerequisite: false,
     recoveredAmountDue: null as number | null,
     draftKeys: [] as string[],
@@ -143,6 +147,7 @@ function retryFixture() {
         return Promise.resolve({ data: structuredClone(claimed), error: null });
       }
       if (name === 'enqueue_session_billing_adjustment') {
+        if (args.p_depends_on_adjustment_id === adjustment.id) state.postIssueReconciliations++;
         const row = state.adjustments.find((item) =>
           item.sessions_students_id === args.p_sessions_students_id
         )!;
@@ -334,7 +339,20 @@ function retryFixture() {
   const stripe = {
     customers: { retrieve: () => Promise.resolve({ id: 'cus_reviewed', email: 'fictional@example.test' }) },
     invoices: {
-      retrieve: () => Promise.resolve(state.reviewedAutomaticCharge ? state.providerCharge : state.providerInvoice),
+      async retrieve() {
+        if (state.creditVoidsDuringDraftRead && state.providerCharge?.status === 'draft' && state.providerCharge.total) {
+          state.providerPrerequisite!.status = 'void';
+          state.creditVoidsDuringDraftRead = false;
+        }
+        return state.reviewedAutomaticCharge ? state.providerCharge : state.providerInvoice;
+      },
+      async *list() {
+        if (state.hideUnacknowledgedDraftOnce) {
+          state.hideUnacknowledgedDraftOnce = false;
+          return;
+        }
+        if (state.providerCharge) yield state.providerCharge;
+      },
       create: (params: Stripe.InvoiceCreateParams, options: Stripe.RequestOptions) => {
         const key = options.idempotencyKey!;
         if (state.draftKeys.includes(key)) {
@@ -350,7 +368,7 @@ function retryFixture() {
         state.providerCharge = {
           id: state.deferredCollection ? 'in_synthetic_charge_' + state.invoiceCreates : 'in_synthetic_charge',
           status: 'draft', customer: 'cus_reviewed', collection_method: params.collection_method,
-          default_payment_method: params.default_payment_method, auto_advance: false,
+          default_payment_method: params.default_payment_method, auto_advance: false, metadata: params.metadata,
           currency: 'aud', total: 0, lines: { data: [], has_more: false },
         } as unknown as Stripe.Invoice;
         if (state.loseDraftCreationResponse) {
@@ -374,6 +392,7 @@ function retryFixture() {
           invoice.status = 'paid';
           state.paymentConfirmedFromBalance = true;
         }
+        if (state.deferredFinalizationUncollectible) invoice.status = 'uncollectible';
         if (state.changeFinalizedInvoice === 'card') invoice.default_payment_method = 'pm_changed_after_finalizing';
         if (state.changeFinalizedInvoice === 'total') invoice.total = 9200;
         if (state.changeFinalizedInvoice === 'void') invoice.status = 'void';
@@ -857,7 +876,7 @@ describe('durable session credit retries', () => {
     expect(state.providerCharge?.status).toBe('paid');
     state.obligationCurrent = false;
     expect(await run()).toEqual({ claimed: 1, succeeded: 1, failed: 0 });
-    expect(state.routeReads).toBe(3);
+    expect(state.routeReads).toBe(4);
     expect(state.finalizations).toBe(1);
     expect(state.collectionEnables).toBe(1);
     expect(state.invoiceCreates).toBe(1);
@@ -936,7 +955,7 @@ describe('durable session credit retries', () => {
 
       await run();
       expect(state.requiredCreditVoided).toBe(false);
-      expect(state.providerPrerequisiteReads).toBe(status === 'issued' ? 2 : 1);
+      expect(state.providerPrerequisiteReads).toBe(status === 'issued' ? 3 : 1);
       if (status === 'issued') {
         expect(state.finalizations).toBe(1);
         expect(state.adjustment.status).toBe('succeeded');
@@ -998,11 +1017,35 @@ describe('durable session credit retries', () => {
       } as Stripe.CreditNote;
 
       const result = await run();
-      expect(state.providerPrerequisiteReads).toBe(1);
+      expect(state.providerPrerequisiteReads).toBe(creditStatus === 'issued' ? 2 : 1);
       expect(state.finalizations).toBe(creditStatus === 'issued' ? 1 : 0);
       expect(state.paymentConfirmedFromBalance).toBe(creditStatus === 'issued');
       expect(state.collectionEnables).toBe(0);
       expect(result.succeeded).toBe(creditStatus === 'issued' ? 1 : 0);
+    });
+  }
+
+  for (const route of ['reviewed', 'automatic', 'manual'] as const) {
+    it(`holds ${route} finalization when the provider credit voids while the draft loads`, async () => {
+      const { state, run, useReviewedAutomaticCharge } = retryFixture();
+      useReviewedAutomaticCharge();
+      state.adjustment.depends_on_adjustment_id = 'fictional-source-credit';
+      state.invoiceStartingBalance = -9000;
+      state.providerPrerequisite = {
+        id: 'cn_fictional_prerequisite', invoice: 'in_fictional_original',
+        amount: 9000, currency: 'aud', status: 'issued',
+      } as Stripe.CreditNote;
+      state.creditVoidsDuringDraftRead = true;
+      if (route !== 'reviewed') {
+        state.adjustment.admin_agent_billing_review = null;
+        state.deferredCollection = route;
+      }
+
+      expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+      expect(state.adjustment.status).toBe('failed');
+      expect(state.finalizations).toBe(0);
+      expect(state.collectionEnables).toBe(0);
+      expect(state.paymentConfirmedFromBalance).toBe(false);
     });
   }
 
@@ -1015,6 +1058,7 @@ describe('durable session credit retries', () => {
         state.adjustment.depends_on_adjustment_id = 'fictional-source-credit';
         state.deferredCollection = collection;
         state.loseDraftCreationResponse = interrupted === 'create';
+        state.hideUnacknowledgedDraftOnce = interrupted === 'create';
         state.loseDeferredFinalizationResponse = interrupted === 'finalize';
 
         expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
@@ -1038,6 +1082,49 @@ describe('durable session credit retries', () => {
         expect(state.adjustment.status).toBe('succeeded');
       });
     }
+
+    for (const change of ['new waiver', 'credit reversal'] as const) {
+      it(`finds and deletes a deferred ${collection} draft with a lost create response after a ${change}`, async () => {
+        const { state, run, useReviewedAutomaticCharge } = retryFixture();
+        useReviewedAutomaticCharge();
+        state.adjustment.admin_agent_billing_review = null;
+        state.adjustment.depends_on_adjustment_id = 'fictional-source-credit';
+        state.deferredCollection = collection;
+        state.loseDraftCreationResponse = true;
+
+        expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+        expect(state.adjustment.status).toBe('retryable');
+        state.obligationCurrent = change !== 'new waiver';
+        state.requiredCreditVoided = change === 'credit reversal';
+        const outcome = await run();
+        expect(outcome.claimed).toBe(1);
+        expect(state.adjustment.status).toBe(change === 'new waiver' ? 'superseded' : 'failed');
+        expect(state.invoiceCreates).toBe(1);
+        expect(state.draftCreateReplays).toBe(0);
+        expect(state.finalizations).toBe(0);
+        expect(state.deletedDrafts).toBe(1);
+        expect(state.chargeRef).toBeNull();
+      });
+    }
+
+    it(`links an uncollectible deferred ${collection} invoice recovered after finalization acknowledgement loss`, async () => {
+      const { state, run, useReviewedAutomaticCharge } = retryFixture();
+      useReviewedAutomaticCharge();
+      state.adjustment.admin_agent_billing_review = null;
+      state.adjustment.depends_on_adjustment_id = 'fictional-source-credit';
+      state.deferredCollection = collection;
+      state.loseDeferredFinalizationResponse = true;
+      state.deferredFinalizationUncollectible = true;
+
+      expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+      expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+      expect(state.adjustment.status).toBe('failed');
+      expect(state.adjustment.last_error).toContain('Review collection for the issued invoice');
+      expect(state.finalizations).toBe(1);
+      expect(state.chargeLines).toHaveLength(1);
+      expect(state.postIssueReconciliations).toBe(0);
+      expect(state.chargeRef).toBeNull();
+    });
 
     it(`retries a deferred ${collection} invoice after safely deleting an unfinalized draft`, async () => {
       const { state, run, useReviewedAutomaticCharge } = retryFixture();

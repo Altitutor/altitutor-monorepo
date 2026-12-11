@@ -135,6 +135,7 @@ export async function createDraftSendInvoiceInvoice(
   sessionsStudentsIds?: string[],
   stripeInvoiceCreateNonce?: string,
   fallbackEmail?: string,
+  deferredAttemptKey?: string,
 ): Promise<Stripe.Invoice> {
   const idempotencyKey = generateInvoiceIdempotencyKey(studentId, invoiceDate, {
     sessionsStudentsIds,
@@ -161,6 +162,7 @@ export async function createDraftSendInvoiceInvoice(
             student_id: studentId,
             invoice_date: invoiceDate,
             stripe_key_type: isStripeTestKey ? 'test' : isStripeLiveKey ? 'live' : 'unknown',
+            ...(deferredAttemptKey && { session_billing_attempt: deferredAttemptKey }),
           },
         },
         { idempotencyKey: key },
@@ -184,6 +186,7 @@ export async function createDraftChargeAutomaticallyInvoice(
   timestamp: number,
   sessionsStudentsIds?: string[],
   stripeInvoiceCreateNonce?: string,
+  deferredAttemptKey?: string,
 ): Promise<Stripe.Invoice> {
   const idempotencyKey = generateInvoiceIdempotencyKey(studentId, invoiceDate, {
     sessionsStudentsIds,
@@ -206,6 +209,7 @@ export async function createDraftChargeAutomaticallyInvoice(
         student_id: studentId,
         invoice_date: invoiceDate,
         stripe_key_type: isStripeTestKey ? 'test' : isStripeLiveKey ? 'live' : 'unknown',
+        ...(deferredAttemptKey && { session_billing_attempt: deferredAttemptKey }),
       },
     },
     { idempotencyKey },

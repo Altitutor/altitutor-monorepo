@@ -2804,11 +2804,13 @@ set status='retryable', reviewed_stripe_invoice_id=null,
   deferred_invoice_attempt='{"generation":0,"requestedAt":1796956800000}'
 where id=md5('dev532-reversed-replacement')::uuid;
 select is((select count(*) from private.claim_session_billing_adjustments_matching(1,
-  array[md5('dev532-reversed-replacement')::uuid])),0::bigint,
-  'an unconfirmed deferred draft creation does not bypass a reversed prerequisite');
+  array[md5('dev532-reversed-replacement')::uuid])),1::bigint,
+  'a lost deferred draft creation response remains claimable for provider lookup');
+select ok(public.get_session_billing_credit_dispatch(md5('dev532-reversed-replacement')::uuid)->>'hold'
+  like 'A required credit was voided.%','the unknown attempt is eligible only for recovery');
 
 update public.session_billing_adjustments
-set deferred_invoice_attempt=deferred_invoice_attempt || '{"stripeInvoiceId":"in_dev532_deferred_recovery"}'
+set status='retryable', deferred_invoice_attempt=deferred_invoice_attempt || '{"stripeInvoiceId":"in_dev532_deferred_recovery"}'
 where id=md5('dev532-reversed-replacement')::uuid;
 select is((select count(*) from private.claim_session_billing_adjustments_matching(1,
   array[md5('dev532-reversed-replacement')::uuid])),1::bigint,
@@ -2889,6 +2891,46 @@ select ok((select reason from public.get_admin_agent_billing_credit_holds(
   array[md5('dev532-payable-original')::uuid])) like 'The original booking remains payable%',
   'an AdminStaff receipt can show the exact dispatch hold');
 reset role;
+
+-- A waived original can have a newer payable line after the earlier credit was superseded.
+insert into public.sessions (id,type, subject_id, billing_type, start_at,end_at,status)
+select md5('dev532-successor-original-session')::uuid,type,subject_id,billing_type,start_at,end_at,status
+from public.sessions where id='a5320000-0000-4000-8000-000000000963';
+insert into public.sessions_students (id,session_id,student_id,planned_absence,absence_billing_treatment,is_credited)
+values (md5('dev532-successor-original-booking')::uuid,md5('dev532-successor-original-session')::uuid,
+  'a5320000-0000-4000-8000-000000000960',true,'credit',true);
+insert into public.invoices(id,student_id,stripe_invoice_id,invoice_date,amount_due_cents,amount_paid_cents,currency,status)
+values (md5('dev532-successor-invoice')::uuid,'a5320000-0000-4000-8000-000000000960',
+  'in_dev532_successor_invoice',current_date,7100,7100,'AUD','paid');
+insert into public.invoice_items(id,invoice_id,sessions_students_id,stripe_invoice_item_id,
+  amount_cents,description,is_fee,is_subsidy,line_kind,session_id,student_id)
+values (md5('dev532-successor-line')::uuid,md5('dev532-successor-invoice')::uuid,md5('dev532-successor-original-booking')::uuid,
+  'ii_dev532_successor_line',7100,'Fictional successor charge',false,false,'session_charge',md5('dev532-successor-original-session')::uuid,
+  'a5320000-0000-4000-8000-000000000960');
+insert into public.invoices(id,student_id,stripe_invoice_id,invoice_date,amount_due_cents,amount_paid_cents,currency,status)
+values (md5('dev532-previous-original-invoice')::uuid,'a5320000-0000-4000-8000-000000000960',
+  'in_dev532_previous_original_invoice',current_date,6100,0,'AUD','void');
+insert into public.invoice_items(id,invoice_id,sessions_students_id,stripe_invoice_item_id,
+  amount_cents,description,is_fee,is_subsidy,line_kind,session_id,student_id,deleted_at)
+values (md5('dev532-previous-original-line')::uuid,md5('dev532-previous-original-invoice')::uuid,md5('dev532-successor-original-booking')::uuid,
+  'ii_dev532_previous_original_line',6100,'Fictional voided charge',false,false,'session_charge',md5('dev532-successor-original-session')::uuid,
+  'a5320000-0000-4000-8000-000000000960',now());
+insert into public.session_billing_adjustments(id,sessions_students_id,kind,status,source_invoice_item_id,
+  amount_cents,currency,reason_category,idempotency_key)
+values (md5('dev532-superseded-earlier-credit')::uuid,md5('dev532-successor-original-booking')::uuid,'credit_note',
+  'superseded',md5('dev532-previous-original-line')::uuid,6100,'AUD','approved_absence','dev532-superseded-earlier-credit');
+insert into public.session_billing_adjustments(id,sessions_students_id,kind,status,reason_category,idempotency_key,
+  depends_on_adjustment_id,next_attempt_at)
+values (md5('dev532-successor-replacement')::uuid,'a5320000-0000-4000-8000-000000000968','session_charge',
+  'pending','approved_absence','dev532-successor-replacement',md5('dev532-superseded-earlier-credit')::uuid,now());
+select ok(public.session_billing_credit_prerequisite_hold(md5('dev532-successor-replacement')::uuid)
+  like 'The current original charge still requires credit.%','a superseded lower credit cannot release a replacement while the newer charge needs credit');
+select is((select count(*) from private.claim_session_billing_adjustments_matching(1,
+  array[md5('dev532-successor-replacement')::uuid])),0::bigint,'the newest original charge holds replacement dispatch');
+insert into public.credit_notes (invoice_id,stripe_credit_note_id,amount_cents,currency,status,source_invoice_item_id)
+values (md5('dev532-successor-invoice')::uuid,'cn_dev532_successor_credit',7100,'AUD','issued',md5('dev532-successor-line')::uuid);
+select is(public.get_session_billing_credit_dispatch(md5('dev532-successor-replacement')::uuid)#>>'{credits,0,creditNoteId}',
+  'cn_dev532_successor_credit','a sufficient provider credit for the current line releases the replacement');
 
 set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}';
 set local role authenticated;
