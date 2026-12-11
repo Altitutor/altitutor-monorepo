@@ -1183,6 +1183,14 @@ begin
       errcode='PT422';
   end if;
   if not removing and changes_coverage then
+    -- The Staff lock covers changes to assignment intervals. Lock the
+    -- candidate timetable rows too, including Classes that do not overlap yet.
+    perform 1 from public.classes other
+    join public.classes_staff coverage on coverage.class_id=other.id
+    where other.id<>class.id and coverage.staff_id=person.id
+      and coverage.assigned_at<=effective
+      and (coverage.unassigned_at is null or coverage.unassigned_at>effective)
+    order by other.id for share of other nowait;
     select jsonb_agg(jsonb_build_object('classId',other.id,
       'class',coalesce(other.short_name,other.long_name,other.cohort_label,'Class')) order by other.id)
     into conflicts

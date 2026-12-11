@@ -25,12 +25,13 @@ language sql stable security invoker set search_path = '' as $$
       tsvector_to_array(to_tsvector('pg_catalog.english',coalesce(skill.description,''))) as description
   ) words
   cross join lateral (
-    select count(*) filter (where word=any(words.title) or word=any(words.description)) matches,
+    select count(*) terms,
+      count(*) filter (where word=any(words.title) or word=any(words.description)) matches,
       count(*) filter (where word=any(words.title)) title_matches,
       exists(select 1 from phrases where phrase=lower(btrim(skill.title))) exact_title
     from search_words
   ) relevance
-  where skill.revoked_at is null and (relevance.exact_title or relevance.matches>0)
+  where skill.revoked_at is null and (relevance.exact_title or (relevance.terms>0 and relevance.matches=relevance.terms))
   order by relevance.exact_title desc,
     relevance.matches desc, relevance.title_matches desc, lower(skill.title), skill.id
   limit 21 offset least(greatest(coalesce(p_offset,0),0),100000);

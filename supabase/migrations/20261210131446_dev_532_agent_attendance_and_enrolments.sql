@@ -864,11 +864,11 @@ declare
   current_billing jsonb;
   source_session public.sessions;
 begin
-  select * into student from public.students where id = (p_properties->>'student_id')::uuid for update;
+  select * into student from public.students where id = (p_properties->>'student_id')::uuid for update nowait;
   if not found or student.deleted_at is not null or (not ending and student.status is distinct from 'ACTIVE') then
     raise exception 'The Student is unavailable for this enrolment change. Review the Student record.' using errcode = 'PT422';
   end if;
-  select * into class from public.classes where id = p_class_id for update;
+  select * into class from public.classes where id = p_class_id for update nowait;
   if not found or class.deleted_at is not null or (not ending and class.status is distinct from 'ACTIVE') then
     raise exception 'The Class is unavailable for this enrolment change. Review the Class record.' using errcode = 'PT422';
   end if;
@@ -1040,6 +1040,12 @@ begin
         case when linked_subject then 'Retain the existing Student Subject link.'
           else 'Add the Subject to the Student’s linked Subjects now. This link remains after Class enrolment ends.' end);
     end if;
+    -- Review all other current or scheduled placements. A Class that did
+    -- not overlap originally can become a conflict during a timetable edit.
+    perform 1 from public.classes other
+    join public.classes_students coverage on coverage.class_id=other.id
+    where other.id<>class.id and coverage.student_id=student.id
+    order by other.id, coverage.id for share of other, coverage nowait;
     select jsonb_agg(jsonb_build_object('classId',other.id,
       'class',coalesce(other.short_name,other.long_name,other.cohort_label,'Class'),
       'sameSubject',same_subject,'timeConflict',overlap_found) order by other.id)
@@ -1480,19 +1486,18 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $$
   LEFT JOIN LATERAL (
     SELECT jsonb_build_object('creditNoteId',credit.stripe_credit_note_id,'invoiceId',invoice.stripe_invoice_id,
       'amountCents',credit.amount_cents,'currency',lower(credit.currency)) provider_credit
-    FROM public.credit_notes credit JOIN public.invoices invoice ON invoice.id=credit.invoice_id
-    WHERE obligation.payable IS DISTINCT FROM true AND credit.status='issued' AND credit.voided_at IS NULL AND (
-      ((live_source.item).id IS NULL OR (live_source.item).id=dependency.source_invoice_item_id)
-        AND credit.billing_adjustment_id=dependency.id
-      OR credit.source_invoice_item_id=coalesce((live_source.item).id,dependency.source_invoice_item_id)
-        AND upper(credit.currency)=upper(coalesce(live_source.currency,dependency.currency))
-        AND credit.amount_cents>=CASE
-          WHEN (live_source.item).id IS NOT NULL AND (live_source.item).id IS DISTINCT FROM dependency.source_invoice_item_id
-          THEN (live_source.item).amount_cents+coalesce((
-            SELECT sum(fee.amount_cents) FROM private.session_billing_credit_fees(live_source.item) fee
-          ),0)
-          ELSE dependency.amount_cents END
-    )
+    FROM public.credit_notes credit
+    JOIN public.invoice_items source ON source.id=credit.source_invoice_item_id AND source.invoice_id=credit.invoice_id
+    JOIN public.invoices invoice ON invoice.id=credit.invoice_id
+    WHERE obligation.payable IS DISTINCT FROM true AND credit.status='issued' AND credit.voided_at IS NULL
+      AND source.id=coalesce((live_source.item).id,dependency.source_invoice_item_id)
+      AND upper(credit.currency)=upper(coalesce(live_source.currency,dependency.currency))
+      AND credit.amount_cents>=CASE
+        WHEN (live_source.item).id IS NOT NULL AND (live_source.item).id IS DISTINCT FROM dependency.source_invoice_item_id
+        THEN (live_source.item).amount_cents+coalesce((
+          SELECT sum(fee.amount_cents) FROM private.session_billing_credit_fees(live_source.item) fee
+        ),0)
+        ELSE dependency.amount_cents END
     ORDER BY (credit.billing_adjustment_id=dependency.id) DESC NULLS LAST, credit.id
     LIMIT 1
   ) issued ON true

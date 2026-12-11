@@ -1618,11 +1618,21 @@ select md5('dev532-large-search-skill-'||i)::uuid,d.id,1,d.title,
   case when i=172 then 'Fictional term opening procedure' else 'Fictional published attendance procedure' end,d.content,
   '00000000-0000-0000-0000-000000000001'::uuid,case when i=171 then now() end
 from generate_series(1,172) i join public.notes_documents d on d.id=md5('dev532-large-search-document-'||i)::uuid;
+insert into public.notes_documents(id,title,content,created_by)
+values (md5('dev532-unrelated-staff-skill-doc')::uuid,'Staff Lunch',
+  '{"type":"doc","content":[]}','00000000-0000-0000-0000-000000000001');
+insert into public.workspace_skill_revisions(id,document_id,document_revision,title,description,content,approved_by)
+select md5('dev532-unrelated-staff-skill')::uuid,id,1,title,'Kitchen and lunch break procedure',content,created_by
+from public.notes_documents where id=md5('dev532-unrelated-staff-skill-doc')::uuid;
 set local role authenticated;
 select is((select id from public.search_admin_agent_published_skills(array['attendance','Fictional exact attendance replacement'],0) limit 1),
   md5('dev532-large-search-skill-170')::uuid,'the matching procedure ranks first ahead of 169 generic results');
+select is((select count(*) from public.search_admin_agent_published_skills(array['attendance'],0)),
+  21::bigint,'manual discovery retains bounded result pages for a relevant single-word search');
 select is((select count(*) from public.search_admin_agent_published_skills(array['attendance','replacement'],0)),
-  21::bigint,'manual discovery retains bounded result pages');
+  1::bigint,'multiword discovery requires all relevant words in title and description');
+select is((select count(*) from public.search_admin_agent_published_skills(array['Staff absence'],0)
+  where id=md5('dev532-unrelated-staff-skill')::uuid),0::bigint,'one overlapping word cannot surface an unrelated published procedure');
 select is((select count(*) from public.search_admin_agent_published_skills(array['generic attendance policy 171'],0)
   where id=md5('dev532-large-search-skill-171')::uuid),0::bigint,'ranked discovery cannot surface a revoked revision');
 select is((select count(*) from public.search_admin_agent_published_skills(array['art'],0)
@@ -2946,6 +2956,22 @@ update public.session_billing_adjustments
 set status='succeeded',source_invoice_item_id=md5('dev532-successor-line')::uuid,amount_cents=7100
 where id=md5('dev532-superseded-earlier-credit')::uuid;
 update public.credit_notes set billing_adjustment_id=md5('dev532-superseded-earlier-credit')::uuid
+where stripe_credit_note_id='cn_dev532_successor_credit';
+update public.credit_notes set amount_cents=7000 where stripe_credit_note_id='cn_dev532_successor_credit';
+select ok(public.session_billing_credit_prerequisite_hold(md5('dev532-successor-replacement')::uuid)
+  like 'The current original charge still requires credit.%','a linked short credit cannot release a full replacement charge');
+select is(public.get_session_billing_credit_dispatch(md5('dev532-successor-replacement')::uuid)->'credits','[]'::jsonb,
+  'short credit evidence is withheld from the dispatch worker');
+select is((select count(*) from private.claim_session_billing_adjustments_matching(1,
+  array[md5('dev532-successor-replacement')::uuid])),0::bigint,'a linked short credit blocks the normal charge queue');
+update public.credit_notes set amount_cents=7100,currency='USD' where stripe_credit_note_id='cn_dev532_successor_credit';
+select ok(public.session_billing_credit_prerequisite_hold(md5('dev532-successor-replacement')::uuid)
+  like 'The current original charge still requires credit.%','a linked credit in the wrong currency cannot release the replacement');
+update public.credit_notes set currency='AUD',source_invoice_item_id=md5('dev532-previous-original-line')::uuid
+where stripe_credit_note_id='cn_dev532_successor_credit';
+select ok(public.session_billing_credit_prerequisite_hold(md5('dev532-successor-replacement')::uuid)
+  like 'The current original charge still requires credit.%','a linked credit for another source line cannot release the replacement');
+update public.credit_notes set source_invoice_item_id=md5('dev532-successor-line')::uuid
 where stripe_credit_note_id='cn_dev532_successor_credit';
 select is(public.session_billing_credit_prerequisite_hold(md5('dev532-successor-replacement')::uuid),
   null::text,'a completed issued credit authorizes the replacement while the original remains waived');

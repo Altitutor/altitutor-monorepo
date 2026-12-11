@@ -125,6 +125,7 @@ export function AssignStaffModal({
     selectedStaffIds,
     selectedClassIds,
     assignmentDate,
+    selectIncompleteClasses: setSelectedClassIds,
     onClose,
   });
 
