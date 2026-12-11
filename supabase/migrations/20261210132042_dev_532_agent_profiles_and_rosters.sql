@@ -1726,13 +1726,19 @@ declare
   actor uuid := public.current_staff_id();
   starts timestamptz := now();
   coverage public.classes_staff;
+  target_class public.classes;
 begin
   if actor is null or not (select public.is_adminstaff_active())
     or nullif((select auth.jwt())->>'client_id','') is not null then
     raise exception 'Active AdminWeb Staff required.' using errcode='42501';
   end if;
-  perform 1 from public.classes where id=p_class for update;
+  select * into target_class from public.classes where id=p_class for update;
   if not found then raise exception 'Class not found.' using errcode='PT404'; end if;
+  if target_class.deleted_at is not null or target_class.status is null or target_class.status not in ('ACTIVE','FULL') then
+    raise exception 'The Class is unavailable for a staffing change.' using errcode='PT422';
+  end if;
+  perform 1 from public.staff where id=p_staff and status='ACTIVE' and deleted_at is null for share;
+  if not found then raise exception 'The Staff member is unavailable.' using errcode='PT422'; end if;
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_class::text || ':' || p_staff::text,0));
   select * into coverage from public.classes_staff
   where class_id=p_class and staff_id=p_staff and (unassigned_at is null or unassigned_at>starts)

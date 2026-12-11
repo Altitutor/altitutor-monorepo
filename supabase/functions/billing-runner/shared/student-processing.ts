@@ -124,6 +124,7 @@ export interface ProcessStudentDependencies {
     kind: 'session_charge' | 'restoration_charge';
     restoresCreditNoteId?: string;
     getCreditDependencyHold?: () => Promise<string | null>;
+    deferredCreditAttempt?: number;
     amountCents?: number;
     currency?: string;
   };
@@ -173,6 +174,30 @@ export async function processStudentInvoicing(
       .select('sessions_students_id');
     if (error) throw error;
     if (data.length !== reservedSessionCount) throw new Error('Invoice lost its Student Session reservation');
+  }
+
+  async function checkDraftFinalization(
+    invoiceId: string,
+    getHoldReason: (() => Promise<string | null>) | undefined,
+    preserveDraftOnTransientError = false,
+  ) {
+    let hold: string | null;
+    try {
+      hold = await getHoldReason?.() ?? null;
+    } catch (error) {
+      if (!preserveDraftOnTransientError) {
+        // Stripe deletes draft invoices only. Keep the reservation if deletion
+        // cannot be confirmed or the invoice has already left draft status.
+        await deleteDraftInvoice(stripe, invoiceId);
+        reservationCanRelease = true;
+      }
+      throw error;
+    }
+    if (hold) {
+      await deleteDraftInvoice(stripe, invoiceId);
+      reservationCanRelease = true;
+    }
+    return hold;
   }
 
   try {
@@ -375,8 +400,11 @@ export async function processStudentInvoicing(
 
     const hasPriorInvoiceLines = sessionsStudentsIds.length > 0 &&
       (await hasAnyInvoiceItemForSessions(supabase, sessionsStudentsIds));
-    const stripeInvoiceCreateNonce = billingAdjustment?.id ??
-      (hasPriorInvoiceLines ? `${timestamp}_${crypto.randomUUID()}` : undefined);
+    // A deferred credit check can discard an unfinalized draft. Stripe's
+    // idempotent create would otherwise return that deleted draft on retry.
+    const stripeInvoiceCreateNonce = billingAdjustment?.deferredCreditAttempt !== undefined
+      ? billingAdjustment.id + ':attempt:' + billingAdjustment.deferredCreditAttempt
+      : billingAdjustment?.id ?? (hasPriorInvoiceLines ? `${timestamp}_${crypto.randomUUID()}` : undefined);
 
     if (sessionsStudentsIds.length > 0) {
       // Reviewed automatic charges recover the reservation of this exact adjustment.
@@ -454,12 +482,8 @@ export async function processStudentInvoicing(
           throw itemErr;
         }
 
-        const dependencyHold = await billingAdjustment?.getCreditDependencyHold?.();
-        if (dependencyHold) {
-          await deleteDraftInvoice(stripe, draftInvoice.id);
-          reservationCanRelease = true;
-          return { invoiceId: null, error: dependencyHold, reviewedChargeHeld: true };
-        }
+        const dependencyHold = await checkDraftFinalization(draftInvoice.id, billingAdjustment?.getCreditDependencyHold);
+        if (dependencyHold) return { invoiceId: null, error: dependencyHold, reviewedChargeHeld: true };
 
         let finalizedInvoice: Stripe.Invoice;
         try {
@@ -718,13 +742,10 @@ export async function processStudentInvoicing(
 
         // Persist the paused invoice before the final check. Reviewed routes and
         // credit prerequisites are checked together before enabling collection.
-        const collectionHold = reviewedAutomaticCharge ? await reviewedAutomaticCharge.getHoldReason()
-          : await billingAdjustment?.getCreditDependencyHold?.();
-        if (collectionHold) {
-          await deleteDraftInvoice(stripe, draftInvoice.id);
-          reservationCanRelease = true;
-          return { invoiceId: null, error: collectionHold, reviewedChargeHeld: true };
-        }
+        const collectionHold = await checkDraftFinalization(draftInvoice.id,
+          reviewedAutomaticCharge?.getHoldReason ?? billingAdjustment?.getCreditDependencyHold,
+          Boolean(reviewedAutomaticCharge));
+        if (collectionHold) return { invoiceId: null, error: collectionHold, reviewedChargeHeld: true };
 
         let finalizedInvoice: Stripe.Invoice;
         try {

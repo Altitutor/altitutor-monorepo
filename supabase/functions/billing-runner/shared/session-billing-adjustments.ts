@@ -150,6 +150,15 @@ async function verifyCreditPrerequisites(
   }
 }
 
+async function verifyReviewedCreditPrerequisites(
+  supabase: SupabaseClient,
+  stripe: Stripe,
+  adjustment: SessionBillingAdjustment,
+) {
+  await verifyCreditPrerequisites(stripe, async () =>
+    (await loadReviewedBillingDispatch(supabase, adjustment))?.prerequisiteCredits ?? []);
+}
+
 async function getProviderCreditDependencyHold(
   supabase: SupabaseClient,
   stripe: Stripe,
@@ -243,15 +252,18 @@ function reviewedAutomaticInvoiceEvidence(adjustment: SessionBillingAdjustment, 
   const payment = typeof invoice.payment_intent === 'object' ? invoice.payment_intent?.payment_method : null;
   const collectedCard = typeof payment === 'string' ? payment : payment?.id;
   const { amountCents, currency } = reviewed.price.charge;
+  const creditBalance = Math.min(0, invoice.starting_balance ?? 0);
+  const collectibleAmount = Math.max(0, amountCents + creditBalance);
   const matchesApproval = Boolean(canReconcileLine && confirmedLine &&
     adjustment.reviewed_issued_invoice?.matchesApproval !== false &&
     invoice.collection_method === 'charge_automatically' &&
     configuredCard === reviewed.paymentMethodId && Boolean(configuredCard) &&
     (!collectedCard || collectedCard === configuredCard) &&
     invoice.lines.data.length === 1 && invoice.total === amountCents && line.amount === amountCents &&
+    invoice.amount_due === collectibleAmount && invoice.amount_paid <= collectibleAmount &&
     invoice.currency.toUpperCase() === currency.toUpperCase() && line.currency.toUpperCase() === currency.toUpperCase());
 
-  return { reviewed, canReconcileLine, confirmedLine: confirmedLine ? { line, itemId } : null, matchesApproval };
+  return { reviewed, canReconcileLine, confirmedLine: confirmedLine ? { line, itemId } : null, matchesApproval, collectibleAmount };
 }
 
 async function completeReviewedAutomaticCharge(
@@ -269,17 +281,13 @@ async function completeReviewedAutomaticCharge(
     invoice = await retrieveInvoiceWithLines(stripe, invoice.id, ['payment_intent']);
     evidence = reviewedAutomaticInvoiceEvidence(adjustment, invoice);
     if (paused()) {
-      const { reviewed, matchesApproval } = evidence;
-      const amount = reviewed.price.charge.amountCents;
-      const creditBalance = Math.min(0, invoice.starting_balance ?? 0);
-      const collectibleAmount = amount + creditBalance;
-      if (!matchesApproval || collectibleAmount <= 0 || invoice.amount_due !== collectibleAmount ||
-        invoice.amount_remaining !== collectibleAmount || invoice.metadata?.[collectionMarker]) {
+      const { reviewed, matchesApproval, collectibleAmount } = evidence;
+      if (!matchesApproval || collectibleAmount <= 0 || invoice.amount_remaining !== collectibleAmount ||
+        invoice.metadata?.[collectionMarker]) {
         collectionHold = 'The finalized invoice needs review before automatic collection.';
       } else {
         try {
-          await verifyCreditPrerequisites(stripe, async () =>
-            (await loadReviewedBillingDispatch(supabase, adjustment))?.prerequisiteCredits ?? []);
+          await verifyReviewedCreditPrerequisites(supabase, stripe, adjustment);
         } catch (error) {
           if (!(error instanceof TerminalBillingReviewError)) throw error;
           collectionHold = error.message;
@@ -967,7 +975,9 @@ export async function processSessionBillingAdjustments(
             },
             getHoldReason: async () => {
               try {
-                await loadReviewedBillingDispatch(supabase, adjustment);
+                // Finalizing can consume a customer balance even while
+                // automatic payment stays disabled.
+                await verifyReviewedCreditPrerequisites(supabase, stripe, adjustment);
                 return null;
               } catch (error) {
                 if (error instanceof TerminalBillingReviewError) return error.message;
@@ -984,6 +994,8 @@ export async function processSessionBillingAdjustments(
                 currency: adjustment.currency,
               })
               : { id: adjustment.id, kind: 'session_charge' as const, ...(reviewed?.charge ?? {}) }),
+            ...(!reviewed?.charge && (adjustment.depends_on_adjustment_id || adjustment.additional_dependency_id)
+              ? { deferredCreditAttempt: adjustment.attempt_count } : {}),
             getCreditDependencyHold: () => getProviderCreditDependencyHold(supabase, stripe, adjustment),
           },
         });

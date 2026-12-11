@@ -2439,6 +2439,37 @@ select is((public.assign_admin_class_staff_now('a5320000-0000-4000-8000-00000000
   '00000000-0000-0000-0000-000000000010')).assigned_by, '00000000-0000-0000-0000-000000000001'::uuid,
   'the ordinary Start now retry keeps its original authenticated attribution');
 reset role;
+insert into public.classes(id,subject_id,day_of_week,start_time,end_time,status,session_type,session_start_date,session_end_date)
+values ('a5320000-0000-4000-8000-000000000485','a5320000-0000-4000-8000-000000000167',1,'10:00','11:00',
+  'ACTIVE','CLASS',current_date,current_date+30);
+insert into public.staff(id,first_name,last_name,status,role)
+values ('a5320000-0000-4000-8000-000000000486','Fictional','Stale Start Now', 'ACTIVE','TUTOR');
+update public.staff set status='INACTIVE' where id='a5320000-0000-4000-8000-000000000486';
+set local role authenticated;
+select throws_ok($$select public.assign_admin_class_staff_now('a5320000-0000-4000-8000-000000000485',
+  'a5320000-0000-4000-8000-000000000486')$$,
+  'PT422','The Staff member is unavailable.','Start now rejects Staff deactivated after selection');
+select lives_ok($$select public.retire_business_record('staff','a5320000-0000-4000-8000-000000000486')$$,
+  'retire the fictional inactive Staff member through the native workflow');
+select throws_ok($$select public.assign_admin_class_staff_now('a5320000-0000-4000-8000-000000000485',
+  'a5320000-0000-4000-8000-000000000486')$$,
+  'PT422','The Staff member is unavailable.','Start now rejects retired Staff');
+reset role;
+set local app.class_schedule_apply='true';
+set local app.class_session_type='CLASS';
+set local app.class_billing_type='CLASS';
+update public.classes set status='INACTIVE' where id='a5320000-0000-4000-8000-000000000485';
+set local app.class_schedule_apply='';
+set local app.class_session_type='';
+set local app.class_billing_type='';
+set local role authenticated;
+select throws_ok($$select public.assign_admin_class_staff_now('a5320000-0000-4000-8000-000000000485',
+  '00000000-0000-0000-0000-000000000010')$$,
+  'PT422','The Class is unavailable for a staffing change.','Start now rejects a Class deactivated after selection');
+select is((select count(*) from public.classes_staff where class_id='a5320000-0000-4000-8000-000000000485'),
+  0::bigint,'all stale selections leave Class staffing unchanged');
+reset role;
+
 set local role authenticated;
 set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}';
 select ok(pg_temp.propose('retained cutoff fixture','create_admin_class',null,(
