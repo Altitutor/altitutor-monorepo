@@ -348,6 +348,11 @@ begin
         v_result := private.apply_admin_agent_write_operation(
           p_id, v_proposal.tool_name, v_proposal.target_id, v_proposal.target_revision, v_proposal.properties
         );
+        -- A native writer can still wait for locks after preview. Rolling back
+        -- this subtransaction also rolls back its events and queued side effects.
+        if v_proposal.expires_at <= clock_timestamp() then
+          raise exception 'Proposal expired' using errcode = 'PT410';
+        end if;
         perform set_config('app.admin_agent_write', '', true);
         perform set_config('app.admin_agent_proposal_id', '', true);
         v_state := 'applied';

@@ -731,6 +731,21 @@ describe('durable session credit retries', () => {
     });
   }
 
+  it('reconciles a finalized replacement when its required credit voids after the response is lost', async () => {
+    const { state, run, useReviewedAutomaticCharge } = retryFixture();
+    useReviewedAutomaticCharge();
+    state.adjustment.depends_on_adjustment_id = 'fictional-source-credit';
+    state.loseFinalizationResponse = true;
+    expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+    expect(state.adjustment.reviewed_stripe_invoice_id).toBe('in_synthetic_charge');
+    state.creditVoidsBeforeFinalization = true;
+
+    expect(await run()).toEqual({ claimed: 1, succeeded: 1, failed: 0 });
+    expect(state.chargeLines).toHaveLength(1);
+    expect(state.invoiceCreates).toBe(1);
+    expect(state.finalizations).toBe(1);
+  });
+
   it('stops finalization when the replacement credit is voided after the charge was claimed', async () => {
     const { state, run, useReviewedAutomaticCharge } = retryFixture();
     useReviewedAutomaticCharge();

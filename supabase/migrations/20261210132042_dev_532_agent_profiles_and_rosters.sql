@@ -88,6 +88,18 @@ begin
     if current_record is null or current_record->>'deleted_at' is not null then
       raise exception using message = format('This profile is unavailable. Review it in /%s.', target_table), errcode = 'PT422';
     end if;
+    if target_table = 'students'
+      and exists (select 1 from unnest(array['first_name','last_name','email']) key
+        where fields ? key and fields->key is distinct from current_record->key)
+    then
+      raise exception using message = format(
+        'Review the Student name or email in Student Billing at /students/%s?tab=billing.%s', p_id,
+        case when current_record->>'user_id' is not null and fields ? 'email'
+          and fields->'email' is distinct from current_record->'email' then
+          format(' The email also affects the linked sign-in. Review the AdminWeb identity flow at /students/%s.', p_id)
+          else '' end
+      ), errcode = 'PT422';
+    end if;
     if target_table in ('students','staff') and current_record->>'user_id' is not null and
       ((fields ? 'email' and fields->'email' is distinct from current_record->'email') or
         (fields ? phone_key and fields->phone_key is distinct from current_record->phone_key)) then
@@ -108,12 +120,6 @@ begin
     select jsonb_object_agg(key, current_record->key) into reviewed_before from jsonb_object_keys(fields) key;
   end if;
   proposed_record := coalesce(current_record, '{}') || fields;
-  if not creating and target_table = 'students'
-    and exists (select 1 from unnest(array['first_name','last_name','email']) key
-      where fields ? key and fields->key is distinct from current_record->key)
-  then
-    raise exception using message = format('Review the Student name or email in the existing Student flow at /students/%s.', p_id), errcode = 'PT422';
-  end if;
   if nullif(btrim(proposed_record->>'first_name'), '') is null
     or nullif(btrim(proposed_record->>'last_name'), '') is null and target_table = 'staff'
     or (fields->>'email' is not null and fields->>'email' !~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$')
@@ -1104,6 +1110,12 @@ begin
       case when assigned_at>effective then assigned_at end, assigned_at desc limit 1 for update;
   if not removing and assigned.assigned_at > effective then
     raise exception 'An existing Class Staff assignment overlaps this start. Review the start date in the Class workflow.' using errcode='PT422';
+  end if;
+  if not removing and assigned.unassigned_at is not null then
+    raise exception using message = format(
+      'Existing coverage ends on %s Adelaide time. Review the overlap with the requested ongoing assignment in Class staffing at /classes/%s.',
+      to_char(assigned.unassigned_at at time zone 'Australia/Adelaide', 'FMDD Mon YYYY HH24:MI'), class.id
+    ), errcode = 'PT422';
   end if;
   if removing and assigned.id is not null and effective <= assigned.assigned_at then
     raise exception 'The assignment end must follow its start. Review the Class Staff record.' using errcode = 'PT422';

@@ -54,7 +54,10 @@ export function namedPublishedProcedures(text: string): string[] {
 
   const explicitlyRequestedSkill = /\b(?:use|follow|invoke)\s+(?:the\s+)?(?!published\b|approved\b|a\b|an\b|the\b|this\b|that\b)(?:["“]([^"”]+)["”]|((?:(?!\b(?:and|then|skills?|procedures?)\b)[\p{L}\p{N}'’&()/_-]+[ 	]+){1,12}))(?:[ 	]+)?(?:skill|procedure)\b/giu;
 
+  const titleAfterSkillLabel = /\b(?:use|follow|invoke)\s+(?:the\s+)?(?:skill|procedure)\s*:?\s*(?:["“]([^"”]+)["”]|['‘]([^'’]+)['’])/giu;
+
   const titles = [
+    ...[...text.matchAll(titleAfterSkillLabel)].map((match) => match[1] ?? match[2]),
     ...[...text.matchAll(quotedProcedureNames)].flatMap((match) => [...match[1].matchAll(/["“]([^"”]+)["”]/gu)].map((title) => title[1])),
     ...[...text.matchAll(explicitlyRequestedSkill)].map((match) => match[1] ?? match[2]),
     ...[...text.matchAll(beforeType), ...text.matchAll(unquotedProcedureAfterType)].map((match) => match[1]),

@@ -1430,7 +1430,10 @@ BEGIN
         adjustment.additional_dependency_id IS NULL
         OR additional_dependency.status IN ('succeeded', 'superseded')
       )
-      AND ((adjustment.depends_on_adjustment_id IS NULL AND adjustment.additional_dependency_id IS NULL)
+      -- An accepted invoice can be reconciled even if a required credit later
+      -- reverses. The worker still rechecks the prerequisite before collecting.
+      AND (adjustment.reviewed_stripe_invoice_id IS NOT NULL OR adjustment.reviewed_issued_invoice IS NOT NULL
+        OR (adjustment.depends_on_adjustment_id IS NULL AND adjustment.additional_dependency_id IS NULL)
         OR NOT public.session_billing_has_reversed_dependency(adjustment.id))
     ORDER BY adjustment.created_at, adjustment.id
     FOR UPDATE OF adjustment SKIP LOCKED

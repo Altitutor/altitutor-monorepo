@@ -406,7 +406,9 @@ select is((select availability_monday from public.staff where last_name='New Sta
 select throws_ok($$select pg_temp.propose('duplicate student','create_admin_student',null,
   '{"profile":{"first_name":"Fictional","last_name":"New Student"}}')$$,'PT422',null,'duplicate Student requires record resolution');
 select throws_ok($$select pg_temp.propose('linked identity','change_admin_student','10000000-0000-0000-0000-000000000001',
-  '{"profile":{"email":"different@example.test"}}')$$,'PT422',null,'a linked Student sign-in is handed to the existing identity workflow');
+  '{"profile":{"email":"different@example.test"}}')$$,'PT422',
+  'Review the Student name or email in Student Billing at /students/10000000-0000-0000-0000-000000000001?tab=billing. The email also affects the linked sign-in. Review the AdminWeb identity flow at /students/10000000-0000-0000-0000-000000000001.',
+  'a linked Student email is held and identifies both Student Billing and the sign-in flow');
 select throws_ok($$select pg_temp.propose('duplicate parent','create_admin_parent',null,
   '{"profile":{"first_name":"Fictional","last_name":"New Parent","email":"dev532.parent@example.test"}}')$$,
   'PT422',null,'duplicate Parent requires record resolution');
@@ -763,10 +765,13 @@ select ok(pg_temp.propose('class remove staff','remove_admin_class_staff','a5320
   jsonb_build_object('staff_id','a5320000-0000-4000-8000-000000000001','effective_date',current_date+13)) is not null,
   'prepare a date-bound end to a Class staff assignment');
 select is(pg_temp.decide('class remove staff'),'applied','end Class staffing through its ordinary propagation');
-select ok(pg_temp.propose('class staff active until end','add_admin_class_staff','a5320000-0000-4000-8000-000000000020',
-  jsonb_build_object('staff_id','a5320000-0000-4000-8000-000000000001','effective_date',current_date+10)) is not null,
-  'an assignment with a scheduled end is still effective before that date');
-select is(pg_temp.decide('class staff active until end'),'applied','the effective assignment needs no duplicate');
+select throws_ok($$select pg_temp.propose('class staff active until end','add_admin_class_staff','a5320000-0000-4000-8000-000000000020',
+  jsonb_build_object('staff_id','a5320000-0000-4000-8000-000000000001','effective_date',current_date+10))$$,
+  'PT422',format('Existing coverage ends on %s Adelaide time. Review the overlap with the requested ongoing assignment in Class staffing at /classes/a5320000-0000-4000-8000-000000000020.',
+    to_char(current_date+13, 'FMDD Mon YYYY') || ' 00:00'),
+  'an ongoing start overlapping current finite coverage discloses the scheduled end and hands off');
+select is((select count(*) from public.admin_agent_write_proposals where thread_id=md5('class staff active until end')::uuid),
+  0::bigint,'the overlap creates no approval');
 select is((select count(*) from public.classes_staff where class_id='a5320000-0000-4000-8000-000000000020'
   and staff_id='a5320000-0000-4000-8000-000000000001'),1::bigint,'an overlapping Class Staff re-add leaves one assignment');
 
@@ -2754,6 +2759,11 @@ select is((select count(*) from private.claim_session_billing_adjustments_matchi
   array[md5('dev532-reversed-replacement')::uuid])),0::bigint,'no dependent charge is dispatched against the voided credit');
 select is((select status::text from public.session_billing_adjustments where id=md5('dev532-reversed-dependency')::uuid),
   'succeeded','the original processed adjustment retains its history');
+update public.session_billing_adjustments set reviewed_stripe_invoice_id='in_dev532_replacement_recovery'
+where id=md5('dev532-reversed-replacement')::uuid;
+select is((select count(*) from private.claim_session_billing_adjustments_matching(1,
+  array[md5('dev532-reversed-replacement')::uuid])),1::bigint,
+  'a previously attempted provider invoice remains eligible for read-only recovery despite the credit reversal');
 
 set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}';
 set local role authenticated;

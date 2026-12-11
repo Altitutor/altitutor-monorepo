@@ -364,9 +364,12 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
       const collectionStatus = issuedCharge?.invoice?.status;
       const uncollectible = collectionStatus === 'uncollectible' || (!collectionStatus && providerInvoice?.collectionUncollectible);
       const voided = collectionStatus === 'void';
-      const dependencyFailed = adjustment?.kind !== 'credit_note' && (state === 'pending' || state === 'retryable') &&
+      const requiredCreditNeedsReview = adjustment?.kind !== 'credit_note' &&
         (failedDependency(adjustment?.depends_on_adjustment_id) || failedDependency(adjustment?.additional_dependency_id));
-      const needsReview = providerInvoice?.matchesApproval === false || uncollectible || voided || voidedCredit || dependencyFailed ||
+      const dependencyFailed = requiredCreditNeedsReview && (state === 'pending' || state === 'retryable') && !issuedCharge;
+      const issuedDespiteCredit = requiredCreditNeedsReview && Boolean(issuedCharge);
+      const needsReview = providerInvoice?.matchesApproval === false || uncollectible || voided || voidedCredit ||
+        dependencyFailed || issuedDespiteCredit ||
         (state === 'failed' && Boolean(adjustment?.admin_agent_billing_review));
       billingStates.push(needsReview ? 'failed' : state);
       const billingEmailUnavailable = needsReview && adjustment?.last_error?.endsWith('Review Student Billing.');
@@ -375,21 +378,24 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
           : invoiceId ? { href: '/invoices/' + invoiceId, linkText: 'Open invoice' }
             : needsReview ? { href: '/billing/adjustments', linkText: 'Open Billing Adjustments' }
               : { href: sessionId ? '/sessions/' + sessionId : undefined, linkText: sessionId ? 'Open Session' : undefined };
-      const status = dependencyFailed ? 'Held. A required billing adjustment needs reconciliation.'
+      const status = dependencyFailed ? (providerInvoiceId
+        ? 'Provider invoice ' + providerInvoiceId + ' and its required credit need reconciliation.'
+        : 'Held. A required billing adjustment needs reconciliation.')
         : voidedCredit ? 'Credit voided. Review billing.'
           : issuedCredit && state !== 'succeeded' ? 'Credit issued. Review invoice notification.'
             : providerInvoiceId && !invoiceId && needsReview ? 'Provider invoice ' + providerInvoiceId + ' needs reconciliation.'
               : providerInvoice?.matchesApproval === false ? 'Charge issued. Needs reconciliation.'
                 : voided ? 'Invoice voided. Review billing.'
                   : uncollectible ? 'Invoice issued. Collection needs reconciliation.'
-                    : state === 'succeeded' ? (adjustment?.last_error ? 'Processed. Review invoice notification.'
-                      : collectionStatus === 'open' ? 'Invoice issued. Payment pending.'
-                        : collectionStatus === 'paid' ? 'Processed. Invoice paid.' : 'Processed')
-                      : billingEmailUnavailable ? 'Held. The existing customer invoice email needs review.'
-                        : state === 'failed' ? (issuedCharge ? 'Charge issued. Needs reconciliation.' : 'Needs reconciliation')
-                          : state === 'superseded' ? 'No longer required'
-                            : state === 'processing' ? 'Processing'
-                              : state ? 'Queued' : 'Status unavailable';
+                    : issuedDespiteCredit ? 'Invoice issued. A required credit needs reconciliation.'
+                      : state === 'succeeded' ? (adjustment?.last_error ? 'Processed. Review invoice notification.'
+                        : collectionStatus === 'open' ? 'Invoice issued. Payment pending.'
+                          : collectionStatus === 'paid' ? 'Processed. Invoice paid.' : 'Processed')
+                        : billingEmailUnavailable ? 'Held. The existing customer invoice email needs review.'
+                          : state === 'failed' ? (issuedCharge ? 'Charge issued. Needs reconciliation.' : 'Needs reconciliation')
+                            : state === 'superseded' ? 'No longer required'
+                              : state === 'processing' ? 'Processing'
+                                : state ? 'Queued' : 'Status unavailable';
       return {
         id,
         label: adjustment?.kind ? reviewFieldLabel(adjustment.kind) : 'Billing adjustment',
