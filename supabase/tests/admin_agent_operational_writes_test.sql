@@ -1414,7 +1414,10 @@ where tutor_log_id='a5320000-0000-4000-8000-000000000128';
 select ok(pg_temp.propose('replacement actual Trial','log_admin_student_absence','10000000-0000-0000-0000-000000000010',
  '{"notice":"extended","reasonCategory":"approved_absence","operations":[{"original_sessions_students_id":"a5320000-0000-4000-8000-000000000127","billing_treatment":"credit","target_session_id":"a5320000-0000-4000-8000-000000000126"}]}') is not null,
   'review a paid replacement Session with previously recorded Trial attendance');
-select is(p.domain_review#>>'{affectedSessions,0,replacementRecordedTrial}','true','review binds actual Trial attendance on the replacement')
+select is(p.domain_review#>>'{affectedSessions,0,attendance}','No Tutor Log attendance recorded',
+  'a missing original attendance record is not presented as recorded nonattendance')
+from public.admin_agent_write_proposals p where p.thread_id=md5('replacement actual Trial')::uuid;
+select is(p.domain_review#>>'{affectedSessions,0,replacementAttendance,0,wasTrial}','true','review binds actual Trial attendance on the replacement')
 from public.admin_agent_write_proposals p where p.thread_id=md5('replacement actual Trial')::uuid;
 select is(p.domain_review#>>'{affectedSessions,0,replacementCharge}',null::text,'canonical policy suppresses the estimated replacement charge')
 from public.admin_agent_write_proposals p where p.thread_id=md5('replacement actual Trial')::uuid;
@@ -2467,6 +2470,97 @@ select is(public.record_scheduled_sms_status(
   'a late acknowledgement uses the same provider SID');
 select is((select status from public.messages where id='a5320000-0000-4000-8000-000000000951'),
   'DELIVERED','a late acknowledgement preserves the scheduled delivery outcome');
+reset role;
+
+insert into public.classes(id,subject_id,day_of_week,start_time,end_time,status,session_type,session_start_date,session_end_date)
+select 'a5320000-0000-4000-8000-000000000975',subject_id,1,'10:00','11:00','ACTIVE','CLASS',current_date+10,current_date+31
+from public.classes where id='a5320000-0000-4000-8000-000000000020';
+insert into public.students(id,first_name,last_name,status) values
+  ('a5320000-0000-4000-8000-000000000960','Fictional','Independent Replacement','ACTIVE');
+insert into public.sessions(id,type,class_id,subject_id,start_at,end_at,status)
+select fixture.id::uuid,fixture.type::public.session_type,
+  case when fixture.type='CLASS' then c.id end,c.subject_id,now()+fixture.starts,now()+fixture.starts+interval '1 hour','ACTIVE'
+from public.classes c
+cross join (values
+  ('a5320000-0000-4000-8000-000000000961','DRAFTING',interval '21 days 4 hours'),
+  ('a5320000-0000-4000-8000-000000000962','DRAFTING',interval '22 days 4 hours'),
+  ('a5320000-0000-4000-8000-000000000963','CLASS',interval '25 days 4 hours'),
+  ('a5320000-0000-4000-8000-000000000964','CLASS',interval '26 days 4 hours')
+) fixture(id,type,starts)
+where c.id='a5320000-0000-4000-8000-000000000975';
+insert into public.sessions_students(id,session_id,student_id)
+select fixture.assignment::uuid,fixture.session::uuid,'a5320000-0000-4000-8000-000000000960'
+from (values
+  ('a5320000-0000-4000-8000-000000000965','a5320000-0000-4000-8000-000000000961'),
+  ('a5320000-0000-4000-8000-000000000966','a5320000-0000-4000-8000-000000000962'),
+  ('a5320000-0000-4000-8000-000000000967','a5320000-0000-4000-8000-000000000963'),
+  ('a5320000-0000-4000-8000-000000000968','a5320000-0000-4000-8000-000000000964')
+) fixture(assignment,session);
+update public.sessions_students
+set planned_absence=true,is_rescheduled=true,absence_billing_treatment='credit',
+  rescheduled_sessions_students_id=case when id='a5320000-0000-4000-8000-000000000965'
+    then 'a5320000-0000-4000-8000-000000000967'::uuid else 'a5320000-0000-4000-8000-000000000968'::uuid end
+where id in ('a5320000-0000-4000-8000-000000000965','a5320000-0000-4000-8000-000000000966');
+insert into public.invoices(id,student_id,stripe_invoice_id,invoice_date,amount_due_cents,amount_paid_cents,currency,status)
+values ('a5320000-0000-4000-8000-000000000969','a5320000-0000-4000-8000-000000000960',
+  'in_fictional_independent_replacement',current_date,0,7000,'AUD','paid');
+insert into public.invoice_items(invoice_id,sessions_students_id,stripe_invoice_item_id,amount_cents,
+  description,is_subsidy,is_fee,line_kind,session_id,student_id)
+values ('a5320000-0000-4000-8000-000000000969','a5320000-0000-4000-8000-000000000967',
+  'ii_fictional_independent_replacement',7000,'Fictional paid replacement',false,false,'session_charge',
+  'a5320000-0000-4000-8000-000000000963','a5320000-0000-4000-8000-000000000960');
+insert into public.classes_students(id,class_id,student_id,enrolled_at)
+values ('a5320000-0000-4000-8000-000000000970','a5320000-0000-4000-8000-000000000975',
+  'a5320000-0000-4000-8000-000000000960',now()+interval '19 days');
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}';
+set local role authenticated;
+select ok(pg_temp.propose('preserve independent replacements','unenrol_admin_student','a5320000-0000-4000-8000-000000000975',
+  jsonb_build_object('student_id','a5320000-0000-4000-8000-000000000960',
+  'enrolment_id','a5320000-0000-4000-8000-000000000970','effective_date',current_date+24,'reason','Fictional end')) is not null,
+  'review the destination Class end after the independent replacement bookings');
+select is((select count(*) from public.admin_agent_write_proposals p
+  cross join lateral jsonb_array_elements(p.domain_review->'affectedSessions') as a
+  where p.thread_id=md5('preserve independent replacements')::uuid
+    and a->>'bookingAction'='Keep this independently booked replacement and its existing billing.'),
+  2::bigint,'the review shows that both independent replacements remain booked');
+select is(pg_temp.decide('preserve independent replacements'),'applied','save the destination Class end');
+select is((select count(*) from public.sessions_students original join public.sessions_students linked
+  on linked.id=original.rescheduled_sessions_students_id
+  where original.id in ('a5320000-0000-4000-8000-000000000965','a5320000-0000-4000-8000-000000000966')
+    and not linked.planned_absence),2::bigint,'original links and both replacement bookings survive unenrolment');
+select is((select count(*) from public.session_billing_adjustments where sessions_students_id in (
+  'a5320000-0000-4000-8000-000000000967','a5320000-0000-4000-8000-000000000968')),
+  0::bigint,'the paid and unbilled independent replacements get no cancellation adjustment');
+reset role;
+
+insert into auth.users(id,email) values ('a5320000-0000-4000-8000-000000000971','dev532-cohort@example.test');
+insert into public.students(id,user_id,first_name,last_name,status)
+values ('a5320000-0000-4000-8000-000000000972','a5320000-0000-4000-8000-000000000971',
+  'Fictional','Date Bound UCAT Student','ACTIVE');
+insert into public.staff_subjects(staff_id,subject_id)
+select '00000000-0000-0000-0000-000000000010',id from public.subjects where name='UCAT'
+on conflict do nothing;
+insert into public.classes(id,subject_id,day_of_week,start_time,end_time,status,session_type,session_start_date,session_end_date)
+select 'a5320000-0000-4000-8000-000000000973',id,1,'10:00','11:00','ACTIVE','CLASS',current_date-5,current_date+15
+from public.subjects where name='UCAT';
+insert into public.classes_students(id,class_id,student_id,enrolled_at,unenrolled_at)
+values ('a5320000-0000-4000-8000-000000000974','a5320000-0000-4000-8000-000000000973',
+  'a5320000-0000-4000-8000-000000000972',now()+interval '1 day',now()+interval '5 days');
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000010","role":"authenticated"}';
+set local role authenticated;
+select is((select count(*) from public.vtutor_ucat_student_progress_summary where student_id='a5320000-0000-4000-8000-000000000972'),
+  0::bigint,'future-only enrolment does not grant the UCAT Tutor reporting row');
+reset role;
+update public.classes_students set enrolled_at=now() where id='a5320000-0000-4000-8000-000000000974';
+set local role authenticated;
+select is((select count(*) from public.vtutor_ucat_student_progress_summary where student_id='a5320000-0000-4000-8000-000000000972'),
+  1::bigint,'at the effective start the linked Student is visible despite a future end');
+reset role;
+update public.classes_students set enrolled_at=now()-interval '1 hour',unenrolled_at=now()
+where id='a5320000-0000-4000-8000-000000000974';
+set local role authenticated;
+select is((select count(*) from public.vtutor_ucat_student_progress_summary where student_id='a5320000-0000-4000-8000-000000000972'),
+  0::bigint,'at the effective end the sole in-person grant expires');
 reset role;
 
 select * from finish();

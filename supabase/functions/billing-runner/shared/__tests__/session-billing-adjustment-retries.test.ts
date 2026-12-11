@@ -85,6 +85,7 @@ function retryFixture() {
     changeRouteOnItems: false,
     changeRouteAfterFinalization: false,
     changeProviderDraft: null as 'card' | 'line' | null,
+    changeFinalizedInvoice: null as 'card' | 'total' | null,
     failFinalizationBeforeSend: false,
     loseFinalizationResponse: false,
     reconciliationEnqueues: 0,
@@ -284,6 +285,8 @@ function retryFixture() {
         expect(params.auto_advance).toBe(true);
         if (state.failFinalizationBeforeSend) return Promise.reject(state.error);
         state.providerCharge!.status = 'paid';
+        if (state.changeFinalizedInvoice === 'card') state.providerCharge!.default_payment_method = 'pm_changed_after_finalizing';
+        if (state.changeFinalizedInvoice === 'total') state.providerCharge!.total = 9200;
         if (state.changeRouteAfterFinalization) state.routeChanged = true;
         return state.loseFinalizationResponse
           ? Promise.reject(state.error) : Promise.resolve(state.providerCharge);
@@ -360,7 +363,7 @@ function retryFixture() {
       state.reviewedAutomaticCharge = true;
       adjustment.kind = 'session_charge';
       adjustment.admin_agent_billing_review = {
-        student: invoice.student_id, customerId: 'cus_reviewed',
+        student: invoice.student_id, customerId: 'cus_reviewed', paymentMethodId: 'pm_reviewed',
         price: { charge, session: { id: session.id, startAt: session.start_at } },
       };
     },
@@ -548,6 +551,29 @@ describe('durable session credit retries', () => {
     expect(state.finalizations).toBe(2);
     expect(state.chargeRef).toBeNull();
   });
+
+  for (const [field, loseResponse] of [['total', false], ['card', true]] as const) {
+    it(`retains the issued invoice for reconciliation when its ${field} differs from approval`, async () => {
+      const { state, run, useReviewedAutomaticCharge } = retryFixture();
+      useReviewedAutomaticCharge();
+      state.changeFinalizedInvoice = field;
+      state.loseFinalizationResponse = loseResponse;
+      expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+      if (loseResponse) {
+        expect(state.adjustment.status).toBe('retryable');
+        expect(state.chargeRef).toBe('in_synthetic_charge');
+        expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+      }
+      expect(state.adjustment.status).toBe('failed');
+      expect(state.adjustment.last_error).toContain('issued Stripe invoice differs from the approved charge');
+      expect(state.chargeReceipt).toBe(true);
+      expect(state.chargeLines).toMatchObject([{
+        billing_adjustment_id: 'adjustment-1', invoice_id: 'invoice-1', stripe_invoice_item_id: 'ii_synthetic_charge',
+      }]);
+      expect(state.finalizations).toBe(1);
+      expect(state.chargeRef).toBeNull();
+    });
+  }
 
   it('recovers a finalized automatic invoice after acknowledgement loss and route drift', async () => {
     const { state, run, useReviewedAutomaticCharge } = retryFixture();

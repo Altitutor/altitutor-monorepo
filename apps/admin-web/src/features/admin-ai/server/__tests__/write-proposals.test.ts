@@ -207,3 +207,29 @@ it('links all original and replacement Sessions after an absence batch with no a
   expect(proposal.receipt).toBe('Saved. No invoice adjustment required.');
   expect(proposal.billingAdjustments).toEqual([]);
 });
+
+it('retains a link to the issued charge when its provider facts need reconciliation', async () => {
+  const id = 'a5320000-0000-4000-8000-000000000060';
+  const invoice = 'a5320000-0000-4000-8000-000000000062';
+  const data = [{
+    id, message_id: 'assistant-message', tool_name: 'log_admin_student_absence', state: 'applied',
+    expires_at: new Date().toISOString(), properties: {}, previous_values: {},
+    domain_result: { billingAdjustmentIds: [id] }, skill_revision_ids: [],
+  }];
+  const client = {
+    from: (table: string) => ({
+      select: () => table === 'session_billing_adjustments'
+        ? { in: async () => ({ data: [{
+          id, status: 'failed', kind: 'session_charge', admin_agent_billing_review: {},
+          issued_lines: [{ invoice_id: invoice, line_kind: 'session_charge', deleted_at: null }],
+        }] }) }
+        : { eq: () => ({ order: () => ({ limit: async () => ({ data }) }) }) },
+    }),
+  } as unknown as Parameters<typeof getAgentWriteProposals>[0];
+  const [proposal] = await getAgentWriteProposals(client, id);
+  expect(proposal.receipt).toBe('Saved. Billing requires reconciliation.');
+  expect(proposal.billingAdjustments).toEqual([{
+    id, label: 'session charge', status: 'Charge issued. Needs reconciliation.',
+    href: '/invoices/' + invoice, linkText: 'Open invoice', needsReview: true,
+  }]);
+});

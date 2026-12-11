@@ -31,6 +31,8 @@ it('allows explicit document reading without classifying a procedure request as 
   expect(isDocumentReadRequest('Show me the policy.', true)).toBe(true);
   expect(isDocumentReadRequest('What does the timetable document say?', false)).toBe(true);
   expect(isDocumentReadRequest('Use the policy document to update this student.', true)).toBe(false);
+  expect(isDocumentReadRequest('Read the published procedure document and create the Staff record.', true)).toBe(false);
+  expect(isDocumentReadRequest('Read the unpublished procedure document and create the Staff record.', true)).toBe(true);
 });
 
 it('keeps live Document answers in read-only context and omits them from writable turns', async () => {

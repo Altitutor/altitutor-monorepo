@@ -10,7 +10,7 @@ import { resolveAgentMentions } from '@/features/admin-ai/server/references';
 import { createAdminAiModel } from '@/features/admin-ai/server/model';
 import { getAdminAiClient, getChatApiKey, getChatProfiles, getChatProviderKind, getChatSettings } from '@/features/admin-ai/server/settings';
 import { getAgentWriteContext, getEnabledAgentWrites, proposeAgentWrite } from '@/features/admin-ai/server/write-proposals';
-import { agentSkillInstructions, currentSkillContext, isDocumentReadRequest } from '@/features/admin-ai/server/skills';
+import { agentSkillInstructions, currentSkillContext, isDocumentReadRequest, requestsPublishedProcedure } from '@/features/admin-ai/server/skills';
 import { adminChatTools } from '@/features/admin-ai/server/tools';
 import { chatMessage, getChatThread, saveChatTurn, selectChatContext } from '@/features/admin-ai/server/threads';
 
@@ -89,6 +89,7 @@ export async function POST(request: Request) {
     return new Response('This model profile does not support explicit reasoning effort.', { status: 400 });
   }
 
+  const publishedProcedureRequested = requestsPublishedProcedure(message.parts[0].text);
   const documentReadOnly = isDocumentReadRequest(message.parts[0].text, mentions.some(({ entity }) => entity.type === 'note'));
   const [writeContext, skillContext] = await Promise.all([
     thread ? getAgentWriteContext(client, threadId) : [],
@@ -113,6 +114,7 @@ export async function POST(request: Request) {
     'For recent leads check onboarding journeys and enquiry records ordered by enquiry time. When asked to include unrecorded enquiries, search inbound correspondence for explicit intent and label those candidates separately. For additional-subject interest, use inbound correspondence with existing student links and compare with current enrolments. Cite evidence and avoid counting the same lead twice.',
     ...(writeContext.length ? ['Recent write outcomes from Altitutor: ' + JSON.stringify(writeContext)] : []),
     agentSkillInstructions,
+    ...(publishedProcedureRequested ? ['The operator explicitly requested a published procedure. Read the current approved revision before proposing any action requested in this turn. If it is unavailable, explain and ask for clarification.'] : []),
     ...(skillContext.unavailable ? ['A previous procedure was revoked, replaced, deleted or is unavailable. Discover the current approved guidance again before continuing that procedure.'] : []),
     ...(documentReadOnly ? ['The operator requested a read-only review of a live Files document. Its content may be summarized as evidence. Use a published snapshot for procedural guidance. This turn cannot propose writes or open message drafts.'] : []),
     settings.system_prompt,
@@ -137,6 +139,9 @@ export async function POST(request: Request) {
     tools: adminChatTools(client, {
       enabled,
       async propose(name, input) {
+        if (publishedProcedureRequested && invokedSkills.size === 0) {
+          throw new Error('Find and read the requested published procedure before preparing the change.');
+        }
         const id = await proposeAgentWrite(client, {
           assistantId, threadId, userMessage, thread, modelProfileId: profile.id, effort: reasoningEffort, skillRevisionIds: invokedSkills,
         }, name, input);

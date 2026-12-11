@@ -569,3 +569,61 @@ GRANT SELECT ON public.vstudent_online_subject_access TO authenticated;
 
 COMMENT ON VIEW public.vstudent_online_subject_access IS
   'Per-subject resource access: class enrollment, subscription (trialing/active/past_due), or admin manual access.';
+
+-- UCAT in-person reporting follows the same effective enrolment interval.
+CREATE OR REPLACE FUNCTION public.can_current_tutor_view_ucat_student(
+  p_student_id uuid
+)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT public.is_ucat_tutor()
+    AND EXISTS (
+      SELECT 1
+      FROM public.students s
+      WHERE s.id = p_student_id
+        AND s.user_id IS NOT NULL
+        AND (
+          s.ucat_signup_completed_at IS NOT NULL
+          OR s.ucat_onboarding_completed_at IS NOT NULL
+          OR EXISTS (
+            SELECT 1
+            FROM public.classes_students cs
+            JOIN public.classes c ON c.id = cs.class_id
+            JOIN public.subjects subject ON subject.id = c.subject_id
+            WHERE cs.student_id = s.id
+              AND cs.enrolled_at <= now()
+              AND (cs.unenrolled_at IS NULL OR cs.unenrolled_at > now())
+              AND subject.name = 'UCAT'
+          )
+          OR EXISTS (
+            SELECT 1
+            FROM public.student_subscriptions subscription
+            JOIN public.subjects subject
+              ON subject.id = subscription.subject_id
+            WHERE subscription.student_id = s.id
+              AND subject.name = 'UCAT'
+              AND subscription.status IN ('trialing', 'active', 'past_due')
+          )
+          OR EXISTS (
+            SELECT 1
+            FROM public.student_question_attempts attempt
+            WHERE attempt.student_id = s.id
+              AND attempt.is_submitted = true
+          )
+          OR EXISTS (
+            SELECT 1
+            FROM public.student_question_set_attempts attempt
+            WHERE attempt.student_id = s.id
+          )
+          OR EXISTS (
+            SELECT 1
+            FROM public.student_ucat_mock_attempts attempt
+            WHERE attempt.student_id = s.id
+          )
+        )
+    );
+$$;

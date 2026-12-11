@@ -129,7 +129,7 @@ async function readReservedReviewedInvoice(
   if (!data?.stripe_invoice_id) return null;
 
   try {
-    return await retrieveInvoiceWithLines(stripe, data.stripe_invoice_id);
+    return await retrieveInvoiceWithLines(stripe, data.stripe_invoice_id, ['payment_intent']);
   } catch (error) {
     if (!(error instanceof Stripe.errors.StripeInvalidRequestError) || error.code !== 'resource_missing') throw error;
     await settleReviewedInvoiceReservation(supabase, data.stripe_invoice_id, true);
@@ -137,28 +137,40 @@ async function readReservedReviewedInvoice(
   }
 }
 
-async function recoverAcceptedReviewedCharge(
+async function completeReviewedAutomaticCharge(
   supabase: SupabaseClient,
   adjustment: SessionBillingAdjustment,
   invoice: Stripe.Invoice,
-) {
+): Promise<boolean> {
   const reviewed = adjustment.admin_agent_billing_review as {
     student: string;
     customerId: string;
+    paymentMethodId: string;
     price: { charge: { amountCents: number; currency: string }; session: { id: string; startAt: string } };
   };
   const customerId = typeof invoice.customer === 'string' ? invoice.customer : invoice.customer?.id;
-  const [line] = invoice.lines.data;
+  const matching = invoice.lines.data.filter((line) =>
+    line.metadata?.billing_adjustment_id === adjustment.id &&
+    line.metadata?.sessions_students_id === adjustment.sessions_students_id &&
+    line.metadata?.student_id === reviewed.student && line.metadata?.session_id === reviewed.price.session.id);
+  const [line] = matching;
   const itemId = typeof line?.invoice_item === 'string' ? line.invoice_item : line?.invoice_item?.id;
   if (!['open', 'paid', 'uncollectible'].includes(invoice.status ?? '') ||
-    invoice.collection_method !== 'charge_automatically' || customerId !== reviewed.customerId ||
-    invoice.lines.data.length !== 1 || !itemId ||
-    line.metadata?.billing_adjustment_id !== adjustment.id ||
-    line.metadata?.sessions_students_id !== adjustment.sessions_students_id ||
-    line.metadata?.student_id !== reviewed.student || line.metadata?.session_id !== reviewed.price.session.id ||
-    line.amount !== reviewed.price.charge.amountCents || line.currency.toUpperCase() !== reviewed.price.charge.currency.toUpperCase()) {
+    customerId !== reviewed.customerId || matching.length !== 1 || !itemId) {
     throw new TerminalBillingReviewError('The previously issued invoice requires reconciliation.');
   }
+
+  const configuredCard = typeof invoice.default_payment_method === 'string'
+    ? invoice.default_payment_method : invoice.default_payment_method?.id;
+  const payment = typeof invoice.payment_intent === 'object' ? invoice.payment_intent?.payment_method : null;
+  const collectedCard = typeof payment === 'string' ? payment : payment?.id;
+  const { amountCents, currency } = reviewed.price.charge;
+  const matchesApproval = invoice.collection_method === 'charge_automatically' &&
+    configuredCard === reviewed.paymentMethodId && Boolean(configuredCard) &&
+    (!collectedCard || collectedCard === configuredCard) &&
+    invoice.lines.data.length === 1 && invoice.total === amountCents && line.amount === amountCents &&
+    invoice.currency.toUpperCase() === currency.toUpperCase() && line.currency.toUpperCase() === currency.toUpperCase();
+
   const saved = await saveInvoiceToDatabase(supabase, reviewed.student, invoice,
     getAdelaideDateString(reviewed.price.session.startAt));
   await saveInvoiceItemsToDatabase(supabase, saved.id, [{
@@ -167,7 +179,24 @@ async function recoverAcceptedReviewedCharge(
     amount_cents: line.amount, description: line.description ?? 'Session charge', is_subsidy: false,
     billing_adjustment_id: adjustment.id,
   }]);
-  await settleReviewedInvoiceReservation(supabase, invoice.id, false);
+  if (matchesApproval) {
+    // A native absence may have waived the booking before the issued line existed.
+    await revalidateAdjustment(supabase, adjustment);
+    await markSucceeded(supabase, adjustment.id);
+  } else {
+    const { error } = await supabase.from('session_billing_adjustments').update({
+      status: 'failed',
+      last_error: 'The issued Stripe invoice differs from the approved charge. Reconcile the saved invoice.',
+      completed_at: new Date().toISOString(),
+    }).eq('id', adjustment.id).eq('status', 'processing');
+    if (error) throw error;
+  }
+  try {
+    await settleReviewedInvoiceReservation(supabase, invoice.id, false);
+  } catch (error) {
+    console.error('[billing-runner] The issued invoice receipt is saved. Its reservation still needs settlement:', error);
+  }
+  return matchesApproval;
 }
 
 export interface ProcessSessionBillingAdjustmentsOptions {
@@ -630,6 +659,14 @@ export async function processSessionBillingAdjustments(
     let reservedDraft: Stripe.Invoice | null = null;
     try {
       if (adjustment.admin_agent_billing_review && adjustment.kind === 'session_charge') {
+        const reservedInvoice = await readReservedReviewedInvoice(supabase, stripe, adjustment);
+        if (reservedInvoice?.status === 'draft') reservedDraft = reservedInvoice;
+        else if (reservedInvoice) {
+          if (await completeReviewedAutomaticCharge(supabase, adjustment, reservedInvoice)) result.succeeded += 1;
+          else result.failed += 1;
+          continue;
+        }
+
         const { data: invoiceLines, error: invoiceError } = await supabase.from('invoice_items')
           .select('id,invoices!inner(status)')
           .eq('billing_adjustment_id', adjustment.id)
@@ -643,16 +680,6 @@ export async function processSessionBillingAdjustments(
         if (invoiceLines?.length) {
           await revalidateAdjustment(supabase, adjustment);
           await markSucceeded(supabase, adjustment.id, 'Charge processed. Review the invoice notification.');
-          result.succeeded += 1;
-          continue;
-        }
-        const reservedInvoice = await readReservedReviewedInvoice(supabase, stripe, adjustment);
-        if (reservedInvoice?.status === 'draft') reservedDraft = reservedInvoice;
-        else if (reservedInvoice) {
-          await recoverAcceptedReviewedCharge(supabase, adjustment, reservedInvoice);
-          // A native absence may have waived the booking before the issued line existed.
-          await revalidateAdjustment(supabase, adjustment);
-          await markSucceeded(supabase, adjustment.id);
           result.succeeded += 1;
           continue;
         }
@@ -755,6 +782,13 @@ export async function processSessionBillingAdjustments(
             })
             : { id: adjustment.id, kind: 'session_charge', ...(reviewed?.charge ?? {}) },
         });
+        if (invoiceResult.reviewedAutomaticInvoiceId) {
+          reservedDraft = null;
+          const invoice = await retrieveInvoiceWithLines(stripe, invoiceResult.reviewedAutomaticInvoiceId, ['payment_intent']);
+          if (await completeReviewedAutomaticCharge(supabase, adjustment, invoice)) result.succeeded += 1;
+          else result.failed += 1;
+          continue;
+        }
         if (invoiceResult.customerEmailUnavailable) {
           throw new TerminalBillingReviewError(invoiceResult.error ?? 'Review the existing customer in Student Billing.');
         }

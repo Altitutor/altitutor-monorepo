@@ -314,7 +314,8 @@ begin
       then 'Existing Stripe email required for manual payment. Review a missing email in Student Billing.' end,
     'studentInvoiceEmail',case when to_student then student_email end,
     'parentInvoiceEmails',case when to_parents then parent_routes else '[]'::jsonb end,
-    'routeFingerprint',route_fingerprint,'customerId',preferences.stripe_customer_id
+    'routeFingerprint',route_fingerprint,'customerId',preferences.stripe_customer_id,
+    'paymentMethodId',card.stripe_payment_method_id
   );
 end;
 $$;
@@ -386,7 +387,7 @@ begin
   if not p_chargeable and credit.id is null and line.amount_cents > 0 then
     select student_id into affected_student from public.sessions_students where id=p_assignment;
     credit_route := private.admin_agent_billing_route(affected_student,true);
-    credit_route := (credit_route - 'routeFingerprint' - 'customerId') || jsonb_build_object(
+    credit_route := (credit_route - 'routeFingerprint' - 'customerId' - 'paymentMethodId') || jsonb_build_object(
       'billingBinding',jsonb_build_object('kind','credit_note','student',affected_student,
         'assignment',p_assignment,'routeFingerprint',credit_route->'routeFingerprint',
         'credit',jsonb_build_object('invoice',invoice.id,'invoiceStatus',invoice.status,
@@ -503,9 +504,9 @@ begin
       'The provider invoice email is unverified for this immediate manual charge. Review this Student at /students/%s?tab=billing.',p_student
     ),errcode='PT422';
   end if;
-  return (route - 'routeFingerprint' - 'customerId') || jsonb_build_object('billingBinding',
+  return (route - 'routeFingerprint' - 'customerId' - 'paymentMethodId') || jsonb_build_object('billingBinding',
     jsonb_build_object('kind','session_charge','student',p_student,'routeFingerprint',route->'routeFingerprint',
-      'customerId',route->'customerId',
+      'customerId',route->'customerId','paymentMethodId',route->'paymentMethodId',
       'materializeForClass',case when p_materialize_session then p_session.class_id end,
       'price',private.admin_agent_charge_snapshot(p_session,p_student)));
 end;
@@ -682,6 +683,9 @@ BEGIN
         AND s.start_at >= NEW.unenrolled_at AND s.start_at >= OLD.enrolled_at
         AND (OLD.unenrolled_at IS NULL OR s.start_at < OLD.unenrolled_at)
         AND NOT EXISTS (
+          SELECT 1 FROM public.sessions_students original WHERE original.rescheduled_sessions_students_id=ss.id
+        )
+        AND NOT EXISTS (
           SELECT 1 FROM public.classes_students other
           WHERE other.id <> NEW.id AND other.student_id = NEW.student_id
             AND other.class_id = NEW.class_id AND s.start_at >= other.enrolled_at
@@ -841,6 +845,14 @@ begin
         )
       order by s.start_at, ss.id for update of ss
     loop
+      if assignment.is_replacement then
+        affected := affected || jsonb_build_array(jsonb_build_object(
+          'session',assignment.session_id,'assignment',assignment.id,'start_at',assignment.start_at,
+          'version',assignment.updated_at,'isReplacement',true,
+          'bookingAction','Keep this independently booked replacement and its existing billing.',
+          'billing',jsonb_build_object('expectedEffect','No billing adjustment for this replacement.')));
+        continue;
+      end if;
       after_trial := case when assignment.is_rescheduled then assignment.was_trial else student.status = 'TRIAL' end;
       if assignment.planned_absence and assignment.absence_billing_treatment = 'charge' and not assignment.attended
         and assignment.active and not coalesce(after_trial,false) and not assignment.actual_trial and assignment.billing_type is not null then
@@ -1038,6 +1050,8 @@ declare
   trial_attendance boolean;
   replacement_trial boolean;
   replacement_attended boolean;
+  original_attendance jsonb;
+  replacement_attendance jsonb;
   replacement_is_chargeable boolean;
   billable boolean;
   entries jsonb := '[]';
@@ -1116,15 +1130,18 @@ begin
     perform 1 from public.tutor_logs where session_id in (source.id,replacement.id) order by id for update;
     perform 1 from public.tutor_logs_student_attendance a join public.tutor_logs tl on tl.id=a.tutor_log_id
       where tl.session_id=replacement.id and a.student_id=student.id order by a.id for share of a;
-    select coalesce(bool_or(a.attended),false),coalesce(bool_or(a.was_trial),false)
-      into replacement_attended,replacement_trial
+    select coalesce(bool_or(a.attended),false),coalesce(bool_or(a.was_trial),false),
+      coalesce(jsonb_agg(jsonb_build_object('record',a.id,'attended',a.attended,'wasTrial',a.was_trial) order by a.id),'[]')
+      into replacement_attended,replacement_trial,replacement_attendance
     from public.tutor_logs tl join public.tutor_logs_student_attendance a on a.tutor_log_id=tl.id
     where tl.session_id=replacement.id and a.student_id=student.id;
     replacement_is_chargeable := public.session_billing_obligation_is_chargeable(replacement.id is not null,
       replacement.billing_type,student.status='TRIAL',replacement_trial,replacement_attended,false,null);
     perform 1 from public.tutor_logs_student_attendance a join public.tutor_logs tl on tl.id = a.tutor_log_id
       where tl.session_id = source.id and a.student_id = student.id order by a.id for share of a;
-    select coalesce(bool_or(a.attended), false), coalesce(bool_or(a.was_trial), false) into attended, trial_attendance
+    select coalesce(bool_or(a.attended), false), coalesce(bool_or(a.was_trial), false),
+      coalesce(jsonb_agg(jsonb_build_object('record',a.id,'attended',a.attended,'wasTrial',a.was_trial) order by a.id),'[]')
+      into attended, trial_attendance, original_attendance
       from public.tutor_logs tl join public.tutor_logs_student_attendance a on a.tutor_log_id = tl.id
       where tl.session_id = source.id and a.student_id = student.id;
     billable := public.session_billing_obligation_is_chargeable(true, source.billing_type, student.status = 'TRIAL',
@@ -1146,11 +1163,14 @@ begin
       );
     entries := entries || jsonb_build_array(jsonb_build_object(
       'session', source.id, 'assignment', assignment.id, 'version', assignment.updated_at, 'start_at', source.start_at,
-      'attended', attended, 'defaultTreatment', coalesce(recommended, 'Operator choice'),
+      'attendance',case when jsonb_array_length(original_attendance)=0
+        then to_jsonb('No Tutor Log attendance recorded'::text) else original_attendance end,
+      'defaultTreatment', coalesce(recommended, 'Operator choice'),
       'treatment', treatment, 'overrideReason', operation->>'reason_note',
       'replacementSession', replacement.id, 'replacement_start_at', replacement.start_at,
-      'replacementAttended',case when replacement.id is not null then replacement_attended end,
-      'replacementRecordedTrial',case when replacement.id is not null then replacement_trial end,
+      'replacementAttendance',case when replacement.id is not null then
+        case when jsonb_array_length(replacement_attendance)=0
+          then to_jsonb('No Tutor Log attendance recorded'::text) else replacement_attendance end end,
       'replacementBilling', case when replacement.id is null then 'None' when replacement.type = 'HOMEWORK_HELP' then 'Free Homework Help'
         when not replacement_is_chargeable then 'The replacement assignment is ineligible for billing under the current Trial and attendance rules'
         else 'Paid replacement under current Session pricing rules' end,

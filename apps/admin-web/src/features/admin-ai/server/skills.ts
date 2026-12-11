@@ -44,7 +44,13 @@ export async function currentSkillContext(client: AdminClient, history: ChatMess
   return { messages, unavailable };
 }
 
+export function requestsPublishedProcedure(text: string) {
+  return /\b(?:published|approved)\s+(?:staff\s+)?(?:procedure|procedures|skill|skills)\b/i.test(text)
+    || /\b(?:published|approved)\s+(?:Files\s+)?(?:document|doc)\b/i.test(text);
+}
+
 export function isDocumentReadRequest(text: string, citedDocument: boolean) {
+  if (requestsPublishedProcedure(text)) return false;
   const request = text.trim();
   return (/^(?:please\s+)?(?:can you\s+)?(?:read|summari[sz]e|show|describe|find|locate)\b/i.test(request)
     || /^(?:please\s+)?(?:tell me\s+)?what\s+(?:does\b.+\bsay|(?:the|this|that)\b.+\bsays)\b/i.test(request)

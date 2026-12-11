@@ -333,9 +333,8 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
       const issuedCredit = adjustment?.issued_credits?.find((credit) =>
         credit.status === 'issued' && !credit.voided_at);
       if (issuedCredit && adjustment?.status !== 'succeeded') creditNotificationPending.add(id);
-      const invoiceId = issuedCredit?.invoice_id ?? adjustment?.invoice_items?.invoice_id ?? adjustment?.issued_lines?.find(
-        (line) => !line.deleted_at && line.line_kind === 'session_charge',
-      )?.invoice_id;
+      const issuedCharge = adjustment?.issued_lines?.find((line) => !line.deleted_at && line.line_kind === 'session_charge');
+      const invoiceId = issuedCredit?.invoice_id ?? adjustment?.invoice_items?.invoice_id ?? issuedCharge?.invoice_id;
       const sessionId = adjustment?.sessions_students?.session_id;
       const studentId = adjustment?.sessions_students?.student_id;
       const state = adjustment?.status;
@@ -348,7 +347,7 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
       const status = issuedCredit && state !== 'succeeded' ? 'Credit issued. Review invoice notification.'
         : state === 'succeeded' ? (adjustment?.last_error ? 'Processed. Review invoice notification.' : 'Processed')
           : billingEmailUnavailable ? 'Held. The existing customer invoice email needs review.'
-            : state === 'failed' ? 'Needs reconciliation'
+            : state === 'failed' ? (issuedCharge ? 'Charge issued. Needs reconciliation.' : 'Needs reconciliation')
               : state === 'superseded' ? 'No longer required'
                 : state === 'processing' ? 'Processing'
                   : state ? 'Queued' : 'Status unavailable';

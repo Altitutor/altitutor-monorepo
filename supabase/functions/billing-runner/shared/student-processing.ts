@@ -32,6 +32,7 @@ export interface ProcessStudentResult {
   error: string | null;
   customerEmailUnavailable?: true;
   reviewedChargeHeld?: true;
+  reviewedAutomaticInvoiceId?: string;
   notificationNeedsReview?: true;
 }
 
@@ -159,6 +160,7 @@ export async function processStudentInvoicing(
   let reservationId: string | undefined;
   let reservedStripeInvoiceId: string | undefined;
   let reservationCanRelease = false;
+  let reviewedInvoiceReady = false;
   let reservedSessionCount = 0;
 
   async function recordStripeInvoice(invoiceId: string) {
@@ -728,6 +730,13 @@ export async function processStudentInvoicing(
           throw finalizeErr;
         }
 
+        if (reviewedAutomaticCharge) {
+          // The adjustment worker checks the issued provider facts and records
+          // the exact invoice before releasing the reviewed reservation.
+          reviewedInvoiceReady = true;
+          return { invoiceId: null, error: null, reviewedAutomaticInvoiceId: finalizedInvoice.id };
+        }
+
         // Save invoice to database FIRST (before payment)
         const dbInvoice = await saveInvoiceToDatabase(
           supabase,
@@ -737,7 +746,6 @@ export async function processStudentInvoicing(
         );
 
         if (!dbInvoice) {
-          if (reviewedAutomaticCharge) throw new Error('The finalized invoice requires receipt recovery.');
           // Failed to save - void invoice
           console.error(
             `${LOG_PREFIX} Failed to save invoice for student ${studentId}, voiding Stripe invoice ${finalizedInvoice.id}`,
@@ -776,7 +784,6 @@ export async function processStudentInvoicing(
           );
           reservationCanRelease = true;
         } catch (itemsErr: unknown) {
-          if (reviewedAutomaticCharge) throw itemsErr;
           console.error(
             `${LOG_PREFIX} Failed to save invoice items for invoice ${dbInvoice.id}:`,
             formatStripeErrorMessage(itemsErr, 'save invoice items', {
@@ -832,7 +839,7 @@ export async function processStudentInvoicing(
       }),
     };
   } finally {
-    if (reservationId) {
+    if (reservationId && !reviewedInvoiceReady) {
       try {
         // Both Stripe draft creation paths have automatic advancement disabled.
         // A failed creation that never returned an ID cannot be collected by this worker.
