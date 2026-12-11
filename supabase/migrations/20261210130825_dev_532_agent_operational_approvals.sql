@@ -42,7 +42,10 @@ create function private.admin_agent_files_review(p_tool text, p_target uuid, p_p
 returns jsonb language plpgsql set search_path = '' as $$
 declare
   requested_folder uuid := (p_properties->>'folderId')::uuid;
-  folder_name text;
+  folder_row public.notes_folders;
+  current_folder uuid;
+  folder_path text[] := '{}';
+  folder_chain uuid[] := '{}';
   requested_title text;
   operation jsonb := p_properties->'operation';
   operation_type text := operation->>'type';
@@ -67,8 +70,18 @@ begin
       end if;
       if requested_folder is not null then
         -- Native creation serializes against the folder before inserting the item.
-        select name into folder_name from public.notes_folders where id = requested_folder and deleted_at is null for no key update;
+        perform 1 from public.notes_folders where id=requested_folder and deleted_at is null for no key update;
         if not found then raise exception 'The Files folder is unavailable.' using errcode = 'PT422'; end if;
+        current_folder := requested_folder;
+        while current_folder is not null loop
+          select * into folder_row from public.notes_folders where id=current_folder and deleted_at is null for share nowait;
+          if not found or current_folder=any(folder_chain) then
+            raise exception 'The Files folder ancestry is unavailable.' using errcode='PT422';
+          end if;
+          folder_chain := array_prepend(folder_row.id,folder_chain);
+          folder_path := array_prepend(folder_row.name,folder_path);
+          current_folder := folder_row.parent_id;
+        end loop;
       end if;
       if p_lock then
         if p_tool = 'create_admin_database' then
@@ -84,7 +97,8 @@ begin
         )) then
         raise exception 'An item with this name already exists in the folder. Review it in Files, including Trash.' using errcode = 'PT422';
       end if;
-      return jsonb_build_object('title', requested_title, 'folder', coalesce(folder_name, 'Files'), 'folderId', requested_folder);
+      return jsonb_build_object('title',requested_title,'folder',array_to_string(array_prepend('Files',folder_path),' / '),
+        'folderId',requested_folder,'folderAncestors',folder_chain);
     when 'change_admin_database' then
       select * into db_item from public.workspace_databases where id = p_target and deleted_at is null for no key update;
       if not found then raise exception 'The Database is unavailable. Review it in Files.' using errcode = 'PT422'; end if;

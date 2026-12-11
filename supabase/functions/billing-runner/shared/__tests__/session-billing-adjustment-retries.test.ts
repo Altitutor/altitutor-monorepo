@@ -101,6 +101,7 @@ function retryFixture() {
     creditVoidsDuringReferenceWrite: false,
     draftAmountChangesDuringReferenceWrite: false,
     draftAmountChangesDuringCreditRead: false,
+    draftAmountChangesDuringFinalCreditRead: false,
     requiredCreditVoided: false,
     providerPrerequisite: null as Stripe.CreditNote | null,
     providerPrerequisiteReads: 0,
@@ -119,6 +120,7 @@ function retryFixture() {
     loseDeferredFinalizationResponse: false,
     draftCreateReplays: 0,
     hideUnacknowledgedDraftOnce: false,
+    failRecoveredDraftReadOnce: false,
     creditVoidsDuringDraftRead: false,
     deferredFinalizationUncollectible: false,
     postIssueReconciliations: 0,
@@ -387,6 +389,10 @@ function retryFixture() {
     customers: { retrieve: () => Promise.resolve({ id: 'cus_reviewed', email: 'fictional@example.test' }) },
     invoices: {
       async retrieve(id: string, params?: Stripe.InvoiceRetrieveParams) {
+        if (state.failRecoveredDraftReadOnce && id === 'in_synthetic_charge') {
+          state.failRecoveredDraftReadOnce = false;
+          throw state.error;
+        }
         if (state.routeChangesDuringCreditRead && id === 'in_1' && params?.expand?.includes('charge')) {
           state.routeChanged = true;
         }
@@ -549,7 +555,9 @@ function retryFixture() {
           throw new Stripe.errors.StripeConnectionError({ type: 'api_error', message: 'Fictional credit lookup timed out' });
         }
         if (state.dependencyVoidsWhileReadingProvider) state.requiredCreditVoided = true;
-        if (state.draftAmountChangesDuringCreditRead && state.providerCharge?.status === 'draft') {
+        if ((state.draftAmountChangesDuringCreditRead ||
+          (state.draftAmountChangesDuringFinalCreditRead && state.providerPrerequisiteReads === 2)) &&
+          state.providerCharge?.status === 'draft') {
           state.providerCharge.total += 200;
           state.providerCharge.lines.data[0].amount += 200;
         }
@@ -851,9 +859,10 @@ describe('durable session credit retries', () => {
       state.changeProviderDraft = field;
       expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
       expect(state.finalizations).toBe(0);
-      expect(state.deletedDrafts).toBe(1);
+      expect(state.deletedDrafts).toBe(field === 'line' ? 0 : 1);
       expect(state.adjustment.status).toBe('failed');
-      expect(state.adjustment.last_error).toContain('reserved Stripe draft changed');
+      expect(state.adjustment.last_error).toContain(field === 'line' ? 'contains unrelated invoice lines' : 'reserved Stripe draft changed');
+      if (field === 'line') expect(state.providerCharge?.lines.data).toHaveLength(2);
     });
   }
 
@@ -910,7 +919,8 @@ describe('durable session credit retries', () => {
     expect(state.finalizations).toBe(1);
   });
 
-  for (const phase of ['draftAmountChangesDuringReferenceWrite', 'draftAmountChangesDuringCreditRead'] as const) {
+  for (const phase of ['draftAmountChangesDuringReferenceWrite', 'draftAmountChangesDuringCreditRead',
+    'draftAmountChangesDuringFinalCreditRead'] as const) {
     it(`leaves a fully funded invoice unfinalized when the draft changes during ${phase}`, async () => {
       const { state, run, useReviewedAutomaticCharge } = retryFixture();
       useReviewedAutomaticCharge();
@@ -1112,6 +1122,52 @@ describe('durable session credit retries', () => {
       expect(state.finalizations).toBe(0);
     });
   }
+
+  for (const binding of ['reservation', 'provider reference', 'interrupted recovery'] as const) {
+    it(`holds an expired empty reviewed draft from its ${binding}`, async () => {
+      const { state, run, useReviewedAutomaticCharge } = retryFixture();
+      useReviewedAutomaticCharge();
+      state.loseDraftCreationResponse = true;
+      expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+      state.adjustment.reviewed_invoice_create_requested_at =
+        new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString();
+
+      if (binding === 'reservation') state.chargeRef = 'in_synthetic_charge';
+      if (binding === 'provider reference') state.adjustment.reviewed_stripe_invoice_id = 'in_synthetic_charge';
+      if (binding === 'interrupted recovery') {
+        state.failRecoveredDraftReadOnce = true;
+        expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+        expect(state.adjustment.status).toBe('retryable');
+        expect(state.adjustment.reviewed_stripe_invoice_id).toBe('in_synthetic_charge');
+      }
+
+      expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+      expect(state.adjustment.status).toBe('failed');
+      expect(state.adjustment.last_error).toContain('reviewed Stripe draft creation needs Billing Adjustments');
+      expect(state.invoiceCreates).toBe(1);
+      expect(state.invoiceItemCreates).toBe(0);
+      expect(state.finalizations).toBe(0);
+    });
+  }
+
+  it('keeps an unacknowledged reviewed create held through a waiver and restoration', async () => {
+    const { state, run, useReviewedAutomaticCharge } = retryFixture();
+    useReviewedAutomaticCharge();
+    state.loseDraftCreationResponse = true;
+    expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+
+    const requestedAt = state.adjustment.reviewed_invoice_create_requested_at;
+    state.obligationCurrent = false;
+    state.hideUnacknowledgedDraftOnce = true;
+    expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+    expect(state.adjustment.status).toBe('failed');
+    expect(state.adjustment.reviewed_invoice_create_requested_at).toBe(requestedAt);
+
+    state.obligationCurrent = true;
+    expect(await run()).toEqual({ claimed: 0, succeeded: 0, failed: 0 });
+    expect(state.invoiceCreates).toBe(1);
+    expect(state.finalizations).toBe(0);
+  });
 
   it('keeps the exact hold when a finalized draft loses its first local invoice write', async () => {
     const { state, run, useReviewedAutomaticCharge } = retryFixture();

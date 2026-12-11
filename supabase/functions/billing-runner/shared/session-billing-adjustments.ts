@@ -265,6 +265,12 @@ async function readReservedReviewedInvoice(
   }
 }
 
+const REVIEWED_CREATE_RECONCILIATION = 'The reviewed Stripe draft creation needs Billing Adjustments reconciliation.';
+
+function reviewedCreateReplayExpired(requestedAt: string | null | undefined) {
+  return Boolean(requestedAt && Date.now() - Date.parse(requestedAt) >= 23 * 60 * 60 * 1000);
+}
+
 async function recoverUnacknowledgedReviewedDraft(
   supabase: SupabaseClient,
   stripe: Stripe,
@@ -273,20 +279,22 @@ async function recoverUnacknowledgedReviewedDraft(
   const requestedAt = adjustment.reviewed_invoice_create_requested_at;
   if (!requestedAt) return null;
   const approval = adjustment.admin_agent_billing_review as { proposal?: string; customerId?: string };
-  const hold = 'The reviewed Stripe draft creation needs Billing Adjustments reconciliation.';
-  if (!approval.proposal || !approval.customerId) throw new TerminalBillingReviewError(hold);
+  if (!approval.proposal || !approval.customerId) {
+    throw new TerminalBillingReviewError(REVIEWED_CREATE_RECONCILIATION);
+  }
   const key = reviewedInvoiceAttemptKey(adjustment.id, approval.proposal);
   const requestedUnixMs = Date.parse(requestedAt);
   let foundId: string | undefined;
   for await (const invoice of stripe.invoices.list({ customer: approval.customerId,
     created: { gte: Math.floor(requestedUnixMs / 1000) - 60 }, limit: 100 })) {
     if (invoice.metadata?.session_billing_attempt !== key) continue;
-    if (foundId) throw new TerminalBillingReviewError(hold);
+    if (foundId) throw new TerminalBillingReviewError(REVIEWED_CREATE_RECONCILIATION);
     foundId = invoice.id;
   }
-  const attemptExpired = Date.now() - requestedUnixMs >= 23 * 60 * 60 * 1000;
   if (!foundId) {
-    if (attemptExpired) throw new TerminalBillingReviewError(hold);
+    if (reviewedCreateReplayExpired(requestedAt)) {
+      throw new TerminalBillingReviewError(REVIEWED_CREATE_RECONCILIATION);
+    }
     return null;
   }
   const { data, error } = await supabase.from('session_billing_adjustments')
@@ -296,11 +304,7 @@ async function recoverUnacknowledgedReviewedDraft(
   if (error) throw error;
   if (!data) throw new Error('The reviewed draft recovery lost its processing claim.');
   adjustment.reviewed_stripe_invoice_id = foundId;
-  const invoice = await retrieveInvoiceWithLines(stripe, foundId, ['payment_intent']);
-  if (attemptExpired && invoice.status === 'draft' && !invoice.lines.data.length) {
-    throw new TerminalBillingReviewError(hold);
-  }
-  return invoice;
+  return retrieveInvoiceWithLines(stripe, foundId, ['payment_intent']);
 }
 
 function reviewedAutomaticInvoiceEvidence(adjustment: SessionBillingAdjustment, invoice: Stripe.Invoice) {
@@ -504,7 +508,15 @@ async function discardReviewedDraft(
     if (error) throw error;
     if (!data) throw new Error('The reviewed draft lost its processing claim.');
   }
-  if (draftId) await deleteDraftInvoice(stripe, invoiceId);
+  if (draftId) {
+    const draft = await retrieveInvoiceWithLines(stripe, invoiceId);
+    if (draft.status !== 'draft') throw new Error('The reviewed draft left draft status and requires recovery.');
+    if (draft.lines.data.some((line) => line.metadata?.billing_adjustment_id !== adjustment.id ||
+      line.metadata?.sessions_students_id !== adjustment.sessions_students_id)) {
+      throw new TerminalBillingReviewError('The reviewed Stripe draft contains unrelated invoice lines. Review Billing Adjustments.');
+    }
+    await deleteDraftInvoice(stripe, invoiceId);
+  }
   await settleInvoiceReservation(supabase, invoiceId, true);
   const { data, error } = await supabase.rpc('finish_reviewed_draft_deletion', {
     p_adjustment: adjustment.id, p_attempt: adjustment.attempt_count, p_stripe_invoice_id: invoiceId,
@@ -1054,8 +1066,12 @@ export async function processSessionBillingAdjustments(
           }
           continue;
         }
-        if (reservedInvoice?.status === 'draft' && !adjustment.reviewed_issued_invoice) reservedDraft = reservedInvoice;
-        else if (reservedInvoice) {
+        if (reservedInvoice?.status === 'draft' && !adjustment.reviewed_issued_invoice) {
+          if (reviewedCreateReplayExpired(adjustment.reviewed_invoice_create_requested_at) && !reservedInvoice.lines.data.length) {
+            throw new TerminalBillingReviewError(REVIEWED_CREATE_RECONCILIATION);
+          }
+          reservedDraft = reservedInvoice;
+        } else if (reservedInvoice) {
           if (await completeReviewedAutomaticCharge(supabase, stripe, adjustment, reservedInvoice)) result.succeeded += 1;
           else result.failed += 1;
           continue;
@@ -1089,6 +1105,10 @@ export async function processSessionBillingAdjustments(
         if (reservedDraft) {
           if (await discardReviewedDraft(supabase, stripe, adjustment, reservedDraft.id) === 'failed') result.failed += 1;
         } else {
+          if (adjustment.admin_agent_billing_review && adjustment.reviewed_invoice_create_requested_at) {
+            // No provider reference is not evidence that the create failed.
+            throw new TerminalBillingReviewError(REVIEWED_CREATE_RECONCILIATION);
+          }
           await markSuperseded(supabase, adjustment);
         }
         continue;

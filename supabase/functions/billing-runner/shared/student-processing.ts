@@ -889,7 +889,8 @@ export async function processStudentInvoicing(
 
         // Finalization can apply a customer balance even when collection is
         // paused. Verify the draft after recording the reference and checking credit.
-        if (reviewedAutomaticCharge) {
+        const verifyReviewedDraft = async () => {
+          if (!reviewedAutomaticCharge) return null;
           const current = await retrieveInvoiceWithLines(stripe, draftInvoice.id);
           if (current.status !== 'draft') throw new Error('The reserved invoice left draft status and requires recovery.');
           const [expected] = invoiceItems;
@@ -907,13 +908,13 @@ export async function processStudentInvoicing(
             line.metadata?.billing_adjustment_id === expected.billing_adjustment_id &&
             line.metadata?.sessions_students_id === expected.sessions_students_id &&
             line.metadata?.session_id === expected.session_id && line.metadata?.student_id === studentId;
-          if (!providerMatches || !providerItemId) {
-            return {
-              invoiceId: null, error: 'The reserved Stripe draft changed after approval. Review the adjustment before retrying.',
-              reviewedChargeHeld: true, reviewedDraftInvoiceId: draftInvoice.id,
-            };
-          }
-        }
+          return providerMatches && providerItemId ? null : {
+            invoiceId: null, error: 'The reserved Stripe draft changed after approval. Review the adjustment before retrying.',
+            reviewedChargeHeld: true as const, reviewedDraftInvoiceId: draftInvoice.id,
+          };
+        };
+        const initialDraftHold = await verifyReviewedDraft();
+        if (initialDraftHold) return initialDraftHold;
 
         stripeInvoiceItems = await checkedDeferredLines(draftInvoice.id) ?? stripeInvoiceItems;
         if (reviewedAutomaticCharge || deferred) {
@@ -924,6 +925,9 @@ export async function processStudentInvoicing(
               ...(reviewedAutomaticCharge && { reviewedDraftInvoiceId: draftInvoice.id }) };
           }
         }
+        // The prerequisite read can complete after a provider-side draft edit.
+        const finalDraftHold = await verifyReviewedDraft();
+        if (finalDraftHold) return finalDraftHold;
         let finalizedInvoice: Stripe.Invoice;
         try {
           finalizedInvoice = await finalizeInvoice(stripe, draftInvoice.id, {

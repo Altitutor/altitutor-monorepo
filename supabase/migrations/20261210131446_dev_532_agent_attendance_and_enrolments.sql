@@ -252,6 +252,7 @@ BEGIN
     created_by = p_created_by,
     admin_agent_billing_review = NULL
   WHERE id = v_adjustment_id AND status = 'superseded'
+    AND reviewed_invoice_create_requested_at IS NULL
     AND stripe_credit_note_command IS NULL
     AND (attempt_count = 0 OR kind <> 'credit_note' OR stripe_credit_note_request_version = 1);
 

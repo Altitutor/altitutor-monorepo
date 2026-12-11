@@ -154,6 +154,26 @@ select is(pg_temp.decide('staff absence with remaining coverage'),'failed','same
 select is((select planned_absence from public.sessions_staff where id='a5320000-0000-4000-8000-000000000993'),
   false,'stale coverage causes no Staff attendance write');
 
+insert into public.notes_folders(id,name,parent_id,created_by) values
+  (md5('dev532-files-folder-a')::uuid,'Fictional A',null,'00000000-0000-0000-0000-000000000001'),
+  (md5('dev532-files-folder-b')::uuid,'Fictional B',null,'00000000-0000-0000-0000-000000000001'),
+  (md5('dev532-files-folder-ax')::uuid,'Reports',md5('dev532-files-folder-a')::uuid,'00000000-0000-0000-0000-000000000001'),
+  (md5('dev532-files-folder-bx')::uuid,'Reports',md5('dev532-files-folder-b')::uuid,'00000000-0000-0000-0000-000000000001');
+select ok(pg_temp.propose('database folder a','create_admin_database',null,
+  jsonb_build_object('name','Fictional Breadcrumb Database','folderId',md5('dev532-files-folder-ax')::uuid)) is not null,
+  'prepare a Database in one of two same-named folders');
+select ok(pg_temp.propose('workbook folder b','create_admin_workbook',null,
+  jsonb_build_object('title','Fictional Breadcrumb Workbook','folderId',md5('dev532-files-folder-bx')::uuid)) is not null,
+  'prepare a Workbook in the other same-named folder');
+select is((select domain_review->>'folder' from public.admin_agent_write_proposals where thread_id=md5('database folder a')::uuid),
+  'Files / Fictional A / Reports','review the first full folder breadcrumb');
+select is((select domain_review->>'folder' from public.admin_agent_write_proposals where thread_id=md5('workbook folder b')::uuid),
+  'Files / Fictional B / Reports','review the second full folder breadcrumb');
+update public.notes_folders set parent_id=md5('dev532-files-folder-b')::uuid where id=md5('dev532-files-folder-a')::uuid;
+select is(pg_temp.decide('database folder a'),'failed','moving an ancestor invalidates the pending approval');
+select is((select count(*) from public.workspace_databases where name='Fictional Breadcrumb Database'),
+  0::bigint,'a stale folder path creates no Database');
+
 select ok(pg_temp.propose('database','create_admin_database',null,'{"name":"Fictional DEV-532 Database","folderId":null}') is not null,'prepare Database creation');
 select is(pg_temp.decide('database'),'applied','approve a native Database');
 select is(pg_temp.decide('database'),'applied','replay a native Database creation');
@@ -2357,6 +2377,18 @@ select ok((select not reviewed_draft_deletion_pending and reviewed_stripe_invoic
   from public.session_billing_adjustments where id=md5('dev532-restored-draft-deletion')::uuid),
   'the cleared provider reference cannot replay the confirmed deletion');
 delete from public.session_billing_adjustments where id=md5('dev532-restored-draft-deletion')::uuid;
+update public.session_billing_adjustments set status='superseded',
+  reviewed_invoice_create_requested_at=now()-interval '25 hours'
+where id=(select id from charge_siblings where session_id='a5320000-0000-4000-8000-000000000191');
+select is(public.enqueue_session_billing_adjustment(
+  'a5320000-0000-4000-8000-000000000193',null,'system_reconciliation'),
+  (select id from charge_siblings where session_id='a5320000-0000-4000-8000-000000000191'),
+  'native restoration resolves the existing charge without assigning a new provider attempt');
+select is((select a.status::text from public.session_billing_adjustments a join charge_siblings fixture using(id)
+  where fixture.session_id='a5320000-0000-4000-8000-000000000191'),'superseded',
+  'a saved create request must be reconciled before a later approval can reopen and bind the same charge');
+update public.session_billing_adjustments set status='processing',reviewed_invoice_create_requested_at=null
+where id=(select id from charge_siblings where session_id='a5320000-0000-4000-8000-000000000191');
 select public.fail_session_billing_adjustment((select id from charge_siblings
   where session_id='a5320000-0000-4000-8000-000000000191'),'Fictional invoice completion write failure');
 select ok(public.reserve_invoice_sessions(

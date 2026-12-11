@@ -77,7 +77,8 @@ async function verifyTwilioSignature(req: Request, bodyObj: Record<string, strin
 }
 
 async function updateStatus(input: {
-  messageSid: string; status: string; correlation?: { id: string; rpc: typeof correlatedCallbacks[keyof typeof correlatedCallbacks] };
+  messageSid: string; status: string; scheduledBySid?: boolean;
+  correlation?: { id: string; rpc: typeof correlatedCallbacks[keyof typeof correlatedCallbacks] };
   from?: string; serviceSid?: string; errorCode?: string; errorMessage?: string;
 }) {
   const { messageSid, status, correlation, from, serviceSid, errorCode, errorMessage } = input;
@@ -115,11 +116,13 @@ async function updateStatus(input: {
   if (from) updates.twilio_reported_sender_address = from;
   if (serviceSid) updates.messaging_service_sid = serviceSid;
 
-  await supabase
-    .from('messages')
-    .update(updates)
-    .eq('message_sid', messageSid)
-    .is('staff_retry_provider', null);
+  const messages = supabase.from('messages').update(updates)
+    .eq('message_sid', messageSid).is('staff_retry_provider', null);
+  if (input.scheduledBySid) {
+    await messages.not('scheduled_at', 'is', null).is('admin_agent_draft_recipient', null);
+  } else {
+    await messages;
+  }
 }
 
 serveWithSentry('twilio-status', async (req: Request, sentry) => {
@@ -135,7 +138,8 @@ serveWithSentry('twilio-status', async (req: Request, sentry) => {
     const correlations = Object.entries(correlatedCallbacks).flatMap(([parameter, rpc]) =>
       parameters.getAll(parameter).map((id) => ({ id, rpc })));
     const sig = await verifyTwilioSignature(req, body as Record<string,string>, raw);
-    if (!sig.ok || (correlations.length > 0 && !sig.verified) || correlations.length > 1) {
+    const scheduledBySid = !sig.verified && correlations[0]?.rpc === correlatedCallbacks.scheduledSmsId;
+    if (!sig.ok || (correlations.length > 0 && !sig.verified && !scheduledBySid) || correlations.length > 1) {
       console.log('Twilio status signature failed', { provided: sig.provided, url: sig.url, tried: sig.tried });
       return new Response(JSON.stringify({ error: 'invalid signature' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
     }
@@ -150,7 +154,8 @@ serveWithSentry('twilio-status', async (req: Request, sentry) => {
 
     console.log('[twilio-status] payload', { messageSid, messageStatus, errorCode, hasRaw: !!raw, ct: contentType });
     await updateStatus({
-      messageSid, status: messageStatus, correlation: correlations[0], errorCode, errorMessage,
+      messageSid, status: messageStatus, correlation: sig.verified ? correlations[0] : undefined,
+      scheduledBySid, errorCode, errorMessage,
       from: sig.verified && typeof body.From === 'string' ? body.From : undefined,
       serviceSid: sig.verified && typeof body.MessagingServiceSid === 'string' ? body.MessagingServiceSid : undefined,
     });

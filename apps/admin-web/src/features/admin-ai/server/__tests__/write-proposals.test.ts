@@ -251,7 +251,8 @@ it.each([
   { hasLine: true, uncollectible: false },
   { hasLine: false, uncollectible: false },
   { hasLine: true, uncollectible: true },
-])('keeps issued invoice reconciliation visible (%j)', async ({ hasLine, uncollectible }) => {
+  { hasLine: false, uncollectible: false, collectionHoldReason: 'The reviewed payment method changed after approval.' },
+])('keeps issued invoice reconciliation visible (%j)', async ({ hasLine, uncollectible, collectionHoldReason }) => {
   const id = 'a5320000-0000-4000-8000-000000000060';
   const invoice = 'a5320000-0000-4000-8000-000000000062';
   const data = [{
@@ -268,6 +269,7 @@ it.each([
             stripeInvoiceId: 'in_fictional',
             matchesApproval: uncollectible,
             collectionUncollectible: uncollectible,
+            ...(collectionHoldReason && { collectionHeld: true, collectionHoldReason }),
           },
           issued_lines: hasLine ? [{ invoice_id: invoice, line_kind: 'session_charge', deleted_at: null }] : [],
         }] }) }
@@ -282,7 +284,7 @@ it.each([
       status: uncollectible ? 'Invoice issued. Collection needs reconciliation.' : 'Charge issued. Needs reconciliation.',
       href: '/invoices/' + invoice, linkText: 'Open invoice',
     } : {
-      status: 'Provider invoice in_fictional needs reconciliation.',
+      status: 'Provider invoice in_fictional needs reconciliation.' + (collectionHoldReason ? ' ' + collectionHoldReason : ''),
       href: '/billing/adjustments', linkText: 'Open Billing Adjustments',
     }),
   }]);

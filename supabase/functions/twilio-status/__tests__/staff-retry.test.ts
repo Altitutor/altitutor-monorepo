@@ -25,6 +25,7 @@ async function sign(url: string, fields: Record<string, string>) {
 for (const [parameter, rpc] of [
   ["staffRetryId", "record_staff_sms_retry_status"],
   ["agentSmsId", "record_admin_agent_sms_status"],
+  ["scheduledSmsId", "record_scheduled_sms_status"],
 ]) {
 Deno.test(`a signed Twilio ${parameter} callback reconciles a send with no persisted provider SID`, async () => {
   const fields = { MessageSid: "SMsynthetic", MessageStatus: "sent", From: "+15555550101" };
@@ -55,3 +56,32 @@ Deno.test(`a signed Twilio ${parameter} callback reconciles a send with no persi
   }
 });
 }
+
+Deno.test("ordinary scheduled callbacks use only the known provider SID when signature verification is disabled", async () => {
+  const originalFetch = globalThis.fetch;
+  const paths: URLSearchParams[] = [];
+  Deno.env.set("TWILIO_VERIFY_SIGNATURE", "false");
+  globalThis.fetch = (input, init) => {
+    const request = new Request(input, init);
+    const url = new URL(request.url);
+    assertEquals(url.pathname, "/rest/v1/messages");
+    assertEquals(request.method, "PATCH");
+    paths.push(url.searchParams);
+    return Promise.resolve(new Response(null, { status: 204 }));
+  };
+  try {
+    const response = await handler!(new Request(publicUrl + "?scheduledSmsId=" + messageId, {
+      method: "POST", body: new URLSearchParams({ MessageSid: "SMknown", MessageStatus: "delivered" }),
+    }));
+    assertEquals(response.status, 200);
+    assertEquals(paths.length, 1);
+    assertEquals(paths[0].get("message_sid"), "eq.SMknown");
+    assertEquals(paths[0].get("scheduled_at"), "not.is.null");
+    assertEquals(paths[0].get("admin_agent_draft_recipient"), "is.null");
+    assertEquals(paths[0].get("id"), null);
+    await response.body?.cancel();
+  } finally {
+    Deno.env.set("TWILIO_VERIFY_SIGNATURE", "true");
+    globalThis.fetch = originalFetch;
+  }
+});

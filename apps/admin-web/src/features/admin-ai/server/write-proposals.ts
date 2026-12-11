@@ -385,7 +385,8 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
         : creditHold)
         : voidedCredit ? 'Credit voided. Review billing.'
           : issuedCredit && state !== 'succeeded' ? 'Credit issued. Review invoice notification.'
-            : providerInvoiceId && !invoiceId && needsReview ? 'Provider invoice ' + providerInvoiceId + ' needs reconciliation.'
+            : providerInvoiceId && !invoiceId && needsReview ? 'Provider invoice ' + providerInvoiceId + ' needs reconciliation.' +
+              (providerInvoice?.collectionHoldReason ? ' ' + providerInvoice.collectionHoldReason : '')
               : disputed ? 'Invoice disputed. Review billing.'
                 : providerInvoice?.matchesApproval === false ? 'Charge issued. Needs reconciliation.'
                   : voided ? 'Invoice voided. Review billing.'
