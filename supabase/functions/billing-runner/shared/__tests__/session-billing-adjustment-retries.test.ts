@@ -133,6 +133,7 @@ function retryFixture() {
     failCompletion: false,
     failHoldCompletion: false,
     notify: false,
+    notificationTransport: true,
   };
   const supabase = {
     rpc(name: string, args: Record<string, unknown>) {
@@ -535,7 +536,7 @@ function retryFixture() {
         stripe,
         isStripeTestKey: true,
         isStripeLiveKey: false,
-        ...(state.notify ? { resendApiKey: 'fictional-delivery-fixture' } : {}),
+        ...(state.notify && state.notificationTransport ? { resendApiKey: 'fictional-delivery-fixture' } : {}),
       }),
   };
 }
@@ -727,6 +728,29 @@ describe('durable session credit retries', () => {
     expect(state.credits).toHaveLength(1);
     expect((await run()).claimed).toBe(0);
     expect(state.calls).toHaveLength(1);
+  });
+
+  it('records the skipped reviewed notification when the transport is unavailable', async () => {
+    const { state, run } = retryFixture();
+    state.adjustment.admin_agent_billing_review = { proposal: 'reviewed-proposal' };
+    state.error = null;
+    state.notify = true;
+    state.notificationTransport = false;
+    const originalFetch = globalThis.fetch;
+    let notificationCalls = 0;
+    globalThis.fetch = () => {
+      notificationCalls++;
+      throw new Error('Unexpected fictional notification request');
+    };
+    try {
+      expect(await run()).toEqual({ claimed: 1, succeeded: 1, failed: 0 });
+      expect(state.adjustment.last_error).toBe('Credit processed. Review the invoice notification.');
+      expect(state.credits).toHaveLength(1);
+      expect(notificationCalls).toBe(0);
+      expect((await run()).claimed).toBe(0);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 
   it('rechecks the approved card after attaching items to the paused draft', async () => {

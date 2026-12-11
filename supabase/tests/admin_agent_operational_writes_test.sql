@@ -3064,6 +3064,26 @@ select ok((select domain_review->'placementWarnings' from public.admin_agent_wri
   where thread_id=md5('enrolment conflict disclosure')::uuid) @> '[{"sameSubject":true,"timeConflict":true}]'::jsonb,
   'the student review binds both warning facts');
 select is(pg_temp.decide('enrolment conflict disclosure'),'applied','the ordinary warnings still allow an operator to approve');
+select is((select domain_review#>>'{subjectLink,effect}' from public.admin_agent_write_proposals
+  where thread_id=md5('enrolment conflict disclosure')::uuid),'Retain the existing Student Subject link.',
+  'review binds the already linked Student Subject');
+
+insert into public.students(id,first_name,last_name,status)
+values (md5('dev532-new-subject-student')::uuid,'Fictional','New Subject Student','ACTIVE');
+select ok(pg_temp.propose('enrolment adds new persistent subject','enrol_admin_student',md5('dev532-warning-target-class')::uuid,
+  jsonb_build_object('student_id',md5('dev532-new-subject-student')::uuid,
+    'effective_date',(select (start_at at time zone 'Australia/Adelaide')::date from public.sessions
+      where id=md5('dev532-warning-target-session')::uuid))) is not null,'review a future start without a prior Subject');
+select ok((select domain_review#>>'{subjectLink,effect}' from public.admin_agent_write_proposals
+  where thread_id=md5('enrolment adds new persistent subject')::uuid) like 'Add the Subject to the Student’s linked Subjects now.%',
+  'disclose the immediate and persistent native Subject link');
+select is(pg_temp.decide('enrolment adds new persistent subject'),'applied','the future enrolment and reviewed link apply once');
+select ok(exists(select 1 from public.students_subjects where student_id=md5('dev532-new-subject-student')::uuid
+  and subject_id='a5320000-0000-4000-8000-000000000167'),
+  'the Student Subject link exists before the effective Class start');
+select ok(exists(select 1 from public.classes_students where student_id=md5('dev532-new-subject-student')::uuid
+  and class_id=md5('dev532-warning-target-class')::uuid and enrolled_at>now()),
+  'the reviewed linked Subject and future Class interval have separate boundaries');
 select ok(pg_temp.propose('staff warning and subject access','add_admin_class_staff',md5('dev532-warning-target-class')::uuid,
   jsonb_build_object('staff_id',md5('dev532-warning-staff')::uuid,'effective_date',(now() at time zone 'Australia/Adelaide')::date))
   is not null,'prepare a Staff start with ordinary availability and clash warnings');
@@ -3078,6 +3098,18 @@ select ok((select domain_review#>>'{subjectAccess,effect}' from public.admin_age
 select is(pg_temp.decide('staff warning and subject access'),'applied','the ordinary Staff warnings permit approval');
 select ok(exists(select 1 from public.staff_subjects where staff_id=md5('dev532-warning-staff')::uuid
   and subject_id='a5320000-0000-4000-8000-000000000167'),'native staffing creates only the reviewed Subject link');
+
+update public.classes_staff set unassigned_at=now()+interval '20 days'
+where class_id=md5('dev532-warning-target-class')::uuid and staff_id=md5('dev532-warning-staff')::uuid;
+insert into public.classes_staff(id,class_id,staff_id,assigned_at,assigned_by)
+values (gen_random_uuid(),md5('dev532-warning-target-class')::uuid,md5('dev532-warning-staff')::uuid,
+  now()+interval '30 days','00000000-0000-0000-0000-000000000001');
+insert into public.students(id,first_name,last_name,status)
+values (md5('dev532-disjoint-coverage-student')::uuid,'Fictional','Disjoint Coverage Student','ACTIVE');
+select ok(pg_temp.propose('independent current Staff coverage','add_admin_session_student',md5('dev532-warning-target-session')::uuid,
+  jsonb_build_object('person_id',md5('dev532-disjoint-coverage-student')::uuid)) is not null,
+  'a disjoint future Staff interval cannot hold a Student add covered by an existing current interval');
+select is(pg_temp.decide('independent current Staff coverage'),'applied','add the Student through the existing Session workflow');
 reset role;
 
 set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}';

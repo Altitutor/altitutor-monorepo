@@ -29,7 +29,7 @@ import { showEntityCreatedToast } from '@/shared/utils';
 interface AddStaffModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onStaffAdded: (person?: { id: string }) => void;
+  onStaffAdded: (person?: Tables<'staff'>) => void;
   initialPhone?: string | null;
   initialEmail?: string | null;
   initialStatus?: 'ACTIVE' | 'INACTIVE' | 'TRIAL';

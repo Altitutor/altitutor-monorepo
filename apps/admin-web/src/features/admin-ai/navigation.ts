@@ -11,6 +11,7 @@ export const manualReviewLinks = new RegExp(
 );
 
 export const staffCreationPane = { href: '/staff?create=1', title: 'Create Staff' };
+export const staffInviteCreationPane = { href: '/staff?create=login', title: 'Create Staff for invitation' };
 
 export const agentPages = {
   dashboard: { href: '/dashboard', title: 'Home' },
@@ -56,6 +57,6 @@ export function readAgentPaneTarget(parts: UIMessage['parts']) {
     if (name === 'draft_admin_message' && pane.draft) return pane;
     if (!pane.draft && (name === 'open_admin_pane' ||
       (agentWriteName.safeParse(name).success && studentBillingHandoff.test(pane.href)) ||
-      (name === 'create_admin_staff' && pane.href === staffCreationPane.href))) return pane;
+      (name === 'create_admin_staff' && [staffCreationPane.href, staffInviteCreationPane.href].includes(pane.href)))) return pane;
   }
 }

@@ -696,13 +696,20 @@ async function issueCreditNote(
   // reconcile the current native obligation with the now-visible issued line.
   if (adjustment.admin_agent_billing_review) await revalidateAdjustment(supabase, adjustment, adjustment.id);
 
-  if (notification && (notification.resendApiKey || operationalMailboxConfigured())) {
+  if (notification) {
     const preferences = notification.billingByStudent[command.studentId];
     const recipients = [
       ...(preferences?.invoice_email_to_student ? [notification.studentEmailById[command.studentId]] : []),
       ...(preferences?.invoice_email_to_parents ? (notification.parentEmailsByStudent[command.studentId] ?? []) : []),
     ].filter((email): email is string => Boolean(email));
     const uniqueRecipients = [...new Set(recipients)];
+    if (uniqueRecipients.length === 0) return true;
+    if (!notification.resendApiKey && !operationalMailboxConfigured()) {
+      if (reviewedCredit) {
+        throw new IssuedCreditNotificationError('Credit was issued. Invoice notification transport is unavailable.');
+      }
+      return true;
+    }
     const email = buildCreditNoteNotificationEmail({
       creditNoteNumber: creditNote.number ?? creditNote.id,
       amount: `${creditNote.currency.toUpperCase()} $${(creditNote.amount / 100).toFixed(2)}`,

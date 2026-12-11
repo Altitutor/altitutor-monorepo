@@ -975,14 +975,32 @@ for each row when (current_setting('app.admin_agent_write',true)='true'
   and current_setting('app.class_schedule_apply',true)='true')
 execute function private.keep_protected_class_session_provenance();
 
--- Serialize open staffing admissions through the Class row before the same
--- pair lock used by propagation. Historical finite coverage remains auditable.
+-- Class staffing reviews depend on the person's other coverage as well as
+-- the target Class. Native interval updates already hold their assignment row,
+-- so report a retryable conflict if a review or another write has this lock.
+create function private.lock_class_staff_conflicts(p_staff uuid)
+returns void language plpgsql set search_path = '' as $$
+begin
+  if not pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended('class-staff-conflicts:' || p_staff::text, 0)) then
+    raise exception 'Class staffing changed concurrently. Reload the Class staffing and try again.' using errcode='PT409';
+  end if;
+end;
+$$;
+revoke all on function private.lock_class_staff_conflicts(uuid) from public, anon, authenticated, service_role;
+
+-- Serialize staffing admissions through the Class row before the pair lock
+-- used by propagation. Historical finite coverage remains auditable.
 create function private.require_class_staff_start_available()
 returns trigger language plpgsql security definer set search_path = '' as $$
 begin
+  if tg_op = 'UPDATE' then
+    perform private.lock_class_staff_conflicts(new.staff_id);
+    return new;
+  end if;
   perform 1 from public.classes where id=new.class_id for update;
+  perform private.lock_class_staff_conflicts(new.staff_id);
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(new.class_id::text || ':' || new.staff_id::text, 0));
-  if exists (
+  if new.unassigned_at is null and exists (
     select 1 from public.classes_staff
     where class_id=new.class_id and staff_id=new.staff_id
       and (unassigned_at is null or unassigned_at>new.assigned_at)
@@ -996,7 +1014,11 @@ revoke all on function private.require_class_staff_start_available() from public
 
 create trigger require_class_staff_start_available
 before insert on public.classes_staff for each row
-when (new.unassigned_at is null)
+execute function private.require_class_staff_start_available();
+
+create trigger serialize_class_staff_interval_change
+before update of assigned_at, unassigned_at on public.classes_staff for each row
+when (old.assigned_at is distinct from new.assigned_at or old.unassigned_at is distinct from new.unassigned_at)
 execute function private.require_class_staff_start_available();
 
 -- Keep the ordinary live-Session propagation boundary when called by approvals.
@@ -1124,6 +1146,7 @@ begin
   if requested_date is null or requested_date < today then
     raise exception 'Choose a current or future Adelaide date.' using errcode = 'PT422';
   end if;
+  perform private.lock_class_staff_conflicts(person.id);
   perform 1 from public.classes_staff where class_id=class.id and staff_id=person.id order by id for update;
   select * into assigned from public.classes_staff where class_id = class.id and staff_id = person.id
     and (removing or unassigned_at is null or unassigned_at > effective)

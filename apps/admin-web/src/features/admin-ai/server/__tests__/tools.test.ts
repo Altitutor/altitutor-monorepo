@@ -82,7 +82,9 @@ it.each(['role','status','login'] as const)('opens native Staff creation for a r
   expect(readAgentPaneTarget([{
     type: 'dynamic-tool', toolName: 'create_admin_staff', state: 'output-available',
     toolCallId: 'test', input: { reviewInStaff }, output,
-  }])).toEqual({ title: 'Create Staff', href: '/staff?create=1' });
+  }])).toEqual(reviewInStaff === 'login'
+    ? { title: 'Create Staff for invitation', href: '/staff?create=login' }
+    : { title: 'Create Staff', href: '/staff?create=1' });
   expect(propose).not.toHaveBeenCalled();
 });
 

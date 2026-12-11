@@ -8,7 +8,7 @@ import { draftMessageInput, prepareMessageDraft } from './message-draft';
 import { adminChatSkillTools } from './skills';
 import { agentOperationalWrites } from './operational-tools';
 import { agentEntityInfo } from './references';
-import { agentNavigationInput, manualReviewLinks, staffCreationPane, studentBillingHandoff } from '../navigation';
+import { agentNavigationInput, manualReviewLinks, staffCreationPane, staffInviteCreationPane, studentBillingHandoff } from '../navigation';
 import { staffCreationHandoff } from './profile-roster-tools';
 import { resolveAgentNavigation } from './navigation';
 import { agentReference, toolReferenceCandidates } from './tool-references';
@@ -100,11 +100,21 @@ export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof get
         async execute(input) {
           try {
             const properties = schema.parse(input);
-            if (name === 'create_admin_staff' && staffCreationHandoff.safeParse(properties).success) {
-              const failure = { error: 'Review the requested role, status, or login in Staff creation.', manualReviewLinks: [staffCreationPane.href] };
-              if (opened) return failure;
-              opened = true;
-              return { ...failure, pane: staffCreationPane };
+            if (name === 'create_admin_staff') {
+              const handoff = staffCreationHandoff.safeParse(properties).data;
+              if (handoff) {
+                const invite = handoff.reviewInStaff === 'login';
+                const pane = invite ? staffInviteCreationPane : staffCreationPane;
+                const failure = {
+                  error: invite
+                    ? 'Create the Staff profile in AdminWeb to open the Send Invite form.'
+                    : 'Review the requested role or status in Staff creation.',
+                  manualReviewLinks: [pane.href],
+                };
+                if (opened) return failure;
+                opened = true;
+                return { ...failure, pane };
+              }
             }
             return { proposalId: await writes.propose(name, properties) };
           } catch (error) {

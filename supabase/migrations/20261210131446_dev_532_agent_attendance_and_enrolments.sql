@@ -797,7 +797,15 @@ begin
   join public.sessions_staff assigned on assigned.staff_id=coverage.staff_id
   join public.sessions session on session.id=assigned.session_id and session.class_id=coverage.class_id
   where coverage.class_id=p_class and session.id=any(p_sessions) and coverage.assigned_at>now()
-  order by coverage.id,assigned.id for share of coverage,assigned;
+    and not exists (
+      select 1 from public.classes_staff current_coverage
+      where current_coverage.class_id=coverage.class_id and current_coverage.staff_id=coverage.staff_id
+        and current_coverage.assigned_at<=least(now(),session.start_at)
+        and (current_coverage.unassigned_at is null
+          or current_coverage.unassigned_at>greatest(now(),session.start_at))
+      for share nowait
+    )
+  order by coverage.id,assigned.id for share of coverage,assigned nowait;
   if found then
     raise exception using message=format(
       'Adding this Student would expose their Session before scheduled Staff coverage starts. Review Class staffing at /classes/%s.',p_class),
@@ -847,6 +855,9 @@ declare
   affected jsonb := '[]';
   retained jsonb;
   warnings jsonb;
+  subject_link jsonb;
+  subject_name text;
+  linked_subject boolean;
   assignment record;
   billable boolean;
   after_trial boolean;
@@ -1020,6 +1031,15 @@ begin
       select (entry->>'session')::uuid from jsonb_array_elements(affected) entry
       where entry->>'existingAssignment' is null
     ));
+    if class.subject_id is not null then
+      select name into subject_name from public.subjects where id=class.subject_id for share;
+      perform 1 from public.students_subjects link
+      where link.student_id=student.id and link.subject_id=class.subject_id for share;
+      linked_subject := found;
+      subject_link := jsonb_build_object('subjectId',class.subject_id,'subject',subject_name,'effect',
+        case when linked_subject then 'Retain the existing Student Subject link.'
+          else 'Add the Subject to the Student’s linked Subjects now. This link remains after Class enrolment ends.' end);
+    end if;
     select jsonb_agg(jsonb_build_object('classId',other.id,
       'class',coalesce(other.short_name,other.long_name,other.cohort_label,'Class'),
       'sameSubject',same_subject,'timeConflict',overlap_found) order by other.id)
@@ -1040,7 +1060,7 @@ begin
     'notifications', 'Normal in-app and mobile push enrolment notifications may be sent to this Student.',
     'futureBilling', case when ending then 'End enrolment-derived billing from the effective date, preserving payable attendance and protected history'
       else 'Eligible Sessions can be billed under existing Class and Student pricing rules' end,
-    'lastRetainedSession', retained, 'affectedSessions', affected,'placementWarnings',warnings);
+    'lastRetainedSession', retained, 'affectedSessions', affected,'placementWarnings',warnings,'subjectLink',subject_link);
 end;
 $$;
 revoke all on function private.admin_agent_enrolment_review(text,uuid,jsonb) from public, anon, authenticated, service_role;
