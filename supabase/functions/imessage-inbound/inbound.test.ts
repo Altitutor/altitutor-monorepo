@@ -217,6 +217,18 @@ Deno.test("unauthorized payloads cannot trigger participant diagnostics or inbox
   assertEquals(result.writes, []);
 });
 
+Deno.test("a provider-identity echo is acknowledged and a temporary-identity clash is not", async () => {
+  const inbound = await import("./index.ts");
+  assertEquals(
+    inbound.providerIdentityConflict("Conflicting iMessage provider identity"),
+    true,
+  );
+  assertEquals(
+    inbound.providerIdentityConflict("Conflicting iMessage temporary identity"),
+    false,
+  );
+});
+
 Deno.test("ignored system events complete without participant diagnostics", async () => {
   const result = await invoke({ type: "private-unknown-type" });
   assertEquals(result.status, 200);

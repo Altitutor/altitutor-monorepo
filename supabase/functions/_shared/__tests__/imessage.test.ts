@@ -86,6 +86,24 @@ describe("iMessage event dispatch parsing", () => {
       body: "hello",
     });
     expect(first.eventKey).toBe(replay.eventKey);
+    const cleared = parseIMessageEvent({
+      type: "reconciliation-message",
+      connectorId: "mac-1",
+      guid: "guid-1",
+      body: "hello",
+      DeliveryState: "pending",
+      ErrorCode: 0,
+    });
+    const timedOut = parseIMessageEvent({
+      type: "reconciliation-message",
+      connectorId: "mac-1",
+      guid: "guid-1",
+      body: "hello",
+      DeliveryState: "failed",
+      ErrorCode: 4,
+    });
+    expect(cleared.eventKey).not.toBe(timedOut.eventKey);
+    expect(cleared.eventKey).not.toBe(first.eventKey);
   });
 
   it("versions updated-message keys without breaking exact replay dedupe", () => {
@@ -184,6 +202,7 @@ describe("iMessage status mapping", () => {
     expect(monotonicStatus("READ", "DELIVERED")).toBe("READ");
     expect(monotonicStatus("AMBIGUOUS", "SENT")).toBe("SENT");
     expect(monotonicStatus("SENT", "FAILED")).toBe("FAILED");
+    expect(monotonicStatus("FAILED", "SENT")).toBe("SENT");
     expect(monotonicStatus("DELIVERED", "FAILED")).toBe("DELIVERED");
     expect(statusRank("READ")).toBeGreaterThan(statusRank("DELIVERED"));
   });
