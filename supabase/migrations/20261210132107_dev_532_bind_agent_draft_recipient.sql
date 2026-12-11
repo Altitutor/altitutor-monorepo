@@ -184,7 +184,7 @@ BEGIN
     END IF;
     IF m.to_number_e164 IS DISTINCT FROM p_destination OR NOT private.admin_agent_draft_recipient_current(
       m.admin_agent_draft_recipient,m.conversation_id,p_destination,'TWILIO') THEN
-      RAISE EXCEPTION 'The reviewed recipient changed or opted out. Review the recipient before sending.';
+      RAISE EXCEPTION 'The reviewed recipient changed or opted out. Review the recipient before sending.' USING ERRCODE='PT409';
     END IF;
     IF m.scheduled_at IS NULL THEN
       UPDATE public.messages SET status='SENDING',status_updated_at=now() WHERE id=m.id;

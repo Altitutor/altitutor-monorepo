@@ -358,6 +358,15 @@ export function Composer({
       await onBeforeSend?.(body, senderId);
       const result = await send.mutateAsync(request);
 
+      if ('linkCopyRetryable' in result && result.linkCopyRetryable) {
+        toast({
+          title: 'The original text was saved',
+          description: 'The link copy could not be confirmed. Retry to recover or queue only the copy.',
+          variant: 'destructive',
+        });
+        return;
+      }
+
       if (draftActor) onDraftClear?.();
       sendRequest.current = null;
       clearAll();
@@ -371,7 +380,7 @@ export function Composer({
       if ('linkCopyFailed' in result) {
         toast({
           title: 'Link copy could not be queued',
-          description: 'The original message was queued. You can send the links separately from the conversation.',
+          description: 'The original message was queued. Review the conversation before sending the links separately.',
           variant: 'destructive',
         });
       }
@@ -846,7 +855,7 @@ export function Composer({
             )}
 
             {(contactId || conversationId) && availableSenders && availableSenders.length > 0 && (
-              <ComposerControlTooltip label="Select sender" compact={!canExpand}><ComposerSenderSelector
+              <ComposerControlTooltip label={savedDraftRouting?.agentActor ? 'Reviewed sender' : 'Select sender'} compact={!canExpand}><ComposerSenderSelector
                 availableSenders={groupChatId ? availableSenders.filter((sender) => sender.provider === 'IMESSAGE') : availableSenders}
                 selectedSenderId={selectedSenderId}
                 onSelectSender={(senderId) => {
@@ -860,7 +869,7 @@ export function Composer({
                   }
                 }}
                 canExpand={canExpand}
-                disabled={send.isPending || (!contactId && !conversationId)}
+                disabled={Boolean(savedDraftRouting?.agentActor) || send.isPending || (!contactId && !conversationId)}
               /></ComposerControlTooltip>
             )}
             <ComposerRecipientSelector

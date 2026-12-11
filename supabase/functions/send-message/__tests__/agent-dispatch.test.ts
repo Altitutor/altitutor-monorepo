@@ -22,6 +22,8 @@ Deno.test("the existing scheduler sends an already-confirmed Agent SMS only once
   let provider = "TWILIO";
   let failedSends = 0;
   let scheduledAppleId = false;
+  let lookupFails = false;
+  let terminalWrites = 0;
   let bridgeCommands = 0;
   let handler: ((request: Request) => Response | Promise<Response>) | undefined;
 
@@ -53,6 +55,7 @@ Deno.test("the existing scheduler sends an already-confirmed Agent SMS only once
           return Response.json([{ id: "message-1" }]);
         }
         if (patch.status === "FAILED") {
+          terminalWrites++;
           assertEquals(url.searchParams.get("status"), "eq.QUEUED");
           failedSends++;
         }
@@ -60,6 +63,7 @@ Deno.test("the existing scheduler sends an already-confirmed Agent SMS only once
       }
       switch (url.pathname) {
         case "/rest/v1/messages":
+          if (lookupFails) return Response.json({ message: "Synthetic read outage" }, { status: 503 });
           return Promise.resolve(Response.json([{
             id: "message-1",
             body: "Fictional approved text",
@@ -125,8 +129,24 @@ Deno.test("the existing scheduler sends an already-confirmed Agent SMS only once
           body: JSON.stringify({ messageId: "message-1" }),
         }),
       );
+    const immediate = () =>
+      handler!(
+        new Request("https://fixture.example.test/functions/v1/send-message", {
+          method: "POST",
+          headers: { Authorization: "Bearer fictional-service-key", "Content-Type": "application/json" },
+          body: JSON.stringify({ messageId: "message-1" }),
+        }),
+      );
+    lookupFails = true;
+    assertEquals((await immediate()).status, 500);
+    assertEquals(terminalWrites, 0);
+    lookupFails = false;
     assertEquals((await dispatch()).status, 200);
     assertEquals((await dispatch()).status, 200);
+    lookupFails = true;
+    assertEquals((await immediate()).status, 500);
+    assertEquals(terminalWrites, 0);
+    lookupFails = false;
     assertEquals(claims, 2);
     assertEquals(providerCalls, 1);
     provider = "IMESSAGE";

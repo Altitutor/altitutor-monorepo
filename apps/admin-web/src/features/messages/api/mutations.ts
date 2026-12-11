@@ -38,6 +38,12 @@ export interface SendMessageInput {
   }>;
 }
 
+class AgentDraftRecipientChangedError extends Error {
+  constructor() {
+    super('The recipient changed. Ask Alti Agent to prepare a fresh draft.');
+  }
+}
+
 export function useSendMessage() {
   const qc = useQueryClient();
   const user = useAuthStore(s => s.user);
@@ -96,22 +102,35 @@ export function useSendMessage() {
           p_attachments: primary ? attachments : undefined,
           p_recover_only: !routing,
         });
-        if (error?.code === 'PT409') throw new Error('The recipient changed. Ask Alti Agent to prepare a fresh draft.');
+        if (error?.code === 'PT409') throw new AgentDraftRecipientChangedError();
         if (error) throw error;
         return data;
       };
       const savedOriginal = draftActor ? await queueDraft(args.body, true) : null;
-      const savedCopy = draftActor && args.linkCopyBody ? await queueDraft(args.linkCopyBody, false) : null;
-      const recoverReceipt = async (messageId: string, incompleteCopy = false) => {
+      const recoverReceipt = async (messageId: string, copyFailure?: { retryable: boolean }) => {
         const { data, error } = await supabase.from('messages').select('conversation_id,status').eq('id', messageId).single();
-        if (error) throw error;
-        return { messageId, conversationId: data.conversation_id, messageStatus: data.status,
-          ...(incompleteCopy ? { linkCopyFailed: true } : {}) };
+        const conversationId = data?.conversation_id ?? args.conversationId;
+        if (!conversationId) throw error ?? new Error('The saved conversation could not be found.');
+        return { messageId, conversationId, messageStatus: data?.status,
+          ...(copyFailure ? { linkCopyFailed: true, linkCopyRetryable: copyFailure.retryable } : {}) };
       };
+      const copyFailed = (messageId: string, error: unknown) => {
+        console.error('[useSendMessage] Could not confirm link copy', error);
+        return recoverReceipt(messageId, { retryable: !(error instanceof AgentDraftRecipientChangedError) });
+      };
+      let savedCopy: string | null = null;
+      if (draftActor && args.linkCopyBody) {
+        try {
+          savedCopy = await queueDraft(args.linkCopyBody, false);
+        } catch (error) {
+          if (savedOriginal) return copyFailed(savedOriginal, error);
+          throw error;
+        }
+      }
       if (savedOriginal && (!args.linkCopyBody || savedCopy)) return recoverReceipt(savedOriginal);
       if (draftActor && (!args.conversationId || !args.draftSenderRoute)) {
-        if (savedOriginal) return recoverReceipt(savedOriginal, true);
-        throw new Error('The recipient changed. Ask Alti Agent to prepare a fresh draft.');
+        if (savedOriginal) return recoverReceipt(savedOriginal, { retryable: false });
+        throw new AgentDraftRecipientChangedError();
       }
 
       const addresses = args.contactId && !args.groupChatId
@@ -126,13 +145,13 @@ export function useSendMessage() {
         .maybeSingle();
 
       if (!sender) {
-        if (savedOriginal) return recoverReceipt(savedOriginal, true);
+        if (savedOriginal) return recoverReceipt(savedOriginal, { retryable: false });
         throw new Error('Selected sender not found');
       }
 
       if (args.destinationAddress && args.destinationAddress !== addresses?.phone
         && !(sender.provider === 'IMESSAGE' && args.destinationAddress === addresses?.email)) {
-        if (savedOriginal) return recoverReceipt(savedOriginal, true);
+        if (savedOriginal) return recoverReceipt(savedOriginal, { retryable: false });
         throw new Error('Selected destination is not available for this contact and sender');
       }
       const toNumber = outboundMessageDestination({
@@ -143,7 +162,7 @@ export function useSendMessage() {
         provider: sender.provider,
       });
       if (!toNumber) {
-        if (savedOriginal) return recoverReceipt(savedOriginal, true);
+        if (savedOriginal) return recoverReceipt(savedOriginal, { retryable: false });
         if (addresses?.email && !addresses.phone && !args.groupChatId && sender.provider !== 'IMESSAGE') {
           throw new Error('This contact can only be reached by iMessage email. Select the iMessage number.');
         }
@@ -212,9 +231,7 @@ export function useSendMessage() {
           await schedule(args.linkCopyBody, false);
           return result;
         } catch (error) {
-          if (savedOriginal && error instanceof Error &&
-            error.message === 'The recipient changed. Ask Alti Agent to prepare a fresh draft.') return recoverReceipt(savedOriginal, true);
-          if (draftActor) throw error;
+          if (draftActor) return copyFailed(result.messageId, error);
           console.error('[useSendMessage] Could not schedule link copy', error);
           return { ...result, linkCopyFailed: true };
         }
@@ -269,9 +286,7 @@ export function useSendMessage() {
         dispatch(copyId);
         return result;
       } catch (error) {
-        if (savedOriginal && error instanceof Error &&
-          error.message === 'The recipient changed. Ask Alti Agent to prepare a fresh draft.') return recoverReceipt(savedOriginal, true);
-        if (draftActor) throw error;
+        if (draftActor) return copyFailed(messageId, error);
         // The original is already queued. Report the copy failure separately.
         console.error('[useSendMessage] Could not queue link copy', error);
         return { ...result, linkCopyFailed: true };

@@ -294,6 +294,8 @@ declare
   schedule jsonb := p_properties->'schedule';
   reviewed_class_id uuid := coalesce(p_target, (schedule->>'class_id')::uuid);
   existing public.classes;
+  matching_class public.classes;
+  proposed_slots jsonb;
   plan jsonb;
   occurrences jsonb;
   roster jsonb;
@@ -332,23 +334,8 @@ begin
       raise exception 'A timetable or roster is changing. Review the current schedule again.' using errcode='PT409';
     end;
   end if;
-  if p_tool = 'create_admin_class' and (existing.id is not null or exists (
-    select 1 from public.classes c where c.session_type::text = schedule->>'session_type'
-      and c.subject_id is not distinct from (schedule->>'subject_id')::uuid
-      and lower(coalesce(btrim(c.cohort_label), '')) = lower(coalesce(btrim(schedule->>'cohort_label'), ''))
-      and c.session_start_date = (schedule->>'start_date')::date and c.session_end_date = (schedule->>'end_date')::date
-      and case when schedule->>'schedule_type' = 'CUSTOM' then not exists (
-        select 1 from jsonb_array_elements(schedule->'custom_sessions') occurrence where not exists (
-          select 1 from public.sessions s where s.class_id = c.id
-            and s.start_at = ((occurrence->>'date')::date + (occurrence->>'start_time')::time) at time zone (schedule->>'timezone')
-            and s.end_at = ((occurrence->>'date')::date + (occurrence->>'end_time')::time) at time zone (schedule->>'timezone')
-        )
-      ) else c.schedule_weekdays @> array(select (r->>'day_of_week')::smallint from jsonb_array_elements(schedule->'recurring_rows') r)
-        and case when c.start_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?$'
-          then c.start_time::time = (schedule#>>'{recurring_rows,0,start_time}')::time else false end
-      end
-  )) then
-    raise exception 'A matching Class already exists. Review Classes and any retired records.' using errcode = 'PT422';
+  if p_tool = 'create_admin_class' and existing.id is not null then
+    raise exception using message = format('This Class already exists. Review it at /classes/%s.', existing.id), errcode = 'PT422';
   end if;
   if p_tool = 'change_admin_class' and (existing.id is null or existing.deleted_at is not null) then
     raise exception 'The Class is unavailable.' using errcode = 'PT422';
@@ -359,6 +346,40 @@ begin
   exception when raise_exception or invalid_parameter_value or invalid_text_representation then
     raise exception using message = SQLERRM, errcode = 'PT422';
   end;
+  if p_tool = 'create_admin_class' then
+    select jsonb_agg(jsonb_build_array(slot.start_at,slot.end_at) order by slot.start_at,slot.end_at)
+    into proposed_slots
+    from jsonb_to_recordset(plan->'occurrences') slot(start_at timestamptz,end_at timestamptz);
+    select c.* into matching_class from public.classes c
+    where c.session_type::text = schedule->>'session_type'
+      and c.subject_id is not distinct from (schedule->>'subject_id')::uuid
+      and lower(coalesce(btrim(c.cohort_label),'')) = lower(coalesce(btrim(schedule->>'cohort_label'),''))
+      and c.session_start_date = (schedule->>'start_date')::date
+      and c.session_end_date = (schedule->>'end_date')::date
+      and proposed_slots = (
+        select jsonb_agg(jsonb_build_array(slot.start_at,slot.end_at) order by slot.start_at,slot.end_at)
+        from (
+          select distinct
+            coalesce(s.original_start_at,s.start_at) start_at,
+            coalesce(s.original_end_at,s.end_at) end_at
+          from public.sessions s
+          where s.class_id=c.id and s.type=c.session_type
+            and s.schedule_origin in ('GENERATED','CUSTOM','EXCEPTION')
+            and s.calendar_tombstone_until is null
+            and (s.deleted_at is null or c.deleted_at is not null)
+        ) slot
+      )
+    order by (c.deleted_at is not null or c.status='INACTIVE'),c.id
+    limit 1;
+    if matching_class.id is not null then
+      raise exception using message = case when matching_class.deleted_at is not null
+        then 'A matching Class is archived. Review it in Deleted Records.'
+        when matching_class.status='INACTIVE'
+        then format('A matching Class is inactive. Review it at /classes/%s.', matching_class.id)
+        else format('A matching Class already exists. Review it at /classes/%s.', matching_class.id)
+      end, errcode = 'PT422';
+    end if;
+  end if;
   -- The revision trigger retypes all attached Sessions in the range. An
   -- unrelated standalone Session needs independent review before that write.
   select s.id into unrelated_session_id from public.sessions s
@@ -1226,6 +1247,7 @@ declare
   recorded_student_trial boolean;
   recorded_student_attendance boolean;
   eligible_booking boolean;
+  has_tutor_log boolean := false;
   timing_changed boolean;
   price_inputs_changed boolean;
   participant uuid;
@@ -1245,6 +1267,7 @@ begin
       deleted_at is null and calendar_tombstone_until is null for update;
     if not found then raise exception 'The Session is inactive, cancelled or unavailable.' using errcode = 'PT422'; end if;
     perform 1 from public.tutor_logs tl where tl.session_id = session.id order by id for update;
+    has_tutor_log := found;
   end if;
   if proposed_session then
     if jsonb_typeof(patch) is distinct from 'object' or patch = '{}' or exists (
@@ -1346,9 +1369,14 @@ begin
           from public.sessions_staff a join public.staff s on s.id=a.staff_id where a.session_id=session.id)
       ) into roster;
     end if;
+    if changing and desired.type='ADMIN_MEETING' and desired.type<>session.type
+      and jsonb_array_length(roster->'students')>0 then
+      raise exception using message = format('An Admin Meeting cannot retain Student bookings. Review those bookings in Session Details at /sessions/%s.',session.id), errcode='PT422';
+    end if;
     if exists (
       select 1 from jsonb_array_elements(roster->'students') booking
-      where jsonb_typeof(booking->'previousPriceBasis')='object'
+      where (jsonb_typeof(booking->'previousPriceBasis')='object'
+        or jsonb_typeof(booking->'updatedPriceBasis')='object')
         and private.admin_agent_reviewed_booking_charge(booking->'previousPriceBasis') is distinct from
             private.admin_agent_reviewed_booking_charge(booking->'updatedPriceBasis')
     ) then
@@ -1371,8 +1399,14 @@ begin
         else 'The reviewed Session is non-billable.' end);
   end if;
 
+  if has_tutor_log then
+    raise exception using message = format('This Session has a Tutor Log. Review its roster in Session Details at /sessions/%s.', session.id), errcode = 'PT422';
+  end if;
   participant := (p_properties->>'person_id')::uuid;
   if p_tool in ('add_admin_session_student','remove_admin_session_student') then
+    if adding and session.type='ADMIN_MEETING' then
+      raise exception using message = format('This Admin Meeting is Staff-only. Review its roster in Session Details at /sessions/%s.', session.id), errcode = 'PT422';
+    end if;
     if adding and session.type in ('TRIAL_SESSION', 'SUBSIDY_INTERVIEW') then
       raise exception using message = format('Use the specialised booking workflow in AdminWeb at /sessions/%s to review its confirmation texts.', session.id), errcode = 'PT422';
     end if;
@@ -1382,6 +1416,13 @@ begin
     end if;
     select * into student_assignment from public.sessions_students where session_id = session.id and student_id = participant for update;
     if not adding and student_assignment.id is not null then
+      perform 1 from public.classes_students e
+      where e.class_id=session.class_id and e.student_id=participant
+        and (e.unenrolled_at is null or e.unenrolled_at > session.start_at)
+      order by e.id for share;
+      if found then
+        raise exception using message = format('This Student is on the Class roster. Review enrolment at /classes/%s.', session.class_id), errcode = 'PT422';
+      end if;
       perform private.admin_agent_require_no_invoice_reservation(student_assignment.id);
     end if;
     student_was_trial := coalesce(student_assignment.was_trial, student.status = 'TRIAL');

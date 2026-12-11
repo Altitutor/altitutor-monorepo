@@ -144,8 +144,10 @@ select ok(pg_temp.propose('session create','create_admin_session',null,jsonb_bui
   'type','ADMIN_MEETING','start_at',now()+interval '5 days','end_at',now()+interval '5 days 1 hour',
   'subject_id',null,'class_id',null,'billing_type',null))) is not null,'prepare a standalone Session');
 select is(pg_temp.decide('session create'),'applied','apply the standalone Session');
-create temporary table roster_case as select result_id as id from public.admin_agent_write_proposals
-  where thread_id=md5('session create')::uuid;
+insert into public.sessions(id,type,start_at,end_at,status)
+values ('a5320000-0000-4000-8000-000000000600','CHECK_IN',now()+interval '5 days',
+  now()+interval '5 days 1 hour','ACTIVE');
+create temporary table roster_case as select 'a5320000-0000-4000-8000-000000000600'::uuid as id;
 select ok(pg_temp.propose('student create','create_admin_student',null,
   '{"profile":{"first_name":"Fictional","last_name":"New Student","year_level":10}}') is not null,'prepare a Student profile');
 select is(pg_temp.decide('student create'),'applied','create the Student without an account');
@@ -1199,14 +1201,17 @@ values ('a5320000-0000-4000-8000-000000000098','10000000-0000-0000-0000-00000000
 -- Preserve the historical Trial snapshot after the ordinary insert derives current status.
 update public.tutor_logs_student_attendance set was_trial=true
 where tutor_log_id='a5320000-0000-4000-8000-000000000098';
-select ok(pg_temp.propose('STA trial log booking','add_admin_session_student','a5320000-0000-4000-8000-000000000097',
-  '{"person_id":"10000000-0000-0000-0000-000000000010"}') is not null,'review a late placement with existing trial attendance');
-select is(p.domain_review->>'futureBilling','This assignment is ineligible for billing.',
-  'the recorded trial controls the preview for a currently Active Student')
-from public.admin_agent_write_proposals p where p.thread_id=md5('STA trial log booking')::uuid;
-select is(p.domain_review->>'futurePriceBasis',null::text,'a recorded trial has no estimated charge')
-from public.admin_agent_write_proposals p where p.thread_id=md5('STA trial log booking')::uuid;
-select is(pg_temp.decide('STA trial log booking'),'applied','apply the reviewed placement separately from billing');
+select throws_ok($$select pg_temp.propose('STA trial log booking','add_admin_session_student',
+  'a5320000-0000-4000-8000-000000000097','{"person_id":"10000000-0000-0000-0000-000000000010"}')$$,
+  'PT422','This Session has a Tutor Log. Review its roster in Session Details at /sessions/a5320000-0000-4000-8000-000000000097.',
+  'recorded trial attendance still requires the protected roster handoff');
+insert into public.sessions_students(session_id,student_id)
+values ('a5320000-0000-4000-8000-000000000097','10000000-0000-0000-0000-000000000010');
+reset role;
+select is(public.session_student_is_chargeable((select id from public.sessions_students
+  where session_id='a5320000-0000-4000-8000-000000000097' and student_id='10000000-0000-0000-0000-000000000010')),
+  false,'the recorded trial controls native chargeability for a currently Active Student');
+set local role authenticated;
 select is((select count(*) from public.session_billing_adjustments
   where sessions_students_id in (select id from public.sessions_students
     where session_id='a5320000-0000-4000-8000-000000000097')),0::bigint,'no late charge is queued for the trial');
@@ -1718,7 +1723,7 @@ where id=(select id from original_agent_sender);
 set local role service_role;
 set local request.jwt.claims = '{"role":"service_role"}';
 select throws_ok($$select public.claim_automation_message_send('a5320000-0000-4000-8000-000000000176','+61491570198')$$,
-  'P0001','The reviewed recipient changed or opted out. Review the recipient before sending.',
+  'PT409','The reviewed recipient changed or opted out. Review the recipient before sending.',
   'Twilio refuses a changed address under the same reviewed sender ID');
 reset role;
 update public.owned_numbers sender set phone_e164=fixture.phone_e164,alphanumeric_sender_id=fixture.alphanumeric_sender_id
@@ -1748,7 +1753,7 @@ where id='a5320000-0000-4000-8000-000000000168';
 set local role service_role;
 set local request.jwt.claims = '{"role":"service_role"}';
 select throws_ok($$select public.claim_automation_message_send('a5320000-0000-4000-8000-000000000168','+61491570198')$$,
-  'P0001','The reviewed recipient changed or opted out. Review the recipient before sending.',
+  'PT409','The reviewed recipient changed or opted out. Review the recipient before sending.',
   'Twilio dispatch rejects old linked identity even though the address still exists');
 reset role;
 set local role authenticated;
@@ -2192,6 +2197,107 @@ select throws_ok($$select pg_temp.propose('retained cutoff reactivate','change_a
 select is((select status::text from public.sessions where class_id='a5320000-0000-4000-8000-000000000496'),
   'INACTIVE','the late hold preserves the existing cancelled occurrence');
 reset role;
+
+
+-- The Agent roster follows the restrictions in native Session Details.
+insert into public.sessions(id,type,start_at,end_at,status) values
+  ('a5320000-0000-4000-8000-000000000601','ADMIN_MEETING',now()+interval '107 days',now()+interval '107 days 1 hour','ACTIVE'),
+  ('a5320000-0000-4000-8000-000000000602','CHECK_IN',now()-interval '4 days',now()-interval '4 days'+interval '1 hour','ACTIVE');
+insert into public.sessions_staff(session_id,staff_id,type) values
+  ('a5320000-0000-4000-8000-000000000602','a5320000-0000-4000-8000-000000000001','MAIN_TUTOR');
+insert into public.sessions_students(session_id,student_id) values
+  ('a5320000-0000-4000-8000-000000000602','10000000-0000-0000-0000-000000000010');
+insert into public.tutor_logs(id,session_id,created_by,logged_for_staff_id,session_type) values
+  ('a5320000-0000-4000-8000-000000000603','a5320000-0000-4000-8000-000000000602',
+   '00000000-0000-0000-0000-000000000001','a5320000-0000-4000-8000-000000000001','CHECK_IN');
+
+select throws_ok($$select pg_temp.propose('staff-only meeting','add_admin_session_student',
+  'a5320000-0000-4000-8000-000000000601','{"person_id":"10000000-0000-0000-0000-000000000010"}')$$,
+  'PT422','This Admin Meeting is Staff-only. Review its roster in Session Details at /sessions/a5320000-0000-4000-8000-000000000601.',
+  'Student placement into an Admin Meeting stops before proposal');
+select throws_ok($$select pg_temp.propose('logged Session add','add_admin_session_staff',
+  'a5320000-0000-4000-8000-000000000602','{"person_id":"00000000-0000-0000-0000-000000000010","role":"MAIN_TUTOR"}')$$,
+  'PT422','This Session has a Tutor Log. Review its roster in Session Details at /sessions/a5320000-0000-4000-8000-000000000602.',
+  'a Tutor Log prevents adding Staff');
+select throws_ok($$select pg_temp.propose('logged Session remove staff','remove_admin_session_staff',
+  'a5320000-0000-4000-8000-000000000602','{"person_id":"a5320000-0000-4000-8000-000000000001"}')$$,
+  'PT422','This Session has a Tutor Log. Review its roster in Session Details at /sessions/a5320000-0000-4000-8000-000000000602.',
+  'a Tutor Log prevents removing Staff even without an attendance row');
+select throws_ok($$select pg_temp.propose('logged Session remove student','remove_admin_session_student',
+  'a5320000-0000-4000-8000-000000000602','{"person_id":"10000000-0000-0000-0000-000000000010"}')$$,
+  'PT422','This Session has a Tutor Log. Review its roster in Session Details at /sessions/a5320000-0000-4000-8000-000000000602.',
+  'a Tutor Log prevents removing an extra Student even without an attendance row');
+select throws_ok($$select pg_temp.propose('remove Class booking from Session','remove_admin_session_student',
+  'a5320000-0000-4000-8000-000000000002','{"person_id":"10000000-0000-0000-0000-000000000010"}')$$,
+  'PT422','This Student is on the Class roster. Review enrolment at /classes/20000000-0000-0000-0000-000000000001.',
+  'ordinary Class enrolments are managed through the Class roster');
+
+insert into public.sessions(id,type,start_at,end_at,status)
+select 'a5320000-0000-4000-8000-000000000604','CHECK_IN',
+  ((now() at time zone 'Australia/Adelaide')::date + time '23:58') at time zone 'Australia/Adelaide',
+  ((now() at time zone 'Australia/Adelaide')::date + time '23:59') at time zone 'Australia/Adelaide','ACTIVE';
+insert into public.sessions_students(session_id,student_id) values
+  ('a5320000-0000-4000-8000-000000000604','10000000-0000-0000-0000-000000000010');
+select throws_ok($$select pg_temp.propose('booked Session becomes billable','change_admin_session',
+  'a5320000-0000-4000-8000-000000000604',jsonb_build_object('send_automated_texts',false,'session',
+    jsonb_build_object('type','DRAFTING','subject_id',(select subject_id from public.classes
+      where id='20000000-0000-0000-0000-000000000001'))))$$,
+  'PT422','This change can affect the charge or billing day for a booked Session. Review it in AdminWeb at /sessions/a5320000-0000-4000-8000-000000000604.',
+  'a booked Session cannot become billable after the nightly cutoff without handoff');
+select is((select billing_type from public.sessions where id='a5320000-0000-4000-8000-000000000604'),
+  null::public.billing_type,'the reviewed handoff leaves the existing booking non-billable');
+select is((select count(*) from public.session_billing_adjustments adj
+  join public.sessions_students booking on booking.id=adj.sessions_students_id
+  where booking.session_id='a5320000-0000-4000-8000-000000000604'),
+  0::bigint,'the held price transition creates no adjustment');
+
+-- Native timetable expansion distinguishes strict subsets and complete matches.
+create temporary table duplicate_class_schedule as select jsonb_build_object(
+  'class_id','a5320000-0000-4000-8000-000000000610','session_type','HOMEWORK_HELP',
+  'cohort_label','Fictional canonical timetable','status','ACTIVE',
+  'schedule_type','CUSTOM','start_date',current_date+105,'end_date',current_date+110,
+  'effective_from',current_date+105,'timezone','Australia/Adelaide',
+  'custom_sessions',jsonb_build_array(
+    jsonb_build_object('date',current_date+105,'start_time','13:00','end_time','14:00'),
+    jsonb_build_object('date',current_date+110,'start_time','14:00','end_time','15:00'))
+) value;
+select ok(pg_temp.propose('canonical custom Class','create_admin_class',null,
+  jsonb_build_object('schedule',(select value from duplicate_class_schedule))) is not null,'review the original two-slot timetable');
+select is(pg_temp.decide('canonical custom Class'),'applied','materialize its canonical slots');
+select ok(pg_temp.propose('strict subset Class','create_admin_class',null,
+  jsonb_build_object('schedule',(select jsonb_set(value,'{custom_sessions}',jsonb_build_array(value#>'{custom_sessions,0}'))
+    || '{"class_id":"a5320000-0000-4000-8000-000000000611"}'::jsonb from duplicate_class_schedule))) is not null,
+  'a strict subset of the original slots can describe a distinct Class');
+select throws_ok($$select pg_temp.propose('exact duplicate custom Class','create_admin_class',null,
+  jsonb_build_object('schedule',(select value || '{"class_id":"a5320000-0000-4000-8000-000000000612"}'::jsonb
+    from duplicate_class_schedule)))$$,
+  'PT422','A matching Class already exists. Review it at /classes/a5320000-0000-4000-8000-000000000610.',
+  'a second Class ID cannot duplicate the complete native timetable');
+select ok(pg_temp.propose('retire original custom Class','change_admin_class','a5320000-0000-4000-8000-000000000610',
+  jsonb_build_object('schedule',(select jsonb_set(value,'{status}','"INACTIVE"') from duplicate_class_schedule)))
+  is not null,'review deactivation with the ordinary timetable preview');
+select is(pg_temp.decide('retire original custom Class'),'applied','deactivate the original timetable before detecting a retired match');
+select throws_ok($$select pg_temp.propose('inactive duplicate custom Class','create_admin_class',null,
+  jsonb_build_object('schedule',(select value || '{"class_id":"a5320000-0000-4000-8000-000000000612"}'::jsonb
+    from duplicate_class_schedule)))$$,
+  'PT422','A matching Class is inactive. Review it at /classes/a5320000-0000-4000-8000-000000000610.',
+  'the handoff identifies a matching inactive Class');
+
+create temporary table duplicate_class_recurrence as select jsonb_build_object(
+  'class_id','a5320000-0000-4000-8000-000000000613','session_type','HOMEWORK_HELP',
+  'cohort_label','Fictional canonical recurrence','status','ACTIVE',
+  'schedule_type','RECURRING','start_date',current_date+112,'end_date',current_date+139,
+  'effective_from',current_date+112,'timezone','Australia/Adelaide','frequency_weeks',1,'anchor_date',current_date+112,
+  'recurring_rows','[{"day_of_week":2,"start_time":"13:00","end_time":"14:00","position":0},
+    {"day_of_week":2,"start_time":"14:30","end_time":"15:30","position":1}]'::jsonb
+) value;
+select ok(pg_temp.propose('canonical recurring Class','create_admin_class',null,
+  jsonb_build_object('schedule',(select value from duplicate_class_recurrence))) is not null,'review the two-slot recurring timetable');
+select is(pg_temp.decide('canonical recurring Class'),'applied','materialize the recurring slots');
+select ok(pg_temp.propose('distinct recurring Class','create_admin_class',null,
+  jsonb_build_object('schedule',(select jsonb_set(jsonb_set(value,'{recurring_rows,1,start_time}','"16:00"'),
+    '{recurring_rows,1,end_time}','"17:00"') || '{"class_id":"a5320000-0000-4000-8000-000000000614"}'::jsonb
+    from duplicate_class_recurrence))) is not null,'the first matching start and weekdays do not hide different later slots');
 
 select * from finish();
 rollback;
