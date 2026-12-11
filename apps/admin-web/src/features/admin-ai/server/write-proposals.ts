@@ -106,7 +106,7 @@ const labels: Record<string, string> = {
 };
 const referenceKinds: Record<string, string> = {
   assigned_to: 'staff', project_lead_id: 'staff', member_ids: 'staff',
-  issue_id: 'issue', project_id: 'project', folder_id: 'folder', parent_id: 'folder', replacement_staff_id: 'staff',
+  issue_id: 'issue', project_id: 'project', folder_id: 'folder', parent_id: 'folder', replacement_staff_id: 'staff', subject_id: 'subject',
 };
 
 const calendarDate = new Intl.DateTimeFormat('en-AU', { dateStyle: 'long', timeZone: 'UTC' });
@@ -262,6 +262,7 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
     const previousProfile = domainObject.safeParse(review?.previousProfile).data;
     const session = domainObject.safeParse(properties.session).data;
     const previousSession = domainObject.safeParse(review?.previousSession).data;
+    const previousSchedule = domainObject.safeParse(review?.previousSchedule).data;
     const cellReview = z.array(z.object({
       row: z.int(), column: z.int(), before: z.string().nullable(), after: z.string().nullable(),
     })).safeParse(review?.cells).data;
@@ -272,7 +273,9 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
       ...session,
       ...Object.fromEntries(Object.entries(review).filter(([key, entry]) =>
         !['href', 'title', 'cells', 'folderId', 'previousValue', 'profile', 'previousProfile', 'previousSession',
-          'schemaRevision', 'gridRevision', 'recordVersion', 'sessionVersion', 'newValue'].includes(key) && entry !== null)),
+          'previousSchedule', 'schemaRevision', 'gridRevision', 'recordVersion', 'sessionVersion', 'newValue'].includes(key) && entry !== null)),
+      ...(row.tool_name === 'create_admin_class' || row.tool_name === 'change_admin_class'
+        ? { cohort_label: review.cohort_label ?? null, subject_id: review.subject_id ?? null } : {}),
       ...(row.tool_name === 'change_admin_database' && domainObject.safeParse(properties.operation).data?.type === 'set-cell'
         ? { newValue: review.newValue ?? null } : {}),
       ...Object.fromEntries(cellReview?.map(({ row, column, after }) => [columnLabel(column) + row, after]) ?? []),
@@ -281,6 +284,7 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
       ...previous,
       ...previousProfile,
       ...previousSession,
+      ...previousSchedule,
       ...(review.newValue !== undefined ? { newValue: review.previousValue ?? null } : {}),
       ...Object.fromEntries(cellReview?.map(({ row, column, before }) => [columnLabel(column) + row, before]) ?? []),
     } : previous;

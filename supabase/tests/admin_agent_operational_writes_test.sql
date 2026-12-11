@@ -1740,6 +1740,21 @@ select is(public.claim_automation_message_send('a5320000-0000-4000-8000-00000000
   'true','one Twilio dispatch receives the confirmed immediate message');
 select is(public.claim_automation_message_send('a5320000-0000-4000-8000-000000000176','+61491570198')->>'dispatch',
   'false','a repeated Twilio dispatch cannot send it again');
+select is(public.record_admin_agent_sms_status(
+  'a5320000-0000-4000-8000-000000000168','SMearly','DELIVERED'),false,
+  'an unclaimed scheduled draft cannot acquire a SID from a callback');
+update public.messages set status='AMBIGUOUS' where id='a5320000-0000-4000-8000-000000000176';
+select is(public.record_admin_agent_sms_status(
+  'a5320000-0000-4000-8000-000000000176','SMaccepted','DELIVERED'),true,
+  'a signed delivery callback can correlate a claimed Agent text after the acknowledgement was lost');
+select is(public.record_admin_agent_sms_status(
+  'a5320000-0000-4000-8000-000000000176','SMaccepted','SENDING'),true,
+  'a late acknowledgement for the same provider SID is idempotent');
+select is(public.record_admin_agent_sms_status(
+  'a5320000-0000-4000-8000-000000000176','SMdifferent','DELIVERED'),false,
+  'another provider SID cannot rewrite the recorded Agent attempt');
+select is((select status from public.messages where id='a5320000-0000-4000-8000-000000000176'),
+  'DELIVERED','acknowledgement replay cannot move the confirmed delivery backwards');
 reset role;
 set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}';
 update public.students set phone='+61491570199' where id='a5320000-0000-4000-8000-000000000163';
@@ -2269,6 +2284,22 @@ select throws_ok($$select pg_temp.propose('parent booking into staff-only meetin
   'a Parent-only Session cannot convert into a Staff-only meeting');
 select is((select count(*) from public.sessions_parents where session_id='a5320000-0000-4000-8000-000000000605'),
   1::bigint,'the requested conversion preserves the original Parent reservation');
+
+insert into public.students(id,first_name,last_name,status) values
+  ('a5320000-0000-4000-8000-000000000606','Fictional','One-off Student','ACTIVE');
+insert into public.sessions(id,type,class_id,subject_id,start_at,end_at,status)
+select 'a5320000-0000-4000-8000-000000000607','CLASS',id,subject_id,now()+interval '12 days',
+  now()+interval '12 days 1 hour','ACTIVE' from public.classes where id='a5320000-0000-4000-8000-000000000020';
+insert into public.sessions_students(session_id,student_id)
+values ('a5320000-0000-4000-8000-000000000607','a5320000-0000-4000-8000-000000000606');
+insert into public.classes_students(id,class_id,student_id,enrolled_at)
+values ('a5320000-0000-4000-8000-000000000608','a5320000-0000-4000-8000-000000000020',
+  'a5320000-0000-4000-8000-000000000606',now()+interval '26 days');
+select ok(pg_temp.propose('remove before future Class enrolment','remove_admin_session_student',
+  'a5320000-0000-4000-8000-000000000607','{"person_id":"a5320000-0000-4000-8000-000000000606"}') is not null,
+  'a later Class enrolment does not prevent reviewing the earlier extra booking');
+select is(pg_temp.decide('remove before future Class enrolment'),'applied',
+  'remove the earlier one-off Session booking without ending the later enrolment');
 
 -- Native timetable expansion distinguishes strict subsets and complete matches.
 create temporary table duplicate_class_schedule as select jsonb_build_object(

@@ -906,8 +906,12 @@ begin
   end if;
   return jsonb_build_object('title', coalesce(existing.short_name, nullif(btrim(schedule->>'cohort_label'), ''), 'Scheduled offering'),
     'href', case when existing.id is not null then '/classes/' || existing.id end,
-    'previousSchedule', case when existing.id is not null then jsonb_build_object('start_date', existing.session_start_date,
-      'end_date', existing.session_end_date, 'schedule', existing.schedule_rows, 'billingType', existing.billing_type,
+    'cohort_label', nullif(btrim(schedule->>'cohort_label'),''),
+    'subject_id', (schedule->>'subject_id')::uuid,
+    'previousSchedule', case when existing.id is not null then jsonb_build_object(
+      'cohort_label', existing.cohort_label, 'subject_id', existing.subject_id,
+      'start_date', existing.session_start_date, 'end_date', existing.session_end_date,
+      'schedule', existing.schedule_rows, 'billingType', existing.billing_type,
       'status', existing.status, 'Class timezone', existing.schedule_timezone) end,
     'schedulePlan', plan, 'scheduledRoster', roster, 'cancelledRoster',cancellations,
     'existingCalendarCancellations',inactive_cancellations, 'sessionTypeChanges', session_type_changes,
@@ -1418,6 +1422,7 @@ begin
     if not adding and student_assignment.id is not null then
       perform 1 from public.classes_students e
       where e.class_id=session.class_id and e.student_id=participant
+        and (session.start_at is null or e.enrolled_at<=session.start_at)
         and (e.unenrolled_at is null or e.unenrolled_at > session.start_at)
       order by e.id for share;
       if found then

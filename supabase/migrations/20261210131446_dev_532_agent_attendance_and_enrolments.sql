@@ -376,7 +376,7 @@ begin
       'billingBinding',jsonb_build_object('kind','credit_note','student',affected_student,
         'assignment',p_assignment,'routeFingerprint',credit_route->'routeFingerprint',
         'credit',jsonb_build_object('invoice',invoice.id,'invoiceStatus',invoice.status,
-          'sourceLine',line.id,'sourceLineCents',line.amount_cents,'feeLines',fees,
+          'currency',invoice.currency,'sourceLine',line.id,'sourceLineCents',line.amount_cents,'feeLines',fees,
           'amountCents',line.amount_cents + coalesce(fee_amount,0))));
   end if;
   return jsonb_strip_nulls(jsonb_build_object('invoice', invoice.id, 'invoiceStatus', invoice.status,

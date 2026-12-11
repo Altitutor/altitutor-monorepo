@@ -63,6 +63,7 @@ export function useAssignStaffConflicts({
 
     const checkConflicts = async () => {
       const supabase = getSupabaseClient() as SupabaseClient<Database>;
+      const currentTime = new Date().toISOString();
 
       try {
         if (context === 'staff' && staff) {
@@ -80,7 +81,8 @@ export function useAssignStaffConflicts({
               )
             `)
             .eq('staff_id', staff.id)
-            .is('unassigned_at', null);
+            .lte('assigned_at', currentTime)
+            .or(`unassigned_at.is.null,unassigned_at.gt.${currentTime}`);
 
           if (staffClassesError) throw staffClassesError;
           if (cancelled) return;
@@ -152,7 +154,8 @@ export function useAssignStaffConflicts({
                 )
               `)
               .eq('staff_id', staffId)
-              .is('unassigned_at', null);
+              .lte('assigned_at', currentTime)
+              .or(`unassigned_at.is.null,unassigned_at.gt.${currentTime}`);
 
             if (staffClassesError) throw staffClassesError;
             if (cancelled) return;

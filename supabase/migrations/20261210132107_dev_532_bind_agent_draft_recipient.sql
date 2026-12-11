@@ -498,3 +498,64 @@ BEGIN
   ) AS due;
 END;
 $$;
+
+-- Signed callbacks and synchronous acknowledgements share status ordering.
+CREATE FUNCTION private.record_correlated_twilio_status(
+  p_attempt text, p_message_id uuid, p_sid text, p_status text, p_from text DEFAULT NULL,
+  p_messaging_service_sid text DEFAULT NULL, p_error_code integer DEFAULT NULL, p_error_message text DEFAULT NULL
+) RETURNS boolean LANGUAGE plpgsql SECURITY INVOKER SET search_path = '' AS $$
+BEGIN
+  IF (SELECT auth.role()) IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'Service role required' USING ERRCODE = '42501';
+  END IF;
+  IF nullif(p_sid, '') IS NULL OR p_status IS NULL OR p_status NOT IN ('QUEUED', 'SENDING', 'SENT', 'DELIVERED', 'UNDELIVERED', 'FAILED') THEN
+    RETURN false;
+  END IF;
+  UPDATE public.messages m SET message_sid = p_sid,
+    twilio_reported_sender_address = COALESCE(nullif(p_from, ''), m.twilio_reported_sender_address),
+    messaging_service_sid = COALESCE(p_messaging_service_sid, m.messaging_service_sid),
+    from_number_e164 = CASE WHEN p_attempt='agent' AND p_from ~ '^\+[0-9]+$'
+      THEN p_from ELSE m.from_number_e164 END,
+    status = CASE
+      WHEN m.status IN ('READ', 'DELIVERED') THEN m.status
+      WHEN m.status IN ('UNDELIVERED', 'FAILED') AND p_status <> 'DELIVERED' THEN m.status
+      WHEN m.status = 'SENT' AND p_status IN ('QUEUED', 'SENDING') THEN m.status
+      WHEN p_status = 'QUEUED' THEN 'SENDING'
+      ELSE p_status
+    END,
+    status_updated_at = clock_timestamp(),
+    sent_at = CASE WHEN p_status IN ('SENDING', 'SENT', 'DELIVERED') THEN COALESCE(m.sent_at, clock_timestamp()) ELSE m.sent_at END,
+    delivered_at = CASE WHEN p_status = 'DELIVERED' THEN COALESCE(m.delivered_at, clock_timestamp()) ELSE m.delivered_at END,
+    error_code = CASE WHEN m.status IN ('DELIVERED', 'READ') THEN m.error_code
+      WHEN p_status IN ('FAILED', 'UNDELIVERED') THEN p_error_code WHEN p_status = 'DELIVERED' THEN NULL ELSE m.error_code END,
+    error_message = CASE WHEN m.status IN ('DELIVERED', 'READ') THEN m.error_message
+      WHEN p_status IN ('FAILED', 'UNDELIVERED') THEN p_error_message
+      WHEN p_status = 'DELIVERED' OR m.status = 'AMBIGUOUS' THEN NULL ELSE m.error_message END
+  WHERE m.id=p_message_id AND (m.message_sid IS NULL OR m.message_sid=p_sid)
+    AND ((p_attempt='staff' AND m.staff_retry_provider='TWILIO' AND m.staff_sms_claimed_at IS NOT NULL)
+      OR (p_attempt='agent' AND m.direction='OUTBOUND' AND m.staff_retry_provider IS NULL
+        AND m.admin_agent_draft_recipient#>>'{senderRoute,provider}'='TWILIO'
+        AND (m.message_sid=p_sid OR m.status IN ('SENDING','AMBIGUOUS'))));
+  RETURN FOUND;
+END;
+$$;
+REVOKE ALL ON FUNCTION private.record_correlated_twilio_status(text,uuid,text,text,text,text,integer,text)
+  FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE OR REPLACE FUNCTION public.record_staff_sms_retry_status(
+  p_message_id uuid, p_sid text, p_status text, p_from text DEFAULT NULL,
+  p_messaging_service_sid text DEFAULT NULL, p_error_code integer DEFAULT NULL, p_error_message text DEFAULT NULL
+) RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path='' AS $$
+  SELECT private.record_correlated_twilio_status('staff',p_message_id,p_sid,p_status,p_from,
+    p_messaging_service_sid,p_error_code,p_error_message);
+$$;
+
+CREATE FUNCTION public.record_admin_agent_sms_status(
+  p_message_id uuid, p_sid text, p_status text, p_from text DEFAULT NULL,
+  p_messaging_service_sid text DEFAULT NULL, p_error_code integer DEFAULT NULL, p_error_message text DEFAULT NULL
+) RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path='' AS $$
+  SELECT private.record_correlated_twilio_status('agent',p_message_id,p_sid,p_status,p_from,
+    p_messaging_service_sid,p_error_code,p_error_message);
+$$;
+REVOKE ALL ON FUNCTION public.record_admin_agent_sms_status(uuid,text,text,text,text,integer,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.record_admin_agent_sms_status(uuid,text,text,text,text,integer,text) TO service_role;

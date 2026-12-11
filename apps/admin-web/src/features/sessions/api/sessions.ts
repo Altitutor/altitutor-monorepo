@@ -80,6 +80,7 @@ type RescheduledSessionRow = {
 
 type EnrollmentRow = {
   student_id: string;
+  enrolled_at: string;
   unenrolled_at: string | null;
 };
 
@@ -968,7 +969,7 @@ export const sessionsApi = {
         // Fetch class enrollments for these students
         const { data: enrollmentsData, error: enrollError } = await supabase
           .from('classes_students')
-          .select('student_id, unenrolled_at')
+          .select('student_id, enrolled_at, unenrolled_at')
           .eq('class_id', session.class_id)
           .in('student_id', studentIds);
         
@@ -976,7 +977,9 @@ export const sessionsApi = {
           // Build map of enrolled students (enrolled and not unenrolled before session)
           const enrolledStudentIds = new Set<string>();
           (enrollmentsData as EnrollmentRow[]).forEach((enrollment) => {
-            if (!enrollment.unenrolled_at || (sessionStartAt && new Date(enrollment.unenrolled_at) > sessionStartAt)) {
+            const hasStarted = !sessionStartAt || new Date(enrollment.enrolled_at) <= sessionStartAt;
+            const hasEnded = enrollment.unenrolled_at && (!sessionStartAt || new Date(enrollment.unenrolled_at) <= sessionStartAt);
+            if (hasStarted && !hasEnded) {
               enrolledStudentIds.add(enrollment.student_id);
             }
           });

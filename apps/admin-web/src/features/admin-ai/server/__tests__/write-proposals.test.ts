@@ -148,3 +148,32 @@ it('links each same-name replacement to the Staff identity reviewed for that Ses
   expect(replacements.map(({ after }) => after.chips)).toEqual([[staff[0]], [staff[1]]]);
   expect(replacements[0].label).not.toBe(replacements[1].label);
 });
+
+it('compares the previous and reviewed Class label and Subject', async () => {
+  const id = 'a5320000-0000-4000-8000-000000000610';
+  const before = { type: 'subject' as const, id: 'a5320000-0000-4000-8000-000000000611', label: 'Fictional Biology' };
+  const after = { type: 'subject' as const, id: 'a5320000-0000-4000-8000-000000000612', label: 'Fictional Chemistry' };
+  jest.mocked(agentEntityInfo).mockResolvedValueOnce({ entity: before, status: '', fields: [] });
+  jest.mocked(agentEntityInfo).mockResolvedValueOnce({ entity: after, status: '', fields: [] });
+
+  const data = [{
+    id, message_id: 'class-change', tool_name: 'change_admin_class',
+    state: 'pending', expires_at: new Date(Date.now() + 60_000).toISOString(),
+    properties: { schedule: { cohort_label: 'Fictional New Class', subject_id: after.id } }, previous_values: {},
+    domain_review: {
+      previousSchedule: { cohort_label: 'Fictional Original Class', subject_id: before.id },
+      cohort_label: 'Fictional New Class', subject_id: after.id,
+    },
+    domain_result: null, skill_revision_ids: [],
+  }];
+  const client = {
+    from: () => ({ select: () => ({ eq: () => ({ order: () => ({ limit: async () => ({ data }) }) }) }) }),
+  } as unknown as Parameters<typeof getAgentWriteProposals>[0];
+  const [proposal] = await getAgentWriteProposals(client, id);
+  expect(proposal.changes.find(({ key }) => key === 'cohort_label')).toMatchObject({
+    before: { text: 'Fictional Original Class' }, after: { text: 'Fictional New Class' },
+  });
+  expect(proposal.changes.find(({ key }) => key === 'subject_id')).toMatchObject({
+    before: { chips: [before] }, after: { chips: [after] },
+  });
+});

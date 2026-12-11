@@ -11,12 +11,15 @@ Deno.test("the existing scheduler sends an already-confirmed Agent SMS only once
     TWILIO_AUTH_TOKEN: "fictional-token",
     TWILIO_API_KEY_SID: "",
     TWILIO_API_KEY_SECRET: "",
+    TWILIO_PUBLIC_URL_STATUS: "",
+    TWILIO_PUBLIC_URL: "",
     SENTRY_DSN: "",
   };
   const previousEnv = Object.keys(fixtureEnv).map((name) =>
     [name, Deno.env.get(name)] as const
   );
   const phone = "+61491570006";
+  let messageId = "message-1";
   let providerCalls = 0;
   let claims = 0;
   let provider = "TWILIO";
@@ -27,6 +30,9 @@ Deno.test("the existing scheduler sends an already-confirmed Agent SMS only once
   let ordinary = false;
   let blocked = false;
   let ordinaryFailures = 0;
+  let loseProviderResponse = false;
+  let confirmedCallbackUrl: string | null = null;
+  let persistedDeliveryState: string | undefined;
   let bridgeCommands = 0;
   let handler: ((request: Request) => Response | Promise<Response>) | undefined;
 
@@ -45,6 +51,9 @@ Deno.test("the existing scheduler sends an already-confirmed Agent SMS only once
         const form = new URLSearchParams(await request.text());
         assertEquals(form.get("MessagingServiceSid"), "MGfictional");
         assertEquals(form.get("From"), "+61491570007");
+        confirmedCallbackUrl = form.get("StatusCallback");
+        assertEquals(new URL(confirmedCallbackUrl!).searchParams.get("agentSmsId"), messageId);
+        if (loseProviderResponse) throw new TypeError("Fictional acknowledgement lost after provider acceptance");
         return Promise.resolve(
           Response.json({ sid: "SMfictional", from: "+61491570007" }),
         );
@@ -55,7 +64,12 @@ Deno.test("the existing scheduler sends an already-confirmed Agent SMS only once
       if (request.method === "PATCH") {
         const patch = await request.json();
         if (scheduledAppleId && patch.status === "SENDING") {
-          return Response.json([{ id: "message-1" }]);
+          return Response.json([{ id: messageId }]);
+        }
+        if (patch.status === "AMBIGUOUS") {
+          assertEquals(url.searchParams.get("status"), "in.(SENDING)");
+          assertEquals(url.searchParams.get("message_sid"), "is.null");
+          persistedDeliveryState = patch.status;
         }
         if (patch.status === "FAILED") {
           if (url.searchParams.get("admin_agent_draft_recipient") === "is.null") {
@@ -74,7 +88,7 @@ Deno.test("the existing scheduler sends an already-confirmed Agent SMS only once
         case "/rest/v1/messages":
           if (lookupFails) return Response.json({ message: "Synthetic read outage" }, { status: 503 });
           return Promise.resolve(Response.json([{
-            id: "message-1",
+            id: messageId,
             body: "Fictional approved text",
             conversation_id: "conversation-1",
             scheduled_at: scheduledAppleId ? "2025-01-01T00:00:00Z" : null,
@@ -115,12 +129,22 @@ Deno.test("the existing scheduler sends an already-confirmed Agent SMS only once
               is_opted_out: false,
             }]),
           );
+        case "/rest/v1/rpc/record_admin_agent_sms_status": {
+          const recorded = await request.json();
+          assertEquals(recorded, {
+            p_message_id: messageId, p_sid: loseProviderResponse ? "SMaccepted" : "SMfictional",
+            p_status: loseProviderResponse ? "DELIVERED" : "SENDING",
+            p_from: "+61491570007", p_messaging_service_sid: "MGfictional",
+          });
+          persistedDeliveryState = recorded.p_status;
+          return Response.json(true);
+        }
         case "/rest/v1/rpc/ensure_imessage_send_command":
           bridgeCommands++;
           return Response.json({ id: "fictional-connector-command" });
         case "/rest/v1/rpc/claim_automation_message_send":
           claims++;
-          return Promise.resolve(Response.json(blocked ? { dispatch: false, blocked: true } : { dispatch: claims === 1 }));
+          return Promise.resolve(Response.json(blocked ? { dispatch: false, blocked: true } : { dispatch: claims === 1 || loseProviderResponse }));
         default:
           throw new Error("Unexpected fixture route " + url.pathname);
       }
@@ -135,7 +159,7 @@ Deno.test("the existing scheduler sends an already-confirmed Agent SMS only once
             "x-scheduled-text-dispatch": "fictional-scheduler",
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({ messageId: "message-1" }),
+          body: JSON.stringify({ messageId }),
         }),
       );
     const immediate = () =>
@@ -143,7 +167,7 @@ Deno.test("the existing scheduler sends an already-confirmed Agent SMS only once
         new Request("https://fixture.example.test/functions/v1/send-message", {
           method: "POST",
           headers: { Authorization: "Bearer fictional-service-key", "Content-Type": "application/json" },
-          body: JSON.stringify({ messageId: "message-1" }),
+          body: JSON.stringify({ messageId }),
         }),
       );
     lookupFails = true;
@@ -178,6 +202,34 @@ Deno.test("the existing scheduler sends an already-confirmed Agent SMS only once
     assertEquals((await immediate()).status, 500);
     assertEquals(ordinaryFailures, 2);
     assertEquals(providerCalls, 1);
+
+    // The callback comes through the real Edge handler after the browser/SMS
+    // dispatcher only received an ambiguous transport failure.
+    ordinary = false;
+    blocked = false;
+    loseProviderResponse = true;
+    messageId = "message-2";
+    assertEquals((await dispatch()).status, 500);
+    assertEquals(persistedDeliveryState, "AMBIGUOUS");
+    assertEquals(providerCalls, 2);
+    await import("../../twilio-status/index.ts");
+    const callbackUrl = confirmedCallbackUrl!;
+    const fields = { From: "+61491570007", MessageSid: "SMaccepted", MessageStatus: "delivered", MessagingServiceSid: "MGfictional" };
+    const canonical = callbackUrl + Object.entries(fields).sort(([a], [b]) => a.localeCompare(b))
+      .map(([key, value]) => key + value).join("");
+    const encoder = new TextEncoder();
+    const key = await crypto.subtle.importKey("raw", encoder.encode(fixtureEnv.TWILIO_AUTH_TOKEN),
+      { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
+    const signed = await crypto.subtle.sign("HMAC", key, encoder.encode(canonical));
+    const callback = await handler!(new Request(callbackUrl, {
+      method: "POST",
+      headers: { "X-Twilio-Signature": btoa(String.fromCharCode(...new Uint8Array(signed))) },
+      body: new URLSearchParams(fields),
+    }));
+    assertEquals(callback.status, 200);
+    await callback.body?.cancel();
+    assertEquals(persistedDeliveryState, "DELIVERED");
+    assertEquals(providerCalls, 2);
   } finally {
     globalThis.fetch = originalFetch;
     Reflect.set(Deno, "serve", originalServe);

@@ -51208,6 +51208,18 @@ export type Database = {
         }
         Returns: string
       }
+      record_admin_agent_sms_status: {
+        Args: {
+          p_error_code?: number
+          p_error_message?: string
+          p_from?: string
+          p_message_id: string
+          p_messaging_service_sid?: string
+          p_sid: string
+          p_status: string
+        }
+        Returns: boolean
+      }
       record_admin_reply_promise: {
         Args: { p_promise: Json }
         Returns: undefined

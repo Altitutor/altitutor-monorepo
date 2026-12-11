@@ -22,14 +22,18 @@ async function sign(url: string, fields: Record<string, string>) {
   return btoa(String.fromCharCode(...new Uint8Array(signature)));
 }
 
-Deno.test("a signed Twilio callback can reconcile a retry with no persisted provider SID", async () => {
+for (const [parameter, rpc] of [
+  ["staffRetryId", "record_staff_sms_retry_status"],
+  ["agentSmsId", "record_admin_agent_sms_status"],
+]) {
+Deno.test(`a signed Twilio ${parameter} callback reconciles a send with no persisted provider SID`, async () => {
   const fields = { MessageSid: "SMsynthetic", MessageStatus: "sent", From: "+15555550101" };
-  const callbackUrl = publicUrl + "?staffRetryId=" + messageId;
+  const callbackUrl = publicUrl + "?" + parameter + "=" + messageId;
   const originalFetch = globalThis.fetch;
   const writes: unknown[] = [];
   globalThis.fetch = async (input, init) => {
     const request = new Request(input, init);
-    assertEquals(request.url, "https://synthetic.invalid/rest/v1/rpc/record_staff_sms_retry_status");
+    assertEquals(request.url, "https://synthetic.invalid/rest/v1/rpc/" + rpc);
     writes.push(await request.json());
     return Response.json(true);
   };
@@ -50,3 +54,4 @@ Deno.test("a signed Twilio callback can reconcile a retry with no persisted prov
     globalThis.fetch = originalFetch;
   }
 });
+}

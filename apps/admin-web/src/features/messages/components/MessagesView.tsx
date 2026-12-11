@@ -53,21 +53,26 @@ import {
 import { matchesAgentDraftRecipient, takeAgentMessageDraft, type AgentMessageDraft } from '../agent-draft';
 import { useAuthStore } from '@/shared/lib/supabase/auth';
 
-async function checkDraftRecipient(draft: AgentMessageDraft) {
+async function checkDraftRoute(draft: AgentMessageDraft) {
   const client = getSupabaseClient();
-  const [{ data: conversation }, { data }] = await Promise.all([
+  const [{ data: conversation }, { data }, { data: sender }] = await Promise.all([
     client.from('conversations').select('contact_id,is_group_chat,group_chat_id').eq('id', draft.conversationId)
       .eq('owned_number_id', draft.senderId).in('status', ['OPEN', 'SNOOZED']).maybeSingle(),
     draft.recipient ? client.from('contacts').select('id,student_id,parent_id,staff_id,phone_e164,email')
       .eq('id', draft.recipient.contactId).is('retired_at', null).eq('is_opted_out', false).maybeSingle() : { data: null },
+    client.from('owned_numbers').select('provider,sender_type,phone_e164,alphanumeric_sender_id')
+      .eq('id', draft.senderId).maybeSingle(),
   ]);
-  if (!conversation) return false;
+  const senderAddress = sender?.sender_type === 'ALPHANUMERIC' ? sender.alphanumeric_sender_id : sender?.phone_e164;
+  if (!conversation || sender?.provider !== draft.senderRoute.provider || senderAddress !== draft.senderRoute.address) {
+    return false;
+  }
   if (!draft.recipient) return draft.contactId === null && conversation.is_group_chat &&
     conversation.group_chat_id === draft.groupChatId;
   if (conversation.is_group_chat || conversation.contact_id !== draft.recipient.contactId) return false;
   const address = draft.destinationAddress?.toLowerCase();
   return Boolean(data && address && matchesAgentDraftRecipient(draft.recipient, data) &&
-    [data.phone_e164, data.email].some((candidate) => candidate?.trim().toLowerCase() === address));
+    (data.phone_e164 === address || (sender.provider === 'IMESSAGE' && data.email?.trim().toLowerCase() === address)));
 }
 
 export function MessagesView() {
@@ -237,10 +242,10 @@ export function MessagesView() {
       return;
     }
     let currentRequest = true;
-    void Promise.all([useMessagingUiStore.persist.rehydrate(), checkDraftRecipient(readyDraft)]).then(([, recipientMatches]) => {
+    void Promise.all([useMessagingUiStore.persist.rehydrate(), checkDraftRoute(readyDraft)]).then(([, routeMatches]) => {
       if (!currentRequest) return;
-      if (!recipientMatches) {
-        setDraftError('The recipient changed. Ask Alti Agent to prepare a fresh draft.');
+      if (!routeMatches) {
+        setDraftError('The recipient or sender changed. Ask Alti Agent to prepare a fresh draft.');
         setAgentDraft(null);
         return;
       }
@@ -283,20 +288,20 @@ export function MessagesView() {
   async function decideDraft(replace: boolean) {
     const decision = ++draftDecision.current;
     if (replace && readyDraft && draftKey) {
-      const recipientMatches = await checkDraftRecipient(readyDraft);
+      const routeMatches = await checkDraftRoute(readyDraft);
       if (draftDecision.current !== decision || useAuthStore.getState().user?.id !== readyDraft.actor) return;
       const storage = useMessagingUiStore.getState();
       const currentKey = currentMessageDraftKey(storage.drafts, draftKey, readyDraft.actor);
       if (storage.draftSendAttempts[currentKey]?.payload) {
         setDraftError('Resolve the pending send before opening another draft.');
-      } else if (recipientMatches) {
+      } else if (routeMatches) {
         storage.importAgentDraft(draftKey, readyDraft.actor, readyDraft.body, {
           senderId: readyDraft.senderId, destinationAddress: readyDraft.destinationAddress,
           recipient: readyDraft.recipient ?? undefined, conversationId: readyDraft.conversationId, senderRoute: readyDraft.senderRoute,
           groupChatId: readyDraft.groupChatId ?? undefined,
         });
       } else {
-        setDraftError('The recipient changed. Ask Alti Agent to prepare a fresh draft.');
+        setDraftError('The recipient or sender changed. Ask Alti Agent to prepare a fresh draft.');
       }
     }
     setDraftConflict(false);

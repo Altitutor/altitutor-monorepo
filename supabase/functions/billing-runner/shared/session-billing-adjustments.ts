@@ -31,6 +31,7 @@ class IssuedCreditNotificationError extends Error {}
 interface ReviewedCredit {
   invoice: string;
   invoiceStatus: 'draft' | 'open' | 'paid';
+  currency: string;
   sourceLine: string;
   sourceLineCents: number;
   feeLines: Array<{ id: string; amount_cents: number }>;
@@ -186,7 +187,7 @@ async function planCreditNote(
 
   const { data: invoice, error: invoiceError } = await supabase
     .from('invoices')
-    .select('id, student_id, stripe_invoice_id, status')
+    .select('id, student_id, stripe_invoice_id, status, currency')
     .eq('id', invoiceItem.invoice_id)
     .is('deleted_at', null)
     .single();
@@ -219,9 +220,18 @@ async function planCreditNote(
     if (invoice.id !== reviewedCredit.invoice ||
       (reviewedCredit.invoiceStatus !== 'draft' && invoice.status !== reviewedCredit.invoiceStatus) ||
       invoiceItem.id !== reviewedCredit.sourceLine || adjustment.amount_cents !== reviewedCredit.amountCents ||
+      invoice.currency?.toLowerCase() !== reviewedCredit.currency?.toLowerCase() ||
+      adjustment.currency.toLowerCase() !== reviewedCredit.currency?.toLowerCase() ||
       creditableLines.length !== expectedLines.size ||
       creditableLines.some((line) => expectedLines.get(line.id) !== line.amount_cents)) {
       throw new TerminalBillingReviewError('The reviewed invoice or credit amount changed after approval.');
+    }
+  }
+
+  if (reviewedCredit) {
+    const providerInvoice = await stripe.invoices.retrieve(invoice.stripe_invoice_id);
+    if (providerInvoice.status !== invoice.status || providerInvoice.currency.toLowerCase() !== reviewedCredit.currency.toLowerCase()) {
+      throw new TerminalBillingReviewError('The Stripe invoice status or currency changed after approval.');
     }
   }
 
@@ -229,10 +239,10 @@ async function planCreditNote(
     invoice.stripe_invoice_id,
     { limit: 100 },
   );
-  const stripeLineByInvoiceItemId = new Map<string, string>();
+  const stripeLineByInvoiceItemId = new Map<string, Stripe.InvoiceLineItem>();
   for (const line of stripeLines.data) {
     // Manual invoices store the Stripe line id, while runner invoices store the invoice item id.
-    stripeLineByInvoiceItemId.set(line.id, line.id);
+    stripeLineByInvoiceItemId.set(line.id, line);
     const lineRecord = line as unknown as {
       invoice_item?: string | { id?: string } | null;
       parent?: {
@@ -248,14 +258,18 @@ async function planCreditNote(
       parent?.subscription_item_details?.invoice_item ??
       legacyInvoiceItemId;
     if (stripeInvoiceItemId) {
-      stripeLineByInvoiceItemId.set(stripeInvoiceItemId, line.id);
+      stripeLineByInvoiceItemId.set(stripeInvoiceItemId, line);
     }
   }
 
-  const commandLines = creditableLines.map((item) => ({
-    id: stripeLineByInvoiceItemId.get(item.stripe_invoice_item_id),
-    amountCents: item.amount_cents,
-  }));
+  const commandLines = creditableLines.map((item) => {
+    const providerLine = stripeLineByInvoiceItemId.get(item.stripe_invoice_item_id);
+    if (reviewedCredit && (!providerLine || providerLine.amount !== item.amount_cents ||
+      providerLine.currency.toLowerCase() !== reviewedCredit.currency.toLowerCase())) {
+      throw new TerminalBillingReviewError('A reviewed Stripe charge or fee line changed after approval.');
+    }
+    return { id: providerLine?.id, amountCents: item.amount_cents };
+  });
   if (commandLines.some((line) => !line.id)) {
     throw new Error('A source Stripe invoice line no longer exists');
   }

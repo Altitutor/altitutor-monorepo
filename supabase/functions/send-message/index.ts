@@ -138,7 +138,7 @@ async function handleTwilio(
   const { message, contact, ownedNumber } = data;
   const staffRetry = message.staff_retry_provider === "TWILIO";
   const immediateStaffSend = !message.scheduled_at && (staffRequest || Boolean(message.created_by_staff_id));
-  const reviewedAgentDraft = Boolean(message.admin_agent_draft_recipient);
+  const reviewedAgentDraft = !staffRetry && Boolean(message.admin_agent_draft_recipient);
   const destination = staffRetry || reviewedAgentDraft ? message.to_number_e164 : contact?.phone_e164;
 
   if (!destination) {
@@ -177,8 +177,9 @@ async function handleTwilio(
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
   const defaultCallback = new URL("/functions/v1/twilio-status", supabaseUrl);
   const callbackOverride = Deno.env.get("TWILIO_PUBLIC_URL_STATUS") || Deno.env.get("TWILIO_PUBLIC_URL");
-  const statusCallback = new URL((staffRetry && callbackOverride) || defaultCallback.href);
+  const statusCallback = new URL(((staffRetry || reviewedAgentDraft) && callbackOverride) || defaultCallback.href);
   if (staffRetry) statusCallback.searchParams.set("staffRetryId", messageId);
+  if (reviewedAgentDraft) statusCallback.searchParams.set("agentSmsId", messageId);
 
   try {
     const tw = await callTwilioSend(
@@ -188,12 +189,13 @@ async function handleTwilio(
     );
     const reportedSender = typeof tw.from === "string" ? tw.from : null;
     const serviceSid = typeof tw.messaging_service_sid === "string" ? tw.messaging_service_sid : ownedNumber.messaging_service_sid;
-    if (staffRetry) {
-      const { data: recorded, error } = await supabase.rpc("record_staff_sms_retry_status", {
+    if (staffRetry || reviewedAgentDraft) {
+      const { data: recorded, error } = await supabase.rpc(
+        staffRetry ? "record_staff_sms_retry_status" : "record_admin_agent_sms_status", {
         p_message_id: messageId, p_sid: tw.sid, p_status: "SENDING",
         p_from: reportedSender, p_messaging_service_sid: serviceSid,
       });
-      if (error || !recorded) throw new RecoveryOutcomeUnknownError("Could not record the retry acknowledgement.");
+      if (error || !recorded) throw new RecoveryOutcomeUnknownError("Could not record the provider acknowledgement.");
     } else {
       await updateMessageStatus(supabase, messageId, "SENDING", {
         message_sid: tw.sid,

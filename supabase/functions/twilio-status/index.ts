@@ -34,7 +34,7 @@ async function verifyTwilioSignature(req: Request, bodyObj: Record<string, strin
   if (!path.startsWith('/functions/v1/')) path = `/functions/v1${path}`;
   const override = Deno.env.get('TWILIO_PUBLIC_URL_STATUS') || Deno.env.get('TWILIO_PUBLIC_URL');
   let url = override || `${hdrProto}://${hdrHost}${path}`;
-  if (observed.searchParams.has('staffRetryId')) {
+  if (observed.searchParams.has('staffRetryId') || observed.searchParams.has('agentSmsId')) {
     const callbackUrl = new URL(url);
     callbackUrl.search = observed.search;
     url = callbackUrl.toString();
@@ -71,9 +71,9 @@ async function verifyTwilioSignature(req: Request, bodyObj: Record<string, strin
 }
 
 async function updateStatus(input: {
-  messageSid: string; status: string; retryId?: string; from?: string; serviceSid?: string; errorCode?: string; errorMessage?: string;
+  messageSid: string; status: string; retryId?: string; agentSmsId?: string; from?: string; serviceSid?: string; errorCode?: string; errorMessage?: string;
 }) {
-  const { messageSid, status, retryId, from, serviceSid, errorCode, errorMessage } = input;
+  const { messageSid, status, retryId, agentSmsId, from, serviceSid, errorCode, errorMessage } = input;
   const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
   const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
   const supabase = createClient(supabaseUrl, supabaseKey, { auth: { persistSession: false } });
@@ -88,12 +88,12 @@ async function updateStatus(input: {
     failed: 'FAILED',
   };
   const dbStatus = map[status?.toLowerCase?.()] || 'SENT';
-  if (retryId) {
-    // The URL was signed by Twilio. It can identify a claimed retry even
-    // when the synchronous acknowledgement never returned its SID.
+  const correlatedId = retryId ?? agentSmsId;
+  if (correlatedId) {
+    // The signed callback identifies the claimed send even if its acknowledgement was lost.
     if (!map[status?.toLowerCase?.()]) return;
-    const { error } = await supabase.rpc('record_staff_sms_retry_status', {
-      p_message_id: retryId, p_sid: messageSid, p_status: dbStatus,
+    const { error } = await supabase.rpc(retryId ? 'record_staff_sms_retry_status' : 'record_admin_agent_sms_status', {
+      p_message_id: correlatedId, p_sid: messageSid, p_status: dbStatus,
       p_from: from, p_messaging_service_sid: serviceSid,
       p_error_code: errorCode ? Number(errorCode) : undefined, p_error_message: errorMessage,
     });
@@ -125,9 +125,12 @@ serveWithSentry('twilio-status', async (req: Request, sentry) => {
     const raw = await req.text();
     const body = contentType.includes('application/x-www-form-urlencoded') ? parseFormEncoded(raw) : (raw ? JSON.parse(raw) : {});
 
-    const retryId = new URL(req.url).searchParams.get('staffRetryId') ?? undefined;
+    const parameters = new URL(req.url).searchParams;
+    const retryId = parameters.get('staffRetryId') ?? undefined;
+    const agentSmsId = parameters.get('agentSmsId') ?? undefined;
     const sig = await verifyTwilioSignature(req, body as Record<string,string>, raw);
-    if (!sig.ok || (retryId && !sig.verified)) {
+    if (!sig.ok || ((parameters.has('staffRetryId') || parameters.has('agentSmsId')) && !sig.verified) ||
+      (parameters.has('staffRetryId') && parameters.has('agentSmsId'))) {
       console.log('Twilio status signature failed', { provided: sig.provided, url: sig.url, tried: sig.tried });
       return new Response(JSON.stringify({ error: 'invalid signature' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
     }
@@ -142,7 +145,7 @@ serveWithSentry('twilio-status', async (req: Request, sentry) => {
 
     console.log('[twilio-status] payload', { messageSid, messageStatus, errorCode, hasRaw: !!raw, ct: contentType });
     await updateStatus({
-      messageSid, status: messageStatus, retryId, errorCode, errorMessage,
+      messageSid, status: messageStatus, retryId, agentSmsId, errorCode, errorMessage,
       from: sig.verified && typeof body.From === 'string' ? body.From : undefined,
       serviceSid: sig.verified && typeof body.MessagingServiceSid === 'string' ? body.MessagingServiceSid : undefined,
     });

@@ -28,6 +28,7 @@ function retryFixture() {
     student_id: 'student-1',
     stripe_invoice_id: 'in_1',
     status: 'open',
+    currency: 'aud',
   };
   const line = {
     id: 'line-1',
@@ -43,14 +44,18 @@ function retryFixture() {
     adjustments: [adjustment],
     optInFailureId: null as string | null,
     invoice,
+    providerInvoice: { ...invoice },
+    providerLineAmount: line.amount_cents,
+    providerFeeAmount: 40,
     line,
     feeLines: [] as Array<{ id: string; stripe_invoice_item_id: string; amount_cents: number; is_fee: boolean }>,
     reviewedCredit: {
       invoice: invoice.id,
       invoiceStatus: invoice.status,
+      currency: invoice.currency,
       sourceLine: line.id,
       sourceLineCents: line.amount_cents,
-      feeLines: [],
+      feeLines: [] as Array<{ id: string; amount_cents: number }>,
       amountCents: line.amount_cents,
     },
     stripeLineId: 'il_1',
@@ -195,8 +200,14 @@ function retryFixture() {
   } as unknown as SupabaseClient;
   const stripe = {
     invoices: {
+      retrieve: () => Promise.resolve(state.providerInvoice),
       listLineItems: () =>
-        Promise.resolve({ data: [{ id: state.stripeLineId, invoice_item: 'ii_1' }] }),
+        Promise.resolve({ data: [
+          { id: state.stripeLineId, invoice_item: 'ii_1', amount: state.providerLineAmount, currency: 'aud' },
+          ...state.feeLines.map((line) => ({
+            id: 'il_fee', invoice_item: line.stripe_invoice_item_id, amount: state.providerFeeAmount, currency: 'aud',
+          })),
+        ] }),
     },
     creditNotes: {
       async *list() {
@@ -286,6 +297,25 @@ describe('durable session credit retries', () => {
     expect(state.calls).toHaveLength(2);
     expect(state.calls[1]).toEqual(state.calls[0]);
   });
+
+  for (const drift of ['status', 'currency', 'source amount', 'fee amount'] as const) {
+    it(`holds a reviewed credit when only the Stripe ${drift} changes`, async () => {
+      const { state, run } = retryFixture();
+      state.adjustment.admin_agent_billing_review = { proposal: 'reviewed-proposal' };
+      state.error = null;
+      state.feeLines.push({ id: 'fee-line', stripe_invoice_item_id: 'ii_fee', amount_cents: 40, is_fee: true });
+      state.reviewedCredit.feeLines.push({ id: 'fee-line', amount_cents: 40 });
+      state.adjustment.amount_cents = state.reviewedCredit.amountCents = 9040;
+      if (drift === 'status') state.providerInvoice.status = 'paid';
+      if (drift === 'currency') state.providerInvoice.currency = 'usd';
+      if (drift === 'source amount') state.providerLineAmount = 8000;
+      if (drift === 'fee amount') state.providerFeeAmount = 25;
+
+      expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+      expect(state.adjustment.status).toBe('failed');
+      expect(state.calls).toHaveLength(0);
+    });
+  }
 
   for (const interruption of ['loseResponse', 'creditSaveError'] as const) {
     it(`reconciles an accepted Agent credit after ${interruption} and a subsequent recipient change`, async () => {
