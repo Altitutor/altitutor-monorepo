@@ -2753,8 +2753,8 @@ values (md5('dev532-reversed-replacement')::uuid,'a5320000-0000-4000-8000-000000
 update public.credit_notes set billing_adjustment_id=md5('dev532-reversed-dependency')::uuid,
   status='void',voided_at=clock_timestamp()
 where stripe_credit_note_id='cn_dev532_existing_fixture';
-select ok(public.session_billing_has_reversed_dependency(md5('dev532-reversed-replacement')::uuid),
-  'a voided credit overrides its successful dependency verdict');
+select ok(public.session_billing_credit_prerequisite_hold(md5('dev532-reversed-replacement')::uuid)
+  like 'A required credit was voided.%','a voided credit overrides its successful dependency verdict');
 select is((select count(*) from private.claim_session_billing_adjustments_matching(1,
   array[md5('dev532-reversed-replacement')::uuid])),0::bigint,'no dependent charge is dispatched against the voided credit');
 select is((select status::text from public.session_billing_adjustments where id=md5('dev532-reversed-dependency')::uuid),
@@ -2764,6 +2764,45 @@ where id=md5('dev532-reversed-replacement')::uuid;
 select is((select count(*) from private.claim_session_billing_adjustments_matching(1,
   array[md5('dev532-reversed-replacement')::uuid])),1::bigint,
   'a previously attempted provider invoice remains eligible for read-only recovery despite the credit reversal');
+
+update public.session_billing_adjustments set admin_agent_billing_review='{}'
+where id=md5('dev532-reversed-replacement')::uuid;
+select throws_ok($$select public.get_admin_agent_billing_dispatch(md5('dev532-reversed-replacement')::uuid)$$,
+  'PT409','A required credit was voided. Review Billing Adjustments before collecting the replacement charge.',
+  'the final reviewed charge authorization refuses fresh collection for this same invoice reference');
+
+update public.sessions_students set planned_absence=true,absence_billing_treatment='credit',is_credited=true
+where id='a5320000-0000-4000-8000-000000000967';
+insert into public.session_billing_adjustments(id,sessions_students_id,kind,status,reason_category,idempotency_key,
+  depends_on_adjustment_id,next_attempt_at,admin_agent_billing_review)
+values (md5('dev532-payable-original')::uuid,'a5320000-0000-4000-8000-000000000968','session_charge',
+  'pending','approved_absence','dev532-payable-original','a5320000-0000-4000-8000-000000000982',now(),'{}');
+select is(public.session_billing_credit_prerequisite_hold(md5('dev532-payable-original')::uuid),
+  null::text,'a still-pending original credit has no reconciliation hold');
+insert into public.sessions_staff(session_id,staff_id,type)
+values ('a5320000-0000-4000-8000-000000000963','00000000-0000-0000-0000-000000000010','MAIN_TUTOR');
+insert into public.tutor_logs(id,session_id,created_by,logged_for_staff_id,session_type)
+values (md5('dev532-payable-original-log')::uuid,'a5320000-0000-4000-8000-000000000963',
+  '00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000010','CLASS');
+insert into public.tutor_logs_student_attendance(tutor_log_id,student_id,attended,was_trial,created_by)
+values (md5('dev532-payable-original-log')::uuid,'a5320000-0000-4000-8000-000000000960',true,false,
+  '00000000-0000-0000-0000-000000000001');
+select is((select status::text from public.session_billing_adjustments
+  where id='a5320000-0000-4000-8000-000000000982'),
+  'superseded','recording attendance through Tutor Log supersedes the pending original credit');
+select ok(public.session_billing_credit_prerequisite_hold(md5('dev532-payable-original')::uuid)
+  like 'The original booking remains payable after its required credit was superseded.%','a payable original with a superseded credit holds its replacement');
+select is((select count(*) from private.claim_session_billing_adjustments_matching(1,
+  array[md5('dev532-payable-original')::uuid])),0::bigint,'a replacement cannot be collected alongside its payable original');
+set local request.jwt.claims = '{"sub":"a5320000-0000-4000-8000-000000000971","role":"authenticated"}';
+set local role authenticated;
+select is((select count(*) from public.get_admin_agent_billing_credit_holds(
+  array[md5('dev532-payable-original')::uuid])),0::bigint,'a Student cannot read the staff billing hold');
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}';
+select ok((select reason from public.get_admin_agent_billing_credit_holds(
+  array[md5('dev532-payable-original')::uuid])) like 'The original booking remains payable%',
+  'an AdminStaff receipt can show the exact dispatch hold');
+reset role;
 
 set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}';
 set local role authenticated;

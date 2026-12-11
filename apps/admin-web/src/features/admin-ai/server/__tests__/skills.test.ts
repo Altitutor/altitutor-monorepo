@@ -65,6 +65,9 @@ it('requires the exact current explicitly named skill before preparing an action
   expect(namedPublishedProcedures('Use Weekend Roster skill to add Staff.')).toEqual([title]);
   expect(namedPublishedProcedures('Use the skill ‘Weekend Roster’ to add Staff.')).toEqual([title]);
   expect(namedPublishedProcedures('Use the skill “Weekend Roster” to add Staff.')).toEqual([title]);
+  expect(namedPublishedProcedures('Use the published skill ‘Weekend Roster’ to add Staff.')).toEqual([title]);
+  expect(namedPublishedProcedures("Use approved skills ‘Weekend Roster’, “Billing A” and 'Billing B'."))
+    .toEqual([title, 'Billing A', 'Billing B']);
   expect(namedPublishedProcedures('Invoke “Weekend Roster” skill to add Staff.')).toEqual([title]);
   expect(namedPublishedProcedures('Use the published staff procedure “Weekend Roster” before adding Class Staff.')).toEqual([title]);
   expect(namedPublishedProcedures('Read the published procedure document and create a Staff record.')).toEqual([]);

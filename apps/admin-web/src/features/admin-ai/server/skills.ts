@@ -46,19 +46,25 @@ export async function currentSkillContext(client: AdminClient, history: ChatMess
   return { messages, unavailable };
 }
 
-const unquotedProcedureAfterType = /\b(?:published|approved)\s+(?:staff\s+)?(?:procedures?|skills?)\s*:?\s+((?:(?!\b(?:documents?|docs?|and|then|to|for|before|when|from|in)\b)[\p{L}\p{N}'’&()/_-]+(?:[ \t]+|(?=[,.!?;:]|$))){1,12})/giu;
-const quotedProcedureNames = /\b(?:published|approved)\s+(?:(?:staff\s+)?(?:procedures?|skills?)\s*:?\s*)?(["“][^"”]+["”](?:\s*(?:,\s*(?:and\b)?|\band\b)\s*["“][^"”]+["”])*)/giu;
+const explicitProcedureLabel = String.raw`\b(?:(?:published|approved)\s+(?:staff\s+)?|(?:use|follow|invoke)\s+(?:the\s+)?)(?:procedures?|skills?)`;
+const quotedTitlePattern = String.raw`(?:"[^"]+"|“[^”]+”|'[^']+'|‘[^’]+’)`;
+const quotedTitle = new RegExp(quotedTitlePattern, 'gu');
+const quotedProcedureNames = new RegExp(
+  String.raw`(?:${explicitProcedureLabel}|\b(?:published|approved))\s*:?\s*(${quotedTitlePattern}(?:\s*(?:,\s*(?:and\b)?|\band\b)\s*${quotedTitlePattern})*)`,
+  'giu',
+);
+const unquotedProcedureAfterType = new RegExp(
+  String.raw`${explicitProcedureLabel}\s*:?\s+(?!["“'‘])((?:(?!\b(?:documents?|docs?|and|then|to|for|before|when|from|in)\b)[\p{L}\p{N}'’&()/_-]+(?:[ \t]+|(?=[,.!?;:]|$))){1,12})`,
+  'giu',
+);
 
 export function namedPublishedProcedures(text: string): string[] {
   const beforeType = /\b(?:published|approved)\s+((?:(?!\b(?:and|then|procedures?|skills?)\b)[\p{L}\p{N}'’&()/_-]+[ \t]+){1,12})(?:procedure|skill)\b/giu;
-
-  const explicitlyRequestedSkill = /\b(?:use|follow|invoke)\s+(?:the\s+)?(?!published\b|approved\b|a\b|an\b|the\b|this\b|that\b)(?:["“]([^"”]+)["”]|((?:(?!\b(?:and|then|skills?|procedures?)\b)[\p{L}\p{N}'’&()/_-]+[ 	]+){1,12}))(?:[ 	]+)?(?:skill|procedure)\b/giu;
-
-  const titleAfterSkillLabel = /\b(?:use|follow|invoke)\s+(?:the\s+)?(?:skill|procedure)\s*:?\s*(?:["“]([^"”]+)["”]|['‘]([^'’]+)['’])/giu;
+  const explicitlyRequestedSkill = /\b(?:use|follow|invoke)\s+(?:the\s+)?(?!published\b|approved\b|a\b|an\b|the\b|this\b|that\b)(?:["“]([^"”]+)["”]|((?:(?!\b(?:and|then|skills?|procedures?)\b)[\p{L}\p{N}'’&()/_-]+[ \t]+){1,12}))(?:[ \t]+)?(?:skill|procedure)\b/giu;
 
   const titles = [
-    ...[...text.matchAll(titleAfterSkillLabel)].map((match) => match[1] ?? match[2]),
-    ...[...text.matchAll(quotedProcedureNames)].flatMap((match) => [...match[1].matchAll(/["“]([^"”]+)["”]/gu)].map((title) => title[1])),
+    ...[...text.matchAll(quotedProcedureNames)].flatMap((match) =>
+      [...match[1].matchAll(quotedTitle)].map(([value]) => value.slice(1, -1))),
     ...[...text.matchAll(explicitlyRequestedSkill)].map((match) => match[1] ?? match[2]),
     ...[...text.matchAll(beforeType), ...text.matchAll(unquotedProcedureAfterType)].map((match) => match[1]),
   ];
@@ -69,7 +75,7 @@ export function namedPublishedProcedures(text: string): string[] {
 
 // Ask for quotation marks when a single qualifier introduces an unclear list.
 export function hasAmbiguousPublishedProcedureList(text: string): boolean {
-  if (/\b(?:published|approved)\s+(?:staff\s+)?(?:procedures|skills)\s*:?\s+(?!["“]|(?:documents?|docs?|and|then|to|for|before|when|from|in)\b)[\p{L}\p{N}]/iu.test(text)) {
+  if (/\b(?:published|approved)\s+(?:staff\s+)?(?:procedures|skills)\s*:?\s+(?!["“'‘]|(?:documents?|docs?|and|then|to|for|before|when|from|in)\b)[\p{L}\p{N}]/iu.test(text)) {
     return true;
   }
   return [...text.matchAll(quotedProcedureNames), ...text.matchAll(unquotedProcedureAfterType)].some((match) => {

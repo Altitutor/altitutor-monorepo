@@ -585,11 +585,18 @@ declare
   session public.sessions;
   route jsonb;
   price jsonb;
+  prerequisite_hold text;
 begin
   select * into adjustment from public.session_billing_adjustments
     where id=p_adjustment and status='processing' for share nowait;
   if not found or adjustment.admin_agent_billing_review is null then
     raise exception 'The reviewed billing adjustment is unavailable.' using errcode='PT409';
+  end if;
+  if adjustment.kind='session_charge' then
+    prerequisite_hold := public.session_billing_credit_prerequisite_hold(adjustment.id);
+    if prerequisite_hold is not null then
+      raise exception using message=prerequisite_hold, errcode='PT409';
+    end if;
   end if;
   select * into assignment from public.sessions_students where id=adjustment.sessions_students_id for share nowait;
   route := private.admin_agent_billing_route(assignment.student_id,adjustment.kind='credit_note',true);
@@ -1365,22 +1372,58 @@ end;
 $$;
 revoke all on function private.apply_admin_agent_attendance(text,uuid,jsonb,jsonb) from public, anon, authenticated, service_role;
 
--- A voided credit does not rewrite the original adjustment receipt, but
--- a replacement charge must still wait for a current credit.
-CREATE FUNCTION public.session_billing_has_reversed_dependency(p_adjustment uuid)
-RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $$
-  SELECT EXISTS (
-    SELECT 1 FROM public.session_billing_adjustments adjustment
-    CROSS JOIN LATERAL unnest(ARRAY[adjustment.depends_on_adjustment_id, adjustment.additional_dependency_id]) dependency(id)
-    WHERE adjustment.id = p_adjustment AND dependency.id IS NOT NULL
-      AND EXISTS (SELECT 1 FROM public.credit_notes credit
-        WHERE credit.billing_adjustment_id = dependency.id AND (credit.status = 'void' OR credit.voided_at IS NOT NULL))
-      AND NOT EXISTS (SELECT 1 FROM public.credit_notes credit
-        WHERE credit.billing_adjustment_id = dependency.id AND credit.status = 'issued' AND credit.voided_at IS NULL)
-  );
+-- Without an effective credit a payable original must not be charged
+-- alongside its replacement. A prior provider charge is recovered separately.
+CREATE FUNCTION public.session_billing_credit_prerequisite_hold(p_adjustment uuid)
+RETURNS text LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $$
+  SELECT CASE WHEN evidence.voided THEN
+    'A required credit was voided. Review Billing Adjustments before collecting the replacement charge.'
+    ELSE 'The original booking remains payable after its required credit was superseded. Review Billing Adjustments before collecting the replacement charge.'
+  END
+  FROM public.session_billing_adjustments adjustment
+  JOIN public.session_billing_adjustments dependency
+    ON dependency.id IN (adjustment.depends_on_adjustment_id, adjustment.additional_dependency_id)
+  CROSS JOIN LATERAL (
+    SELECT coalesce(bool_or(credit.status='issued' AND credit.voided_at IS NULL AND (
+        credit.billing_adjustment_id=dependency.id OR (
+          credit.amount_cents>=dependency.amount_cents AND upper(credit.currency)=upper(dependency.currency)
+        )
+      )),false) issued,
+      coalesce(bool_or(credit.billing_adjustment_id=dependency.id
+        AND (credit.status='void' OR credit.voided_at IS NOT NULL)),false) voided
+    FROM public.credit_notes credit
+    WHERE credit.billing_adjustment_id=dependency.id OR credit.source_invoice_item_id=dependency.source_invoice_item_id
+  ) evidence
+  WHERE adjustment.id=p_adjustment AND dependency.kind='credit_note' AND NOT evidence.issued
+    AND (evidence.voided OR (
+      dependency.id=adjustment.depends_on_adjustment_id AND dependency.status='superseded'
+      AND public.session_student_is_chargeable(dependency.sessions_students_id)
+      AND EXISTS (
+        SELECT 1 FROM public.invoice_items line JOIN public.invoices invoice ON invoice.id=line.invoice_id
+        WHERE line.id=dependency.source_invoice_item_id AND line.amount_cents>0 AND line.deleted_at IS NULL
+          AND invoice.deleted_at IS NULL AND invoice.status IN ('draft','open','paid')
+      )
+    ))
+  ORDER BY evidence.voided DESC, dependency.id
+  LIMIT 1;
 $$;
-REVOKE ALL ON FUNCTION public.session_billing_has_reversed_dependency(uuid) FROM public, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.session_billing_has_reversed_dependency(uuid) TO service_role;
+REVOKE ALL ON FUNCTION public.session_billing_credit_prerequisite_hold(uuid) FROM public, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.session_billing_credit_prerequisite_hold(uuid) TO service_role;
+
+CREATE FUNCTION public.get_admin_agent_billing_credit_holds(p_adjustments uuid[])
+RETURNS TABLE(adjustment_id uuid, reason text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+  SELECT adjustment.id, prerequisite.reason
+  FROM public.session_billing_adjustments adjustment
+  CROSS JOIN LATERAL public.session_billing_credit_prerequisite_hold(adjustment.id) prerequisite(reason)
+  WHERE (SELECT public.is_adminstaff_active())
+    AND adjustment.id=ANY(p_adjustments)
+    AND adjustment.admin_agent_billing_review IS NOT NULL
+    AND adjustment.status IN ('pending','retryable','processing')
+    AND prerequisite.reason IS NOT NULL;
+$$;
+REVOKE ALL ON FUNCTION public.get_admin_agent_billing_credit_holds(uuid[]) FROM public, anon;
+GRANT EXECUTE ON FUNCTION public.get_admin_agent_billing_credit_holds(uuid[]) TO authenticated;
 
 -- A reviewed credit waits for the native invoice finalization without spending attempts.
 CREATE OR REPLACE FUNCTION private.claim_session_billing_adjustments_matching(
@@ -1434,7 +1477,7 @@ BEGIN
       -- reverses. The worker still rechecks the prerequisite before collecting.
       AND (adjustment.reviewed_stripe_invoice_id IS NOT NULL OR adjustment.reviewed_issued_invoice IS NOT NULL
         OR (adjustment.depends_on_adjustment_id IS NULL AND adjustment.additional_dependency_id IS NULL)
-        OR NOT public.session_billing_has_reversed_dependency(adjustment.id))
+        OR public.session_billing_credit_prerequisite_hold(adjustment.id) IS NULL)
     ORDER BY adjustment.created_at, adjustment.id
     FOR UPDATE OF adjustment SKIP LOCKED
     LIMIT LEAST(GREATEST(p_limit, 1), 100)

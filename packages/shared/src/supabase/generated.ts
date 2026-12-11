@@ -50237,6 +50237,13 @@ export type Database = {
         Returns: string
       }
       generate_public_journey_token: { Args: never; Returns: string }
+      get_admin_agent_billing_credit_holds: {
+        Args: { p_adjustments: string[] }
+        Returns: {
+          adjustment_id: string
+          reason: string
+        }[]
+      }
       get_admin_agent_billing_dispatch: {
         Args: { p_adjustment: string }
         Returns: Json
@@ -51919,9 +51926,9 @@ export type Database = {
         Args: { p_started_by?: string; p_stem_id: string }
         Returns: string
       }
-      session_billing_has_reversed_dependency: {
+      session_billing_credit_prerequisite_hold: {
         Args: { p_adjustment: string }
-        Returns: boolean
+        Returns: string
       }
       session_billing_obligation_is_chargeable: {
         Args: {

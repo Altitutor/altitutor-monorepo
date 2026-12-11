@@ -703,24 +703,28 @@ export async function processStudentInvoicing(
             line.metadata?.billing_adjustment_id === expected.billing_adjustment_id &&
             line.metadata?.sessions_students_id === expected.sessions_students_id &&
             line.metadata?.session_id === expected.session_id && line.metadata?.student_id === studentId;
-          const holdReason = providerMatches ? await reviewedAutomaticCharge.getHoldReason()
-            : 'The reserved Stripe draft changed after approval. Review the adjustment before retrying.';
-          if (holdReason || !providerItemId) {
+          if (!providerMatches || !providerItemId) {
             await deleteDraftInvoice(stripe, draftInvoice.id);
             reservationCanRelease = true;
-            return { invoiceId: null, error: holdReason, reviewedChargeHeld: true };
+            return {
+              invoiceId: null,
+              error: 'The reserved Stripe draft changed after approval. Review the adjustment before retrying.',
+              reviewedChargeHeld: true,
+            };
           }
           stripeInvoiceItems = [{ ...expected, stripe_invoice_item_id: providerItemId }];
+          await reviewedAutomaticCharge.rememberFinalization(draftInvoice.id);
         }
 
-        const dependencyHold = await billingAdjustment?.getCreditDependencyHold?.();
-        if (dependencyHold) {
+        // Persist the paused invoice before the final check. Reviewed routes and
+        // credit prerequisites are checked together before enabling collection.
+        const collectionHold = reviewedAutomaticCharge ? await reviewedAutomaticCharge.getHoldReason()
+          : await billingAdjustment?.getCreditDependencyHold?.();
+        if (collectionHold) {
           await deleteDraftInvoice(stripe, draftInvoice.id);
           reservationCanRelease = true;
-          return { invoiceId: null, error: dependencyHold, reviewedChargeHeld: true };
+          return { invoiceId: null, error: collectionHold, reviewedChargeHeld: true };
         }
-
-        await reviewedAutomaticCharge?.rememberFinalization(draftInvoice.id);
 
         let finalizedInvoice: Stripe.Invoice;
         try {

@@ -114,9 +114,9 @@ async function loadReviewedBillingDispatch(
 
 async function getCreditDependencyHold(supabase: SupabaseClient, adjustment: SessionBillingAdjustment) {
   if (!adjustment.depends_on_adjustment_id && !adjustment.additional_dependency_id) return null;
-  const { data, error } = await supabase.rpc('session_billing_has_reversed_dependency', { p_adjustment: adjustment.id });
+  const { data, error } = await supabase.rpc('session_billing_credit_prerequisite_hold', { p_adjustment: adjustment.id });
   if (error) throw error;
-  return data === true ? 'A required credit was voided. Review Billing Adjustments before collecting the replacement charge.' : null;
+  return typeof data === 'string' ? data : null;
 }
 
 async function settleReviewedInvoiceReservation(
@@ -828,7 +828,7 @@ export async function processSessionBillingAdjustments(
           throw new Error('Charge adjustment session data is incomplete');
         }
 
-        const creditDependencyHold = await getCreditDependencyHold(supabase, adjustment);
+        const creditDependencyHold = reviewed?.charge ? null : await getCreditDependencyHold(supabase, adjustment);
         if (creditDependencyHold) throw new TerminalBillingReviewError(creditDependencyHold);
         const invoiceResult = await processStudentInvoicing({
           ...options,

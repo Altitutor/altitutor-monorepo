@@ -318,3 +318,36 @@ it.each([
     id, label: 'session charge', status: message, href: '/invoices/' + invoice, linkText: 'Open invoice', needsReview: true,
   }]);
 });
+
+it('shows the exact replacement billing hold from the dispatch rules', async () => {
+  const id = 'a5320000-0000-4000-8000-000000000060';
+  const credit = 'a5320000-0000-4000-8000-000000000061';
+  const reason = 'The original booking remains payable after its required credit was superseded.';
+  const rows = [{
+    id, message_id: 'assistant-message', tool_name: 'log_admin_student_absence', state: 'applied',
+    expires_at: new Date().toISOString(), properties: {}, previous_values: {},
+    domain_result: { billingAdjustmentIds: [id] }, skill_revision_ids: [],
+  }];
+  const rpc = jest.fn().mockResolvedValue({ data: [{ adjustment_id: id, reason }] });
+  const client = {
+    rpc,
+    from: (table: string) => ({
+      select: () => table === 'session_billing_adjustments'
+        ? { in: async (_column: string, ids: string[]) => ({ data: ids.includes(id)
+          ? [{ id, status: 'pending', kind: 'session_charge', admin_agent_billing_review: {},
+            depends_on_adjustment_id: credit }]
+          : [{ id: credit, status: 'superseded' }] }) }
+        : { eq: () => ({ order: () => ({ limit: async () => ({ data: rows }) }) }) },
+    }),
+  } as unknown as Parameters<typeof getAgentWriteProposals>[0];
+  const [proposal] = await getAgentWriteProposals(client, id);
+  expect(rpc).toHaveBeenCalledWith('get_admin_agent_billing_credit_holds', { p_adjustments: [id] });
+  expect(proposal.receipt).toBe('Saved. Billing requires reconciliation.');
+  expect(proposal.billingAdjustments).toEqual([{
+    id, label: 'session charge', status: reason, href: '/billing/adjustments',
+    linkText: 'Open Billing Adjustments', needsReview: true,
+  }]);
+  rpc.mockResolvedValue({ data: [] });
+  const [eligible] = await getAgentWriteProposals(client, id);
+  expect(eligible.billingAdjustments?.[0].status).toBe('Queued');
+});

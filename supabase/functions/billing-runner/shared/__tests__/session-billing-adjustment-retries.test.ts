@@ -96,6 +96,8 @@ function retryFixture() {
     failFinalizationBeforeSend: false,
     dependencyChecks: 0,
     creditVoidsBeforeFinalization: false,
+    creditVoidsDuringReferenceWrite: false,
+    requiredCreditVoided: false,
     loseFinalizationResponse: false,
     reconciliationEnqueues: 0,
     invoiceItemCreates: 0,
@@ -134,10 +136,11 @@ function retryFixture() {
         }
         return Promise.resolve({ data: state.obligationCurrent ? row.id : null, error: null });
       }
-      if (name === 'session_billing_has_reversed_dependency') {
+      if (name === 'session_billing_credit_prerequisite_hold') {
         state.dependencyChecks++;
         expect(args.p_adjustment).toBe(adjustment.id);
-        return Promise.resolve({ data: state.creditVoidsBeforeFinalization && state.dependencyChecks > 1, error: null });
+        const creditVoided = state.requiredCreditVoided || (state.creditVoidsBeforeFinalization && state.dependencyChecks > 1);
+        return Promise.resolve({ data: creditVoided ? 'A required credit was voided.' : null, error: null });
       }
       if (name === 'reserve_invoice_sessions') {
         expect(args.p_operation_id).toBe(adjustment.id);
@@ -150,6 +153,12 @@ function retryFixture() {
       }
       if (name === 'get_admin_agent_billing_dispatch') {
         state.routeReads++;
+        if (state.requiredCreditVoided || (state.creditVoidsBeforeFinalization && state.routeReads > 1)) {
+          return Promise.resolve({ data: null, error: {
+            code: 'PT409',
+            message: 'A required credit was voided. Review Billing Adjustments before collecting the replacement charge.',
+          } });
+        }
         if (state.routeChanged) return Promise.resolve({
           data: null,
           error: { code: 'PT409', message: 'Payment or invoice recipients changed after approval.' },
@@ -239,6 +248,9 @@ function retryFixture() {
             }
             for (const row of selectedAdjustments) {
               Object.assign(row, structuredClone(patch));
+              if (patch.reviewed_stripe_invoice_id && state.creditVoidsDuringReferenceWrite) {
+                state.requiredCreditVoided = true;
+              }
               if (patch.stripe_credit_note_command) {
                 row.stripe_credit_note_requested_at = new Date().toISOString();
               }
@@ -744,6 +756,17 @@ describe('durable session credit retries', () => {
     expect(state.chargeLines).toHaveLength(1);
     expect(state.invoiceCreates).toBe(1);
     expect(state.finalizations).toBe(1);
+  });
+
+  it('rechecks the required credit after recording the paused provider invoice reference', async () => {
+    const { state, run, useReviewedAutomaticCharge } = retryFixture();
+    useReviewedAutomaticCharge();
+    state.adjustment.depends_on_adjustment_id = 'fictional-source-credit';
+    state.creditVoidsDuringReferenceWrite = true;
+    expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+    expect(state.adjustment.reviewed_stripe_invoice_id).toBe('in_synthetic_charge');
+    expect(state.adjustment.last_error).toContain('A required credit was voided.');
+    expect(state.finalizations).toBe(0);
   });
 
   it('stops finalization when the replacement credit is voided after the charge was claimed', async () => {
