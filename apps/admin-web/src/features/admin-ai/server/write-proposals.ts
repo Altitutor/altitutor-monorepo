@@ -364,13 +364,17 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
       const disputed = collectionStatus === 'disputed';
       const creditHold = creditHoldByAdjustment.get(id);
       const issuedDespiteCredit = Boolean(creditHold && issuedCharge);
+      const providerRecoveryReason = state === 'failed' && (
+        adjustment?.last_error === 'The final billing attempt expired. Check the stored provider reference and reconcile this adjustment.' ||
+        adjustment?.last_error === 'The Stripe draft contains unrelated invoice lines. Review Billing Adjustments.'
+      ) ? adjustment.last_error : undefined;
       const preciseHold = creditHold?.startsWith('The original Stripe ') ? creditHold
         : state === 'failed' && adjustment?.last_error ===
           'The booking became payable again while its reviewed draft was deleted. Review Billing Adjustments.'
           ? adjustment.last_error : undefined;
       const needsReview = providerInvoice?.matchesApproval === false || providerInvoice?.collectionHeld === true ||
         uncollectible || voided || disputed || voidedCredit ||
-        Boolean(creditHold) || (state === 'failed' && Boolean(adjustment?.admin_agent_billing_review ||
+        Boolean(creditHold || providerRecoveryReason) || (state === 'failed' && Boolean(adjustment?.admin_agent_billing_review ||
           adjustment?.deferred_invoice_attempt || adjustment?.depends_on_adjustment_id || adjustment?.additional_dependency_id));
       billingStates.push(needsReview ? 'failed' : state);
       const billingEmailUnavailable = needsReview && adjustment?.last_error?.endsWith('Review Student Billing.');
@@ -380,6 +384,7 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
             : needsReview ? { href: '/billing/adjustments', linkText: 'Open Billing Adjustments' }
               : { href: sessionId ? '/sessions/' + sessionId : undefined, linkText: sessionId ? 'Open Session' : undefined };
       const status = preciseHold ? (issuedCharge ? 'Invoice issued. ' + preciseHold : preciseHold)
+        : providerRecoveryReason ? (providerInvoiceId ? 'Provider invoice ' + providerInvoiceId + '. ' : '') + providerRecoveryReason
         : creditHold && !issuedCharge ? (providerInvoiceId
         ? 'Provider invoice ' + providerInvoiceId + ' and its required credit need reconciliation.'
         : creditHold)

@@ -81,7 +81,8 @@ async function updateStatus(input: {
   correlation?: { id: string; rpc: typeof correlatedCallbacks[keyof typeof correlatedCallbacks] };
   from?: string; serviceSid?: string; errorCode?: string; errorMessage?: string;
 }) {
-  const { messageSid, status, correlation, from, serviceSid, errorCode, errorMessage } = input;
+  const { messageSid, status, from, serviceSid, errorCode, errorMessage } = input;
+  let correlation = input.correlation;
   const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
   const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
   const supabase = createClient(supabaseUrl, supabaseKey, { auth: { persistSession: false } });
@@ -96,6 +97,14 @@ async function updateStatus(input: {
     failed: 'FAILED',
   };
   const dbStatus = map[status?.toLowerCase?.()] || 'SENT';
+  if (input.scheduledBySid) {
+    const { data, error } = await supabase.from('messages').select('id')
+      .eq('message_sid', messageSid).not('scheduled_at', 'is', null)
+      .is('admin_agent_draft_recipient', null).is('staff_retry_provider', null).maybeSingle();
+    if (error) throw error;
+    if (!data) return;
+    correlation = { id: data.id, rpc: correlatedCallbacks.scheduledSmsId };
+  }
   if (correlation) {
     // The signed callback identifies the claimed send even if its acknowledgement was lost.
     if (!map[status?.toLowerCase?.()]) return;
@@ -116,13 +125,9 @@ async function updateStatus(input: {
   if (from) updates.twilio_reported_sender_address = from;
   if (serviceSid) updates.messaging_service_sid = serviceSid;
 
-  const messages = supabase.from('messages').update(updates)
+  const { error } = await supabase.from('messages').update(updates)
     .eq('message_sid', messageSid).is('staff_retry_provider', null);
-  if (input.scheduledBySid) {
-    await messages.not('scheduled_at', 'is', null).is('admin_agent_draft_recipient', null);
-  } else {
-    await messages;
-  }
+  if (error) throw error;
 }
 
 serveWithSentry('twilio-status', async (req: Request, sentry) => {

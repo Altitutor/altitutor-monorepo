@@ -3,6 +3,7 @@ import Stripe from 'npm:stripe@16.6.0';
 import { generateInvoiceIdempotencyKey, generateInvoiceItemIdempotencyKey } from './utils.ts';
 import { formatStripeErrorMessage, getStripeErrorDetails } from './stripe-errors.ts';
 import { createSendInvoiceWithEmailRecovery } from './customer-email.ts';
+import { retrieveInvoiceWithLines } from '../../stripe-webhooks/shared/invoice-retrieval.ts';
 
 const LOG_PREFIX = '[billing-runner]';
 
@@ -255,6 +256,23 @@ export async function deleteDraftInvoice(
   invoiceId: string,
 ): Promise<void> {
   await stripe.invoices.del(invoiceId);
+}
+
+export class DraftOwnershipReviewError extends Error {}
+
+export async function deleteOwnedSessionDraft(
+  stripe: Stripe,
+  invoiceId: string,
+  adjustmentId: string,
+  bookingId: string,
+) {
+  const draft = await retrieveInvoiceWithLines(stripe, invoiceId);
+  if (draft.status !== 'draft') throw new Error('The invoice left draft status and requires recovery.');
+  if (draft.lines.data.some((line) => line.metadata?.billing_adjustment_id !== adjustmentId ||
+    line.metadata?.sessions_students_id !== bookingId)) {
+    throw new DraftOwnershipReviewError('The Stripe draft contains unrelated invoice lines. Review Billing Adjustments.');
+  }
+  await deleteDraftInvoice(stripe, invoiceId);
 }
 
 /**

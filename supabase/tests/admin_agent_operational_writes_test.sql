@@ -3166,6 +3166,23 @@ select is((select reason from public.get_admin_agent_billing_credit_holds(array[
   'the receipt preserves the saved provider-only hold when the local mirror has no hold');
 reset role;
 
+alter table public.session_billing_adjustments disable trigger set_updated_at_session_billing_adjustments;
+update public.session_billing_adjustments
+set status='processing', attempt_count=max_attempts, updated_at=now()-interval '31 minutes',
+  deferred_invoice_attempt='{"generation":0,"stripeInvoiceId":"in_dev532_final_lease"}'
+where id=md5('dev532-reversed-replacement')::uuid;
+alter table public.session_billing_adjustments enable trigger set_updated_at_session_billing_adjustments;
+select is((select count(*) from public.claim_session_billing_adjustments_by_ids(
+  array[md5('dev532-reversed-replacement')::uuid])),0::bigint,
+  'an expired final attempt is never claimed again for dispatch');
+select is((select status::text from public.session_billing_adjustments
+  where id=md5('dev532-reversed-replacement')::uuid),'failed',
+  'an expired final attempt moves to explicit reconciliation');
+select ok((select last_error like 'The final billing attempt expired.%'
+    and deferred_invoice_attempt->>'stripeInvoiceId'='in_dev532_final_lease'
+  from public.session_billing_adjustments where id=md5('dev532-reversed-replacement')::uuid),
+  'the reconciliation status preserves the exact saved provider reference');
+
 -- With both prior invoices void, native attendance still makes this original payable.
 update public.invoices set status='void',amount_paid_cents=0
 where id in (md5('dev532-successor-invoice')::uuid,md5('dev532-issued-restoration')::uuid);

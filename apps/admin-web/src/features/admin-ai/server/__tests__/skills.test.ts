@@ -1,7 +1,7 @@
 /** @jest-environment node */
 import type { ChatMessage } from '../threads';
 import type { getAdminAiClient } from '../settings';
-import { checkPublishedProcedure, currentSkillContext, hasAmbiguousPublishedProcedureList, isDocumentReadRequest, namedPublishedProcedures, requestsPublishedProcedure, resolveNamedPublishedProcedure } from '../skills';
+import { adminChatSkillTools, checkPublishedProcedure, currentSkillContext, hasAmbiguousPublishedProcedureList, isDocumentReadRequest, namedPublishedProcedures, requestsPublishedProcedure, resolveNamedPublishedProcedure } from '../skills';
 
 jest.mock('server-only', () => ({}));
 
@@ -114,4 +114,32 @@ it.each([
 it('binds every quoted title before the skill label', () => {
   expect(namedPublishedProcedures('Invoke ‘Weekend Roster’, “Billing Guide”, and ‘Tutor’s Guide’ skills.'))
     .toEqual(['Weekend Roster', 'Billing Guide', 'Tutor’s Guide']);
+});
+
+it('reads a long approved procedure from one immutable revision before allowing a proposal', async () => {
+  const body = 'A'.repeat(13999) + '🧪' + 'Read this final instruction.';
+  const snapshot = { document_id: live, title: 'Fictional Roster', description: 'Published procedure',
+    document_revision: 4, content: { type: 'doc', content: [
+      { type: 'paragraph', content: [{ type: 'text', text: body }] },
+    ] } };
+  const current = jest.fn().mockResolvedValue({ data: snapshot, error: null });
+  const byId = jest.fn(() => ({ is: () => ({ maybeSingle: current }) }));
+  const client = {
+    rpc: async () => ({ data: [{ id: live }], error: null }),
+    from: () => ({ select: () => ({ eq: byId }) }),
+  } as unknown as Parameters<typeof adminChatSkillTools>[0];
+  const invoked = new Set<string>();
+  const tools = adminChatSkillTools(client, invoked);
+  const context = { toolCallId: 'fictional-call', messages: [], context: {} };
+  const read = (page: number) => tools.read_approved_admin_skill.execute!({ revisionId: live, page }, context);
+  await tools.list_approved_admin_skills.execute!({ terms: ['Fictional Roster'], offset: 0 }, context);
+  expect(await read(2)).toMatchObject({ error: expect.any(String), nextPage: 1 });
+  expect(await read(1)).toMatchObject({ page: 1, nextPage: 2, revision: 4, procedure: body.slice(0, 14001) });
+  expect(() => checkPublishedProcedure(invoked, [live])).toThrow('requested published procedure');
+  expect(await read(2)).toMatchObject({ page: 2, nextPage: null, revision: 4, procedure: 'Read this final instruction.' });
+  expect(byId.mock.calls).toEqual([['id', live], ['id', live]]);
+  expect(() => checkPublishedProcedure(invoked, [live])).not.toThrow();
+  current.mockResolvedValue({ data: null, error: null });
+  expect(await read(2)).toMatchObject({ error: 'The published skill is unavailable. Search again for current guidance.' });
+  expect(() => checkPublishedProcedure(invoked, [live])).toThrow('requested published procedure');
 });

@@ -10,6 +10,8 @@ import {
   createStripeCustomer,
   createStripeInvoiceItems,
   deleteDraftInvoice,
+  deleteOwnedSessionDraft,
+  DraftOwnershipReviewError,
   finalizeInvoice,
   hasAnyInvoiceItemForSessions,
   rollbackFailedSessionInvoicePersist,
@@ -279,10 +281,12 @@ export async function processStudentInvoicing(
   let deferredAttempt = deferred?.attempt;
 
   async function discardDraft(invoiceId: string) {
-    if (deferred && deferredAttempt) {
+    if (deferred && deferredAttempt && billingAdjustment) {
       await deferred.persist({ ...deferredAttempt, deletingDraft: true });
+      await deleteOwnedSessionDraft(stripe, invoiceId, billingAdjustment.id, studentSessions[0].sessions_students_id!);
+    } else {
+      await deleteDraftInvoice(stripe, invoiceId);
     }
-    await deleteDraftInvoice(stripe, invoiceId);
     reservationCanRelease = true;
     if (deferred && deferredAttempt) {
       await deferred.persist({ generation: deferredAttempt.generation + 1 });
@@ -568,7 +572,7 @@ export async function processStudentInvoicing(
       const invoice = await retrieveInvoiceWithLines(stripe, invoiceId);
       const lines = matchDeferredInvoiceLines(deferredAttempt.request, invoice);
       if (invoice.status !== 'draft' || invoice.auto_advance !== false || !lines) {
-        throw new Error('The deferred Stripe draft changed. Review invoice ' + invoiceId);
+        throw new DeferredInvoiceReviewError('The deferred Stripe draft changed. Review invoice ' + invoiceId + ' in Billing Adjustments.');
       }
       return lines;
     }
@@ -642,6 +646,7 @@ export async function processStudentInvoicing(
         if (deferred) {
           const hold = await checkDraftFinalization(draftInvoice.id, billingAdjustment?.getCreditDependencyHold);
           if (hold) return { invoiceId: null, error: hold, reviewedChargeHeld: true };
+          stripeInvoiceItems = await checkedDeferredLines(draftInvoice.id) ?? stripeInvoiceItems;
         }
         let finalizedInvoice: Stripe.Invoice;
         try {
@@ -807,6 +812,9 @@ export async function processStudentInvoicing(
         if (reviewedCharge && e instanceof CustomerInvoiceEmailUnavailableError) {
           return { invoiceId: null, error: 'The reviewed Stripe customer has no usable invoice email. Review Student Billing.', customerEmailUnavailable: true };
         }
+        if (e instanceof DraftOwnershipReviewError || e instanceof DeferredInvoiceReviewError) {
+          return { invoiceId: null, error: e.message, reviewedChargeHeld: true };
+        }
         return {
           invoiceId: null,
           error: formatStripeErrorMessage(e, 'create invoice', { studentId }),
@@ -928,6 +936,7 @@ export async function processStudentInvoicing(
         // The prerequisite read can complete after a provider-side draft edit.
         const finalDraftHold = await verifyReviewedDraft();
         if (finalDraftHold) return finalDraftHold;
+        if (deferred) stripeInvoiceItems = await checkedDeferredLines(draftInvoice.id) ?? stripeInvoiceItems;
         let finalizedInvoice: Stripe.Invoice;
         try {
           finalizedInvoice = await finalizeInvoice(stripe, draftInvoice.id, {
@@ -1048,6 +1057,9 @@ export async function processStudentInvoicing(
             studentId,
           }),
         );
+        if (e instanceof DraftOwnershipReviewError || e instanceof DeferredInvoiceReviewError) {
+          return { invoiceId: null, error: e.message, reviewedChargeHeld: true };
+        }
         return {
           invoiceId: null,
           error: formatStripeErrorMessage(e, 'create invoice', { studentId }),

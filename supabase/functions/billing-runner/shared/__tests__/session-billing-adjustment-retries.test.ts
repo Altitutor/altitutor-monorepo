@@ -1499,6 +1499,59 @@ describe('durable session credit retries', () => {
       });
     }
 
+    it(`keeps a changed deferred ${collection} draft paused when the last provider credit read changes its amount`, async () => {
+      const { state, run, useReviewedAutomaticCharge } = retryFixture();
+      useReviewedAutomaticCharge();
+      state.adjustment.admin_agent_billing_review = null;
+      state.adjustment.depends_on_adjustment_id = 'fictional-source-credit';
+      state.deferredCollection = collection;
+      state.invoiceStartingBalance = -9000;
+      state.providerPrerequisite = {
+        id: 'cn_fictional_prerequisite', invoice: 'in_fictional_original',
+        amount: 9000, currency: 'aud', status: 'issued',
+      } as Stripe.CreditNote;
+      state.draftAmountChangesDuringFinalCreditRead = true;
+
+      expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+      expect(state.adjustment.status).toBe('failed');
+      expect(state.adjustment.last_error).toContain('The deferred Stripe draft changed');
+      expect(state.providerCharge?.total).toBe(9200);
+      expect(state.finalizations).toBe(0);
+      expect(state.deletedDrafts).toBe(0);
+      expect(state.paymentConfirmedFromBalance).toBe(false);
+    });
+
+    for (const change of ['new waiver', 'credit reversal', 'pending deletion'] as const) {
+      it(`preserves a deferred ${collection} draft with an unrelated line on ${change}`, async () => {
+        const { state, run, useReviewedAutomaticCharge } = retryFixture();
+        useReviewedAutomaticCharge();
+        state.adjustment.admin_agent_billing_review = null;
+        state.adjustment.depends_on_adjustment_id = 'fictional-source-credit';
+        state.deferredCollection = collection;
+        state.loseDraftCreationResponse = true;
+
+        expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+        expect(state.adjustment.status).toBe('retryable');
+        const draft = state.providerCharge!;
+        draft.lines.data.push({ id: 'il_unrelated_fictional', amount: 100, currency: 'aud' } as Stripe.InvoiceLineItem);
+        if (change === 'pending deletion') {
+          state.adjustment.deferred_invoice_attempt = {
+            ...(state.adjustment.deferred_invoice_attempt as Record<string, unknown>),
+            stripeInvoiceId: draft.id, deletingDraft: true,
+          };
+        }
+        state.obligationCurrent = change !== 'new waiver';
+        state.requiredCreditVoided = change === 'credit reversal';
+        expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+        expect(state.adjustment.status).toBe('failed');
+        expect(state.adjustment.last_error).toContain('contains unrelated invoice lines');
+        expect(state.adjustment.deferred_invoice_attempt).toMatchObject({ stripeInvoiceId: draft.id });
+        expect(state.providerCharge?.lines.data[0].id).toBe('il_unrelated_fictional');
+        expect(state.deletedDrafts).toBe(0);
+        expect(state.finalizations).toBe(0);
+      });
+    }
+
     it(`links an uncollectible deferred ${collection} invoice recovered after finalization acknowledgement loss`, async () => {
       const { state, run, useReviewedAutomaticCharge } = retryFixture();
       useReviewedAutomaticCharge();

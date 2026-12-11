@@ -1646,9 +1646,13 @@ AS $$
 BEGIN
   UPDATE public.session_billing_adjustments
   SET
-    status = 'retryable',
+    status = case when attempt_count>=max_attempts then 'failed'::public.session_billing_adjustment_status
+      else 'retryable'::public.session_billing_adjustment_status end,
     next_attempt_at = now(),
-    last_error = 'Recovered after the previous processing lease expired',
+    last_error = case when attempt_count>=max_attempts
+      then 'The final billing attempt expired. Check the stored provider reference and reconcile this adjustment.'
+      else 'Recovered after the previous processing lease expired' end,
+    completed_at = case when attempt_count>=max_attempts then now() else null end,
     updated_at = now()
   WHERE status = 'processing'
     AND updated_at < now() - interval '30 minutes'
