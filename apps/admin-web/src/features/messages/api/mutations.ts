@@ -38,6 +38,37 @@ export interface SendMessageInput {
   }>;
 }
 
+function refreshSentMessages(qc: ReturnType<typeof useQueryClient>, conversationId: string, contactId?: string | null) {
+  if (contactId) qc.invalidateQueries({ queryKey: messagesKeys.messagesForContactBase(contactId) });
+  qc.invalidateQueries({ queryKey: messagesKeys.messages(conversationId) });
+  qc.invalidateQueries({ queryKey: messagesKeys.conversations() });
+  qc.invalidateQueries({ queryKey: messagesKeys.conversationsByContactBase() });
+  qc.invalidateQueries({ queryKey: messagesKeys.unreadCount() });
+  qc.invalidateQueries({ queryKey: ['entity-communication', 'messages'] });
+}
+
+type StopAgentDraftRetryInput = {
+  actor: string;
+  conversationId: string;
+  requestIds: string[];
+  contactId?: string | null;
+};
+
+export function useStopAgentDraftRetry() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ actor, conversationId, requestIds }: StopAgentDraftRetryInput) => {
+      const supabase = getSupabaseClient() as SupabaseClient<Database>;
+      const { data, error } = await supabase.rpc('stop_admin_agent_text_retry', {
+        p_actor: actor, p_conversation_id: conversationId, p_request_ids: requestIds,
+      });
+      if (error) throw error;
+      return data;
+    },
+    onSuccess: (_saved, { conversationId, contactId }) => refreshSentMessages(qc, conversationId, contactId),
+  });
+}
+
 class AgentDraftRecipientChangedError extends Error {
   constructor() {
     super('The recipient changed. Ask Alti Agent to prepare a fresh draft.');
@@ -301,19 +332,7 @@ export function useSendMessage() {
         return { ...result, linkCopyFailed: true };
       }
     },
-    onSuccess: (result, vars) => {
-      // Invalidate messages for this contact (aggregated view)
-      if (vars.contactId) {
-        qc.invalidateQueries({ queryKey: messagesKeys.messagesForContactBase(vars.contactId) });
-      }
-      // Also invalidate the specific conversation's messages (for backward compatibility)
-      qc.invalidateQueries({ queryKey: messagesKeys.messages(result.conversationId) });
-      // Invalidate conversations list (both old and new aggregated)
-      qc.invalidateQueries({ queryKey: messagesKeys.conversations() });
-      qc.invalidateQueries({ queryKey: messagesKeys.conversationsByContactBase() });
-      qc.invalidateQueries({ queryKey: messagesKeys.unreadCount() });
-      qc.invalidateQueries({ queryKey: ['entity-communication', 'messages'] });
-    },
+    onSuccess: (result, vars) => refreshSentMessages(qc, result.conversationId, vars.contactId),
   });
 }
 

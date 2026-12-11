@@ -102,6 +102,7 @@ function retryFixture() {
     draftAmountChangesDuringReferenceWrite: false,
     draftAmountChangesDuringCreditRead: false,
     draftAmountChangesDuringFinalCreditRead: false,
+    replacementWaivedDuringFinalCreditRead: false,
     requiredCreditVoided: false,
     providerPrerequisite: null as Stripe.CreditNote | null,
     providerPrerequisiteReads: 0,
@@ -553,6 +554,9 @@ function retryFixture() {
         state.providerPrerequisiteReads++;
         if (state.failDeferredPrerequisite && state.invoiceCreates === 1) {
           throw new Stripe.errors.StripeConnectionError({ type: 'api_error', message: 'Fictional credit lookup timed out' });
+        }
+        if (state.replacementWaivedDuringFinalCreditRead && state.providerPrerequisiteReads === 2) {
+          state.obligationCurrent = false;
         }
         if (state.dependencyVoidsWhileReadingProvider) state.requiredCreditVoided = true;
         if ((state.draftAmountChangesDuringCreditRead ||
@@ -1498,6 +1502,31 @@ describe('durable session credit retries', () => {
         expect(state.chargeRef).toBeNull();
       });
     }
+
+    it(`keeps a deferred ${collection} invoice paused when the replacement is waived during the last credit read`, async () => {
+      const { state, run, useReviewedAutomaticCharge } = retryFixture();
+      useReviewedAutomaticCharge();
+      state.adjustment.admin_agent_billing_review = null;
+      state.adjustment.depends_on_adjustment_id = 'fictional-source-credit';
+      state.deferredCollection = collection;
+      state.invoiceStartingBalance = -9000;
+      state.providerPrerequisite = {
+        id: 'cn_fictional_prerequisite', invoice: 'in_fictional_original',
+        amount: 9000, currency: 'aud', status: 'issued',
+      } as Stripe.CreditNote;
+      state.replacementWaivedDuringFinalCreditRead = true;
+
+      expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+      expect(state.adjustment.status).toBe('retryable');
+      expect(state.providerCharge?.status).toBe('draft');
+      expect(state.finalizations).toBe(0);
+      expect(state.paymentConfirmedFromBalance).toBe(false);
+      expect(state.providerPrerequisite.status).toBe('issued');
+      await run();
+      expect(state.adjustment.status).toBe('superseded');
+      expect(state.deletedDrafts).toBe(1);
+      expect(state.finalizations).toBe(0);
+    });
 
     it(`keeps a changed deferred ${collection} draft paused when the last provider credit read changes its amount`, async () => {
       const { state, run, useReviewedAutomaticCharge } = retryFixture();

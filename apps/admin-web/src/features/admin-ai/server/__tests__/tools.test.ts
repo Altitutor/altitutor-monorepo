@@ -172,3 +172,32 @@ it.each(['database', 'workbook'] as const)('filters trashed %s items before pagi
   expect(page.is.mock.invocationCallOrder[0]).toBeLessThan(page.range.mock.invocationCallOrder[0]);
   expect(page.range).toHaveBeenCalledWith(20, 40);
 });
+
+it.each([true, false])('blocks proposals and message drafts until the discovered procedure is fully read (revoked=%s)', async (revoked) => {
+  const revisionId = '11111111-1111-4111-8111-111111111111';
+  const snapshot = { document_id: id, title: 'Fictional Roster', description: 'Published procedure',
+    document_revision: 4, content: 'A'.repeat(14000) + 'The last instruction.' };
+  const current = jest.fn().mockResolvedValue({ data: snapshot, error: null });
+  const client = {
+    rpc: jest.fn().mockResolvedValue({ data: [{ id: revisionId }], error: null }),
+    from: jest.fn(() => ({ select: () => ({ eq: () => ({ is: () => ({ maybeSingle: current }) }) }) })),
+  } as unknown as Parameters<typeof adminChatTools>[0];
+  const propose = jest.fn().mockResolvedValue(id);
+  const revisions = new Set<string>();
+  const tools = adminChatTools(client, { enabled: new Set(['create_admin_database']), propose }, revisions);
+  await tools.list_approved_admin_skills.execute?.({ terms: ['Fictional Roster'], offset: 0 }, options);
+  expect(await tools.read_approved_admin_skill.execute?.({ revisionId, page: 1 }, options)).toMatchObject({ nextPage: 2 });
+  const proposal = () => tools.create_admin_database.execute?.({ name: 'Fictional Database', folderId: null }, options);
+  const draft = () => tools.draft_admin_message.execute?.({ conversationId: id, body: 'Fictional text' }, options);
+  const blocked = { error: 'Finish reading the current published procedure or ask the operator to review it in Files.' };
+  expect(await proposal()).toEqual(blocked);
+  expect(await draft()).toEqual(blocked);
+  expect(propose).not.toHaveBeenCalled();
+  expect(client.from).toHaveBeenCalledTimes(1);
+  if (revoked) current.mockResolvedValue({ data: null, error: null });
+  await tools.read_approved_admin_skill.execute?.({ revisionId, page: 2 }, options);
+  expect(await proposal()).toEqual(revoked ? blocked : { proposalId: id });
+  if (revoked) expect(await draft()).toEqual(blocked);
+  expect(revisions.has(revisionId)).toBe(!revoked);
+  expect(propose).toHaveBeenCalledTimes(revoked ? 0 : 1);
+});

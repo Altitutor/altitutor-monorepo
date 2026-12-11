@@ -126,10 +126,10 @@ export function isDocumentReadRequest(text: string, citedDocument: boolean) {
     && (citedDocument || /\b(?:document|doc|file)\b/i.test(request));
 }
 
-export function adminChatSkillTools(client: AdminClient, invoked: Set<string>): ToolSet {
+export function adminChatSkillTools(client: AdminClient, invoked: Set<string>) {
   const discovered = new Set<string>();
   const pagesRead = new Map<string, number>();
-  return {
+  const tools: ToolSet = {
     list_approved_admin_skills: tool({
       description: 'Search accessible published procedures by short title or complete phrases for alternative wording. Use this automatically for work governed by staff procedures. Prioritize the best matches. Narrow the search or follow nextOffset when needed.',
       inputSchema: skillSearch,
@@ -150,6 +150,7 @@ export function adminChatSkillTools(client: AdminClient, invoked: Set<string>): 
         if (!discovered.has(revisionId)) return { error: 'Search current published skills in this turn first.' };
         if (pagesRead.size >= 8 && !pagesRead.has(revisionId)) return { error: 'Narrow the request to the relevant procedures.' };
         const priorPage = pagesRead.get(revisionId) ?? 0;
+        if (!pagesRead.has(revisionId)) pagesRead.set(revisionId, 0);
         if (page > priorPage + 1) return { error: 'Read the pages of the published procedure in order.', nextPage: priorPage + 1 };
         const { data, error } = await client.from('workspace_skill_revisions')
           .select('id,document_id,title,description,content,document_revision,approved_at')
@@ -165,7 +166,7 @@ export function adminChatSkillTools(client: AdminClient, invoked: Set<string>): 
         const start = (page - 1) * procedurePageSize;
         const end = start + procedurePageSize;
         if (start >= length) return { error: 'That page is outside the published procedure.' };
-        pagesRead.set(revisionId, Math.max(priorPage, page));
+        pagesRead.set(revisionId, Math.max(pagesRead.get(revisionId) ?? 0, page));
         const nextPage = end < length ? page + 1 : null;
         if (!nextPage) invoked.add(revisionId);
         return {
@@ -175,5 +176,13 @@ export function adminChatSkillTools(client: AdminClient, invoked: Set<string>): 
         };
       },
     }),
+  };
+  return {
+    tools,
+    requireCompleteRead() {
+      if ([...pagesRead.keys()].some((id) => !invoked.has(id))) {
+        throw new Error('Finish reading the current published procedure or ask the operator to review it in Files.');
+      }
+    },
   };
 }

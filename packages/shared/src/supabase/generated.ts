@@ -315,6 +315,53 @@ export type Database = {
           },
         ]
       }
+      admin_agent_stopped_text_requests: {
+        Row: {
+          request_id: string
+          staff_id: string
+          stopped_at: string
+        }
+        Insert: {
+          request_id: string
+          staff_id: string
+          stopped_at?: string
+        }
+        Update: {
+          request_id?: string
+          staff_id?: string
+          stopped_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "admin_agent_stopped_text_requests_staff_id_fkey"
+            columns: ["staff_id"]
+            isOneToOne: false
+            referencedRelation: "staff"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "admin_agent_stopped_text_requests_staff_id_fkey"
+            columns: ["staff_id"]
+            isOneToOne: false
+            referencedRelation: "vmarketing_staff_profiles"
+            referencedColumns: ["staff_id"]
+          },
+          {
+            foreignKeyName: "admin_agent_stopped_text_requests_staff_id_fkey"
+            columns: ["staff_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_pay_tier_profile"
+            referencedColumns: ["staff_id"]
+          },
+          {
+            foreignKeyName: "admin_agent_stopped_text_requests_staff_id_fkey"
+            columns: ["staff_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_profile"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       admin_agent_write_proposals: {
         Row: {
           created_at: string
@@ -52071,6 +52118,14 @@ export type Database = {
       start_ucat_skill_trainer_attempt: {
         Args: { p_trainer_key: string; p_user_id: string }
         Returns: Json
+      }
+      stop_admin_agent_text_retry: {
+        Args: {
+          p_actor: string
+          p_conversation_id: string
+          p_request_ids: string[]
+        }
+        Returns: string[]
       }
       student_complete_onboarding_tour: {
         Args: { p_tour_id: string; p_version?: number }

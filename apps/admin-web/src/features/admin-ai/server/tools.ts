@@ -20,7 +20,12 @@ export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof get
   requireProcedure?: () => void;
   propose: (name: string, input: unknown) => Promise<string>;
 }, invokedSkills = new Set<string>(), documentReadOnly = false, documentEditTarget?: string) {
-  const tools: ToolSet = { ...adminChatSkillTools(client, invokedSkills), ...adminChatFilesReads(client) };
+  const skills = adminChatSkillTools(client, invokedSkills);
+  const tools: ToolSet = { ...skills.tools, ...adminChatFilesReads(client) };
+  function requireProcedure() {
+    skills.requireCompleteRead();
+    writes?.requireProcedure?.();
+  }
   const referenceLookups = new Map<string, Promise<AgentEntity | null>>();
   function getToolReference(candidate: Pick<AgentEntity, 'type' | 'id'>) {
     const key = `${candidate.type}:${candidate.id}`;
@@ -44,6 +49,7 @@ export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof get
           if (documentEditTarget && properties.id !== documentEditTarget) {
             return { error: 'Review or edit the Document cited in this request.' };
           }
+          requireProcedure();
           return { proposalId: await writes.propose(name, properties) };
         },
       });
@@ -100,6 +106,7 @@ export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof get
         async execute(input) {
           try {
             const properties = schema.parse(input);
+            requireProcedure();
             if (name === 'create_admin_staff') {
               const handoff = staffCreationHandoff.safeParse(properties).data;
               if (handoff) {
@@ -139,7 +146,7 @@ export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof get
     async execute(input) {
       if (opened) return { error: 'A pane has already been requested this turn.' };
       try {
-        writes?.requireProcedure?.();
+        requireProcedure();
       } catch (error) {
         return { error: error instanceof Error ? error.message : 'Review the requested procedure before drafting.' };
       }

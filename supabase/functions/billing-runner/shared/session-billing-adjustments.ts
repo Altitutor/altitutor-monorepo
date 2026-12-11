@@ -1224,7 +1224,18 @@ export async function processSessionBillingAdjustments(
               })
               : { id: adjustment.id, kind: 'session_charge' as const, ...(reviewed?.charge ?? {}) }),
             ...(!reviewed?.charge && (adjustment.depends_on_adjustment_id || adjustment.additional_dependency_id)
-              ? { deferredInvoice: { attempt: deferredAttempt, persist: persistDeferredAttempt, reservedDraft: deferredDraft } }
+              ? {
+                deferredInvoice: {
+                  attempt: deferredAttempt, persist: persistDeferredAttempt, reservedDraft: deferredDraft,
+                  async verifyCurrent() {
+                    if (!(await revalidateAdjustment(supabase, adjustment))) {
+                      // Keep the draft paused. The next claim reconciles it
+                      // against the current obligation before deciding cleanup.
+                      throw new Error('The replacement booking changed while its draft was prepared.');
+                    }
+                  },
+                },
+              }
               : {}),
             getCreditDependencyHold: () => getProviderCreditDependencyHold(supabase, stripe, adjustment),
           },

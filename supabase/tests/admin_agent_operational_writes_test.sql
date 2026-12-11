@@ -1939,6 +1939,28 @@ select is((select count(*) from public.message_attachments where message_id='a53
 select throws_ok($$select public.queue_admin_agent_draft_text(recipient,message,'00000000-0000-0000-0000-000000000001',
   p_message_id:='a5320000-0000-4000-8000-000000000176') from draft_recipient_fixture$$,
   '23505','This message request was already used for a different text.','the original receipt cannot be used for a different attachment set');
+select is(public.stop_admin_agent_text_retry('00000000-0000-0000-0000-000000000001',
+  'a5320000-0000-4000-8000-000000000164',
+  array['a5320000-0000-4000-8000-000000000176','a5320000-0000-4000-8000-000000000952']::uuid[]),
+  array['a5320000-0000-4000-8000-000000000176']::uuid[],
+  'stopping a retry returns the saved original following a lost confirmation');
+select is(public.stop_admin_agent_text_retry('00000000-0000-0000-0000-000000000001',
+  'a5320000-0000-4000-8000-000000000164',
+  array['a5320000-0000-4000-8000-000000000176','a5320000-0000-4000-8000-000000000952']::uuid[]),
+  array['a5320000-0000-4000-8000-000000000176']::uuid[],
+  'stopping the same retry returns its durable original again');
+select throws_ok($$select public.queue_admin_agent_draft_text(recipient,message,'00000000-0000-0000-0000-000000000001',
+  p_message_id:='a5320000-0000-4000-8000-000000000952') from draft_recipient_fixture$$,
+  'PT410','This send request was stopped.','a late request cannot queue the stopped link copy');
+select is((select count(*) from public.messages where id in
+  ('a5320000-0000-4000-8000-000000000176','a5320000-0000-4000-8000-000000000952')),
+  1::bigint,'stopping leaves exactly the already-saved message');
+select throws_ok($$select public.stop_admin_agent_text_retry('00000000-0000-0000-0000-000000000002',
+  'a5320000-0000-4000-8000-000000000164', array['a5320000-0000-4000-8000-000000000176']::uuid[])$$,
+  '42501','Active AdminWeb Staff required','another operator cannot stop the saved original');
+select throws_ok($$select public.stop_admin_agent_text_retry('00000000-0000-0000-0000-000000000001',
+  'a5320000-0000-4000-8000-000000000165',array['a5320000-0000-4000-8000-000000000176']::uuid[])$$,
+  '23505','This message request was already used for a different text.','a contradictory conversation cannot recover the receipt');
 select throws_ok($$select public.queue_admin_agent_draft_text(recipient,message,'00000000-0000-0000-0000-000000000002')
   from draft_recipient_fixture$$,'42501','Active AdminWeb Staff required','a different actor cannot submit the reviewed draft');
 select is((select public.queue_admin_agent_draft_text(recipient,message,'00000000-0000-0000-0000-000000000001',

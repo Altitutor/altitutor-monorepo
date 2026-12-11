@@ -11,7 +11,7 @@ import { AdminDialogShell } from '@/shared/components';
 import { formatScheduledTextTime, quietHoursSendTime } from '../utils/textSchedule';
 import { outboundMessageDestination } from '../utils/messagingHandle';
 import { useContactMessagingAddresses } from '../api/queries';
-import { useSendMessage, type SendMessageInput } from '../api/mutations';
+import { useSendMessage, useStopAgentDraftRetry, type SendMessageInput } from '../api/mutations';
 import { MessageTemplatesPicker } from './MessageTemplatesPicker';
 import { replaceVariables } from '../utils/variableReplacer';
 import { replaceVariablesForParent } from '../utils/variableReplacerParent';
@@ -96,7 +96,7 @@ interface Props {
   savedDraftRouting?: DraftRouting;
   pendingAttempt?: DraftSendAttempt;
   prepareSendRequest?: (fingerprint: string, payload: DraftSendPayload) => DraftSendAttempt['ids'] | undefined;
-  clearSendRequest?: () => void;
+  resolveStoppedRetry?: (requestId: string, hasSavedText: boolean) => boolean;
   /** Sits immediately before the template button in the bottom toolbar. */
   toolbarBeforeTemplate?: ReactNode;
   recipients?: ComposerRecipientSelection;
@@ -107,7 +107,7 @@ interface Props {
  * update the composer without rendering its conversation list and thread.
  */
 export function PersistedComposer({ draftKey, ...props }: Omit<Props,
-  'draft' | 'onDraftChange' | 'onDraftClear' | 'savedDraftRouting' | 'pendingAttempt' | 'prepareSendRequest' | 'clearSendRequest'
+  'draft' | 'onDraftChange' | 'onDraftClear' | 'savedDraftRouting' | 'pendingAttempt' | 'prepareSendRequest' | 'resolveStoppedRetry'
 > & {
   draftKey: string | null;
 }) {
@@ -134,7 +134,7 @@ export function Composer({
   savedDraftRouting,
   pendingAttempt,
   prepareSendRequest,
-  clearSendRequest,
+  resolveStoppedRetry,
   toolbarBeforeTemplate,
   recipients,
 }: Props) {
@@ -165,6 +165,7 @@ export function Composer({
   const [draftSchedule, setDraftSchedule] = useState<string | null>(null);
   const { toast } = useToast();
   const send = useSendMessage();
+  const stopRetry = useStopAgentDraftRetry();
   const sendingRef = useRef(false);
   const sendRequest = useRef<{ fingerprint: string; ids: { message: string; linkCopy: string } } | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -397,6 +398,38 @@ export function Composer({
           : sendAt ? 'Could not schedule text' : 'Could not send text',
         variant: 'destructive',
       });
+    } finally {
+      sendingRef.current = false;
+    }
+  };
+
+  const onStopRetry = async ({ payload, ids }: DraftSendAttempt) => {
+    if (sendingRef.current || !payload?.draftActor || !payload.conversationId) return;
+    sendingRef.current = true;
+    try {
+      const saved = await stopRetry.mutateAsync({
+        actor: payload.draftActor,
+        conversationId: payload.conversationId,
+        contactId: payload.contactId,
+        requestIds: payload.linkCopyBody ? [ids.message, ids.linkCopy] : [ids.message],
+      });
+      if (!resolveStoppedRetry?.(ids.message, saved.length > 0)) return;
+      if (!saved.length) {
+        toast({ title: 'Send retry stopped', description: 'You can edit the unsent text.' });
+        return;
+      }
+      clearAll();
+      setSendLinkCopy(false);
+      setScheduledAt(null);
+      toast({
+        title: saved.includes(ids.message) ? 'The original text was saved' : 'The link copy was saved',
+        ...(payload.linkCopyBody && saved.includes(ids.message) && {
+          description: saved.includes(ids.linkCopy) ? 'The link copy was saved too.' : 'The unsent link copy was stopped.',
+        }),
+      });
+      onQueued?.();
+    } catch {
+      toast({ title: 'Could not confirm the send request', description: 'The original retry is still available.', variant: 'destructive' });
     } finally {
       sendingRef.current = false;
     }
@@ -675,16 +708,16 @@ export function Composer({
     return (
       <div className="flex flex-shrink-0 flex-col gap-2 border-t p-3">
         <div role="status" className="text-sm">
-          {send.isPending ? 'Submitting text…' : 'Send confirmation is pending.'}
+          {stopRetry.isPending ? 'Checking saved texts…' : send.isPending ? 'Submitting text…' : 'Send confirmation is pending.'}
           {payload.scheduledAt && ` Scheduled for ${formatScheduledTextTime(payload.scheduledAt)} Adelaide time.`}
         </div>
         <p className="max-h-32 overflow-auto whitespace-pre-wrap text-sm">{payload.body}</p>
-        {!send.isPending && (
+        {!send.isPending && !stopRetry.isPending && (
           <>
-            <p className="text-xs text-muted-foreground">Retry uses the original text, attachments and schedule. Check the conversation before clearing this attempt.</p>
+            <p className="text-xs text-muted-foreground">Retry keeps the original text, attachments and schedule. Stop retry checks for saved texts and stops any remaining unsaved send.</p>
             <div className="flex gap-2">
               <Button type="button" size="sm" onClick={() => void submitMessage({ ...payload, sendRequestIds: ids })}>Retry send</Button>
-              <Button type="button" size="sm" variant="outline" onClick={clearSendRequest}>Clear retry</Button>
+              <Button type="button" size="sm" variant="outline" onClick={() => void onStopRetry(pendingAttempt)}>Stop retry</Button>
             </div>
           </>
         )}

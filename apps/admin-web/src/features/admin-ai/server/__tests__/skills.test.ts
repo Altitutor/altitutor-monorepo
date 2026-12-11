@@ -129,7 +129,7 @@ it('reads a long approved procedure from one immutable revision before allowing 
     from: () => ({ select: () => ({ eq: byId }) }),
   } as unknown as Parameters<typeof adminChatSkillTools>[0];
   const invoked = new Set<string>();
-  const tools = adminChatSkillTools(client, invoked);
+  const { tools } = adminChatSkillTools(client, invoked);
   const context = { toolCallId: 'fictional-call', messages: [], context: {} };
   const read = (page: number) => tools.read_approved_admin_skill.execute!({ revisionId: live, page }, context);
   await tools.list_approved_admin_skills.execute!({ terms: ['Fictional Roster'], offset: 0 }, context);

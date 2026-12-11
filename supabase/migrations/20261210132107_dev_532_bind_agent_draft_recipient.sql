@@ -1,5 +1,57 @@
 alter table public.messages add column admin_agent_draft_recipient jsonb;
 
+-- A stopped retry retires only unsaved request IDs. A late queue call
+-- must see the same disposition as the operator who stopped the retry.
+create table public.admin_agent_stopped_text_requests (
+  staff_id uuid not null references public.staff(id) on delete cascade,
+  request_id uuid not null,
+  stopped_at timestamptz not null default now(),
+  primary key (staff_id, request_id)
+);
+alter table public.admin_agent_stopped_text_requests enable row level security;
+revoke all on public.admin_agent_stopped_text_requests from public, anon, authenticated;
+grant select on public.admin_agent_stopped_text_requests to authenticated;
+create policy admin_agent_stopped_text_requests_read on public.admin_agent_stopped_text_requests
+  for select to authenticated using (staff_id=(select public.current_staff_id()) and (select public.is_adminstaff_active()));
+
+create function public.stop_admin_agent_text_retry(p_actor uuid, p_conversation_id uuid, p_request_ids uuid[])
+returns uuid[] language plpgsql security definer set search_path = '' as $$
+declare
+  creator_id uuid := public.current_staff_id();
+  requested_id uuid;
+  saved public.messages;
+  saved_ids uuid[] := '{}';
+begin
+  if creator_id is null or not (select public.is_adminstaff_active())
+    or p_actor is distinct from (select auth.uid())
+    or nullif((select auth.jwt())->>'client_id', '') is not null then
+    raise exception 'Active AdminWeb Staff required' using errcode='42501';
+  end if;
+  if p_conversation_id is null or coalesce(cardinality(p_request_ids),0) not between 1 and 2
+    or array_position(p_request_ids,null) is not null then
+    raise exception 'Provide the original conversation and send request IDs.' using errcode='22023';
+  end if;
+
+  for requested_id in select distinct id from unnest(p_request_ids) id order by id loop
+    perform pg_advisory_xact_lock(hashtextextended(creator_id::text || ':' || requested_id::text,532));
+    select * into saved from public.messages where id=requested_id;
+    if found then
+      if saved.created_by_staff_id is distinct from creator_id or saved.conversation_id is distinct from p_conversation_id
+        or saved.admin_agent_draft_recipient is null then
+        raise exception 'This message request was already used for a different text.' using errcode='23505';
+      end if;
+      saved_ids := array_append(saved_ids,saved.id);
+    else
+      insert into public.admin_agent_stopped_text_requests(staff_id,request_id) values (creator_id,requested_id)
+      on conflict do nothing;
+    end if;
+  end loop;
+  return saved_ids;
+end;
+$$;
+revoke all on function public.stop_admin_agent_text_retry(uuid,uuid,uuid[]) from public, anon;
+grant execute on function public.stop_admin_agent_text_retry(uuid,uuid,uuid[]) to authenticated;
+
 -- The normal queue and provider claims preserve the reviewed contact,
 -- profile owner, sender and delivery address of explicitly sent Agent drafts.
 -- An imported draft carries the reviewed contact and linked profile identity.
@@ -31,6 +83,12 @@ begin
 
   if jsonb_typeof(p_attachments) is distinct from 'array' then
     raise exception 'Attachments must be an array.' using errcode='22023';
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended(creator_id::text || ':' || p_message_id::text,532));
+  if exists (select 1 from public.admin_agent_stopped_text_requests
+      where staff_id=creator_id and request_id=p_message_id) then
+    if p_recover_only then return null; end if;
+    raise exception 'This send request was stopped.' using errcode='PT410';
   end if;
   loop
     -- Recover the exact saved attempt even if it is now past its schedule.

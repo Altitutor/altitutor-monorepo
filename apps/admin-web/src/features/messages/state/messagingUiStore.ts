@@ -245,6 +245,13 @@ export function usePersistedConversationDraft(draftKey: string | null) {
     pendingAttempt,
     prepareSendRequest: (fingerprint: string, payload?: DraftSendPayload) =>
       scopedKey ? prepareDraftSend(scopedKey, fingerprint, payload) : undefined,
-    clearSendRequest: () => { if (scopedKey) clearDraftSend(scopedKey); },
+    resolveStoppedRetry: (requestId: string, hasSavedText: boolean) => {
+      if (!scopedKey) return false;
+      const current = useMessagingUiStore.getState();
+      if (current.draftSendAttempts[scopedKey]?.ids.message !== requestId) return false;
+      if (hasSavedText) clearDraft(scopedKey, Boolean(draftKey && Object.hasOwn(current.drafts, draftKey)));
+      else clearDraftSend(scopedKey);
+      return true;
+    },
   };
 }

@@ -236,6 +236,7 @@ export interface ProcessStudentDependencies {
       attempt: DeferredInvoiceAttempt | null;
       persist: (attempt: DeferredInvoiceAttempt) => Promise<void>;
       reservedDraft: Stripe.Invoice | null;
+      verifyCurrent: () => Promise<void>;
     };
     amountCents?: number;
     currency?: string;
@@ -647,6 +648,7 @@ export async function processStudentInvoicing(
           const hold = await checkDraftFinalization(draftInvoice.id, billingAdjustment?.getCreditDependencyHold);
           if (hold) return { invoiceId: null, error: hold, reviewedChargeHeld: true };
           stripeInvoiceItems = await checkedDeferredLines(draftInvoice.id) ?? stripeInvoiceItems;
+          await deferred.verifyCurrent();
         }
         let finalizedInvoice: Stripe.Invoice;
         try {
@@ -936,7 +938,10 @@ export async function processStudentInvoicing(
         // The prerequisite read can complete after a provider-side draft edit.
         const finalDraftHold = await verifyReviewedDraft();
         if (finalDraftHold) return finalDraftHold;
-        if (deferred) stripeInvoiceItems = await checkedDeferredLines(draftInvoice.id) ?? stripeInvoiceItems;
+        if (deferred) {
+          stripeInvoiceItems = await checkedDeferredLines(draftInvoice.id) ?? stripeInvoiceItems;
+          await deferred.verifyCurrent();
+        }
         let finalizedInvoice: Stripe.Invoice;
         try {
           finalizedInvoice = await finalizeInvoice(stripe, draftInvoice.id, {
