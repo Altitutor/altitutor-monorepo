@@ -3,6 +3,7 @@ alter table public.session_billing_adjustments
   add column reviewed_issued_invoice jsonb,
   add column reviewed_stripe_invoice_id text,
   add column reviewed_draft_deletion_pending boolean not null default false,
+  add column reviewed_draft_hold_reason text,
   add column deferred_invoice_attempt jsonb;
 
 -- The worker and the review agree on which legacy fee rows are refundable.
@@ -1576,6 +1577,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
       CASE WHEN adjustment.status='failed' AND adjustment.last_error IN (
         'A required Stripe credit changed. Review Billing Adjustments before collecting the replacement charge.',
         'The required credit evidence is unavailable. Review Billing Adjustments.',
+        'The original Stripe invoice is uncollectible. Review Billing Adjustments before collecting the replacement charge.',
+        'The original Stripe payment is disputed. Review Billing Adjustments before collecting the replacement charge.',
         'A required billing adjustment has not yet completed. Review Billing Adjustments.'
       ) THEN adjustment.last_error END,
       public.session_billing_credit_prerequisite_hold(adjustment.id)
@@ -1589,6 +1592,42 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
 $$;
 REVOKE ALL ON FUNCTION public.get_admin_agent_billing_credit_holds(uuid[]) FROM public, anon;
 GRANT EXECUTE ON FUNCTION public.get_admin_agent_billing_credit_holds(uuid[]) TO authenticated;
+
+-- Call only after Stripe confirms deletion. Lock the booking before the
+-- adjustment, as the native enqueue does, so a restored obligation is visible.
+CREATE FUNCTION public.finish_reviewed_draft_deletion(
+  p_adjustment uuid, p_attempt integer, p_stripe_invoice_id text
+)
+RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  v_booking uuid;
+  v_reason text;
+BEGIN
+  SELECT a.sessions_students_id INTO v_booking FROM public.session_billing_adjustments a
+    WHERE a.id=p_adjustment;
+  PERFORM 1 FROM public.sessions_students WHERE id=v_booking FOR UPDATE;
+  SELECT a.reviewed_draft_hold_reason INTO v_reason FROM public.session_billing_adjustments a
+    WHERE a.id=p_adjustment AND a.status='processing' AND a.attempt_count=p_attempt
+      AND a.reviewed_draft_deletion_pending AND a.reviewed_stripe_invoice_id=p_stripe_invoice_id
+    FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'The reviewed draft deletion lost its processing claim.' USING ERRCODE='PT409';
+  END IF;
+  IF v_reason IS NULL AND public.session_student_is_chargeable(v_booking) THEN
+    v_reason := 'The booking became payable again while its reviewed draft was deleted. Review Billing Adjustments.';
+  END IF;
+  UPDATE public.session_billing_adjustments
+    SET status=CASE WHEN v_reason IS NULL THEN 'superseded'::public.session_billing_adjustment_status
+        ELSE 'failed'::public.session_billing_adjustment_status END,
+      completed_at=clock_timestamp(),
+      last_error=coalesce(v_reason,'Superseded after re-evaluating the current session obligation'),
+      reviewed_stripe_invoice_id=NULL, reviewed_draft_deletion_pending=false, reviewed_draft_hold_reason=NULL
+    WHERE id=p_adjustment;
+  RETURN CASE WHEN v_reason IS NULL THEN 'superseded' ELSE 'failed' END;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.finish_reviewed_draft_deletion(uuid,integer,text) FROM public, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.finish_reviewed_draft_deletion(uuid,integer,text) TO service_role;
 
 -- A reviewed credit waits for the native invoice finalization without spending attempts.
 CREATE OR REPLACE FUNCTION private.claim_session_billing_adjustments_matching(

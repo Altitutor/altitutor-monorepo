@@ -32,6 +32,7 @@ export interface ProcessStudentResult {
   error: string | null;
   customerEmailUnavailable?: true;
   reviewedChargeHeld?: true;
+  reviewedDraftInvoiceId?: string;
   reviewedAutomaticInvoiceId?: string;
   notificationNeedsReview?: true;
   collectionNeedsReview?: true;
@@ -313,7 +314,7 @@ export async function processStudentInvoicing(
       }
       throw error;
     }
-    if (hold) {
+    if (hold && !reviewedAutomaticCharge) {
       await discardDraft(invoiceId);
     }
     return hold;
@@ -873,7 +874,10 @@ export async function processStudentInvoicing(
         await reviewedAutomaticCharge?.rememberFinalization(draftInvoice.id);
         const getHold = reviewedAutomaticCharge?.getHoldReason ?? billingAdjustment?.getCreditDependencyHold;
         const collectionHold = await checkDraftFinalization(draftInvoice.id, getHold, Boolean(reviewedAutomaticCharge));
-        if (collectionHold) return { invoiceId: null, error: collectionHold, reviewedChargeHeld: true };
+        if (collectionHold) {
+          return { invoiceId: null, error: collectionHold, reviewedChargeHeld: true,
+            ...(reviewedAutomaticCharge && { reviewedDraftInvoiceId: draftInvoice.id }) };
+        }
 
         // Finalization can apply a customer balance even when collection is
         // paused. Verify the draft after recording the reference and checking credit.
@@ -896,12 +900,9 @@ export async function processStudentInvoicing(
             line.metadata?.sessions_students_id === expected.sessions_students_id &&
             line.metadata?.session_id === expected.session_id && line.metadata?.student_id === studentId;
           if (!providerMatches || !providerItemId) {
-            await deleteDraftInvoice(stripe, draftInvoice.id);
-            reservationCanRelease = true;
             return {
-              invoiceId: null,
-              error: 'The reserved Stripe draft changed after approval. Review the adjustment before retrying.',
-              reviewedChargeHeld: true,
+              invoiceId: null, error: 'The reserved Stripe draft changed after approval. Review the adjustment before retrying.',
+              reviewedChargeHeld: true, reviewedDraftInvoiceId: draftInvoice.id,
             };
           }
         }
@@ -910,7 +911,10 @@ export async function processStudentInvoicing(
         if (reviewedAutomaticCharge || deferred) {
           // A prerequisite can change while the draft and its lines are loading.
           const hold = await checkDraftFinalization(draftInvoice.id, getHold, Boolean(reviewedAutomaticCharge));
-          if (hold) return { invoiceId: null, error: hold, reviewedChargeHeld: true };
+          if (hold) {
+            return { invoiceId: null, error: hold, reviewedChargeHeld: true,
+              ...(reviewedAutomaticCharge && { reviewedDraftInvoiceId: draftInvoice.id }) };
+          }
         }
         let finalizedInvoice: Stripe.Invoice;
         try {

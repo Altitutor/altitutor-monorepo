@@ -50,7 +50,7 @@ function retryFixture() {
     adjustments: [adjustment],
     optInFailureId: null as string | null,
     invoice,
-    providerInvoice: { ...invoice },
+    providerInvoice: { ...invoice, id: invoice.stripe_invoice_id },
     providerLineAmount: line.amount_cents,
     providerFeeAmount: 40,
     line,
@@ -107,7 +107,9 @@ function retryFixture() {
     providerOriginalInvoiceIssue: null as 'uncollectible' | 'disputed' | null,
     providerOriginalInvoiceIssueAfterPause: null as 'uncollectible' | 'disputed' | null,
     providerOriginalDisputeStatus: 'needs_response' as Stripe.Dispute.Status,
+    disputeDuringCreditPreview: false,
     loseReviewedDeleteResponse: false,
+    failReviewedDeleteBeforeSend: false,
     failReviewedReservationSettlement: false,
     deferredCollection: null as 'automatic' | 'manual' | null,
     loseDraftCreationResponse: false,
@@ -193,6 +195,19 @@ function retryFixture() {
         }
         state.chargeRef = null;
         return Promise.resolve({ data: 1, error: null });
+      }
+      if (name === 'finish_reviewed_draft_deletion') {
+        const row = state.adjustments.find((candidate) => candidate.id === args.p_adjustment)!;
+        expect(row.reviewed_draft_deletion_pending).toBe(true);
+        expect(row.reviewed_stripe_invoice_id).toBe(args.p_stripe_invoice_id);
+        expect(row.attempt_count).toBe(args.p_attempt);
+        const reason = row.reviewed_draft_hold_reason ?? (state.obligationCurrent
+          ? 'The booking became payable again while its reviewed draft was deleted. Review Billing Adjustments.' : null);
+        Object.assign(row, {
+          status: reason ? 'failed' : 'superseded', last_error: reason,
+          reviewed_stripe_invoice_id: null, reviewed_draft_deletion_pending: false, reviewed_draft_hold_reason: null,
+        });
+        return Promise.resolve({ data: row.status, error: null });
       }
       if (name === 'get_admin_agent_billing_dispatch') {
         state.routeReads++;
@@ -462,6 +477,10 @@ function retryFixture() {
       },
       del: () => {
         expect(state.providerCharge?.status).toBe('draft');
+        if (state.failReviewedDeleteBeforeSend) {
+          state.failReviewedDeleteBeforeSend = false;
+          return Promise.reject(state.error);
+        }
         state.deletedDrafts++;
         state.providerCharge = null;
         if (state.loseReviewedDeleteResponse) {
@@ -530,6 +549,9 @@ function retryFixture() {
       },
       preview(params: Stripe.CreditNotePreviewParams) {
         state.creditPreviews++;
+        if (state.disputeDuringCreditPreview) {
+          Object.assign(state.providerInvoice, { charge: { id: 'ch_fictional_original', disputed: true } });
+        }
         return Promise.resolve({
           amount: params.lines?.reduce((total, line) => total + (line.amount ?? 0), 0) ?? 0,
           currency: state.providerInvoice.currency,
@@ -1007,6 +1029,58 @@ describe('durable session credit retries', () => {
     expect(state.collectionEnables).toBe(0);
   });
 
+  it('preserves the payable restoration when recovering a deleted reviewed draft', async () => {
+    const { state, run, useReviewedAutomaticCharge } = retryFixture();
+    useReviewedAutomaticCharge();
+    state.failFinalizationBeforeSend = true;
+    expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+
+    state.obligationCurrent = false;
+    state.loseReviewedDeleteResponse = true;
+    expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+    state.obligationCurrent = true;
+    expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+    expect(state.adjustment.status).toBe('failed');
+    expect(state.adjustment.last_error).toContain('booking became payable again');
+    expect(state.adjustment.reviewed_draft_deletion_pending).toBe(false);
+    expect(state.adjustment.reviewed_stripe_invoice_id).toBeNull();
+    expect(state.invoiceCreates).toBe(1);
+    expect(state.deletedDrafts).toBe(1);
+    expect(state.collectionEnables).toBe(0);
+  });
+
+  for (const failure of ['delete acknowledgement', 'delete request'] as const) {
+    it(`preserves a reviewed route hold across a lost ${failure} and reverted routing`, async () => {
+      const { state, run, useReviewedAutomaticCharge } = retryFixture();
+      useReviewedAutomaticCharge();
+      state.changeRouteOnItems = true;
+      state.loseReviewedDeleteResponse = failure === 'delete acknowledgement';
+      state.failReviewedDeleteBeforeSend = failure === 'delete request';
+      expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+      expect(state.adjustment.reviewed_draft_deletion_pending).toBe(true);
+      expect(state.adjustment.reviewed_draft_hold_reason).toContain('Payment or invoice recipients changed');
+      expect(state.providerCharge?.status ?? null).toBe(failure === 'delete request' ? 'draft' : null);
+
+      state.routeChanged = false;
+      expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+      expect(state.adjustment.status).toBe('failed');
+      expect(state.adjustment.last_error).toContain('Payment or invoice recipients changed');
+      expect(state.invoiceCreates).toBe(1);
+      expect(state.deletedDrafts).toBe(1);
+      expect(state.finalizations).toBe(0);
+    });
+  }
+
+  it('holds an unissued reviewed credit when a provider dispute precedes the webhook', async () => {
+    const { state, run } = retryFixture();
+    state.adjustment.admin_agent_billing_review = { proposal: 'reviewed-proposal' };
+    state.disputeDuringCreditPreview = true;
+    expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+    expect(state.adjustment.last_error).toContain('The reviewed Stripe payment is disputed');
+    expect(state.calls).toHaveLength(0);
+    expect(state.credits).toHaveLength(0);
+  });
+
   it('recovers a finalized automatic invoice after acknowledgement loss and route drift', async () => {
     const { state, run, useReviewedAutomaticCharge } = retryFixture();
     useReviewedAutomaticCharge();
@@ -1080,7 +1154,7 @@ describe('durable session credit retries', () => {
     state.adjustment.depends_on_adjustment_id = 'fictional-source-credit';
     state.creditVoidsDuringReferenceWrite = true;
     expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
-    expect(state.adjustment.reviewed_stripe_invoice_id).toBe('in_synthetic_charge');
+    expect(state.adjustment.reviewed_stripe_invoice_id).toBeNull();
     expect(state.adjustment.last_error).toContain('A required credit was voided.');
     expect(state.finalizations).toBe(0);
   });
@@ -1103,7 +1177,7 @@ describe('durable session credit retries', () => {
         expect(state.adjustment.status).toBe('succeeded');
       } else {
         expect(state.collectionEnables).toBe(0);
-        expect(state.adjustment.reviewed_stripe_invoice_id).toBe('in_synthetic_charge');
+        expect(state.adjustment.reviewed_stripe_invoice_id).toBeNull();
         expect(state.adjustment.status).toBe('failed');
         expect(state.adjustment.last_error).toContain('A required Stripe credit changed.');
       }

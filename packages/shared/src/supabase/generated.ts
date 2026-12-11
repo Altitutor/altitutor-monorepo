@@ -11981,6 +11981,7 @@ export type Database = {
           reason_category: string
           reason_note: string | null
           reviewed_draft_deletion_pending: boolean
+          reviewed_draft_hold_reason: string | null
           reviewed_issued_invoice: Json | null
           reviewed_stripe_invoice_id: string | null
           sessions_students_id: string
@@ -12012,6 +12013,7 @@ export type Database = {
           reason_category: string
           reason_note?: string | null
           reviewed_draft_deletion_pending?: boolean
+          reviewed_draft_hold_reason?: string | null
           reviewed_issued_invoice?: Json | null
           reviewed_stripe_invoice_id?: string | null
           sessions_students_id: string
@@ -12043,6 +12045,7 @@ export type Database = {
           reason_category?: string
           reason_note?: string | null
           reviewed_draft_deletion_pending?: boolean
+          reviewed_draft_hold_reason?: string | null
           reviewed_issued_invoice?: Json | null
           reviewed_stripe_invoice_id?: string | null
           sessions_students_id?: string
@@ -49106,6 +49109,7 @@ export type Database = {
           reason_category: string
           reason_note: string | null
           reviewed_draft_deletion_pending: boolean
+          reviewed_draft_hold_reason: string | null
           reviewed_issued_invoice: Json | null
           reviewed_stripe_invoice_id: string | null
           sessions_students_id: string
@@ -49146,6 +49150,7 @@ export type Database = {
           reason_category: string
           reason_note: string | null
           reviewed_draft_deletion_pending: boolean
+          reviewed_draft_hold_reason: string | null
           reviewed_issued_invoice: Json | null
           reviewed_stripe_invoice_id: string | null
           sessions_students_id: string
@@ -50153,6 +50158,14 @@ export type Database = {
       fail_session_billing_adjustment: {
         Args: { p_adjustment_id: string; p_error: string }
         Returns: undefined
+      }
+      finish_reviewed_draft_deletion: {
+        Args: {
+          p_adjustment: string
+          p_attempt: number
+          p_stripe_invoice_id: string
+        }
+        Returns: string
       }
       finish_teaching_document_expiry: {
         Args: { p_artifact_id: string }

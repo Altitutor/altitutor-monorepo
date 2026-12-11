@@ -319,10 +319,13 @@ it.each([
   }]);
 });
 
-it('shows the exact replacement billing hold from the dispatch rules', async () => {
+it.each([
+  'The original booking remains payable after its required credit was superseded.',
+  'The original Stripe payment is disputed. Review Billing Adjustments before collecting the replacement charge.',
+  'The original Stripe invoice is uncollectible. Review Billing Adjustments before collecting the replacement charge.',
+])('shows the exact replacement billing hold from the dispatch rules (%s)', async (reason) => {
   const id = 'a5320000-0000-4000-8000-000000000060';
   const credit = 'a5320000-0000-4000-8000-000000000061';
-  const reason = 'The original booking remains payable after its required credit was superseded.';
   const rows = [{
     id, message_id: 'assistant-message', tool_name: 'log_admin_student_absence', state: 'applied',
     expires_at: new Date().toISOString(), properties: {}, previous_values: {},
@@ -374,6 +377,8 @@ it('shows the exact replacement billing hold from the dispatch rules', async () 
   rpc.mockResolvedValue({ data: [{ adjustment_id: id, reason }] });
   const [issuedWithHold] = await getAgentWriteProposals(client, id);
   expect(issuedWithHold.billingAdjustments?.[0]).toMatchObject({
-    status: 'Invoice issued. A required credit needs reconciliation.', href: '/invoices/' + credit,
+    status: reason.startsWith('The original Stripe ') ? 'Invoice issued. ' + reason
+      : 'Invoice issued. A required credit needs reconciliation.',
+    href: '/invoices/' + credit,
   });
 });

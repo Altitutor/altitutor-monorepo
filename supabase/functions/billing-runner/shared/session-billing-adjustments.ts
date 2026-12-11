@@ -83,6 +83,7 @@ interface SessionBillingAdjustment {
   additional_dependency_id?: string | null;
   reviewed_stripe_invoice_id?: string | null;
   reviewed_draft_deletion_pending?: boolean;
+  reviewed_draft_hold_reason?: string | null;
   deferred_invoice_attempt?: DeferredInvoiceAttempt | null;
   reviewed_issued_invoice?: {
     stripeInvoiceId: string;
@@ -126,6 +127,18 @@ async function loadReviewedBillingDispatch(
   return route;
 }
 
+async function requireInvoiceWithoutOpenDispute(stripe: Stripe, invoice: Stripe.Invoice, hold: string) {
+  const charge = typeof invoice.charge === 'string' ? await stripe.charges.retrieve(invoice.charge) : invoice.charge;
+  if (!charge?.disputed) return;
+  // A win restores paid status in the native webhook workflow.
+  let confirmedWin = false;
+  for await (const dispute of stripe.disputes.list({ charge: charge.id, limit: 100 })) {
+    if (dispute.status !== 'won') throw new TerminalBillingReviewError(hold);
+    confirmedWin = true;
+  }
+  if (!confirmedWin) throw new TerminalBillingReviewError(hold);
+}
+
 async function verifyCreditPrerequisites(
   stripe: Stripe,
   loadPrerequisites: () => Promise<ReviewedCreditPrerequisite[]>,
@@ -160,18 +173,7 @@ async function verifyCreditPrerequisites(
         invoice.status === 'uncollectible' ? 'The original Stripe invoice is uncollectible. ' + review : mismatch,
       );
     }
-    const charge = typeof invoice.charge === 'string' ? await stripe.charges.retrieve(invoice.charge) : invoice.charge;
-    if (charge?.disputed) {
-      // Stripe marks historical disputes on the charge. A win restores paid
-      // status in the native webhook workflow, so verify each dispute outcome.
-      let confirmedWin = false;
-      const hold = 'The original Stripe payment is disputed. ' + review;
-      for await (const dispute of stripe.disputes.list({ charge: charge.id, limit: 100 })) {
-        if (dispute.status !== 'won') throw new TerminalBillingReviewError(hold);
-        confirmedWin = true;
-      }
-      if (!confirmedWin) throw new TerminalBillingReviewError(hold);
-    }
+    await requireInvoiceWithoutOpenDispute(stripe, invoice, 'The original Stripe payment is disputed. ' + review);
   }
   // Webhook or payment state can change while the provider evidence loads.
   const current = await loadPrerequisites();
@@ -307,7 +309,8 @@ async function completeReviewedAutomaticCharge(
   const paused = () => invoice.status === 'open' && invoice.auto_advance === false && !invoice.attempted;
   const collectionMarker = 'admin_agent_collection_adjustment_id';
   let collectionHold = adjustment.reviewed_draft_deletion_pending
-    ? 'The reviewed draft finalized while its deletion was pending. Reconcile the saved invoice.'
+    ? (adjustment.reviewed_draft_hold_reason ??
+      'The reviewed draft finalized while its deletion was pending. Reconcile the saved invoice.')
     : adjustment.reviewed_issued_invoice?.collectionHeld
       ? 'The finalized invoice needs review before automatic collection.' : null;
   if (paused() && !collectionHold) {
@@ -349,7 +352,7 @@ async function completeReviewedAutomaticCharge(
     .update({ reviewed_issued_invoice: {
       stripeInvoiceId: invoice.id, matchesApproval, ...(uncollectible && { collectionUncollectible: true }),
       ...(collectionHold && { collectionHeld: true }),
-    }, reviewed_draft_deletion_pending: false })
+    }, reviewed_draft_deletion_pending: false, reviewed_draft_hold_reason: null })
     .eq('id', adjustment.id).eq('status', 'processing').eq('attempt_count', adjustment.attempt_count)
     .select('id').maybeSingle();
   if (verdictError) throw verdictError;
@@ -425,7 +428,6 @@ async function markSucceeded(supabase: SupabaseClient, adjustmentId: string, fol
 async function markSuperseded(
   supabase: SupabaseClient,
   adjustment: SessionBillingAdjustment,
-  reviewedDraftDeleted: boolean,
 ) {
   const { error } = await supabase
     .from('session_billing_adjustments')
@@ -433,7 +435,6 @@ async function markSuperseded(
       status: 'superseded',
       completed_at: new Date().toISOString(),
       last_error: 'Superseded after re-evaluating the current session obligation',
-      ...(reviewedDraftDeleted && { reviewed_stripe_invoice_id: null, reviewed_draft_deletion_pending: false }),
     })
     .eq('id', adjustment.id)
     .eq('status', 'processing')
@@ -441,25 +442,34 @@ async function markSuperseded(
   if (error) throw error;
 }
 
-async function discardSupersededReviewedDraft(
+async function discardReviewedDraft(
   supabase: SupabaseClient,
   stripe: Stripe,
   adjustment: SessionBillingAdjustment,
-  draft: Stripe.Invoice | null,
+  draftId: string | null,
+  holdReason: string | null = null,
 ) {
-  const invoiceId = draft?.id ?? adjustment.reviewed_stripe_invoice_id;
+  const invoiceId = draftId ?? adjustment.reviewed_stripe_invoice_id;
   if (!invoiceId) throw new TerminalBillingReviewError('The reviewed draft deletion has no provider reference.');
   if (!adjustment.reviewed_draft_deletion_pending) {
     const { data, error } = await supabase.from('session_billing_adjustments')
-      .update({ reviewed_stripe_invoice_id: invoiceId, reviewed_draft_deletion_pending: true })
+      .update({
+        reviewed_stripe_invoice_id: invoiceId,
+        reviewed_draft_deletion_pending: true,
+        reviewed_draft_hold_reason: holdReason,
+      })
       .eq('id', adjustment.id).eq('status', 'processing').eq('attempt_count', adjustment.attempt_count)
       .select('id').maybeSingle();
     if (error) throw error;
     if (!data) throw new Error('The reviewed draft lost its processing claim.');
   }
-  if (draft) await deleteDraftInvoice(stripe, invoiceId);
+  if (draftId) await deleteDraftInvoice(stripe, invoiceId);
   await settleInvoiceReservation(supabase, invoiceId, true);
-  await markSuperseded(supabase, adjustment, true);
+  const { data, error } = await supabase.rpc('finish_reviewed_draft_deletion', {
+    p_adjustment: adjustment.id, p_attempt: adjustment.attempt_count, p_stripe_invoice_id: invoiceId,
+  });
+  if (error) throw error;
+  return data;
 }
 
 async function revalidateAdjustment(
@@ -723,6 +733,12 @@ async function issueCreditNote(
     if ((invoice.status === 'paid') !== Boolean(command.params.credit_amount)) {
       throw new TerminalBillingReviewError('The reviewed credit allocation changed after approval.');
     }
+    const providerInvoice = await stripe.invoices.retrieve(invoice.stripe_invoice_id, { expand: ['charge'] });
+    if (providerInvoice.id !== invoice.stripe_invoice_id || providerInvoice.status !== invoice.status ||
+      providerInvoice.currency.toLowerCase() !== reviewedCredit.currency.toLowerCase()) {
+      throw new TerminalBillingReviewError('The Stripe invoice status or currency changed after approval.');
+    }
+    await requireInvoiceWithoutOpenDispute(stripe, providerInvoice, 'The reviewed Stripe payment is disputed. Review Billing Adjustments.');
     // The last local read covers a native attendance change during provider reads.
     if (!(await revalidateAdjustment(supabase, adjustment))) {
       throw new TerminalBillingReviewError('The reviewed credit is no longer the current Session obligation.');
@@ -990,7 +1006,9 @@ export async function processSessionBillingAdjustments(
       if (adjustment.admin_agent_billing_review && adjustment.kind === 'session_charge') {
         const reservedInvoice = await readReservedReviewedInvoice(supabase, stripe, adjustment);
         if (adjustment.reviewed_draft_deletion_pending && (!reservedInvoice || reservedInvoice.status === 'draft')) {
-          await discardSupersededReviewedDraft(supabase, stripe, adjustment, reservedInvoice);
+          if (await discardReviewedDraft(supabase, stripe, adjustment, reservedInvoice?.id ?? null) === 'failed') {
+            result.failed += 1;
+          }
           continue;
         }
         if (reservedInvoice?.status === 'draft' && !adjustment.reviewed_issued_invoice) reservedDraft = reservedInvoice;
@@ -1025,8 +1043,11 @@ export async function processSessionBillingAdjustments(
       if (!(adjustment.kind === 'credit_note' && adjustment.stripe_credit_note_command) &&
         !(await revalidateAdjustment(supabase, adjustment))) {
         await discardDeferredDraft();
-        if (reservedDraft) await discardSupersededReviewedDraft(supabase, stripe, adjustment, reservedDraft);
-        else await markSuperseded(supabase, adjustment, false);
+        if (reservedDraft) {
+          if (await discardReviewedDraft(supabase, stripe, adjustment, reservedDraft.id) === 'failed') result.failed += 1;
+        } else {
+          await markSuperseded(supabase, adjustment);
+        }
         continue;
       }
 
@@ -1159,7 +1180,13 @@ export async function processSessionBillingAdjustments(
         }
         if (invoiceResult.reviewedChargeHeld) {
           reservedDraft = null;
-          throw new TerminalBillingReviewError(invoiceResult.error ?? 'Review the adjustment before retrying.');
+          const hold = invoiceResult.error ?? 'Review the adjustment before retrying.';
+          if (invoiceResult.reviewedDraftInvoiceId) {
+            await discardReviewedDraft(supabase, stripe, adjustment, invoiceResult.reviewedDraftInvoiceId, hold);
+            result.failed += 1;
+            continue;
+          }
+          throw new TerminalBillingReviewError(hold);
         }
         if (invoiceResult.error || !invoiceResult.invoiceId) {
           throw new Error(
@@ -1179,8 +1206,9 @@ export async function processSessionBillingAdjustments(
     } catch (processingError) {
       if (reservedDraft && processingError instanceof TerminalBillingReviewError) {
         try {
-          await deleteDraftInvoice(stripe, reservedDraft.id);
-          await settleInvoiceReservation(supabase, reservedDraft.id, true);
+          await discardReviewedDraft(supabase, stripe, adjustment, reservedDraft.id, processingError.message);
+          result.failed += 1;
+          continue;
         } catch (cleanupError) {
           // An unresolved draft remains reserved for the next reconciliation attempt.
           await recordAdjustmentFailure(supabase, adjustment, cleanupError);

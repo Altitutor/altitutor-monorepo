@@ -363,6 +363,10 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
       const disputed = collectionStatus === 'disputed';
       const creditHold = creditHoldByAdjustment.get(id);
       const issuedDespiteCredit = Boolean(creditHold && issuedCharge);
+      const preciseHold = creditHold?.startsWith('The original Stripe ') ? creditHold
+        : state === 'failed' && adjustment?.last_error ===
+          'The booking became payable again while its reviewed draft was deleted. Review Billing Adjustments.'
+          ? adjustment.last_error : undefined;
       const needsReview = providerInvoice?.matchesApproval === false || providerInvoice?.collectionHeld === true ||
         uncollectible || voided || disputed || voidedCredit ||
         Boolean(creditHold) || (state === 'failed' && Boolean(adjustment?.admin_agent_billing_review ||
@@ -374,7 +378,8 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
           : invoiceId ? { href: '/invoices/' + invoiceId, linkText: 'Open invoice' }
             : needsReview ? { href: '/billing/adjustments', linkText: 'Open Billing Adjustments' }
               : { href: sessionId ? '/sessions/' + sessionId : undefined, linkText: sessionId ? 'Open Session' : undefined };
-      const status = creditHold && !issuedCharge ? (providerInvoiceId
+      const status = preciseHold ? (issuedCharge ? 'Invoice issued. ' + preciseHold : preciseHold)
+        : creditHold && !issuedCharge ? (providerInvoiceId
         ? 'Provider invoice ' + providerInvoiceId + ' and its required credit need reconciliation.'
         : creditHold)
         : voidedCredit ? 'Credit voided. Review billing.'

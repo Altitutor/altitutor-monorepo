@@ -2324,6 +2324,23 @@ with reviewed_siblings as materialized (
 select is((select count(*) from reviewed_siblings
   where public.get_admin_agent_billing_dispatch(id)->>'proposalId'=proposal_id),
   2::bigint,'the reviewed provider key can be separated from a later native attempt using the exact approval ID');
+insert into public.session_billing_adjustments (
+  id,sessions_students_id,kind,status,attempt_count,idempotency_key,reason_category,
+  reviewed_stripe_invoice_id,reviewed_draft_deletion_pending
+) values (
+  md5('dev532-restored-draft-deletion')::uuid,'a5320000-0000-4000-8000-000000000193',
+  'session_charge','processing',2,'dev532-restored-draft-deletion','system_reconciliation',
+  'in_fictional_deleted_reviewed_draft',true
+);
+select is(public.finish_reviewed_draft_deletion(md5('dev532-restored-draft-deletion')::uuid,2,'in_fictional_deleted_reviewed_draft'),
+  'failed','deletion cleanup keeps an already-payable native obligation visible for review');
+select is((select last_error from public.session_billing_adjustments where id=md5('dev532-restored-draft-deletion')::uuid),
+  'The booking became payable again while its reviewed draft was deleted. Review Billing Adjustments.',
+  'the terminal receipt explains why the restored charge needs review');
+select ok((select not reviewed_draft_deletion_pending and reviewed_stripe_invoice_id is null
+  from public.session_billing_adjustments where id=md5('dev532-restored-draft-deletion')::uuid),
+  'the cleared provider reference cannot replay the confirmed deletion');
+delete from public.session_billing_adjustments where id=md5('dev532-restored-draft-deletion')::uuid;
 select public.fail_session_billing_adjustment((select id from charge_siblings
   where session_id='a5320000-0000-4000-8000-000000000191'),'Fictional invoice completion write failure');
 select ok(public.reserve_invoice_sessions(
