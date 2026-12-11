@@ -209,7 +209,9 @@ const studentAbsenceSessions = z.array(z.object({
   replacement_start_at: z.string().nullable(),
 }));
 
-const reviewedIssuedInvoice = z.object({ stripeInvoiceId: z.string(), matchesApproval: z.boolean() });
+const reviewedIssuedInvoice = z.object({
+  stripeInvoiceId: z.string(), matchesApproval: z.boolean(), collectionUncollectible: z.boolean().optional(),
+});
 
 const skillCitation = z.object({ id: z.guid(), title: z.string(), revision: z.int(), documentId: z.guid() });
 
@@ -330,8 +332,8 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
     const savedAdjustments = receiptAdjustmentIds(result);
     const statuses = savedAdjustments.map((id) => {
       const adjustment = billingRows.get(id);
-      return reviewedIssuedInvoice.safeParse(adjustment?.reviewed_issued_invoice).data?.matchesApproval === false
-        ? 'failed' : adjustment?.status;
+      const provider = reviewedIssuedInvoice.safeParse(adjustment?.reviewed_issued_invoice).data;
+      return provider?.matchesApproval === false || provider?.collectionUncollectible ? 'failed' : adjustment?.status;
     });
     const creditNotificationPending = new Set<string>();
     const billingAdjustments = savedAdjustments.map((id) => {
@@ -345,7 +347,7 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
       const sessionId = adjustment?.sessions_students?.session_id;
       const studentId = adjustment?.sessions_students?.student_id;
       const state = adjustment?.status;
-      const needsReview = providerInvoice?.matchesApproval === false ||
+      const needsReview = providerInvoice?.matchesApproval === false || providerInvoice?.collectionUncollectible ||
         (state === 'failed' && Boolean(adjustment?.admin_agent_billing_review));
       const billingEmailUnavailable = needsReview && adjustment?.last_error?.endsWith('Review Student Billing.');
       const link = billingEmailUnavailable && studentId ? { href: '/students/' + studentId + '?tab=billing', linkText: 'Open Student Billing' }
@@ -353,14 +355,15 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
           : needsReview ? { href: '/billing/adjustments', linkText: 'Open Billing Adjustments' }
             : { href: sessionId ? '/sessions/' + sessionId : undefined, linkText: sessionId ? 'Open Session' : undefined };
       const status = issuedCredit && state !== 'succeeded' ? 'Credit issued. Review invoice notification.'
-        : providerInvoice?.matchesApproval === false ? (invoiceId ? 'Charge issued. Needs reconciliation.'
-          : 'Provider invoice ' + providerInvoice.stripeInvoiceId + ' needs reconciliation.')
-          : state === 'succeeded' ? (adjustment?.last_error ? 'Processed. Review invoice notification.' : 'Processed')
-            : billingEmailUnavailable ? 'Held. The existing customer invoice email needs review.'
-              : state === 'failed' ? (issuedCharge ? 'Charge issued. Needs reconciliation.' : 'Needs reconciliation')
-                : state === 'superseded' ? 'No longer required'
-                  : state === 'processing' ? 'Processing'
-                    : state ? 'Queued' : 'Status unavailable';
+        : providerInvoice && !invoiceId && needsReview ? 'Provider invoice ' + providerInvoice.stripeInvoiceId + ' needs reconciliation.'
+          : providerInvoice?.matchesApproval === false ? 'Charge issued. Needs reconciliation.'
+            : providerInvoice?.collectionUncollectible ? 'Invoice issued. Collection needs reconciliation.'
+              : state === 'succeeded' ? (adjustment?.last_error ? 'Processed. Review invoice notification.' : 'Processed')
+                : billingEmailUnavailable ? 'Held. The existing customer invoice email needs review.'
+                  : state === 'failed' ? (issuedCharge ? 'Charge issued. Needs reconciliation.' : 'Needs reconciliation')
+                    : state === 'superseded' ? 'No longer required'
+                      : state === 'processing' ? 'Processing'
+                        : state ? 'Queued' : 'Status unavailable';
       return {
         id,
         label: adjustment?.kind ? reviewFieldLabel(adjustment.kind) : 'Billing adjustment',

@@ -44,15 +44,27 @@ export async function currentSkillContext(client: AdminClient, history: ChatMess
   return { messages, unavailable };
 }
 
-export function namedPublishedProcedure(text: string): string | undefined {
-  const quoted = /\b(?:published|approved)\s+(?:(?:procedure|skill)\s+)?["“]([^"”]+)["”]/i.exec(text);
-  const named = /\b(?:published|approved)\s+((?:(?!\b(?:and|then)\b)[\p{L}\p{N}'’&()/_-]+[ \t]+){1,12})(?:procedure|skill)\b/iu.exec(text);
-  const title = (quoted?.[1] ?? named?.[1])?.trim();
-  return title && !/^(?:staff|files)$/i.test(title) ? title : undefined;
+export function namedPublishedProcedures(text: string): string[] {
+  const quoted = /\b(?:published|approved)\s+(?:(?:procedures?|skills?)\s*:?\s*)?(["“][^"”]+["”](?:\s*(?:,|\band\b)\s*["“][^"”]+["”])*)/giu;
+  const beforeType = /\b(?:published|approved)\s+((?:(?!\b(?:and|then|procedures?|skills?)\b)[\p{L}\p{N}'’&()/_-]+[ \t]+){1,12})(?:procedure|skill)\b/giu;
+  const afterType = /\b(?:published|approved)\s+(?:procedures?|skills?)\s*:?\s+((?:(?!\b(?:documents?|docs?|and|then|to|for|before|when)\b)[\p{L}\p{N}'’&()/_-]+(?:[ \t]+|(?=[,.!?;:]|$))){1,12})/giu;
+
+  const titles = [
+    ...[...text.matchAll(quoted)].flatMap((match) => [...match[1].matchAll(/["“]([^"”]+)["”]/gu)].map((title) => title[1])),
+    ...[...text.matchAll(beforeType), ...text.matchAll(afterType)].map((match) => match[1]),
+  ];
+  return [...new Map(titles.map((title) => title.trim())
+    .filter((title) => title && !/^(?:staff|files)$/i.test(title))
+    .map((title) => [title.toLowerCase(), title])).values()];
+}
+
+// A compact list without quotes is ambiguous when titles contain conjunctions.
+export function hasAmbiguousPublishedProcedureList(text: string): boolean {
+  return /\b(?:published|approved)\s+(?:procedures|skills)\s*:?\s+(?!["“]|(?:documents?|docs?|and|then|to|for|before|when|from|in)\b)[\p{L}\p{N}]/iu.test(text);
 }
 
 export function requestsPublishedProcedure(text: string) {
-  return Boolean(namedPublishedProcedure(text))
+  return namedPublishedProcedures(text).length > 0
     || /\b(?:published|approved)\s+(?:staff\s+)?(?:procedure|procedures|skill|skills)\b/i.test(text)
     || /\b(?:published|approved)\s+(?:Files\s+)?(?:document|doc)\b/i.test(text);
 }
@@ -67,9 +79,9 @@ export async function resolveNamedPublishedProcedure(client: AdminClient, title:
 
 export function checkPublishedProcedure(
   invoked: ReadonlySet<string>,
-  requiredRevision: string | null | undefined,
+  requiredRevisions: ReadonlyArray<string | null>,
 ): void {
-  if (requiredRevision === undefined ? invoked.size === 0 : !requiredRevision || !invoked.has(requiredRevision)) {
+  if (requiredRevisions.length === 0 ? invoked.size === 0 : requiredRevisions.some((id) => !id || !invoked.has(id))) {
     throw new Error('Find and read the requested published procedure before preparing the change.');
   }
 }

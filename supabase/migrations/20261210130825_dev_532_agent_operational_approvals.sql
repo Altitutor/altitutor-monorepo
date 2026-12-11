@@ -96,6 +96,19 @@ begin
           ) then
             raise exception 'Use Files for formula field changes.' using errcode = 'PT422';
           end if;
+          if operation_type = 'insert-field' then
+            perform workspace_database_data.validate_column_settings(p_target, operation->'column');
+          else
+            if coalesce(operation->>'fieldType', '') not in ('text','number','checkbox','date','select','url','file') then
+              raise exception 'Choose a supported field type' using errcode = '22023';
+            end if;
+            if operation->>'fieldType' = 'select' and operation->'options' = '[]'::jsonb then
+              raise exception 'Choose unique options for a select field' using errcode = '22023';
+            end if;
+            perform workspace_database_data.validate_column_settings(p_target,
+              jsonb_build_object('fieldType',operation->'fieldType','options',operation->'options'));
+          end if;
+          perform workspace_database_data.review_insert_field_position(p_target, operation);
           if exists (
             select 1 from workspace_database_data.fields f where f.database_id = p_target
               and f.deleted_at is null and lower(f.name) = lower(btrim(operation->>'name'))

@@ -123,6 +123,28 @@ select is(pg_temp.decide('staff-swap'),'applied','replay the Staff swap');
 select is((select count(*) from public.sessions_staff where session_id='a5320000-0000-4000-8000-000000000002'
   and staff_id='a5320000-0000-4000-8000-000000000001'),1::bigint,'one replacement is assigned after replay');
 
+insert into public.sessions(id,type,subject_id,start_at,end_at,status)
+select 'a5320000-0000-4000-8000-000000000990','DRAFTING',c.subject_id,now()+interval '78 days',
+  now()+interval '78 days 1 hour','ACTIVE' from public.classes c where c.id='20000000-0000-0000-0000-000000000001';
+insert into public.staff(id,first_name,last_name,role,status) values
+  ('a5320000-0000-4000-8000-000000000991','Fictional','Namesake Coverage','TUTOR','ACTIVE'),
+  ('a5320000-0000-4000-8000-000000000992','Fictional','Namesake Coverage','TUTOR','ACTIVE');
+insert into public.sessions_staff(id,session_id,staff_id,type) values
+  ('a5320000-0000-4000-8000-000000000993','a5320000-0000-4000-8000-000000000990','00000000-0000-0000-0000-000000000010','MAIN_TUTOR'),
+  ('a5320000-0000-4000-8000-000000000994','a5320000-0000-4000-8000-000000000990','a5320000-0000-4000-8000-000000000991','SECONDARY_TUTOR');
+select ok(pg_temp.propose('staff absence with remaining coverage','log_admin_staff_absence','00000000-0000-0000-0000-000000000010',
+  '{"operations":[{"action":"log","original_sessions_staff_id":"a5320000-0000-4000-8000-000000000993"}]}') is not null,
+  'review the specific remaining Staff assignment');
+select is((select domain_review#>>'{affectedSessions,0,remainingCoverage,0,staffId}'
+  from public.admin_agent_write_proposals where thread_id=md5('staff absence with remaining coverage')::uuid),
+  'a5320000-0000-4000-8000-000000000991','the remaining Staff identity is durable');
+delete from public.sessions_staff where id='a5320000-0000-4000-8000-000000000994';
+insert into public.sessions_staff(id,session_id,staff_id,type) values
+  ('a5320000-0000-4000-8000-000000000995','a5320000-0000-4000-8000-000000000990','a5320000-0000-4000-8000-000000000992','SECONDARY_TUTOR');
+select is(pg_temp.decide('staff absence with remaining coverage'),'failed','same-name, same-role coverage drift requires review');
+select is((select planned_absence from public.sessions_staff where id='a5320000-0000-4000-8000-000000000993'),
+  false,'stale coverage causes no Staff attendance write');
+
 select ok(pg_temp.propose('database','create_admin_database',null,'{"name":"Fictional DEV-532 Database","folderId":null}') is not null,'prepare Database creation');
 select is(pg_temp.decide('database'),'applied','approve a native Database');
 select is(pg_temp.decide('database'),'applied','replay a native Database creation');
@@ -132,6 +154,30 @@ select throws_ok($$select pg_temp.propose('database duplicate','create_admin_dat
 select ok(pg_temp.propose('database field','change_admin_database',(select id from public.workspace_databases where name='Fictional DEV-532 Database'),
   '{"operation":{"type":"add-field","name":"Review Result","fieldType":"number","options":[],"expectedSchemaRevision":1}}') is not null,'prepare a typed Database field');
 select is(pg_temp.decide('database field'),'applied','apply typed field through the native conditional operation');
+select throws_ok($$select pg_temp.propose('duplicate Database choices','change_admin_database',
+  (select id from public.workspace_databases where name='Fictional DEV-532 Database'),
+  '{"operation":{"type":"insert-field","name":"Invalid Options","column":{"fieldType":"select","options":["Fictional"," Fictional "]},
+    "expectedSchemaRevision":2}}')$$,'22023','Enter up to 100 distinct choices for a select column',
+  'duplicate normalised options fail native validation before proposal');
+select throws_ok($$select pg_temp.propose('empty legacy Database choices','change_admin_database',
+  (select id from public.workspace_databases where name='Fictional DEV-532 Database'),
+  '{"operation":{"type":"add-field","name":"Invalid Empty Options","fieldType":"select","options":[],"expectedSchemaRevision":2}}')$$,
+  '22023','Choose unique options for a select field','legacy add-field validates its required options before proposal');
+
+select throws_ok($$select pg_temp.propose('missing Database anchor','change_admin_database',
+  (select id from public.workspace_databases where name='Fictional DEV-532 Database'),
+  '{"operation":{"type":"insert-field","name":"Invalid Anchor","column":{"fieldType":"select","options":["Fictional"]},
+    "anchor":{"fieldId":"a5320000-0000-4000-8000-000000000989","side":"after"},"expectedSchemaRevision":2}}')$$,
+  'P0002','The adjacent column is unavailable','an unavailable anchor fails native validation before proposal');
+select ok(pg_temp.propose('insert typed Database choices','change_admin_database',
+  (select id from public.workspace_databases where name='Fictional DEV-532 Database'),
+  '{"operation":{"type":"insert-field","name":"Valid Options","column":{"fieldType":"select","options":["Fictional"]},
+    "expectedSchemaRevision":2}}') is not null,'ordinary typed options still get a review');
+select is(pg_temp.decide('insert typed Database choices'),'applied','ordinary typed options still apply through Files');
+select is((select count(*) from public.admin_agent_write_proposals
+  where thread_id in (md5('duplicate Database choices')::uuid,md5('missing Database anchor')::uuid)),0::bigint,
+  'native validation errors leave no approval records');
+
 select ok(pg_temp.propose('workbook','create_admin_workbook',null,'{"title":"Fictional DEV-532 Workbook","folderId":null}') is not null,'prepare Workbook creation');
 select is(pg_temp.decide('workbook'),'applied','approve a native Workbook');
 select is(pg_temp.decide('workbook'),'applied','replay a native Workbook creation');
@@ -1627,6 +1673,13 @@ select is(public.search_classes_admin(p_staff_ids=>array['a5320000-0000-4000-800
 select is(public.search_classes_admin(p_staff_ids=>array['a5320000-0000-4000-8000-000000000155'::uuid])#>>
   '{classStaff,a5320000-0000-4000-8000-000000000150,1,id}',
   'a5320000-0000-4000-8000-000000000155','Class relationship payload also retains the future-ended Staff member');
+select is((select public.search_staff_admin(p_search=>'Search Future End',p_subject_ids=>array[c.subject_id])->>'total'
+  from public.classes c where c.id='a5320000-0000-4000-8000-000000000150'),
+  '1','Staff subject search includes coverage until the scheduled end');
+select is(public.search_staff_admin(p_search=>'Search Future End')#>>
+  '{staffClasses,a5320000-0000-4000-8000-000000000155,0,id}',
+  'a5320000-0000-4000-8000-000000000150','Staff directory shows current coverage with a scheduled end');
+
 select ok(pg_temp.propose('today Staff add','add_admin_class_staff','a5320000-0000-4000-8000-000000000150',
   jsonb_build_object('staff_id','a5320000-0000-4000-8000-000000000153','effective_date',(now() at time zone 'Australia/Adelaide')::date)) is not null,
   'review Staff coverage starting now instead of the elapsed start of today');
@@ -1646,6 +1699,26 @@ select is((select session_id from public.sessions_staff where staff_id='a5320000
 update public.classes_staff set unassigned_at=now() where id='a5320000-0000-4000-8000-000000000157';
 select is(public.search_classes_admin(p_staff_ids=>array['a5320000-0000-4000-8000-000000000155'::uuid])->>'total',
   '0','the scheduled Staff assignment leaves Class search at its effective end');
+select is((select jsonb_array_length(public.search_staff_admin(p_search=>'Search Future End',
+  p_subject_ids=>array[c.subject_id])->'staff') from public.classes c where c.id='a5320000-0000-4000-8000-000000000150'),
+  0,'the Staff subject filter removes an expired assignment at the exact end');
+select is(public.search_staff_admin(p_search=>'Search Future End')#>
+  '{staffClasses,a5320000-0000-4000-8000-000000000155}',
+  '[]'::jsonb,'the Staff relationship payload removes expired coverage at the boundary');
+reset role;
+insert into public.classes_staff(id,class_id,staff_id,assigned_at)
+values ('a5320000-0000-4000-8000-000000000996','a5320000-0000-4000-8000-000000000150',
+  'a5320000-0000-4000-8000-000000000155',now()+interval '1 day');
+-- Exercise Class-derived search independently of the native Subject link.
+delete from public.staff_subjects where staff_id='a5320000-0000-4000-8000-000000000155';
+set local role authenticated;
+select is((select jsonb_array_length(public.search_staff_admin(p_search=>'Search Future End',
+  p_subject_ids=>array[c.subject_id])->'staff') from public.classes c where c.id='a5320000-0000-4000-8000-000000000150'),
+  0,'future opened coverage does not qualify for Staff subject search');
+select is(public.search_staff_admin(p_search=>'Search Future End')#>
+  '{staffClasses,a5320000-0000-4000-8000-000000000155}','[]'::jsonb,
+  'future coverage is absent from the Staff directory relationship payload');
+
 
 
 reset role;

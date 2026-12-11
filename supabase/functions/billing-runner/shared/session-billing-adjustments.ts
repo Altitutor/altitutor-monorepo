@@ -67,7 +67,11 @@ interface SessionBillingAdjustment {
   stripe_credit_note_command: StoredCreditNoteCommand | null;
   stripe_credit_note_requested_at: string | null;
   admin_agent_billing_review?: unknown;
-  reviewed_issued_invoice?: { stripeInvoiceId: string; matchesApproval: boolean } | null;
+  reviewed_issued_invoice?: {
+    stripeInvoiceId: string;
+    matchesApproval: boolean;
+    collectionUncollectible?: boolean;
+  } | null;
 }
 
 interface AdjustmentSessionStudent {
@@ -177,10 +181,13 @@ async function completeReviewedAutomaticCharge(
     invoice.lines.data.length === 1 && invoice.total === amountCents && line.amount === amountCents &&
     invoice.currency.toUpperCase() === currency.toUpperCase() && line.currency.toUpperCase() === currency.toUpperCase());
 
+  const uncollectible = invoice.status === 'uncollectible' || adjustment.reviewed_issued_invoice?.collectionUncollectible === true;
   // Preserve the provider reference and verdict before the invoice line or
   // completion write. A native save or reservation sweep can occur between them.
   const { data: recorded, error: verdictError } = await supabase.from('session_billing_adjustments')
-    .update({ reviewed_issued_invoice: { stripeInvoiceId: invoice.id, matchesApproval } })
+    .update({ reviewed_issued_invoice: {
+      stripeInvoiceId: invoice.id, matchesApproval, ...(uncollectible && { collectionUncollectible: true }),
+    } })
     .eq('id', adjustment.id).eq('status', 'processing').eq('attempt_count', adjustment.attempt_count)
     .select('id').maybeSingle();
   if (verdictError) throw verdictError;
@@ -197,14 +204,16 @@ async function completeReviewedAutomaticCharge(
     amount_cents: line.amount, description: line.description ?? 'Session charge', is_subsidy: false,
     billing_adjustment_id: adjustment.id,
   }]);
-  if (matchesApproval) {
+  if (matchesApproval && !uncollectible) {
     // A native absence may have waived the booking before the issued line existed.
     await revalidateAdjustment(supabase, adjustment);
     await markSucceeded(supabase, adjustment.id);
   } else {
     const { error } = await supabase.from('session_billing_adjustments').update({
       status: 'failed',
-      last_error: 'The issued Stripe invoice differs from the approved charge. Reconcile the saved invoice.',
+      last_error: matchesApproval && uncollectible
+        ? 'The issued Stripe invoice is uncollectible. Reconcile the saved invoice.'
+        : 'The issued Stripe invoice differs from the approved charge. Reconcile the saved invoice.',
       completed_at: new Date().toISOString(),
     }).eq('id', adjustment.id).eq('status', 'processing');
     if (error) throw error;
@@ -214,7 +223,7 @@ async function completeReviewedAutomaticCharge(
   } catch (error) {
     console.error('[billing-runner] The issued invoice receipt is saved. Its reservation still needs settlement:', error);
   }
-  return matchesApproval;
+  return matchesApproval && !uncollectible;
 }
 
 export interface ProcessSessionBillingAdjustmentsOptions {
@@ -263,6 +272,7 @@ async function markSuperseded(supabase: SupabaseClient, adjustmentId: string) {
 async function revalidateAdjustment(
   supabase: SupabaseClient,
   adjustment: SessionBillingAdjustment,
+  dependsOn?: string,
 ): Promise<boolean> {
   const { data, error } = await supabase.rpc(
     'enqueue_session_billing_adjustment',
@@ -271,7 +281,7 @@ async function revalidateAdjustment(
       p_created_by: null,
       p_reason_category: 'system_reconciliation',
       p_reason_note: 'Revalidated immediately before applying the financial adjustment',
-      p_depends_on_adjustment_id: null,
+      p_depends_on_adjustment_id: dependsOn ?? null,
     },
   );
   if (error) throw error;
@@ -483,19 +493,23 @@ async function issueCreditNote(
     }
   }
   if (!creditNote && !notification) return false;
-  if (!creditNote && adjustment.stripe_credit_note_command && reviewedCredit) {
-    // A saved command may never have reached Stripe. Confirm the obligation and
-    // reviewed source still match before replaying the immutable request.
+  if (!creditNote && reviewedCredit) {
+    // A saved command may never have reached Stripe. Check its amount and
+    // allocation against the current evidence before replaying the same request.
+    if (adjustment.stripe_credit_note_command) {
+      const current = await planCreditNote(supabase, stripe, adjustment, reviewedCredit);
+      const invoiceLines = (params: StoredCreditNoteCommand['params']) =>
+        params.lines.map(({ invoice_line_item, amount }) => JSON.stringify([invoice_line_item, amount])).sort().join(',');
+      if (current.params.invoice !== command.params.invoice ||
+        current.params.credit_amount !== command.params.credit_amount ||
+        invoiceLines(current.params) !== invoiceLines(command.params)) {
+        throw new TerminalBillingReviewError('The reviewed Stripe invoice lines or credit allocation changed after approval.');
+      }
+    }
+    await loadReviewedBillingDispatch(supabase, adjustment);
+    // The last local read covers a native attendance change during provider reads.
     if (!(await revalidateAdjustment(supabase, adjustment))) {
       throw new TerminalBillingReviewError('The reviewed credit is no longer the current Session obligation.');
-    }
-    const current = await planCreditNote(supabase, stripe, adjustment, reviewedCredit);
-    const invoiceLines = (params: StoredCreditNoteCommand['params']) =>
-      params.lines.map(({ invoice_line_item, amount }) => JSON.stringify([invoice_line_item, amount])).sort().join(',');
-    if (current.params.invoice !== command.params.invoice ||
-      current.params.credit_amount !== command.params.credit_amount ||
-      invoiceLines(current.params) !== invoiceLines(command.params)) {
-      throw new TerminalBillingReviewError('The reviewed Stripe invoice lines or credit allocation changed after approval.');
     }
   }
   creditNote ??= await stripe.creditNotes.create(command.params, { idempotencyKey: command.idempotencyKey });
@@ -520,6 +534,9 @@ async function issueCreditNote(
     { onConflict: 'stripe_credit_note_id' },
   );
   if (creditError) throw creditError;
+  // If attendance became payable while the provider accepted the credit,
+  // reconcile the current native obligation with the now-visible issued line.
+  if (adjustment.admin_agent_billing_review) await revalidateAdjustment(supabase, adjustment, adjustment.id);
 
   if (notification && (notification.resendApiKey || operationalMailboxConfigured())) {
     const preferences = notification.billingByStudent[command.studentId];

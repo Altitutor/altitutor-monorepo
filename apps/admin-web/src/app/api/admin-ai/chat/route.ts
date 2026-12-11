@@ -10,8 +10,8 @@ import { resolveAgentMentions } from '@/features/admin-ai/server/references';
 import { createAdminAiModel } from '@/features/admin-ai/server/model';
 import { getAdminAiClient, getChatApiKey, getChatProfiles, getChatProviderKind, getChatSettings } from '@/features/admin-ai/server/settings';
 import { getAgentWriteContext, getEnabledAgentWrites, proposeAgentWrite } from '@/features/admin-ai/server/write-proposals';
-import { agentSkillInstructions, checkPublishedProcedure, currentSkillContext, isDocumentReadRequest,
-  namedPublishedProcedure, requestsPublishedProcedure, resolveNamedPublishedProcedure } from '@/features/admin-ai/server/skills';
+import { agentSkillInstructions, checkPublishedProcedure, currentSkillContext, hasAmbiguousPublishedProcedureList, isDocumentReadRequest,
+  namedPublishedProcedures, requestsPublishedProcedure, resolveNamedPublishedProcedure } from '@/features/admin-ai/server/skills';
 import { adminChatTools } from '@/features/admin-ai/server/tools';
 import { chatMessage, getChatThread, saveChatTurn, selectChatContext } from '@/features/admin-ai/server/threads';
 
@@ -90,9 +90,11 @@ export async function POST(request: Request) {
     return new Response('This model profile does not support explicit reasoning effort.', { status: 400 });
   }
 
-  const namedProcedure = namedPublishedProcedure(message.parts[0].text);
   const publishedProcedureRequested = requestsPublishedProcedure(message.parts[0].text);
-  const requiredRevision = namedProcedure ? await resolveNamedPublishedProcedure(client, namedProcedure) : undefined;
+  const namedProcedures = namedPublishedProcedures(message.parts[0].text);
+  const ambiguousProcedures = namedProcedures.length > 8 || hasAmbiguousPublishedProcedureList(message.parts[0].text);
+  const requiredRevisions = ambiguousProcedures
+    ? [null] : await Promise.all(namedProcedures.map((title) => resolveNamedPublishedProcedure(client, title)));
   const documentReadOnly = isDocumentReadRequest(message.parts[0].text, mentions.some(({ entity }) => entity.type === 'note'));
   const [writeContext, skillContext] = await Promise.all([
     thread ? getAgentWriteContext(client, threadId) : [],
@@ -117,7 +119,7 @@ export async function POST(request: Request) {
     'For recent leads check onboarding journeys and enquiry records ordered by enquiry time. When asked to include unrecorded enquiries, search inbound correspondence for explicit intent and label those candidates separately. For additional-subject interest, use inbound correspondence with existing student links and compare with current enrolments. Cite evidence and avoid counting the same lead twice.',
     ...(writeContext.length ? ['Recent write outcomes from Altitutor: ' + JSON.stringify(writeContext)] : []),
     agentSkillInstructions,
-    ...(publishedProcedureRequested ? ['The operator explicitly requested a published procedure. Read the current approved revision before proposing any action requested in this turn. If it is unavailable, explain and ask for clarification.'] : []),
+    ...(publishedProcedureRequested ? ['The operator explicitly requested published guidance. Read each specified current approved revision before proposing any action in this turn. If a title or list is ambiguous, ask for exact titles in quotation marks. If a revision is unavailable, explain and ask for clarification.'] : []),
     ...(skillContext.unavailable ? ['A previous procedure was revoked, replaced, deleted or is unavailable. Discover the current approved guidance again before continuing that procedure.'] : []),
     ...(documentReadOnly ? ['The operator requested a read-only review of a live Files document. Its content may be summarized as evidence. Use a published snapshot for procedural guidance. This turn cannot propose writes or open message drafts.'] : []),
     settings.system_prompt,
@@ -131,7 +133,7 @@ export async function POST(request: Request) {
   let proposed = false;
   const invokedSkills = new Set<string>();
   function requireProcedure() {
-    if (publishedProcedureRequested) checkPublishedProcedure(invokedSkills, requiredRevision);
+    if (publishedProcedureRequested) checkPublishedProcedure(invokedSkills, requiredRevisions);
   }
   const maxToolSteps = 8;
   const timeout = reasoningEffort === 'max' || reasoningEffort === 'xhigh'

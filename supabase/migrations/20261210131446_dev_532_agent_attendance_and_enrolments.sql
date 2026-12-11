@@ -60,6 +60,7 @@ BEGIN
   WHERE adjustment.sessions_students_id=p_sessions_students_id AND adjustment.kind='session_charge'
     AND adjustment.status IN ('pending','retryable')
     AND adjustment.reviewed_issued_invoice->'matchesApproval' = 'true'::jsonb
+    AND adjustment.reviewed_issued_invoice->'collectionUncollectible' IS DISTINCT FROM 'true'::jsonb
     AND EXISTS (
       SELECT 1 FROM public.invoice_items issued
       JOIN public.invoices invoice ON invoice.id=issued.invoice_id
@@ -1038,8 +1039,8 @@ begin
       raise exception 'Choose log-only or swap.' using errcode = 'PT422';
     end if;
     perform 1 from public.sessions_staff sf where sf.session_id = session.id order by id for share;
-    select coalesce(jsonb_agg(jsonb_build_object('staff', concat_ws(' ', st.first_name, st.last_name), 'role', sf.type)
-      order by sf.id), '[]') into roster
+    select coalesce(jsonb_agg(jsonb_build_object('staff', concat_ws(' ', st.first_name, st.last_name), 'role', sf.type,
+      'staffId', sf.staff_id, 'assignmentId', sf.id) order by sf.id), '[]') into roster
     from public.sessions_staff sf join public.staff st on st.id = sf.staff_id
     where sf.session_id = session.id and not sf.planned_absence and sf.id <> assignment.id;
     entries := entries || jsonb_build_array(jsonb_build_object(

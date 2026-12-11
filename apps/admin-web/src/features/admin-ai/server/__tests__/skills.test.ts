@@ -1,7 +1,7 @@
 /** @jest-environment node */
 import type { ChatMessage } from '../threads';
 import type { getAdminAiClient } from '../settings';
-import { checkPublishedProcedure, currentSkillContext, isDocumentReadRequest, namedPublishedProcedure, resolveNamedPublishedProcedure } from '../skills';
+import { checkPublishedProcedure, currentSkillContext, hasAmbiguousPublishedProcedureList, isDocumentReadRequest, namedPublishedProcedures, resolveNamedPublishedProcedure } from '../skills';
 
 jest.mock('server-only', () => ({}));
 
@@ -58,20 +58,30 @@ it('does not carry a full set of prior skills into the current turn', async () =
 });
 
 it('requires the exact current explicitly named skill before preparing an action', async () => {
-  const title = namedPublishedProcedure('Use the published Weekend Roster skill and update this Class.');
+  const [title] = namedPublishedProcedures('Use the published Weekend Roster skill and update this Class.');
   expect(title).toBe('Weekend Roster');
-  expect(namedPublishedProcedure('Read the approved skill “Weekend Roster” and create a Staff record.')).toBe(title);
-  expect(namedPublishedProcedure('Read the published procedure document and create a Staff record.')).toBeUndefined();
+  expect(namedPublishedProcedures('Read the approved skill “Weekend Roster” and create a Staff record.')).toEqual([title]);
+  expect(namedPublishedProcedures('Use the published procedure Weekend Roster')).toEqual([title]);
+  expect(namedPublishedProcedures('Read the published procedure document and create a Staff record.')).toEqual([]);
+  expect(namedPublishedProcedures('Use the published procedure Weekend Roster and the published Morning Roster skill.'))
+    .toEqual(['Morning Roster', title]);
+  expect(namedPublishedProcedures('Use published skills “Weekend Roster” and “Morning Roster” to create a Staff record.'))
+    .toEqual([title, 'Morning Roster']);
+  expect(hasAmbiguousPublishedProcedureList('Use published skills Weekend Roster and Morning Roster.')).toBe(true);
+  expect(hasAmbiguousPublishedProcedureList('Use published skills “Weekend Roster” and “Morning Roster”.')).toBe(false);
+  expect(hasAmbiguousPublishedProcedureList('Use published skills for Staff rostering.')).toBe(false);
   const mockSearch = jest.fn().mockResolvedValue({ data: [{ id: live, title: 'Other published skill' }], error: null });
   const client = { rpc: mockSearch } as unknown as Parameters<typeof currentSkillContext>[0];
-  const noMatch = await resolveNamedPublishedProcedure(client, title!);
+  const noMatch = await resolveNamedPublishedProcedure(client, title);
   expect(noMatch).toBeNull();
-  expect(() => checkPublishedProcedure(new Set([live]), noMatch)).toThrow('requested published procedure');
+  expect(() => checkPublishedProcedure(new Set([live]), [noMatch])).toThrow('requested published procedure');
   mockSearch.mockResolvedValue({ data: [{ id: live, title }], error: null });
-  const exactMatch = await resolveNamedPublishedProcedure(client, title!);
+  const exactMatch = await resolveNamedPublishedProcedure(client, title);
   expect(exactMatch).toBe(live);
-  expect(() => checkPublishedProcedure(new Set([revoked]), exactMatch)).toThrow('requested published procedure');
-  expect(() => checkPublishedProcedure(new Set([live]), exactMatch)).not.toThrow();
+  expect(() => checkPublishedProcedure(new Set([revoked]), [exactMatch])).toThrow('requested published procedure');
+  expect(() => checkPublishedProcedure(new Set([live]), [exactMatch])).not.toThrow();
+  expect(() => checkPublishedProcedure(new Set([live]), [exactMatch, revoked])).toThrow('requested published procedure');
+  expect(() => checkPublishedProcedure(new Set([live, revoked]), [exactMatch, revoked])).not.toThrow();
   mockSearch.mockResolvedValue({ data: [{ id: live, title }, { id: revoked, title }], error: null });
-  expect(await resolveNamedPublishedProcedure(client, title!)).toBeNull();
+  expect(await resolveNamedPublishedProcedure(client, title)).toBeNull();
 });

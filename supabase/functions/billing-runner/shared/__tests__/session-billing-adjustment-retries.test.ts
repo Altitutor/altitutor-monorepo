@@ -77,6 +77,8 @@ function retryFixture() {
     remoteCredits: [] as Stripe.CreditNote[],
     routeChanged: false,
     changeRouteOnCredit: false,
+    attendanceChangesDuringRead: false,
+    attendanceChangesDuringCredit: false,
     routeReads: 0,
     paginatedLines: false,
     stripePageCursors: [] as Array<string | undefined>,
@@ -85,7 +87,7 @@ function retryFixture() {
     changeRouteOnItems: false,
     changeRouteAfterFinalization: false,
     changeProviderDraft: null as 'card' | 'line' | null,
-    changeFinalizedInvoice: null as 'card' | 'total' | 'missing-line' | 'duplicate-line' | null,
+    changeFinalizedInvoice: null as 'card' | 'total' | 'missing-line' | 'duplicate-line' | 'uncollectible' | null,
     failFinalizationBeforeSend: false,
     loseFinalizationResponse: false,
     reconciliationEnqueues: 0,
@@ -118,7 +120,8 @@ function retryFixture() {
           item.sessions_students_id === args.p_sessions_students_id
         )!;
         row.reason_note = args.p_reason_note;
-        if (!state.obligationCurrent && state.chargeLines.length > 0) {
+        if (!state.obligationCurrent && (state.chargeLines.length > 0 || state.credits.length > 0)) {
+          if (state.credits.length > 0) expect(args.p_depends_on_adjustment_id).toBe(adjustment.id);
           state.reconciliationEnqueues++;
           return Promise.resolve({ data: 'new-native-credit', error: null });
         }
@@ -288,6 +291,7 @@ function retryFixture() {
         state.providerCharge!.status = 'paid';
         if (state.changeFinalizedInvoice === 'card') state.providerCharge!.default_payment_method = 'pm_changed_after_finalizing';
         if (state.changeFinalizedInvoice === 'total') state.providerCharge!.total = 9200;
+        if (state.changeFinalizedInvoice === 'uncollectible') state.providerCharge!.status = 'uncollectible';
         if (state.changeFinalizedInvoice === 'missing-line') state.providerCharge!.lines.data = [];
         if (state.changeFinalizedInvoice === 'duplicate-line') {
           state.providerCharge!.lines.data.push({ ...state.providerCharge!.lines.data[0], id: 'second-provider-line' });
@@ -304,6 +308,7 @@ function retryFixture() {
       },
       listLineItems: (_invoice: string, params?: Stripe.InvoiceListLineItemsParams) => {
         state.stripePageCursors.push(params?.starting_after);
+        if (state.attendanceChangesDuringRead) state.obligationCurrent = false;
         if (state.paginatedLines && !params?.starting_after) {
           return Promise.resolve({ data: [{ id: 'il_unrelated' }], has_more: true });
         }
@@ -350,6 +355,7 @@ function retryFixture() {
         } as Stripe.CreditNote;
         state.remoteCredits.push(credit);
         if (state.changeRouteOnCredit) state.routeChanged = true;
+        if (state.attendanceChangesDuringCredit) state.obligationCurrent = false;
         if (state.loseResponse) {
           return Promise.reject(
             new Stripe.errors.StripeConnectionError({
@@ -481,6 +487,28 @@ describe('durable session credit retries', () => {
     expect(state.calls[0].params.lines?.map((line) => line.invoice_line_item)).toEqual(['il_1', 'il_fee']);
   });
 
+  it('holds first credit dispatch when attendance became payable while Stripe lines loaded', async () => {
+    const { state, run } = retryFixture();
+    state.adjustment.admin_agent_billing_review = { proposal: 'reviewed-proposal' };
+    state.attendanceChangesDuringRead = true;
+    state.error = null;
+    expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+    expect(state.adjustment.last_error).toContain('no longer the current Session obligation');
+    expect(state.calls).toHaveLength(0);
+    expect(state.credits).toHaveLength(0);
+  });
+
+  it('reconciles payable attendance recorded during credit issuance using the saved credit', async () => {
+    const { state, run } = retryFixture();
+    state.adjustment.admin_agent_billing_review = { proposal: 'reviewed-proposal' };
+    state.attendanceChangesDuringCredit = true;
+    state.error = null;
+    expect(await run()).toEqual({ claimed: 1, succeeded: 1, failed: 0 });
+    expect(state.calls).toHaveLength(1);
+    expect(state.credits).toHaveLength(1);
+    expect(state.reconciliationEnqueues).toBe(1);
+  });
+
   it('saves a credit without notifying a recipient whose routing changes during issuance', async () => {
     const { state, run } = retryFixture();
     state.adjustment.admin_agent_billing_review = { proposal: 'reviewed-proposal' };
@@ -495,7 +523,7 @@ describe('durable session credit retries', () => {
     };
     try {
       expect(await run()).toEqual({ claimed: 1, succeeded: 1, failed: 0 });
-      expect(state.routeReads).toBe(2);
+      expect(state.routeReads).toBe(3);
       expect(state.credits).toHaveLength(1);
       expect(state.adjustment.last_error).toBe('Credit processed. Review the invoice notification.');
       expect(notificationCalls).toBe(0);
@@ -579,6 +607,20 @@ describe('durable session credit retries', () => {
       expect(state.chargeRef).toBeNull();
     });
   }
+
+  it('retains the matched invoice and keeps uncollectible payment in reconciliation', async () => {
+    const { state, run, useReviewedAutomaticCharge } = retryFixture();
+    useReviewedAutomaticCharge();
+    state.changeFinalizedInvoice = 'uncollectible';
+    expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+    expect(state.adjustment.reviewed_issued_invoice).toEqual({
+      stripeInvoiceId: 'in_synthetic_charge', matchesApproval: true, collectionUncollectible: true,
+    });
+    expect(state.adjustment.status).toBe('failed');
+    expect(state.adjustment.last_error).toContain('is uncollectible');
+    expect(state.chargeLines).toHaveLength(1);
+    expect(state.finalizations).toBe(1);
+  });
 
   it('recovers a finalized automatic invoice after acknowledgement loss and route drift', async () => {
     const { state, run, useReviewedAutomaticCharge } = retryFixture();

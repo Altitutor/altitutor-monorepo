@@ -208,7 +208,11 @@ it('links all original and replacement Sessions after an absence batch with no a
   expect(proposal.billingAdjustments).toEqual([]);
 });
 
-it.each([true, false])('keeps an issued mismatch visible during reconciliation (linked line: %s)', async (hasLine) => {
+it.each([
+  { hasLine: true, uncollectible: false },
+  { hasLine: false, uncollectible: false },
+  { hasLine: true, uncollectible: true },
+])('keeps issued invoice reconciliation visible (%j)', async ({ hasLine, uncollectible }) => {
   const id = 'a5320000-0000-4000-8000-000000000060';
   const invoice = 'a5320000-0000-4000-8000-000000000062';
   const data = [{
@@ -221,7 +225,11 @@ it.each([true, false])('keeps an issued mismatch visible during reconciliation (
       select: () => table === 'session_billing_adjustments'
         ? { in: async () => ({ data: [{
           id, status: 'retryable', kind: 'session_charge', admin_agent_billing_review: {},
-          reviewed_issued_invoice: { stripeInvoiceId: 'in_fictional', matchesApproval: false },
+          reviewed_issued_invoice: {
+            stripeInvoiceId: 'in_fictional',
+            matchesApproval: uncollectible,
+            collectionUncollectible: uncollectible,
+          },
           issued_lines: hasLine ? [{ invoice_id: invoice, line_kind: 'session_charge', deleted_at: null }] : [],
         }] }) }
         : { eq: () => ({ order: () => ({ limit: async () => ({ data }) }) }) },
@@ -232,7 +240,8 @@ it.each([true, false])('keeps an issued mismatch visible during reconciliation (
   expect(proposal.billingAdjustments).toEqual([{
     id, label: 'session charge', needsReview: true,
     ...(hasLine ? {
-      status: 'Charge issued. Needs reconciliation.', href: '/invoices/' + invoice, linkText: 'Open invoice',
+      status: uncollectible ? 'Invoice issued. Collection needs reconciliation.' : 'Charge issued. Needs reconciliation.',
+      href: '/invoices/' + invoice, linkText: 'Open invoice',
     } : {
       status: 'Provider invoice in_fictional needs reconciliation.',
       href: '/billing/adjustments', linkText: 'Open Billing Adjustments',
