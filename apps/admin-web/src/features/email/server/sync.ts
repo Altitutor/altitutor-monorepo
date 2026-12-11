@@ -8,6 +8,11 @@ import { dispatchScheduledMail } from "./scheduled";
 import { reconcileOperationalMail } from "./reconcile-operational";
 import { connectMailbox } from "./connection";
 import { GraphMailboxError, type createGraphMailbox } from "./graph";
+import {
+  createSyncDiagnostics,
+  type SyncOutcome,
+  type SyncStage,
+} from "./sync-diagnostics";
 
 /** One bounded pass shared by cron and foreground clients; every page commits atomically. */
 export async function syncMailbox(
@@ -105,6 +110,10 @@ async function synchronize(
   const statesByFolder = new Map(
     states.data.map((state) => [state.folder_id, state]),
   );
+  const report = createSyncDiagnostics();
+  const pendingRetries = report && new Set(
+    states.data.filter((state) => state.last_error !== null).map((state) => state.folder_id),
+  );
   const queue = folderIds.map((id) => {
     const state = statesByFolder.get(id);
     return {
@@ -122,8 +131,13 @@ async function synchronize(
     while (queue.length && pages < 100 && Date.now() - started < 40_000) {
       const folder = queue.shift()!;
       pages++;
+      const retry = pendingRetries?.delete(folder.id);
+      let stage: SyncStage = "provider";
+      let outcome: SyncOutcome = "failed";
+      let status: number | undefined;
       try {
         const page = await mailbox.changes(folder.id, folder.cursor);
+        stage = "page_apply";
         const saved = await db.rpc("email_apply_sync_page", {
           p_mailbox_address: mailbox.policy.address,
           p_folder_id: folder.id,
@@ -133,36 +147,65 @@ async function synchronize(
           p_messages: JSON.parse(JSON.stringify(page.messages)) as Json,
           p_removed_ids: page.removedIds,
         });
-        if (saved.error) throw saved.error;
+        if (saved.error) {
+          status = saved.status;
+          throw saved.error;
+        }
         if (saved.data) {
+          outcome = page.cursor === folder.cursor ? "unchanged" : "advanced";
           imported += page.messages.length;
           removed += page.removedIds.length;
           if (!page.complete) queue.push({ ...folder, cursor: page.cursor });
+        } else {
+          outcome = "conflict";
         }
       } catch (error) {
         errors++;
-        if (error instanceof GraphMailboxError && error.status === 410) {
+        const providerError = error instanceof GraphMailboxError ? error : undefined;
+        if (providerError) status = providerError.status;
+        if (providerError?.status === 410) {
+          stage = "cursor_reset";
+          status = undefined;
           const reset = await db.rpc("email_reset_sync_cursor", {
             p_folder_id: folder.id,
             p_expected_cursor: folder.cursor ?? "",
           });
-          if (reset.error) throw reset.error;
+          if (reset.error) {
+            status = reset.status;
+            throw reset.error;
+          }
+          outcome = reset.data ? "reset" : "conflict";
         } else {
+          outcome = "retry_marker_failed";
           const marked = await db.from("email_sync_state").upsert({
             folder_id: folder.id,
-            last_error:
-              error instanceof GraphMailboxError
-                ? error.message
-                : "Mailbox sync failed; retry to resume this folder.",
+            last_error: providerError?.message ??
+              "Mailbox sync failed; retry to resume this folder.",
           });
           if (marked.error) throw marked.error;
+          outcome = "failed";
         }
         // Other folders still progress; the error remains visible until this
         // folder successfully resumes on the next bounded pass.
+      } finally {
+        const applyFailed = stage === "page_apply" &&
+          (outcome === "failed" || outcome === "retry_marker_failed");
+        if (retry || applyFailed) {
+          report?.(folder.id, stage, outcome, status);
+        }
       }
     }
   }
   const workers = await Promise.allSettled([worker(), worker()]);
+  if (report && pendingRetries?.size) {
+    const present = new Set(folderIds);
+    const incomplete = workers.some((result) => result.status === "rejected");
+    for (const folder of pendingRetries) {
+      let outcome: SyncOutcome = incomplete ? "pass_failed" : "deferred";
+      if (!present.has(folder)) outcome = "absent";
+      report(folder, "schedule", outcome);
+    }
+  }
   for (const result of workers)
     if (result.status === "rejected") throw result.reason;
   return {
