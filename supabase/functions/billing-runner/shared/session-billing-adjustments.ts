@@ -235,32 +235,38 @@ async function planCreditNote(
     }
   }
 
-  const stripeLines = await stripe.invoices.listLineItems(
-    invoice.stripe_invoice_id,
-    { limit: 100 },
-  );
   const stripeLineByInvoiceItemId = new Map<string, Stripe.InvoiceLineItem>();
-  for (const line of stripeLines.data) {
-    // Manual invoices store the Stripe line id, while runner invoices store the invoice item id.
-    stripeLineByInvoiceItemId.set(line.id, line);
-    const lineRecord = line as unknown as {
-      invoice_item?: string | { id?: string } | null;
-      parent?: {
-        invoice_item_details?: { invoice_item?: string };
-        subscription_item_details?: { invoice_item?: string };
-      } | null;
-    };
-    const parent = lineRecord.parent;
-    const legacyInvoiceItemId = typeof lineRecord.invoice_item === 'string'
-      ? lineRecord.invoice_item
-      : lineRecord.invoice_item?.id;
-    const stripeInvoiceItemId = parent?.invoice_item_details?.invoice_item ??
-      parent?.subscription_item_details?.invoice_item ??
-      legacyInvoiceItemId;
-    if (stripeInvoiceItemId) {
-      stripeLineByInvoiceItemId.set(stripeInvoiceItemId, line);
+  const unmatchedLineIds = new Set(creditableLines.map(({ stripe_invoice_item_id }) => stripe_invoice_item_id));
+  let after: string | undefined;
+  do {
+    const page = await stripe.invoices.listLineItems(invoice.stripe_invoice_id, {
+      limit: 100,
+      starting_after: after,
+    });
+    for (const line of page.data) {
+      // Manual invoices store the Stripe line id, while runner invoices store the invoice item id.
+      const lineRecord = line as unknown as {
+        invoice_item?: string | { id?: string } | null;
+        parent?: {
+          invoice_item_details?: { invoice_item?: string };
+          subscription_item_details?: { invoice_item?: string };
+        } | null;
+      };
+      const parent = lineRecord.parent;
+      const legacyInvoiceItemId = typeof lineRecord.invoice_item === 'string'
+        ? lineRecord.invoice_item
+        : lineRecord.invoice_item?.id;
+      const stripeInvoiceItemId = parent?.invoice_item_details?.invoice_item ??
+        parent?.subscription_item_details?.invoice_item ??
+        legacyInvoiceItemId;
+      for (const id of [line.id, stripeInvoiceItemId]) {
+        if (id && unmatchedLineIds.delete(id)) stripeLineByInvoiceItemId.set(id, line);
+      }
     }
-  }
+    if (unmatchedLineIds.size === 0 || !page.has_more) break;
+    after = page.data.at(-1)?.id;
+    if (!after) throw new Error('Stripe returned an empty invoice line page with more lines remaining.');
+  } while (after);
 
   const commandLines = creditableLines.map((item) => {
     const providerLine = stripeLineByInvoiceItemId.get(item.stripe_invoice_item_id);
@@ -413,6 +419,15 @@ async function issueCreditNote(
     const failedRecipients: string[] = [];
 
     for (const recipient of uniqueRecipients) {
+      if (reviewedCredit) {
+        try {
+          await loadReviewedBillingDispatch(supabase, adjustment);
+        } catch {
+          throw new IssuedCreditNotificationError(
+            `Credit note ${creditNote.id} was created. Confirm the current recipients before notifying them.`,
+          );
+        }
+      }
       try {
         await sendOperationalEdgeEmail({
           links: [{ type: "student", id: command.studentId }, { type: "invoice", id: command.invoiceId }],

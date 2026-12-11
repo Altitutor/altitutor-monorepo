@@ -32,6 +32,9 @@ Deno.test("the existing scheduler sends an already-confirmed Agent SMS only once
   let ordinaryFailures = 0;
   let loseProviderResponse = false;
   let confirmedCallbackUrl: string | null = null;
+  let scheduledTwilio = false;
+  let providerHttpStatus: number | undefined;
+  let assignmentClears = 0;
   let persistedDeliveryState: string | undefined;
   let bridgeCommands = 0;
   let handler: ((request: Request) => Response | Promise<Response>) | undefined;
@@ -53,6 +56,9 @@ Deno.test("the existing scheduler sends an already-confirmed Agent SMS only once
         assertEquals(form.get("From"), "+61491570007");
         confirmedCallbackUrl = form.get("StatusCallback");
         assertEquals(new URL(confirmedCallbackUrl!).searchParams.get("agentSmsId"), messageId);
+        if (providerHttpStatus) {
+          return Response.json({ message: "Fictional uncertain response" }, { status: providerHttpStatus });
+        }
         if (loseProviderResponse) throw new TypeError("Fictional acknowledgement lost after provider acceptance");
         return Promise.resolve(
           Response.json({ sid: "SMfictional", from: "+61491570007" }),
@@ -63,7 +69,8 @@ Deno.test("the existing scheduler sends an already-confirmed Agent SMS only once
       }
       if (request.method === "PATCH") {
         const patch = await request.json();
-        if (scheduledAppleId && patch.status === "SENDING") {
+        if (url.pathname === "/rest/v1/conversations") assignmentClears++;
+        if ((scheduledAppleId || scheduledTwilio) && patch.status === "SENDING") {
           return Response.json([{ id: messageId }]);
         }
         if (patch.status === "AMBIGUOUS") {
@@ -91,7 +98,7 @@ Deno.test("the existing scheduler sends an already-confirmed Agent SMS only once
             id: messageId,
             body: "Fictional approved text",
             conversation_id: "conversation-1",
-            scheduled_at: scheduledAppleId ? "2025-01-01T00:00:00Z" : null,
+            scheduled_at: scheduledAppleId || scheduledTwilio ? "2025-01-01T00:00:00Z" : null,
             to_number_e164: scheduledAppleId
               ? "fictional.apple@example.test"
               : phone,
@@ -144,7 +151,7 @@ Deno.test("the existing scheduler sends an already-confirmed Agent SMS only once
           return Response.json({ id: "fictional-connector-command" });
         case "/rest/v1/rpc/claim_automation_message_send":
           claims++;
-          return Promise.resolve(Response.json(blocked ? { dispatch: false, blocked: true } : { dispatch: claims === 1 || loseProviderResponse }));
+          return Promise.resolve(Response.json(blocked ? { dispatch: false, blocked: true } : { dispatch: claims === 1 || loseProviderResponse || scheduledTwilio }));
         default:
           throw new Error("Unexpected fixture route " + url.pathname);
       }
@@ -175,7 +182,9 @@ Deno.test("the existing scheduler sends an already-confirmed Agent SMS only once
     assertEquals(terminalWrites, 0);
     lookupFails = false;
     assertEquals((await dispatch()).status, 200);
+    assertEquals(assignmentClears, 1);
     assertEquals((await dispatch()).status, 200);
+    assertEquals(assignmentClears, 1);
     lookupFails = true;
     assertEquals((await immediate()).status, 500);
     assertEquals(terminalWrites, 0);
@@ -212,6 +221,17 @@ Deno.test("the existing scheduler sends an already-confirmed Agent SMS only once
     assertEquals((await dispatch()).status, 500);
     assertEquals(persistedDeliveryState, "AMBIGUOUS");
     assertEquals(providerCalls, 2);
+    for (const status of [408, 503]) {
+      scheduledTwilio = true;
+      providerHttpStatus = status;
+      loseProviderResponse = false;
+      messageId = "scheduled-" + status;
+      persistedDeliveryState = undefined;
+      assertEquals((await dispatch()).status, 500);
+      assertEquals(persistedDeliveryState, "AMBIGUOUS");
+    }
+    loseProviderResponse = true;
+    const expectedProviderCalls = providerCalls;
     await import("../../twilio-status/index.ts");
     const callbackUrl = confirmedCallbackUrl!;
     const fields = { From: "+61491570007", MessageSid: "SMaccepted", MessageStatus: "delivered", MessagingServiceSid: "MGfictional" };
@@ -229,7 +249,7 @@ Deno.test("the existing scheduler sends an already-confirmed Agent SMS only once
     assertEquals(callback.status, 200);
     await callback.body?.cancel();
     assertEquals(persistedDeliveryState, "DELIVERED");
-    assertEquals(providerCalls, 2);
+    assertEquals(providerCalls, expectedProviderCalls);
   } finally {
     globalThis.fetch = originalFetch;
     Reflect.set(Deno, "serve", originalServe);

@@ -241,6 +241,7 @@ export function Composer({
 
   // Check if selected sender is iMessage
   const selectedSender = availableSenders?.find(s => s.id === selectedSenderId);
+  const reviewedSenderId = savedDraftRouting?.agentActor ? savedDraftRouting.senderId : undefined;
   const isIMessageSender = selectedSender?.provider === 'IMESSAGE';
   const isSMSSender = selectedSender?.provider === 'TWILIO';
 
@@ -855,10 +856,12 @@ export function Composer({
             )}
 
             {(contactId || conversationId) && availableSenders && availableSenders.length > 0 && (
-              <ComposerControlTooltip label={savedDraftRouting?.agentActor ? 'Reviewed sender' : 'Select sender'} compact={!canExpand}><ComposerSenderSelector
-                availableSenders={groupChatId ? availableSenders.filter((sender) => sender.provider === 'IMESSAGE') : availableSenders}
+              <ComposerControlTooltip label={reviewedSenderId ? 'Reviewed sender' : 'Select sender'} compact={!canExpand}><ComposerSenderSelector
+                availableSenders={availableSenders.filter((sender) => reviewedSenderId ? sender.id === reviewedSenderId
+                  : !groupChatId || sender.provider === 'IMESSAGE')}
                 selectedSenderId={selectedSenderId}
                 onSelectSender={(senderId) => {
+                  if (reviewedSenderId) return;
                   const selected = availableSenders.find(({ id }) => id === senderId);
                   const destination = selected?.provider === 'TWILIO' && destinationAddress.includes('@')
                     ? messagingAddresses?.phone ?? '' : destinationAddress;
@@ -869,7 +872,8 @@ export function Composer({
                   }
                 }}
                 canExpand={canExpand}
-                disabled={Boolean(savedDraftRouting?.agentActor) || send.isPending || (!contactId && !conversationId)}
+                disabled={Boolean(reviewedSenderId) || send.isPending || (!contactId && !conversationId)}
+                description={reviewedSenderId ? 'The sender was verified with this Agent draft. Prepare a new draft to change it.' : undefined}
               /></ComposerControlTooltip>
             )}
             <ComposerRecipientSelector

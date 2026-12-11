@@ -268,6 +268,10 @@ begin
   if schedule->>'session_type'='CLASS' and nullif(btrim(schedule->>'subject_id'),'') is null then
     raise exception 'A Class Subject is required.' using errcode='PT422';
   end if;
+  if schedule->>'session_type'='HOMEWORK_HELP' and
+    (schedule->>'subject_id' is not null or schedule->>'billing_type' is not null) then
+    raise exception 'Homework Help cannot have a Subject or billing type.' using errcode='PT422';
+  end if;
   slots := case when recurring then schedule->'recurring_rows' else schedule->'custom_sessions' end;
   if jsonb_typeof(slots) is distinct from 'array' then
     raise exception 'Enter the timetable slots.' using errcode='PT422';

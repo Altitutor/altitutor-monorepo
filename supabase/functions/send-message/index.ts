@@ -209,8 +209,8 @@ async function handleTwilio(
 
     return { success: true, sid: tw.sid };
   } catch (error) {
-    if (((sendClaim?.recovery || message.scheduled_at) && !(error instanceof TwilioSendError)) ||
-        ((staffRetry || immediateStaffSend) && (!(error instanceof TwilioSendError) || !error.confirmed))) {
+    if ((sendClaim?.recovery || message.scheduled_at || staffRetry || immediateStaffSend) &&
+      (!(error instanceof TwilioSendError) || !error.confirmed)) {
       throw new RecoveryOutcomeUnknownError(
         "Recovery outcome unconfirmed. Reconcile the provider outcome before sending again.",
       );
@@ -287,6 +287,7 @@ serveWithSentry("send-message", async (req: Request, sentry) => {
 
   let messageId: string | undefined;
   let claimedFailureStatuses: string[] | undefined;
+  let wonDispatch = false;
   const scheduledRequest = req.headers.has("x-scheduled-text-dispatch");
   const staffSmsRequest = req.headers.has("x-staff-sms-dispatch");
 
@@ -392,11 +393,13 @@ serveWithSentry("send-message", async (req: Request, sentry) => {
     switch (provider) {
       case "IMESSAGE":
         result = await handleIMessage(supabase, data, messageId);
+        wonDispatch = true;
         break;
       case "TWILIO":
         result = await handleTwilio(supabase, data, messageId, access.staffRequest === true,
           approval?.senderRoute?.address, () => {
             claimedFailureStatuses ??= queuedAgentText ? ["SENDING"] : ["SENDING", "QUEUED"];
+            wonDispatch = true;
           });
         break;
       default: {
@@ -407,7 +410,7 @@ serveWithSentry("send-message", async (req: Request, sentry) => {
       }
     }
 
-    if ((data.message.scheduled_at || queuedAgentText) && data.message.created_by_staff_id) {
+    if (wonDispatch && (data.message.scheduled_at || queuedAgentText) && data.message.created_by_staff_id) {
       const { error } = await supabase.from("conversations")
         .update({ assigned_staff_id: null })
         .eq("id", data.conversation.id)

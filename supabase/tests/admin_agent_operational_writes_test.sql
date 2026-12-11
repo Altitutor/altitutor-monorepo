@@ -770,7 +770,8 @@ from absence_billing_cases;
 select is(p.domain_review#>>'{affectedSessions,0,originalBilling,expectedEffect}',case c.state
     when 'open' then 'Credit note against the open invoice'
     when 'paid' then 'Credit note applied to the customer balance'
-    when 'draft' then 'Queue the credit until the draft invoice is finalized'
+    when 'draft' then
+      'Wait for finalization. If the invoice is open, reduce its amount due. If it is paid, apply the credit to the customer balance.'
   end,'preview the actual ' || c.state || ' invoice rule')
 from absence_billing_cases c join public.admin_agent_write_proposals p on p.thread_id=md5('absence invoice ' || c.state)::uuid;
 select is((p.domain_review#>>'{affectedSessions,0,originalBilling,expectedAdjustmentCents}')::integer,
@@ -1332,6 +1333,12 @@ select ok(pg_temp.propose('subjectless Homework Help offering','create_admin_cla
   'timezone','Australia/Adelaide','custom_sessions',jsonb_build_array(
     jsonb_build_object('date',current_date+77,'start_time','04:00','end_time','05:00'))))) is not null,
   'review a native non-billable Homework Help offering without a Subject');
+select throws_ok($$select pg_temp.propose('incompatible Homework Help Subject','create_admin_class',null,(
+  select jsonb_set(jsonb_set(properties,'{schedule,class_id}',to_jsonb('a5320000-0000-4000-8000-000000000666'::uuid)),
+    '{schedule,subject_id}',to_jsonb((select subject_id from public.classes where id='20000000-0000-0000-0000-000000000001')))
+  from public.admin_agent_write_proposals where thread_id=md5('subjectless Homework Help offering')::uuid
+))$$,'PT422','Homework Help cannot have a Subject or billing type.',
+  'reject a Subject on Homework Help before reviewing or matching a duplicate offering');
 select is(pg_temp.decide('subjectless Homework Help offering'),'applied','apply the ordinary Homework Help schedule');
 select throws_ok($$select pg_temp.propose('subjectless attachment to Homework Help','create_admin_session',null,
   jsonb_build_object('session',jsonb_build_object('type','ADMIN_MEETING','class_id','a5320000-0000-4000-8000-000000000115',

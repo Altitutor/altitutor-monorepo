@@ -71,6 +71,10 @@ function retryFixture() {
     credits: [] as Array<Record<string, unknown>>,
     remoteCredits: [] as Stripe.CreditNote[],
     routeChanged: false,
+    changeRouteOnCredit: false,
+    routeReads: 0,
+    paginatedLines: false,
+    stripePageCursors: [] as Array<string | undefined>,
     persistedCharge: false,
     failCompletion: false,
     notify: false,
@@ -95,6 +99,7 @@ function retryFixture() {
         return Promise.resolve({ data: state.obligationCurrent ? row.id : null, error: null });
       }
       if (name === 'get_admin_agent_billing_dispatch') {
+        state.routeReads++;
         if (state.routeChanged) return Promise.resolve({
           data: null,
           error: { code: 'PT409', message: 'Payment or invoice recipients changed after approval.' },
@@ -201,13 +206,18 @@ function retryFixture() {
   const stripe = {
     invoices: {
       retrieve: () => Promise.resolve(state.providerInvoice),
-      listLineItems: () =>
-        Promise.resolve({ data: [
+      listLineItems: (_invoice: string, params?: Stripe.InvoiceListLineItemsParams) => {
+        state.stripePageCursors.push(params?.starting_after);
+        if (state.paginatedLines && !params?.starting_after) {
+          return Promise.resolve({ data: [{ id: 'il_unrelated' }], has_more: true });
+        }
+        return Promise.resolve({ data: [
           { id: state.stripeLineId, invoice_item: 'ii_1', amount: state.providerLineAmount, currency: 'aud' },
           ...state.feeLines.map((line) => ({
             id: 'il_fee', invoice_item: line.stripe_invoice_item_id, amount: state.providerFeeAmount, currency: 'aud',
           })),
-        ] }),
+        ], has_more: false });
+      },
     },
     creditNotes: {
       async *list() {
@@ -227,6 +237,7 @@ function retryFixture() {
           number: 'CN-1',
         } as Stripe.CreditNote;
         state.remoteCredits.push(credit);
+        if (state.changeRouteOnCredit) state.routeChanged = true;
         if (state.loseResponse) {
           return Promise.reject(
             new Stripe.errors.StripeConnectionError({
@@ -336,6 +347,42 @@ describe('durable session credit retries', () => {
       expect(state.adjustment.last_error).toBe('Credit processed. Review the changed invoice notification route.');
     });
   }
+
+  it('finds the unchanged reviewed source and fee on the next Stripe invoice line page', async () => {
+    const { state, run } = retryFixture();
+    state.adjustment.admin_agent_billing_review = { proposal: 'reviewed-proposal' };
+    state.error = null;
+    state.paginatedLines = true;
+    state.feeLines.push({ id: 'fee-line', stripe_invoice_item_id: 'ii_fee', amount_cents: 40, is_fee: true });
+    state.reviewedCredit.feeLines.push({ id: 'fee-line', amount_cents: 40 });
+    state.adjustment.amount_cents = state.reviewedCredit.amountCents = 9040;
+    expect((await run()).succeeded).toBe(1);
+    expect(state.stripePageCursors).toEqual([undefined, 'il_unrelated']);
+    expect(state.calls[0].params.lines?.map((line) => line.invoice_line_item)).toEqual(['il_1', 'il_fee']);
+  });
+
+  it('saves a credit without notifying a recipient whose routing changes during issuance', async () => {
+    const { state, run } = retryFixture();
+    state.adjustment.admin_agent_billing_review = { proposal: 'reviewed-proposal' };
+    state.error = null;
+    state.changeRouteOnCredit = true;
+    state.notify = true;
+    const originalFetch = globalThis.fetch;
+    let notificationCalls = 0;
+    globalThis.fetch = () => {
+      notificationCalls++;
+      throw new Error('Unexpected fictional notification request');
+    };
+    try {
+      expect(await run()).toEqual({ claimed: 1, succeeded: 1, failed: 0 });
+      expect(state.routeReads).toBe(2);
+      expect(state.credits).toHaveLength(1);
+      expect(state.adjustment.last_error).toBe('Credit processed. Review the invoice notification.');
+      expect(notificationCalls).toBe(0);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 
   it('settles the issued reviewed credit when its notification cannot be delivered', async () => {
     const { state, run } = retryFixture();

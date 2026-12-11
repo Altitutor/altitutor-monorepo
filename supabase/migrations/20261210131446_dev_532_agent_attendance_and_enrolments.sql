@@ -366,7 +366,8 @@ begin
     when credit.id is not null then 'Already credited'
     when line.amount_cents is null or line.amount_cents <= 0 then 'No invoice adjustment required'
     when invoice.status = 'paid' then 'Credit note applied to the customer balance'
-    when invoice.status = 'draft' then 'Queue the credit until the draft invoice is finalized'
+    when invoice.status = 'draft' then
+      'Wait for finalization. If the invoice is open, reduce its amount due. If it is paid, apply the credit to the customer balance.'
     else 'Credit note against the open invoice'
   end;
   if not p_chargeable and credit.id is null and line.amount_cents > 0 then
