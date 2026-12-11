@@ -2317,6 +2317,13 @@ select is((select count(*) from public.claim_session_billing_adjustments_by_ids(
 select is((select count(*) from charge_siblings
   where public.get_admin_agent_billing_dispatch(id)#>>'{billing,stripe_customer_id}'='cus_dev532_existing_batch'),
   2::bigint,'both distinct charges use the existing reviewed billing account');
+with reviewed_siblings as materialized (
+  select fixture.id,a.admin_agent_billing_review->>'proposal' as proposal_id
+  from charge_siblings fixture join public.session_billing_adjustments a using(id)
+)
+select is((select count(*) from reviewed_siblings
+  where public.get_admin_agent_billing_dispatch(id)->>'proposalId'=proposal_id),
+  2::bigint,'the reviewed provider key can be separated from a later native attempt using the exact approval ID');
 select public.fail_session_billing_adjustment((select id from charge_siblings
   where session_id='a5320000-0000-4000-8000-000000000191'),'Fictional invoice completion write failure');
 select ok(public.reserve_invoice_sessions(
@@ -2955,6 +2962,31 @@ select ok(public.session_billing_credit_prerequisite_hold(md5('dev532-successor-
   like 'The current original charge still requires credit.%','a superseded lower credit cannot release a replacement while the newer charge needs credit');
 select is((select count(*) from private.claim_session_billing_adjustments_matching(1,
   array[md5('dev532-successor-replacement')::uuid])),0::bigint,'the newest original charge holds replacement dispatch');
+
+-- A previously supported source can change status after replacement approval
+-- but before the required credit worker saves its provider command.
+update public.session_billing_adjustments set status='pending',source_invoice_item_id=md5('dev532-successor-line')::uuid,amount_cents=7100
+where id=md5('dev532-superseded-earlier-credit')::uuid;
+update public.invoices set status='uncollectible' where id=md5('dev532-successor-invoice')::uuid;
+select is(public.enqueue_session_billing_adjustment(md5('dev532-successor-original-booking')::uuid,null,'system_reconciliation'),
+  null::uuid,'native revalidation supersedes the previously eligible and never-issued credit');
+select is((select status::text from public.session_billing_adjustments where id=md5('dev532-superseded-earlier-credit')::uuid),
+  'superseded','the changed invoice keeps the previously approved credit in history');
+select is(public.get_session_billing_credit_dispatch(md5('dev532-successor-replacement')::uuid)->>'hold',
+  'The original invoice is uncollectible. Review Billing Adjustments before collecting the replacement charge.',
+  'an uncollectible original continues to hold the dependent replacement');
+select is((select count(*) from private.claim_session_billing_adjustments_matching(1,
+  array[md5('dev532-successor-replacement')::uuid])),0::bigint,'the uncollectible original cannot reach provider dispatch');
+update public.invoices set status='disputed' where id=md5('dev532-successor-invoice')::uuid;
+select is((select reason from public.get_admin_agent_billing_credit_holds(array[md5('dev532-successor-replacement')::uuid])),
+  'The original invoice is disputed. Review Billing Adjustments before collecting the replacement charge.',
+  'a disputed original appears as held on the exact adjustment receipt');
+select is((select count(*) from private.claim_session_billing_adjustments_matching(1,
+  array[md5('dev532-successor-replacement')::uuid])),0::bigint,'the disputed original cannot reach provider dispatch');
+update public.invoices set status='paid' where id=md5('dev532-successor-invoice')::uuid;
+update public.session_billing_adjustments set source_invoice_item_id=md5('dev532-previous-original-line')::uuid,amount_cents=6100
+where id=md5('dev532-superseded-earlier-credit')::uuid;
+
 insert into public.credit_notes (invoice_id,stripe_credit_note_id,amount_cents,currency,status,source_invoice_item_id)
 values (md5('dev532-successor-invoice')::uuid,'cn_dev532_successor_credit',7100,'AUD','issued',md5('dev532-successor-line')::uuid);
 select is(public.get_session_billing_credit_dispatch(md5('dev532-successor-replacement')::uuid)#>>'{credits,0,creditNoteId}',

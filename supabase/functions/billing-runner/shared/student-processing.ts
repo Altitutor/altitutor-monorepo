@@ -214,6 +214,7 @@ export interface ProcessStudentDependencies {
   isStripeLiveKey: boolean;
   resendApiKey?: string; // Optional Resend API key for sending invoice emails
   reviewedAutomaticCharge?: {
+    proposalId: string;
     reservedDraft: Stripe.Invoice | null;
     rememberFinalization: (invoiceId: string) => Promise<void>;
     getHoldReason: () => Promise<string | null>;
@@ -507,7 +508,12 @@ export async function processStudentInvoicing(
       (await hasAnyInvoiceItemForSessions(supabase, sessionsStudentsIds));
     const generation = deferredAttempt?.generation ?? 0;
     const deferredKey = deferred && billingAdjustment ? deferredInvoiceAttemptKey(billingAdjustment.id, generation) : undefined;
-    const stripeInvoiceCreateNonce = deferredKey ?? billingAdjustment?.id ?? (hasPriorInvoiceLines ? `${timestamp}_${crypto.randomUUID()}` : undefined);
+    // Keep provider retries stable for this approval. An ordinary reopening
+    // or a fresh approval must not replay a deleted draft from an earlier one.
+    const reviewedNonce = reviewedAutomaticCharge && billingAdjustment
+      ? `${billingAdjustment.id}:reviewed:${reviewedAutomaticCharge.proposalId}` : undefined;
+    const stripeInvoiceCreateNonce = deferredKey ?? reviewedNonce ?? billingAdjustment?.id ??
+      (hasPriorInvoiceLines ? `${timestamp}_${crypto.randomUUID()}` : undefined);
 
     if (sessionsStudentsIds.length > 0) {
       // Keep the same reservation identity through partial provider success.

@@ -638,6 +638,7 @@ begin
     end if;
   end if;
   return (route - 'routeFingerprint') || jsonb_build_object('studentId',assignment.student_id,'charge',price->'charge',
+    'proposalId',adjustment.admin_agent_billing_review->'proposal',
     'prerequisiteCredits',credit_dispatch->'credits',
     'credit',adjustment.admin_agent_billing_review->'credit',
     'session',case when adjustment.kind='session_charge' then jsonb_build_object('id',session.id,
@@ -1484,6 +1485,8 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $$
       WHEN obligation.payable THEN CASE WHEN dependency.status='superseded' THEN
         'The original booking remains payable after its required credit was superseded. Review Billing Adjustments before collecting the replacement charge.'
         ELSE 'The original booking is payable again despite its earlier credit. Review Billing Adjustments before collecting the replacement charge.' END
+      WHEN live_source.invoice_status IN ('uncollectible','disputed') THEN
+        format('The original invoice is %s. Review Billing Adjustments before collecting the replacement charge.',live_source.invoice_status)
       WHEN issued.provider_credit IS NOT NULL THEN NULL
       WHEN EXISTS (
         SELECT 1 FROM public.credit_notes credit
@@ -1499,13 +1502,13 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $$
   CROSS JOIN LATERAL (select dependency.status IN ('succeeded','superseded')
     and public.session_student_is_chargeable(dependency.sessions_students_id) as payable) obligation
   LEFT JOIN LATERAL (
-    SELECT line AS item, invoice.currency
+    SELECT line AS item, invoice.currency, invoice.status AS invoice_status
     FROM public.invoice_items line
     JOIN public.invoices invoice ON invoice.id=line.invoice_id
     WHERE dependency.status IN ('succeeded','superseded') AND line.sessions_students_id=dependency.sessions_students_id
       AND line.line_kind IN ('session_charge','restoration_charge') AND NOT line.is_fee AND NOT line.is_subsidy
       AND line.amount_cents>0 AND line.deleted_at IS NULL
-      AND invoice.deleted_at IS NULL AND invoice.status IN ('draft','open','paid')
+      AND invoice.deleted_at IS NULL AND invoice.status IN ('draft','open','paid','uncollectible','disputed')
     ORDER BY line.created_at DESC, line.id DESC
     LIMIT 1
   ) live_source ON true
@@ -1516,6 +1519,7 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $$
     JOIN public.invoice_items source ON source.id=credit.source_invoice_item_id AND source.invoice_id=credit.invoice_id
     JOIN public.invoices invoice ON invoice.id=credit.invoice_id
     WHERE obligation.payable IS DISTINCT FROM true AND credit.status='issued' AND credit.voided_at IS NULL
+      AND NOT coalesce(live_source.invoice_status IN ('uncollectible','disputed'),false)
       AND source.id=coalesce((live_source.item).id,dependency.source_invoice_item_id)
       AND upper(credit.currency)=upper(coalesce(live_source.currency,dependency.currency))
       AND credit.amount_cents>=CASE

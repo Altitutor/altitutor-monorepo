@@ -51,6 +51,7 @@ interface ReviewedCreditPrerequisite {
 }
 
 interface ReviewedBillingDispatch {
+  proposalId: string;
   studentId: string;
   studentEmail: string | null;
   parentEmails: string[];
@@ -116,7 +117,8 @@ async function loadReviewedBillingDispatch(
   if (error?.code === 'PT409') throw new TerminalBillingReviewError(error.message);
   if (error) throw new Error(error.message);
   const route = data as ReviewedBillingDispatch | null;
-  if (!route || (adjustment.kind === 'session_charge' && (!route.session || !route.charge)) ||
+  if (!route || (adjustment.kind === 'session_charge' && (!route.session || !route.charge ||
+    typeof route.proposalId !== 'string' || !route.proposalId)) ||
     (adjustment.kind === 'credit_note' && !route.credit)) {
     throw new TerminalBillingReviewError('The reviewed billing adjustment is unavailable.');
   }
@@ -391,16 +393,22 @@ async function markSucceeded(supabase: SupabaseClient, adjustmentId: string, fol
   if (error) throw error;
 }
 
-async function markSuperseded(supabase: SupabaseClient, adjustmentId: string) {
+async function markSuperseded(
+  supabase: SupabaseClient,
+  adjustment: SessionBillingAdjustment,
+  reviewedDraftDeleted: boolean,
+) {
   const { error } = await supabase
     .from('session_billing_adjustments')
     .update({
       status: 'superseded',
       completed_at: new Date().toISOString(),
       last_error: 'Superseded after re-evaluating the current session obligation',
+      ...(reviewedDraftDeleted && { reviewed_stripe_invoice_id: null }),
     })
-    .eq('id', adjustmentId)
-    .eq('status', 'processing');
+    .eq('id', adjustment.id)
+    .eq('status', 'processing')
+    .eq('attempt_count', adjustment.attempt_count);
   if (error) throw error;
 }
 
@@ -967,7 +975,7 @@ export async function processSessionBillingAdjustments(
           await deleteDraftInvoice(stripe, reservedDraft.id);
           await settleInvoiceReservation(supabase, reservedDraft.id, true);
         }
-        await markSuperseded(supabase, adjustment.id);
+        await markSuperseded(supabase, adjustment, Boolean(reservedDraft));
         continue;
       }
 
@@ -1045,6 +1053,7 @@ export async function processSessionBillingAdjustments(
           subjectById: normalizedSubjectById,
           ...routing,
           reviewedAutomaticCharge: reviewed?.charge ? {
+            proposalId: reviewed.proposalId,
             reservedDraft,
             async rememberFinalization(invoiceId) {
               const claim = supabase.from('session_billing_adjustments')
