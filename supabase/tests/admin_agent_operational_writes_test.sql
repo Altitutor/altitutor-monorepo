@@ -403,6 +403,22 @@ update public.staff set availability_monday = null where last_name='New Staff';
 select is(pg_temp.decide('stale staff availability'),'failed','a change in the exact reviewed value rejects approval');
 select is((select availability_monday from public.staff where last_name='New Staff'),null::boolean,'the concurrent value remains intact');
 
+insert into public.parents(id,first_name,last_name,email,phone) values
+  (md5('dev532-ambiguous-parent-phone')::uuid,'Fictional','Ambiguous Parent','dev532.ambiguous.phone@example.test','+61491570280'),
+  (md5('dev532-ambiguous-parent-email')::uuid,'Fictional','Ambiguous Parent','dev532.ambiguous.email@example.test','+61491570281');
+select throws_ok($$select pg_temp.propose('ambiguous parent name','create_admin_parent',null,
+  '{"profile":{"first_name":"Fictional","last_name":"Ambiguous Parent"}}')$$,'PT422',
+  'Several profiles match the supplied details. Ask which existing record the operator means.',
+  'same-name Parent matches require disambiguation rather than picking the first row');
+select throws_ok($$select pg_temp.propose('conflicting parent identifiers','create_admin_parent',null,
+  '{"profile":{"first_name":"Fictional","last_name":"Ambiguous Parent","email":"dev532.ambiguous.email@example.test","phone":"+61491570280"}}')$$,'PT422',
+  'Several profiles match the supplied details. Ask which existing record the operator means.',
+  'exact email and phone that identify different profiles require disambiguation');
+select throws_ok($$select pg_temp.propose('one exact parent identifier','create_admin_parent',null,
+  '{"profile":{"first_name":"Fictional","last_name":"Ambiguous Parent","email":"dev532.ambiguous.email@example.test"}}')$$,'PT422',
+  format('A matching profile already exists. Review /parents/%s before making this change.',md5('dev532-ambiguous-parent-email')::uuid),
+  'one exact email outranks other same-name profiles');
+
 select throws_ok($$select pg_temp.propose('duplicate student','create_admin_student',null,
   '{"profile":{"first_name":"Fictional","last_name":"New Student"}}')$$,'PT422',null,'duplicate Student requires record resolution');
 select throws_ok($$select pg_temp.propose('linked identity','change_admin_student','10000000-0000-0000-0000-000000000001',
@@ -2696,23 +2712,37 @@ select ok(pg_temp.propose('distinct recurring Class','create_admin_class',null,
     from duplicate_class_recurrence))) is not null,'the first matching start and weekdays do not hide different later slots');
 
 reset role;
-insert into public.messages(id,conversation_id,direction,body,status,scheduled_at,to_number_e164)
+insert into public.messages(id,conversation_id,direction,body,status,scheduled_at,to_number_e164,created_by_staff_id,created_at)
 values ('a5320000-0000-4000-8000-000000000951','a5320000-0000-4000-8000-000000000164','OUTBOUND',
-  'Fictional ordinary scheduled text','SCHEDULED',now()-interval '1 minute','+61491570198');
+  'Fictional ordinary scheduled text','SCHEDULED',now()-interval '30 seconds','+61491570198','00000000-0000-0000-0000-000000000001',
+  now()-interval '2 minutes');
+insert into public.messages(conversation_id,direction,body,status,to_number_e164,from_number_e164,created_at)
+values ('a5320000-0000-4000-8000-000000000164','INBOUND','Fictional unread text after scheduling','RECEIVED',
+  '+61491570007','+61491570198', now()-interval '1 minute');
+delete from public.conversation_reads where conversation_id='a5320000-0000-4000-8000-000000000164';
+update public.conversations set assigned_staff_id='00000000-0000-0000-0000-000000000001'
+where id='a5320000-0000-4000-8000-000000000164';
 set local role service_role;
 set local request.jwt.claims = '{"role":"service_role"}';
 select is(public.record_scheduled_sms_status(
   'a5320000-0000-4000-8000-000000000951','SMordinaryaccepted','DELIVERED'),false,
   'a callback cannot acquire an unclaimed ordinary scheduled attempt');
+update public.messages set status='SENDING' where id='a5320000-0000-4000-8000-000000000951';
 update public.messages set status='AMBIGUOUS' where id='a5320000-0000-4000-8000-000000000951';
 select is(public.record_scheduled_sms_status(
   'a5320000-0000-4000-8000-000000000951','SMordinaryaccepted','DELIVERED'),true,
   'a signed callback can reconcile an ordinary scheduled attempt with no acknowledgement SID');
+select is((select assigned_staff_id from public.conversations where id='a5320000-0000-4000-8000-000000000164'),
+  null::uuid,'the callback clears the scheduled assignment when a newer inbound message prevents automatic read');
+update public.conversations set assigned_staff_id='00000000-0000-0000-0000-000000000001'
+where id='a5320000-0000-4000-8000-000000000164';
 select is(public.record_scheduled_sms_status(
   'a5320000-0000-4000-8000-000000000951','SMordinaryaccepted','SENDING'),true,
   'a late acknowledgement uses the same provider SID');
 select is((select status from public.messages where id='a5320000-0000-4000-8000-000000000951'),
   'DELIVERED','a late acknowledgement preserves the scheduled delivery outcome');
+select is((select assigned_staff_id from public.conversations where id='a5320000-0000-4000-8000-000000000164'),
+  '00000000-0000-0000-0000-000000000001'::uuid,'a later ordinary assignment to the same Staff member is preserved');
 reset role;
 
 insert into public.classes(id,subject_id,day_of_week,start_time,end_time,status,session_type,session_start_date,session_end_date)

@@ -4,6 +4,7 @@ alter table public.session_billing_adjustments
   add column reviewed_stripe_invoice_id text,
   add column reviewed_draft_deletion_pending boolean not null default false,
   add column reviewed_draft_hold_reason text,
+  add column reviewed_invoice_create_requested_at timestamptz,
   add column deferred_invoice_attempt jsonb;
 
 -- The worker and the review agree on which legacy fee rows are refundable.
@@ -83,7 +84,8 @@ BEGIN
     AND adjustment.status IN ('pending','retryable','processing')
     AND (adjustment.deferred_invoice_attempt ?| array['requestedAt', 'stripeInvoiceId']
       OR (adjustment.kind='session_charge' AND adjustment.admin_agent_billing_review IS NOT NULL
-        AND (adjustment.reviewed_stripe_invoice_id IS NOT NULL OR adjustment.reviewed_issued_invoice IS NOT NULL OR EXISTS (
+        AND (adjustment.reviewed_stripe_invoice_id IS NOT NULL OR adjustment.reviewed_issued_invoice IS NOT NULL
+          OR adjustment.reviewed_invoice_create_requested_at IS NOT NULL OR EXISTS (
           SELECT 1 FROM public.invoice_session_reservations reservation
           WHERE reservation.operation_id=adjustment.id AND reservation.sessions_students_id=p_sessions_students_id
             AND reservation.origin='session_runner' AND reservation.stripe_invoice_id IS NOT NULL
@@ -1621,7 +1623,8 @@ BEGIN
         ELSE 'failed'::public.session_billing_adjustment_status END,
       completed_at=clock_timestamp(),
       last_error=coalesce(v_reason,'Superseded after re-evaluating the current session obligation'),
-      reviewed_stripe_invoice_id=NULL, reviewed_draft_deletion_pending=false, reviewed_draft_hold_reason=NULL
+      reviewed_stripe_invoice_id=NULL, reviewed_draft_deletion_pending=false, reviewed_draft_hold_reason=NULL,
+      reviewed_invoice_create_requested_at=NULL
     WHERE id=p_adjustment;
   RETURN CASE WHEN v_reason IS NULL THEN 'superseded' ELSE 'failed' END;
 END;
@@ -1672,6 +1675,7 @@ BEGIN
       -- A saved provider reference can require recovery regardless of the
       -- current prerequisite. Only the collection boundary can enable payment.
       AND (adjustment.reviewed_stripe_invoice_id IS NOT NULL OR adjustment.reviewed_issued_invoice IS NOT NULL
+        OR adjustment.reviewed_invoice_create_requested_at IS NOT NULL
         OR adjustment.deferred_invoice_attempt ?| array['requestedAt', 'stripeInvoiceId']
         OR ((adjustment.depends_on_adjustment_id IS NULL OR dependency.status IN ('succeeded','superseded'))
           AND (adjustment.additional_dependency_id IS NULL OR additional_dependency.status IN ('succeeded','superseded'))

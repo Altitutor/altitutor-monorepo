@@ -31,7 +31,8 @@ declare
   current_record jsonb;
   reviewed_before jsonb;
   proposed_record jsonb;
-  duplicate_id uuid;
+  duplicate_ids uuid[];
+  phone_owner_conflict text;
   routing jsonb;
   name text;
   normalized_phone text;
@@ -91,10 +92,19 @@ begin
       if (phone_contact.student_id is not null and (target_table <> 'students' or phone_contact.student_id is distinct from p_id))
         or (phone_contact.parent_id is not null and (target_table <> 'parents' or phone_contact.parent_id is distinct from p_id))
         or (phone_contact.staff_id is not null and (target_table <> 'staff' or phone_contact.staff_id is distinct from p_id)) then
-        raise exception using message = format('This phone belongs to another profile. Review /%s/%s.',
+        phone_owner_conflict := format('This phone belongs to another profile. Review /%s/%s.',
           case when phone_contact.student_id is not null then 'students'
             when phone_contact.parent_id is not null then 'parents' else 'staff' end,
-          coalesce(phone_contact.student_id,phone_contact.parent_id,phone_contact.staff_id)), errcode='PT422';
+          coalesce(phone_contact.student_id,phone_contact.parent_id,phone_contact.staff_id));
+        -- A supplied email can identify a different profile of the same kind.
+        -- Review both exact identifiers before returning the single-phone match.
+        if fields->>'email' is null or not (
+          (target_table='students' and phone_contact.student_id is not null)
+          or (target_table='parents' and phone_contact.parent_id is not null)
+          or (target_table='staff' and phone_contact.staff_id is not null)
+        ) then
+          raise exception using message=phone_owner_conflict, errcode='PT422';
+        end if;
       end if;
       phone_effect := jsonb_build_object('contactId',phone_contact.id, 'contactType',phone_contact.contact_type,
         'effect',case when phone_contact.id is null then 'Create a Messages contact for this phone.'
@@ -146,15 +156,25 @@ begin
 
   if creating or fields ? 'email' or fields ? phone_key then
     execute format(
-      'select id from public.%I p where id is distinct from $1 and (
-        (nullif($2, '''') is not null and lower(btrim(p.email)) = lower($2))
-        or (nullif($3, '''') is not null and regexp_replace(p.%I, ''[^0-9]'', '''', ''g'') = regexp_replace($3, ''[^0-9]'', '''', ''g''))
-        or ($4 and lower(btrim(p.first_name)) = lower(btrim($5)) and lower(btrim(p.last_name)) = lower(btrim(coalesce($6, ''''))))
-      ) order by id limit 1', target_table, phone_key
-    ) into duplicate_id using p_id, proposed_record->>'email', proposed_record->>phone_key, creating,
+      'with matches as (
+        select id,case when (nullif($2, '''') is not null and lower(btrim(p.email)) = lower(btrim($2)))
+          or (nullif($3, '''') is not null and regexp_replace(p.%I, ''[^0-9]'', '''', ''g'') = regexp_replace($3, ''[^0-9]'', '''', ''g''))
+          then 0
+          when $4 and lower(btrim(p.first_name)) = lower(btrim($5))
+            and lower(btrim(p.last_name)) = lower(btrim(coalesce($6, ''''))) then 1 end strength
+        from public.%I p where id is distinct from $1
+      ) select array_agg(id order by id) from matches where strength=(select min(strength) from matches)',
+      phone_key, target_table
+    ) into duplicate_ids using p_id, proposed_record->>'email', proposed_record->>phone_key, creating,
       proposed_record->>'first_name', proposed_record->>'last_name';
-    if duplicate_id is not null then
-      raise exception using message = format('A matching profile already exists. Review /%s/%s before making this change.', target_table, duplicate_id), errcode = 'PT422';
+    if cardinality(duplicate_ids)>1 then
+      raise exception 'Several profiles match the supplied details. Ask which existing record the operator means.'
+        using errcode='PT422';
+    elsif phone_owner_conflict is not null then
+      raise exception using message=phone_owner_conflict, errcode='PT422';
+    elsif cardinality(duplicate_ids)=1 then
+      raise exception using message = format('A matching profile already exists. Review /%s/%s before making this change.',
+        target_table, duplicate_ids[1]), errcode = 'PT422';
     end if;
   end if;
 

@@ -7867,7 +7867,6 @@ export type Database = {
         Row: {
           account_sid: string | null
           admin_agent_draft_recipient: Json | null
-          admin_agent_sms_assignment_revision: number | null
           announcement_batch_id: string | null
           apple_service: string | null
           associated_message_guid: string | null
@@ -7902,6 +7901,7 @@ export type Database = {
           scheduled_at: string | null
           scheduled_dispatch_at: string | null
           sent_at: string | null
+          sms_assignment_revision: number | null
           staff_retry_provider: string | null
           staff_retry_sender_address: string | null
           staff_sms_claimed_at: string | null
@@ -7914,7 +7914,6 @@ export type Database = {
         Insert: {
           account_sid?: string | null
           admin_agent_draft_recipient?: Json | null
-          admin_agent_sms_assignment_revision?: number | null
           announcement_batch_id?: string | null
           apple_service?: string | null
           associated_message_guid?: string | null
@@ -7949,6 +7948,7 @@ export type Database = {
           scheduled_at?: string | null
           scheduled_dispatch_at?: string | null
           sent_at?: string | null
+          sms_assignment_revision?: number | null
           staff_retry_provider?: string | null
           staff_retry_sender_address?: string | null
           staff_sms_claimed_at?: string | null
@@ -7961,7 +7961,6 @@ export type Database = {
         Update: {
           account_sid?: string | null
           admin_agent_draft_recipient?: Json | null
-          admin_agent_sms_assignment_revision?: number | null
           announcement_batch_id?: string | null
           apple_service?: string | null
           associated_message_guid?: string | null
@@ -7996,6 +7995,7 @@ export type Database = {
           scheduled_at?: string | null
           scheduled_dispatch_at?: string | null
           sent_at?: string | null
+          sms_assignment_revision?: number | null
           staff_retry_provider?: string | null
           staff_retry_sender_address?: string | null
           staff_sms_claimed_at?: string | null
@@ -11982,6 +11982,7 @@ export type Database = {
           reason_note: string | null
           reviewed_draft_deletion_pending: boolean
           reviewed_draft_hold_reason: string | null
+          reviewed_invoice_create_requested_at: string | null
           reviewed_issued_invoice: Json | null
           reviewed_stripe_invoice_id: string | null
           sessions_students_id: string
@@ -12014,6 +12015,7 @@ export type Database = {
           reason_note?: string | null
           reviewed_draft_deletion_pending?: boolean
           reviewed_draft_hold_reason?: string | null
+          reviewed_invoice_create_requested_at?: string | null
           reviewed_issued_invoice?: Json | null
           reviewed_stripe_invoice_id?: string | null
           sessions_students_id: string
@@ -12046,6 +12048,7 @@ export type Database = {
           reason_note?: string | null
           reviewed_draft_deletion_pending?: boolean
           reviewed_draft_hold_reason?: string | null
+          reviewed_invoice_create_requested_at?: string | null
           reviewed_issued_invoice?: Json | null
           reviewed_stripe_invoice_id?: string | null
           sessions_students_id?: string
@@ -49110,6 +49113,7 @@ export type Database = {
           reason_note: string | null
           reviewed_draft_deletion_pending: boolean
           reviewed_draft_hold_reason: string | null
+          reviewed_invoice_create_requested_at: string | null
           reviewed_issued_invoice: Json | null
           reviewed_stripe_invoice_id: string | null
           sessions_students_id: string
@@ -49151,6 +49155,7 @@ export type Database = {
           reason_note: string | null
           reviewed_draft_deletion_pending: boolean
           reviewed_draft_hold_reason: string | null
+          reviewed_invoice_create_requested_at: string | null
           reviewed_issued_invoice: Json | null
           reviewed_stripe_invoice_id: string | null
           sessions_students_id: string

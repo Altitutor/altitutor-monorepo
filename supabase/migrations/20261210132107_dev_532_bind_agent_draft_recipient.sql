@@ -165,7 +165,7 @@ revoke all on function private.admin_agent_draft_recipient_current(jsonb,uuid,te
 
 -- Preserve a later assignment, even when the same Staff member is reassigned.
 ALTER TABLE public.conversations ADD COLUMN assignment_revision bigint NOT NULL DEFAULT 0;
-ALTER TABLE public.messages ADD COLUMN admin_agent_sms_assignment_revision bigint;
+ALTER TABLE public.messages ADD COLUMN sms_assignment_revision bigint;
 
 CREATE FUNCTION private.advance_conversation_assignment_revision()
 RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$
@@ -179,6 +179,24 @@ CREATE TRIGGER advance_conversation_assignment_revision
   BEFORE UPDATE OF assigned_staff_id ON public.conversations FOR EACH ROW
   WHEN (OLD.assigned_staff_id IS DISTINCT FROM NEW.assigned_staff_id)
   EXECUTE FUNCTION private.advance_conversation_assignment_revision();
+
+-- Ordinary scheduled Twilio delivery stores the assignment it can clear.
+CREATE FUNCTION private.capture_scheduled_sms_assignment_revision()
+RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$
+BEGIN
+  SELECT CASE WHEN c.assigned_staff_id=NEW.created_by_staff_id AND NEW.created_by_staff_id IS NOT NULL
+    THEN c.assignment_revision ELSE -1 END INTO NEW.sms_assignment_revision
+  FROM public.conversations c JOIN public.owned_numbers n ON n.id=c.owned_number_id
+  WHERE c.id=NEW.conversation_id AND n.provider='TWILIO';
+  RETURN NEW;
+END;
+$$;
+REVOKE ALL ON FUNCTION private.capture_scheduled_sms_assignment_revision() FROM PUBLIC,anon,authenticated,service_role;
+CREATE TRIGGER capture_scheduled_sms_assignment_revision
+  BEFORE UPDATE OF status ON public.messages FOR EACH ROW
+  WHEN (OLD.status='SCHEDULED' AND NEW.status='SENDING' AND NEW.scheduled_at IS NOT NULL
+    AND NEW.direction='OUTBOUND' AND NEW.admin_agent_draft_recipient IS NULL AND NEW.staff_retry_provider IS NULL)
+  EXECUTE FUNCTION private.capture_scheduled_sms_assignment_revision();
 
 CREATE OR REPLACE FUNCTION private.sync_reply_read_state()
 RETURNS trigger
@@ -217,13 +235,13 @@ BEGIN
     ORDER BY c.id
   LOOP
     PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(v_conversation_id::text, 0));
-    IF NEW.admin_agent_draft_recipient#>>'{senderRoute,provider}'='TWILIO' THEN
+    IF NEW.admin_agent_draft_recipient#>>'{senderRoute,provider}'='TWILIO' OR NEW.sms_assignment_revision IS NOT NULL THEN
       SELECT * INTO v_conversation FROM public.conversations WHERE id=v_conversation_id FOR UPDATE;
       -- Automatic read must respect the same assignment as the dispatch
       -- receipt. A sibling conversation has no assignment bound to this send.
       IF v_conversation.assigned_staff_id IS NOT NULL AND (
         v_conversation_id<>NEW.conversation_id OR
-        v_conversation.assignment_revision IS DISTINCT FROM NEW.admin_agent_sms_assignment_revision
+        v_conversation.assignment_revision IS DISTINCT FROM NEW.sms_assignment_revision
       ) THEN CONTINUE; END IF;
     END IF;
     -- A reply cannot acknowledge an inbound message that arrived after it was queued.
@@ -275,7 +293,7 @@ BEGIN
     END IF;
     UPDATE public.messages SET
       status='SENDING',status_updated_at=clock_timestamp(),
-      admin_agent_sms_assignment_revision=(SELECT c.assignment_revision FROM public.conversations c
+      sms_assignment_revision=(SELECT c.assignment_revision FROM public.conversations c
         WHERE c.id=m.conversation_id AND c.assigned_staff_id=m.created_by_staff_id)
     WHERE id=m.id;
     RETURN jsonb_build_object('dispatch',true);
@@ -603,7 +621,7 @@ BEGIN
   IF nullif(p_sid, '') IS NULL OR p_status IS NULL OR p_status NOT IN ('QUEUED', 'SENDING', 'SENT', 'DELIVERED', 'UNDELIVERED', 'FAILED') THEN
     RETURN false;
   END IF;
-  IF p_attempt='agent' THEN
+  IF p_attempt IN ('agent','scheduled') THEN
     SELECT * INTO previous FROM public.messages WHERE id=p_message_id FOR UPDATE;
   END IF;
   UPDATE public.messages m SET message_sid = p_sid,
@@ -633,11 +651,11 @@ BEGIN
         AND ((p_attempt='agent' AND m.admin_agent_draft_recipient#>>'{senderRoute,provider}'='TWILIO')
           OR (p_attempt='scheduled' AND m.scheduled_at IS NOT NULL AND m.admin_agent_draft_recipient IS NULL))));
   recorded := FOUND;
-  IF recorded AND p_attempt='agent' AND previous.message_sid IS NULL
-      AND previous.admin_agent_sms_assignment_revision IS NOT NULL THEN
+  IF recorded AND p_attempt IN ('agent','scheduled') AND previous.message_sid IS NULL
+      AND previous.sms_assignment_revision IS NOT NULL THEN
     UPDATE public.conversations SET assigned_staff_id=NULL
     WHERE id=previous.conversation_id AND assigned_staff_id=previous.created_by_staff_id
-      AND assignment_revision=previous.admin_agent_sms_assignment_revision;
+      AND assignment_revision=previous.sms_assignment_revision;
   END IF;
   RETURN recorded;
 END;

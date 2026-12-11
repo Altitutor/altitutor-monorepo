@@ -150,6 +150,10 @@ export async function recoverDeferredInvoice(
   return { draft: null, followUp, collectionNeedsReview: invoice.status === 'uncollectible' };
 }
 
+export function reviewedInvoiceAttemptKey(adjustmentId: string, proposalId: string) {
+  return `${adjustmentId}:reviewed:${proposalId}`;
+}
+
 export interface ProcessStudentDependencies {
   supabase: SupabaseClient;
   stripe: Stripe;
@@ -217,6 +221,7 @@ export interface ProcessStudentDependencies {
   reviewedAutomaticCharge?: {
     proposalId: string;
     reservedDraft: Stripe.Invoice | null;
+    rememberCreation: () => Promise<void>;
     rememberFinalization: (invoiceId: string) => Promise<void>;
     getHoldReason: () => Promise<string | null>;
   };
@@ -512,7 +517,7 @@ export async function processStudentInvoicing(
     // Keep provider retries stable for this approval. An ordinary reopening
     // or a fresh approval must not replay a deleted draft from an earlier one.
     const reviewedNonce = reviewedAutomaticCharge && billingAdjustment
-      ? `${billingAdjustment.id}:reviewed:${reviewedAutomaticCharge.proposalId}` : undefined;
+      ? reviewedInvoiceAttemptKey(billingAdjustment.id, reviewedAutomaticCharge.proposalId) : undefined;
     const stripeInvoiceCreateNonce = deferredKey ?? reviewedNonce ?? billingAdjustment?.id ??
       (hasPriorInvoiceLines ? `${timestamp}_${crypto.randomUUID()}` : undefined);
 
@@ -810,7 +815,10 @@ export async function processStudentInvoicing(
     } else {
       // Create invoice with automatic collection
       try {
-        // Create draft invoice (no pending items sweep)
+        // Record the reviewed request before opening a provider draft.
+        if (reviewedAutomaticCharge && !reviewedAutomaticCharge.reservedDraft) {
+          await reviewedAutomaticCharge.rememberCreation();
+        }
         const draftInvoice = reviewedAutomaticCharge?.reservedDraft ?? deferred?.reservedDraft ?? await createDraftChargeAutomaticallyInvoice(
           stripe,
           billing.stripe_customer_id!,
@@ -822,7 +830,7 @@ export async function processStudentInvoicing(
           timestamp,
           sessionsStudentsIds,
           stripeInvoiceCreateNonce,
-          deferredKey,
+          deferredKey ?? reviewedNonce,
         );
 
         await recordStripeInvoice(draftInvoice.id);
@@ -1058,7 +1066,7 @@ export async function processStudentInvoicing(
       try {
         // Both Stripe draft creation paths have automatic advancement disabled.
         // A failed creation that never returned an ID cannot be collected by this worker.
-        let canRelease = reservationCanRelease || (!deferred && !reservedStripeInvoiceId);
+        let canRelease = reservationCanRelease || (!deferred && !reviewedAutomaticCharge && !reservedStripeInvoiceId);
         if (!canRelease && !deferred && reservedStripeInvoiceId) {
           try {
             const providerInvoice = await stripe.invoices.retrieve(reservedStripeInvoiceId);

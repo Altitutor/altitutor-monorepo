@@ -212,6 +212,7 @@ const studentAbsenceSessions = z.array(z.object({
 const reviewedIssuedInvoice = z.object({
   stripeInvoiceId: z.string(), matchesApproval: z.boolean(), collectionUncollectible: z.boolean().optional(),
   collectionHeld: z.boolean().optional(),
+  collectionHoldReason: z.string().optional(),
 });
 
 const skillCitation = z.object({ id: z.guid(), title: z.string(), revision: z.int(), documentId: z.guid() });
@@ -389,7 +390,8 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
                 : providerInvoice?.matchesApproval === false ? 'Charge issued. Needs reconciliation.'
                   : voided ? 'Invoice voided. Review billing.'
                     : uncollectible ? 'Invoice issued. Collection needs reconciliation.'
-                      : providerInvoice?.collectionHeld ? 'Invoice issued. Automatic collection held for review.'
+                      : providerInvoice?.collectionHeld ? 'Invoice issued. ' +
+                        (providerInvoice.collectionHoldReason ?? 'Automatic collection held for review.')
                         : issuedDespiteCredit ? 'Invoice issued. A required credit needs reconciliation.'
                         : state === 'succeeded' ? (adjustment?.last_error ? 'Processed. Review invoice notification.'
                           : collectionStatus === 'open' ? 'Invoice issued. Payment pending.'

@@ -412,8 +412,8 @@ serveWithSentry("send-message", async (req: Request, sentry) => {
       }
     }
 
-    // Agent SMS acknowledgements and signed callbacks own assignment cleanup.
-    if (wonDispatch && data.message.scheduled_at && reviewedProvider !== "TWILIO" && data.message.created_by_staff_id) {
+    // Twilio acknowledgements and signed callbacks share assignment cleanup.
+    if (wonDispatch && data.message.scheduled_at && provider !== "TWILIO" && data.message.created_by_staff_id) {
       const { error } = await supabase.from("conversations")
         .update({ assigned_staff_id: null })
         .eq("id", data.conversation.id)
