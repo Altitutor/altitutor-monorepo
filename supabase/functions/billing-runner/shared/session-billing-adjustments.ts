@@ -166,9 +166,7 @@ async function completeReviewedAutomaticCharge(
     line.metadata?.student_id === reviewed.student && line.metadata?.session_id === reviewed.price.session.id);
   const [line] = matching;
   const itemId = typeof line?.invoice_item === 'string' ? line.invoice_item : line?.invoice_item?.id;
-  if (!['open', 'paid', 'uncollectible'].includes(invoice.status ?? '')) {
-    throw new TerminalBillingReviewError('The previously issued invoice requires reconciliation.');
-  }
+  const canReconcileLine = ['open', 'paid', 'uncollectible'].includes(invoice.status ?? '');
   const confirmedLine = customerId === reviewed.customerId && matching.length === 1 && itemId && line;
 
   const configuredCard = typeof invoice.default_payment_method === 'string'
@@ -176,7 +174,8 @@ async function completeReviewedAutomaticCharge(
   const payment = typeof invoice.payment_intent === 'object' ? invoice.payment_intent?.payment_method : null;
   const collectedCard = typeof payment === 'string' ? payment : payment?.id;
   const { amountCents, currency } = reviewed.price.charge;
-  const matchesApproval = Boolean(confirmedLine && adjustment.reviewed_issued_invoice?.matchesApproval !== false &&
+  const matchesApproval = Boolean(canReconcileLine && confirmedLine &&
+    adjustment.reviewed_issued_invoice?.matchesApproval !== false &&
     invoice.collection_method === 'charge_automatically' &&
     configuredCard === reviewed.paymentMethodId && Boolean(configuredCard) &&
     (!collectedCard || collectedCard === configuredCard) &&
@@ -194,6 +193,9 @@ async function completeReviewedAutomaticCharge(
     .select('id').maybeSingle();
   if (verdictError) throw verdictError;
   if (!recorded) throw new Error('The invoice review lost its processing claim.');
+  if (!canReconcileLine) {
+    throw new TerminalBillingReviewError('The previously issued invoice requires reconciliation. Review its saved provider reference.');
+  }
   if (!confirmedLine) {
     throw new TerminalBillingReviewError('The issued Stripe invoice has no unambiguous approved line. Review its saved provider reference.');
   }

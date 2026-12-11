@@ -695,6 +695,25 @@ describe('durable session credit retries', () => {
     expect(state.reconciliationEnqueues).toBe(1);
   });
 
+  it('retains the provider reference when a finalized invoice is voided before lost-response recovery', async () => {
+    const { state, run, useReviewedAutomaticCharge } = retryFixture();
+    useReviewedAutomaticCharge();
+    state.loseFinalizationResponse = true;
+    expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+    expect(state.adjustment.status).toBe('retryable');
+    expect(state.chargeRef).toBe('in_synthetic_charge');
+    state.providerCharge!.status = 'void';
+
+    expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+    state.chargeRef = null;
+    expect(state.adjustment.status).toBe('failed');
+    expect(state.adjustment.reviewed_issued_invoice).toEqual({
+      stripeInvoiceId: 'in_synthetic_charge', matchesApproval: false,
+    });
+    expect(state.chargeLines).toHaveLength(0);
+    expect(state.finalizations).toBe(1);
+  });
+
   it('recovers the issued invoice after a completion failure and reservation settlement', async () => {
     const { state, run, useReviewedAutomaticCharge } = retryFixture();
     useReviewedAutomaticCharge();

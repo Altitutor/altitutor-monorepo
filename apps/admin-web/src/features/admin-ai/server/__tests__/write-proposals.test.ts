@@ -77,6 +77,46 @@ it('shows an issued credit while its notification needs reconciliation', async (
   }]);
 });
 
+const failedCreditId = 'a5320000-0000-4000-8000-000000000061';
+
+it.each([
+  ['credit reversal', { kind: 'credit_note', status: 'succeeded', voidedCredit: true },
+    'Credit voided. Review billing.', '/invoices/', 'Open invoice'],
+  ['failed original credit', { kind: 'session_charge', status: 'pending', depends_on_adjustment_id: failedCreditId },
+    'Held. A required billing adjustment needs reconciliation.', '/billing/adjustments', 'Open Billing Adjustments'],
+  ['failed former replacement credit', { kind: 'session_charge', status: 'retryable', additional_dependency_id: failedCreditId },
+    'Held. A required billing adjustment needs reconciliation.', '/billing/adjustments', 'Open Billing Adjustments'],
+] as const)('shows reconciliation for %s in the saved absence receipt', async (_scenario, row, status, href, linkText) => {
+  const id = 'a5320000-0000-4000-8000-000000000060';
+  const invoice = 'a5320000-0000-4000-8000-000000000062';
+  const data = [{
+    id, message_id: 'assistant-message', tool_name: 'log_admin_student_absence', state: 'applied',
+    expires_at: new Date().toISOString(), properties: {}, previous_values: {},
+    domain_result: { billingAdjustmentIds: [id] }, skill_revision_ids: [],
+  }];
+  const billing = [{
+    id, ...row,
+    ...('voidedCredit' in row && {
+      issued_credits: [{ invoice_id: invoice, status: 'void', voided_at: new Date().toISOString() }],
+    }),
+  }];
+  const client = {
+    from: (table: string) => ({
+      select: () => table === 'session_billing_adjustments'
+        ? { in: async (_key: string, ids: string[]) => ({
+          data: ids.includes(failedCreditId) ? [{ id: failedCreditId, status: 'failed' }] : billing,
+        }) }
+        : { eq: () => ({ order: () => ({ limit: async () => ({ data }) }) }) },
+    }),
+  } as unknown as Parameters<typeof getAgentWriteProposals>[0];
+  const [proposal] = await getAgentWriteProposals(client, id);
+  expect(proposal.receipt).toBe('Saved. Billing requires reconciliation.');
+  expect(proposal.billingAdjustments).toEqual([{
+    id, label: row.kind.replace('_', ' '), status,
+    href: href === '/invoices/' ? href + invoice : href, linkText, needsReview: true,
+  }]);
+});
+
 it('shows precise Session times and distinguishes repeated local clocks', async () => {
   const id = 'a5320000-0000-4000-8000-000000000063';
   const data = [{

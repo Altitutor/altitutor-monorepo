@@ -821,6 +821,15 @@ begin
 
   if ending then
     select * into enrolment from public.classes_students
+      where id = (p_properties->>'enrolment_id')::uuid and class_id = class.id and student_id = student.id
+      for update;
+    if enrolment.unenrolled_at is not null then
+      raise exception using message = format(
+        'This enrolment has an end recorded for %s Adelaide time. Review the existing enrolment or its correction in /classes/%s.',
+        to_char(enrolment.unenrolled_at at time zone 'Australia/Adelaide', 'FMDD Mon YYYY HH24:MI'), class.id
+      ), errcode = 'PT422';
+    end if;
+    select * into enrolment from public.classes_students
       where class_id = class.id and student_id = student.id and (unenrolled_at is null or unenrolled_at > now())
       order by enrolled_at desc limit 1 for update;
     if not found or enrolment.id is distinct from (p_properties->>'enrolment_id')::uuid or enrolment.unenrolled_at is not null then
@@ -1017,7 +1026,14 @@ begin
       raise exception 'An inactive or cancelled Session cannot be changed.' using errcode = 'PT422';
     end if;
     if assignment.planned_absence or assignment.is_swapped then
-      raise exception using message = format('For an existing absence or swap, use Staff in Session Details at /sessions/%s.', session.id), errcode = 'PT422';
+      select st.* into replacement from public.sessions_staff other
+        join public.staff st on st.id = other.staff_id where other.id = assignment.swapped_sessions_staff_id;
+      raise exception using message = format(
+        'A Staff absence is recorded.%s For an existing absence or swap, use Staff in Session Details at /sessions/%s.',
+        case when replacement.id is null then '' else
+          format(' The recorded replacement is %s at /staff/%s.', concat_ws(' ', replacement.first_name, replacement.last_name), replacement.id)
+        end, session.id
+      ), errcode = 'PT422';
     end if;
     perform 1 from public.tutor_logs where session_id = session.id order by id for update;
     if exists (
@@ -1085,6 +1101,9 @@ declare
   replacement_attendance jsonb;
   replacement_is_chargeable boolean;
   billable boolean;
+  existing_treatment text;
+  saved_replacement uuid;
+  saved_billing text;
   entries jsonb := '[]';
 begin
   if jsonb_typeof(p_properties->'operations') is distinct from 'array'
@@ -1112,7 +1131,28 @@ begin
       raise exception 'An inactive or cancelled Session cannot be changed.' using errcode = 'PT422';
     end if;
     if assignment.planned_absence or assignment.is_rescheduled then
-      raise exception using message = format('Use Manage absence in Session Details at /sessions/%s to review or correct the existing absence.', source.id), errcode = 'PT422';
+      existing_treatment := public.derive_session_absence_billing_treatment(assignment.planned_absence,
+        assignment.is_credited, assignment.is_rescheduled, assignment.absence_billing_treatment);
+      select a.session_id into saved_replacement from public.sessions_students a
+        where a.id = assignment.rescheduled_sessions_students_id;
+      select string_agg(outcome.description, ' ' order by outcome.position) into saved_billing from (
+        (select 1 as position, format('Invoice status: %s at /invoices/%s.', i.status, i.id) as description
+          from public.invoice_items line join public.invoices i on i.id = line.invoice_id
+          where line.sessions_students_id = assignment.id and line.line_kind in ('session_charge','restoration_charge')
+            and line.deleted_at is null and i.deleted_at is null
+          order by line.created_at desc, line.id desc limit 1)
+        union all
+        (select 2 as position, format('Latest adjustment: %s (%s).', replace(a.kind::text,'_',' '), a.status)
+          from public.session_billing_adjustments a where a.sessions_students_id = assignment.id
+          order by a.created_at desc, a.id desc limit 1)
+      ) outcome;
+      raise exception using message = format(
+        'A Student absence is recorded. %s%s%s Use Manage absence in Session Details at /sessions/%s to review or correct the existing absence.',
+        case existing_treatment when 'charge' then 'The original charge was kept.'
+          when 'credit' then 'The original charge was waived or requested for credit.' else 'The original billing decision is unavailable.' end,
+        case when saved_replacement is null then '' else format(' The recorded replacement is at /sessions/%s.', saved_replacement) end,
+        case when saved_billing is null then '' else ' ' || saved_billing end, source.id
+      ), errcode = 'PT422';
     end if;
     treatment := operation->>'billing_treatment';
     if coalesce(treatment, '') not in ('charge', 'credit') then

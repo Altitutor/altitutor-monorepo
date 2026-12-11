@@ -61,7 +61,7 @@ const worksheet = z.object({
 export function adminChatFilesReads(client: NonNullable<Awaited<ReturnType<typeof getAdminAiClient>>>): ToolSet {
   return {
     find_admin_files_item: tool({
-      description: 'Find an authorised Files folder, native Workbook or native Database by name. Includes retired matches for manual review. Follow nextOffset to see more.',
+      description: 'Find an authorised live Files folder, native Workbook or native Database by name. For missing folders, check Deleted Records. Follow nextOffset to see more.',
       inputSchema: filesSearch,
       async execute({ kind, query, offset }) {
         const items = kind === 'folder'
@@ -70,7 +70,13 @@ export function adminChatFilesReads(client: NonNullable<Awaited<ReturnType<typeo
         const matches = query ? items.ilike('name', '%' + query.replace(/[%_\\]/g, '\\$&') + '%') : items;
         const { data, error } = await matches.order('name').order('id').range(offset, offset + 20);
         if (error) return { error: 'Could not search Files.' };
-        return { items: data.slice(0, 20).map((item) => ({ ...item, kind })), nextOffset: data.length > 20 ? offset + 20 : null };
+        return {
+          items: data.slice(0, 20).map((item) => ({ ...item, kind })),
+          nextOffset: data.length > 20 ? offset + 20 : null,
+          ...(kind === 'folder' && offset === 0 && query && !data.length && {
+            manualReview: { title: 'Check Deleted Records', href: '/settings/deleted-records?kind=folder' },
+          }),
+        };
       },
     }),
     read_admin_database: tool({

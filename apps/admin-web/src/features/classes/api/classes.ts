@@ -63,7 +63,6 @@ export const classesApi = {
       .from('sessions')
       .select('*')
       .in('class_id', classIds)
-      .eq('status', 'ACTIVE')
       .is('deleted_at', null)
       .is('calendar_tombstone_until', null)
       .gte('start_at', from)

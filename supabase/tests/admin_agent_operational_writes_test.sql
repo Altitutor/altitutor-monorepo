@@ -91,6 +91,15 @@ select is((select is_credited from public.sessions_students where id=(select id 
   'the assignment does not receive the legacy credit flag');
 select is((select count(*) from public.session_billing_adjustments where sessions_students_id=(select id from keep_charge_fixture)),0::bigint,
   'no invoice adjustment is queued by the handoff');
+select throws_ok(
+  format('select pg_temp.propose(%L,%L,%L,%L)', 'correct recorded absence','log_admin_student_absence',
+    '10000000-0000-0000-0000-000000000010',
+    jsonb_build_object('notice','extended','operations',jsonb_build_array(jsonb_build_object(
+      'original_sessions_students_id',(select id from keep_charge_fixture),'billing_treatment','credit')))),
+  'PT422','A Student absence is recorded. The original charge was kept. Invoice status: open at /invoices/a5320000-0000-4000-8000-000000000006. Use Manage absence in Session Details at /sessions/a5320000-0000-4000-8000-000000000002 to review or correct the existing absence.',
+  'a correction reports the saved absence decision, current invoice and native link');
+select is((select count(*) from public.admin_agent_write_proposals where thread_id=md5('correct recorded absence')::uuid),
+  0::bigint,'the correction handoff creates no proposal');
 update public.sessions_students set was_trial=true where id=(select id from keep_charge_fixture);
 select throws_ok($$select pg_temp.propose('keep-charge historical trial','unenrol_admin_student',
   '20000000-0000-0000-0000-000000000001',jsonb_build_object('student_id','10000000-0000-0000-0000-000000000010',
@@ -2106,6 +2115,14 @@ select ok(domain_result->'supersededBillingAdjustmentIds' ? a.id::text and not (
   and a.status='superseded','save the superseded charge in the receipt without scheduling it again')
 from public.admin_agent_write_proposals p cross join public.session_billing_adjustments a
 where p.thread_id=md5('end enrolment supersedes pending charge')::uuid and a.sessions_students_id='a5320000-0000-4000-8000-000000000175';
+select throws_ok($$select pg_temp.propose('correct recorded end','unenrol_admin_student','a5320000-0000-4000-8000-000000000160',
+  jsonb_build_object('student_id','10000000-0000-0000-0000-000000000010','enrolment_id','a5320000-0000-4000-8000-000000000173',
+    'effective_date',(now() at time zone 'Australia/Adelaide')::date+2,'reason','Fictional correction'))$$,
+  'PT422',format('This enrolment has an end recorded for %s Adelaide time. Review the existing enrolment or its correction in /classes/a5320000-0000-4000-8000-000000000160.',
+    to_char((now() at time zone 'Australia/Adelaide')::date+1,'FMDD Mon YYYY HH24:MI')),
+  'an enrolment correction reports the saved end and Class link before any proposal');
+select is((select count(*) from public.admin_agent_write_proposals where thread_id=md5('correct recorded end')::uuid),
+  0::bigint,'the enrolment correction handoff creates no proposal');
 
 reset role;
 insert into public.sessions(id,type,subject_id,start_at,end_at,status)

@@ -62,6 +62,7 @@ it('requires the exact current explicitly named skill before preparing an action
   expect(title).toBe('Weekend Roster');
   expect(namedPublishedProcedures('Read the approved skill “Weekend Roster” and create a Staff record.')).toEqual([title]);
   expect(namedPublishedProcedures('Use the published procedure Weekend Roster')).toEqual([title]);
+  expect(namedPublishedProcedures('Use the published staff procedure “Weekend Roster” before adding Class Staff.')).toEqual([title]);
   expect(namedPublishedProcedures('Read the published procedure document and create a Staff record.')).toEqual([]);
   expect(namedPublishedProcedures('Use the published procedure Weekend Roster and the published Morning Roster skill.'))
     .toEqual(['Morning Roster', title]);
@@ -69,6 +70,8 @@ it('requires the exact current explicitly named skill before preparing an action
     .toEqual([title, 'Morning Roster']);
   expect(hasAmbiguousPublishedProcedureList('Use published skills Weekend Roster and Morning Roster.')).toBe(true);
   expect(hasAmbiguousPublishedProcedureList('Use published skills “Weekend Roster” and “Morning Roster”.')).toBe(false);
+  expect(hasAmbiguousPublishedProcedureList('Use the published procedures “Billing A”, “Billing B” and Billing C before logging the absence.')).toBe(true);
+  expect(hasAmbiguousPublishedProcedureList('Use the published procedure “Weekend Roster” and then update the Class.')).toBe(false);
   expect(hasAmbiguousPublishedProcedureList('Use published skills for Staff rostering.')).toBe(false);
   expect(namedPublishedProcedures('Use the published procedures “Billing A”, “Billing B”, and “Billing C” before updating.'))
     .toEqual(['Billing A', 'Billing B', 'Billing C']);

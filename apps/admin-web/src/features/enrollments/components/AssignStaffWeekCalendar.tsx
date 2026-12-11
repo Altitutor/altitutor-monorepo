@@ -83,14 +83,14 @@ export function AssignStaffWeekCalendar({
   const allSessions = useMemo(() => {
     const existing = (data?.sessions as Tables<'sessions'>[] | undefined) ?? [];
     const sessions = existing.map((session) => ({ ...session, isPotential: false }));
-    if (context === 'staff' && assignmentDate) {
+    if (assignmentDate) {
       const existingIds = new Set(existing.map((session) => session.id));
       for (const session of upcomingSessions) {
         if (!session.start_at || existingIds.has(session.id)) continue;
         const start = new Date(session.start_at);
         const date = adelaideCalendarDate(start);
         if (date >= rangeStartStr && date <= rangeEndStr && isInStaffingPreview(start, assignmentDate, now)) {
-          sessions.push({ ...session, isPotential: true });
+          sessions.push({ ...session, isPotential: context === 'staff' });
         }
       }
     }
