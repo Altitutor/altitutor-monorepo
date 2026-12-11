@@ -82,6 +82,7 @@ interface SessionBillingAdjustment {
   depends_on_adjustment_id?: string | null;
   additional_dependency_id?: string | null;
   reviewed_stripe_invoice_id?: string | null;
+  reviewed_draft_deletion_pending?: boolean;
   deferred_invoice_attempt?: DeferredInvoiceAttempt | null;
   reviewed_issued_invoice?: {
     stripeInvoiceId: string;
@@ -145,6 +146,31 @@ async function verifyCreditPrerequisites(
     if (credit.id !== expected.creditNoteId || credit.status !== 'issued' || invoiceId !== expected.invoiceId ||
       credit.amount !== expected.amountCents || credit.currency.toLowerCase() !== expected.currency) {
       throw new TerminalBillingReviewError(mismatch);
+    }
+    const invoice = await stripe.invoices.retrieve(expected.invoiceId, { expand: ['charge'] }).catch((error: unknown) => {
+      if (error instanceof Stripe.errors.StripeInvalidRequestError && error.code === 'resource_missing') {
+        throw new TerminalBillingReviewError(mismatch);
+      }
+      throw error;
+    });
+    const review = 'Review Billing Adjustments before collecting the replacement charge.';
+    if (invoice.id !== expected.invoiceId || invoice.currency.toLowerCase() !== expected.currency ||
+      (invoice.status !== 'open' && invoice.status !== 'paid')) {
+      throw new TerminalBillingReviewError(
+        invoice.status === 'uncollectible' ? 'The original Stripe invoice is uncollectible. ' + review : mismatch,
+      );
+    }
+    const charge = typeof invoice.charge === 'string' ? await stripe.charges.retrieve(invoice.charge) : invoice.charge;
+    if (charge?.disputed) {
+      // Stripe marks historical disputes on the charge. A win restores paid
+      // status in the native webhook workflow, so verify each dispute outcome.
+      let confirmedWin = false;
+      const hold = 'The original Stripe payment is disputed. ' + review;
+      for await (const dispute of stripe.disputes.list({ charge: charge.id, limit: 100 })) {
+        if (dispute.status !== 'won') throw new TerminalBillingReviewError(hold);
+        confirmedWin = true;
+      }
+      if (!confirmedWin) throw new TerminalBillingReviewError(hold);
     }
   }
   // Webhook or payment state can change while the provider evidence loads.
@@ -210,6 +236,7 @@ async function readReservedReviewedInvoice(
       return await retrieveInvoiceWithLines(stripe, reviewedInvoiceId, ['payment_intent']);
     } catch (error) {
       if (error instanceof Stripe.errors.StripeInvalidRequestError && error.code === 'resource_missing') {
+        if (adjustment.reviewed_draft_deletion_pending && !adjustment.reviewed_issued_invoice) return null;
         throw new TerminalBillingReviewError('The original Stripe invoice is unavailable. Review its saved provider reference.');
       }
       throw error;
@@ -279,8 +306,10 @@ async function completeReviewedAutomaticCharge(
   let evidence = reviewedAutomaticInvoiceEvidence(adjustment, invoice);
   const paused = () => invoice.status === 'open' && invoice.auto_advance === false && !invoice.attempted;
   const collectionMarker = 'admin_agent_collection_adjustment_id';
-  let collectionHold = adjustment.reviewed_issued_invoice?.collectionHeld
-    ? 'The finalized invoice needs review before automatic collection.' : null;
+  let collectionHold = adjustment.reviewed_draft_deletion_pending
+    ? 'The reviewed draft finalized while its deletion was pending. Reconcile the saved invoice.'
+    : adjustment.reviewed_issued_invoice?.collectionHeld
+      ? 'The finalized invoice needs review before automatic collection.' : null;
   if (paused() && !collectionHold) {
     invoice = await retrieveInvoiceWithLines(stripe, invoice.id, ['payment_intent']);
     evidence = reviewedAutomaticInvoiceEvidence(adjustment, invoice);
@@ -320,7 +349,7 @@ async function completeReviewedAutomaticCharge(
     .update({ reviewed_issued_invoice: {
       stripeInvoiceId: invoice.id, matchesApproval, ...(uncollectible && { collectionUncollectible: true }),
       ...(collectionHold && { collectionHeld: true }),
-    } })
+    }, reviewed_draft_deletion_pending: false })
     .eq('id', adjustment.id).eq('status', 'processing').eq('attempt_count', adjustment.attempt_count)
     .select('id').maybeSingle();
   if (verdictError) throw verdictError;
@@ -404,12 +433,33 @@ async function markSuperseded(
       status: 'superseded',
       completed_at: new Date().toISOString(),
       last_error: 'Superseded after re-evaluating the current session obligation',
-      ...(reviewedDraftDeleted && { reviewed_stripe_invoice_id: null }),
+      ...(reviewedDraftDeleted && { reviewed_stripe_invoice_id: null, reviewed_draft_deletion_pending: false }),
     })
     .eq('id', adjustment.id)
     .eq('status', 'processing')
     .eq('attempt_count', adjustment.attempt_count);
   if (error) throw error;
+}
+
+async function discardSupersededReviewedDraft(
+  supabase: SupabaseClient,
+  stripe: Stripe,
+  adjustment: SessionBillingAdjustment,
+  draft: Stripe.Invoice | null,
+) {
+  const invoiceId = draft?.id ?? adjustment.reviewed_stripe_invoice_id;
+  if (!invoiceId) throw new TerminalBillingReviewError('The reviewed draft deletion has no provider reference.');
+  if (!adjustment.reviewed_draft_deletion_pending) {
+    const { data, error } = await supabase.from('session_billing_adjustments')
+      .update({ reviewed_stripe_invoice_id: invoiceId, reviewed_draft_deletion_pending: true })
+      .eq('id', adjustment.id).eq('status', 'processing').eq('attempt_count', adjustment.attempt_count)
+      .select('id').maybeSingle();
+    if (error) throw error;
+    if (!data) throw new Error('The reviewed draft lost its processing claim.');
+  }
+  if (draft) await deleteDraftInvoice(stripe, invoiceId);
+  await settleInvoiceReservation(supabase, invoiceId, true);
+  await markSuperseded(supabase, adjustment, true);
 }
 
 async function revalidateAdjustment(
@@ -939,6 +989,10 @@ export async function processSessionBillingAdjustments(
       }
       if (adjustment.admin_agent_billing_review && adjustment.kind === 'session_charge') {
         const reservedInvoice = await readReservedReviewedInvoice(supabase, stripe, adjustment);
+        if (adjustment.reviewed_draft_deletion_pending && (!reservedInvoice || reservedInvoice.status === 'draft')) {
+          await discardSupersededReviewedDraft(supabase, stripe, adjustment, reservedInvoice);
+          continue;
+        }
         if (reservedInvoice?.status === 'draft' && !adjustment.reviewed_issued_invoice) reservedDraft = reservedInvoice;
         else if (reservedInvoice) {
           if (await completeReviewedAutomaticCharge(supabase, stripe, adjustment, reservedInvoice)) result.succeeded += 1;
@@ -971,11 +1025,8 @@ export async function processSessionBillingAdjustments(
       if (!(adjustment.kind === 'credit_note' && adjustment.stripe_credit_note_command) &&
         !(await revalidateAdjustment(supabase, adjustment))) {
         await discardDeferredDraft();
-        if (reservedDraft) {
-          await deleteDraftInvoice(stripe, reservedDraft.id);
-          await settleInvoiceReservation(supabase, reservedDraft.id, true);
-        }
-        await markSuperseded(supabase, adjustment, Boolean(reservedDraft));
+        if (reservedDraft) await discardSupersededReviewedDraft(supabase, stripe, adjustment, reservedDraft);
+        else await markSuperseded(supabase, adjustment, false);
         continue;
       }
 

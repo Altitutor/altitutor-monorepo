@@ -292,6 +292,7 @@ it.each([
 it.each([
   { invoiceStatus: 'uncollectible', message: 'Invoice issued. Collection needs reconciliation.' },
   { invoiceStatus: 'void', message: 'Invoice voided. Review billing.' },
+  { invoiceStatus: 'disputed', message: 'Invoice disputed. Review billing.' },
 ])('shows current collection after a processed adjustment becomes $invoiceStatus', async ({ invoiceStatus, message }) => {
   const id = 'a5320000-0000-4000-8000-000000000060';
   const invoice = 'a5320000-0000-4000-8000-000000000062';

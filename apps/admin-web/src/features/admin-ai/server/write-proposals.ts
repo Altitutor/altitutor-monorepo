@@ -360,10 +360,11 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
       const collectionStatus = issuedCharge?.invoice?.status;
       const uncollectible = collectionStatus === 'uncollectible' || (!collectionStatus && providerInvoice?.collectionUncollectible);
       const voided = collectionStatus === 'void';
+      const disputed = collectionStatus === 'disputed';
       const creditHold = creditHoldByAdjustment.get(id);
       const issuedDespiteCredit = Boolean(creditHold && issuedCharge);
       const needsReview = providerInvoice?.matchesApproval === false || providerInvoice?.collectionHeld === true ||
-        uncollectible || voided || voidedCredit ||
+        uncollectible || voided || disputed || voidedCredit ||
         Boolean(creditHold) || (state === 'failed' && Boolean(adjustment?.admin_agent_billing_review ||
           adjustment?.deferred_invoice_attempt || adjustment?.depends_on_adjustment_id || adjustment?.additional_dependency_id));
       billingStates.push(needsReview ? 'failed' : state);
@@ -379,19 +380,20 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
         : voidedCredit ? 'Credit voided. Review billing.'
           : issuedCredit && state !== 'succeeded' ? 'Credit issued. Review invoice notification.'
             : providerInvoiceId && !invoiceId && needsReview ? 'Provider invoice ' + providerInvoiceId + ' needs reconciliation.'
-              : providerInvoice?.matchesApproval === false ? 'Charge issued. Needs reconciliation.'
-                : voided ? 'Invoice voided. Review billing.'
-                  : uncollectible ? 'Invoice issued. Collection needs reconciliation.'
-                    : providerInvoice?.collectionHeld ? 'Invoice issued. Automatic collection held for review.'
-                      : issuedDespiteCredit ? 'Invoice issued. A required credit needs reconciliation.'
-                      : state === 'succeeded' ? (adjustment?.last_error ? 'Processed. Review invoice notification.'
-                        : collectionStatus === 'open' ? 'Invoice issued. Payment pending.'
-                          : collectionStatus === 'paid' ? 'Processed. Invoice paid.' : 'Processed')
-                        : billingEmailUnavailable ? 'Held. The existing customer invoice email needs review.'
-                          : state === 'failed' ? (issuedCharge ? 'Charge issued. Needs reconciliation.' : 'Needs reconciliation')
-                            : state === 'superseded' ? 'No longer required'
-                              : state === 'processing' ? 'Processing'
-                                : state ? 'Queued' : 'Status unavailable';
+              : disputed ? 'Invoice disputed. Review billing.'
+                : providerInvoice?.matchesApproval === false ? 'Charge issued. Needs reconciliation.'
+                  : voided ? 'Invoice voided. Review billing.'
+                    : uncollectible ? 'Invoice issued. Collection needs reconciliation.'
+                      : providerInvoice?.collectionHeld ? 'Invoice issued. Automatic collection held for review.'
+                        : issuedDespiteCredit ? 'Invoice issued. A required credit needs reconciliation.'
+                        : state === 'succeeded' ? (adjustment?.last_error ? 'Processed. Review invoice notification.'
+                          : collectionStatus === 'open' ? 'Invoice issued. Payment pending.'
+                            : collectionStatus === 'paid' ? 'Processed. Invoice paid.' : 'Processed')
+                          : billingEmailUnavailable ? 'Held. The existing customer invoice email needs review.'
+                            : state === 'failed' ? (issuedCharge ? 'Charge issued. Needs reconciliation.' : 'Needs reconciliation')
+                              : state === 'superseded' ? 'No longer required'
+                                : state === 'processing' ? 'Processing'
+                                  : state ? 'Queued' : 'Status unavailable';
       return {
         id,
         label: adjustment?.kind ? reviewFieldLabel(adjustment.kind) : 'Billing adjustment',

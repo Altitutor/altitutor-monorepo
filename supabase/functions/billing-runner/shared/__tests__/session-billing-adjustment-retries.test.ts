@@ -104,6 +104,11 @@ function retryFixture() {
     providerPrerequisite: null as Stripe.CreditNote | null,
     providerPrerequisiteReads: 0,
     unsupportedOriginalInvoiceStatus: null as 'uncollectible' | 'disputed' | null,
+    providerOriginalInvoiceIssue: null as 'uncollectible' | 'disputed' | null,
+    providerOriginalInvoiceIssueAfterPause: null as 'uncollectible' | 'disputed' | null,
+    providerOriginalDisputeStatus: 'needs_response' as Stripe.Dispute.Status,
+    loseReviewedDeleteResponse: false,
+    failReviewedReservationSettlement: false,
     deferredCollection: null as 'automatic' | 'manual' | null,
     loseDraftCreationResponse: false,
     loseDeferredFinalizationResponse: false,
@@ -181,7 +186,11 @@ function retryFixture() {
         return Promise.resolve({ data: true, error: null });
       }
       if (name === 'settle_runner_invoice_reservations') {
-        expect(args.p_stripe_invoice_id).toBe(state.providerCharge?.id ?? state.chargeRef);
+        expect(args.p_stripe_invoice_id).toBe(state.providerCharge?.id ?? state.chargeRef ?? adjustment.reviewed_stripe_invoice_id);
+        if (state.failReviewedReservationSettlement) {
+          state.failReviewedReservationSettlement = false;
+          return Promise.resolve({ data: null, error: new Error('Reservation settlement failed') });
+        }
         state.chargeRef = null;
         return Promise.resolve({ data: 1, error: null });
       }
@@ -353,7 +362,16 @@ function retryFixture() {
   const stripe = {
     customers: { retrieve: () => Promise.resolve({ id: 'cus_reviewed', email: 'fictional@example.test' }) },
     invoices: {
-      async retrieve() {
+      async retrieve(id: string) {
+        if (id === 'in_fictional_original') {
+          return {
+            id, currency: 'aud', status: state.providerOriginalInvoiceIssue === 'uncollectible' ? 'uncollectible' : 'paid',
+            charge: { id: 'ch_fictional_original', disputed: state.providerOriginalInvoiceIssue === 'disputed' },
+          };
+        }
+        if (state.reviewedAutomaticCharge && !state.providerCharge && adjustment.reviewed_draft_deletion_pending) {
+          throw new Stripe.errors.StripeInvalidRequestError({ type: 'invalid_request_error', code: 'resource_missing' });
+        }
         if (state.creditVoidsDuringDraftRead && state.providerCharge?.status === 'draft' && state.providerCharge.total) {
           state.providerPrerequisite!.status = 'void';
           state.creditVoidsDuringDraftRead = false;
@@ -415,6 +433,9 @@ function retryFixture() {
           invoice.lines.data.push({ ...invoice.lines.data[0], id: 'second-provider-line' });
         }
         if (state.changeRouteAfterPause) state.routeChanged = true;
+        if (state.providerOriginalInvoiceIssueAfterPause) {
+          state.providerOriginalInvoiceIssue = state.providerOriginalInvoiceIssueAfterPause;
+        }
         if (state.loseDeferredFinalizationResponse) {
           state.loseDeferredFinalizationResponse = false;
           return Promise.reject(state.error);
@@ -443,6 +464,10 @@ function retryFixture() {
         expect(state.providerCharge?.status).toBe('draft');
         state.deletedDrafts++;
         state.providerCharge = null;
+        if (state.loseReviewedDeleteResponse) {
+          state.loseReviewedDeleteResponse = false;
+          return Promise.reject(state.error);
+        }
         return Promise.resolve();
       },
       listLineItems: (_invoice: string, params?: Stripe.InvoiceListLineItemsParams) => {
@@ -477,6 +502,12 @@ function retryFixture() {
           id: 'il_extra', amount: 100, currency: 'aud',
         } as Stripe.InvoiceLineItem);
         return Promise.resolve({ id: 'ii_synthetic_charge' });
+      },
+    },
+    disputes: {
+      async *list({ charge }: Stripe.DisputeListParams) {
+        expect(charge).toBe('ch_fictional_original');
+        yield { id: 'dp_fictional_original', status: state.providerOriginalDisputeStatus };
       },
     },
     creditNotes: {
@@ -933,6 +964,49 @@ describe('durable session credit retries', () => {
     expect(state.chargeLines).toHaveLength(1);
   });
 
+  for (const failure of ['delete acknowledgement', 'reservation settlement'] as const) {
+    it(`recovers a superseded reviewed draft after losing its ${failure}`, async () => {
+      const { state, run, useReviewedAutomaticCharge } = retryFixture();
+      useReviewedAutomaticCharge();
+      state.failFinalizationBeforeSend = true;
+      expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+
+      state.obligationCurrent = false;
+      state.loseReviewedDeleteResponse = failure === 'delete acknowledgement';
+      state.failReviewedReservationSettlement = failure === 'reservation settlement';
+      expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+      expect(state.adjustment.status).toBe('retryable');
+      expect(state.adjustment.reviewed_draft_deletion_pending).toBe(true);
+      expect(state.providerCharge).toBeNull();
+      expect(state.chargeRef).toBe('in_synthetic_charge');
+
+      expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 0 });
+      expect(state.adjustment.status).toBe('superseded');
+      expect(state.adjustment.reviewed_draft_deletion_pending).toBe(false);
+      expect(state.adjustment.reviewed_stripe_invoice_id).toBeNull();
+      expect(state.chargeRef).toBeNull();
+      expect(state.deletedDrafts).toBe(1);
+      expect(state.invoiceCreates).toBe(1);
+      expect(state.collectionEnables).toBe(0);
+    });
+  }
+
+  it('reconciles a provider invoice that finalized while its reviewed draft deletion was pending', async () => {
+    const { state, run, useReviewedAutomaticCharge } = retryFixture();
+    useReviewedAutomaticCharge();
+    state.failFinalizationBeforeSend = true;
+    expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+
+    state.adjustment.reviewed_draft_deletion_pending = true;
+    Object.assign(state.providerCharge!, { status: 'open', amount_due: 9000, amount_remaining: 9000, amount_paid: 0 });
+    expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+    expect(state.adjustment.last_error).toContain('finalized while its deletion was pending');
+    expect(state.adjustment.reviewed_draft_deletion_pending).toBe(false);
+    expect(state.chargeLines).toHaveLength(1);
+    expect(state.deletedDrafts).toBe(0);
+    expect(state.collectionEnables).toBe(0);
+  });
+
   it('recovers a finalized automatic invoice after acknowledgement loss and route drift', async () => {
     const { state, run, useReviewedAutomaticCharge } = retryFixture();
     useReviewedAutomaticCharge();
@@ -1072,6 +1146,47 @@ describe('durable session credit retries', () => {
       expect(state.providerPrerequisiteReads).toBe(0);
     });
   }
+
+  for (const issue of ['uncollectible', 'disputed'] as const) {
+    for (const phase of ['before reviewed finalization', 'while paused', 'before deferred finalization'] as const) {
+      it(`holds a provider-only original invoice ${issue} ${phase}`, async () => {
+        const { state, run, useReviewedAutomaticCharge } = retryFixture();
+        useReviewedAutomaticCharge();
+        if (phase === 'before deferred finalization') {
+          state.adjustment.admin_agent_billing_review = null;
+          state.deferredCollection = 'manual';
+        }
+        state.adjustment.depends_on_adjustment_id = 'fictional-source-credit';
+        state.providerPrerequisite = {
+          id: 'cn_fictional_prerequisite', invoice: 'in_fictional_original',
+          amount: 9000, currency: 'aud', status: 'issued',
+        } as Stripe.CreditNote;
+        if (phase === 'while paused') state.providerOriginalInvoiceIssueAfterPause = issue;
+        else state.providerOriginalInvoiceIssue = issue;
+
+        expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+        expect(state.adjustment.last_error).toContain(`is ${issue}. Review Billing Adjustments`);
+        expect(state.finalizations).toBe(phase === 'while paused' ? 1 : 0);
+        expect(state.collectionEnables).toBe(0);
+      });
+    }
+  }
+
+  it('allows a replacement when the provider confirms the original dispute was won', async () => {
+    const { state, run, useReviewedAutomaticCharge } = retryFixture();
+    useReviewedAutomaticCharge();
+    state.adjustment.depends_on_adjustment_id = 'fictional-source-credit';
+    state.providerPrerequisite = {
+      id: 'cn_fictional_prerequisite', invoice: 'in_fictional_original',
+      amount: 9000, currency: 'aud', status: 'issued',
+    } as Stripe.CreditNote;
+    state.providerOriginalInvoiceIssue = 'disputed';
+    state.providerOriginalDisputeStatus = 'won';
+
+    expect(await run()).toEqual({ claimed: 1, succeeded: 1, failed: 0 });
+    expect(state.finalizations).toBe(1);
+    expect(state.collectionEnables).toBe(1);
+  });
 
   it('holds collection if the local credit changes while checking the Stripe credit', async () => {
     const { state, run, useReviewedAutomaticCharge } = retryFixture();

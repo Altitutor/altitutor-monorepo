@@ -2,6 +2,7 @@ alter table public.session_billing_adjustments
   add column admin_agent_billing_review jsonb,
   add column reviewed_issued_invoice jsonb,
   add column reviewed_stripe_invoice_id text,
+  add column reviewed_draft_deletion_pending boolean not null default false,
   add column deferred_invoice_attempt jsonb;
 
 -- The worker and the review agree on which legacy fee rows are refundable.
