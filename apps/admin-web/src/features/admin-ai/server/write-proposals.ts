@@ -364,7 +364,8 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
       const issuedDespiteCredit = Boolean(creditHold && issuedCharge);
       const needsReview = providerInvoice?.matchesApproval === false || providerInvoice?.collectionHeld === true ||
         uncollectible || voided || voidedCredit ||
-        Boolean(creditHold) || (state === 'failed' && Boolean(adjustment?.admin_agent_billing_review || deferredInvoice));
+        Boolean(creditHold) || (state === 'failed' && Boolean(adjustment?.admin_agent_billing_review ||
+          adjustment?.deferred_invoice_attempt || adjustment?.depends_on_adjustment_id || adjustment?.additional_dependency_id));
       billingStates.push(needsReview ? 'failed' : state);
       const billingEmailUnavailable = needsReview && adjustment?.last_error?.endsWith('Review Student Billing.');
       const link = billingEmailUnavailable && studentId ? { href: '/students/' + studentId + '?tab=billing', linkText: 'Open Student Billing' }

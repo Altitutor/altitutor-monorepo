@@ -11,6 +11,7 @@ import { Plus } from 'lucide-react';
 export default function StaffPage() {
   const searchParams = useSearchParams();
   const router = useRouter();
+  const openingStaffCreation = searchParams.get('create') === '1';
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [refreshCounter, setRefreshCounter] = useState(0);
   const [selectedStaffId, setSelectedStaffId] = useState<string | null>(null);
@@ -56,8 +57,15 @@ export default function StaffPage() {
       </Suspense>
 
       <AddStaffModal
-        isOpen={isAddModalOpen}
-        onClose={() => setIsAddModalOpen(false)}
+        isOpen={openingStaffCreation || isAddModalOpen}
+        onClose={() => {
+          setIsAddModalOpen(false);
+          if (openingStaffCreation) {
+            const remaining = new URLSearchParams(searchParams.toString());
+            remaining.delete('create');
+            router.replace(remaining.size ? '/staff?' + remaining.toString() : '/staff');
+          }
+        }}
         onStaffAdded={handleStaffAdded}
       />
 

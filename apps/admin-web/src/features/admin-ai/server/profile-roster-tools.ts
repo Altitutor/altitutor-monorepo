@@ -80,6 +80,10 @@ const parentRelationship = z.strictObject({ id: uuid.describe('Parent ID'), stud
 const classStaff = z.strictObject({ id: uuid.describe('Class ID'), staff_id: uuid, effective_date: z.iso.date() });
 const sessionParticipant = z.strictObject({ id: uuid.describe('Session ID'), person_id: uuid });
 
+export const staffCreationHandoff = z.strictObject({
+  reviewInStaff: z.enum(['role', 'status', 'login']).describe('The request explicitly requires a selectable role, status, or account. Open the native Staff creation workflow without proposing a write.'),
+});
+
 export const agentProfileRosterWrites = {
   create_admin_student: {
     description: 'Create an ordinary Student profile with the existing Trial default. Resolve possible matches first. Active conversion, login, Class enrolment and Parent linking are separate actions.',
@@ -98,8 +102,8 @@ export const agentProfileRosterWrites = {
     schema: z.strictObject({ id: uuid, profile: parent.partial() }),
   },
   create_admin_staff: {
-    description: 'Create an ordinary Staff record with the existing active Tutor defaults. A login, role or status request goes to the Staff workflow.',
-    schema: z.strictObject({ profile: staff }),
+    description: 'Create an ordinary Staff record with the existing active Tutor defaults. For an explicit login, role or status request, use reviewInStaff to open native Staff creation without proposing default fields.',
+    schema: z.union([z.strictObject({ profile: staff }), staffCreationHandoff]),
   },
   change_admin_staff: {
     description: 'Edit Staff profile and availability only. Use the AdminWeb Staff or identity workflow for role, status, login and account changes.',

@@ -350,6 +350,20 @@ it('shows the exact replacement billing hold from the dispatch rules', async () 
   rpc.mockResolvedValue({ data: [] });
   const [eligible] = await getAgentWriteProposals(client, id);
   expect(eligible.billingAdjustments?.[0].status).toBe('Queued');
+  charge.status = 'failed';
+  charge.admin_agent_billing_review = null;
+  charge.deferred_invoice_attempt = { generation: 1 };
+  const providerHold = 'A required Stripe credit changed. Review Billing Adjustments before collecting the replacement charge.';
+  rpc.mockResolvedValue({ data: [{ adjustment_id: id, reason: providerHold }] });
+  const [failedDeferred] = await getAgentWriteProposals(client, id);
+  expect(failedDeferred.billingAdjustments?.[0]).toMatchObject({
+    status: providerHold, href: '/billing/adjustments', linkText: 'Open Billing Adjustments', needsReview: true,
+  });
+  rpc.mockResolvedValue({ data: [] });
+  const [failedWithoutProviderEvidence] = await getAgentWriteProposals(client, id);
+  expect(failedWithoutProviderEvidence.billingAdjustments?.[0]).toMatchObject({
+    status: 'Needs reconciliation', href: '/billing/adjustments', needsReview: true,
+  });
   charge.status = 'succeeded';
   charge.issued_lines = [{
     invoice_id: credit, line_kind: 'session_charge', deleted_at: null, invoice: { status: 'paid' },

@@ -57,7 +57,10 @@ begin
     execute format('lock table public.%I in share row exclusive mode nowait', target_table);
   end if;
   if not creating then
-    execute format('select to_jsonb(p) from public.%I p where p.id = $1 for update', target_table)
+    -- The actor's own profile lock must allow the losing approval to
+    -- record its Staff foreign key without waiting for the winning edit.
+    execute format('select to_jsonb(p) from public.%I p where p.id = $1 for %s', target_table,
+      case when target_table='staff' and p_id=public.current_staff_id() then 'no key update' else 'update' end)
       into current_record using p_id;
     if current_record is null or current_record->>'deleted_at' is not null then
       raise exception using message = format('This profile is unavailable. Review it in /%s.', target_table), errcode = 'PT422';
@@ -472,10 +475,14 @@ begin
     raise exception using message = format('More than one Session matches the timetable slot. Review the schedule at /classes/%s.',existing.id), errcode='PT422';
   end if;
 
-  perform 1 from public.tutor_logs tl join public.sessions s on s.id=tl.session_id
-    where s.class_id=existing.id order by tl.id for share of tl;
-  perform 1 from public.tutor_logs_student_attendance a join public.tutor_logs tl on tl.id=a.tutor_log_id
-    join public.sessions s on s.id=tl.session_id where s.class_id=existing.id order by a.id for share of a;
+  begin
+    perform 1 from public.tutor_logs tl join public.sessions s on s.id=tl.session_id
+      where s.class_id=existing.id order by tl.id for share of tl nowait;
+    perform 1 from public.tutor_logs_student_attendance a join public.tutor_logs tl on tl.id=a.tutor_log_id
+      join public.sessions s on s.id=tl.session_id where s.class_id=existing.id order by a.id for share of a nowait;
+  exception when lock_not_available then
+    raise exception 'Session attendance is being updated. Refresh the Class timetable and request a fresh review.' using errcode='PT409';
+  end;
 
   if exists (
     with slots as (
@@ -1100,6 +1107,11 @@ declare
   removing boolean := p_tool = 'remove_admin_class_staff';
   changes_coverage boolean;
   affected jsonb;
+  conflicts jsonb;
+  unavailable_days jsonb;
+  subject_access jsonb;
+  linked_subject boolean;
+  subject_name text;
 begin
   select * into class from public.classes where id = p_class_id and deleted_at is null for update;
   if not found or (not removing and class.status not in ('ACTIVE','FULL')) then
@@ -1146,6 +1158,38 @@ begin
   if not removing and changes_coverage and requested_date>today then
     raise exception using message=format('Use Class staffing at /classes/%s to review this future assignment and its Tutor access.',class.id),
       errcode='PT422';
+  end if;
+  if not removing and changes_coverage then
+    select jsonb_agg(jsonb_build_object('classId',other.id,
+      'class',coalesce(other.short_name,other.long_name,other.cohort_label,'Class')) order by other.id)
+    into conflicts
+    from public.classes other
+    where other.id<>class.id and other.deleted_at is null and private.admin_agent_class_times_overlap(class,other)
+      and exists (select 1 from public.classes_staff coverage where coverage.class_id=other.id
+        and coverage.staff_id=person.id and coverage.assigned_at<=effective
+        and (coverage.unassigned_at is null or coverage.unassigned_at>effective));
+
+    select jsonb_agg((array['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'])[weekday+1] order by weekday)
+    into unavailable_days
+    from (select distinct slot.day_of_week::integer weekday
+      from private.admin_agent_class_weekly_rows(class) slot
+      where not coalesce(case slot.day_of_week
+        when 1 then person.availability_monday when 2 then person.availability_tuesday
+        when 3 then person.availability_wednesday when 4 then person.availability_thursday
+        when 5 then person.availability_friday
+        when 6 then case when slot.start_time<time '12:00' then person.availability_saturday_am else person.availability_saturday_pm end
+        when 0 then case when slot.start_time<time '12:00' then person.availability_sunday_am else person.availability_sunday_pm end
+      end,false)
+    ) unavailable;
+
+    if class.subject_id is not null then
+      select name into subject_name from public.subjects where id=class.subject_id for share;
+      perform 1 from public.staff_subjects link where link.staff_id=person.id and link.subject_id=class.subject_id for share;
+      linked_subject := found;
+      subject_access := jsonb_build_object('subjectId',class.subject_id,'subject',subject_name,'effect',
+        case when linked_subject then 'Retain the existing Staff Subject link.'
+          else 'Add a Staff Subject link that can grant Subject resource and UCAT access. The link remains after Class coverage ends.' end);
+    end if;
   end if;
   if not changes_coverage then
     affected := '[]';
@@ -1196,7 +1240,7 @@ begin
     'effectiveTiming',case when changes_coverage and requested_date=today then 'Effective when approved today' end,
     'notifications',case when changes_coverage
       then 'Normal in-app and mobile push assignment notifications may be sent to this Staff member.' end,
-    'affectedSessions',affected);
+    'affectedSessions',affected,'staffingConflicts',conflicts,'unavailableDays',unavailable_days,'subjectAccess',subject_access);
 end;
 $$;
 revoke all on function private.admin_agent_class_staff_review(text,uuid,jsonb) from public, anon, authenticated, service_role;

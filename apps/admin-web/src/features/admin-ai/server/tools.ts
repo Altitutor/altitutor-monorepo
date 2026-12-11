@@ -8,7 +8,8 @@ import { draftMessageInput, prepareMessageDraft } from './message-draft';
 import { adminChatSkillTools } from './skills';
 import { agentOperationalWrites } from './operational-tools';
 import { agentEntityInfo } from './references';
-import { agentNavigationInput, manualReviewLinks, studentBillingHandoff } from '../navigation';
+import { agentNavigationInput, manualReviewLinks, staffCreationPane, studentBillingHandoff } from '../navigation';
+import { staffCreationHandoff } from './profile-roster-tools';
 import { resolveAgentNavigation } from './navigation';
 import { agentReference, toolReferenceCandidates } from './tool-references';
 import { entityIdentity, type AgentEntity } from '../chat-content';
@@ -98,7 +99,14 @@ export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof get
         inputSchema,
         async execute(input) {
           try {
-            return { proposalId: await writes.propose(name, schema.parse(input)) };
+            const properties = schema.parse(input);
+            if (name === 'create_admin_staff' && staffCreationHandoff.safeParse(properties).success) {
+              const failure = { error: 'Review the requested role, status, or login in Staff creation.', manualReviewLinks: [staffCreationPane.href] };
+              if (opened) return failure;
+              opened = true;
+              return { ...failure, pane: staffCreationPane };
+            }
+            return { proposalId: await writes.propose(name, properties) };
           } catch (error) {
             const message = error instanceof Error ? error.message : 'Could not prepare the change.';
             const links = [...new Set(message.match(manualReviewLinks) ?? [])];

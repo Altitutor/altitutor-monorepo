@@ -73,6 +73,19 @@ it('opens the verified Student Billing tab without relying on model-generated te
   }])).toEqual({ title: 'Student Billing', href });
 });
 
+it.each(['role','status','login'] as const)('opens native Staff creation for a requested %s without making a proposal', async (reviewInStaff) => {
+  const propose = jest.fn();
+  const tools = adminChatTools({} as Parameters<typeof adminChatTools>[0], {
+    enabled: new Set(['create_admin_staff']), propose,
+  });
+  const output = await tools.create_admin_staff.execute?.({ reviewInStaff }, options);
+  expect(readAgentPaneTarget([{
+    type: 'dynamic-tool', toolName: 'create_admin_staff', state: 'output-available',
+    toolCallId: 'test', input: { reviewInStaff }, output,
+  }])).toEqual({ title: 'Create Staff', href: '/staff?create=1' });
+  expect(propose).not.toHaveBeenCalled();
+});
+
 it('can read a live Document in a read-only turn without exposing workflow writes or message drafts', async () => {
   jest.mocked(defineAdminTools).mockImplementation((register) => register('get_admin_entity', {
     description: 'Read an entity.',

@@ -335,6 +335,11 @@ begin
       v_failure := 'This Agent write tool is disabled.';
     else
       begin
+        -- An operator editing their own Staff row needs the write lock before
+        -- actor verification takes its shared lock.
+        if v_proposal.tool_name='change_admin_staff' and v_proposal.target_id=v_actor then
+          perform 1 from public.staff where id=v_actor for no key update nowait;
+        end if;
         perform private.require_staff_absence_actor(v_actor);
         perform private.require_current_admin_agent_skills(v_proposal.skill_revision_ids);
         v_review := private.admin_agent_write_review(v_proposal.tool_name, v_proposal.target_id, v_proposal.properties, true);

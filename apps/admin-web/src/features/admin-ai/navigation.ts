@@ -10,6 +10,8 @@ export const manualReviewLinks = new RegExp(
   '/(?:classes|sessions|students|parents|staff|invoices)/' + recordId + '(?:\\?tab=billing)?\\b', 'g',
 );
 
+export const staffCreationPane = { href: '/staff?create=1', title: 'Create Staff' };
+
 export const agentPages = {
   dashboard: { href: '/dashboard', title: 'Home' },
   sessions: { href: '/sessions', title: 'Sessions' },
@@ -53,6 +55,7 @@ export function readAgentPaneTarget(parts: UIMessage['parts']) {
     const { pane } = result.data;
     if (name === 'draft_admin_message' && pane.draft) return pane;
     if (!pane.draft && (name === 'open_admin_pane' ||
-      (agentWriteName.safeParse(name).success && studentBillingHandoff.test(pane.href)))) return pane;
+      (agentWriteName.safeParse(name).success && studentBillingHandoff.test(pane.href)) ||
+      (name === 'create_admin_staff' && pane.href === staffCreationPane.href))) return pane;
   }
 }

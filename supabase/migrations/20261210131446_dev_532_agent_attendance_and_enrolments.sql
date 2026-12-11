@@ -807,6 +807,34 @@ end;
 $$;
 revoke all on function private.check_admin_agent_student_visibility(uuid,uuid[]) from public, anon, authenticated, service_role;
 
+-- Use the same projected weekly schedule and single-row fallback as the
+-- ordinary Class and Staff pickers.
+create function private.admin_agent_class_weekly_rows(p_class public.classes)
+returns table(day_of_week smallint,start_time time,end_time time)
+language sql stable set search_path = '' as $$
+  with projected as (
+    select case when jsonb_typeof(p_class.schedule_rows)='array' then p_class.schedule_rows else '[]'::jsonb end rows
+  )
+  select slot.day_of_week,slot.start_time,slot.end_time
+  from projected cross join lateral jsonb_to_recordset(projected.rows)
+    as slot(day_of_week smallint,start_time time,end_time time)
+  union all
+  select p_class.day_of_week::smallint,nullif(p_class.start_time,'')::time,nullif(p_class.end_time,'')::time
+  from projected where jsonb_array_length(projected.rows)=0
+    and p_class.day_of_week is not null and p_class.start_time is not null and p_class.end_time is not null;
+$$;
+revoke all on function private.admin_agent_class_weekly_rows(public.classes) from public, anon, authenticated, service_role;
+
+create function private.admin_agent_class_times_overlap(p_first public.classes,p_second public.classes)
+returns boolean language sql stable set search_path = '' as $$
+  select exists (
+    select 1 from private.admin_agent_class_weekly_rows(p_first) a
+    join private.admin_agent_class_weekly_rows(p_second) b on a.day_of_week=b.day_of_week
+      and a.start_time<b.end_time and b.start_time<a.end_time
+  );
+$$;
+revoke all on function private.admin_agent_class_times_overlap(public.classes,public.classes) from public, anon, authenticated, service_role;
+
 create function private.admin_agent_enrolment_review(p_tool text, p_class_id uuid, p_properties jsonb)
 returns jsonb language plpgsql set search_path = '' as $$
 declare
@@ -818,6 +846,7 @@ declare
   ending boolean := p_tool = 'unenrol_admin_student';
   affected jsonb := '[]';
   retained jsonb;
+  warnings jsonb;
   assignment record;
   billable boolean;
   after_trial boolean;
@@ -991,6 +1020,16 @@ begin
       select (entry->>'session')::uuid from jsonb_array_elements(affected) entry
       where entry->>'existingAssignment' is null
     ));
+    select jsonb_agg(jsonb_build_object('classId',other.id,
+      'class',coalesce(other.short_name,other.long_name,other.cohort_label,'Class'),
+      'sameSubject',same_subject,'timeConflict',overlap_found) order by other.id)
+    into warnings
+    from public.classes other
+    cross join lateral (select other.subject_id=class.subject_id as same_subject,
+      private.admin_agent_class_times_overlap(class,other) as overlap_found) conflict
+    where other.id<>class.id and other.deleted_at is null and (same_subject or overlap_found)
+      and exists (select 1 from public.classes_students coverage where coverage.class_id=other.id
+        and coverage.student_id=student.id and (coverage.unenrolled_at is null or coverage.unenrolled_at>now()));
   end if;
   if jsonb_array_length(affected) > 50 or octet_length(affected::text) > 16000 then
     raise exception 'Too many affected Sessions for one Agent review. Use the Class enrolment workflow.' using errcode = 'PT422';
@@ -1001,7 +1040,7 @@ begin
     'notifications', 'Normal in-app and mobile push enrolment notifications may be sent to this Student.',
     'futureBilling', case when ending then 'End enrolment-derived billing from the effective date, preserving payable attendance and protected history'
       else 'Eligible Sessions can be billed under existing Class and Student pricing rules' end,
-    'lastRetainedSession', retained, 'affectedSessions', affected);
+    'lastRetainedSession', retained, 'affectedSessions', affected,'placementWarnings',warnings);
 end;
 $$;
 revoke all on function private.admin_agent_enrolment_review(text,uuid,jsonb) from public, anon, authenticated, service_role;
@@ -1387,10 +1426,10 @@ CREATE FUNCTION private.session_billing_credit_prerequisites(p_adjustment uuid)
 RETURNS TABLE(dependency_id uuid, dependency_ready boolean, provider_credit jsonb, hold text)
 LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $$
   SELECT dependency.id, dependency.status IN ('succeeded','superseded'),
-    CASE WHEN live_source.payable THEN NULL ELSE issued.provider_credit END,
+    CASE WHEN obligation.payable THEN NULL ELSE issued.provider_credit END,
     CASE
       WHEN dependency.status='failed' THEN 'Held. A required billing adjustment needs reconciliation.'
-      WHEN live_source.payable THEN CASE WHEN dependency.status='superseded' THEN
+      WHEN obligation.payable THEN CASE WHEN dependency.status='superseded' THEN
         'The original booking remains payable after its required credit was superseded. Review Billing Adjustments before collecting the replacement charge.'
         ELSE 'The original booking is payable again despite its earlier credit. Review Billing Adjustments before collecting the replacement charge.' END
       WHEN issued.provider_credit IS NOT NULL THEN NULL
@@ -1405,8 +1444,10 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $$
   FROM public.session_billing_adjustments adjustment
   JOIN public.session_billing_adjustments dependency
     ON dependency.id IN (adjustment.depends_on_adjustment_id, adjustment.additional_dependency_id)
+  CROSS JOIN LATERAL (select dependency.status IN ('succeeded','superseded')
+    and public.session_student_is_chargeable(dependency.sessions_students_id) as payable) obligation
   LEFT JOIN LATERAL (
-    SELECT line AS item, invoice.currency, public.session_student_is_chargeable(dependency.sessions_students_id) AS payable
+    SELECT line AS item, invoice.currency
     FROM public.invoice_items line
     JOIN public.invoices invoice ON invoice.id=line.invoice_id
     WHERE dependency.status IN ('succeeded','superseded') AND line.sessions_students_id=dependency.sessions_students_id
@@ -1420,7 +1461,7 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $$
     SELECT jsonb_build_object('creditNoteId',credit.stripe_credit_note_id,'invoiceId',invoice.stripe_invoice_id,
       'amountCents',credit.amount_cents,'currency',lower(credit.currency)) provider_credit
     FROM public.credit_notes credit JOIN public.invoices invoice ON invoice.id=credit.invoice_id
-    WHERE live_source.payable IS DISTINCT FROM true AND credit.status='issued' AND credit.voided_at IS NULL AND (
+    WHERE obligation.payable IS DISTINCT FROM true AND credit.status='issued' AND credit.voided_at IS NULL AND (
       ((live_source.item).id IS NULL OR (live_source.item).id=dependency.source_invoice_item_id)
         AND credit.billing_adjustment_id=dependency.id
       OR credit.source_invoice_item_id=coalesce((live_source.item).id,dependency.source_invoice_item_id)
@@ -1472,13 +1513,23 @@ GRANT EXECUTE ON FUNCTION public.session_billing_credit_prerequisite_hold(uuid) 
 CREATE FUNCTION public.get_admin_agent_billing_credit_holds(p_adjustments uuid[])
 RETURNS TABLE(adjustment_id uuid, reason text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
-  SELECT adjustment.id, prerequisite.reason
+  SELECT adjustment.id, hold.reason
   FROM public.session_billing_adjustments adjustment
-  CROSS JOIN LATERAL public.session_billing_credit_prerequisite_hold(adjustment.id) prerequisite(reason)
+  CROSS JOIN LATERAL (
+    SELECT coalesce(
+      CASE WHEN adjustment.status='failed' AND adjustment.last_error IN (
+        'A required Stripe credit changed. Review Billing Adjustments before collecting the replacement charge.',
+        'The required credit evidence is unavailable. Review Billing Adjustments.',
+        'A required billing adjustment has not yet completed. Review Billing Adjustments.'
+      ) THEN adjustment.last_error END,
+      public.session_billing_credit_prerequisite_hold(adjustment.id)
+    ) reason
+  ) hold
   WHERE (SELECT public.is_adminstaff_active())
     AND adjustment.id=ANY(p_adjustments)
-    AND adjustment.status IN ('pending','retryable','processing','succeeded')
-    AND prerequisite.reason IS NOT NULL;
+    AND adjustment.status IN ('pending','retryable','processing','succeeded','failed')
+    AND (adjustment.depends_on_adjustment_id IS NOT NULL OR adjustment.additional_dependency_id IS NOT NULL)
+    AND hold.reason IS NOT NULL;
 $$;
 REVOKE ALL ON FUNCTION public.get_admin_agent_billing_credit_holds(uuid[]) FROM public, anon;
 GRANT EXECUTE ON FUNCTION public.get_admin_agent_billing_credit_holds(uuid[]) TO authenticated;

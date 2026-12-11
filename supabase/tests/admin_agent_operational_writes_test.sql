@@ -2995,6 +2995,91 @@ select throws_ok($$select public.get_admin_agent_billing_dispatch(md5('dev532-su
 select is((select status::text from public.credit_notes where stripe_credit_note_id='cn_dev532_successor_credit'),
   'issued','the old provider credit remains in financial history after restoration');
 
+-- The receipt retains a completed worker hold even without an invoice
+-- reference, including a provider-only change not yet in the local mirror.
+update public.session_billing_adjustments set status='failed',
+  admin_agent_billing_review=null,deferred_invoice_attempt='{"generation":1}',reviewed_stripe_invoice_id=null
+where id=md5('dev532-successor-replacement')::uuid;
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}';
+set local role authenticated;
+select ok((select reason from public.get_admin_agent_billing_credit_holds(
+  array[md5('dev532-successor-replacement')::uuid]))
+  like 'The original booking is payable again despite its earlier credit.%','the receipt retains the live hold reason on a failed deferred charge');
+reset role;
+
+update public.session_billing_adjustments
+set last_error='A required Stripe credit changed. Review Billing Adjustments before collecting the replacement charge.'
+where id=md5('dev532-reversed-replacement')::uuid;
+update public.session_billing_adjustments
+set status='failed',admin_agent_billing_review=null,deferred_invoice_attempt=null,reviewed_stripe_invoice_id=null
+where id=md5('dev532-reversed-replacement')::uuid;
+set local role authenticated;
+select is((select reason from public.get_admin_agent_billing_credit_holds(array[md5('dev532-reversed-replacement')::uuid])),
+  'A required Stripe credit changed. Review Billing Adjustments before collecting the replacement charge.',
+  'the receipt preserves the saved provider-only hold when the local mirror has no hold');
+reset role;
+
+-- With both prior invoices void, native attendance still makes this original payable.
+update public.invoices set status='void',amount_paid_cents=0
+where id in (md5('dev532-successor-invoice')::uuid,md5('dev532-issued-restoration')::uuid);
+update public.tutor_logs_student_attendance set attended=true
+where tutor_log_id=md5('dev532-successor-original-log')::uuid;
+select ok(exists (select 1 from public.session_billing_adjustments where kind='session_charge' and status='pending'
+  and sessions_students_id=md5('dev532-successor-original-booking')::uuid),'native attendance queues the original charge even without a live invoice line');
+select ok(public.get_session_billing_credit_dispatch(md5('dev532-successor-replacement')::uuid)->>'hold'
+  like 'The original booking is payable again despite its earlier credit.%','the replacement also holds when re-billing has no live original invoice');
+update public.session_billing_adjustments set status='processing',admin_agent_billing_review='{}'
+where id=md5('dev532-successor-replacement')::uuid;
+select throws_ok($$select public.get_admin_agent_billing_dispatch(md5('dev532-successor-replacement')::uuid)$$,
+  'PT409','The original booking is payable again despite its earlier credit. Review Billing Adjustments before collecting the replacement charge.',
+  'reviewed collection also holds when the original re-billing has no current invoice');
+
+
+insert into public.subjects(id,name) values (md5('dev532-warning-other-subject')::uuid,'Fictional Warning Other Subject');
+insert into public.classes(id,subject_id,cohort_label,day_of_week,start_time,end_time,status,session_type,session_start_date,session_end_date)
+values (md5('dev532-warning-target-class')::uuid,'a5320000-0000-4000-8000-000000000167','Fictional Target Class',
+  1,'10:00','11:00','ACTIVE','CLASS',current_date,current_date+40),
+ (md5('dev532-warning-student-class')::uuid,'a5320000-0000-4000-8000-000000000167','Fictional Same Subject Class',
+  1,'10:30','11:30','ACTIVE','CLASS',current_date,current_date+40),
+ (md5('dev532-warning-staff-class')::uuid,md5('dev532-warning-other-subject')::uuid,'Fictional Other Staff Class',
+  1,'10:30','11:30','ACTIVE','CLASS',current_date,current_date+40);
+insert into public.students(id,first_name,last_name,status)
+values (md5('dev532-warning-student')::uuid,'Fictional','Warnings Student','ACTIVE');
+insert into public.staff(id,first_name,last_name,role,status,availability_monday)
+values (md5('dev532-warning-staff')::uuid,'Fictional','Warnings Staff','TUTOR','ACTIVE',false);
+insert into public.sessions(id,class_id,type,subject_id,start_at,end_at,status)
+values (md5('dev532-warning-target-session')::uuid,md5('dev532-warning-target-class')::uuid,'CLASS',
+  'a5320000-0000-4000-8000-000000000167',now()+interval '15 days',now()+interval '15 days 1 hour','ACTIVE');
+insert into public.classes_students(id,class_id,student_id,enrolled_at)
+values (gen_random_uuid(),md5('dev532-warning-student-class')::uuid,md5('dev532-warning-student')::uuid,now()-interval '1 day');
+insert into public.classes_staff(id,class_id,staff_id,assigned_at,assigned_by)
+values (gen_random_uuid(),md5('dev532-warning-staff-class')::uuid,md5('dev532-warning-staff')::uuid,now()-interval '1 day',
+ '00000000-0000-0000-0000-000000000001');
+set local role authenticated;
+select ok(pg_temp.propose('enrolment conflict disclosure','enrol_admin_student',md5('dev532-warning-target-class')::uuid,
+  jsonb_build_object('student_id',md5('dev532-warning-student')::uuid,
+    'effective_date',(select (start_at at time zone 'Australia/Adelaide')::date from public.sessions
+      where id=md5('dev532-warning-target-session')::uuid))) is not null,'review an enrolment with the ordinary same-subject and clash warnings');
+select ok((select domain_review->'placementWarnings' from public.admin_agent_write_proposals
+  where thread_id=md5('enrolment conflict disclosure')::uuid) @> '[{"sameSubject":true,"timeConflict":true}]'::jsonb,
+  'the student review binds both warning facts');
+select is(pg_temp.decide('enrolment conflict disclosure'),'applied','the ordinary warnings still allow an operator to approve');
+select ok(pg_temp.propose('staff warning and subject access','add_admin_class_staff',md5('dev532-warning-target-class')::uuid,
+  jsonb_build_object('staff_id',md5('dev532-warning-staff')::uuid,'effective_date',(now() at time zone 'Australia/Adelaide')::date))
+  is not null,'prepare a Staff start with ordinary availability and clash warnings');
+select is((select domain_review#>>'{staffingConflicts,0,classId}' from public.admin_agent_write_proposals
+  where thread_id=md5('staff warning and subject access')::uuid),md5('dev532-warning-staff-class')::uuid::text,
+  'the staff review binds the overlapping Class');
+select is((select domain_review->'unavailableDays' from public.admin_agent_write_proposals
+  where thread_id=md5('staff warning and subject access')::uuid),'["Monday"]'::jsonb,'the review discloses ordinary Staff unavailability');
+select ok((select domain_review#>>'{subjectAccess,effect}' from public.admin_agent_write_proposals
+  where thread_id=md5('staff warning and subject access')::uuid) like 'Add a Staff Subject link%',
+  'the new persistent Subject permission is reviewed explicitly');
+select is(pg_temp.decide('staff warning and subject access'),'applied','the ordinary Staff warnings permit approval');
+select ok(exists(select 1 from public.staff_subjects where staff_id=md5('dev532-warning-staff')::uuid
+  and subject_id='a5320000-0000-4000-8000-000000000167'),'native staffing creates only the reviewed Subject link');
+reset role;
+
 set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}';
 set local role authenticated;
 select ok(pg_temp.propose('wall clock expiry','create_admin_staff',null,
