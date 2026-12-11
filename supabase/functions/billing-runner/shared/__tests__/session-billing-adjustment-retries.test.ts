@@ -84,7 +84,11 @@ function retryFixture() {
     reviewedAutomaticCharge: false,
     changeRouteOnItems: false,
     changeRouteAfterFinalization: false,
+    changeProviderDraft: null as 'card' | 'line' | null,
+    failFinalizationBeforeSend: false,
     loseFinalizationResponse: false,
+    reconciliationEnqueues: 0,
+    invoiceItemCreates: 0,
     chargeRef: null as string | null,
     providerCharge: null as Stripe.Invoice | null,
     finalizations: 0,
@@ -112,6 +116,10 @@ function retryFixture() {
           item.sessions_students_id === args.p_sessions_students_id
         )!;
         row.reason_note = args.p_reason_note;
+        if (!state.obligationCurrent && state.chargeLines.length > 0) {
+          state.reconciliationEnqueues++;
+          return Promise.resolve({ data: 'new-native-credit', error: null });
+        }
         return Promise.resolve({ data: state.obligationCurrent ? row.id : null, error: null });
       }
       if (name === 'reserve_invoice_sessions') {
@@ -266,13 +274,15 @@ function retryFixture() {
         expect(params.default_payment_method).toBe('pm_reviewed');
         state.providerCharge = {
           id: 'in_synthetic_charge', status: 'draft', customer: 'cus_reviewed',
-          collection_method: 'charge_automatically', lines: { data: [], has_more: false },
+          collection_method: 'charge_automatically', default_payment_method: 'pm_reviewed', auto_advance: false,
+          currency: 'aud', total: 0, lines: { data: [], has_more: false },
         } as unknown as Stripe.Invoice;
         return Promise.resolve(state.providerCharge);
       },
       finalizeInvoice: (_id: string, params: Stripe.InvoiceFinalizeInvoiceParams) => {
         state.finalizations++;
         expect(params.auto_advance).toBe(true);
+        if (state.failFinalizationBeforeSend) return Promise.reject(state.error);
         state.providerCharge!.status = 'paid';
         if (state.changeRouteAfterFinalization) state.routeChanged = true;
         return state.loseFinalizationResponse
@@ -299,11 +309,17 @@ function retryFixture() {
     },
     invoiceItems: {
       create: (params: Stripe.InvoiceItemCreateParams) => {
+        state.invoiceItemCreates++;
+        state.providerCharge!.total = params.amount!;
         state.providerCharge!.lines.data.push({
           id: 'il_synthetic_charge', invoice_item: 'ii_synthetic_charge', amount: params.amount,
           currency: 'aud', description: params.description, metadata: params.metadata,
         } as Stripe.InvoiceLineItem);
         if (state.changeRouteOnItems) state.routeChanged = true;
+        if (state.changeProviderDraft === 'card') state.providerCharge!.default_payment_method = 'pm_changed';
+        if (state.changeProviderDraft === 'line') state.providerCharge!.lines.data.push({
+          id: 'il_extra', amount: 100, currency: 'aud',
+        } as Stripe.InvoiceLineItem);
         return Promise.resolve({ id: 'ii_synthetic_charge' });
       },
     },
@@ -505,6 +521,34 @@ describe('durable session credit retries', () => {
     expect(state.adjustment.last_error).toBe('Payment or invoice recipients changed after approval.');
   });
 
+  for (const field of ['card', 'line'] as const) {
+    it(`holds a paused invoice after its provider ${field} changes independently of the approved route`, async () => {
+      const { state, run, useReviewedAutomaticCharge } = retryFixture();
+      useReviewedAutomaticCharge();
+      state.changeProviderDraft = field;
+      expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+      expect(state.finalizations).toBe(0);
+      expect(state.deletedDrafts).toBe(1);
+      expect(state.adjustment.status).toBe('failed');
+      expect(state.adjustment.last_error).toContain('reserved Stripe draft changed');
+    });
+  }
+
+  it('resumes the known paused invoice and its exact line on retry without a new provider draft', async () => {
+    const { state, run, useReviewedAutomaticCharge } = retryFixture();
+    useReviewedAutomaticCharge();
+    state.failFinalizationBeforeSend = true;
+    expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+    expect(state.chargeRef).toBe('in_synthetic_charge');
+    expect(state.providerCharge?.status).toBe('draft');
+    state.failFinalizationBeforeSend = false;
+    expect(await run()).toEqual({ claimed: 1, succeeded: 1, failed: 0 });
+    expect(state.invoiceCreates).toBe(1);
+    expect(state.invoiceItemCreates).toBe(1);
+    expect(state.finalizations).toBe(2);
+    expect(state.chargeRef).toBeNull();
+  });
+
   it('recovers a finalized automatic invoice after acknowledgement loss and route drift', async () => {
     const { state, run, useReviewedAutomaticCharge } = retryFixture();
     useReviewedAutomaticCharge();
@@ -514,6 +558,7 @@ describe('durable session credit retries', () => {
     expect(state.adjustment.status).toBe('retryable');
     expect(state.chargeRef).toBe('in_synthetic_charge');
     expect(state.providerCharge?.status).toBe('paid');
+    state.obligationCurrent = false;
     expect(await run()).toEqual({ claimed: 1, succeeded: 1, failed: 0 });
     expect(state.routeReads).toBe(2);
     expect(state.finalizations).toBe(1);
@@ -525,6 +570,7 @@ describe('durable session credit retries', () => {
       stripe_invoice_item_id: 'ii_synthetic_charge', invoice_id: 'invoice-1',
     }]);
     expect(state.chargeRef).toBeNull();
+    expect(state.reconciliationEnqueues).toBe(1);
   });
 
   it('recovers the issued invoice from its durable line after a completion write failure', async () => {

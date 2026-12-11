@@ -3133,6 +3133,7 @@ export type Database = {
       conversations: {
         Row: {
           assigned_staff_id: string | null
+          assignment_revision: number
           contact_id: string | null
           created_at: string | null
           created_by_staff_id: string | null
@@ -3152,6 +3153,7 @@ export type Database = {
         }
         Insert: {
           assigned_staff_id?: string | null
+          assignment_revision?: number
           contact_id?: string | null
           created_at?: string | null
           created_by_staff_id?: string | null
@@ -3171,6 +3173,7 @@ export type Database = {
         }
         Update: {
           assigned_staff_id?: string | null
+          assignment_revision?: number
           contact_id?: string | null
           created_at?: string | null
           created_by_staff_id?: string | null
@@ -7864,6 +7867,7 @@ export type Database = {
         Row: {
           account_sid: string | null
           admin_agent_draft_recipient: Json | null
+          admin_agent_sms_assignment_revision: number | null
           announcement_batch_id: string | null
           apple_service: string | null
           associated_message_guid: string | null
@@ -7910,6 +7914,7 @@ export type Database = {
         Insert: {
           account_sid?: string | null
           admin_agent_draft_recipient?: Json | null
+          admin_agent_sms_assignment_revision?: number | null
           announcement_batch_id?: string | null
           apple_service?: string | null
           associated_message_guid?: string | null
@@ -7956,6 +7961,7 @@ export type Database = {
         Update: {
           account_sid?: string | null
           admin_agent_draft_recipient?: Json | null
+          admin_agent_sms_assignment_revision?: number | null
           announcement_batch_id?: string | null
           apple_service?: string | null
           associated_message_guid?: string | null
@@ -50320,6 +50326,7 @@ export type Database = {
         Args: { p_failed_sender_ids?: string[]; p_owned_number_id?: string }
         Returns: {
           assigned_staff_id: string | null
+          assignment_revision: number
           contact_id: string | null
           created_at: string | null
           created_by_staff_id: string | null

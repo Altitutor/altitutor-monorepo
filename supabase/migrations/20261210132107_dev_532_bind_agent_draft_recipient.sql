@@ -163,6 +163,93 @@ end;
 $$;
 revoke all on function private.admin_agent_draft_recipient_current(jsonb,uuid,text,text) from public, anon, authenticated, service_role;
 
+-- Preserve a later assignment, even when the same Staff member is reassigned.
+ALTER TABLE public.conversations ADD COLUMN assignment_revision bigint NOT NULL DEFAULT 0;
+ALTER TABLE public.messages ADD COLUMN admin_agent_sms_assignment_revision bigint;
+
+CREATE FUNCTION private.advance_conversation_assignment_revision()
+RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$
+BEGIN
+  NEW.assignment_revision := OLD.assignment_revision + 1;
+  RETURN NEW;
+END;
+$$;
+REVOKE ALL ON FUNCTION private.advance_conversation_assignment_revision() FROM PUBLIC,anon,authenticated,service_role;
+CREATE TRIGGER advance_conversation_assignment_revision
+  BEFORE UPDATE OF assigned_staff_id ON public.conversations FOR EACH ROW
+  WHEN (OLD.assigned_staff_id IS DISTINCT FROM NEW.assigned_staff_id)
+  EXECUTE FUNCTION private.advance_conversation_assignment_revision();
+
+CREATE OR REPLACE FUNCTION private.sync_reply_read_state()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = ''
+AS $$
+DECLARE
+  v_contact_id uuid;
+  v_conversation_id uuid;
+  v_conversation public.conversations;
+BEGIN
+  IF NEW.direction <> 'OUTBOUND' OR NEW.is_reaction OR NEW.is_historical_import
+    OR NEW.created_by_staff_id IS NULL THEN
+    RETURN NEW;
+  END IF;
+  IF TG_OP = 'UPDATE' THEN
+    IF OLD.status IS NOT DISTINCT FROM NEW.status THEN RETURN NEW; END IF;
+  END IF;
+
+  IF NEW.status IN ('FAILED', 'UNDELIVERED') THEN
+    DELETE FROM public.conversation_reads WHERE auto_read_message_id = NEW.id;
+    RETURN NEW;
+  END IF;
+  IF NEW.status NOT IN ('SENT', 'DELIVERED', 'READ') THEN RETURN NEW; END IF;
+
+  SELECT contact_id INTO v_contact_id
+  FROM public.conversations WHERE id = NEW.conversation_id;
+
+  -- Match the contact-wide manual read action, including replies from another
+  -- owned number. Groups have no contact and only clear their own thread.
+  FOR v_conversation_id IN
+    SELECT c.id FROM public.conversations c
+    WHERE c.status IN ('OPEN', 'SNOOZED')
+      AND (c.id = NEW.conversation_id OR (v_contact_id IS NOT NULL AND c.contact_id = v_contact_id))
+    ORDER BY c.id
+  LOOP
+    PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(v_conversation_id::text, 0));
+    IF NEW.admin_agent_draft_recipient#>>'{senderRoute,provider}'='TWILIO' THEN
+      SELECT * INTO v_conversation FROM public.conversations WHERE id=v_conversation_id FOR UPDATE;
+      -- Automatic read must respect the same assignment as the dispatch
+      -- receipt. A sibling conversation has no assignment bound to this send.
+      IF v_conversation.assigned_staff_id IS NOT NULL AND (
+        v_conversation_id<>NEW.conversation_id OR
+        v_conversation.assignment_revision IS DISTINCT FROM NEW.admin_agent_sms_assignment_revision
+      ) THEN CONTINUE; END IF;
+    END IF;
+    -- A reply cannot acknowledge an inbound message that arrived after it was queued.
+    IF EXISTS (
+      SELECT 1 FROM public.messages m
+      WHERE m.conversation_id = v_conversation_id AND m.direction = 'INBOUND'
+        AND NOT m.is_historical_import AND NOT m.is_reaction
+        AND m.created_at > NEW.created_at
+    ) THEN CONTINUE; END IF;
+
+    INSERT INTO public.conversation_reads AS existing (
+      conversation_id, staff_id, last_read_message_id, last_read_at, auto_read_message_id
+    ) VALUES (
+      v_conversation_id, NEW.created_by_staff_id, NEW.id, NEW.created_at, NEW.id
+    )
+    ON CONFLICT (conversation_id, staff_id) DO UPDATE SET
+      last_read_message_id = EXCLUDED.last_read_message_id,
+      last_read_at = EXCLUDED.last_read_at,
+      auto_read_message_id = EXCLUDED.auto_read_message_id
+    WHERE existing.auto_read_message_id IS NOT NULL
+      AND existing.last_read_at <= EXCLUDED.last_read_at;
+  END LOOP;
+  RETURN NEW;
+END;
+$$;
+
 -- Twilio verifies the persisted recipient before any provider call.
 CREATE OR REPLACE FUNCTION public.claim_automation_message_send(p_message_id uuid,p_destination text)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
@@ -186,9 +273,11 @@ BEGIN
       m.admin_agent_draft_recipient,m.conversation_id,p_destination,'TWILIO') THEN
       RAISE EXCEPTION 'The reviewed recipient changed or opted out. Review the recipient before sending.' USING ERRCODE='PT409';
     END IF;
-    IF m.scheduled_at IS NULL THEN
-      UPDATE public.messages SET status='SENDING',status_updated_at=now() WHERE id=m.id;
-    END IF;
+    UPDATE public.messages SET
+      status='SENDING',status_updated_at=clock_timestamp(),
+      admin_agent_sms_assignment_revision=(SELECT c.assignment_revision FROM public.conversations c
+        WHERE c.id=m.conversation_id AND c.assigned_staff_id=m.created_by_staff_id)
+    WHERE id=m.id;
     RETURN jsonb_build_object('dispatch',true);
   END IF;
   SELECT * INTO d FROM public.automation_message_deliveries d0
@@ -504,12 +593,18 @@ CREATE FUNCTION private.record_correlated_twilio_status(
   p_attempt text, p_message_id uuid, p_sid text, p_status text, p_from text DEFAULT NULL,
   p_messaging_service_sid text DEFAULT NULL, p_error_code integer DEFAULT NULL, p_error_message text DEFAULT NULL
 ) RETURNS boolean LANGUAGE plpgsql SECURITY INVOKER SET search_path = '' AS $$
+DECLARE
+  previous public.messages;
+  recorded boolean;
 BEGIN
   IF (SELECT auth.role()) IS DISTINCT FROM 'service_role' THEN
     RAISE EXCEPTION 'Service role required' USING ERRCODE = '42501';
   END IF;
   IF nullif(p_sid, '') IS NULL OR p_status IS NULL OR p_status NOT IN ('QUEUED', 'SENDING', 'SENT', 'DELIVERED', 'UNDELIVERED', 'FAILED') THEN
     RETURN false;
+  END IF;
+  IF p_attempt='agent' THEN
+    SELECT * INTO previous FROM public.messages WHERE id=p_message_id FOR UPDATE;
   END IF;
   UPDATE public.messages m SET message_sid = p_sid,
     twilio_reported_sender_address = COALESCE(nullif(p_from, ''), m.twilio_reported_sender_address),
@@ -537,7 +632,14 @@ BEGIN
         AND (m.message_sid=p_sid OR m.status IN ('SENDING','AMBIGUOUS'))
         AND ((p_attempt='agent' AND m.admin_agent_draft_recipient#>>'{senderRoute,provider}'='TWILIO')
           OR (p_attempt='scheduled' AND m.scheduled_at IS NOT NULL AND m.admin_agent_draft_recipient IS NULL))));
-  RETURN FOUND;
+  recorded := FOUND;
+  IF recorded AND p_attempt='agent' AND previous.message_sid IS NULL
+      AND previous.admin_agent_sms_assignment_revision IS NOT NULL THEN
+    UPDATE public.conversations SET assigned_staff_id=NULL
+    WHERE id=previous.conversation_id AND assigned_staff_id=previous.created_by_staff_id
+      AND assignment_revision=previous.admin_agent_sms_assignment_revision;
+  END IF;
+  RETURN recorded;
 END;
 $$;
 REVOKE ALL ON FUNCTION private.record_correlated_twilio_status(text,uuid,text,text,text,text,integer,text)

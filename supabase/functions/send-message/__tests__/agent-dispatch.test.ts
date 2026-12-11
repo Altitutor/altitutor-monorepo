@@ -145,6 +145,7 @@ Deno.test("the existing scheduler sends an already-confirmed Agent SMS only once
             p_status: loseProviderResponse ? "DELIVERED" : "SENDING",
             p_from: "+61491570007", p_messaging_service_sid: "MGfictional",
           });
+          if (!ordinary && recorded.p_status === "SENDING") assignmentClears++;
           persistedDeliveryState = recorded.p_status;
           return Response.json(true);
         }

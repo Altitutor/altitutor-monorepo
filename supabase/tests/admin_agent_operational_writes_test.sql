@@ -1113,14 +1113,21 @@ select throws_ok($$select pg_temp.propose('nonfinite standalone end','create_adm
   jsonb_build_object('session',jsonb_build_object('type','ADMIN_MEETING','start_at',now()+interval '23 days','end_at','infinity')))$$,
   'PT422',null,'reject a nonfinite Session end before approval');
 
-select throws_ok($$select pg_temp.propose('same Class time across types','create_admin_session',null,
-  jsonb_build_object('session',jsonb_build_object('type','ADMIN_MEETING','class_id',s.class_id,
-    'start_at',s.start_at,'end_at',s.end_at)))
-  from public.sessions s where s.id='a5320000-0000-4000-8000-000000000002'$$,
+select throws_ok($$do $overlap$
+  begin
+    insert into public.sessions(id,type,class_id,start_at,end_at,status)
+    values ('a5320000-0000-4000-8000-000000000957','ADMIN_MEETING','a5320000-0000-4000-8000-000000000020',
+      now()+interval '180 days 31 minutes',now()+interval '180 days 1 hour 31 minutes','ACTIVE');
+    perform pg_temp.propose('same Class time across types','create_admin_session',null,
+      jsonb_build_object('session',jsonb_build_object('type','CLASS','class_id',s.class_id,
+        'start_at',s.start_at,'end_at',s.end_at)))
+      from public.sessions s where s.id='a5320000-0000-4000-8000-000000000957';
+  end;
+$overlap$;$$,
   'PT422','A matching Session already exists.','review the ordinary active Class slot uniqueness even across different Session types');
 
 select throws_ok($$select pg_temp.propose('partial Class slot overlap','create_admin_session',null,
-  jsonb_build_object('session',jsonb_build_object('type','ADMIN_MEETING','class_id',s.class_id,
+  jsonb_build_object('session',jsonb_build_object('type','CLASS','class_id',s.class_id,
     'start_at',s.start_at+interval '20 minutes','end_at',s.end_at+interval '20 minutes')))
   from public.sessions s where s.id='a5320000-0000-4000-8000-000000000002'$$,
   'PT422',null,'one Session cannot create a partly overlapping slot inside its Class');
@@ -1360,9 +1367,9 @@ select throws_ok($$select pg_temp.propose('incompatible Homework Help Subject','
   'reject a Subject on Homework Help before reviewing or matching a duplicate offering');
 select is(pg_temp.decide('subjectless Homework Help offering'),'applied','apply the ordinary Homework Help schedule');
 select throws_ok($$select pg_temp.propose('subjectless attachment to Homework Help','create_admin_session',null,
-  jsonb_build_object('session',jsonb_build_object('type','ADMIN_MEETING','class_id','a5320000-0000-4000-8000-000000000115',
+  jsonb_build_object('session',jsonb_build_object('type','CLASS','class_id','a5320000-0000-4000-8000-000000000115',
     'start_at',now()+interval '78 days','end_at',now()+interval '78 days 1 hour')))$$,
-  'PT422','Choose an eligible Subject for this Class attachment.','the Agent surfaces the native attachment invariant before approval');
+  'PT422','The Class is ineligible for this Session.','the Agent surfaces the native attachment invariant before approval');
 
 insert into public.subjects(id,name) values ('a5320000-0000-4000-8000-000000000122','Fictional dated subject access');
 insert into public.classes(id,subject_id,day_of_week,start_time,end_time,status,session_type,session_start_date,session_end_date)
@@ -1762,6 +1769,10 @@ update public.owned_numbers sender set phone_e164=fixture.phone_e164,alphanumeri
 from original_agent_sender fixture where sender.id=fixture.id;
 set local role service_role;
 set local request.jwt.claims = '{"role":"service_role"}';
+insert into public.messages(conversation_id,direction,body,status,to_number_e164,from_number_e164)
+values ('a5320000-0000-4000-8000-000000000164','INBOUND','Fictional unread text','RECEIVED','+61491570007','+61491570198');
+update public.conversations set assigned_staff_id='00000000-0000-0000-0000-000000000001'
+where id='a5320000-0000-4000-8000-000000000164';
 select is(public.claim_automation_message_send('a5320000-0000-4000-8000-000000000176','+61491570198')->>'dispatch',
   'true','one Twilio dispatch receives the confirmed immediate message');
 select is(public.claim_automation_message_send('a5320000-0000-4000-8000-000000000176','+61491570198')->>'dispatch',
@@ -1773,6 +1784,11 @@ update public.messages set status='AMBIGUOUS' where id='a5320000-0000-4000-8000-
 select is(public.record_admin_agent_sms_status(
   'a5320000-0000-4000-8000-000000000176','SMaccepted','DELIVERED'),true,
   'a signed delivery callback can correlate a claimed Agent text after the acknowledgement was lost');
+select is((select assigned_staff_id from public.conversations where id='a5320000-0000-4000-8000-000000000164'),
+  null::uuid,'first confirmed status clears the assignment reviewed by the send');
+delete from public.conversation_reads where conversation_id='a5320000-0000-4000-8000-000000000164';
+update public.conversations set assigned_staff_id='00000000-0000-0000-0000-000000000001'
+where id='a5320000-0000-4000-8000-000000000164';
 select is(public.record_admin_agent_sms_status(
   'a5320000-0000-4000-8000-000000000176','SMaccepted','SENDING'),true,
   'a late acknowledgement for the same provider SID is idempotent');
@@ -1781,6 +1797,23 @@ select is(public.record_admin_agent_sms_status(
   'another provider SID cannot rewrite the recorded Agent attempt');
 select is((select status from public.messages where id='a5320000-0000-4000-8000-000000000176'),
   'DELIVERED','acknowledgement replay cannot move the confirmed delivery backwards');
+select is((select assigned_staff_id from public.conversations where id='a5320000-0000-4000-8000-000000000164'),
+  '00000000-0000-0000-0000-000000000001'::uuid,'a repeated acknowledgement preserves the later assignment');
+insert into public.messages(id,conversation_id,direction,body,status,to_number_e164,created_by_staff_id,admin_agent_draft_recipient)
+select 'a5320000-0000-4000-8000-000000000955',conversation_id,direction,'Fictional second attempt','QUEUED',
+  to_number_e164,created_by_staff_id,admin_agent_draft_recipient
+from public.messages where id='a5320000-0000-4000-8000-000000000176';
+select is(public.claim_automation_message_send('a5320000-0000-4000-8000-000000000955','+61491570198')->>'dispatch',
+  'true','a new message claims its own original assignment revision');
+update public.conversations set assigned_staff_id=NULL where id='a5320000-0000-4000-8000-000000000164';
+update public.conversations set assigned_staff_id='00000000-0000-0000-0000-000000000001'
+where id='a5320000-0000-4000-8000-000000000164';
+update public.messages set status='AMBIGUOUS' where id='a5320000-0000-4000-8000-000000000955';
+select is(public.record_admin_agent_sms_status(
+  'a5320000-0000-4000-8000-000000000955','SMnewaccepted','DELIVERED'),true,
+  'a delayed first signed acknowledgement still records the delivery');
+select is((select assigned_staff_id from public.conversations where id='a5320000-0000-4000-8000-000000000164'),
+  '00000000-0000-0000-0000-000000000001'::uuid,'the delayed acknowledgement preserves a newer assignment to the same person');
 reset role;
 set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}';
 update public.students set phone='+61491570199' where id='a5320000-0000-4000-8000-000000000163';
@@ -1792,8 +1825,8 @@ select is((select public.queue_admin_agent_draft_text(recipient,message,'0000000
   'a5320000-0000-4000-8000-000000000168'::uuid,'receive the committed receipt even after the reviewed recipient detached');
 select throws_ok($$select public.queue_admin_agent_draft_text(recipient,message,'00000000-0000-0000-0000-000000000001',now()+interval '1 day') from draft_recipient_fixture$$,
   'PT409','The recipient changed. Ask Alti Agent to prepare a fresh draft.','the scheduler also rejects the previously linked recipient');
-select is((select count(*) from public.messages where conversation_id='a5320000-0000-4000-8000-000000000164'),
-  2::bigint,'the stale draft attempts add no queued or scheduled rows');
+select is((select count(*) from public.messages where conversation_id='a5320000-0000-4000-8000-000000000164' and direction='OUTBOUND'),
+  3::bigint,'the stale draft attempts add no queued or scheduled rows');
 reset role;
 update public.messages set status='SENDING',scheduled_at=now()-interval '1 second'
 where id='a5320000-0000-4000-8000-000000000168';
@@ -2105,6 +2138,28 @@ select is((select count(*) from charge_siblings
   2::bigint,'both distinct charges use the existing reviewed billing account');
 select public.fail_session_billing_adjustment((select id from charge_siblings
   where session_id='a5320000-0000-4000-8000-000000000191'),'Fictional invoice completion write failure');
+select ok(public.reserve_invoice_sessions(
+  (select id from charge_siblings where session_id='a5320000-0000-4000-8000-000000000192'),
+  'a5320000-0000-4000-8000-000000000190',array['a5320000-0000-4000-8000-000000000194'::uuid],
+  'session_runner',(select id from charge_siblings where session_id='a5320000-0000-4000-8000-000000000192')),
+  'reserve the second reviewed automatic charge');
+update public.invoice_session_reservations set stripe_invoice_id='in_fictional_response_lost'
+where sessions_students_id='a5320000-0000-4000-8000-000000000194';
+select public.fail_session_billing_adjustment((select id from charge_siblings
+  where session_id='a5320000-0000-4000-8000-000000000192'),'Fictional lost finalization acknowledgement');
+select is(public.save_student_absence_decisions(
+  '[{"original_sessions_students_id":"a5320000-0000-4000-8000-000000000194","student_id":"a5320000-0000-4000-8000-000000000190",
+    "target_session_id":null,"mode":"edit","billing_treatment":"credit"}]',
+  '00000000-0000-0000-0000-000000000001','admin_discretion','Fictional native choice to waive')->>'success','true',
+  'native DEV-248 can save its new decision while finalization recovery waits');
+select is((select a.status::text from public.session_billing_adjustments a
+  where a.sessions_students_id='a5320000-0000-4000-8000-000000000194' and a.kind='session_charge'),
+  'retryable','native DEV-248 leaves the unresolved provider invoice claimable for readback');
+update public.session_billing_adjustments set next_attempt_at=now() where
+  sessions_students_id='a5320000-0000-4000-8000-000000000194' and kind='session_charge';
+select is((select count(*) from public.claim_session_billing_adjustments_by_ids(
+  array(select id from charge_siblings where session_id='a5320000-0000-4000-8000-000000000192'),1)),
+  1::bigint,'the exact reviewed charge remains available to the reconciliation runner');
 reset role;
 insert into public.invoices(id,student_id,stripe_invoice_id,invoice_date,amount_due_cents,amount_paid_cents,currency,status)
 values ('a5320000-0000-4000-8000-000000000195','a5320000-0000-4000-8000-000000000190',
@@ -2326,6 +2381,25 @@ select ok(pg_temp.propose('remove before future Class enrolment','remove_admin_s
   'a later Class enrolment does not prevent reviewing the earlier extra booking');
 select is(pg_temp.decide('remove before future Class enrolment'),'applied',
   'remove the earlier one-off Session booking without ending the later enrolment');
+
+select throws_ok($$select pg_temp.propose('Class attached Admin Meeting','create_admin_session',null,
+  jsonb_build_object('session',jsonb_build_object('type','ADMIN_MEETING',
+    'class_id','20000000-0000-0000-0000-000000000001','start_at',now()+interval '80 days','end_at',now()+interval '80 days 1 hour')))$$,
+  'PT422','An Admin Meeting is Staff-only and has no Class, Subject or billing type. Use the existing Admin Meeting workflow.',
+  'Agent meeting review rejects a Class attachment that could add billable Students');
+insert into public.students(id,first_name,last_name,status) values
+  ('a5320000-0000-4000-8000-000000000953','Fictional','Meeting Exclusion','ACTIVE');
+insert into public.sessions(id,type,class_id,start_at,end_at,status) values (
+  'a5320000-0000-4000-8000-000000000954','ADMIN_MEETING','20000000-0000-0000-0000-000000000001',
+  now()+interval '80 days',now()+interval '80 days 1 hour','ACTIVE');
+select is((select billing_type from public.sessions where id='a5320000-0000-4000-8000-000000000954'),
+  null::public.billing_type,'a legacy Class-attached Admin Meeting is nonbillable on native copy');
+insert into public.classes_students(id,class_id,student_id,enrolled_at) values
+  ('a5320000-0000-4000-8000-000000000956','a5320000-0000-4000-8000-000000000020',
+  'a5320000-0000-4000-8000-000000000953',now()+interval '79 days');
+select is((select count(*) from public.sessions_students where session_id='a5320000-0000-4000-8000-000000000954'
+  and student_id='a5320000-0000-4000-8000-000000000953'),0::bigint,
+  'native Class enrolment cannot add a Student to an incorrectly Class-linked Admin Meeting');
 
 -- Native timetable expansion distinguishes strict subsets and complete matches.
 create temporary table duplicate_class_schedule as select jsonb_build_object(

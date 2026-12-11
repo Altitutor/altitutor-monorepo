@@ -641,6 +641,7 @@ export async function processSessionBillingAdjustments(
           .limit(1);
         if (invoiceError) throw invoiceError;
         if (invoiceLines?.length) {
+          await revalidateAdjustment(supabase, adjustment);
           await markSucceeded(supabase, adjustment.id, 'Charge processed. Review the invoice notification.');
           result.succeeded += 1;
           continue;
@@ -649,6 +650,8 @@ export async function processSessionBillingAdjustments(
         if (reservedInvoice?.status === 'draft') reservedDraft = reservedInvoice;
         else if (reservedInvoice) {
           await recoverAcceptedReviewedCharge(supabase, adjustment, reservedInvoice);
+          // A native absence may have waived the booking before the issued line existed.
+          await revalidateAdjustment(supabase, adjustment);
           await markSucceeded(supabase, adjustment.id);
           result.succeeded += 1;
           continue;
@@ -731,8 +734,9 @@ export async function processSessionBillingAdjustments(
           classById,
           subjectById: normalizedSubjectById,
           ...routing,
-          getAutomaticChargeHoldReason: reviewed?.charge
-            ? async () => {
+          reviewedAutomaticCharge: reviewed?.charge ? {
+            reservedDraft,
+            getHoldReason: async () => {
               try {
                 await loadReviewedBillingDispatch(supabase, adjustment);
                 return null;
@@ -740,8 +744,8 @@ export async function processSessionBillingAdjustments(
                 if (error instanceof TerminalBillingReviewError) return error.message;
                 throw error;
               }
-            }
-            : undefined,
+            },
+          } : undefined,
           billingAdjustment: adjustment.kind === 'restoration_charge'
             ? buildRestorationBillingContext({
               adjustmentId: adjustment.id,
@@ -763,6 +767,7 @@ export async function processSessionBillingAdjustments(
             invoiceResult.error ?? 'Charge adjustment created no invoice',
           );
         }
+        if (reviewed?.charge) await revalidateAdjustment(supabase, adjustment);
         if (adjustment.admin_agent_billing_review && invoiceResult.notificationNeedsReview) {
           successNote = 'Charge processed. Review the invoice notification.';
         }

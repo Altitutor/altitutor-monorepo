@@ -1,4 +1,5 @@
 import { operationalMailboxConfigured } from '../../_shared/operational-mail.ts';
+import { retrieveInvoiceWithLines } from '../../stripe-webhooks/shared/invoice-retrieval.ts';
 import type { SupabaseClient } from 'jsr:@supabase/supabase-js@2';
 import Stripe from 'npm:stripe@16.6.0';
 import { formatSessionDate, getClassLongName } from './utils.ts';
@@ -112,7 +113,10 @@ export interface ProcessStudentDependencies {
   isStripeTestKey: boolean;
   isStripeLiveKey: boolean;
   resendApiKey?: string; // Optional Resend API key for sending invoice emails
-  getAutomaticChargeHoldReason?: () => Promise<string | null>;
+  reviewedAutomaticCharge?: {
+    reservedDraft: Stripe.Invoice | null;
+    getHoldReason: () => Promise<string | null>;
+  };
   billingAdjustment?: {
     id: string;
     kind: 'session_charge' | 'restoration_charge';
@@ -148,7 +152,7 @@ export async function processStudentInvoicing(
     isStripeTestKey,
     isStripeLiveKey,
     resendApiKey,
-    getAutomaticChargeHoldReason,
+    reviewedAutomaticCharge,
     billingAdjustment,
   } = deps;
 
@@ -372,7 +376,7 @@ export async function processStudentInvoicing(
 
     if (sessionsStudentsIds.length > 0) {
       // Reviewed automatic charges recover the reservation of this exact adjustment.
-      const operationId = shouldAutoBill && getAutomaticChargeHoldReason && billingAdjustment
+      const operationId = shouldAutoBill && reviewedAutomaticCharge && billingAdjustment
         ? billingAdjustment.id : crypto.randomUUID();
       const { data: reserved, error } = await supabase.rpc('reserve_invoice_sessions', {
         p_operation_id: operationId,
@@ -612,7 +616,7 @@ export async function processStudentInvoicing(
       // Create invoice with automatic collection
       try {
         // Create draft invoice (no pending items sweep)
-        const draftInvoice = await createDraftChargeAutomaticallyInvoice(
+        const draftInvoice = reviewedAutomaticCharge?.reservedDraft ?? await createDraftChargeAutomaticallyInvoice(
           stripe,
           billing.stripe_customer_id!,
           defaultPM.stripe_payment_method_id,
@@ -631,21 +635,24 @@ export async function processStudentInvoicing(
           InvoiceItemRow & { stripe_invoice_item_id: string }
         > = [];
         try {
-          const result = await createStripeInvoiceItems(
-            stripe,
-            billing.stripe_customer_id!,
-            invoiceItems,
-            invoiceCurrency,
-            studentId,
-            invoiceDate,
-            timestamp,
-            draftInvoice.id,
-            stripeInvoiceCreateNonce,
-          );
-          stripeInvoiceItems = result.stripeInvoiceItems as Array<
-            InvoiceItemRow & { stripe_invoice_item_id: string }
-          >;
+          if (!reviewedAutomaticCharge?.reservedDraft?.lines.data.length) {
+            const result = await createStripeInvoiceItems(
+              stripe,
+              billing.stripe_customer_id!,
+              invoiceItems,
+              invoiceCurrency,
+              studentId,
+              invoiceDate,
+              timestamp,
+              draftInvoice.id,
+              stripeInvoiceCreateNonce,
+            );
+            stripeInvoiceItems = result.stripeInvoiceItems as Array<
+              InvoiceItemRow & { stripe_invoice_item_id: string }
+            >;
+          }
         } catch (itemErr: unknown) {
+          if (reviewedAutomaticCharge) throw itemErr;
           console.error(
             `${LOG_PREFIX} Failed to create invoice items for student ${studentId}, deleting draft invoice:`,
             formatStripeErrorMessage(itemErr, 'create invoice items', {
@@ -667,11 +674,32 @@ export async function processStudentInvoicing(
 
         // Stripe keeps the draft paused while items are created. Recheck the
         // reviewed payment and pricing facts before enabling collection.
-        const holdReason = await getAutomaticChargeHoldReason?.();
-        if (holdReason) {
-          await deleteDraftInvoice(stripe, draftInvoice.id);
-          reservationCanRelease = true;
-          return { invoiceId: null, error: holdReason, reviewedChargeHeld: true };
+        if (reviewedAutomaticCharge) {
+          const current = await retrieveInvoiceWithLines(stripe, draftInvoice.id);
+          if (current.status !== 'draft') throw new Error('The reserved invoice left draft status and requires recovery.');
+          const [expected] = invoiceItems;
+          const [line] = current.lines.data;
+          const providerCustomer = typeof current.customer === 'string' ? current.customer : current.customer?.id;
+          const providerCard = typeof current.default_payment_method === 'string'
+            ? current.default_payment_method : current.default_payment_method?.id;
+          const providerItemId = typeof line?.invoice_item === 'string' ? line.invoice_item : line?.invoice_item?.id;
+          const providerMatches = providerCustomer === billing.stripe_customer_id &&
+            providerCard === defaultPM.stripe_payment_method_id &&
+            current.collection_method === 'charge_automatically' && current.auto_advance === false &&
+            current.currency.toUpperCase() === invoiceCurrency.toUpperCase() &&
+            current.total === expected.amount_cents && current.lines.data.length === 1 && Boolean(providerItemId) &&
+            line.amount === expected.amount_cents && line.currency.toUpperCase() === invoiceCurrency.toUpperCase() &&
+            line.metadata?.billing_adjustment_id === expected.billing_adjustment_id &&
+            line.metadata?.sessions_students_id === expected.sessions_students_id &&
+            line.metadata?.session_id === expected.session_id && line.metadata?.student_id === studentId;
+          const holdReason = providerMatches ? await reviewedAutomaticCharge.getHoldReason()
+            : 'The reserved Stripe draft changed after approval. Review the adjustment before retrying.';
+          if (holdReason || !providerItemId) {
+            await deleteDraftInvoice(stripe, draftInvoice.id);
+            reservationCanRelease = true;
+            return { invoiceId: null, error: holdReason, reviewedChargeHeld: true };
+          }
+          stripeInvoiceItems = [{ ...expected, stripe_invoice_item_id: providerItemId }];
         }
 
         let finalizedInvoice: Stripe.Invoice;
@@ -680,7 +708,7 @@ export async function processStudentInvoicing(
             autoAdvance: true,
           });
         } catch (finalizeErr: unknown) {
-          if (getAutomaticChargeHoldReason) throw finalizeErr;
+          if (reviewedAutomaticCharge) throw finalizeErr;
           console.error(
             `${LOG_PREFIX} Failed to finalize invoice for student ${studentId}, deleting draft:`,
             formatStripeErrorMessage(finalizeErr, 'finalize invoice', {
@@ -709,7 +737,7 @@ export async function processStudentInvoicing(
         );
 
         if (!dbInvoice) {
-          if (getAutomaticChargeHoldReason) throw new Error('The finalized invoice requires receipt recovery.');
+          if (reviewedAutomaticCharge) throw new Error('The finalized invoice requires receipt recovery.');
           // Failed to save - void invoice
           console.error(
             `${LOG_PREFIX} Failed to save invoice for student ${studentId}, voiding Stripe invoice ${finalizedInvoice.id}`,
@@ -748,7 +776,7 @@ export async function processStudentInvoicing(
           );
           reservationCanRelease = true;
         } catch (itemsErr: unknown) {
-          if (getAutomaticChargeHoldReason) throw itemsErr;
+          if (reviewedAutomaticCharge) throw itemsErr;
           console.error(
             `${LOG_PREFIX} Failed to save invoice items for invoice ${dbInvoice.id}:`,
             formatStripeErrorMessage(itemsErr, 'save invoice items', {

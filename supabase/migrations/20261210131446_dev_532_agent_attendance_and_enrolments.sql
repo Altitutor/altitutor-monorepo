@@ -29,6 +29,7 @@ DECLARE
   v_source_id uuid;
   v_idempotency_key text;
   v_adjustment_id uuid;
+  v_reserved_agent_charge_id uuid;
   v_next_attempt_at timestamptz;
   v_amount_cents integer;
   v_currency text;
@@ -63,6 +64,16 @@ BEGIN
         AND issued.line_kind='session_charge' AND issued.deleted_at IS NULL
         AND invoice.deleted_at IS NULL AND invoice.status IN ('open','paid')
     );
+
+  -- A charge with a provider reference may have finalized even when
+  -- the runner has not saved its local invoice line yet.
+  SELECT adjustment.id INTO v_reserved_agent_charge_id
+  FROM public.invoice_session_reservations reservation
+  JOIN public.session_billing_adjustments adjustment ON adjustment.id=reservation.operation_id
+    AND adjustment.sessions_students_id=reservation.sessions_students_id
+  WHERE reservation.sessions_students_id=p_sessions_students_id AND reservation.origin='session_runner'
+    AND reservation.stripe_invoice_id IS NOT NULL AND adjustment.kind='session_charge'
+    AND adjustment.admin_agent_billing_review IS NOT NULL;
 
   v_is_chargeable := public.session_student_is_chargeable(p_sessions_students_id);
 
@@ -117,7 +128,8 @@ BEGIN
       last_error = 'Superseded because the current session obligation is already satisfied'
     WHERE sessions_students_id = p_sessions_students_id
       AND status IN ('pending', 'retryable')
-      AND stripe_credit_note_command IS NULL;
+      AND stripe_credit_note_command IS NULL
+      AND id IS DISTINCT FROM v_reserved_agent_charge_id;
 
     RETURN NULL;
   END IF;
@@ -134,7 +146,8 @@ BEGIN
   WHERE sessions_students_id = p_sessions_students_id
     AND status IN ('pending', 'retryable')
       AND stripe_credit_note_command IS NULL
-    AND idempotency_key <> v_idempotency_key;
+    AND idempotency_key <> v_idempotency_key
+    AND id IS DISTINCT FROM v_reserved_agent_charge_id;
 
   v_next_attempt_at := CASE
       WHEN v_kind = 'session_charge' THEN GREATEST(
@@ -622,7 +635,8 @@ BEGIN
     WHERE session.class_id = NEW.class_id
       AND session.start_at >= NEW.enrolled_at
       AND (NEW.unenrolled_at IS NULL OR session.start_at < NEW.unenrolled_at)
-      AND session.status = 'ACTIVE' AND session.calendar_tombstone_until IS NULL AND session.deleted_at IS NULL
+      AND session.status = 'ACTIVE' AND session.type <> 'ADMIN_MEETING'
+      AND session.calendar_tombstone_until IS NULL AND session.deleted_at IS NULL
     ON CONFLICT (session_id, student_id) DO NOTHING;
     GET DIAGNOSTICS sessions_affected = ROW_COUNT;
   EXCEPTION WHEN OTHERS THEN
@@ -725,7 +739,8 @@ BEGIN
     END LOOP;
     INSERT INTO public.sessions_students(id,session_id,student_id,created_by)
     SELECT gen_random_uuid(),s.id,NEW.student_id,NEW.enrolled_by FROM public.sessions s
-    WHERE s.class_id=NEW.class_id AND s.status='ACTIVE' AND s.calendar_tombstone_until IS NULL AND s.deleted_at IS NULL
+    WHERE s.class_id=NEW.class_id AND s.status='ACTIVE' AND s.type <> 'ADMIN_MEETING'
+      AND s.calendar_tombstone_until IS NULL AND s.deleted_at IS NULL
       AND s.start_at >= GREATEST(NEW.enrolled_at,OLD.unenrolled_at)
       AND (NEW.unenrolled_at IS NULL OR s.start_at < NEW.unenrolled_at)
     ON CONFLICT(session_id,student_id) DO NOTHING;
@@ -903,7 +918,8 @@ begin
     cross join lateral (select case when ss.id is not null then public.session_student_is_chargeable(ss.id)
       else public.session_billing_obligation_is_chargeable(true,s.billing_type,student.status='TRIAL',
         attendance.trial,attendance.attended,false,null) end billable) eligibility
-    where s.class_id = class.id and s.start_at >= boundary and s.status = 'ACTIVE' and s.calendar_tombstone_until is null and s.deleted_at is null;
+    where s.class_id = class.id and s.start_at >= boundary and s.status = 'ACTIVE' and s.type <> 'ADMIN_MEETING'
+      and s.calendar_tombstone_until is null and s.deleted_at is null;
     perform private.check_admin_agent_student_visibility(class.id,array(
       select (entry->>'session')::uuid from jsonb_array_elements(affected) entry
       where entry->>'existingAssignment' is null

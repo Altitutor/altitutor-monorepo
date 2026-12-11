@@ -412,7 +412,8 @@ serveWithSentry("send-message", async (req: Request, sentry) => {
       }
     }
 
-    if (wonDispatch && (data.message.scheduled_at || queuedAgentText) && data.message.created_by_staff_id) {
+    // Agent SMS acknowledgements and signed callbacks own assignment cleanup.
+    if (wonDispatch && data.message.scheduled_at && reviewedProvider !== "TWILIO" && data.message.created_by_staff_id) {
       const { error } = await supabase.from("conversations")
         .update({ assigned_staff_id: null })
         .eq("id", data.conversation.id)

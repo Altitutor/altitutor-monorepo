@@ -1185,7 +1185,7 @@ DECLARE
   v_schedule_timezone TEXT;
   v_session_date DATE;
 BEGIN
-  IF p_type = 'HOMEWORK_HELP'::public.session_type THEN
+  IF p_type IN ('HOMEWORK_HELP','ADMIN_MEETING') THEN
     RETURN NULL;
   END IF;
 
@@ -1293,6 +1293,10 @@ begin
       or (desired.type = 'DRAFTING' and desired.subject_id is null)
       or (desired.type = 'HOMEWORK_HELP' and (desired.subject_id is not null or desired.billing_type is not null)) then
       raise exception 'Check the Session type, Class, timing, subject and billing. Use the specialised AdminWeb flow if applicable.' using errcode = 'PT422';
+    end if;
+    if desired.type='ADMIN_MEETING' and (desired.class_id is not null or desired.subject_id is not null
+      or (patch ? 'billing_type' and desired.billing_type is not null)) then
+      raise exception 'An Admin Meeting is Staff-only and has no Class, Subject or billing type. Use the existing Admin Meeting workflow.' using errcode='PT422';
     end if;
     if desired.class_id is not null then
       select * into class from public.classes where id = desired.class_id and deleted_at is null and status in ('ACTIVE','FULL') for share;
