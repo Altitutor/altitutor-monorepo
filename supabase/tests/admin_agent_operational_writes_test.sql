@@ -2771,6 +2771,21 @@ select throws_ok($$select public.get_admin_agent_billing_dispatch(md5('dev532-re
   'PT409','A required credit was voided. Review Billing Adjustments before collecting the replacement charge.',
   'the final reviewed charge authorization refuses fresh collection for this same invoice reference');
 
+insert into public.credit_notes(invoice_id,stripe_credit_note_id,amount_cents,currency,status,source_invoice_item_id)
+select invoice_id,'cn_dev532_equivalent_prerequisite',6100,'aud','issued',id
+from public.invoice_items where id='a5320000-0000-4000-8000-000000000196';
+select is(public.session_billing_credit_prerequisite_hold(md5('dev532-reversed-replacement')::uuid),
+  null::text,'a sufficient issued credit for the same source overrides the earlier reversal');
+select is((select provider_credit->>'creditNoteId' from private.session_billing_credit_prerequisites(
+  md5('dev532-reversed-replacement')::uuid)),'cn_dev532_equivalent_prerequisite',
+  'the worker checks the actual effective Stripe credit for the reviewed original line');
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}';
+set local role authenticated;
+select is((select count(*) from public.get_admin_agent_billing_credit_holds(
+  array[md5('dev532-reversed-replacement')::uuid])),0::bigint,
+  'the receipt agrees that the equivalent issued credit allows collection');
+reset role;
+
 update public.sessions_students set planned_absence=true,absence_billing_treatment='credit',is_credited=true
 where id='a5320000-0000-4000-8000-000000000967';
 insert into public.session_billing_adjustments(id,sessions_students_id,kind,status,reason_category,idempotency_key,
@@ -2794,6 +2809,18 @@ select ok(public.session_billing_credit_prerequisite_hold(md5('dev532-payable-or
   like 'The original booking remains payable after its required credit was superseded.%','a payable original with a superseded credit holds its replacement');
 select is((select count(*) from private.claim_session_billing_adjustments_matching(1,
   array[md5('dev532-payable-original')::uuid])),0::bigint,'a replacement cannot be collected alongside its payable original');
+update public.session_billing_adjustments
+set additional_dependency_id=depends_on_adjustment_id,depends_on_adjustment_id=null
+where id=md5('dev532-payable-original')::uuid;
+select is((select count(*) from private.claim_session_billing_adjustments_matching(1,
+  array[md5('dev532-payable-original')::uuid])),0::bigint,
+  'the payable test also holds collection when Tutor Log supersedes the former replacement credit');
+
+set local role service_role;
+select ok(public.session_billing_credit_prerequisite_hold(md5('dev532-payable-original')::uuid)
+  like 'The original booking remains payable%','the ordinary billing worker can read the exact credit prerequisite');
+reset role;
+
 set local request.jwt.claims = '{"sub":"a5320000-0000-4000-8000-000000000971","role":"authenticated"}';
 set local role authenticated;
 select is((select count(*) from public.get_admin_agent_billing_credit_holds(

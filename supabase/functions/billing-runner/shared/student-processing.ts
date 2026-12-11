@@ -729,7 +729,7 @@ export async function processStudentInvoicing(
         let finalizedInvoice: Stripe.Invoice;
         try {
           finalizedInvoice = await finalizeInvoice(stripe, draftInvoice.id, {
-            autoAdvance: true,
+            autoAdvance: !reviewedAutomaticCharge,
           });
         } catch (finalizeErr: unknown) {
           if (reviewedAutomaticCharge) throw finalizeErr;

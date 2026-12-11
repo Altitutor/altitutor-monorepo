@@ -47,10 +47,11 @@ export async function currentSkillContext(client: AdminClient, history: ChatMess
 }
 
 const explicitProcedureLabel = String.raw`\b(?:(?:published|approved)\s+(?:staff\s+)?|(?:use|follow|invoke)\s+(?:the\s+)?)(?:procedures?|skills?)`;
-const quotedTitlePattern = String.raw`(?:"[^"]+"|“[^”]+”|'[^']+'|‘[^’]+’)`;
+const quotedTitlePattern = String.raw`(?:"[^"]+"|“[^”]+”|'(?:[^']|'(?=[\p{L}\p{N}]))+'|‘(?:[^’]|’(?=[\p{L}\p{N}]))+’)`;
 const quotedTitle = new RegExp(quotedTitlePattern, 'gu');
+const quotedTitleList = String.raw`${quotedTitlePattern}(?:\s*(?:,\s*(?:and\b)?|\band\b)\s*${quotedTitlePattern})*`;
 const quotedProcedureNames = new RegExp(
-  String.raw`(?:${explicitProcedureLabel}|\b(?:published|approved))\s*:?\s*(${quotedTitlePattern}(?:\s*(?:,\s*(?:and\b)?|\band\b)\s*${quotedTitlePattern})*)`,
+  String.raw`(?:${explicitProcedureLabel}|\b(?:published|approved))\s*:?\s*(${quotedTitleList})`,
   'giu',
 );
 const unquotedProcedureAfterType = new RegExp(
@@ -58,15 +59,20 @@ const unquotedProcedureAfterType = new RegExp(
   'giu',
 );
 
+const quotedTitleBeforeType = new RegExp(
+  String.raw`\b(?:published|approved|(?:use|follow|invoke)\s+(?:the\s+)?(?:published\s+|approved\s+)?)\s*(${quotedTitleList})\s+(?:skills?|procedures?)\b`,
+  'giu',
+);
+
 export function namedPublishedProcedures(text: string): string[] {
-  const beforeType = /\b(?:published|approved)\s+((?:(?!\b(?:and|then|procedures?|skills?)\b)[\p{L}\p{N}'’&()/_-]+[ \t]+){1,12})(?:procedure|skill)\b/giu;
-  const explicitlyRequestedSkill = /\b(?:use|follow|invoke)\s+(?:the\s+)?(?!published\b|approved\b|a\b|an\b|the\b|this\b|that\b)(?:["“]([^"”]+)["”]|((?:(?!\b(?:and|then|skills?|procedures?)\b)[\p{L}\p{N}'’&()/_-]+[ \t]+){1,12}))(?:[ \t]+)?(?:skill|procedure)\b/giu;
+  const beforeType = /\b(?:published|approved)\s+(?!["“'‘])((?:(?!\b(?:and|then|procedures?|skills?)\b)[\p{L}\p{N}'’&()/_-]+[ \t]+){1,12})(?:procedure|skill)\b/giu;
+  const explicitlyRequestedSkill = /\b(?:use|follow|invoke)\s+(?:the\s+)?(?!["“'‘]|published\b|approved\b|a\b|an\b|the\b|this\b|that\b)((?:(?!\b(?:and|then|skills?|procedures?)\b)[\p{L}\p{N}'’&()/_-]+[ \t]+){1,12})(?:skill|procedure)\b/giu;
 
   const titles = [
-    ...[...text.matchAll(quotedProcedureNames)].flatMap((match) =>
-      [...match[1].matchAll(quotedTitle)].map(([value]) => value.slice(1, -1))),
-    ...[...text.matchAll(explicitlyRequestedSkill)].map((match) => match[1] ?? match[2]),
-    ...[...text.matchAll(beforeType), ...text.matchAll(unquotedProcedureAfterType)].map((match) => match[1]),
+    ...[...text.matchAll(quotedProcedureNames), ...text.matchAll(quotedTitleBeforeType)]
+      .flatMap((match) => [...match[1].matchAll(quotedTitle)].map(([value]) => value.slice(1, -1))),
+    ...[...text.matchAll(explicitlyRequestedSkill), ...text.matchAll(beforeType),
+      ...text.matchAll(unquotedProcedureAfterType)].map((match) => match[1]),
   ];
   return [...new Map(titles.map((title) => title.trim())
     .filter((title) => title && !/^(?:staff|files)$/i.test(title))

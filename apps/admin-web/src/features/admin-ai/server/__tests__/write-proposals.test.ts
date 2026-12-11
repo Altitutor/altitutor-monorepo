@@ -101,11 +101,10 @@ it.each([
     }),
   }];
   const client = {
+    rpc: jest.fn().mockResolvedValue({ data: [{ adjustment_id: id, reason: status }] }),
     from: (table: string) => ({
       select: () => table === 'session_billing_adjustments'
-        ? { in: async (_key: string, ids: string[]) => ({
-          data: ids.includes(failedCreditId) ? [{ id: failedCreditId, status: 'failed' }] : billing,
-        }) }
+        ? { in: async () => ({ data: billing }) }
         : { eq: () => ({ order: () => ({ limit: async () => ({ data }) }) }) },
     }),
   } as unknown as Parameters<typeof getAgentWriteProposals>[0];
@@ -329,14 +328,15 @@ it('shows the exact replacement billing hold from the dispatch rules', async () 
     domain_result: { billingAdjustmentIds: [id] }, skill_revision_ids: [],
   }];
   const rpc = jest.fn().mockResolvedValue({ data: [{ adjustment_id: id, reason }] });
+  const charge: Record<string, unknown> = {
+    id, status: 'pending', kind: 'session_charge', admin_agent_billing_review: {},
+    depends_on_adjustment_id: credit,
+  };
   const client = {
     rpc,
     from: (table: string) => ({
       select: () => table === 'session_billing_adjustments'
-        ? { in: async (_column: string, ids: string[]) => ({ data: ids.includes(id)
-          ? [{ id, status: 'pending', kind: 'session_charge', admin_agent_billing_review: {},
-            depends_on_adjustment_id: credit }]
-          : [{ id: credit, status: 'superseded' }] }) }
+        ? { in: async () => ({ data: [charge] }) }
         : { eq: () => ({ order: () => ({ limit: async () => ({ data: rows }) }) }) },
     }),
   } as unknown as Parameters<typeof getAgentWriteProposals>[0];
@@ -350,4 +350,15 @@ it('shows the exact replacement billing hold from the dispatch rules', async () 
   rpc.mockResolvedValue({ data: [] });
   const [eligible] = await getAgentWriteProposals(client, id);
   expect(eligible.billingAdjustments?.[0].status).toBe('Queued');
+  charge.status = 'succeeded';
+  charge.issued_lines = [{
+    invoice_id: credit, line_kind: 'session_charge', deleted_at: null, invoice: { status: 'paid' },
+  }];
+  const [processed] = await getAgentWriteProposals(client, id);
+  expect(processed.billingAdjustments?.[0].status).toBe('Processed. Invoice paid.');
+  rpc.mockResolvedValue({ data: [{ adjustment_id: id, reason }] });
+  const [issuedWithHold] = await getAgentWriteProposals(client, id);
+  expect(issuedWithHold.billingAdjustments?.[0]).toMatchObject({
+    status: 'Invoice issued. A required credit needs reconciliation.', href: '/invoices/' + credit,
+  });
 });

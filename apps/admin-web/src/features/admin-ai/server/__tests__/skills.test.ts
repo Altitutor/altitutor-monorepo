@@ -1,7 +1,7 @@
 /** @jest-environment node */
 import type { ChatMessage } from '../threads';
 import type { getAdminAiClient } from '../settings';
-import { checkPublishedProcedure, currentSkillContext, hasAmbiguousPublishedProcedureList, isDocumentReadRequest, namedPublishedProcedures, resolveNamedPublishedProcedure } from '../skills';
+import { checkPublishedProcedure, currentSkillContext, hasAmbiguousPublishedProcedureList, isDocumentReadRequest, namedPublishedProcedures, requestsPublishedProcedure, resolveNamedPublishedProcedure } from '../skills';
 
 jest.mock('server-only', () => ({}));
 
@@ -99,4 +99,19 @@ it('requires the exact current explicitly named skill before preparing an action
   expect(() => checkPublishedProcedure(new Set([live, revoked]), [exactMatch, revoked])).not.toThrow();
   mockSearch.mockResolvedValue({ data: [{ id: live, title }, { id: revoked, title }], error: null });
   expect(await resolveNamedPublishedProcedure(client, title)).toBeNull();
+});
+
+it.each([
+  ['Invoke ‘Weekend Roster’ skill.', 'Weekend Roster'],
+  ["Invoke 'Weekend Roster' skill.", 'Weekend Roster'],
+  ['Use the skill ‘Tutor’s Guide’ to add Staff.', 'Tutor’s Guide'],
+  ["Use the skill 'Tutor's Guide' to add Staff.", "Tutor's Guide"],
+])('binds the exact requested title in %s', (request, title) => {
+  expect(requestsPublishedProcedure(request)).toBe(true);
+  expect(namedPublishedProcedures(request)).toEqual([title]);
+});
+
+it('binds every quoted title before the skill label', () => {
+  expect(namedPublishedProcedures('Invoke ‘Weekend Roster’, “Billing Guide”, and ‘Tutor’s Guide’ skills.'))
+    .toEqual(['Weekend Roster', 'Billing Guide', 'Tutor’s Guide']);
 });

@@ -62,6 +62,7 @@ BEGIN
     AND adjustment.status IN ('pending','retryable')
     AND adjustment.reviewed_issued_invoice->'matchesApproval' = 'true'::jsonb
     AND adjustment.reviewed_issued_invoice->'collectionUncollectible' IS DISTINCT FROM 'true'::jsonb
+    AND adjustment.reviewed_issued_invoice->'collectionHeld' IS DISTINCT FROM 'true'::jsonb
     AND EXISTS (
       SELECT 1 FROM public.invoice_items issued
       JOIN public.invoices invoice ON invoice.id=issued.invoice_id
@@ -593,6 +594,11 @@ begin
     raise exception 'The reviewed billing adjustment is unavailable.' using errcode='PT409';
   end if;
   if adjustment.kind='session_charge' then
+    if exists (select 1 from public.session_billing_adjustments dependency
+      where dependency.id in (adjustment.depends_on_adjustment_id,adjustment.additional_dependency_id)
+        and dependency.status not in ('succeeded','superseded')) then
+      raise exception 'A required billing adjustment has not yet completed. Review Billing Adjustments.' using errcode='PT409';
+    end if;
     prerequisite_hold := public.session_billing_credit_prerequisite_hold(adjustment.id);
     if prerequisite_hold is not null then
       raise exception using message=prerequisite_hold, errcode='PT409';
@@ -618,6 +624,10 @@ begin
     end if;
   end if;
   return (route - 'routeFingerprint') || jsonb_build_object('studentId',assignment.student_id,'charge',price->'charge',
+    'prerequisiteCredits',case when adjustment.kind='session_charge' then (
+      select coalesce(jsonb_agg(provider_credit order by dependency_id),'[]')
+      from private.session_billing_credit_prerequisites(adjustment.id) where provider_credit is not null
+    ) end,
     'credit',adjustment.admin_agent_billing_review->'credit',
     'session',case when adjustment.kind='session_charge' then jsonb_build_object('id',session.id,
       'start_at',session.start_at,'end_at',session.end_at,'subject_id',price#>>'{session,subjectId}',
@@ -1372,39 +1382,54 @@ end;
 $$;
 revoke all on function private.apply_admin_agent_attendance(text,uuid,jsonb,jsonb) from public, anon, authenticated, service_role;
 
--- Without an effective credit a payable original must not be charged
--- alongside its replacement. A prior provider charge is recovered separately.
-CREATE FUNCTION public.session_billing_credit_prerequisite_hold(p_adjustment uuid)
-RETURNS text LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $$
-  SELECT CASE WHEN evidence.voided THEN
-    'A required credit was voided. Review Billing Adjustments before collecting the replacement charge.'
-    ELSE 'The original booking remains payable after its required credit was superseded. Review Billing Adjustments before collecting the replacement charge.'
-  END
+-- Explain the local prerequisite state and identify the effective issued credit
+-- the worker must verify before enabling new collection at the provider.
+CREATE FUNCTION private.session_billing_credit_prerequisites(p_adjustment uuid)
+RETURNS TABLE(dependency_id uuid, provider_credit jsonb, hold text)
+LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $$
+  SELECT dependency.id, issued.provider_credit,
+    CASE
+      WHEN dependency.status='failed' THEN 'Held. A required billing adjustment needs reconciliation.'
+      WHEN issued.provider_credit IS NOT NULL THEN NULL
+      WHEN EXISTS (
+        SELECT 1 FROM public.credit_notes credit
+        WHERE credit.billing_adjustment_id=dependency.id
+          AND (credit.status='void' OR credit.voided_at IS NOT NULL)
+      ) THEN 'A required credit was voided. Review Billing Adjustments before collecting the replacement charge.'
+      WHEN dependency.status='superseded'
+        AND public.session_student_is_chargeable(dependency.sessions_students_id)
+        AND EXISTS (
+          SELECT 1 FROM public.invoice_items line JOIN public.invoices invoice ON invoice.id=line.invoice_id
+          WHERE line.id=dependency.source_invoice_item_id AND line.amount_cents>0 AND line.deleted_at IS NULL
+            AND invoice.deleted_at IS NULL AND invoice.status IN ('draft','open','paid')
+        ) THEN 'The original booking remains payable after its required credit was superseded. Review Billing Adjustments before collecting the replacement charge.'
+    END
   FROM public.session_billing_adjustments adjustment
   JOIN public.session_billing_adjustments dependency
     ON dependency.id IN (adjustment.depends_on_adjustment_id, adjustment.additional_dependency_id)
-  CROSS JOIN LATERAL (
-    SELECT coalesce(bool_or(credit.status='issued' AND credit.voided_at IS NULL AND (
-        credit.billing_adjustment_id=dependency.id OR (
-          credit.amount_cents>=dependency.amount_cents AND upper(credit.currency)=upper(dependency.currency)
-        )
-      )),false) issued,
-      coalesce(bool_or(credit.billing_adjustment_id=dependency.id
-        AND (credit.status='void' OR credit.voided_at IS NOT NULL)),false) voided
-    FROM public.credit_notes credit
-    WHERE credit.billing_adjustment_id=dependency.id OR credit.source_invoice_item_id=dependency.source_invoice_item_id
-  ) evidence
-  WHERE adjustment.id=p_adjustment AND dependency.kind='credit_note' AND NOT evidence.issued
-    AND (evidence.voided OR (
-      dependency.id=adjustment.depends_on_adjustment_id AND dependency.status='superseded'
-      AND public.session_student_is_chargeable(dependency.sessions_students_id)
-      AND EXISTS (
-        SELECT 1 FROM public.invoice_items line JOIN public.invoices invoice ON invoice.id=line.invoice_id
-        WHERE line.id=dependency.source_invoice_item_id AND line.amount_cents>0 AND line.deleted_at IS NULL
-          AND invoice.deleted_at IS NULL AND invoice.status IN ('draft','open','paid')
+  LEFT JOIN LATERAL (
+    SELECT jsonb_build_object('creditNoteId',credit.stripe_credit_note_id,'invoiceId',invoice.stripe_invoice_id,
+      'amountCents',credit.amount_cents,'currency',lower(credit.currency)) provider_credit
+    FROM public.credit_notes credit JOIN public.invoices invoice ON invoice.id=credit.invoice_id
+    WHERE credit.status='issued' AND credit.voided_at IS NULL AND (
+      credit.billing_adjustment_id=dependency.id OR (
+        credit.source_invoice_item_id=dependency.source_invoice_item_id
+        AND credit.amount_cents>=dependency.amount_cents AND upper(credit.currency)=upper(dependency.currency)
       )
-    ))
-  ORDER BY evidence.voided DESC, dependency.id
+    )
+    ORDER BY (credit.billing_adjustment_id=dependency.id) DESC NULLS LAST, credit.id
+    LIMIT 1
+  ) issued ON true
+  WHERE adjustment.id=p_adjustment AND dependency.kind='credit_note';
+$$;
+REVOKE ALL ON FUNCTION private.session_billing_credit_prerequisites(uuid) FROM public, anon, authenticated, service_role;
+
+CREATE FUNCTION public.session_billing_credit_prerequisite_hold(p_adjustment uuid)
+RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+  SELECT prerequisite.hold
+  FROM private.session_billing_credit_prerequisites(p_adjustment) prerequisite
+  WHERE prerequisite.hold IS NOT NULL
+  ORDER BY prerequisite.dependency_id
   LIMIT 1;
 $$;
 REVOKE ALL ON FUNCTION public.session_billing_credit_prerequisite_hold(uuid) FROM public, anon, authenticated;
@@ -1418,8 +1443,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
   CROSS JOIN LATERAL public.session_billing_credit_prerequisite_hold(adjustment.id) prerequisite(reason)
   WHERE (SELECT public.is_adminstaff_active())
     AND adjustment.id=ANY(p_adjustments)
-    AND adjustment.admin_agent_billing_review IS NOT NULL
-    AND adjustment.status IN ('pending','retryable','processing')
+    AND adjustment.status IN ('pending','retryable','processing','succeeded')
     AND prerequisite.reason IS NOT NULL;
 $$;
 REVOKE ALL ON FUNCTION public.get_admin_agent_billing_credit_holds(uuid[]) FROM public, anon;
@@ -1465,19 +1489,13 @@ BEGIN
           WHERE line.id=adjustment.source_invoice_item_id AND invoice.status='draft'
             AND line.deleted_at is null AND invoice.deleted_at is null
         ))
-      AND (
-        adjustment.depends_on_adjustment_id IS NULL
-        OR dependency.status IN ('succeeded', 'superseded')
-      )
-      AND (
-        adjustment.additional_dependency_id IS NULL
-        OR additional_dependency.status IN ('succeeded', 'superseded')
-      )
-      -- An accepted invoice can be reconciled even if a required credit later
-      -- reverses. The worker still rechecks the prerequisite before collecting.
+      -- A saved provider reference can require recovery regardless of the
+      -- current prerequisite. Only the collection boundary can enable payment.
       AND (adjustment.reviewed_stripe_invoice_id IS NOT NULL OR adjustment.reviewed_issued_invoice IS NOT NULL
-        OR (adjustment.depends_on_adjustment_id IS NULL AND adjustment.additional_dependency_id IS NULL)
-        OR public.session_billing_credit_prerequisite_hold(adjustment.id) IS NULL)
+        OR ((adjustment.depends_on_adjustment_id IS NULL OR dependency.status IN ('succeeded','superseded'))
+          AND (adjustment.additional_dependency_id IS NULL OR additional_dependency.status IN ('succeeded','superseded'))
+          AND ((adjustment.depends_on_adjustment_id IS NULL AND adjustment.additional_dependency_id IS NULL)
+            OR public.session_billing_credit_prerequisite_hold(adjustment.id) IS NULL)))
     ORDER BY adjustment.created_at, adjustment.id
     FOR UPDATE OF adjustment SKIP LOCKED
     LIMIT LEAST(GREATEST(p_limit, 1), 100)

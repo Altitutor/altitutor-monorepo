@@ -211,6 +211,7 @@ const studentAbsenceSessions = z.array(z.object({
 
 const reviewedIssuedInvoice = z.object({
   stripeInvoiceId: z.string(), matchesApproval: z.boolean(), collectionUncollectible: z.boolean().optional(),
+  collectionHeld: z.boolean().optional(),
 });
 
 const skillCitation = z.object({ id: z.guid(), title: z.string(), revision: z.int(), documentId: z.guid() });
@@ -234,29 +235,13 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
     id, title, revision: document_revision, href: '/files/items/' + document_id,
   }]));
   const billingRows = new Map((billing?.data ?? []).map((adjustment) => [adjustment.id, adjustment]));
-  const dependencyIds = [...new Set((billing?.data ?? []).flatMap((adjustment) =>
-    [adjustment.depends_on_adjustment_id, adjustment.additional_dependency_id]
-      .filter((id): id is string => typeof id === 'string' && !billingRows.has(id))))];
   const chargesWithDependencies = (billing?.data ?? [])
-    .filter((row) => row.admin_agent_billing_review && (row.depends_on_adjustment_id || row.additional_dependency_id))
+    .filter((row) => row.depends_on_adjustment_id || row.additional_dependency_id)
     .map((row) => row.id);
-  const [dependencies, creditHolds] = await Promise.all([
-    dependencyIds.length ? client.from('session_billing_adjustments')
-      .select('id,status,issued_credits:credit_notes!credit_notes_billing_adjustment_id_fkey(status,voided_at)')
-      .in('id', dependencyIds) : null,
-    chargesWithDependencies.length ? client.rpc('get_admin_agent_billing_credit_holds', {
-      p_adjustments: chargesWithDependencies,
-    }) : null,
-  ]);
-  const dependencyRows = new Map((dependencies?.data ?? []).map((adjustment) => [adjustment.id, adjustment]));
+  const creditHolds = chargesWithDependencies.length ? await client.rpc('get_admin_agent_billing_credit_holds', {
+    p_adjustments: chargesWithDependencies,
+  }) : null;
   const creditHoldByAdjustment = new Map((creditHolds?.data ?? []).map((hold) => [hold.adjustment_id, hold.reason]));
-  const failedDependency = (id: string | null | undefined) => {
-    if (!id) return false;
-    const dependency = billingRows.get(id) ?? dependencyRows.get(id);
-    return dependency?.status === 'failed' || Boolean(dependency?.issued_credits?.some((credit) =>
-      credit.status === 'void' || credit.voided_at) && !dependency.issued_credits.some((credit) =>
-        credit.status === 'issued' && !credit.voided_at));
-  };
   const resolved = new Map<string, Promise<AgentEntity | null>>();
   const resolve = (type: string, id: unknown) => {
     const parsed = entityIdentity.safeParse({ type, id });
@@ -373,32 +358,29 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
       const collectionStatus = issuedCharge?.invoice?.status;
       const uncollectible = collectionStatus === 'uncollectible' || (!collectionStatus && providerInvoice?.collectionUncollectible);
       const voided = collectionStatus === 'void';
-      const requiredCreditNeedsReview = adjustment?.kind !== 'credit_note' &&
-        (failedDependency(adjustment?.depends_on_adjustment_id) || failedDependency(adjustment?.additional_dependency_id));
-      const dependencyFailed = requiredCreditNeedsReview && (state === 'pending' || state === 'retryable') && !issuedCharge;
-      const issuedDespiteCredit = requiredCreditNeedsReview && Boolean(issuedCharge);
-      const creditHold = !issuedCharge ? creditHoldByAdjustment.get(id) : undefined;
-      const needsReview = providerInvoice?.matchesApproval === false || uncollectible || voided || voidedCredit ||
-        dependencyFailed || issuedDespiteCredit || Boolean(creditHold) ||
-        (state === 'failed' && Boolean(adjustment?.admin_agent_billing_review));
+      const creditHold = creditHoldByAdjustment.get(id);
+      const issuedDespiteCredit = Boolean(creditHold && issuedCharge);
+      const needsReview = providerInvoice?.matchesApproval === false || providerInvoice?.collectionHeld === true ||
+        uncollectible || voided || voidedCredit ||
+        Boolean(creditHold) || (state === 'failed' && Boolean(adjustment?.admin_agent_billing_review));
       billingStates.push(needsReview ? 'failed' : state);
       const billingEmailUnavailable = needsReview && adjustment?.last_error?.endsWith('Review Student Billing.');
       const link = billingEmailUnavailable && studentId ? { href: '/students/' + studentId + '?tab=billing', linkText: 'Open Student Billing' }
-        : dependencyFailed || creditHold ? { href: '/billing/adjustments', linkText: 'Open Billing Adjustments' }
+        : creditHold && !issuedCharge ? { href: '/billing/adjustments', linkText: 'Open Billing Adjustments' }
           : invoiceId ? { href: '/invoices/' + invoiceId, linkText: 'Open invoice' }
             : needsReview ? { href: '/billing/adjustments', linkText: 'Open Billing Adjustments' }
               : { href: sessionId ? '/sessions/' + sessionId : undefined, linkText: sessionId ? 'Open Session' : undefined };
-      const status = dependencyFailed ? (providerInvoiceId
+      const status = creditHold && !issuedCharge ? (providerInvoiceId
         ? 'Provider invoice ' + providerInvoiceId + ' and its required credit need reconciliation.'
-        : 'Held. A required billing adjustment needs reconciliation.')
-        : creditHold ? creditHold
-          : voidedCredit ? 'Credit voided. Review billing.'
+        : creditHold)
+        : voidedCredit ? 'Credit voided. Review billing.'
           : issuedCredit && state !== 'succeeded' ? 'Credit issued. Review invoice notification.'
             : providerInvoiceId && !invoiceId && needsReview ? 'Provider invoice ' + providerInvoiceId + ' needs reconciliation.'
               : providerInvoice?.matchesApproval === false ? 'Charge issued. Needs reconciliation.'
                 : voided ? 'Invoice voided. Review billing.'
                   : uncollectible ? 'Invoice issued. Collection needs reconciliation.'
-                    : issuedDespiteCredit ? 'Invoice issued. A required credit needs reconciliation.'
+                    : providerInvoice?.collectionHeld ? 'Invoice issued. Automatic collection held for review.'
+                      : issuedDespiteCredit ? 'Invoice issued. A required credit needs reconciliation.'
                       : state === 'succeeded' ? (adjustment?.last_error ? 'Processed. Review invoice notification.'
                         : collectionStatus === 'open' ? 'Invoice issued. Payment pending.'
                           : collectionStatus === 'paid' ? 'Processed. Invoice paid.' : 'Processed')
