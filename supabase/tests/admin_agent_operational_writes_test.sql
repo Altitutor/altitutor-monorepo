@@ -157,18 +157,18 @@ select is(pg_temp.decide('database field'),'applied','apply typed field through 
 select throws_ok($$select pg_temp.propose('duplicate Database choices','change_admin_database',
   (select id from public.workspace_databases where name='Fictional DEV-532 Database'),
   '{"operation":{"type":"insert-field","name":"Invalid Options","column":{"fieldType":"select","options":["Fictional"," Fictional "]},
-    "expectedSchemaRevision":2}}')$$,'22023','Enter up to 100 distinct choices for a select column',
+    "expectedSchemaRevision":2}}')$$,'PT422','Enter up to 100 distinct choices for a select column',
   'duplicate normalised options fail native validation before proposal');
 select throws_ok($$select pg_temp.propose('empty legacy Database choices','change_admin_database',
   (select id from public.workspace_databases where name='Fictional DEV-532 Database'),
   '{"operation":{"type":"add-field","name":"Invalid Empty Options","fieldType":"select","options":[],"expectedSchemaRevision":2}}')$$,
-  '22023','Choose unique options for a select field','legacy add-field validates its required options before proposal');
+  'PT422','Choose unique options for a select field','legacy add-field validates its required options before proposal');
 
 select throws_ok($$select pg_temp.propose('missing Database anchor','change_admin_database',
   (select id from public.workspace_databases where name='Fictional DEV-532 Database'),
   '{"operation":{"type":"insert-field","name":"Invalid Anchor","column":{"fieldType":"select","options":["Fictional"]},
     "anchor":{"fieldId":"a5320000-0000-4000-8000-000000000989","side":"after"},"expectedSchemaRevision":2}}')$$,
-  'P0002','The adjacent column is unavailable','an unavailable anchor fails native validation before proposal');
+  'PT422','The adjacent column is unavailable','an unavailable anchor fails native validation before proposal');
 select ok(pg_temp.propose('insert typed Database choices','change_admin_database',
   (select id from public.workspace_databases where name='Fictional DEV-532 Database'),
   '{"operation":{"type":"insert-field","name":"Valid Options","column":{"fieldType":"select","options":["Fictional"]},
@@ -188,6 +188,41 @@ select ok(pg_temp.propose('workbook cells','change_admin_workbook',(select id fr
 select is(pg_temp.decide('workbook cells'),'applied','write a formula using the ordinary cell patch');
 select is((select public.read_workspace_workbook(id)#>>'{sheets,0,cells,0,input}' from public.workspace_workbooks where title='Fictional DEV-532 Workbook'),
   '=2+3','read back the reviewed formula');
+reset role;
+insert into workspace_database_data.records(database_id,id)
+select id,'a5320000-0000-4000-8000-000000000997' from public.workspace_databases where name='Fictional DEV-532 Database';
+insert into workspace_database_data.fields(database_id,id,name,type,position)
+select d.id,md5('dev532-record-capacity-field-'||n)::uuid,'Fictional Capacity '||n,'text',100+n
+from public.workspace_databases d cross join generate_series(1,4) n where d.name='Fictional DEV-532 Database';
+insert into workspace_database_data.cells(database_id,record_id,field_id,value,revision)
+select id,'a5320000-0000-4000-8000-000000000997',md5('dev532-record-capacity-field-'||n)::uuid,to_jsonb(repeat('x',7998)),1
+from public.workspace_databases cross join generate_series(1,3) n where name='Fictional DEV-532 Database';
+update workspace_workbook_private.sheets set row_count=300,column_count=20 where workbook_id=(
+  select id from public.workspace_workbooks where title='Fictional DEV-532 Workbook');
+insert into workspace_workbook_private.cells(sheet_id,row_number,column_number,input,version)
+select sheet.id,n/20+1,n%20+1,'Fictional saved value',1
+from workspace_workbook_private.sheets sheet join public.workspace_workbooks book on book.id=sheet.workbook_id
+cross join generate_series(1,4999) n where book.title='Fictional DEV-532 Workbook';
+set local role authenticated;
+select throws_ok($$select pg_temp.propose('Database record capacity','change_admin_database',
+  (select id from public.workspace_databases where name='Fictional DEV-532 Database'),
+  jsonb_build_object('operation',jsonb_build_object('type','set-cell','recordId','a5320000-0000-4000-8000-000000000997',
+    'fieldId',md5('dev532-record-capacity-field-4')::uuid,'value','x','expectedRevision',0)))$$,
+  'PT422','This record contains too much text. Try a shorter value','the Agent rejects a new value beyond native record capacity');
+select throws_ok($$select pg_temp.propose('Workbook cell capacity','change_admin_workbook',
+  (select id from public.workspace_workbooks where title='Fictional DEV-532 Workbook'),
+  jsonb_build_object('sheetId',(select public.read_workspace_workbook(id)#>>'{sheets,0,id}'
+      from public.workspace_workbooks where title='Fictional DEV-532 Workbook'),
+    'expectedGridRevision',(select (public.read_workspace_workbook(id)#>>'{sheets,0,gridRevision}')::integer
+      from public.workspace_workbooks where title='Fictional DEV-532 Workbook'),
+    'changes','[{"row":251,"column":1,"input":"Fictional new value","expectedVersion":0}]'::jsonb))$$,
+  'PT422','This workbook has reached its 5,000 cell changes limit','the Agent rejects a new cell beyond the native workbook capacity');
+reset role;
+delete from workspace_workbook_private.cells where input='Fictional saved value' and sheet_id in (
+  select sheet.id from workspace_workbook_private.sheets sheet join public.workspace_workbooks book on book.id=sheet.workbook_id
+    where book.title='Fictional DEV-532 Workbook');
+set local role authenticated;
+
 
 select ok(pg_temp.propose('session create','create_admin_session',null,jsonb_build_object('session',jsonb_build_object(
   'type','ADMIN_MEETING','start_at',now()+interval '5 days','end_at',now()+interval '5 days 1 hour',

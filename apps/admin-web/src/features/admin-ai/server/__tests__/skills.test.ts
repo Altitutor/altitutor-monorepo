@@ -70,6 +70,11 @@ it('requires the exact current explicitly named skill before preparing an action
   expect(hasAmbiguousPublishedProcedureList('Use published skills Weekend Roster and Morning Roster.')).toBe(true);
   expect(hasAmbiguousPublishedProcedureList('Use published skills “Weekend Roster” and “Morning Roster”.')).toBe(false);
   expect(hasAmbiguousPublishedProcedureList('Use published skills for Staff rostering.')).toBe(false);
+  expect(namedPublishedProcedures('Use the published procedures “Billing A”, “Billing B”, and “Billing C” before updating.'))
+    .toEqual(['Billing A', 'Billing B', 'Billing C']);
+  expect(hasAmbiguousPublishedProcedureList('Use published procedure Alpha and Beta before changing the booking.')).toBe(true);
+  expect(hasAmbiguousPublishedProcedureList('Use published procedure Alpha and update the booking.')).toBe(false);
+  expect(hasAmbiguousPublishedProcedureList('Use published procedure Alpha and the published procedure Beta.')).toBe(false);
   const mockSearch = jest.fn().mockResolvedValue({ data: [{ id: live, title: 'Other published skill' }], error: null });
   const client = { rpc: mockSearch } as unknown as Parameters<typeof currentSkillContext>[0];
   const noMatch = await resolveNamedPublishedProcedure(client, title);

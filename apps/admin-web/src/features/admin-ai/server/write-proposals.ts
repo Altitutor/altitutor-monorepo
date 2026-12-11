@@ -226,7 +226,7 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
   const skillIds = [...new Set(data.flatMap(({ skill_revision_ids }) => skill_revision_ids))];
   const [billing, skillResult] = await Promise.all([
     adjustmentIds.length > 0 ? client.from('session_billing_adjustments')
-      .select('id,status,kind,last_error, admin_agent_billing_review, reviewed_issued_invoice, sessions_students!session_billing_adjustments_sessions_students_id_fkey(session_id,student_id), issued_credits:credit_notes!credit_notes_billing_adjustment_id_fkey(invoice_id,status,voided_at), invoice_items!session_billing_adjustments_source_invoice_item_id_fkey(invoice_id), issued_lines:invoice_items!invoice_items_billing_adjustment_id_fkey(invoice_id,line_kind,deleted_at)')
+      .select('id,status,kind,last_error, admin_agent_billing_review, reviewed_issued_invoice, sessions_students!session_billing_adjustments_sessions_students_id_fkey(session_id,student_id), issued_credits:credit_notes!credit_notes_billing_adjustment_id_fkey(invoice_id,status,voided_at), invoice_items!session_billing_adjustments_source_invoice_item_id_fkey(invoice_id), issued_lines:invoice_items!invoice_items_billing_adjustment_id_fkey(invoice_id,line_kind,deleted_at,invoice:invoices!invoice_items_invoice_id_fkey(status))')
       .in('id', adjustmentIds) : null,
     skillIds.length > 0 ? client.from('workspace_skill_revisions').select('id,title,document_revision,document_id').in('id', skillIds) : null,
   ]);
@@ -333,7 +333,10 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
     const statuses = savedAdjustments.map((id) => {
       const adjustment = billingRows.get(id);
       const provider = reviewedIssuedInvoice.safeParse(adjustment?.reviewed_issued_invoice).data;
-      return provider?.matchesApproval === false || provider?.collectionUncollectible ? 'failed' : adjustment?.status;
+      const invoice = adjustment?.issued_lines?.find((line) => !line.deleted_at && line.line_kind === 'session_charge')?.invoice;
+      const needsAttention = invoice?.status === 'uncollectible' || invoice?.status === 'void' ||
+        (!invoice && provider?.collectionUncollectible);
+      return provider?.matchesApproval === false || needsAttention ? 'failed' : adjustment?.status;
     });
     const creditNotificationPending = new Set<string>();
     const billingAdjustments = savedAdjustments.map((id) => {
@@ -347,7 +350,10 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
       const sessionId = adjustment?.sessions_students?.session_id;
       const studentId = adjustment?.sessions_students?.student_id;
       const state = adjustment?.status;
-      const needsReview = providerInvoice?.matchesApproval === false || providerInvoice?.collectionUncollectible ||
+      const collectionStatus = issuedCharge?.invoice?.status;
+      const uncollectible = collectionStatus === 'uncollectible' || (!collectionStatus && providerInvoice?.collectionUncollectible);
+      const voided = collectionStatus === 'void';
+      const needsReview = providerInvoice?.matchesApproval === false || uncollectible || voided ||
         (state === 'failed' && Boolean(adjustment?.admin_agent_billing_review));
       const billingEmailUnavailable = needsReview && adjustment?.last_error?.endsWith('Review Student Billing.');
       const link = billingEmailUnavailable && studentId ? { href: '/students/' + studentId + '?tab=billing', linkText: 'Open Student Billing' }
@@ -357,8 +363,11 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
       const status = issuedCredit && state !== 'succeeded' ? 'Credit issued. Review invoice notification.'
         : providerInvoice && !invoiceId && needsReview ? 'Provider invoice ' + providerInvoice.stripeInvoiceId + ' needs reconciliation.'
           : providerInvoice?.matchesApproval === false ? 'Charge issued. Needs reconciliation.'
-            : providerInvoice?.collectionUncollectible ? 'Invoice issued. Collection needs reconciliation.'
-              : state === 'succeeded' ? (adjustment?.last_error ? 'Processed. Review invoice notification.' : 'Processed')
+            : voided ? 'Invoice voided. Review billing.'
+              : uncollectible ? 'Invoice issued. Collection needs reconciliation.'
+                : state === 'succeeded' ? (adjustment?.last_error ? 'Processed. Review invoice notification.'
+                  : collectionStatus === 'open' ? 'Invoice issued. Payment pending.'
+                    : collectionStatus === 'paid' ? 'Processed. Invoice paid.' : 'Processed')
                 : billingEmailUnavailable ? 'Held. The existing customer invoice email needs review.'
                   : state === 'failed' ? (issuedCharge ? 'Charge issued. Needs reconciliation.' : 'Needs reconciliation')
                     : state === 'superseded' ? 'No longer required'

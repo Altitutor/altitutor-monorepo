@@ -678,7 +678,7 @@ BEGIN
         ELSE 0
       END AS relevance_score
     FROM public.staff staff_member
-    WHERE (
+    WHERE staff_member.deleted_at IS NULL AND (
       v_search_lower IS NULL
       OR (
         ('name' = ANY(p_search_fields) AND LOWER(CONCAT_WS(' ', COALESCE(staff_member.first_name, ''), COALESCE(staff_member.last_name, ''))) LIKE '%' || v_search_lower || '%')

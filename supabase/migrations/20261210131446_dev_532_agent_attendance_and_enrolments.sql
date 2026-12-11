@@ -4,8 +4,8 @@ alter table public.session_billing_adjustments
 
 -- The worker and the review agree on which legacy fee rows are refundable.
 create function private.session_billing_credit_fees(p_line public.invoice_items)
-returns table(id uuid, amount_cents integer) language sql stable set search_path = '' as $$
-  select fee.id, fee.amount_cents from public.invoice_items fee
+returns table(id uuid, amount_cents integer, stripe_invoice_item_id text) language sql stable set search_path = '' as $$
+  select fee.id, fee.amount_cents, fee.stripe_invoice_item_id from public.invoice_items fee
   where (p_line).line_kind = 'session_charge' and fee.invoice_id = (p_line).invoice_id
     and fee.sessions_students_id = (p_line).sessions_students_id and fee.is_fee and fee.deleted_at is null;
 $$;
@@ -392,13 +392,20 @@ begin
     else 'Credit note against the open invoice'
   end;
   if not p_chargeable and credit.id is null and line.amount_cents > 0 then
+    if nullif(btrim(invoice.stripe_invoice_id),'') is null or nullif(btrim(line.stripe_invoice_item_id),'') is null or exists (
+      select 1 from jsonb_array_elements(fees) fee where nullif(btrim(fee->>'stripe_invoice_item_id'),'') is null
+    ) then
+      raise exception using message=format('Invoice line evidence is unavailable. Review the invoice at /invoices/%s.',invoice.id),
+        errcode='PT422';
+    end if;
     select student_id into affected_student from public.sessions_students where id=p_assignment;
     credit_route := private.admin_agent_billing_route(affected_student,true);
     credit_route := (credit_route - 'routeFingerprint' - 'customerId' - 'paymentMethodId') || jsonb_build_object(
       'billingBinding',jsonb_build_object('kind','credit_note','student',affected_student,
         'assignment',p_assignment,'routeFingerprint',credit_route->'routeFingerprint',
-        'credit',jsonb_build_object('invoice',invoice.id,'invoiceStatus',invoice.status,
-          'currency',invoice.currency,'sourceLine',line.id,'sourceLineCents',line.amount_cents,'feeLines',fees,
+        'credit',jsonb_build_object('invoice',invoice.id,'invoiceStatus',invoice.status,'stripeInvoiceId',invoice.stripe_invoice_id,
+          'currency',invoice.currency,'sourceLine',line.id,'sourceStripeLineId',line.stripe_invoice_item_id,
+          'sourceLineCents',line.amount_cents,'feeLines',fees,
           'amountCents',line.amount_cents + coalesce(fee_amount,0))));
   end if;
   return jsonb_strip_nulls(jsonb_build_object('invoice', invoice.id, 'invoiceStatus', invoice.status,

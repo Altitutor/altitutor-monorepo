@@ -248,3 +248,33 @@ it.each([
     }),
   }]);
 });
+
+
+it.each([
+  { invoiceStatus: 'uncollectible', message: 'Invoice issued. Collection needs reconciliation.' },
+  { invoiceStatus: 'void', message: 'Invoice voided. Review billing.' },
+])('shows current collection after a processed adjustment becomes $invoiceStatus', async ({ invoiceStatus, message }) => {
+  const id = 'a5320000-0000-4000-8000-000000000060';
+  const invoice = 'a5320000-0000-4000-8000-000000000062';
+  const data = [{
+    id, message_id: 'assistant-message', tool_name: 'log_admin_student_absence', state: 'applied',
+    expires_at: new Date().toISOString(), properties: {}, previous_values: {},
+    domain_result: { billingAdjustmentIds: [id] }, skill_revision_ids: [],
+  }];
+  const client = {
+    from: (table: string) => ({
+      select: () => table === 'session_billing_adjustments'
+        ? { in: async () => ({ data: [{
+          id, status: 'succeeded', kind: 'session_charge', admin_agent_billing_review: {},
+          reviewed_issued_invoice: { stripeInvoiceId: 'in_fictional', matchesApproval: true },
+          issued_lines: [{ invoice_id: invoice, line_kind: 'session_charge', deleted_at: null, invoice: { status: invoiceStatus } }],
+        }] }) }
+        : { eq: () => ({ order: () => ({ limit: async () => ({ data }) }) }) },
+    }),
+  } as unknown as Parameters<typeof getAgentWriteProposals>[0];
+  const [proposal] = await getAgentWriteProposals(client, id);
+  expect(proposal.receipt).toBe('Saved. Billing requires reconciliation.');
+  expect(proposal.billingAdjustments).toEqual([{
+    id, label: 'session charge', status: message, href: '/invoices/' + invoice, linkText: 'Open invoice', needsReview: true,
+  }]);
+});

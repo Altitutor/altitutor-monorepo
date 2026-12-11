@@ -33,10 +33,12 @@ class IssuedCreditNotificationError extends Error {}
 interface ReviewedCredit {
   invoice: string;
   invoiceStatus: 'draft' | 'open' | 'paid';
+  stripeInvoiceId: string;
   currency: string;
   sourceLine: string;
+  sourceStripeLineId: string;
   sourceLineCents: number;
-  feeLines: Array<{ id: string; amount_cents: number }>;
+  feeLines: Array<{ id: string; amount_cents: number; stripe_invoice_item_id: string }>;
   amountCents: number;
 }
 
@@ -288,12 +290,11 @@ async function revalidateAdjustment(
   return data === adjustment.id;
 }
 
-async function planCreditNote(
+async function readCreditSource(
   supabase: SupabaseClient,
-  stripe: Stripe,
   adjustment: SessionBillingAdjustment,
   reviewedCredit: ReviewedCredit | null,
-): Promise<StoredCreditNoteCommand> {
+) {
   if (!adjustment.source_invoice_item_id || !adjustment.amount_cents) {
     throw new Error(
       'Credit adjustment is missing its source invoice line or amount',
@@ -340,21 +341,35 @@ async function planCreditNote(
   );
 
   if (reviewedCredit) {
-    const expectedLines = new Map<string, number>([
-      [reviewedCredit.sourceLine, reviewedCredit.sourceLineCents],
-      ...reviewedCredit.feeLines.map((fee): [string, number] => [fee.id, fee.amount_cents]),
+    const expectedLines = new Map<string, { amount_cents: number; stripe_invoice_item_id: string }>([
+      [reviewedCredit.sourceLine, { amount_cents: reviewedCredit.sourceLineCents, stripe_invoice_item_id: reviewedCredit.sourceStripeLineId }],
+      ...reviewedCredit.feeLines.map((fee) => [fee.id, fee] as const),
     ]);
-    if (invoice.id !== reviewedCredit.invoice ||
+    if (invoice.id !== reviewedCredit.invoice || invoice.stripe_invoice_id !== reviewedCredit.stripeInvoiceId ||
       (reviewedCredit.invoiceStatus !== 'draft' && invoice.status !== reviewedCredit.invoiceStatus) ||
       invoiceItem.id !== reviewedCredit.sourceLine || adjustment.amount_cents !== reviewedCredit.amountCents ||
       invoice.currency?.toLowerCase() !== reviewedCredit.currency?.toLowerCase() ||
       adjustment.currency.toLowerCase() !== reviewedCredit.currency?.toLowerCase() ||
       creditableLines.length !== expectedLines.size ||
-      creditableLines.some((line) => expectedLines.get(line.id) !== line.amount_cents)) {
+      creditableLines.some((line) => {
+        const expected = expectedLines.get(line.id);
+        return !expected?.stripe_invoice_item_id || expected.stripe_invoice_item_id !== line.stripe_invoice_item_id ||
+          expected.amount_cents !== line.amount_cents;
+      })) {
       throw new TerminalBillingReviewError('The reviewed invoice or credit amount changed after approval.');
     }
   }
 
+  return { invoice, invoiceItem, creditableLines };
+}
+
+async function planCreditNote(
+  supabase: SupabaseClient,
+  stripe: Stripe,
+  adjustment: SessionBillingAdjustment,
+  reviewedCredit: ReviewedCredit | null,
+): Promise<StoredCreditNoteCommand> {
+  const { invoice, invoiceItem, creditableLines } = await readCreditSource(supabase, adjustment, reviewedCredit);
   if (reviewedCredit) {
     const providerInvoice = await stripe.invoices.retrieve(invoice.stripe_invoice_id);
     if (providerInvoice.status !== invoice.status || providerInvoice.currency.toLowerCase() !== reviewedCredit.currency.toLowerCase()) {
@@ -414,7 +429,7 @@ async function planCreditNote(
     stripeLines: commandLines as Array<{ id: string; amountCents: number }>,
     sourceInvoiceItemId: invoiceItem.id,
     sessionsStudentsId: adjustment.sessions_students_id,
-    amountCents: adjustment.amount_cents,
+    amountCents: adjustment.amount_cents!,
     invoiceStatus: invoice.status,
     reasonCategory: adjustment.reason_category,
     reasonNote: adjustment.reason_note,
@@ -506,7 +521,17 @@ async function issueCreditNote(
         throw new TerminalBillingReviewError('The reviewed Stripe invoice lines or credit allocation changed after approval.');
       }
     }
+    const preview = await stripe.creditNotes.preview(command.params);
+    const expectedType = command.params.credit_amount ? 'post_payment' : 'pre_payment';
+    if (preview.type !== expectedType || preview.amount !== reviewedCredit.amountCents ||
+      preview.currency.toLowerCase() !== reviewedCredit.currency.toLowerCase()) {
+      throw new TerminalBillingReviewError('The Stripe credit amount or allocation changed after approval.');
+    }
     await loadReviewedBillingDispatch(supabase, adjustment);
+    const { invoice } = await readCreditSource(supabase, adjustment, reviewedCredit);
+    if ((invoice.status === 'paid') !== Boolean(command.params.credit_amount)) {
+      throw new TerminalBillingReviewError('The reviewed credit allocation changed after approval.');
+    }
     // The last local read covers a native attendance change during provider reads.
     if (!(await revalidateAdjustment(supabase, adjustment))) {
       throw new TerminalBillingReviewError('The reviewed credit is no longer the current Session obligation.');

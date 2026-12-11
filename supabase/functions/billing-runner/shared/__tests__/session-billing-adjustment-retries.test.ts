@@ -57,10 +57,12 @@ function retryFixture() {
     reviewedCredit: {
       invoice: invoice.id,
       invoiceStatus: invoice.status,
+      stripeInvoiceId: invoice.stripe_invoice_id,
       currency: invoice.currency,
       sourceLine: line.id,
+      sourceStripeLineId: line.stripe_invoice_item_id,
       sourceLineCents: line.amount_cents,
-      feeLines: [] as Array<{ id: string; amount_cents: number }>,
+      feeLines: [] as Array<{ id: string; amount_cents: number; stripe_invoice_item_id: string }>,
       amountCents: line.amount_cents,
     },
     stripeLineId: 'il_1',
@@ -79,6 +81,8 @@ function retryFixture() {
     changeRouteOnCredit: false,
     attendanceChangesDuringRead: false,
     attendanceChangesDuringCredit: false,
+    creditSourceChangesDuringRead: null as 'provider status' | 'local fee' | null,
+    creditPreviews: 0,
     routeReads: 0,
     paginatedLines: false,
     stripePageCursors: [] as Array<string | undefined>,
@@ -309,6 +313,10 @@ function retryFixture() {
       listLineItems: (_invoice: string, params?: Stripe.InvoiceListLineItemsParams) => {
         state.stripePageCursors.push(params?.starting_after);
         if (state.attendanceChangesDuringRead) state.obligationCurrent = false;
+        if (state.creditSourceChangesDuringRead === 'provider status') state.providerInvoice.status = 'paid';
+        if (state.creditSourceChangesDuringRead === 'local fee') {
+          state.feeLines = state.feeLines.map((fee) => ({ ...fee, amount_cents: fee.amount_cents + 5 }));
+        }
         if (state.paginatedLines && !params?.starting_after) {
           return Promise.resolve({ data: [{ id: 'il_unrelated' }], has_more: true });
         }
@@ -339,6 +347,14 @@ function retryFixture() {
     creditNotes: {
       async *list() {
         yield* state.remoteCredits;
+      },
+      preview(params: Stripe.CreditNotePreviewParams) {
+        state.creditPreviews++;
+        return Promise.resolve({
+          amount: params.lines?.reduce((total, line) => total + (line.amount ?? 0), 0) ?? 0,
+          currency: state.providerInvoice.currency,
+          type: state.providerInvoice.status === 'paid' ? 'post_payment' : 'pre_payment',
+        });
       },
       create(params: Stripe.CreditNoteCreateParams, options: Stripe.RequestOptions) {
         state.calls.push({ params: structuredClone(params), key: options.idempotencyKey });
@@ -441,7 +457,7 @@ describe('durable session credit retries', () => {
       state.adjustment.admin_agent_billing_review = { proposal: 'reviewed-proposal' };
       state.error = null;
       state.feeLines.push({ id: 'fee-line', stripe_invoice_item_id: 'ii_fee', amount_cents: 40, is_fee: true });
-      state.reviewedCredit.feeLines.push({ id: 'fee-line', amount_cents: 40 });
+      state.reviewedCredit.feeLines.push({ id: 'fee-line', amount_cents: 40, stripe_invoice_item_id: 'ii_fee' });
       state.adjustment.amount_cents = state.reviewedCredit.amountCents = 9040;
       if (drift === 'status') state.providerInvoice.status = 'paid';
       if (drift === 'currency') state.providerInvoice.currency = 'usd';
@@ -480,12 +496,45 @@ describe('durable session credit retries', () => {
     state.error = null;
     state.paginatedLines = true;
     state.feeLines.push({ id: 'fee-line', stripe_invoice_item_id: 'ii_fee', amount_cents: 40, is_fee: true });
-    state.reviewedCredit.feeLines.push({ id: 'fee-line', amount_cents: 40 });
+    state.reviewedCredit.feeLines.push({ id: 'fee-line', amount_cents: 40, stripe_invoice_item_id: 'ii_fee' });
     state.adjustment.amount_cents = state.reviewedCredit.amountCents = 9040;
     expect((await run()).succeeded).toBe(1);
     expect(state.stripePageCursors).toEqual([undefined, 'il_unrelated']);
     expect(state.calls[0].params.lines?.map((line) => line.invoice_line_item)).toEqual(['il_1', 'il_fee']);
   });
+
+  for (const drift of ['provider status', 'local fee'] as const) {
+    it(`holds a first credit when ${drift} changes during provider line loading`, async () => {
+      const { state, run } = retryFixture();
+      state.adjustment.admin_agent_billing_review = { proposal: 'reviewed-proposal' };
+      state.feeLines.push({ id: 'fee-line', stripe_invoice_item_id: 'ii_fee', amount_cents: 40, is_fee: true });
+      state.reviewedCredit.feeLines.push({ id: 'fee-line', amount_cents: 40, stripe_invoice_item_id: 'ii_fee' });
+      state.adjustment.amount_cents = state.reviewedCredit.amountCents = 9040;
+      state.creditSourceChangesDuringRead = drift;
+      state.error = null;
+      expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+      expect(state.creditPreviews).toBe(1);
+      expect(state.calls).toHaveLength(0);
+      expect(state.credits).toHaveLength(0);
+    });
+  }
+
+  for (const reference of ['invoice', 'source', 'fee'] as const) {
+    it(`holds a substituted Stripe ${reference} reference even when local ids and amounts match`, async () => {
+      const { state, run } = retryFixture();
+      state.adjustment.admin_agent_billing_review = { proposal: 'reviewed-proposal' };
+      state.feeLines.push({ id: 'fee-line', stripe_invoice_item_id: 'ii_fee', amount_cents: 40, is_fee: true });
+      state.reviewedCredit.feeLines.push({ id: 'fee-line', amount_cents: 40, stripe_invoice_item_id: 'ii_fee' });
+      state.adjustment.amount_cents = state.reviewedCredit.amountCents = 9040;
+      if (reference === 'invoice') state.invoice.stripe_invoice_id = 'in_other';
+      if (reference === 'source') state.line.stripe_invoice_item_id = 'ii_other';
+      if (reference === 'fee') state.feeLines[0].stripe_invoice_item_id = 'ii_other_fee';
+      state.error = null;
+      expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+      expect(state.creditPreviews).toBe(0);
+      expect(state.calls).toHaveLength(0);
+    });
+  }
 
   it('holds first credit dispatch when attendance became payable while Stripe lines loaded', async () => {
     const { state, run } = retryFixture();

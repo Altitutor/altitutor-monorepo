@@ -44,23 +44,32 @@ export async function currentSkillContext(client: AdminClient, history: ChatMess
   return { messages, unavailable };
 }
 
+const unquotedProcedureAfterType = /\b(?:published|approved)\s+(?:procedures?|skills?)\s*:?\s+((?:(?!\b(?:documents?|docs?|and|then|to|for|before|when)\b)[\p{L}\p{N}'’&()/_-]+(?:[ \t]+|(?=[,.!?;:]|$))){1,12})/giu;
+
 export function namedPublishedProcedures(text: string): string[] {
-  const quoted = /\b(?:published|approved)\s+(?:(?:procedures?|skills?)\s*:?\s*)?(["“][^"”]+["”](?:\s*(?:,|\band\b)\s*["“][^"”]+["”])*)/giu;
+  const quoted = /\b(?:published|approved)\s+(?:(?:procedures?|skills?)\s*:?\s*)?(["“][^"”]+["”](?:\s*(?:,\s*(?:and\b)?|\band\b)\s*["“][^"”]+["”])*)/giu;
   const beforeType = /\b(?:published|approved)\s+((?:(?!\b(?:and|then|procedures?|skills?)\b)[\p{L}\p{N}'’&()/_-]+[ \t]+){1,12})(?:procedure|skill)\b/giu;
-  const afterType = /\b(?:published|approved)\s+(?:procedures?|skills?)\s*:?\s+((?:(?!\b(?:documents?|docs?|and|then|to|for|before|when)\b)[\p{L}\p{N}'’&()/_-]+(?:[ \t]+|(?=[,.!?;:]|$))){1,12})/giu;
 
   const titles = [
     ...[...text.matchAll(quoted)].flatMap((match) => [...match[1].matchAll(/["“]([^"”]+)["”]/gu)].map((title) => title[1])),
-    ...[...text.matchAll(beforeType), ...text.matchAll(afterType)].map((match) => match[1]),
+    ...[...text.matchAll(beforeType), ...text.matchAll(unquotedProcedureAfterType)].map((match) => match[1]),
   ];
   return [...new Map(titles.map((title) => title.trim())
     .filter((title) => title && !/^(?:staff|files)$/i.test(title))
     .map((title) => [title.toLowerCase(), title])).values()];
 }
 
-// A compact list without quotes is ambiguous when titles contain conjunctions.
+// Ask for quotation marks when a single qualifier introduces an unclear list.
 export function hasAmbiguousPublishedProcedureList(text: string): boolean {
-  return /\b(?:published|approved)\s+(?:procedures|skills)\s*:?\s+(?!["“]|(?:documents?|docs?|and|then|to|for|before|when|from|in)\b)[\p{L}\p{N}]/iu.test(text);
+  if (/\b(?:published|approved)\s+(?:procedures|skills)\s*:?\s+(?!["“]|(?:documents?|docs?|and|then|to|for|before|when|from|in)\b)[\p{L}\p{N}]/iu.test(text)) {
+    return true;
+  }
+  return [...text.matchAll(unquotedProcedureAfterType)].some((match) => {
+    const tail = text.slice(match.index + match[0].length);
+    const nextPhrase = /^\s*(?:,\s*(?:and\b)?|\band\b)\s*(.+)/iu.exec(tail)?.[1];
+    return Boolean(nextPhrase && !/^(?:(?:the|another)\s+)?(?:published|approved)\b/i.test(nextPhrase)
+      && !/^(?:then\s+)?(?:add|change|create|draft|edit|enrol|log|open|read|remove|show|update|use)\b/i.test(nextPhrase));
+  });
 }
 
 export function requestsPublishedProcedure(text: string) {

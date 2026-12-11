@@ -53,6 +53,7 @@ declare
   workbook public.workspace_workbooks;
   sheet workspace_workbook_private.sheets;
   edits jsonb;
+  added_coordinates bigint;
 begin
   case p_tool
     when 'create_admin_database', 'create_admin_workbook' then
@@ -96,19 +97,23 @@ begin
           ) then
             raise exception 'Use Files for formula field changes.' using errcode = 'PT422';
           end if;
-          if operation_type = 'insert-field' then
-            perform workspace_database_data.validate_column_settings(p_target, operation->'column');
-          else
-            if coalesce(operation->>'fieldType', '') not in ('text','number','checkbox','date','select','url','file') then
-              raise exception 'Choose a supported field type' using errcode = '22023';
+          begin
+            if operation_type = 'insert-field' then
+              perform workspace_database_data.validate_column_settings(p_target, operation->'column');
+            else
+              if coalesce(operation->>'fieldType', '') not in ('text','number','checkbox','date','select','url','file') then
+                raise exception 'Choose a supported field type' using errcode = '22023';
+              end if;
+              if operation->>'fieldType' = 'select' and operation->'options' = '[]'::jsonb then
+                raise exception 'Choose unique options for a select field' using errcode = '22023';
+              end if;
+              perform workspace_database_data.validate_column_settings(p_target,
+                jsonb_build_object('fieldType',operation->'fieldType','options',operation->'options'));
             end if;
-            if operation->>'fieldType' = 'select' and operation->'options' = '[]'::jsonb then
-              raise exception 'Choose unique options for a select field' using errcode = '22023';
-            end if;
-            perform workspace_database_data.validate_column_settings(p_target,
-              jsonb_build_object('fieldType',operation->'fieldType','options',operation->'options'));
-          end if;
-          perform workspace_database_data.review_insert_field_position(p_target, operation);
+            perform workspace_database_data.review_insert_field_position(p_target, operation);
+          exception when invalid_parameter_value or no_data_found or check_violation then
+            raise exception using message=sqlerrm, errcode='PT422';
+          end;
           if exists (
             select 1 from workspace_database_data.fields f where f.database_id = p_target
               and f.deleted_at is null and lower(f.name) = lower(btrim(operation->>'name'))
@@ -131,6 +136,13 @@ begin
           where c.database_id = p_target and c.record_id = database_record.id and c.field_id = field.id;
           if coalesce(cell.revision, 0) is distinct from (operation->>'expectedRevision')::integer then
             raise exception 'The Database cell changed. Review its current value.' using errcode = 'PT422';
+          end if;
+          if operation->'value' is distinct from coalesce(cell.value,'null'::jsonb) then
+            begin
+              perform workspace_database_data.assert_record_capacity(p_target,database_record.id,field.id,operation->'value');
+            exception when invalid_parameter_value then
+              raise exception using message=sqlerrm, errcode='PT422';
+            end;
           end if;
         else
           raise exception 'Use Files for this Database operation.' using errcode = 'PT422';
@@ -156,9 +168,15 @@ begin
         group by coordinate."row",coordinate."column" having count(*)>1) then
         raise exception 'Each worksheet cell may be edited only once per proposal.' using errcode='PT422';
       end if;
+      begin
+        perform workspace_workbook_private.assert_cell_batch(p_properties->'changes');
+      exception when invalid_parameter_value then
+        raise exception using message=sqlerrm, errcode='PT422';
+      end;
       select jsonb_agg(jsonb_build_object('row', edit."row", 'column', edit."column",
-        'before', saved.input, 'after', edit.input, 'version', coalesce(saved.version, 0)) order by edit."row", edit."column")
-      into edits
+        'before', saved.input, 'after', edit.input, 'version', coalesce(saved.version, 0)) order by edit."row", edit."column"),
+        count(*) filter (where saved.sheet_id is null)
+      into edits, added_coordinates
       from jsonb_to_recordset(p_properties->'changes') as edit("row" integer, "column" integer, input text, "expectedVersion" bigint)
       left join workspace_workbook_private.cells saved on saved.sheet_id = sheet.id
         and saved.row_number = edit."row" and saved.column_number = edit."column"
@@ -167,6 +185,11 @@ begin
       if jsonb_array_length(edits) is distinct from jsonb_array_length(p_properties->'changes') then
         raise exception 'A worksheet cell moved or changed. Review its current value.' using errcode = 'PT422';
       end if;
+      begin
+        perform workspace_workbook_private.assert_cell_capacity(workbook.id,added_coordinates);
+      exception when check_violation then
+        raise exception using message=sqlerrm, errcode='PT422';
+      end;
       return jsonb_build_object('title', workbook.title, 'href', '/files/workbooks/' || workbook.id,
         'worksheet', sheet.name, 'gridRevision', sheet.grid_revision, 'cells', edits);
     else

@@ -7,7 +7,7 @@ import { agentWriteName } from './write-tools';
 const recordId = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 export const studentBillingHandoff = new RegExp('^/students/(' + recordId + ')\\?tab=billing$');
 export const manualReviewLinks = new RegExp(
-  '/(?:classes|sessions|students|parents|staff)/' + recordId + '(?:\\?tab=billing)?\\b', 'g',
+  '/(?:classes|sessions|students|parents|staff|invoices)/' + recordId + '(?:\\?tab=billing)?\\b', 'g',
 );
 
 export const agentPages = {
