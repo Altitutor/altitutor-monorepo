@@ -11980,6 +11980,7 @@ export type Database = {
           reason_category: string
           reason_note: string | null
           reviewed_issued_invoice: Json | null
+          reviewed_stripe_invoice_id: string | null
           sessions_students_id: string
           source_credit_note_id: string | null
           source_invoice_item_id: string | null
@@ -12008,6 +12009,7 @@ export type Database = {
           reason_category: string
           reason_note?: string | null
           reviewed_issued_invoice?: Json | null
+          reviewed_stripe_invoice_id?: string | null
           sessions_students_id: string
           source_credit_note_id?: string | null
           source_invoice_item_id?: string | null
@@ -12036,6 +12038,7 @@ export type Database = {
           reason_category?: string
           reason_note?: string | null
           reviewed_issued_invoice?: Json | null
+          reviewed_stripe_invoice_id?: string | null
           sessions_students_id?: string
           source_credit_note_id?: string | null
           source_invoice_item_id?: string | null
@@ -49096,6 +49099,7 @@ export type Database = {
           reason_category: string
           reason_note: string | null
           reviewed_issued_invoice: Json | null
+          reviewed_stripe_invoice_id: string | null
           sessions_students_id: string
           source_credit_note_id: string | null
           source_invoice_item_id: string | null
@@ -49133,6 +49137,7 @@ export type Database = {
           reason_category: string
           reason_note: string | null
           reviewed_issued_invoice: Json | null
+          reviewed_stripe_invoice_id: string | null
           sessions_students_id: string
           source_credit_note_id: string | null
           source_invoice_item_id: string | null
@@ -51913,6 +51918,10 @@ export type Database = {
       service_ucat_start_ai_assessment_cycle: {
         Args: { p_started_by?: string; p_stem_id: string }
         Returns: string
+      }
+      session_billing_has_reversed_dependency: {
+        Args: { p_adjustment: string }
+        Returns: boolean
       }
       session_billing_obligation_is_chargeable: {
         Args: {

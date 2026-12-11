@@ -94,6 +94,43 @@ it('can read a live Document in a read-only turn without exposing workflow write
 });
 
 
+it('only exposes the cited live Document and its existing change tool in an amendment turn', async () => {
+  const other = '00000000-0000-0000-0000-000000000002';
+  const runRead = jest.fn(async ({ id: target, full }) => ({
+    content: [],
+    structuredContent: { result: { record: { id: target, ...(full ? { content: 'Keep this existing sentence.' } : {}) } } },
+  }));
+  jest.mocked(defineAdminTools).mockImplementation((register) => {
+    register('get_admin_entity', {
+      description: 'Read an entity.',
+      inputSchema: z.object({ dataset: z.string(), id: z.string(), full: z.boolean() }),
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    }, runRead);
+    register('change_admin_document', {
+      description: 'Propose a Document change.',
+      inputSchema: z.object({ id: z.string(), revision: z.string(), changes: z.object({ content: z.string() }), idempotencyKey: z.string() }),
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    }, jest.fn());
+  });
+  const client = { rpc: jest.fn().mockResolvedValue({ data: true }) } as unknown as Parameters<typeof adminChatTools>[0];
+  const propose = jest.fn().mockResolvedValue(id);
+  const tools = adminChatTools(client, {
+    enabled: new Set(['change_admin_document', 'create_admin_database']), propose,
+  }, new Set(), false, id);
+  expect(tools.create_admin_database).toBeUndefined();
+  expect(tools.draft_admin_message).toBeUndefined();
+  expect(await tools.get_admin_entity.execute?.({ dataset: 'notes_documents', id, full: true }, options))
+    .toMatchObject({ result: { record: { content: 'Keep this existing sentence.' } } });
+  expect(await tools.get_admin_entity.execute?.({ dataset: 'notes_documents', id: other, full: true }, options))
+    .toEqual({ result: { record: { id: other } } });
+  const change = { revision: '1', changes: { content: 'Keep this existing sentence. Add a fixture sentence.' } };
+  expect(await tools.change_admin_document.execute?.({ id: other, ...change }, options))
+    .toEqual({ error: 'Review or edit the Document cited in this request.' });
+  expect(await tools.change_admin_document.execute?.({ id, ...change }, options)).toEqual({ proposalId: id });
+  expect(propose).toHaveBeenCalledTimes(1);
+  expect(propose).toHaveBeenCalledWith('change_admin_document', { id, ...change });
+});
+
 it('finds named folders in the same authorised source used by Files', async () => {
   const folder = { id, name: 'Fictional % folder', folder_id: null, deleted_at: null };
   const page = { select: jest.fn().mockReturnThis(), ilike: jest.fn().mockReturnThis(),

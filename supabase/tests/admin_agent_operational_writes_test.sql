@@ -2736,5 +2736,38 @@ select is((select count(*) from public.vtutor_ucat_student_progress_summary wher
   0::bigint,'at the effective end the sole in-person grant expires');
 reset role;
 
+-- A credit reversal can be persisted after its adjustment succeeded.
+insert into public.session_billing_adjustments(id,sessions_students_id,kind,status,source_invoice_item_id,
+  amount_cents,currency,reason_category,idempotency_key)
+values (md5('dev532-reversed-dependency')::uuid,'a5320000-0000-4000-8000-000000000193','credit_note',
+  'succeeded','a5320000-0000-4000-8000-000000000196',6100,'AUD','approved_absence','dev532-reversed-dependency');
+insert into public.session_billing_adjustments(id,sessions_students_id,kind,status,reason_category,idempotency_key,
+  depends_on_adjustment_id,next_attempt_at)
+values (md5('dev532-reversed-replacement')::uuid,'a5320000-0000-4000-8000-000000000968','session_charge',
+  'pending','approved_absence','dev532-reversed-replacement',md5('dev532-reversed-dependency')::uuid,now());
+update public.credit_notes set billing_adjustment_id=md5('dev532-reversed-dependency')::uuid,
+  status='void',voided_at=clock_timestamp()
+where stripe_credit_note_id='cn_dev532_existing_fixture';
+select ok(public.session_billing_has_reversed_dependency(md5('dev532-reversed-replacement')::uuid),
+  'a voided credit overrides its successful dependency verdict');
+select is((select count(*) from private.claim_session_billing_adjustments_matching(1,
+  array[md5('dev532-reversed-replacement')::uuid])),0::bigint,'no dependent charge is dispatched against the voided credit');
+select is((select status::text from public.session_billing_adjustments where id=md5('dev532-reversed-dependency')::uuid),
+  'succeeded','the original processed adjustment retains its history');
+
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}';
+set local role authenticated;
+select ok(pg_temp.propose('wall clock expiry','create_admin_staff',null,
+  '{"profile":{"first_name":"Fictional","last_name":"Wall Clock Expiry"}}') is not null,
+  'make a fictional pending Staff proposal');
+reset role;
+update public.admin_agent_write_proposals set expires_at=clock_timestamp()+interval '50 milliseconds'
+where thread_id=md5('wall clock expiry')::uuid;
+select pg_sleep(0.1);
+set local role authenticated;
+select is(pg_temp.decide('wall clock expiry'),'expired','an approval expiring within an open transaction cannot apply');
+select is((select count(*) from public.staff where last_name='Wall Clock Expiry'),0::bigint,'expired approval makes no Staff write');
+reset role;
+
 select * from finish();
 rollback;

@@ -226,7 +226,7 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
   const skillIds = [...new Set(data.flatMap(({ skill_revision_ids }) => skill_revision_ids))];
   const [billing, skillResult] = await Promise.all([
     adjustmentIds.length > 0 ? client.from('session_billing_adjustments')
-      .select('id,status,kind,last_error,depends_on_adjustment_id,additional_dependency_id, admin_agent_billing_review, reviewed_issued_invoice, sessions_students!session_billing_adjustments_sessions_students_id_fkey(session_id,student_id), issued_credits:credit_notes!credit_notes_billing_adjustment_id_fkey(invoice_id,status,voided_at), invoice_items!session_billing_adjustments_source_invoice_item_id_fkey(invoice_id), issued_lines:invoice_items!invoice_items_billing_adjustment_id_fkey(invoice_id,line_kind,deleted_at,invoice:invoices!invoice_items_invoice_id_fkey(status))')
+      .select('id,status,kind,last_error,depends_on_adjustment_id,additional_dependency_id, admin_agent_billing_review, reviewed_issued_invoice, reviewed_stripe_invoice_id, sessions_students!session_billing_adjustments_sessions_students_id_fkey(session_id,student_id), issued_credits:credit_notes!credit_notes_billing_adjustment_id_fkey(invoice_id,status,voided_at), invoice_items!session_billing_adjustments_source_invoice_item_id_fkey(invoice_id), issued_lines:invoice_items!invoice_items_billing_adjustment_id_fkey(invoice_id,line_kind,deleted_at,invoice:invoices!invoice_items_invoice_id_fkey(status))')
       .in('id', adjustmentIds) : null,
     skillIds.length > 0 ? client.from('workspace_skill_revisions').select('id,title,document_revision,document_id').in('id', skillIds) : null,
   ]);
@@ -238,10 +238,16 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
     [adjustment.depends_on_adjustment_id, adjustment.additional_dependency_id]
       .filter((id): id is string => typeof id === 'string' && !billingRows.has(id))))];
   const dependencies = dependencyIds.length ? await client.from('session_billing_adjustments')
-    .select('id,status').in('id', dependencyIds) : null;
-  const dependencyStates = new Map((dependencies?.data ?? []).map(({ id, status }) => [id, status]));
-  const failedDependency = (id: string | null | undefined) =>
-    typeof id === 'string' && (billingRows.get(id)?.status ?? dependencyStates.get(id)) === 'failed';
+    .select('id,status,issued_credits:credit_notes!credit_notes_billing_adjustment_id_fkey(status,voided_at)')
+    .in('id', dependencyIds) : null;
+  const dependencyRows = new Map((dependencies?.data ?? []).map((adjustment) => [adjustment.id, adjustment]));
+  const failedDependency = (id: string | null | undefined) => {
+    if (!id) return false;
+    const dependency = billingRows.get(id) ?? dependencyRows.get(id);
+    return dependency?.status === 'failed' || Boolean(dependency?.issued_credits?.some((credit) =>
+      credit.status === 'void' || credit.voided_at) && !dependency.issued_credits.some((credit) =>
+        credit.status === 'issued' && !credit.voided_at));
+  };
   const resolved = new Map<string, Promise<AgentEntity | null>>();
   const resolve = (type: string, id: unknown) => {
     const parsed = entityIdentity.safeParse({ type, id });
@@ -351,6 +357,7 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
       const invoiceId = issuedCredit?.invoice_id ?? voidedCredit?.invoice_id
         ?? adjustment?.invoice_items?.invoice_id ?? issuedCharge?.invoice_id;
       const providerInvoice = reviewedIssuedInvoice.safeParse(adjustment?.reviewed_issued_invoice).data;
+      const providerInvoiceId = providerInvoice?.stripeInvoiceId ?? adjustment?.reviewed_stripe_invoice_id;
       const sessionId = adjustment?.sessions_students?.session_id;
       const studentId = adjustment?.sessions_students?.student_id;
       const state = adjustment?.status;
@@ -371,7 +378,7 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
       const status = dependencyFailed ? 'Held. A required billing adjustment needs reconciliation.'
         : voidedCredit ? 'Credit voided. Review billing.'
           : issuedCredit && state !== 'succeeded' ? 'Credit issued. Review invoice notification.'
-            : providerInvoice && !invoiceId && needsReview ? 'Provider invoice ' + providerInvoice.stripeInvoiceId + ' needs reconciliation.'
+            : providerInvoiceId && !invoiceId && needsReview ? 'Provider invoice ' + providerInvoiceId + ' needs reconciliation.'
               : providerInvoice?.matchesApproval === false ? 'Charge issued. Needs reconciliation.'
                 : voided ? 'Invoice voided. Review billing.'
                   : uncollectible ? 'Invoice issued. Collection needs reconciliation.'

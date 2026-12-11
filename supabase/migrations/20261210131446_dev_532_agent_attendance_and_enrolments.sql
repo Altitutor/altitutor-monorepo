@@ -1,6 +1,7 @@
 alter table public.session_billing_adjustments
   add column admin_agent_billing_review jsonb,
-  add column reviewed_issued_invoice jsonb;
+  add column reviewed_issued_invoice jsonb,
+  add column reviewed_stripe_invoice_id text;
 
 -- The worker and the review agree on which legacy fee rows are refundable.
 create function private.session_billing_credit_fees(p_line public.invoice_items)
@@ -76,7 +77,7 @@ BEGIN
   FROM public.session_billing_adjustments adjustment
   WHERE adjustment.sessions_students_id=p_sessions_students_id AND adjustment.kind='session_charge'
     AND adjustment.admin_agent_billing_review IS NOT NULL
-    AND (adjustment.reviewed_issued_invoice IS NOT NULL OR EXISTS (
+    AND (adjustment.reviewed_stripe_invoice_id IS NOT NULL OR adjustment.reviewed_issued_invoice IS NOT NULL OR EXISTS (
       SELECT 1 FROM public.invoice_session_reservations reservation
       WHERE reservation.operation_id=adjustment.id AND reservation.sessions_students_id=p_sessions_students_id
         AND reservation.origin='session_runner' AND reservation.stripe_invoice_id IS NOT NULL
@@ -1364,6 +1365,23 @@ end;
 $$;
 revoke all on function private.apply_admin_agent_attendance(text,uuid,jsonb,jsonb) from public, anon, authenticated, service_role;
 
+-- A voided credit does not rewrite the original adjustment receipt, but
+-- a replacement charge must still wait for a current credit.
+CREATE FUNCTION public.session_billing_has_reversed_dependency(p_adjustment uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.session_billing_adjustments adjustment
+    CROSS JOIN LATERAL unnest(ARRAY[adjustment.depends_on_adjustment_id, adjustment.additional_dependency_id]) dependency(id)
+    WHERE adjustment.id = p_adjustment AND dependency.id IS NOT NULL
+      AND EXISTS (SELECT 1 FROM public.credit_notes credit
+        WHERE credit.billing_adjustment_id = dependency.id AND (credit.status = 'void' OR credit.voided_at IS NOT NULL))
+      AND NOT EXISTS (SELECT 1 FROM public.credit_notes credit
+        WHERE credit.billing_adjustment_id = dependency.id AND credit.status = 'issued' AND credit.voided_at IS NULL)
+  );
+$$;
+REVOKE ALL ON FUNCTION public.session_billing_has_reversed_dependency(uuid) FROM public, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.session_billing_has_reversed_dependency(uuid) TO service_role;
+
 -- A reviewed credit waits for the native invoice finalization without spending attempts.
 CREATE OR REPLACE FUNCTION private.claim_session_billing_adjustments_matching(
   p_limit integer,
@@ -1412,6 +1430,8 @@ BEGIN
         adjustment.additional_dependency_id IS NULL
         OR additional_dependency.status IN ('succeeded', 'superseded')
       )
+      AND ((adjustment.depends_on_adjustment_id IS NULL AND adjustment.additional_dependency_id IS NULL)
+        OR NOT public.session_billing_has_reversed_dependency(adjustment.id))
     ORDER BY adjustment.created_at, adjustment.id
     FOR UPDATE OF adjustment SKIP LOCKED
     LIMIT LEAST(GREATEST(p_limit, 1), 100)

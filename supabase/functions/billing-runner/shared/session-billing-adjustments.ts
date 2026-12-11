@@ -69,6 +69,9 @@ interface SessionBillingAdjustment {
   stripe_credit_note_command: StoredCreditNoteCommand | null;
   stripe_credit_note_requested_at: string | null;
   admin_agent_billing_review?: unknown;
+  depends_on_adjustment_id?: string | null;
+  additional_dependency_id?: string | null;
+  reviewed_stripe_invoice_id?: string | null;
   reviewed_issued_invoice?: {
     stripeInvoiceId: string;
     matchesApproval: boolean;
@@ -109,6 +112,13 @@ async function loadReviewedBillingDispatch(
   return route;
 }
 
+async function getCreditDependencyHold(supabase: SupabaseClient, adjustment: SessionBillingAdjustment) {
+  if (!adjustment.depends_on_adjustment_id && !adjustment.additional_dependency_id) return null;
+  const { data, error } = await supabase.rpc('session_billing_has_reversed_dependency', { p_adjustment: adjustment.id });
+  if (error) throw error;
+  return data === true ? 'A required credit was voided. Review Billing Adjustments before collecting the replacement charge.' : null;
+}
+
 async function settleReviewedInvoiceReservation(
   supabase: SupabaseClient,
   invoiceId: string,
@@ -126,8 +136,16 @@ async function readReservedReviewedInvoice(
   stripe: Stripe,
   adjustment: SessionBillingAdjustment,
 ): Promise<Stripe.Invoice | null> {
-  if (adjustment.reviewed_issued_invoice) {
-    return retrieveInvoiceWithLines(stripe, adjustment.reviewed_issued_invoice.stripeInvoiceId, ['payment_intent']);
+  const reviewedInvoiceId = adjustment.reviewed_issued_invoice?.stripeInvoiceId ?? adjustment.reviewed_stripe_invoice_id;
+  if (reviewedInvoiceId) {
+    try {
+      return await retrieveInvoiceWithLines(stripe, reviewedInvoiceId, ['payment_intent']);
+    } catch (error) {
+      if (error instanceof Stripe.errors.StripeInvalidRequestError && error.code === 'resource_missing') {
+        throw new TerminalBillingReviewError('The original Stripe invoice is unavailable. Review its saved provider reference.');
+      }
+      throw error;
+    }
   }
 
   const { data, error } = await supabase.from('invoice_session_reservations')
@@ -810,6 +828,8 @@ export async function processSessionBillingAdjustments(
           throw new Error('Charge adjustment session data is incomplete');
         }
 
+        const creditDependencyHold = await getCreditDependencyHold(supabase, adjustment);
+        if (creditDependencyHold) throw new TerminalBillingReviewError(creditDependencyHold);
         const invoiceResult = await processStudentInvoicing({
           ...options,
           studentId: assignment.student_id,
@@ -830,6 +850,17 @@ export async function processSessionBillingAdjustments(
           ...routing,
           reviewedAutomaticCharge: reviewed?.charge ? {
             reservedDraft,
+            async rememberFinalization(invoiceId) {
+              const claim = supabase.from('session_billing_adjustments')
+                .update({ reviewed_stripe_invoice_id: invoiceId })
+                .eq('id', adjustment.id).eq('status', 'processing').eq('attempt_count', adjustment.attempt_count);
+              const sameInvoice = adjustment.reviewed_stripe_invoice_id
+                ? claim.eq('reviewed_stripe_invoice_id', invoiceId)
+                : claim.is('reviewed_stripe_invoice_id', null);
+              const { data, error } = await sameInvoice.select('id').maybeSingle();
+              if (error) throw error;
+              if (!data) throw new Error('The invoice finalization lost its processing claim.');
+            },
             getHoldReason: async () => {
               try {
                 await loadReviewedBillingDispatch(supabase, adjustment);
@@ -840,14 +871,17 @@ export async function processSessionBillingAdjustments(
               }
             },
           } : undefined,
-          billingAdjustment: adjustment.kind === 'restoration_charge'
-            ? buildRestorationBillingContext({
-              adjustmentId: adjustment.id,
-              creditNoteId: adjustment.source_credit_note_id!,
-              amountCents: adjustment.amount_cents!,
-              currency: adjustment.currency,
-            })
-            : { id: adjustment.id, kind: 'session_charge', ...(reviewed?.charge ?? {}) },
+          billingAdjustment: {
+            ...(adjustment.kind === 'restoration_charge'
+              ? buildRestorationBillingContext({
+                adjustmentId: adjustment.id,
+                creditNoteId: adjustment.source_credit_note_id!,
+                amountCents: adjustment.amount_cents!,
+                currency: adjustment.currency,
+              })
+              : { id: adjustment.id, kind: 'session_charge' as const, ...(reviewed?.charge ?? {}) }),
+            getCreditDependencyHold: () => getCreditDependencyHold(supabase, adjustment),
+          },
         });
         if (invoiceResult.reviewedAutomaticInvoiceId) {
           reservedDraft = null;

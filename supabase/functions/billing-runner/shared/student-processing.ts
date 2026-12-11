@@ -116,12 +116,14 @@ export interface ProcessStudentDependencies {
   resendApiKey?: string; // Optional Resend API key for sending invoice emails
   reviewedAutomaticCharge?: {
     reservedDraft: Stripe.Invoice | null;
+    rememberFinalization: (invoiceId: string) => Promise<void>;
     getHoldReason: () => Promise<string | null>;
   };
   billingAdjustment?: {
     id: string;
     kind: 'session_charge' | 'restoration_charge';
     restoresCreditNoteId?: string;
+    getCreditDependencyHold?: () => Promise<string | null>;
     amountCents?: number;
     currency?: string;
   };
@@ -452,6 +454,13 @@ export async function processStudentInvoicing(
           throw itemErr;
         }
 
+        const dependencyHold = await billingAdjustment?.getCreditDependencyHold?.();
+        if (dependencyHold) {
+          await deleteDraftInvoice(stripe, draftInvoice.id);
+          reservationCanRelease = true;
+          return { invoiceId: null, error: dependencyHold, reviewedChargeHeld: true };
+        }
+
         let finalizedInvoice: Stripe.Invoice;
         try {
           finalizedInvoice = await finalizeInvoice(stripe, draftInvoice.id);
@@ -703,6 +712,15 @@ export async function processStudentInvoicing(
           }
           stripeInvoiceItems = [{ ...expected, stripe_invoice_item_id: providerItemId }];
         }
+
+        const dependencyHold = await billingAdjustment?.getCreditDependencyHold?.();
+        if (dependencyHold) {
+          await deleteDraftInvoice(stripe, draftInvoice.id);
+          reservationCanRelease = true;
+          return { invoiceId: null, error: dependencyHold, reviewedChargeHeld: true };
+        }
+
+        await reviewedAutomaticCharge?.rememberFinalization(draftInvoice.id);
 
         let finalizedInvoice: Stripe.Invoice;
         try {

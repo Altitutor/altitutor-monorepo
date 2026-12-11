@@ -325,7 +325,7 @@ begin
   if v_proposal.state<>'pending' then return v_proposal.state; end if;
   if p_approve is distinct from true then
     v_state := 'declined';
-  elsif v_proposal.expires_at<=now() then
+  elsif v_proposal.expires_at<=clock_timestamp() then
     v_state := 'expired';
   else
     perform 1 from public.admin_agent_write_tools where tool_name=v_proposal.tool_name and enabled for share;
@@ -340,6 +340,9 @@ begin
         if v_review is distinct from v_proposal.domain_review then
           raise exception 'Reviewed facts changed' using errcode = 'PT409';
         end if;
+        if v_proposal.expires_at <= clock_timestamp() then
+          raise exception 'Proposal expired' using errcode = 'PT410';
+        end if;
         perform set_config('app.admin_agent_write', 'true', true);
         perform set_config('app.admin_agent_proposal_id', p_id::text, true);
         v_result := private.apply_admin_agent_write_operation(
@@ -349,6 +352,8 @@ begin
         perform set_config('app.admin_agent_proposal_id', '', true);
         v_state := 'applied';
       exception
+        when sqlstate 'PT410' then
+          v_state := 'expired';
         when sqlstate 'PT409' or serialization_failure or lock_not_available then
           v_state := 'failed';
           v_failure := 'The record changed or is being edited. Request a fresh proposal.';

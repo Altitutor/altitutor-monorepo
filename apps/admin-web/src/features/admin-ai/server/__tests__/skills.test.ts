@@ -43,7 +43,7 @@ it('keeps live Document answers in read-only context and omits them from writabl
   const legacy = turn('legacy live procedure', []);
   delete legacy[1].metadata;
   await expect(currentSkillContext(client, [...legacy, ...summary, ...unrelated]))
-    .resolves.toEqual({ messages: unrelated, unavailable: false });
+    .resolves.toEqual({ messages: [legacy[0], summary[0], ...unrelated], unavailable: false });
   await expect(currentSkillContext(client, [...summary, ...unrelated], true))
     .resolves.toEqual({ messages: [...summary, ...unrelated], unavailable: false });
 });
@@ -62,6 +62,8 @@ it('requires the exact current explicitly named skill before preparing an action
   expect(title).toBe('Weekend Roster');
   expect(namedPublishedProcedures('Read the approved skill “Weekend Roster” and create a Staff record.')).toEqual([title]);
   expect(namedPublishedProcedures('Use the published procedure Weekend Roster')).toEqual([title]);
+  expect(namedPublishedProcedures('Use Weekend Roster skill to add Staff.')).toEqual([title]);
+  expect(namedPublishedProcedures('Invoke “Weekend Roster” skill to add Staff.')).toEqual([title]);
   expect(namedPublishedProcedures('Use the published staff procedure “Weekend Roster” before adding Class Staff.')).toEqual([title]);
   expect(namedPublishedProcedures('Read the published procedure document and create a Staff record.')).toEqual([]);
   expect(namedPublishedProcedures('Use the published procedure Weekend Roster and the published Morning Roster skill.'))

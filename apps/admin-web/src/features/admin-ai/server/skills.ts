@@ -29,8 +29,10 @@ export async function currentSkillContext(client: AdminClient, history: ChatMess
   let unavailable = false;
   for (let index = history.length - 2; index >= 0; index -= 2) {
     const [user, assistant] = history.slice(index, index + 2);
-    if (!includeLiveDocumentTurns &&
-      (assistant.metadata?.skillContextVersion !== 1 || assistant.metadata.liveDocumentRead)) continue;
+    if (assistant.metadata?.skillContextVersion !== 1 || (assistant.metadata.liveDocumentRead && !includeLiveDocumentTurns)) {
+      messages.unshift(user);
+      continue;
+    }
     const used = assistant.metadata?.skillRevisionIds ?? [];
     if (used.some((id) => !available.has(id))) {
       unavailable = true;
@@ -50,8 +52,11 @@ const quotedProcedureNames = /\b(?:published|approved)\s+(?:(?:staff\s+)?(?:proc
 export function namedPublishedProcedures(text: string): string[] {
   const beforeType = /\b(?:published|approved)\s+((?:(?!\b(?:and|then|procedures?|skills?)\b)[\p{L}\p{N}'’&()/_-]+[ \t]+){1,12})(?:procedure|skill)\b/giu;
 
+  const explicitlyRequestedSkill = /\b(?:use|follow|invoke)\s+(?:the\s+)?(?!published\b|approved\b|a\b|an\b|the\b|this\b|that\b)(?:["“]([^"”]+)["”]|((?:(?!\b(?:and|then|skills?|procedures?)\b)[\p{L}\p{N}'’&()/_-]+[ 	]+){1,12}))(?:[ 	]+)?(?:skill|procedure)\b/giu;
+
   const titles = [
     ...[...text.matchAll(quotedProcedureNames)].flatMap((match) => [...match[1].matchAll(/["“]([^"”]+)["”]/gu)].map((title) => title[1])),
+    ...[...text.matchAll(explicitlyRequestedSkill)].map((match) => match[1] ?? match[2]),
     ...[...text.matchAll(beforeType), ...text.matchAll(unquotedProcedureAfterType)].map((match) => match[1]),
   ];
   return [...new Map(titles.map((title) => title.trim())

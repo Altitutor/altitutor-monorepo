@@ -18,7 +18,7 @@ export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof get
   enabled: ReadonlySet<string>;
   requireProcedure?: () => void;
   propose: (name: string, input: unknown) => Promise<string>;
-}, invokedSkills = new Set<string>(), documentReadOnly = false) {
+}, invokedSkills = new Set<string>(), documentReadOnly = false, documentEditTarget?: string) {
   const tools: ToolSet = { ...adminChatSkillTools(client, invokedSkills), ...adminChatFilesReads(client) };
   const referenceLookups = new Map<string, Promise<AgentEntity | null>>();
   function getToolReference(candidate: Pick<AgentEntity, 'type' | 'id'>) {
@@ -33,13 +33,17 @@ export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof get
   defineAdminTools((name, definition, execute) => {
     if (name in tools || (documentReadOnly && !definition.annotations.readOnlyHint)) return;
     if (!definition.annotations.readOnlyHint) {
-      if (!writes?.enabled.has(name)) return;
+      if (!writes?.enabled.has(name) || (documentEditTarget && name !== 'change_admin_document')) return;
       const inputSchema = definition.inputSchema.omit({ idempotencyKey: true });
       tools[name] = tool({
         description: `Propose a change for approval. This action does not apply before approval. ${definition.description.replace('Reuse idempotencyKey on retries. ', '')}`,
         inputSchema,
         async execute(input) {
-          return { proposalId: await writes.propose(name, inputSchema.parse(input)) };
+          const properties = inputSchema.parse(input);
+          if (documentEditTarget && properties.id !== documentEditTarget) {
+            return { error: 'Review or edit the Document cited in this request.' };
+          }
+          return { proposalId: await writes.propose(name, properties) };
         },
       });
       return;
@@ -55,9 +59,10 @@ export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof get
         const parsed: Record<string, unknown> = definition.inputSchema.parse(input);
         const dataset = z.string().safeParse(parsed.dataset).data?.trim().replace(/^admin_reporting\./i, '').toLowerCase();
         const liveDocument = name === 'get_admin_entity' && dataset === 'notes_documents';
-        if (liveDocument && !documentReadOnly) parsed.full = false;
+        const allowLiveContent = documentReadOnly || (liveDocument && parsed.id === documentEditTarget && Boolean(documentEditTarget));
+        if (liveDocument && !allowLiveContent) parsed.full = false;
         const result = await execute(definition.inputSchema.parse(parsed), {
-          userClient: () => client, signal: abortSignal, includeFileDownloadUrl: false, publishedProceduresOnly: !documentReadOnly,
+          userClient: () => client, signal: abortSignal, includeFileDownloadUrl: false, publishedProceduresOnly: !allowLiveContent,
         });
         if (result.isError) {
           const failure = result.content.some((part) =>
@@ -84,7 +89,7 @@ export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof get
     });
   });
   let opened = false;
-  if (writes && !documentReadOnly) {
+  if (writes && !documentReadOnly && !documentEditTarget) {
     for (const [name, { description, schema }] of Object.entries(agentOperationalWrites)) {
       if (!writes.enabled.has(name)) continue;
       const inputSchema: z.ZodType<unknown> = schema;
@@ -110,7 +115,7 @@ export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof get
       });
     }
   }
-  if (!documentReadOnly) tools.draft_admin_message = tool({
+  if (!documentReadOnly && !documentEditTarget) tools.draft_admin_message = tool({
     description: 'Prefill an editable Messages composer in a verified conversation. Resolve ambiguous senders and destinations before drafting. The operator controls Send and scheduling. This tool only creates a local draft in the Messages pane.',
     inputSchema: draftMessageInput,
     async execute(input) {
