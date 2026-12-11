@@ -9,7 +9,8 @@ import {
   loadSubjects,
   loadSubsidies,
 } from './data-loading.ts';
-import { processStudentInvoicing } from './student-processing.ts';
+import { DeferredInvoiceReviewError, processStudentInvoicing, recoverDeferredInvoice } from './student-processing.ts';
+import type { DeferredInvoiceAttempt } from './student-processing.ts';
 import { deleteDraftInvoice, saveInvoiceItemsToDatabase, saveInvoiceToDatabase } from './invoice-creation.ts';
 import { retrieveInvoiceWithLines } from '../../stripe-webhooks/shared/invoice-retrieval.ts';
 import { getAdelaideDateString } from './utils.ts';
@@ -80,6 +81,7 @@ interface SessionBillingAdjustment {
   depends_on_adjustment_id?: string | null;
   additional_dependency_id?: string | null;
   reviewed_stripe_invoice_id?: string | null;
+  deferred_invoice_attempt?: DeferredInvoiceAttempt | null;
   reviewed_issued_invoice?: {
     stripeInvoiceId: string;
     matchesApproval: boolean;
@@ -848,7 +850,42 @@ export async function processSessionBillingAdjustments(
   for (const adjustment of adjustments) {
     if (unavailableAdjustments.has(adjustment.id)) continue;
     let reservedDraft: Stripe.Invoice | null = null;
+    let deferredDraft: Stripe.Invoice | null = null;
+    let deferredAttempt = adjustment.deferred_invoice_attempt ?? null;
+    async function persistDeferredAttempt(attempt: DeferredInvoiceAttempt) {
+      const { data, error } = await supabase.from('session_billing_adjustments')
+        .update({ deferred_invoice_attempt: attempt }).eq('id', adjustment.id)
+        .eq('status', 'processing').eq('attempt_count', adjustment.attempt_count)
+        .select('id').maybeSingle();
+      if (error) throw error;
+      if (!data) throw new Error('The deferred invoice lost its processing claim.');
+      deferredAttempt = attempt;
+    }
     try {
+      if (deferredAttempt?.stripeInvoiceId) {
+        const attempt = deferredAttempt;
+        try {
+          const recovered = await recoverDeferredInvoice(supabase, stripe, attempt);
+          if (!recovered.draft) {
+            await revalidateAdjustment(supabase, adjustment, adjustment.id);
+            await markSucceeded(supabase, adjustment.id, recovered.followUp);
+            result.succeeded += 1;
+            continue;
+          }
+          if (attempt.deletingDraft) {
+            await deleteDraftInvoice(stripe, recovered.draft.id);
+            await settleReviewedInvoiceReservation(supabase, recovered.draft.id, true);
+            await persistDeferredAttempt({ generation: attempt.generation + 1 });
+          } else {
+            deferredDraft = recovered.draft;
+          }
+        } catch (error) {
+          if (!attempt.deletingDraft || !(error instanceof Stripe.errors.StripeInvalidRequestError) ||
+            error.code !== 'resource_missing') throw error;
+          await settleReviewedInvoiceReservation(supabase, attempt.stripeInvoiceId!, true);
+          await persistDeferredAttempt({ generation: attempt.generation + 1 });
+        }
+      }
       if (adjustment.admin_agent_billing_review && adjustment.kind === 'session_charge') {
         const reservedInvoice = await readReservedReviewedInvoice(supabase, stripe, adjustment);
         if (reservedInvoice?.status === 'draft' && !adjustment.reviewed_issued_invoice) reservedDraft = reservedInvoice;
@@ -882,6 +919,12 @@ export async function processSessionBillingAdjustments(
       }
       if (!(adjustment.kind === 'credit_note' && adjustment.stripe_credit_note_command) &&
         !(await revalidateAdjustment(supabase, adjustment))) {
+        if (deferredDraft && deferredAttempt) {
+          await persistDeferredAttempt({ ...deferredAttempt, deletingDraft: true });
+          await deleteDraftInvoice(stripe, deferredDraft.id);
+          await settleReviewedInvoiceReservation(supabase, deferredDraft.id, true);
+          await persistDeferredAttempt({ generation: deferredAttempt.generation + 1 });
+        }
         if (reservedDraft) {
           await deleteDraftInvoice(stripe, reservedDraft.id);
           await settleReviewedInvoiceReservation(supabase, reservedDraft.id, true);
@@ -995,7 +1038,8 @@ export async function processSessionBillingAdjustments(
               })
               : { id: adjustment.id, kind: 'session_charge' as const, ...(reviewed?.charge ?? {}) }),
             ...(!reviewed?.charge && (adjustment.depends_on_adjustment_id || adjustment.additional_dependency_id)
-              ? { deferredCreditAttempt: adjustment.attempt_count } : {}),
+              ? { deferredInvoice: { attempt: deferredAttempt, persist: persistDeferredAttempt, reservedDraft: deferredDraft } }
+              : {}),
             getCreditDependencyHold: () => getProviderCreditDependencyHold(supabase, stripe, adjustment),
           },
         });
@@ -1018,7 +1062,9 @@ export async function processSessionBillingAdjustments(
             invoiceResult.error ?? 'Charge adjustment created no invoice',
           );
         }
-        if (reviewed?.charge) await revalidateAdjustment(supabase, adjustment);
+        if (reviewed?.charge || deferredAttempt) {
+          await revalidateAdjustment(supabase, adjustment, deferredAttempt ? adjustment.id : undefined);
+        }
         if (adjustment.admin_agent_billing_review && invoiceResult.notificationNeedsReview) {
           successNote = 'Charge processed. Review the invoice notification.';
         }
@@ -1052,7 +1098,7 @@ async function recordAdjustmentFailure(
   processingError: unknown,
 ) {
   const message = processingError instanceof Error ? processingError.message : String(processingError);
-  const terminal = processingError instanceof TerminalBillingReviewError ||
+  const terminal = processingError instanceof TerminalBillingReviewError || processingError instanceof DeferredInvoiceReviewError ||
     (adjustment.kind === 'credit_note' && isTerminalCreditNoteFailure(processingError));
   const { error: failureError } = terminal
     ? await supabase.from('session_billing_adjustments').update({

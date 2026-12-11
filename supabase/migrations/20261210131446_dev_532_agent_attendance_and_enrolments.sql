@@ -1,7 +1,8 @@
 alter table public.session_billing_adjustments
   add column admin_agent_billing_review jsonb,
   add column reviewed_issued_invoice jsonb,
-  add column reviewed_stripe_invoice_id text;
+  add column reviewed_stripe_invoice_id text,
+  add column deferred_invoice_attempt jsonb;
 
 -- The worker and the review agree on which legacy fee rows are refundable.
 create function private.session_billing_credit_fees(p_line public.invoice_items)
@@ -32,7 +33,7 @@ DECLARE
   v_source_id uuid;
   v_idempotency_key text;
   v_adjustment_id uuid;
-  v_reserved_agent_charge_id uuid;
+  v_reserved_charge_id uuid;
   v_next_attempt_at timestamptz;
   v_amount_cents integer;
   v_currency text;
@@ -74,15 +75,19 @@ BEGIN
 
   -- A charge with a provider reference may have finalized even when
   -- the runner has not saved its local invoice line yet.
-  SELECT adjustment.id INTO v_reserved_agent_charge_id
+  SELECT adjustment.id INTO v_reserved_charge_id
   FROM public.session_billing_adjustments adjustment
-  WHERE adjustment.sessions_students_id=p_sessions_students_id AND adjustment.kind='session_charge'
-    AND adjustment.admin_agent_billing_review IS NOT NULL
-    AND (adjustment.reviewed_stripe_invoice_id IS NOT NULL OR adjustment.reviewed_issued_invoice IS NOT NULL OR EXISTS (
-      SELECT 1 FROM public.invoice_session_reservations reservation
-      WHERE reservation.operation_id=adjustment.id AND reservation.sessions_students_id=p_sessions_students_id
-        AND reservation.origin='session_runner' AND reservation.stripe_invoice_id IS NOT NULL
-    ));
+  WHERE adjustment.sessions_students_id=p_sessions_students_id
+    AND adjustment.status IN ('pending','retryable','processing')
+    AND (adjustment.deferred_invoice_attempt->>'stripeInvoiceId' IS NOT NULL
+      OR (adjustment.kind='session_charge' AND adjustment.admin_agent_billing_review IS NOT NULL
+        AND (adjustment.reviewed_stripe_invoice_id IS NOT NULL OR adjustment.reviewed_issued_invoice IS NOT NULL OR EXISTS (
+          SELECT 1 FROM public.invoice_session_reservations reservation
+          WHERE reservation.operation_id=adjustment.id AND reservation.sessions_students_id=p_sessions_students_id
+            AND reservation.origin='session_runner' AND reservation.stripe_invoice_id IS NOT NULL
+        ))))
+  ORDER BY adjustment.created_at DESC, adjustment.id DESC
+  LIMIT 1;
 
   v_is_chargeable := public.session_student_is_chargeable(p_sessions_students_id);
 
@@ -138,7 +143,7 @@ BEGIN
     WHERE sessions_students_id = p_sessions_students_id
       AND status IN ('pending', 'retryable')
       AND stripe_credit_note_command IS NULL
-      AND id IS DISTINCT FROM v_reserved_agent_charge_id;
+      AND id IS DISTINCT FROM v_reserved_charge_id;
 
     RETURN NULL;
   END IF;
@@ -156,7 +161,7 @@ BEGIN
     AND status IN ('pending', 'retryable')
       AND stripe_credit_note_command IS NULL
     AND idempotency_key <> v_idempotency_key
-    AND id IS DISTINCT FROM v_reserved_agent_charge_id;
+    AND id IS DISTINCT FROM v_reserved_charge_id;
 
   v_next_attempt_at := CASE
       WHEN v_kind = 'session_charge' THEN GREATEST(
@@ -1503,6 +1508,7 @@ BEGIN
       -- A saved provider reference can require recovery regardless of the
       -- current prerequisite. Only the collection boundary can enable payment.
       AND (adjustment.reviewed_stripe_invoice_id IS NOT NULL OR adjustment.reviewed_issued_invoice IS NOT NULL
+        OR adjustment.deferred_invoice_attempt->>'stripeInvoiceId' IS NOT NULL
         OR ((adjustment.depends_on_adjustment_id IS NULL OR dependency.status IN ('succeeded','superseded'))
           AND (adjustment.additional_dependency_id IS NULL OR additional_dependency.status IN ('succeeded','superseded'))
           AND ((adjustment.depends_on_adjustment_id IS NULL AND adjustment.additional_dependency_id IS NULL)

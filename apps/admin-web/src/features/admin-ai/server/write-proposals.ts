@@ -227,7 +227,7 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
   const skillIds = [...new Set(data.flatMap(({ skill_revision_ids }) => skill_revision_ids))];
   const [billing, skillResult] = await Promise.all([
     adjustmentIds.length > 0 ? client.from('session_billing_adjustments')
-      .select('id,status,kind,last_error,depends_on_adjustment_id,additional_dependency_id, admin_agent_billing_review, reviewed_issued_invoice, reviewed_stripe_invoice_id, sessions_students!session_billing_adjustments_sessions_students_id_fkey(session_id,student_id), issued_credits:credit_notes!credit_notes_billing_adjustment_id_fkey(invoice_id,status,voided_at), invoice_items!session_billing_adjustments_source_invoice_item_id_fkey(invoice_id), issued_lines:invoice_items!invoice_items_billing_adjustment_id_fkey(invoice_id,line_kind,deleted_at,invoice:invoices!invoice_items_invoice_id_fkey(status))')
+      .select('id,status,kind,last_error,depends_on_adjustment_id,additional_dependency_id, admin_agent_billing_review, reviewed_issued_invoice, reviewed_stripe_invoice_id, deferred_invoice_attempt, sessions_students!session_billing_adjustments_sessions_students_id_fkey(session_id,student_id), issued_credits:credit_notes!credit_notes_billing_adjustment_id_fkey(invoice_id,status,voided_at), invoice_items!session_billing_adjustments_source_invoice_item_id_fkey(invoice_id), issued_lines:invoice_items!invoice_items_billing_adjustment_id_fkey(invoice_id,line_kind,deleted_at,invoice:invoices!invoice_items_invoice_id_fkey(status))')
       .in('id', adjustmentIds) : null,
     skillIds.length > 0 ? client.from('workspace_skill_revisions').select('id,title,document_revision,document_id').in('id', skillIds) : null,
   ]);
@@ -347,11 +347,13 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
       const voidedCredit = issuedCredit ? undefined : adjustment?.issued_credits?.find((credit) =>
         credit.status === 'void' || credit.voided_at);
       if (issuedCredit && adjustment?.status !== 'succeeded') creditNotificationPending.add(id);
-      const issuedCharge = adjustment?.issued_lines?.find((line) => !line.deleted_at && line.line_kind === 'session_charge');
+      const issuedCharge = adjustment?.issued_lines?.find((line) =>
+        !line.deleted_at && (line.line_kind === 'session_charge' || line.line_kind === 'restoration_charge'));
       const invoiceId = issuedCredit?.invoice_id ?? voidedCredit?.invoice_id
         ?? adjustment?.invoice_items?.invoice_id ?? issuedCharge?.invoice_id;
       const providerInvoice = reviewedIssuedInvoice.safeParse(adjustment?.reviewed_issued_invoice).data;
-      const providerInvoiceId = providerInvoice?.stripeInvoiceId ?? adjustment?.reviewed_stripe_invoice_id;
+      const deferredInvoice = z.object({ stripeInvoiceId: z.string() }).safeParse(adjustment?.deferred_invoice_attempt).data;
+      const providerInvoiceId = providerInvoice?.stripeInvoiceId ?? adjustment?.reviewed_stripe_invoice_id ?? deferredInvoice?.stripeInvoiceId;
       const sessionId = adjustment?.sessions_students?.session_id;
       const studentId = adjustment?.sessions_students?.student_id;
       const state = adjustment?.status;
@@ -362,7 +364,7 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
       const issuedDespiteCredit = Boolean(creditHold && issuedCharge);
       const needsReview = providerInvoice?.matchesApproval === false || providerInvoice?.collectionHeld === true ||
         uncollectible || voided || voidedCredit ||
-        Boolean(creditHold) || (state === 'failed' && Boolean(adjustment?.admin_agent_billing_review));
+        Boolean(creditHold) || (state === 'failed' && Boolean(adjustment?.admin_agent_billing_review || deferredInvoice));
       billingStates.push(needsReview ? 'failed' : state);
       const billingEmailUnavailable = needsReview && adjustment?.last_error?.endsWith('Review Student Billing.');
       const link = billingEmailUnavailable && studentId ? { href: '/students/' + studentId + '?tab=billing', linkText: 'Open Student Billing' }

@@ -2799,6 +2799,27 @@ select is((select count(*) from private.claim_session_billing_adjustments_matchi
   array[md5('dev532-reversed-replacement')::uuid])),1::bigint,
   'a previously attempted provider invoice remains eligible for read-only recovery despite the credit reversal');
 
+update public.session_billing_adjustments
+set status='retryable', reviewed_stripe_invoice_id=null,
+  deferred_invoice_attempt='{"generation":0,"requestedAt":1796956800000}'
+where id=md5('dev532-reversed-replacement')::uuid;
+select is((select count(*) from private.claim_session_billing_adjustments_matching(1,
+  array[md5('dev532-reversed-replacement')::uuid])),0::bigint,
+  'an unconfirmed deferred draft creation does not bypass a reversed prerequisite');
+
+update public.session_billing_adjustments
+set deferred_invoice_attempt=deferred_invoice_attempt || '{"stripeInvoiceId":"in_dev532_deferred_recovery"}'
+where id=md5('dev532-reversed-replacement')::uuid;
+select is((select count(*) from private.claim_session_billing_adjustments_matching(1,
+  array[md5('dev532-reversed-replacement')::uuid])),1::bigint,
+  'an exact deferred invoice remains claimable for read-only recovery after the credit reversal');
+select ok(public.get_session_billing_credit_dispatch(md5('dev532-reversed-replacement')::uuid)->>'hold'
+  like 'A required credit was voided.%','the deferred recovery claim does not authorize new collection');
+
+update public.session_billing_adjustments set deferred_invoice_attempt=null,
+  reviewed_stripe_invoice_id='in_dev532_replacement_recovery'
+where id=md5('dev532-reversed-replacement')::uuid;
+
 update public.session_billing_adjustments set admin_agent_billing_review='{}'
 where id=md5('dev532-reversed-replacement')::uuid;
 select throws_ok($$select public.get_admin_agent_billing_dispatch(md5('dev532-reversed-replacement')::uuid)$$,

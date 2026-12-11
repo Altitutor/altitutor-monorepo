@@ -11970,6 +11970,7 @@ export type Database = {
           created_at: string
           created_by: string | null
           currency: string
+          deferred_invoice_attempt: Json | null
           depends_on_adjustment_id: string | null
           id: string
           idempotency_key: string
@@ -11999,6 +12000,7 @@ export type Database = {
           created_at?: string
           created_by?: string | null
           currency?: string
+          deferred_invoice_attempt?: Json | null
           depends_on_adjustment_id?: string | null
           id?: string
           idempotency_key: string
@@ -12028,6 +12030,7 @@ export type Database = {
           created_at?: string
           created_by?: string | null
           currency?: string
+          deferred_invoice_attempt?: Json | null
           depends_on_adjustment_id?: string | null
           id?: string
           idempotency_key?: string
@@ -49089,6 +49092,7 @@ export type Database = {
           created_at: string
           created_by: string | null
           currency: string
+          deferred_invoice_attempt: Json | null
           depends_on_adjustment_id: string | null
           id: string
           idempotency_key: string
@@ -49127,6 +49131,7 @@ export type Database = {
           created_at: string
           created_by: string | null
           currency: string
+          deferred_invoice_attempt: Json | null
           depends_on_adjustment_id: string | null
           id: string
           idempotency_key: string

@@ -50,8 +50,8 @@ export async function prepareMessageDraft(client: AdminClient, input: z.infer<ty
       conversationId = alternatives[0].id;
     }
     const { data: contact } = await client.from('contacts')
-      .select('id,student_id,parent_id,staff_id,phone_e164,email').eq('id', contactId).is('retired_at', null).maybeSingle();
-    if (!contact) return { error: 'The recipient is unavailable.' };
+      .select('id,student_id,parent_id,staff_id,phone_e164,email').eq('id', contactId).is('retired_at', null).eq('is_opted_out', false).maybeSingle();
+    if (!contact) return { error: 'The recipient is unavailable for messaging. Review the contact in Messages.' };
     recipient = {
       contactId: contact.id, studentId: contact.student_id, parentId: contact.parent_id, staffId: contact.staff_id,
     };

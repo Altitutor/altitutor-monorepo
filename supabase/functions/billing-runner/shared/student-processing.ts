@@ -50,6 +50,101 @@ interface StudentSessionInput {
   student_id: string;
 }
 
+interface InvoiceItemRow {
+  sessions_students_id: string;
+  session_id: string;
+  student_id: string;
+  amount_cents: number;
+  description: string;
+  is_subsidy: boolean;
+  currency: string;
+  is_fee?: boolean;
+  line_kind?: 'session_charge' | 'restoration_charge';
+  restores_credit_note_id?: string;
+  billing_adjustment_id?: string;
+}
+type DeferredInvoiceRequest = {
+  invoiceDate: string;
+  studentId: string;
+  customerId: string;
+  paymentMethodId: string | null;
+  currency: string;
+  items: InvoiceItemRow[];
+};
+
+export interface DeferredInvoiceAttempt {
+  generation: number;
+  requestedAt?: number;
+  request?: DeferredInvoiceRequest;
+  stripeInvoiceId?: string;
+  deletingDraft?: boolean;
+}
+
+export class DeferredInvoiceReviewError extends Error {}
+
+function matchDeferredInvoiceLines(request: DeferredInvoiceRequest, invoice: Stripe.Invoice) {
+  const customerId = typeof invoice.customer === 'string' ? invoice.customer : invoice.customer?.id;
+  const paymentMethodId = typeof invoice.default_payment_method === 'string'
+    ? invoice.default_payment_method : invoice.default_payment_method?.id;
+  const collectionMethod = request.paymentMethodId ? 'charge_automatically' : 'send_invoice';
+  if (customerId !== request.customerId || invoice.collection_method !== collectionMethod ||
+      (request.paymentMethodId && paymentMethodId !== request.paymentMethodId) ||
+      invoice.currency.toUpperCase() !== request.currency.toUpperCase() ||
+      invoice.total !== request.items.reduce((sum, item) => sum + item.amount_cents, 0) ||
+      invoice.lines.data.length !== request.items.length) return null;
+
+  const matched = request.items.map((item) => {
+    const lines = invoice.lines.data.filter((line) =>
+      line.amount === item.amount_cents && line.currency.toUpperCase() === request.currency.toUpperCase() &&
+      line.metadata?.student_id === request.studentId && line.metadata?.session_id === item.session_id &&
+      line.metadata?.sessions_students_id === item.sessions_students_id &&
+      line.metadata?.billing_adjustment_id === item.billing_adjustment_id &&
+      (line.metadata?.is_fee === 'true') === Boolean(item.is_fee) &&
+      (line.metadata?.is_subsidy === 'true') === item.is_subsidy &&
+      line.metadata?.line_kind === (item.line_kind ?? 'session_charge') &&
+      (line.metadata?.restores_credit_note_id || undefined) === item.restores_credit_note_id);
+    const id = lines[0]?.invoice_item;
+    const stripeItemId = typeof id === 'string' ? id : id?.id;
+    return lines.length === 1 && stripeItemId ? { ...item, stripe_invoice_item_id: stripeItemId } : null;
+  });
+  const items = matched.filter((item) => item !== null);
+  return items.length === request.items.length && new Set(items.map((item) => item.stripe_invoice_item_id)).size === items.length
+    ? items : null;
+}
+
+export async function recoverDeferredInvoice(
+  supabase: SupabaseClient,
+  stripe: Stripe,
+  attempt: DeferredInvoiceAttempt,
+) {
+  const { request, stripeInvoiceId } = attempt;
+  if (!stripeInvoiceId || !request) throw new DeferredInvoiceReviewError('Deferred invoice is missing its saved provider evidence.');
+  const invoice = await retrieveInvoiceWithLines(stripe, stripeInvoiceId).catch((error: unknown) => {
+    if (!attempt.deletingDraft && error instanceof Stripe.errors.StripeInvalidRequestError && error.code === 'resource_missing') {
+      throw new DeferredInvoiceReviewError('The saved Stripe invoice ' + stripeInvoiceId + ' is unavailable.');
+    }
+    throw error;
+  });
+  if (invoice.status === 'draft') return { draft: invoice, followUp: null };
+
+  const lines = matchDeferredInvoiceLines(request, invoice);
+  if (!lines || !['open', 'paid', 'uncollectible'].includes(invoice.status ?? '')) {
+    throw new DeferredInvoiceReviewError('Review the saved Stripe invoice ' + stripeInvoiceId + ' and its charge lines.');
+  }
+
+  const saved = await saveInvoiceToDatabase(supabase, request.studentId, invoice, request.invoiceDate);
+  if (!saved) throw new Error('Failed to recover the issued invoice ' + stripeInvoiceId);
+  await saveInvoiceItemsToDatabase(supabase, saved.id, lines);
+  const { error } = await supabase.rpc('settle_runner_invoice_reservations', {
+    p_stripe_invoice_id: stripeInvoiceId,
+    p_cancelled: false,
+  });
+  if (error) throw error;
+  const followUp = invoice.status === 'uncollectible' ? 'Review collection for the issued invoice.'
+    : invoice.collection_method === 'send_invoice' ? 'Invoice recovered. Review its notification in Student Billing.' : null;
+  return { draft: null, followUp };
+}
+
 export interface ProcessStudentDependencies {
   supabase: SupabaseClient;
   stripe: Stripe;
@@ -124,7 +219,11 @@ export interface ProcessStudentDependencies {
     kind: 'session_charge' | 'restoration_charge';
     restoresCreditNoteId?: string;
     getCreditDependencyHold?: () => Promise<string | null>;
-    deferredCreditAttempt?: number;
+    deferredInvoice?: {
+      attempt: DeferredInvoiceAttempt | null;
+      persist: (attempt: DeferredInvoiceAttempt) => Promise<void>;
+      reservedDraft: Stripe.Invoice | null;
+    };
     amountCents?: number;
     currency?: string;
   };
@@ -165,9 +264,26 @@ export async function processStudentInvoicing(
   let reservationCanRelease = false;
   let reviewedInvoiceReady = false;
   let reservedSessionCount = 0;
+  const deferred = billingAdjustment?.deferredInvoice;
+  let deferredAttempt = deferred?.attempt;
+
+  async function discardDraft(invoiceId: string) {
+    if (deferred && deferredAttempt) {
+      await deferred.persist({ ...deferredAttempt, deletingDraft: true });
+    }
+    await deleteDraftInvoice(stripe, invoiceId);
+    reservationCanRelease = true;
+    if (deferred && deferredAttempt) {
+      await deferred.persist({ generation: deferredAttempt.generation + 1 });
+    }
+  }
 
   async function recordStripeInvoice(invoiceId: string) {
     reservedStripeInvoiceId = invoiceId;
+    if (deferred && deferredAttempt && deferredAttempt.stripeInvoiceId !== invoiceId) {
+      deferredAttempt = { ...deferredAttempt, stripeInvoiceId: invoiceId };
+      await deferred.persist(deferredAttempt);
+    }
     if (!reservationId) return;
     const { data, error } = await supabase.from('invoice_session_reservations')
       .update({ stripe_invoice_id: invoiceId }).eq('operation_id', reservationId)
@@ -188,14 +304,12 @@ export async function processStudentInvoicing(
       if (!preserveDraftOnTransientError) {
         // Stripe deletes draft invoices only. Keep the reservation if deletion
         // cannot be confirmed or the invoice has already left draft status.
-        await deleteDraftInvoice(stripe, invoiceId);
-        reservationCanRelease = true;
+        await discardDraft(invoiceId);
       }
       throw error;
     }
     if (hold) {
-      await deleteDraftInvoice(stripe, invoiceId);
-      reservationCanRelease = true;
+      await discardDraft(invoiceId);
     }
     return hold;
   }
@@ -205,19 +319,6 @@ export async function processStudentInvoicing(
     const defaultPM = billing?.payment_methods?.[0];
 
     // Calculate pricing for each session and build invoice items
-    interface InvoiceItemRow {
-      sessions_students_id: string;
-      session_id: string;
-      student_id: string;
-      amount_cents: number;
-      description: string;
-      is_subsidy: boolean;
-      currency: string;
-      is_fee?: boolean;
-      line_kind?: 'session_charge' | 'restoration_charge';
-      restores_credit_note_id?: string;
-      billing_adjustment_id?: string;
-    }
     const invoiceItems: InvoiceItemRow[] = [];
     let invoiceCurrency: string | null = null; // Track currency for validation
     const errors: string[] = [];
@@ -400,15 +501,14 @@ export async function processStudentInvoicing(
 
     const hasPriorInvoiceLines = sessionsStudentsIds.length > 0 &&
       (await hasAnyInvoiceItemForSessions(supabase, sessionsStudentsIds));
-    // A deferred credit check can discard an unfinalized draft. Stripe's
-    // idempotent create would otherwise return that deleted draft on retry.
-    const stripeInvoiceCreateNonce = billingAdjustment?.deferredCreditAttempt !== undefined
-      ? billingAdjustment.id + ':attempt:' + billingAdjustment.deferredCreditAttempt
+    const generation = deferredAttempt?.generation ?? 0;
+    const stripeInvoiceCreateNonce = deferred && billingAdjustment
+      ? billingAdjustment.id + ':attempt:' + generation
       : billingAdjustment?.id ?? (hasPriorInvoiceLines ? `${timestamp}_${crypto.randomUUID()}` : undefined);
 
     if (sessionsStudentsIds.length > 0) {
-      // Reviewed automatic charges recover the reservation of this exact adjustment.
-      const operationId = shouldAutoBill && reviewedAutomaticCharge && billingAdjustment
+      // Keep the same reservation identity through partial provider success.
+      const operationId = billingAdjustment && (deferred || (shouldAutoBill && reviewedAutomaticCharge))
         ? billingAdjustment.id : crypto.randomUUID();
       const { data: reserved, error } = await supabase.rpc('reserve_invoice_sessions', {
         p_operation_id: operationId,
@@ -423,12 +523,47 @@ export async function processStudentInvoicing(
       reservedSessionCount = sessionsStudentsIds.length;
     }
 
+    if (deferred) {
+      const request = { invoiceDate, studentId, customerId: billing.stripe_customer_id!,
+        paymentMethodId: shouldAutoBill || null, currency: invoiceCurrency, items: invoiceItems };
+      const saved = deferredAttempt?.request;
+      const sameItems = saved?.items.length === invoiceItems.length && invoiceItems.every((item, index) =>
+        Object.entries(item).every(([key, value]) => saved.items[index][key as keyof InvoiceItemRow] === value));
+      if (saved && (!sameItems || saved.invoiceDate !== invoiceDate || saved.studentId !== studentId ||
+        saved.customerId !== request.customerId || saved.paymentMethodId !== request.paymentMethodId ||
+        saved.currency !== invoiceCurrency)) {
+        return { invoiceId: null, error: 'The deferred invoice route or price changed. Review Billing Adjustments.', reviewedChargeHeld: true };
+      }
+      if (!saved) {
+        deferredAttempt = { generation, requestedAt: timestamp, request };
+        await deferred.persist(deferredAttempt);
+      }
+      // Stripe can prune a creation or item key after 24 hours. A known invoice
+      // with all its lines can still resume without replaying those requests.
+      if (!deferredAttempt?.requestedAt || timestamp - deferredAttempt.requestedAt >= 23 * 60 * 60 * 1000) {
+        const draft = deferred.reservedDraft;
+        if (!draft || !matchDeferredInvoiceLines(request, draft)) {
+          return { invoiceId: null, error: 'The deferred Stripe attempt needs Billing Adjustments reconciliation.', reviewedChargeHeld: true };
+        }
+      }
+    }
+
+    async function checkedDeferredLines(invoiceId: string) {
+      if (!deferredAttempt?.request) return null;
+      const invoice = await retrieveInvoiceWithLines(stripe, invoiceId);
+      const lines = matchDeferredInvoiceLines(deferredAttempt.request, invoice);
+      if (invoice.status !== 'draft' || invoice.auto_advance !== false || !lines) {
+        throw new Error('The deferred Stripe draft changed. Review invoice ' + invoiceId);
+      }
+      return lines;
+    }
+
     if (!shouldAutoBill) {
       const reviewedCharge = billingAdjustment?.kind === 'session_charge' && billingAdjustment.amountCents !== undefined;
       // Create invoice with send_invoice collection method (no auto-charge)
       try {
         // Create draft invoice (no pending items sweep)
-        const draftInvoice = await createDraftSendInvoiceInvoice(
+        const draftInvoice = deferred?.reservedDraft ?? await createDraftSendInvoiceInvoice(
           stripe,
           billing.stripe_customer_id!,
           invoiceDate,
@@ -448,7 +583,9 @@ export async function processStudentInvoicing(
           InvoiceItemRow & { stripe_invoice_item_id: string }
         > = [];
         try {
-          const result = await createStripeInvoiceItems(
+          const existing = deferred?.reservedDraft && deferredAttempt?.request
+            ? matchDeferredInvoiceLines(deferredAttempt.request, deferred.reservedDraft) : null;
+          const result = existing ? { stripeInvoiceItems: existing } : await createStripeInvoiceItems(
             stripe,
             billing.stripe_customer_id!,
             invoiceItems,
@@ -470,7 +607,7 @@ export async function processStudentInvoicing(
             }),
           );
           try {
-            await deleteDraftInvoice(stripe, draftInvoice.id);
+            await discardDraft(draftInvoice.id);
           } catch (delErr) {
             console.error(
               `${LOG_PREFIX} Failed to delete draft invoice ${draftInvoice.id}:`,
@@ -485,10 +622,12 @@ export async function processStudentInvoicing(
         const dependencyHold = await checkDraftFinalization(draftInvoice.id, billingAdjustment?.getCreditDependencyHold);
         if (dependencyHold) return { invoiceId: null, error: dependencyHold, reviewedChargeHeld: true };
 
+        stripeInvoiceItems = await checkedDeferredLines(draftInvoice.id) ?? stripeInvoiceItems;
         let finalizedInvoice: Stripe.Invoice;
         try {
           finalizedInvoice = await finalizeInvoice(stripe, draftInvoice.id);
         } catch (finalizeErr: unknown) {
+          if (deferred) throw finalizeErr;
           console.error(
             `${LOG_PREFIX} Failed to finalize invoice for student ${studentId}, deleting draft:`,
             formatStripeErrorMessage(finalizeErr, 'finalize invoice', {
@@ -517,6 +656,7 @@ export async function processStudentInvoicing(
         );
 
         if (!dbInvoice) {
+          if (deferred) throw new Error('Failed to save the issued invoice ' + finalizedInvoice.id);
           // Failed to save - void invoice
           console.error(
             `${LOG_PREFIX} Failed to save invoice for student ${studentId}, voiding Stripe invoice ${finalizedInvoice.id}`,
@@ -548,6 +688,7 @@ export async function processStudentInvoicing(
           );
           reservationCanRelease = true;
         } catch (itemsErr: unknown) {
+          if (deferred) throw itemsErr;
           console.error(
             `${LOG_PREFIX} Failed to save invoice items for invoice ${dbInvoice.id}:`,
             formatStripeErrorMessage(itemsErr, 'save invoice items', {
@@ -651,7 +792,7 @@ export async function processStudentInvoicing(
       // Create invoice with automatic collection
       try {
         // Create draft invoice (no pending items sweep)
-        const draftInvoice = reviewedAutomaticCharge?.reservedDraft ?? await createDraftChargeAutomaticallyInvoice(
+        const draftInvoice = reviewedAutomaticCharge?.reservedDraft ?? deferred?.reservedDraft ?? await createDraftChargeAutomaticallyInvoice(
           stripe,
           billing.stripe_customer_id!,
           defaultPM.stripe_payment_method_id,
@@ -670,7 +811,10 @@ export async function processStudentInvoicing(
           InvoiceItemRow & { stripe_invoice_item_id: string }
         > = [];
         try {
-          if (!reviewedAutomaticCharge?.reservedDraft?.lines.data.length) {
+          const existing = deferred?.reservedDraft && deferredAttempt?.request
+            ? matchDeferredInvoiceLines(deferredAttempt.request, deferred.reservedDraft) : null;
+          if (existing) stripeInvoiceItems = existing;
+          else if (!reviewedAutomaticCharge?.reservedDraft?.lines.data.length) {
             const result = await createStripeInvoiceItems(
               stripe,
               billing.stripe_customer_id!,
@@ -695,7 +839,7 @@ export async function processStudentInvoicing(
             }),
           );
           try {
-            await deleteDraftInvoice(stripe, draftInvoice.id);
+            await discardDraft(draftInvoice.id);
           } catch (delErr) {
             console.error(
               `${LOG_PREFIX} Failed to delete draft invoice ${draftInvoice.id}:`,
@@ -707,8 +851,14 @@ export async function processStudentInvoicing(
           throw itemErr;
         }
 
-        // Stripe keeps the draft paused while items are created. Recheck the
-        // reviewed payment and pricing facts before enabling collection.
+        await reviewedAutomaticCharge?.rememberFinalization(draftInvoice.id);
+        const collectionHold = await checkDraftFinalization(draftInvoice.id,
+          reviewedAutomaticCharge?.getHoldReason ?? billingAdjustment?.getCreditDependencyHold,
+          Boolean(reviewedAutomaticCharge));
+        if (collectionHold) return { invoiceId: null, error: collectionHold, reviewedChargeHeld: true };
+
+        // Finalization can apply a customer balance even when collection is
+        // paused. Verify the draft after recording the reference and checking credit.
         if (reviewedAutomaticCharge) {
           const current = await retrieveInvoiceWithLines(stripe, draftInvoice.id);
           if (current.status !== 'draft') throw new Error('The reserved invoice left draft status and requires recovery.');
@@ -736,24 +886,16 @@ export async function processStudentInvoicing(
               reviewedChargeHeld: true,
             };
           }
-          stripeInvoiceItems = [{ ...expected, stripe_invoice_item_id: providerItemId }];
-          await reviewedAutomaticCharge.rememberFinalization(draftInvoice.id);
         }
 
-        // Persist the paused invoice before the final check. Reviewed routes and
-        // credit prerequisites are checked together before enabling collection.
-        const collectionHold = await checkDraftFinalization(draftInvoice.id,
-          reviewedAutomaticCharge?.getHoldReason ?? billingAdjustment?.getCreditDependencyHold,
-          Boolean(reviewedAutomaticCharge));
-        if (collectionHold) return { invoiceId: null, error: collectionHold, reviewedChargeHeld: true };
-
+        stripeInvoiceItems = await checkedDeferredLines(draftInvoice.id) ?? stripeInvoiceItems;
         let finalizedInvoice: Stripe.Invoice;
         try {
           finalizedInvoice = await finalizeInvoice(stripe, draftInvoice.id, {
             autoAdvance: !reviewedAutomaticCharge,
           });
         } catch (finalizeErr: unknown) {
-          if (reviewedAutomaticCharge) throw finalizeErr;
+          if (reviewedAutomaticCharge || deferred) throw finalizeErr;
           console.error(
             `${LOG_PREFIX} Failed to finalize invoice for student ${studentId}, deleting draft:`,
             formatStripeErrorMessage(finalizeErr, 'finalize invoice', {
@@ -789,6 +931,7 @@ export async function processStudentInvoicing(
         );
 
         if (!dbInvoice) {
+          if (deferred) throw new Error('Failed to save the issued invoice ' + finalizedInvoice.id);
           // Failed to save - void invoice
           console.error(
             `${LOG_PREFIX} Failed to save invoice for student ${studentId}, voiding Stripe invoice ${finalizedInvoice.id}`,
@@ -827,6 +970,7 @@ export async function processStudentInvoicing(
           );
           reservationCanRelease = true;
         } catch (itemsErr: unknown) {
+          if (deferred) throw itemsErr;
           console.error(
             `${LOG_PREFIX} Failed to save invoice items for invoice ${dbInvoice.id}:`,
             formatStripeErrorMessage(itemsErr, 'save invoice items', {
@@ -886,8 +1030,8 @@ export async function processStudentInvoicing(
       try {
         // Both Stripe draft creation paths have automatic advancement disabled.
         // A failed creation that never returned an ID cannot be collected by this worker.
-        let canRelease = reservationCanRelease || !reservedStripeInvoiceId;
-        if (!canRelease && reservedStripeInvoiceId) {
+        let canRelease = reservationCanRelease || (!deferred && !reservedStripeInvoiceId);
+        if (!canRelease && !deferred && reservedStripeInvoiceId) {
           try {
             const providerInvoice = await stripe.invoices.retrieve(reservedStripeInvoiceId);
             canRelease = providerInvoice.status === 'void';

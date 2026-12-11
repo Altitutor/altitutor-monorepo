@@ -98,10 +98,14 @@ function retryFixture() {
     creditVoidsBeforeFinalization: false,
     creditVoidsDuringReferenceWrite: false,
     draftAmountChangesDuringReferenceWrite: false,
+    draftAmountChangesDuringCreditRead: false,
     requiredCreditVoided: false,
     providerPrerequisite: null as Stripe.CreditNote | null,
     providerPrerequisiteReads: 0,
     deferredCollection: null as 'automatic' | 'manual' | null,
+    loseDraftCreationResponse: false,
+    loseDeferredFinalizationResponse: false,
+    draftCreateReplays: 0,
     failDeferredPrerequisite: false,
     recoveredAmountDue: null as number | null,
     draftKeys: [] as string[],
@@ -162,11 +166,11 @@ function retryFixture() {
         }, error: null });
       }
       if (name === 'reserve_invoice_sessions') {
-        if (!state.deferredCollection) expect(args.p_operation_id).toBe(adjustment.id);
-        return Promise.resolve({ data: !state.deferredCollection || !state.chargeRef, error: null });
+        expect(args.p_operation_id).toBe(adjustment.id);
+        return Promise.resolve({ data: true, error: null });
       }
       if (name === 'settle_runner_invoice_reservations') {
-        expect(args.p_stripe_invoice_id).toBe('in_synthetic_charge');
+        expect(args.p_stripe_invoice_id).toBe(state.providerCharge?.id ?? state.chargeRef);
         state.chargeRef = null;
         return Promise.resolve({ data: 1, error: null });
       }
@@ -332,9 +336,14 @@ function retryFixture() {
     invoices: {
       retrieve: () => Promise.resolve(state.reviewedAutomaticCharge ? state.providerCharge : state.providerInvoice),
       create: (params: Stripe.InvoiceCreateParams, options: Stripe.RequestOptions) => {
-        state.invoiceCreates++;
         const key = options.idempotencyKey!;
-        expect(state.draftKeys).not.toContain(key);
+        if (state.draftKeys.includes(key)) {
+          expect(state.deferredCollection).toBeTruthy();
+          state.draftCreateReplays++;
+          if (!state.providerCharge) throw new Error('Replayed the key for a deleted draft');
+          return Promise.resolve(state.providerCharge);
+        }
+        state.invoiceCreates++;
         state.draftKeys.push(key);
         expect(params.auto_advance).toBe(false);
         if (params.collection_method === 'charge_automatically') expect(params.default_payment_method).toBe('pm_reviewed');
@@ -344,6 +353,10 @@ function retryFixture() {
           default_payment_method: params.default_payment_method, auto_advance: false,
           currency: 'aud', total: 0, lines: { data: [], has_more: false },
         } as unknown as Stripe.Invoice;
+        if (state.loseDraftCreationResponse) {
+          state.loseDraftCreationResponse = false;
+          return Promise.reject(state.error);
+        }
         return Promise.resolve(state.providerCharge);
       },
       finalizeInvoice: (_id: string, params: Stripe.InvoiceFinalizeInvoiceParams) => {
@@ -369,6 +382,10 @@ function retryFixture() {
           invoice.lines.data.push({ ...invoice.lines.data[0], id: 'second-provider-line' });
         }
         if (state.changeRouteAfterPause) state.routeChanged = true;
+        if (state.loseDeferredFinalizationResponse) {
+          state.loseDeferredFinalizationResponse = false;
+          return Promise.reject(state.error);
+        }
         return state.losePausedFinalizationResponse || (state.loseFinalizationResponse && invoice.status === 'void')
           ? Promise.reject(state.error) : Promise.resolve(invoice);
       },
@@ -437,6 +454,10 @@ function retryFixture() {
           throw new Stripe.errors.StripeConnectionError({ type: 'api_error', message: 'Fictional credit lookup timed out' });
         }
         if (state.dependencyVoidsWhileReadingProvider) state.requiredCreditVoided = true;
+        if (state.draftAmountChangesDuringCreditRead && state.providerCharge?.status === 'draft') {
+          state.providerCharge.total += 200;
+          state.providerCharge.lines.data[0].amount += 200;
+        }
         if (!state.providerPrerequisite) throw new Error('No fictional prerequisite credit');
         return state.providerPrerequisite;
       },
@@ -767,18 +788,26 @@ describe('durable session credit retries', () => {
     expect(state.finalizations).toBe(1);
   });
 
-  it('never enables collection when a draft changes during the saved invoice reference write', async () => {
-    const { state, run, useReviewedAutomaticCharge } = retryFixture();
-    useReviewedAutomaticCharge();
-    state.draftAmountChangesDuringReferenceWrite = true;
-    expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
-    expect(state.finalizations).toBe(1);
-    expect(state.providerCharge?.status).toBe('open');
-    expect(state.collectionEnables).toBe(0);
-    expect(state.adjustment.reviewed_issued_invoice).toEqual({
-      stripeInvoiceId: 'in_synthetic_charge', matchesApproval: false, collectionHeld: true,
+  for (const phase of ['draftAmountChangesDuringReferenceWrite', 'draftAmountChangesDuringCreditRead'] as const) {
+    it(`leaves a fully funded invoice unfinalized when the draft changes during ${phase}`, async () => {
+      const { state, run, useReviewedAutomaticCharge } = retryFixture();
+      useReviewedAutomaticCharge();
+      state[phase] = true;
+      state.invoiceStartingBalance = -10000;
+      state.adjustment.depends_on_adjustment_id = 'fictional-source-credit';
+      state.providerPrerequisite = {
+        id: 'cn_fictional_prerequisite', invoice: 'in_fictional_original',
+        amount: 9000, currency: 'aud', status: 'issued',
+      } as Stripe.CreditNote;
+
+      expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+      expect(state.finalizations).toBe(0);
+      expect(state.paymentConfirmedFromBalance).toBe(false);
+      expect(state.collectionEnables).toBe(0);
+      expect(state.deletedDrafts).toBe(1);
+      expect(state.adjustment.last_error).toContain('reserved Stripe draft changed');
     });
-  });
+  }
 
   it('resumes a finalized paused invoice after losing the finalization acknowledgement', async () => {
     const { state, run, useReviewedAutomaticCharge } = retryFixture();
@@ -978,6 +1007,38 @@ describe('durable session credit retries', () => {
   }
 
   for (const collection of ['automatic', 'manual'] as const) {
+    for (const interrupted of ['create', 'finalize'] as const) {
+      it(`recovers the same deferred ${collection} invoice after losing the ${interrupted} response`, async () => {
+        const { state, run, useReviewedAutomaticCharge } = retryFixture();
+        useReviewedAutomaticCharge();
+        state.adjustment.admin_agent_billing_review = null;
+        state.adjustment.depends_on_adjustment_id = 'fictional-source-credit';
+        state.deferredCollection = collection;
+        state.loseDraftCreationResponse = interrupted === 'create';
+        state.loseDeferredFinalizationResponse = interrupted === 'finalize';
+
+        expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+        expect(state.adjustment.status).toBe('retryable');
+        expect(state.providerCharge?.status).toBe(interrupted === 'create' ? 'draft' : 'open');
+        if (interrupted === 'finalize') {
+          state.requiredCreditVoided = true;
+          state.obligationCurrent = false;
+          // The exact invoice is still recoverable independently of reservations.
+          state.chargeRef = null;
+        }
+
+        expect(await run()).toEqual({ claimed: 1, succeeded: 1, failed: 0 });
+        expect(state.invoiceCreates).toBe(1);
+        expect(state.draftCreateReplays).toBe(interrupted === 'create' ? 1 : 0);
+        expect(state.invoiceItemCreates).toBe(1);
+        expect(state.finalizations).toBe(1);
+        expect(state.deletedDrafts).toBe(0);
+        expect(state.chargeLines).toHaveLength(1);
+        expect(state.chargeLines[0].billing_adjustment_id).toBe('adjustment-1');
+        expect(state.adjustment.status).toBe('succeeded');
+      });
+    }
+
     it(`retries a deferred ${collection} invoice after safely deleting an unfinalized draft`, async () => {
       const { state, run, useReviewedAutomaticCharge } = retryFixture();
       useReviewedAutomaticCharge();

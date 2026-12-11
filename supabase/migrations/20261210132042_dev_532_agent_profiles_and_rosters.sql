@@ -1739,10 +1739,13 @@ begin
   end if;
   perform 1 from public.staff where id=p_staff and status='ACTIVE' and deleted_at is null for share;
   if not found then raise exception 'The Staff member is unavailable.' using errcode='PT422'; end if;
+  -- Ordinary removal already holds the interval row when its trigger takes
+  -- the pair lock. Keep the same order and reread after serializing inserts.
+  perform 1 from public.classes_staff where class_id=p_class and staff_id=p_staff order by id for update;
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_class::text || ':' || p_staff::text,0));
   select * into coverage from public.classes_staff
   where class_id=p_class and staff_id=p_staff and (unassigned_at is null or unassigned_at>starts)
-  order by assigned_at,id limit 1 for update;
+  order by assigned_at,id limit 1;
   if found then
     if coverage.assigned_at<=starts and coverage.unassigned_at is null then return coverage; end if;
     raise exception 'An existing assignment does not cover the requested start onward. Review it in Class staffing.' using errcode='PT422';
