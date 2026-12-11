@@ -29,9 +29,19 @@ function copyPdfjsAssets() {
 
 copyPdfjsAssets();
 
+const reactPdfDirectory = path.dirname(require.resolve("@react-pdf/renderer"));
+const pdfkitDirectory = path.dirname(require.resolve("pdfkit", { paths: [reactPdfDirectory] }));
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   allowedDevOrigins: getLocalDevOrigins(),
+  outputFileTracingIncludes: {
+    // PDFKit 0.20.1 loads standard fonts with createRequire from its ESM build.
+    // The trace picks up the ESM assets, so include the CommonJS files it loads.
+    "/api/ucat/pdf-export": [
+      path.relative(__dirname, path.join(pdfkitDirectory, "standard-fonts", "**", "*.cjs")),
+    ],
+  },
   env: {
     NEXT_PUBLIC_SENTRY_DEPLOYMENT_ENVIRONMENT:
       process.env.VERCEL_TARGET_ENV || process.env.VERCEL_ENV || "local",

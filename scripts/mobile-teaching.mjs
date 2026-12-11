@@ -17,7 +17,7 @@ export function matchingTeachingRun(runs, { branch, source, backend }) {
 async function main() {
   const env = process.env;
   if (env.GITHUB_REF !== 'refs/heads/main') throw new Error('Teaching orchestration runs from trusted main');
-  const release = readDeployment(env.GITHUB_REPOSITORY, env.MOBILE_DEPLOYMENT_ID);
+  const release = readDeployment(env.GITHUB_REPOSITORY, env.MOBILE_DEPLOYMENT_ID, githubJson, { requireTutorWeb: true });
   if (release.source !== env.MOBILE_SOURCE) throw new Error('Teaching release differs from the deployed source');
   const backend = release.profile === 'production' ? 'production' : 'qa';
   const endpoint = `repos/${repositoryName}/actions/workflows/${workflow}`;
