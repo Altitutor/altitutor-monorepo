@@ -2753,6 +2753,9 @@ values (md5('dev532-reversed-replacement')::uuid,'a5320000-0000-4000-8000-000000
 update public.credit_notes set billing_adjustment_id=md5('dev532-reversed-dependency')::uuid,
   status='void',voided_at=clock_timestamp()
 where stripe_credit_note_id='cn_dev532_existing_fixture';
+select is(public.get_session_billing_credit_dispatch(md5('dev532-reversed-replacement')::uuid),
+  '{"hold":"A required credit was voided. Review Billing Adjustments before collecting the replacement charge.","credits":[]}'::jsonb,
+  'the dispatch snapshot holds a voided credit without returning it as provider evidence');
 select ok(public.session_billing_credit_prerequisite_hold(md5('dev532-reversed-replacement')::uuid)
   like 'A required credit was voided.%','a voided credit overrides its successful dependency verdict');
 select is((select count(*) from private.claim_session_billing_adjustments_matching(1,
@@ -2776,6 +2779,10 @@ select invoice_id,'cn_dev532_equivalent_prerequisite',6100,'aud','issued',id
 from public.invoice_items where id='a5320000-0000-4000-8000-000000000196';
 select is(public.session_billing_credit_prerequisite_hold(md5('dev532-reversed-replacement')::uuid),
   null::text,'a sufficient issued credit for the same source overrides the earlier reversal');
+select ok(public.get_session_billing_credit_dispatch(md5('dev532-reversed-replacement')::uuid)->>'hold' is null
+  and public.get_session_billing_credit_dispatch(md5('dev532-reversed-replacement')::uuid)#>>'{credits,0,creditNoteId}'
+    ='cn_dev532_equivalent_prerequisite',
+  'the dispatch snapshot reports eligibility together with the exact equivalent provider credit');
 select is((select provider_credit->>'creditNoteId' from private.session_billing_credit_prerequisites(
   md5('dev532-reversed-replacement')::uuid)),'cn_dev532_equivalent_prerequisite',
   'the worker checks the actual effective Stripe credit for the reviewed original line');

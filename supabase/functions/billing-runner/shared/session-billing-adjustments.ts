@@ -121,13 +121,11 @@ async function loadReviewedBillingDispatch(
   return route;
 }
 
-async function verifyReviewedCreditPrerequisites(
-  supabase: SupabaseClient,
+async function verifyCreditPrerequisites(
   stripe: Stripe,
-  adjustment: SessionBillingAdjustment,
+  loadPrerequisites: () => Promise<ReviewedCreditPrerequisite[]>,
 ) {
-  const review = await loadReviewedBillingDispatch(supabase, adjustment);
-  const prerequisites = review?.prerequisiteCredits ?? [];
+  const prerequisites = await loadPrerequisites();
   if (!prerequisites.length) return;
 
   const mismatch = 'A required Stripe credit changed. Review Billing Adjustments before collecting the replacement charge.';
@@ -146,17 +144,34 @@ async function verifyReviewedCreditPrerequisites(
     }
   }
   // Webhook or payment state can change while the provider evidence loads.
-  const current = await loadReviewedBillingDispatch(supabase, adjustment);
-  if (JSON.stringify(current?.prerequisiteCredits) !== JSON.stringify(prerequisites)) {
+  const current = await loadPrerequisites();
+  if (JSON.stringify(current) !== JSON.stringify(prerequisites)) {
     throw new TerminalBillingReviewError(mismatch);
   }
 }
 
-async function getCreditDependencyHold(supabase: SupabaseClient, adjustment: SessionBillingAdjustment) {
+async function getProviderCreditDependencyHold(
+  supabase: SupabaseClient,
+  stripe: Stripe,
+  adjustment: SessionBillingAdjustment,
+) {
   if (!adjustment.depends_on_adjustment_id && !adjustment.additional_dependency_id) return null;
-  const { data, error } = await supabase.rpc('session_billing_credit_prerequisite_hold', { p_adjustment: adjustment.id });
-  if (error) throw error;
-  return typeof data === 'string' ? data : null;
+  try {
+    await verifyCreditPrerequisites(stripe, async () => {
+      const { data, error } = await supabase.rpc('get_session_billing_credit_dispatch', { p_adjustment: adjustment.id });
+      if (error) throw error;
+      const snapshot = data as { hold: string | null; credits: ReviewedCreditPrerequisite[] } | null;
+      if (!snapshot || !Array.isArray(snapshot.credits)) {
+        throw new TerminalBillingReviewError('The required credit evidence is unavailable. Review Billing Adjustments.');
+      }
+      if (snapshot.hold) throw new TerminalBillingReviewError(snapshot.hold);
+      return snapshot.credits;
+    });
+    return null;
+  } catch (error) {
+    if (error instanceof TerminalBillingReviewError) return error.message;
+    throw error;
+  }
 }
 
 async function settleReviewedInvoiceReservation(
@@ -256,12 +271,15 @@ async function completeReviewedAutomaticCharge(
     if (paused()) {
       const { reviewed, matchesApproval } = evidence;
       const amount = reviewed.price.charge.amountCents;
-      if (!matchesApproval || invoice.amount_due !== amount || invoice.amount_remaining !== amount ||
-        invoice.metadata?.[collectionMarker]) {
+      const creditBalance = Math.min(0, invoice.starting_balance ?? 0);
+      const collectibleAmount = amount + creditBalance;
+      if (!matchesApproval || collectibleAmount <= 0 || invoice.amount_due !== collectibleAmount ||
+        invoice.amount_remaining !== collectibleAmount || invoice.metadata?.[collectionMarker]) {
         collectionHold = 'The finalized invoice needs review before automatic collection.';
       } else {
         try {
-          await verifyReviewedCreditPrerequisites(supabase, stripe, adjustment);
+          await verifyCreditPrerequisites(stripe, async () =>
+            (await loadReviewedBillingDispatch(supabase, adjustment))?.prerequisiteCredits ?? []);
         } catch (error) {
           if (!(error instanceof TerminalBillingReviewError)) throw error;
           collectionHold = error.message;
@@ -913,7 +931,8 @@ export async function processSessionBillingAdjustments(
           throw new Error('Charge adjustment session data is incomplete');
         }
 
-        const creditDependencyHold = reviewed?.charge ? null : await getCreditDependencyHold(supabase, adjustment);
+        const creditDependencyHold = reviewed?.charge ? null
+          : await getProviderCreditDependencyHold(supabase, stripe, adjustment);
         if (creditDependencyHold) throw new TerminalBillingReviewError(creditDependencyHold);
         const invoiceResult = await processStudentInvoicing({
           ...options,
@@ -965,7 +984,7 @@ export async function processSessionBillingAdjustments(
                 currency: adjustment.currency,
               })
               : { id: adjustment.id, kind: 'session_charge' as const, ...(reviewed?.charge ?? {}) }),
-            getCreditDependencyHold: () => getCreditDependencyHold(supabase, adjustment),
+            getCreditDependencyHold: () => getProviderCreditDependencyHold(supabase, stripe, adjustment),
           },
         });
         if (invoiceResult.reviewedAutomaticInvoiceId) {

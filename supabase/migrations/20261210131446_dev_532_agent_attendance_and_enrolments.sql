@@ -586,7 +586,7 @@ declare
   session public.sessions;
   route jsonb;
   price jsonb;
-  prerequisite_hold text;
+  credit_dispatch jsonb;
 begin
   select * into adjustment from public.session_billing_adjustments
     where id=p_adjustment and status='processing' for share nowait;
@@ -594,14 +594,9 @@ begin
     raise exception 'The reviewed billing adjustment is unavailable.' using errcode='PT409';
   end if;
   if adjustment.kind='session_charge' then
-    if exists (select 1 from public.session_billing_adjustments dependency
-      where dependency.id in (adjustment.depends_on_adjustment_id,adjustment.additional_dependency_id)
-        and dependency.status not in ('succeeded','superseded')) then
-      raise exception 'A required billing adjustment has not yet completed. Review Billing Adjustments.' using errcode='PT409';
-    end if;
-    prerequisite_hold := public.session_billing_credit_prerequisite_hold(adjustment.id);
-    if prerequisite_hold is not null then
-      raise exception using message=prerequisite_hold, errcode='PT409';
+    credit_dispatch := public.get_session_billing_credit_dispatch(adjustment.id);
+    if credit_dispatch->>'hold' is not null then
+      raise exception using message=credit_dispatch->>'hold', errcode='PT409';
     end if;
   end if;
   select * into assignment from public.sessions_students where id=adjustment.sessions_students_id for share nowait;
@@ -624,10 +619,7 @@ begin
     end if;
   end if;
   return (route - 'routeFingerprint') || jsonb_build_object('studentId',assignment.student_id,'charge',price->'charge',
-    'prerequisiteCredits',case when adjustment.kind='session_charge' then (
-      select coalesce(jsonb_agg(provider_credit order by dependency_id),'[]')
-      from private.session_billing_credit_prerequisites(adjustment.id) where provider_credit is not null
-    ) end,
+    'prerequisiteCredits',credit_dispatch->'credits',
     'credit',adjustment.admin_agent_billing_review->'credit',
     'session',case when adjustment.kind='session_charge' then jsonb_build_object('id',session.id,
       'start_at',session.start_at,'end_at',session.end_at,'subject_id',price#>>'{session,subjectId}',
@@ -1385,9 +1377,9 @@ revoke all on function private.apply_admin_agent_attendance(text,uuid,jsonb,json
 -- Explain the local prerequisite state and identify the effective issued credit
 -- the worker must verify before enabling new collection at the provider.
 CREATE FUNCTION private.session_billing_credit_prerequisites(p_adjustment uuid)
-RETURNS TABLE(dependency_id uuid, provider_credit jsonb, hold text)
+RETURNS TABLE(dependency_id uuid, dependency_ready boolean, provider_credit jsonb, hold text)
 LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $$
-  SELECT dependency.id, issued.provider_credit,
+  SELECT dependency.id, dependency.status IN ('succeeded','superseded'), issued.provider_credit,
     CASE
       WHEN dependency.status='failed' THEN 'Held. A required billing adjustment needs reconciliation.'
       WHEN issued.provider_credit IS NOT NULL THEN NULL
@@ -1423,6 +1415,25 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $$
   WHERE adjustment.id=p_adjustment AND dependency.kind='credit_note';
 $$;
 REVOKE ALL ON FUNCTION private.session_billing_credit_prerequisites(uuid) FROM public, anon, authenticated, service_role;
+
+-- A dispatcher must get the hold and the exact credit references from the
+-- same MVCC snapshot, even when a credit webhook is updating the ledger.
+CREATE FUNCTION public.get_session_billing_credit_dispatch(p_adjustment uuid)
+RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+  SELECT jsonb_build_object(
+    'hold', coalesce(
+      min(prerequisite.hold),
+      CASE WHEN NOT bool_and(prerequisite.dependency_ready) THEN
+        'A required billing adjustment has not yet completed. Review Billing Adjustments.'
+      END
+    ),
+    'credits', coalesce(jsonb_agg(prerequisite.provider_credit ORDER BY prerequisite.dependency_id)
+      FILTER (WHERE prerequisite.provider_credit IS NOT NULL),'[]')
+  )
+  FROM private.session_billing_credit_prerequisites(p_adjustment) prerequisite;
+$$;
+REVOKE ALL ON FUNCTION public.get_session_billing_credit_dispatch(uuid) FROM public, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.get_session_billing_credit_dispatch(uuid) TO service_role;
 
 CREATE FUNCTION public.session_billing_credit_prerequisite_hold(p_adjustment uuid)
 RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$

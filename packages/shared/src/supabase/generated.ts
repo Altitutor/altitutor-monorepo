@@ -50405,6 +50405,10 @@ export type Database = {
         }[]
       }
       get_service_role_key: { Args: never; Returns: string }
+      get_session_billing_credit_dispatch: {
+        Args: { p_adjustment: string }
+        Returns: Json
+      }
       get_session_id_from_storage_path: {
         Args: { file_path: string }
         Returns: string

@@ -101,6 +101,9 @@ function retryFixture() {
     requiredCreditVoided: false,
     providerPrerequisite: null as Stripe.CreditNote | null,
     providerPrerequisiteReads: 0,
+    dependencyVoidsWhileReadingProvider: false,
+    invoiceStartingBalance: 0,
+    invoiceDue: 0,
     loseFinalizationResponse: false,
     reconciliationEnqueues: 0,
     invoiceItemCreates: 0,
@@ -142,11 +145,16 @@ function retryFixture() {
         }
         return Promise.resolve({ data: state.obligationCurrent ? row.id : null, error: null });
       }
-      if (name === 'session_billing_credit_prerequisite_hold') {
+      if (name === 'get_session_billing_credit_dispatch') {
         state.dependencyChecks++;
         expect(args.p_adjustment).toBe(adjustment.id);
-        const creditVoided = state.requiredCreditVoided || (state.creditVoidsBeforeFinalization && state.dependencyChecks > 1);
-        return Promise.resolve({ data: creditVoided ? 'A required credit was voided.' : null, error: null });
+        return Promise.resolve({ data: {
+          hold: state.requiredCreditVoided ? 'A required credit was voided.' : null,
+          credits: state.providerPrerequisite && !state.requiredCreditVoided ? [{
+            creditNoteId: 'cn_fictional_prerequisite', invoiceId: 'in_fictional_original',
+            currency: 'aud', amountCents: 9000,
+          }] : [],
+        }, error: null });
       }
       if (name === 'reserve_invoice_sessions') {
         expect(args.p_operation_id).toBe(adjustment.id);
@@ -327,7 +335,9 @@ function retryFixture() {
         if (state.failFinalizationBeforeSend) return Promise.reject(state.error);
         const invoice = state.providerCharge!;
         invoice.status = 'open';
-        invoice.amount_due = invoice.amount_remaining = invoice.total;
+        invoice.starting_balance = state.invoiceStartingBalance;
+        invoice.amount_due = invoice.amount_remaining = invoice.total + invoice.starting_balance;
+        state.invoiceDue = invoice.amount_due;
         if (state.changeFinalizedInvoice === 'card') invoice.default_payment_method = 'pm_changed_after_finalizing';
         if (state.changeFinalizedInvoice === 'total') invoice.total = 9200;
         if (state.changeFinalizedInvoice === 'void') invoice.status = 'void';
@@ -397,6 +407,7 @@ function retryFixture() {
       async retrieve(id: string) {
         expect(id).toBe('cn_fictional_prerequisite');
         state.providerPrerequisiteReads++;
+        if (state.dependencyVoidsWhileReadingProvider) state.requiredCreditVoided = true;
         if (!state.providerPrerequisite) throw new Error('No fictional prerequisite credit');
         return state.providerPrerequisite;
       },
@@ -877,6 +888,59 @@ describe('durable session credit retries', () => {
         expect(state.adjustment.status).toBe('failed');
         expect(state.adjustment.last_error).toContain('A required Stripe credit changed.');
       }
+    });
+  }
+
+  it('holds deferred replacement billing before issuing when the local mirror has not seen a provider credit void', async () => {
+    const { state, run, useReviewedAutomaticCharge } = retryFixture();
+    useReviewedAutomaticCharge();
+    state.adjustment.admin_agent_billing_review = null;
+    state.adjustment.depends_on_adjustment_id = 'fictional-source-credit';
+    state.providerPrerequisite = {
+      id: 'cn_fictional_prerequisite', invoice: 'in_fictional_original',
+      amount: 9000, currency: 'aud', status: 'void',
+    } as Stripe.CreditNote;
+
+    expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+    expect(state.routeReads).toBe(0);
+    expect(state.dependencyChecks).toBe(1);
+    expect(state.providerPrerequisiteReads).toBe(1);
+    expect(state.adjustment.last_error).toContain('A required Stripe credit changed.');
+    expect(state.invoiceCreates).toBe(0);
+    expect(state.finalizations).toBe(0);
+    expect(state.collectionEnables).toBe(0);
+  });
+
+  it('holds collection if the local credit changes while checking the Stripe credit', async () => {
+    const { state, run, useReviewedAutomaticCharge } = retryFixture();
+    useReviewedAutomaticCharge();
+    state.adjustment.depends_on_adjustment_id = 'fictional-source-credit';
+    state.providerPrerequisite = {
+      id: 'cn_fictional_prerequisite', invoice: 'in_fictional_original',
+      amount: 9000, currency: 'aud', status: 'issued',
+    } as Stripe.CreditNote;
+    state.dependencyVoidsWhileReadingProvider = true;
+
+    expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+    expect(state.providerPrerequisiteReads).toBe(1);
+    expect(state.finalizations).toBe(1);
+    expect(state.collectionEnables).toBe(0);
+    expect(state.adjustment.last_error).toContain('A required credit was voided.');
+  });
+
+  for (const balance of [-1000, 1000]) {
+    it(`checks the finalized amount when the customer has balance ${balance}`, async () => {
+      const { state, run, useReviewedAutomaticCharge } = retryFixture();
+      useReviewedAutomaticCharge();
+      state.invoiceStartingBalance = balance;
+
+      const result = await run();
+      expect(state.invoiceDue).toBe(9000 + balance);
+      expect(state.invoiceCreates).toBe(1);
+      expect(state.finalizations).toBe(1);
+      expect(state.collectionEnables).toBe(balance < 0 ? 1 : 0);
+      expect(result.succeeded).toBe(balance < 0 ? 1 : 0);
+      expect(state.chargeLines).toHaveLength(1);
     });
   }
 
