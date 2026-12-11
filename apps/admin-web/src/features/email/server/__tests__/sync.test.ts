@@ -349,6 +349,38 @@ describe("opt-in sync diagnostics", () => {
     },
   );
 
+  it("revisits every inventory retry when workers exhaust the queue", async () => {
+    const sink = jest.spyOn(console, "info").mockImplementation(() => {});
+    const f = retryFixture({ markedFolders: [retryFolder, "absent-retry-folder"] });
+
+    await expect(f.sync()).resolves.toMatchObject({ pages: 1, imported: 1, errors: 0, more: false });
+    expect(f.requests).toEqual([f.cursor(retryFolder, "before")]);
+    expect(f.states.get(retryFolder)?.last_error).toBeNull();
+    expect(f.states.get("absent-retry-folder")?.last_error).toBe("existing retry");
+    const entries = sink.mock.calls.map(([line]) => JSON.parse(line));
+    expect(entries).toEqual([
+      expect.objectContaining({ stage: "page_apply", outcome: "advanced" }),
+      expect.objectContaining({ stage: "schedule", outcome: "absent" }),
+    ]);
+  });
+
+  it("defers a queued retry when workers reach the budget without errors", async () => {
+    const sink = jest.spyOn(console, "info").mockImplementation(() => {});
+    let now = Date.now();
+    jest.spyOn(Date, "now").mockImplementation(() => now);
+    const f = retryFixture({
+      inventory: ["other-folder", retryFolder],
+      markedFolders: [retryFolder],
+      onPage: () => { now += 40_000; },
+    });
+
+    await expect(f.sync()).resolves.toMatchObject({ pages: 1, imported: 1, errors: 0, more: true });
+    expect(f.requests).toEqual([f.cursor("other-folder", "before")]);
+    expect(f.states.get(retryFolder)?.last_error).toBe("existing retry");
+    expect(sink).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(sink.mock.calls[0][0])).toMatchObject({ stage: "schedule", outcome: "deferred" });
+  });
+
   it.each([true, false])("classifies a queued retry when a peer fails (surviving budget stop: %s)", async (budget) => {
     const sink = jest.spyOn(console, "info").mockImplementation(() => {});
     let now = Date.now();

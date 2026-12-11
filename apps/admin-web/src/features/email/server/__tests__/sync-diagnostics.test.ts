@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import { getClient } from "@sentry/nextjs";
-import { classifyUnvisitedRetry, createSyncDiagnostics } from "../sync-diagnostics";
+import { createSyncDiagnostics } from "../sync-diagnostics";
 
 jest.mock("server-only", () => ({}));
 jest.mock("@sentry/nextjs", () => ({ getClient: jest.fn() }));
@@ -104,11 +104,4 @@ it("reserves a bounded pass marker when later folder records are dropped", () =>
     outcome: "truncated",
   });
   expect(sink.mock.calls.flat().join("\n")).not.toContain("omitted-private");
-});
-
-it("distinguishes exhausted-queue omission from inventory absence and recorded stops", () => {
-  expect(classifyUnvisitedRetry(false, false, ["budget", "failed"])).toBe("absent");
-  expect(classifyUnvisitedRetry(true, false, ["exhausted", "failed"])).toBe("omitted");
-  expect(classifyUnvisitedRetry(true, true, ["budget", "failed"])).toBe("deferred");
-  expect(classifyUnvisitedRetry(true, true, ["failed", "failed"])).toBe("pass_failed");
 });

@@ -12,21 +12,7 @@ export type SyncOutcome =
   | "reset"
   | "absent"
   | "deferred"
-  | "omitted"
   | "pass_failed";
-
-export type SyncWorkerStop = "exhausted" | "budget" | "failed";
-
-export function classifyUnvisitedRetry(
-  present: boolean,
-  queued: boolean,
-  stops: SyncWorkerStop[],
-): SyncOutcome {
-  if (!present) return "absent";
-  if (queued && stops.includes("budget")) return "deferred";
-  if (!queued && stops.includes("exhausted")) return "omitted";
-  return stops.includes("failed") ? "pass_failed" : "omitted";
-}
 
 // Reserve the last of 20 records for a single truncation marker.
 const maxFolderRecords = 19;

@@ -9,7 +9,6 @@ import { reconcileOperationalMail } from "./reconcile-operational";
 import { connectMailbox } from "./connection";
 import { GraphMailboxError, type createGraphMailbox } from "./graph";
 import {
-  classifyUnvisitedRetry,
   createSyncDiagnostics,
   type SyncOutcome,
   type SyncStage,
@@ -205,11 +204,14 @@ async function synchronize(
   const workers = await Promise.allSettled([worker(), worker()]);
   if (report && pendingRetries?.size) {
     const present = new Set(folderIds);
-    const queued = new Set(queue.map((folder) => folder.id));
-    const stops = workers.map((result) => result.status === "rejected" ? "failed" : result.value);
+    // Every inventory folder starts queued, and dequeue clears its pending retry
+    // before any await. An inventory-present retry left here was never dequeued.
+    const budgetStopped = workers.some(
+      (result) => result.status === "fulfilled" && result.value === "budget",
+    );
     for (const folder of pendingRetries) {
-      const outcome = classifyUnvisitedRetry(present.has(folder), queued.has(folder), stops);
-      report(folder, "schedule", outcome);
+      if (!present.has(folder)) report(folder, "schedule", "absent");
+      else report(folder, "schedule", budgetStopped ? "deferred" : "pass_failed");
     }
   }
   for (const result of workers)
