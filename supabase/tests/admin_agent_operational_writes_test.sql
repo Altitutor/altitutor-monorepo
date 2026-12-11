@@ -115,6 +115,9 @@ select ok(pg_temp.propose('staff-swap','log_admin_staff_absence','00000000-0000-
   jsonb_build_object('operations',jsonb_build_array(jsonb_build_object('action','swap','original_sessions_staff_id',(
     select id from public.sessions_staff where session_id='a5320000-0000-4000-8000-000000000002' and staff_id='00000000-0000-0000-0000-000000000010'),
     'replacement_staff_id','a5320000-0000-4000-8000-000000000001')))) is not null,'prepare a Staff swap');
+select is(domain_review#>>'{affectedSessions,0,replacementStaffId}','a5320000-0000-4000-8000-000000000001',
+  'the approval records the exact linked Staff replacement')
+from public.admin_agent_write_proposals where thread_id=md5('staff-swap')::uuid;
 select is(pg_temp.decide('staff-swap'),'applied','approve the Staff swap');
 select is(pg_temp.decide('staff-swap'),'applied','replay the Staff swap');
 select is((select count(*) from public.sessions_staff where session_id='a5320000-0000-4000-8000-000000000002'
@@ -913,6 +916,9 @@ select ok(pg_temp.propose('session booked same price','change_admin_session','a5
   from public.sessions where id='a5320000-0000-4000-8000-000000000075')) is not null,
   'a same-day move out of an equal-price override retains direct editing');
 select is(pg_temp.decide('session booked same price'),'applied','apply the reviewed same-day and same-price edit through the normal path');
+select is(domain_result->>'billing','Saved. 1 of 1 Student bookings are eligible under current billing rules. Zero invoice adjustments.',
+  'the applied same-price timing receipt reports eligibility and the saved billing outcome')
+from public.admin_agent_write_proposals where thread_id=md5('session booked same price')::uuid;
 insert into public.student_subsidies(student_id,subject_id,billing_type,price_cents,currency,effective_from)
 select a.student_id,s.subject_id,s.billing_type,0,'AUD',s.start_at-interval '1 hour'
 from public.sessions s join public.sessions_students a on a.session_id=s.id
@@ -2250,6 +2256,19 @@ select is((select count(*) from public.session_billing_adjustments adj
   join public.sessions_students booking on booking.id=adj.sessions_students_id
   where booking.session_id='a5320000-0000-4000-8000-000000000604'),
   0::bigint,'the held price transition creates no adjustment');
+
+insert into public.sessions(id,type,start_at,end_at,status)
+values ('a5320000-0000-4000-8000-000000000605','CHECK_IN',now()+interval '107 days 1 hour',
+  now()+interval '107 days 2 hours','ACTIVE');
+insert into public.sessions_parents(session_id,parent_id)
+select 'a5320000-0000-4000-8000-000000000605',result_id from public.admin_agent_write_proposals
+where thread_id=md5('parent create')::uuid;
+select throws_ok($$select pg_temp.propose('parent booking into staff-only meeting','change_admin_session',
+  'a5320000-0000-4000-8000-000000000605','{"send_automated_texts":false,"session":{"type":"ADMIN_MEETING"}}')$$,
+  'PT422','An Admin Meeting cannot retain Student or Parent bookings. Review those bookings in Session Details at /sessions/a5320000-0000-4000-8000-000000000605.',
+  'a Parent-only Session cannot convert into a Staff-only meeting');
+select is((select count(*) from public.sessions_parents where session_id='a5320000-0000-4000-8000-000000000605'),
+  1::bigint,'the requested conversion preserves the original Parent reservation');
 
 -- Native timetable expansion distinguishes strict subsets and complete matches.
 create temporary table duplicate_class_schedule as select jsonb_build_object(

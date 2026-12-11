@@ -429,17 +429,23 @@ serveWithSentry("send-message", async (req: Request, sentry) => {
     const msg = e instanceof Error ? e.message : String(e);
     console.error("[send-message] Error", msg);
 
-    // Lookup and claim failures leave the queued message available to its dispatcher.
+    // Agent, scheduled and Staff retry rows keep their own pre-claim recovery paths.
     // A later provider acknowledgement takes precedence over this attempt's error.
     const pendingStatuses = claimedFailureStatuses ?? (e instanceof ReviewedRouteChangedError ? ["QUEUED"] : undefined);
-    if (messageId && pendingStatuses) {
+    const ordinaryUnclaimedSend = !pendingStatuses && !scheduledRequest && !staffSmsRequest;
+    if (messageId && (pendingStatuses || ordinaryUnclaimedSend)) {
       try {
         const supabase = createSupabaseClient();
-        const { error } = await supabase.from("messages").update({
+        let failedAttempt = supabase.from("messages").update({
           status: e instanceof RecoveryOutcomeUnknownError ? "AMBIGUOUS" : "FAILED",
           status_updated_at: new Date().toISOString(), error_message: msg,
           ...(e instanceof TwilioSendError ? { error_code: e.code } : {}),
-        }).eq("id", messageId).is("message_sid", null).in("status", pendingStatuses);
+        }).eq("id", messageId).is("message_sid", null).in("status", pendingStatuses ?? ["QUEUED"]);
+        if (ordinaryUnclaimedSend) {
+          failedAttempt = failedAttempt.is("scheduled_at", null).is("staff_retry_provider", null)
+            .is("admin_agent_draft_recipient", null);
+        }
+        const { error } = await failedAttempt;
         if (error) throw error;
       } catch (updateErr) {
         console.error("[send-message] Failed to update message status", updateErr);

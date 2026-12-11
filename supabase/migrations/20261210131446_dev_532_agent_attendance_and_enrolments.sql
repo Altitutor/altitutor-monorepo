@@ -989,7 +989,7 @@ begin
     where sf.session_id = session.id and not sf.planned_absence and sf.id <> assignment.id;
     entries := entries || jsonb_build_array(jsonb_build_object(
       'session', session.id, 'start_at', session.start_at, 'assignment', assignment.id, 'version', assignment.updated_at,
-      'role', assignment.type, 'remainingCoverage', roster, 'replacement',
+      'role', assignment.type, 'remainingCoverage', roster, 'replacementStaffId', replacement.id, 'replacement',
       case when replacement.id is not null then concat_ws(' ', replacement.first_name, replacement.last_name) end,
       'notifications', case when replacement.id is not null
         then 'Normal in-app and mobile push assignment notifications may be sent to the replacement Staff member.' end));

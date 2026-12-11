@@ -194,9 +194,8 @@ async function planCreditNote(
     throw invoiceError ?? new Error('Source invoice not found');
   }
   if (invoice.status !== 'open' && invoice.status !== 'paid') {
-    throw new Error(
-      `Invoice ${invoice.id} cannot be credited while status is ${invoice.status}`,
-    );
+    const message = `Invoice ${invoice.id} cannot be credited while status is ${invoice.status}`;
+    throw reviewedCredit ? new TerminalBillingReviewError(message) : new Error(message);
   }
 
   const { data: creditableInvoiceItems, error: creditableLinesError } = await supabase
@@ -347,6 +346,21 @@ async function issueCreditNote(
     }
   }
   if (!creditNote && !notification) return false;
+  if (!creditNote && adjustment.stripe_credit_note_command && reviewedCredit) {
+    // A saved command may never have reached Stripe. Confirm the obligation and
+    // reviewed source still match before replaying the immutable request.
+    if (!(await revalidateAdjustment(supabase, adjustment))) {
+      throw new TerminalBillingReviewError('The reviewed credit is no longer the current Session obligation.');
+    }
+    const current = await planCreditNote(supabase, stripe, adjustment, reviewedCredit);
+    const invoiceLines = (params: StoredCreditNoteCommand['params']) =>
+      params.lines.map(({ invoice_line_item, amount }) => JSON.stringify([invoice_line_item, amount])).sort().join(',');
+    if (current.params.invoice !== command.params.invoice ||
+      current.params.credit_amount !== command.params.credit_amount ||
+      invoiceLines(current.params) !== invoiceLines(command.params)) {
+      throw new TerminalBillingReviewError('The reviewed Stripe invoice lines or credit allocation changed after approval.');
+    }
+  }
   creditNote ??= await stripe.creditNotes.create(command.params, { idempotencyKey: command.idempotencyKey });
   const remainsOnAccount = (command.params.credit_amount ?? 0) > 0;
 

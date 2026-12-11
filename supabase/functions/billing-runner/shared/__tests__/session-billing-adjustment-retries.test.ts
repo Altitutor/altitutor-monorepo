@@ -44,6 +44,15 @@ function retryFixture() {
     optInFailureId: null as string | null,
     invoice,
     line,
+    feeLines: [] as Array<{ id: string; stripe_invoice_item_id: string; amount_cents: number; is_fee: boolean }>,
+    reviewedCredit: {
+      invoice: invoice.id,
+      invoiceStatus: invoice.status,
+      sourceLine: line.id,
+      sourceLineCents: line.amount_cents,
+      feeLines: [],
+      amountCents: line.amount_cents,
+    },
     stripeLineId: 'il_1',
     error: new Stripe.errors.StripeConnectionError({
       type: 'api_error',
@@ -92,14 +101,7 @@ function retryFixture() {
             studentEmail: 'fictional@example.test',
             parentEmails: [],
             billing: state.notify ? { invoice_email_to_student: true } : null,
-            credit: {
-              invoice: invoice.id,
-              invoiceStatus: invoice.status,
-              sourceLine: line.id,
-              sourceLineCents: line.amount_cents,
-              feeLines: [],
-              amountCents: line.amount_cents,
-            },
+            credit: state.reviewedCredit,
           },
         });
       }
@@ -179,7 +181,7 @@ function retryFixture() {
           }
           const rows = table === 'invoice_items'
             ? (filters.some(([column]) => column === 'billing_adjustment_id')
-              ? (state.persistedCharge ? [{ id: 'issued-line' }] : []) : [line])
+              ? (state.persistedCharge ? [{ id: 'issued-line' }] : []) : [line, ...state.feeLines])
             : table === 'invoices'
             ? [invoice]
             : table === 'session_billing_adjustments'
@@ -253,6 +255,37 @@ describe('durable session credit retries', () => {
       expect(await run()).toEqual({ claimed: 0, succeeded: 0, failed: 0 });
     });
   }
+
+  for (const change of ['status', 'amount', 'fee', 'obligation', 'Stripe line'] as const) {
+    it(`holds a still-unissued reviewed credit when its ${change} changes after saving the request`, async () => {
+      const { state, run } = retryFixture();
+      state.adjustment.admin_agent_billing_review = { proposal: 'reviewed-proposal' };
+      expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+      expect(state.adjustment.stripe_credit_note_command).not.toBeNull();
+      expect(state.remoteCredits).toHaveLength(0);
+
+      if (change === 'status') state.invoice.status = 'paid';
+      if (change === 'amount') state.line.amount_cents = 8000;
+      if (change === 'fee') state.feeLines.push({ id: 'fee-line', stripe_invoice_item_id: 'ii_fee', amount_cents: 40, is_fee: true });
+      if (change === 'obligation') state.obligationCurrent = false;
+      if (change === 'Stripe line') state.stripeLineId = 'il_different';
+      state.error = null;
+      expect(await run()).toEqual({ claimed: 1, succeeded: 0, failed: 1 });
+      expect(state.adjustment.status).toBe('failed');
+      expect(state.calls).toHaveLength(1);
+      expect(state.credits).toHaveLength(0);
+    });
+  }
+
+  it('retries an unchanged reviewed credit with the original immutable provider request', async () => {
+    const { state, run } = retryFixture();
+    state.adjustment.admin_agent_billing_review = { proposal: 'reviewed-proposal' };
+    expect((await run()).failed).toBe(1);
+    state.error = null;
+    expect((await run()).succeeded).toBe(1);
+    expect(state.calls).toHaveLength(2);
+    expect(state.calls[1]).toEqual(state.calls[0]);
+  });
 
   for (const interruption of ['loseResponse', 'creditSaveError'] as const) {
     it(`reconciles an accepted Agent credit after ${interruption} and a subsequent recipient change`, async () => {

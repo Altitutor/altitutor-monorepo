@@ -1,7 +1,9 @@
 /** @jest-environment node */
 import { getAgentWriteProposals } from '../write-proposals';
+import { agentEntityInfo } from '../references';
 
 jest.mock('server-only', () => ({}));
+jest.mock('../references', () => ({ agentEntityInfo: jest.fn().mockResolvedValue(null) }));
 
 it('shows both the old value and an explicit Database cell clear in approval', async () => {
   const id = 'a5320000-0000-4000-8000-000000000045';
@@ -120,4 +122,29 @@ it('keeps the reviewed citation when the procedure is no longer published', asyn
   expect(proposal.skills).toEqual([{
     id: revisionId, title: 'Fictional staff guide', revision: 7, href: '/files/items/' + documentId, currentlyPublished: false,
   }]);
+});
+
+it('links each same-name replacement to the Staff identity reviewed for that Session', async () => {
+  const first = 'a5320000-0000-4000-8000-000000000601';
+  const second = 'a5320000-0000-4000-8000-000000000602';
+  const staff = [first, second].map((id) => ({ id, type: 'staff' as const, label: 'Fictional Same Name' }));
+  for (const entity of staff) jest.mocked(agentEntityInfo).mockResolvedValueOnce({ entity, status: '', fields: [] });
+
+  const affectedSessions = staff.map(({ id: replacementStaffId }, index) => ({
+    replacementStaffId, replacement: 'Fictional Same Name',
+    start_at: '2030-01-1' + index + 'T03:00:00Z',
+    session: 'a5320000-0000-4000-8000-00000000061' + index,
+  }));
+  const data = [{
+    id: first, message_id: 'staff-absence', tool_name: 'log_admin_staff_absence',
+    state: 'pending', expires_at: new Date(Date.now() + 60_000).toISOString(),
+    properties: {}, previous_values: {}, domain_review: { affectedSessions }, domain_result: null, skill_revision_ids: [],
+  }];
+  const client = {
+    from: () => ({ select: () => ({ eq: () => ({ order: () => ({ limit: async () => ({ data }) }) }) }) }),
+  } as unknown as Parameters<typeof getAgentWriteProposals>[0];
+  const [proposal] = await getAgentWriteProposals(client, first);
+  const replacements = proposal.changes.filter(({ key }) => key.startsWith('replacement_staff_'));
+  expect(replacements.map(({ after }) => after.chips)).toEqual([[staff[0]], [staff[1]]]);
+  expect(replacements[0].label).not.toBe(replacements[1].label);
 });

@@ -133,16 +133,23 @@ export function useSendMessage() {
         throw new AgentDraftRecipientChangedError();
       }
 
-      const addresses = args.contactId && !args.groupChatId
-        ? await fetchContactMessagingAddresses(args.contactId)
-        : null;
+      let addresses: Awaited<ReturnType<typeof fetchContactMessagingAddresses>> | null = null;
+      try {
+        if (args.contactId && !args.groupChatId) addresses = await fetchContactMessagingAddresses(args.contactId);
+      } catch (error) {
+        if (savedOriginal) return copyFailed(savedOriginal, error);
+        throw error;
+      }
 
-      // Get selected sender details
-      const { data: sender } = await supabase
+      const { data: sender, error: senderError } = await supabase
         .from('owned_numbers')
         .select('id, phone_e164, alphanumeric_sender_id, sender_type, label, provider')
         .eq('id', args.selectedSenderId)
         .maybeSingle();
+      if (senderError) {
+        if (savedOriginal) return copyFailed(savedOriginal, senderError);
+        throw senderError;
+      }
 
       if (!sender) {
         if (savedOriginal) return recoverReceipt(savedOriginal, { retryable: false });
@@ -170,6 +177,7 @@ export function useSendMessage() {
       }
 
       if (args.groupChatId && sender.provider !== 'IMESSAGE') {
+        if (savedOriginal) return recoverReceipt(savedOriginal, { retryable: false });
         throw new Error('Group chats require an iMessage sender');
       }
 
@@ -185,6 +193,7 @@ export function useSendMessage() {
         : sender.phone_e164;
       
       if (!fromValue) {
+        if (savedOriginal) return recoverReceipt(savedOriginal, { retryable: false });
         throw new Error('Sender has no valid from value');
       }
 

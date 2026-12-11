@@ -24,6 +24,9 @@ Deno.test("the existing scheduler sends an already-confirmed Agent SMS only once
   let scheduledAppleId = false;
   let lookupFails = false;
   let terminalWrites = 0;
+  let ordinary = false;
+  let blocked = false;
+  let ordinaryFailures = 0;
   let bridgeCommands = 0;
   let handler: ((request: Request) => Response | Promise<Response>) | undefined;
 
@@ -55,6 +58,12 @@ Deno.test("the existing scheduler sends an already-confirmed Agent SMS only once
           return Response.json([{ id: "message-1" }]);
         }
         if (patch.status === "FAILED") {
+          if (url.searchParams.get("admin_agent_draft_recipient") === "is.null") {
+            assertEquals(url.searchParams.get("status"), "in.(QUEUED)");
+            assertEquals(url.searchParams.get("message_sid"), "is.null");
+            if (ordinary) ordinaryFailures++;
+            return new Response(null, { status: 204 });
+          }
           terminalWrites++;
           assertEquals(url.searchParams.get("status"), "eq.QUEUED");
           failedSends++;
@@ -73,7 +82,7 @@ Deno.test("the existing scheduler sends an already-confirmed Agent SMS only once
               ? "fictional.apple@example.test"
               : phone,
             created_by_staff_id: "staff-1",
-            admin_agent_draft_recipient: {
+            admin_agent_draft_recipient: ordinary ? null : {
               contactId: "contact-1",
               studentId: "student-1",
               senderId: "sender-1",
@@ -111,7 +120,7 @@ Deno.test("the existing scheduler sends an already-confirmed Agent SMS only once
           return Response.json({ id: "fictional-connector-command" });
         case "/rest/v1/rpc/claim_automation_message_send":
           claims++;
-          return Promise.resolve(Response.json({ dispatch: claims === 1 }));
+          return Promise.resolve(Response.json(blocked ? { dispatch: false, blocked: true } : { dispatch: claims === 1 }));
         default:
           throw new Error("Unexpected fixture route " + url.pathname);
       }
@@ -156,6 +165,18 @@ Deno.test("the existing scheduler sends an already-confirmed Agent SMS only once
     scheduledAppleId = true;
     assertEquals((await dispatch()).status, 200);
     assertEquals(bridgeCommands, 1);
+    assertEquals(providerCalls, 1);
+
+    ordinary = true;
+    scheduledAppleId = false;
+    provider = "TWILIO";
+    lookupFails = true;
+    assertEquals((await immediate()).status, 500);
+    assertEquals(ordinaryFailures, 1);
+    lookupFails = false;
+    blocked = true;
+    assertEquals((await immediate()).status, 500);
+    assertEquals(ordinaryFailures, 2);
     assertEquals(providerCalls, 1);
   } finally {
     globalThis.fetch = originalFetch;

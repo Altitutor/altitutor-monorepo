@@ -106,7 +106,7 @@ const labels: Record<string, string> = {
 };
 const referenceKinds: Record<string, string> = {
   assigned_to: 'staff', project_lead_id: 'staff', member_ids: 'staff',
-  issue_id: 'issue', project_id: 'project', folder_id: 'folder', parent_id: 'folder',
+  issue_id: 'issue', project_id: 'project', folder_id: 'folder', parent_id: 'folder', replacement_staff_id: 'staff',
 };
 
 const calendarDate = new Intl.DateTimeFormat('en-AU', { dateStyle: 'long', timeZone: 'UTC' });
@@ -170,7 +170,7 @@ function describeReviewedValue(value: Json, key: string): string {
   const moneyFields = { invoiceLineCents: 'Invoice line amount', expectedAdjustmentCents: 'Expected adjustment' };
   const money = currency ? new Intl.NumberFormat('en-AU', { style: 'currency', currency, currencyDisplay: 'code' }) : null;
   return Object.entries(value).flatMap(([field, entry]) => {
-    if (entry === undefined || entry === null || field === 'billingBinding' || (money && field === 'currency')) return [];
+    if (entry === undefined || entry === null || field === 'billingBinding' || field === 'replacementStaffId' || (money && field === 'currency')) return [];
     if (money && typeof entry === 'number' && Object.hasOwn(moneyFields, field)) {
       return [moneyFields[field as keyof typeof moneyFields] + '  ' + money.format(entry / 100)];
     }
@@ -194,6 +194,12 @@ export interface WriteProposal {
   skills?: { id: string; href: string; title: string; revision: number; currentlyPublished?: boolean }[];
   changes: { key: string; label: string; before: WriteValue | null; after: WriteValue }[];
 }
+
+const staffReplacement = z.object({
+  session: z.guid(),
+  start_at: z.string(),
+  replacementStaffId: z.guid(),
+});
 
 const skillCitation = z.object({ id: z.guid(), title: z.string(), revision: z.int(), documentId: z.guid() });
 
@@ -283,6 +289,18 @@ export async function getAgentWriteProposals(client: AdminClient, threadId: stri
       before: !create && key in before ? await value(key, before[key]) : null,
       after: await value(key, raw),
     })));
+    if (row.tool_name === 'log_admin_staff_absence' && Array.isArray(review?.affectedSessions)) {
+      const replacements = review.affectedSessions.flatMap((entry) => {
+        const parsed = staffReplacement.safeParse(entry);
+        return parsed.success ? [parsed.data] : [];
+      });
+      changes.push(...await Promise.all(replacements.map(async ({ session, start_at, replacementStaffId }) => ({
+        key: 'replacement_staff_' + session,
+        label: 'Replacement Staff for ' + formatWriteDate('start_at', start_at),
+        before: null,
+        after: await value('replacement_staff_id', replacementStaffId),
+      }))));
+    }
     const title = review?.title ?? properties.title ?? properties.name;
     const href = result?.href ?? review?.href;
     const savedAdjustments = receiptAdjustmentIds(result);

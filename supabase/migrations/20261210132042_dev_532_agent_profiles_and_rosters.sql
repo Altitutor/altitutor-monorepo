@@ -1370,8 +1370,8 @@ begin
       ) into roster;
     end if;
     if changing and desired.type='ADMIN_MEETING' and desired.type<>session.type
-      and jsonb_array_length(roster->'students')>0 then
-      raise exception using message = format('An Admin Meeting cannot retain Student bookings. Review those bookings in Session Details at /sessions/%s.',session.id), errcode='PT422';
+      and (jsonb_array_length(roster->'students')>0 or jsonb_array_length(roster->'parents')>0) then
+      raise exception using message = format('An Admin Meeting cannot retain Student or Parent bookings. Review those bookings in Session Details at /sessions/%s.',session.id), errcode='PT422';
     end if;
     if exists (
       select 1 from jsonb_array_elements(roster->'students') booking
@@ -1513,6 +1513,8 @@ declare
   effective_at timestamptz := private.admin_agent_class_staff_cutoff((p_properties->>'effective_date')::date);
   patch jsonb := p_properties->'session';
   session public.sessions;
+  booking_count bigint;
+  eligible_booking_count bigint;
 begin
   case p_tool
     when 'create_admin_class', 'change_admin_class' then
@@ -1558,6 +1560,20 @@ begin
       else
         update public.sessions set type = session.type,start_at = session.start_at, end_at = session.end_at,
           subject_id = session.subject_id,class_id = session.class_id,billing_type = session.billing_type where id = p_target;
+      end if;
+      if p_tool = 'change_admin_session' then
+        select count(*),count(*) filter (where public.session_student_is_chargeable(a.id))
+        into booking_count,eligible_booking_count
+        from public.sessions_students a where a.session_id=p_target;
+        if booking_count>0 then
+          adjustment_ids := array(select billing.id from public.session_billing_adjustments billing
+            join public.sessions_students a on a.id=billing.sessions_students_id
+            where a.session_id=p_target order by billing.id);
+          if cardinality(adjustment_ids)=0 then
+            billing_status := format('Saved. %s of %s Student bookings are eligible under current billing rules. Zero invoice adjustments.',
+              eligible_booking_count,booking_count);
+          end if;
+        end if;
       end if;
     when 'add_admin_session_student', 'remove_admin_session_student', 'add_admin_session_staff', 'remove_admin_session_staff' then
       if p_review->'alreadyCurrent' = 'true'::jsonb then
