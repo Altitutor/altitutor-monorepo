@@ -83,12 +83,19 @@ beforeEach(() => {
   mockOriginalSession.mockReset();
   mockCalendarTimezone.mockReturnValue(null);
   mockDurationSetting.mockResolvedValue(60);
-  global.fetch = jest.fn(async (_url: string, init?: RequestInit) => ({
+  global.fetch = jest.fn(async (url: string, init?: RequestInit) => ({
     ok: true,
     json: async () =>
       init?.method === "POST"
         ? { sessionId: "created-meeting" }
-        : [
+        : url.endsWith('/created-meeting')
+          ? {
+              format: 'in_person', status: 'booked', invitations: [{
+                id: 'fictional-invitation', recipientId: '00000000-0000-4000-8000-000000000004',
+                recipientKind: 'staff', name: 'Busy Staff', selected: true, status: 'pending', url: 'https://fixture.test/b/m_fictional',
+              }],
+            }
+          : [
             {
               staff_id: "00000000-0000-4000-8000-000000000004",
               reason: "Staff has a blockout",
@@ -205,6 +212,8 @@ it("allows confirmation despite an availability warning and keeps messaging opti
     ),
   );
   expect(await screen.findByText("Check-in booked successfully")).toBeVisible();
+  expect(await screen.findByRole('button', { name: 'Send text', exact: true })).toBeVisible();
+  expect(fetch).not.toHaveBeenCalledWith('/api/sessions/manual-meeting/created-meeting', expect.objectContaining({ method: 'POST' }));
   expect(onCreated).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Done" }));
   expect(onCreated).toHaveBeenCalledWith("created-meeting", [

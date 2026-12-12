@@ -582,6 +582,20 @@ CREATE TRIGGER guard_manual_meeting_text_dispatch BEFORE UPDATE OF status ON pub
 FOR EACH ROW WHEN (OLD.manual_meeting_invitation_id IS NOT NULL AND OLD.status = 'SCHEDULED' AND NEW.status = 'SENDING')
 EXECUTE FUNCTION private.guard_manual_meeting_text_dispatch();
 
+-- A generic message retry would copy the prior destination. Meeting retries
+-- must resolve the current recipient and use the guarded scheduled claim.
+CREATE FUNCTION private.require_manual_meeting_text_retry() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.messages WHERE id = NEW.resent_from_message_id AND manual_meeting_invitation_id IS NOT NULL) THEN
+    RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'Retry delivery from the meeting.';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER require_manual_meeting_text_retry BEFORE INSERT ON public.messages
+FOR EACH ROW WHEN (NEW.resent_from_message_id IS NOT NULL) EXECUTE FUNCTION private.require_manual_meeting_text_retry();
+
 REVOKE ALL ON FUNCTION public.manual_meeting_host(uuid, uuid, text, uuid, text, uuid) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.claim_manual_meeting_invitations(uuid, uuid) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.queue_manual_meeting_text(uuid, uuid, uuid, text, text) FROM PUBLIC, anon, authenticated;
@@ -597,4 +611,4 @@ REVOKE ALL ON FUNCTION private.retire_manual_meeting_room(uuid),
   private.sync_manual_meeting_invitations(uuid, boolean), private.on_manual_meeting_change(),
   private.on_manual_meeting_session_change(), private.revoke_retired_manual_meeting_recipient(),
   private.finish_manual_meeting_from_log(), private.cancel_stale_manual_meeting_text(),
-  private.guard_manual_meeting_text_dispatch() FROM PUBLIC, anon, authenticated, service_role;
+  private.guard_manual_meeting_text_dispatch(), private.require_manual_meeting_text_retry() FROM PUBLIC, anon, authenticated, service_role;

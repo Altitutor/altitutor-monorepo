@@ -47,7 +47,9 @@ async function post<T>(url: string, body: object, signal?: AbortSignal) {
   return response.json() as Promise<T>;
 }
 
-type MeetingAction = { action: 'confirm' | 'cancel' | 'restore' | 'sync' } | { action: 'send' | 'select'; invitationId: string };
+type MeetingAction = { action: 'confirm' | 'cancel' | 'restore' | 'sync' }
+  | { action: 'select'; invitationId: string }
+  | { action: 'send'; invitationId: string; channel?: 'text' };
 export const updateManualMeeting = (sessionId: string, action: MeetingAction) => post(meetingPath(sessionId), action);
 
 type HostAction = { action: 'start' | 'view' } | { action: 'heartbeat' | 'leave'; roomId: string } | { action: 'admit'; roomId: string; visitId: string };

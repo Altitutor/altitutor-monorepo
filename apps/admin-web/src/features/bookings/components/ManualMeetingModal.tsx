@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
@@ -43,7 +43,7 @@ import {
   type NotifyRecipient,
 } from "./BookingNotifyMessageScreen";
 import { useSessionDurationMinutes } from "../hooks/useBookingSettings";
-import { manualMeetingQueryKey, updateManualMeeting, useManualMeetingDetails } from '../api/manual-meeting-details';
+import { manualMeetingQueryKey } from '../api/manual-meeting-details';
 import { ManualMeetingInvitations } from './ManualMeetingInvitations';
 
 export type PlannedTrial = {
@@ -144,7 +144,6 @@ export function ManualMeetingModal(props: ManualMeetingModalProps) {
   const [addStaffOpen, setAddStaffOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [createdId, setCreatedId] = useState<string | null>(null);
-  const messageInvitations = useManualMeetingDetails(createdId ?? '', Boolean(createdId && managedMeeting && format === 'in_person'));
   const opened = useRef(false);
   const durationEdited = useRef(false);
   const [hydratedOriginal, setHydratedOriginal] = useState<string | null>(null);
@@ -344,13 +343,6 @@ export function ManualMeetingModal(props: ManualMeetingModalProps) {
   const originalReady =
     !originalSessionId ||
     (hydratedOriginal === originalSessionId && !original.isError);
-  const messageStart = input?.startAt;
-  const invitations = messageInvitations.data?.invitations;
-  const draftForRecipient = useCallback((recipient: NotifyRecipient) => {
-    const invitation = invitations?.find((row) => row.recipientId === recipient.id && row.recipientKind === recipient.type);
-    const when = messageStart ? ` for ${formatMeetingStart(messageStart, venueTimezone)} (${venueTimezone.replaceAll('_', ' ')})` : '';
-    return `Hi, your ${title.toLowerCase()} is booked${when}.${invitation ? `\n\nView your booking: ${invitation.url}` : ''}`;
-  }, [invitations, messageStart, title, venueTimezone]);
   const submit = async () => {
     if (!input || busy || !originalReady) return;
     if (trialPlan) {
@@ -475,20 +467,8 @@ export function ManualMeetingModal(props: ManualMeetingModalProps) {
         {createdId ? (
           managedMeeting ? (
             <div className="space-y-4">
+              <p role="status" className="text-sm font-medium">{originalSessionId ? 'Meeting updated' : `${title} booked successfully`}</p>
               <ManualMeetingInvitations sessionId={createdId} />
-              {format === 'in_person' && !originalSessionId && (
-                <BookingNotifyMessageScreen
-                  successMessage={`${title} booked successfully`}
-                  recipients={recipients.filter((person) => invitations?.some((invitation) => invitation.recipientId === person.id && invitation.recipientKind === person.type))}
-                  draftForRecipient={draftForRecipient}
-                  onBeforeSend={async (recipient, body) => {
-                    const invitation = invitations?.find((row) => row.recipientId === recipient.id && row.recipientKind === recipient.type);
-                    if (invitation && body.includes(invitation.url)) {
-                      await updateManualMeeting(createdId, { action: 'select', invitationId: invitation.id });
-                    }
-                  }}
-                />
-              )}
             </div>
           ) : sessionType === "DRAFTING" ||
           sessionType === "TRIAL_SESSION" ||

@@ -10,7 +10,8 @@ import { captureApiError } from '@/lib/sentry/capture-api-error';
 type Context = { params: Promise<{ sessionId: string }> };
 const requestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.enum(['confirm', 'cancel', 'restore', 'sync']) }),
-  z.object({ action: z.enum(['send', 'select']), invitationId: z.uuid() }),
+  z.object({ action: z.literal('select'), invitationId: z.uuid() }),
+  z.object({ action: z.literal('send'), invitationId: z.uuid(), channel: z.literal('text').optional() }),
 ]);
 
 function json(body: unknown, status = 200) {
@@ -59,7 +60,7 @@ export async function POST(request: Request, { params }: Context) {
       });
       if (error) throw error;
       if (!selected) return json({ error: 'This invitation is unavailable.' }, 409);
-      if (action === 'send') await deliverManualMeetingInvitations(access.db, sessionId, access.staffId, parsed.data.invitationId);
+      if (action === 'send') await deliverManualMeetingInvitations(access.db, sessionId, access.staffId, parsed.data.invitationId, parsed.data.channel);
       return json({ success: true });
     }
 

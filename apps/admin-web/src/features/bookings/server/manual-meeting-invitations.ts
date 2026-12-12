@@ -63,7 +63,7 @@ function invitationDeliveryStatus(invitation: Invitation, message?: { status: st
     ? 'pending' : invitation.delivery_status;
 }
 
-export async function deliverManualMeetingInvitations(db: Client, sessionId: string, staffId: string, retryId?: string) {
+export async function deliverManualMeetingInvitations(db: Client, sessionId: string, staffId: string, retryId?: string, channel?: 'text') {
   const { data: venue, error: venueError } = await db.from('vscheduling_venue_timezone').select('venue_timezone').single();
   if (venueError || !venue.venue_timezone) throw new Error('Could not load venue timezone for delivery.');
 
@@ -86,7 +86,7 @@ export async function deliverManualMeetingInvitations(db: Client, sessionId: str
       try {
         const recipient = await loadRecipient(db, invitation);
         const bookingUrl = getBookingConfirmationUrl(invitation.token);
-        if (recipient.email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient.email)) {
+        if (channel !== 'text' && recipient.email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient.email)) {
           const { data: active, error: activeError } = await db.from('manual_meeting_invitations').select('id')
             .eq('id', invitation.id).eq('delivery_revision', invitation.delivery_revision).is('revoked_at', null).maybeSingle();
           if (activeError) throw new Error('Could not verify the current invitation.');

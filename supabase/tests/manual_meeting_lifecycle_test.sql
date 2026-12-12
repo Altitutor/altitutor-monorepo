@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(58);
+SELECT plan(59);
 
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
@@ -182,6 +182,11 @@ UPDATE text_fixture SET message_id = public.queue_manual_meeting_text(invitation
 UPDATE public.parents SET phone = '+61400010564' WHERE id = (SELECT parent_id FROM text_fixture);
 UPDATE public.messages SET status = 'SENDING' WHERE id = (SELECT message_id FROM text_fixture);
 SELECT is((SELECT m.status FROM public.messages m JOIN text_fixture f ON f.message_id = m.id), 'CANCELED', 'a profile phone change cancels dispatch to the former phone');
+SELECT throws_ok(
+  $sql$ INSERT INTO public.messages(conversation_id, direction, body, to_number_e164, status, resent_from_message_id)
+    SELECT conversation_id, 'OUTBOUND', 'Fictional stale link', '+61400000563', 'QUEUED', message_id FROM text_fixture $sql$,
+  '23514', 'Retry delivery from the meeting.', 'generic retry cannot copy a prior invitation and its stale destination'
+);
 SET LOCAL ROLE authenticated;
 SELECT public.retire_business_record('parent', parent_id) FROM text_fixture;
 RESET ROLE;

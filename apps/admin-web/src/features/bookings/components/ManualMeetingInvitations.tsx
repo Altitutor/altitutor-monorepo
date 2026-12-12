@@ -14,7 +14,8 @@ export function ManualMeetingInvitations({ sessionId }: { sessionId: string }) {
   const { toast } = useToast();
   const invitations = useManualMeetingDetails(sessionId);
   const send = useMutation({
-    mutationFn: (invitationId: string) => updateManualMeeting(sessionId, { action: 'send', invitationId }),
+    mutationFn: ({ invitationId, channel }: { invitationId: string; channel?: 'text' }) =>
+      updateManualMeeting(sessionId, { action: 'send', invitationId, channel }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: manualMeetingQueryKey(sessionId) }),
   });
 
@@ -50,9 +51,16 @@ export function ManualMeetingInvitations({ sessionId }: { sessionId: string }) {
                   }
                 }, () => toast({ title: 'Could not copy invitation', variant: 'destructive' }))}>Copy link</Button>
               {['pending', 'failed', 'missing_contact'].includes(invitation.status) && (
-                <Button variant="outline" size="sm" disabled={send.isPending} onClick={() => send.mutate(invitation.id)}>
-                  {invitation.status === 'pending' ? 'Send invitation' : 'Retry delivery'}
-                </Button>
+                <>
+                  <Button variant="outline" size="sm" disabled={send.isPending} onClick={() => send.mutate({ invitationId: invitation.id })}>
+                    {invitation.status === 'pending' ? 'Send invitation' : 'Retry delivery'}
+                  </Button>
+                  {invitations.data?.format === 'in_person' && (
+                    <Button variant="outline" size="sm" disabled={send.isPending} onClick={() => send.mutate({ invitationId: invitation.id, channel: 'text' })}>
+                      {invitation.status === 'pending' ? 'Send text' : 'Retry by text'}
+                    </Button>
+                  )}
+                </>
               )}
             </li>
           ))}
