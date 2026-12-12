@@ -47,6 +47,22 @@ it("opens received web links with no opener or referrer and leaves other schemes
   open.mockRestore();
 });
 
+it("uses the current link policy after the message changes folders without a body reload", () => {
+  const open = jest.spyOn(window, "open").mockImplementation(() => null);
+  const html = '<a href="https://example.test/help">Help</a>';
+  const { rerender } = render(<EmailBody html={html} text="" />);
+  const frame = screen.getByTitle("Email content") as HTMLIFrameElement;
+  frame.contentDocument!.body.innerHTML = html;
+  fireEvent.load(frame);
+  const link = frame.contentDocument!.querySelector("a")!;
+  rerender(<EmailBody html={html} text="" openWebLinksInNewTab />);
+  expect(fireEvent.click(link)).toBe(false);
+  rerender(<EmailBody html={html} text="" />);
+  expect(fireEvent.click(link)).toBe(true);
+  expect(open).toHaveBeenCalledTimes(1);
+  open.mockRestore();
+});
+
 it("keeps Outlook quoted history collapsed until explicitly expanded", async () => {
   render(
     <EmailBody

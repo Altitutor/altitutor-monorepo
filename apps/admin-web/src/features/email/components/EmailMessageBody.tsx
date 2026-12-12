@@ -42,6 +42,8 @@ function IsolatedBody({
 }) {
   const [height, setHeight] = useState(100);
   const cleanup = useRef<() => void>(() => {});
+  const linkPolicy = useRef(openWebLinksInNewTab);
+  linkPolicy.current = openWebLinksInNewTab;
   useEffect(() => () => cleanup.current(), []);
   return (
     <iframe
@@ -67,7 +69,8 @@ function IsolatedBody({
             : new ResizeObserver(measure);
         observer?.observe(body);
         const openWebLink = (click: MouseEvent) => {
-          if (click.defaultPrevented || click.button !== 0) return;
+          if (!linkPolicy.current || click.defaultPrevented || click.button !== 0)
+            return;
           const destination = webDestination(click.target);
           const host = frame.ownerDocument.defaultView;
           if (!destination || !host) return;
@@ -89,7 +92,7 @@ function IsolatedBody({
           // Let Enter activate the anchor natively instead of forwarding it
           // into Mail's conversation shortcuts.
           if (
-            openWebLinksInNewTab &&
+            linkPolicy.current &&
             key.key === "Enter" &&
             webDestination(target)
           )
@@ -110,7 +113,7 @@ function IsolatedBody({
           });
           if (!frame.dispatchEvent(forwarded)) key.preventDefault();
         };
-        if (openWebLinksInNewTab) doc.addEventListener("click", openWebLink);
+        doc.addEventListener("click", openWebLink);
         doc.addEventListener("keydown", keyboard);
         doc.addEventListener("keyup", keyboard);
         cleanup.current = () => {

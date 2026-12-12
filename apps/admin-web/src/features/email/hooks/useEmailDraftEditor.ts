@@ -29,6 +29,7 @@ import {
 } from "../draft-content";
 import {
   draftResponseSchema,
+  draftContentSchema,
   type EmailMessage,
   type MailboxData,
   type EmailCommand,
@@ -316,19 +317,21 @@ export function useEmailDraftEditor({
       /* Text remains available in this editor. */
     }
   }, [authored, content, dirty, preserveRecoveredBody, recoveryKey]);
-  function bodyHtmlForSave(snapshot: Content) {
-    if (!authored || preserveRecoveredBody) return snapshot.bodyHtml;
-    return formatAuthoredMail(
-      snapshot.bodyHtml ?? textHtml(snapshot.bodyText, blankParagraph),
-    );
-  }
-  function outgoingHtml(snapshot: Content) {
-    if (providerHistory && originalHtml && snapshot.bodyHtml === initialHtml)
-      return formatAuthoredMail(originalHtml);
-    const bodyHtml = bodyHtmlForSave(snapshot);
-    if (preserveRecoveredBody && bodyHtml !== undefined)
-      return preserveRecoveredMail(bodyHtml);
-    return providerHistory ? (bodyHtml ?? "") + providerHistory : bodyHtml;
+  function outgoingHtml(snapshot: Content, includeSpacing = true) {
+    const keepSource =
+      providerHistory && originalHtml && snapshot.bodyHtml === initialHtml;
+    const bodyHtml = keepSource ? originalHtml : snapshot.bodyHtml;
+    const history = keepSource ? "" : providerHistory;
+    const unformatted = history ? (bodyHtml ?? "") + history : bodyHtml;
+    if (!authored || !includeSpacing || (preserveRecoveredBody && !bodyHtml))
+      return unformatted;
+    const html = bodyHtml ?? textHtml(snapshot.bodyText, blankParagraph);
+    const formatted =
+      (preserveRecoveredBody ? preserveRecoveredMail(html) : formatAuthoredMail(html)) +
+      history;
+    return draftContentSchema.shape.bodyHtml.safeParse(formatted).success
+      ? formatted
+      : unformatted;
   }
   async function save() {
     if (
@@ -631,8 +634,10 @@ export function useEmailDraftEditor({
     try {
       const snapshot = current.current;
       const needsSpacingSave =
+        !dirty &&
+        !preserveRecoveredBody &&
         snapshot !== lastSavedContent.current &&
-        bodyHtmlForSave(snapshot) !== snapshot.bodyHtml;
+        outgoingHtml(snapshot) !== outgoingHtml(snapshot, false);
       if ((dirty || needsSpacingSave) && !(await save())) return;
       setBlocked(true);
       setStatus("Submitting to Microsoft…");

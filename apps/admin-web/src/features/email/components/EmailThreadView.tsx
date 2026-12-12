@@ -581,16 +581,21 @@ export function EmailThreadView({
             const collapsed = collapsedEmails.has(message.id);
             const bodyId = `email-body-${message.id}`;
             const folderRole =
-              mailbox.data!.folders.find((folder) => folder.id === message.folderId)?.role ??
-              message.folderId;
+              mailbox.data!.folders.find((folder) => folder.id === message.folderId)
+                ?.role ?? message.folderId;
+            const sender = message.sender.trim().toLowerCase();
+            const addressedToMailbox = [
+              ...message.to,
+              ...message.cc,
+              ...message.bcc,
+            ].some((address) => address.trim().toLowerCase() === mailboxAddress);
             const received =
               folderRole === "inbox" ||
               (folderRole !== "sentitems" &&
-                Boolean(
-                  message.receivedAt &&
-                  message.sender &&
-                  message.sender.trim().toLowerCase() !== mailboxAddress,
-                ));
+                (addressedToMailbox ||
+                  Boolean(
+                    message.receivedAt && sender && sender !== mailboxAddress,
+                  )));
             const content = (
               <article
                 data-email-message-id={message.id}
