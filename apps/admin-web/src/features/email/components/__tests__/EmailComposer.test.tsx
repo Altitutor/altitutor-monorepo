@@ -124,10 +124,13 @@ afterAll(() => {
 });
 const originalFetch = global.fetch;
 async function editBody(text: string) {
+  return editBodyHtml(`<p>${text}</p>`);
+}
+async function editBodyHtml(html: string) {
   const editor = screen.getByRole("textbox", { name: "Email body" });
   await act(async () => {
     editor.blur();
-    editor.innerHTML = `<p>${text}</p>`;
+    editor.innerHTML = html;
     fireEvent.input(editor);
     await jest.advanceTimersByTimeAsync(1);
   });
@@ -136,6 +139,71 @@ async function editBody(text: string) {
   });
   return editor;
 }
+
+it("autosaves authored spacing and reopens a blank paragraph without adding a hard break", async () => {
+  jest.useFakeTimers();
+  localStorage.clear();
+  let savedHtml: string | undefined;
+  global.fetch = jest.fn(async (_input, init) => {
+    if (!init?.body)
+      return { ok: true, json: async () => ({ person: null }) } as Response;
+    const command = JSON.parse(String(init.body)) as {
+      action: string;
+      content?: { bodyHtml: string };
+    };
+    if (command.action === "save") savedHtml = command.content?.bodyHtml;
+    return {
+      ok: true,
+      json: async () => ({
+        state: "saved",
+        message: { ...draft, bodyHtml: savedHtml, changeKey: "version-two" },
+      }),
+    } as Response;
+  });
+  function open(bodyHtml?: string) {
+    return render(
+      <QueryClientProvider client={new QueryClient()}>
+        <TooltipProvider>
+          <EmailComposer
+            draft={{ ...draft, bodyHtml }}
+            mailbox={mailbox}
+            onClose={() => {}}
+          />
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+  }
+  const composer = open();
+  await editBodyHtml(
+    "<p>First line<br>Second line</p><p></p><p>After the gap</p>",
+  );
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(1100);
+  });
+  const outbound = document.createElement("template");
+  outbound.innerHTML = savedHtml ?? "";
+  const paragraphs = [...outbound.content.querySelectorAll("p")];
+  expect(paragraphs.map((paragraph) => paragraph.style.lineHeight)).toEqual([
+    "24px",
+    "24px",
+    "24px",
+  ]);
+  expect(paragraphs.map((paragraph) => paragraph.innerHTML)).toEqual([
+    "First line<br>Second line",
+    "&nbsp;",
+    "After the gap",
+  ]);
+  composer.unmount();
+
+  open(savedHtml);
+  const reopened = screen.getByRole("textbox", { name: "Email body" });
+  expect(
+    [...reopened.querySelectorAll("p")].map((paragraph) => paragraph.textContent),
+  ).toEqual(["First lineSecond line", "", "After the gap"]);
+  expect(
+    reopened.querySelectorAll("br:not(.ProseMirror-trailingBreak)"),
+  ).toHaveLength(1);
+});
 
 afterEach(() => {
   global.fetch = originalFetch;

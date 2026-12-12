@@ -207,7 +207,7 @@ export function EmailComposer({
                       if (template)
                         patch({
                           bodyText: template.body_text,
-                          bodyHtml: `${signatureHtml(template.body_text)}${signature ? `<p><br></p>${signatureHtml(signature)}` : ""}`,
+                          bodyHtml: `${signatureHtml(template.body_text)}${signature ? `<p></p>${signatureHtml(signature)}` : ""}`,
                           ...(template.subject &&
                           (message.draftMode === "new" ||
                             !content.subject.trim())
@@ -430,6 +430,7 @@ export function EmailComposer({
           }}
         >
           <EmailBodyEditor
+            authored
             html={content.bodyHtml ?? textHtml(content.bodyText)}
             disabled={blocked}
             onChange={(body) => {

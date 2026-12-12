@@ -10,6 +10,7 @@ import {
   EmailAttachmentUploadError,
 } from "../api/attachments";
 import { emailAttachmentKey, type EmailAttachment } from "../api/attachments";
+import { formatAuthoredMail } from "../authored-spacing";
 import { textHtml, signatureHtml } from "../draft-content";
 import {
   draftResponseSchema,
@@ -104,6 +105,10 @@ export function useEmailDraftEditor({
   >(null);
   const [saveRevision, setSaveRevision] = useState(0);
   const [message, setMessage] = useState(draft);
+  const providerBody = useRef({
+    bodyText: draft.bodyText,
+    bodyHtml: draft.bodyHtml ?? textHtml(draft.bodyText),
+  });
   const [content, setContent] = useState<Content>(() => ({
     subject: initialContent?.subject ?? draft.subject,
     bodyText:
@@ -116,8 +121,8 @@ export function useEmailDraftEditor({
       ? textHtml(initialContent.bodyText)
       : (acceptedReply ? textHtml(acceptedReply) : "") +
         (signature
-          ? `<p><br></p>${signatureHtml(signature)}${draft.bodyHtml ?? textHtml(draft.bodyText)}`
-          : (draft.bodyHtml ?? textHtml(draft.bodyText))),
+          ? `${acceptedReply ? "" : "<p></p>"}<p></p>${signatureHtml(signature)}${draft.bodyHtml ?? (draft.bodyText ? textHtml(draft.bodyText) : "")}`
+          : providerBody.current.bodyHtml),
     to: (initialContent?.to ?? draft.to).join(", "),
     cc: draft.cc.join(", "),
     bcc: draft.bcc.join(", "),
@@ -284,6 +289,9 @@ export function useEmailDraftEditor({
     busy.current = true;
     setStatus("Saving shared draft…");
     try {
+      const authoredBody =
+        snapshot.bodyHtml !== providerBody.current.bodyHtml ||
+        snapshot.bodyText !== providerBody.current.bodyText;
       const result = draftResponseSchema.parse(
         await command.mutateAsync({
           action: "save",
@@ -293,7 +301,11 @@ export function useEmailDraftEditor({
             expectedChangeKey: version.current,
             subject: snapshot.subject,
             bodyText: snapshot.bodyText,
-            bodyHtml: snapshot.bodyHtml,
+            bodyHtml: authoredBody
+              ? formatAuthoredMail(
+                  snapshot.bodyHtml ?? textHtml(snapshot.bodyText),
+                )
+              : snapshot.bodyHtml,
             to: addresses(snapshot.to),
             cc: addresses(snapshot.cc),
             bcc: addresses(snapshot.bcc),
@@ -738,10 +750,13 @@ export function useEmailDraftEditor({
     version.current = conflict.changeKey ?? "";
     setMessage(conflict);
     if (!keepText) {
-      setContent({
-        subject: conflict.subject,
+      providerBody.current = {
         bodyText: conflict.bodyText,
         bodyHtml: conflict.bodyHtml ?? textHtml(conflict.bodyText),
+      };
+      setContent({
+        subject: conflict.subject,
+        ...providerBody.current,
         to: conflict.to.join(", "),
         cc: conflict.cc.join(", "),
         bcc: conflict.bcc.join(", "),

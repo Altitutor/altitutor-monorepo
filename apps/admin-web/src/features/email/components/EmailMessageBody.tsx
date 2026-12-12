@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@altitutor/ui";
 import { ChevronDown } from "lucide-react";
+import { providerHistorySelector } from "../authored-spacing";
 
 function splitText(text: string) {
   const match =
@@ -19,9 +20,7 @@ function splitHtml(html: string) {
   // Detached template contents remain inert, including provider images/scripts.
   const template = document.createElement("template");
   template.innerHTML = html;
-  const marker = template.content.querySelector(
-    '.gmail_quote,.yahoo_quoted,.protonmail_quote,.moz-cite-prefix,#divRplyFwdMsg,blockquote[type="cite"],.ms-outlook-mobile-reference-message',
-  );
+  const marker = template.content.querySelector(providerHistorySelector);
   if (!marker) return { main: html, history: "" };
   const range = document.createRange();
   range.selectNodeContents(template.content);

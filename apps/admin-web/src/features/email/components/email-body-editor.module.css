@@ -1,0 +1,25 @@
+.authored :global(.tiptap) {
+  font-family: system-ui, sans-serif;
+  font-size: var(--mail-font-size);
+  line-height: var(--mail-line-height);
+}
+
+.authored :global(.tiptap) :is(p, ul, ol, li, blockquote) {
+  margin: 0 0 var(--mail-block-gap);
+  line-height: inherit;
+}
+
+.authored
+  :global(.tiptap)
+  :is(li, blockquote)
+  > :is(p, ul, ol, li, blockquote):last-child {
+  margin-bottom: 0;
+}
+
+.authored :global(.tiptap) :is(ul, ol) {
+  padding-left: var(--mail-list-indent);
+}
+
+.authored :global(.tiptap) blockquote {
+  padding-left: var(--mail-quote-indent);
+}
