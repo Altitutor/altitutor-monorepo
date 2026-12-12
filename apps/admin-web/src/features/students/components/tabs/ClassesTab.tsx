@@ -22,6 +22,7 @@ import { studentsApi } from '@/features/students/api/students';
 import { classesApi } from '@/shared/api';
 import { ViewClassModal } from '@/features/classes';
 import { ClassCard } from '@/shared/components/ClassCard';
+import type { EnrollmentReviewDraft, UnenrollmentReviewDraft } from '@/features/enrollments/types/enrollment';
 import { EnrollStudentModal, ChangeClassModal, UnenrollStudentModal } from '@/features/enrollments';
 import { useCurrentStaff } from '@/shared/hooks';
 import { useStudentClasses, type StudentClass } from '@/features/students/hooks/useStudentClasses';
@@ -48,7 +49,7 @@ export function ClassesTab({
   student,
   onStudentUpdated
 }: ClassesTabProps) {
-  const { toast } = useToast();
+  const { toast, dismiss } = useToast();
   const queryClient = useQueryClient();
   const { data: currentStaff } = useCurrentStaff();
   const [isReEnrolling, setIsReEnrolling] = useState(false);
@@ -67,6 +68,8 @@ export function ClassesTab({
   
   // Modal states for enrollment workflows
   const [isEnrollModalOpen, setIsEnrollModalOpen] = useState(false);
+  const [enrolReview, setEnrolReview] = useState<{ draft: EnrollmentReviewDraft; revision: number } | null>(null);
+  const [unenrolReview, setUnenrolReview] = useState<{ draft: UnenrollmentReviewDraft; revision: number } | null>(null);
   const [isEnrollModalSubjectId, setIsEnrollModalSubjectId] = useState<string | null>(null);
   const [pendingSameSubjectEnroll, setPendingSameSubjectEnroll] = useState<{
     subjectId: string;
@@ -142,16 +145,28 @@ export function ClassesTab({
     if (!cancelEnrolmentTarget || !currentStaff) return;
     setIsCancellingEnrolment(true);
     try {
-      await classesApi.cancelScheduledEnrolment({
-        studentId: student.id,
+      const studentId = student.id;
+      const undoId = await classesApi.cancelScheduledEnrolment({
+        studentId: studentId,
         classId: cancelEnrolmentTarget.class.id,
-        staffId: currentStaff.id,
       });
-      await invalidateStudentClassSurfaces(queryClient, student.id);
+      await invalidateStudentClassSurfaces(queryClient, studentId);
       onStudentUpdated?.();
       toast({
         title: 'Enrolment cancelled',
         description: 'The student was removed from the class before it started.',
+        action: undoId ? {
+          label: 'Undo',
+          onClick: () => {
+            void classesApi.undoClassEnrolmentEnd(undoId).then(async () => {
+              await invalidateStudentClassSurfaces(queryClient, studentId);
+              onStudentUpdated?.();
+              toast({ title: 'Cancellation undone' });
+            }).catch((error: unknown) => {
+              toast({ title: 'Could not undo cancellation', description: getErrorMessage(error), variant: 'destructive' });
+            });
+          },
+        } : undefined,
       });
       setCancelEnrolmentTarget(null);
     } catch (err) {
@@ -188,7 +203,7 @@ export function ClassesTab({
     classId: string;
     enrolledAt: Date;
     staffId: string;
-  }) => {
+  }, reopenReview?: () => void) => {
     const replacingClassId = scheduledReplacementClassId;
     let enrolment: Tables<'classes_students'> | undefined;
     try {
@@ -204,10 +219,12 @@ export function ClassesTab({
       } else {
         enrolment = await classesApi.enrollStudent(params.classId, params.studentId, params.enrolledAt, params.staffId);
       }
-      const undoId = enrolment && isScheduledClassEnrolment(enrolment.enrolled_at) ? enrolment.id : undefined;
+      const undoId = enrolment && await classesApi.canUndoNewClassEnrolment(enrolment.id) ? enrolment.id : undefined;
       await invalidateStudentClassSurfaces(queryClient, student.id);
       onStudentUpdated?.();
+      const toastId = undoId ? `undo-class-change-${undoId}` : undefined;
       toast({
+        id: toastId,
         title: 'Success',
         description: replacingClassId
           ? 'Student moved to the new class.'
@@ -219,12 +236,14 @@ export function ClassesTab({
               await invalidateStudentClassSurfaces(queryClient, params.studentId);
               onStudentUpdated?.();
               toast({ title: 'Enrolment undone' });
+              reopenReview?.();
             }).catch((error: unknown) => {
               toast({ title: 'Could not undo enrolment', description: getErrorMessage(error), variant: 'destructive' });
             });
           },
         } : undefined,
       });
+      return toastId ? () => dismiss(toastId) : undefined;
     } catch (err) {
       console.error('Failed to enroll student:', err);
       toast({
@@ -271,15 +290,31 @@ export function ClassesTab({
     unenrolledAt: Date;
     reason: import('@tiptap/core').JSONContent;
     staffId: string;
-  }) => {
+  }, reopenReview?: () => void) => {
     try {
-      await classesApi.unenrollStudentWithReason(params);
+      const undoId = await classesApi.unenrollStudentWithReason(params);
       await invalidateStudentClassSurfaces(queryClient, student.id);
       onStudentUpdated?.();
+      const toastId = undoId ? `undo-class-change-${undoId}` : undefined;
       toast({
+        id: toastId,
         title: 'Success',
         description: 'Student unenrolled successfully.',
+        action: undoId ? {
+          label: 'Undo',
+          onClick: () => {
+            void classesApi.undoClassEnrolmentEnd(undoId).then(async () => {
+              await invalidateStudentClassSurfaces(queryClient, params.studentId);
+              onStudentUpdated?.();
+              toast({ title: 'Unenrolment undone' });
+              reopenReview?.();
+            }).catch((error: unknown) => {
+              toast({ title: 'Could not undo unenrolment', description: getErrorMessage(error), variant: 'destructive' });
+            });
+          },
+        } : undefined,
       });
+      return toastId ? () => dismiss(toastId) : undefined;
     } catch (err) {
       console.error('Failed to unenroll student:', err);
       toast({
@@ -593,9 +628,16 @@ export function ClassesTab({
 
       {/* Enrollment Modals */}
       <EnrollStudentModal
+        key={`enrol-${enrolReview?.revision ?? 0}`}
+        reviewDraft={enrolReview?.draft}
+        onRestoreReview={(draft) => {
+          setEnrolReview((current) => ({ draft, revision: (current?.revision ?? 0) + 1 }));
+          setIsEnrollModalOpen(true);
+        }}
         isOpen={isEnrollModalOpen}
         onClose={() => {
           setIsEnrollModalOpen(false);
+          setEnrolReview(null);
           setIsEnrollModalSubjectId(null);
           setScheduledReplacementClassId(null);
         }}
@@ -629,9 +671,17 @@ export function ClassesTab({
 
       {selectedClass && (
         <UnenrollStudentModal
+          key={`unenrol-${unenrolReview?.revision ?? 0}`}
+          reviewDraft={unenrolReview?.draft}
+          onRestoreReview={(draft) => {
+            setSelectedClass(selectedClass);
+            setUnenrolReview((current) => ({ draft, revision: (current?.revision ?? 0) + 1 }));
+            setIsUnenrollModalOpen(true);
+          }}
           isOpen={isUnenrollModalOpen}
           onClose={() => {
             setIsUnenrollModalOpen(false);
+            setUnenrolReview(null);
             setSelectedClass(null);
           }}
           student={student}

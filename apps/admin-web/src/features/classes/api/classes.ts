@@ -1112,6 +1112,20 @@ export const classesApi = {
     }
   },
 
+  canUndoNewClassEnrolment: async (enrolmentId: string): Promise<boolean> => {
+    const { data, error } = await getSupabaseClient().rpc('can_undo_new_class_enrolment', {
+      p_enrolment_id: enrolmentId,
+    });
+    return !error && data === true;
+  },
+
+  undoClassEnrolmentEnd: async (undoId: string) => {
+    const { error } = await getSupabaseClient().rpc('undo_class_enrolment_end', {
+      p_undo_id: undoId,
+    });
+    if (error) throw error;
+  },
+
   undoNewScheduledEnrolment: async (enrolmentId: string) => {
     const { error } = await getSupabaseClient().rpc('undo_new_scheduled_class_enrolment', {
       p_enrolment_id: enrolmentId,
@@ -1125,15 +1139,13 @@ export const classesApi = {
   cancelScheduledEnrolment: async (params: {
     studentId: string;
     classId: string;
-    staffId: string;
-  }): Promise<void> => {
-    const supabase = (getSupabaseClient() as SupabaseClient<Database>);
-    const { error } = await supabase.rpc('cancel_scheduled_class_enrolment', {
+  }): Promise<string | null> => {
+    const { data, error } = await getSupabaseClient().rpc('cancel_scheduled_class_enrolment_with_undo', {
       p_student_id: params.studentId,
       p_class_id: params.classId,
-      p_staff_id: params.staffId,
     });
     if (error) throw error;
+    return data ?? null;
   },
 
   /**
@@ -1166,19 +1178,25 @@ export const classesApi = {
     unenrolledAt: Date;
     reason: JSONContent;
     staffId: string;
-  }): Promise<void> => {
+  }): Promise<string | null> => {
     try {
       const supabase = (getSupabaseClient() as SupabaseClient<Database>);
       
-      const { data, error } = await supabase.rpc('end_student_class_enrolment', {
+      const { data, error } = await supabase.rpc('end_student_class_enrolment_with_undo', {
         p_student_id: params.studentId,
         p_class_id: params.classId,
         p_unenrolled_at: params.unenrolledAt.toISOString(),
-        p_staff_id: params.staffId,
         p_reason: isTiptapContentEmpty(params.reason) ? undefined : params.reason as Json,
       });
       if (error) throw error;
-      await processEnrolmentBilling(supabase, data ?? []);
+      if (!data || typeof data !== 'object' || Array.isArray(data)) {
+        throw new Error('The server did not return the unenrolment result.');
+      }
+      const adjustments = Array.isArray(data.adjustments)
+        ? data.adjustments.filter((id): id is string => typeof id === 'string')
+        : [];
+      await processEnrolmentBilling(supabase, adjustments);
+      return typeof data.undo_id === 'string' ? data.undo_id : null;
     } catch (error) {
       console.error('Error unenrolling student with reason:', error);
       throw error;
