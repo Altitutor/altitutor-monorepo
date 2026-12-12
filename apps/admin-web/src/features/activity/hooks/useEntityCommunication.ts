@@ -233,6 +233,7 @@ export function useEntityCommunicationMessages(
           "*, staff:created_by_staff_id(id,first_name,last_name), message_attachments(id,storage_url,filename,mime_type,size_bytes)",
         )
         .in("conversation_id", ids)
+        .is("hidden_from_thread_at", null)
         .order("created_at", { ascending: false })
         .order("id", { ascending: false })
         .range(pageParam, pageParam + 99);

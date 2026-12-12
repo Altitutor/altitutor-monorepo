@@ -20,8 +20,6 @@ beforeAll(() => {
   };
 });
 import type { SessionDetailsTab } from "@/features/sessions/components/SessionDetailsTab";
-import type { AddStudentToSessionModal } from "@/features/sessions/components/AddStudentToSessionModal";
-import type { AddStaffToSessionModal } from "@/features/sessions/components/AddStaffToSessionModal";
 import type { LogAbsenceDialog } from "@/features/sessions/components/absences/LogAbsenceDialog";
 import type { LogStaffAbsenceDialog } from "@/features/sessions/components/absences/LogStaffAbsenceDialog";
 import { act } from "@testing-library/react";
@@ -228,27 +226,21 @@ jest.mock("@/features/sessions/components/SessionDetailsTab", () => ({
           </button>
         )}
         {props.onAddStudentToSession && (
-          <button onClick={props.onAddStudentToSession}>Add student</button>
-        )}
-        {props.onAddStaffToSession && (
-          <button onClick={props.onAddStaffToSession}>Add staff</button>
-        )}
-        {props.onMeetingAddStudent && (
           <button
             onClick={() =>
-              void props.onMeetingAddStudent?.(mockPerson as Tables<"students">)
+              void props.onAddStudentToSession?.(mockPerson as Tables<"students">).catch(() => undefined)
             }
           >
-            Add meeting student
+            Add student
           </button>
         )}
-        {props.onMeetingAddStaff && (
+        {props.onAddStaffToSession && (
           <button
             onClick={() =>
-              void props.onMeetingAddStaff?.(mockPerson as Tables<"staff">)
+              void props.onAddStaffToSession?.(mockPerson as Tables<"staff">).catch(() => undefined)
             }
           >
-            Add meeting staff
+            Add staff
           </button>
         )}
         {props.onMeetingAddParent && (
@@ -264,30 +256,6 @@ jest.mock("@/features/sessions/components/SessionDetailsTab", () => ({
     );
   },
 }));
-jest.mock("@/features/sessions/components/AddStudentToSessionModal", () => ({
-  AddStudentToSessionModal: (
-    props: ComponentProps<typeof AddStudentToSessionModal>,
-  ) =>
-    props.isOpen ? (
-      <button
-        onClick={() => void props.onConfirm(mockPerson as Tables<"students">)}
-      >
-        Confirm student ({props.existingStudentIds.join(",")})
-      </button>
-    ) : null,
-}));
-jest.mock("@/features/sessions/components/AddStaffToSessionModal", () => ({
-  AddStaffToSessionModal: (
-    props: ComponentProps<typeof AddStaffToSessionModal>,
-  ) =>
-    props.isOpen ? (
-      <button
-        onClick={() => void props.onConfirm(mockPerson as Tables<"staff">)}
-      >
-        Confirm staff
-      </button>
-    ) : null,
-}));
 
 beforeEach(() => {
   mockAdminShiftId = null;
@@ -297,10 +265,10 @@ beforeEach(() => {
   mockHasTutorLog = false;
 });
 
-it("opens the class participant dialogs and saves confirmed students and staff", async () => {
+it("adds selected students and staff to the dated Class Session", async () => {
   await renderSuspending(<SessionDetailPage params={Promise.resolve({ id: "session" })} />);
+  expect(mockDetailsProps.existingStudentIds).toEqual(["existing-student"]);
   fireEvent.click(screen.getByText("Add student"));
-  fireEvent.click(screen.getByText("Confirm student (existing-student)"));
   await waitFor(() =>
     expect(mockAddStudent).toHaveBeenCalledWith({
       sessionId: "session",
@@ -313,7 +281,6 @@ it("opens the class participant dialogs and saves confirmed students and staff",
     ),
   );
   fireEvent.click(screen.getByText("Add staff"));
-  fireEvent.click(screen.getByText("Confirm staff"));
   await waitFor(() =>
     expect(mockAddStaff).toHaveBeenCalledWith({
       sessionId: "session",
@@ -322,6 +289,25 @@ it("opens the class participant dialogs and saves confirmed students and staff",
     }),
   );
   await waitFor(() => expect(mockRefresh).toHaveBeenCalledTimes(2));
+});
+
+it("reports a failed Session save and allows a retry", async () => {
+  mockAddStudent.mockRejectedValueOnce(new Error("Try again later."));
+  await renderSuspending(<SessionDetailPage params={Promise.resolve({ id: "session" })} />);
+  fireEvent.click(screen.getByText("Add student"));
+  await waitFor(() =>
+    expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({
+      title: "Failed to add student",
+      description: "Try again later.",
+    })),
+  );
+  expect(mockRefresh).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("Add student"));
+  await waitFor(() =>
+    expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ title: "Student added" })),
+  );
+  expect(mockAddStudent).toHaveBeenCalledTimes(2);
+  expect(mockRefresh).toHaveBeenCalledTimes(1);
 });
 
 it("restores meeting parents and adds all participant types with the check-in staff role", async () => {
@@ -334,13 +320,13 @@ it("restores meeting parents and adds all participant types with the check-in st
       sessionsParentsId: "sp",
     },
   ]);
-  fireEvent.click(screen.getByText("Add meeting student"));
+  fireEvent.click(screen.getByText("Add student"));
   await waitFor(() =>
     expect(mockToast).toHaveBeenCalledWith(
       expect.objectContaining({ title: "Student added" }),
     ),
   );
-  fireEvent.click(screen.getByText("Add meeting staff"));
+  fireEvent.click(screen.getByText("Add staff"));
   await waitFor(() =>
     expect(mockAddStaff).toHaveBeenCalledWith({
       sessionId: "session",
@@ -367,9 +353,9 @@ it("preserves staff-only admin meetings", async () => {
   mockType = "ADMIN_MEETING";
   await renderSuspending(<SessionDetailPage params={Promise.resolve({ id: "session" })} />);
   expect(mockDetailsProps.adminMeetingMode).toBe(true);
-  expect(screen.queryByText("Add meeting student")).not.toBeInTheDocument();
+  expect(screen.queryByText("Add student")).not.toBeInTheDocument();
   expect(screen.queryByText("Add parent")).not.toBeInTheDocument();
-  expect(screen.getByText("Add meeting staff")).toBeInTheDocument();
+  expect(screen.getByText("Add staff")).toBeInTheDocument();
 });
 
 it("does not offer class participant additions after a tutor log", async () => {

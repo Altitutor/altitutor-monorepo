@@ -81,6 +81,8 @@ export interface MessageSendData {
     body: string;
     conversation_id: string;
     scheduled_at: string | null;
+    staff_retry_provider: 'TWILIO' | 'IMESSAGE' | null;
+    staff_retry_sender_address: string | null;
     created_by_staff_id: string | null;
     to_number_e164: string;
   };
@@ -114,7 +116,7 @@ export async function loadMessageSendData(
   // Load message
   const { data: message, error: msgErr } = await supabase
     .from('messages')
-    .select('id, body, conversation_id, scheduled_at, to_number_e164, created_by_staff_id')
+    .select('id, body, conversation_id, scheduled_at, to_number_e164, created_by_staff_id, staff_retry_provider, staff_retry_sender_address')
     .eq('id', messageId)
     .maybeSingle();
   
@@ -165,6 +167,8 @@ export async function loadMessageSendData(
       body: message.body,
       conversation_id: message.conversation_id,
       scheduled_at: message.scheduled_at ?? null,
+      staff_retry_provider: message.staff_retry_provider ?? null,
+      staff_retry_sender_address: message.staff_retry_sender_address ?? null,
       created_by_staff_id: message.created_by_staff_id ?? null,
       to_number_e164: message.to_number_e164,
     },
@@ -197,6 +201,8 @@ export async function updateMessageStatus(
   status: 'FAILED' | 'SENT' | 'SENDING' | 'AMBIGUOUS',
   updates?: {
     message_sid?: string | null;
+    messaging_service_sid?: string | null;
+    twilio_reported_sender_address?: string | null;
     imessage_guid?: string | null;
     sent_at?: string;
     from_number_e164?: string | null;
@@ -212,6 +218,8 @@ export async function updateMessageStatus(
 
   if (updates) {
     if (updates.message_sid !== undefined) updateData.message_sid = updates.message_sid;
+    if (updates.messaging_service_sid !== undefined) updateData.messaging_service_sid = updates.messaging_service_sid;
+    if (updates.twilio_reported_sender_address !== undefined) updateData.twilio_reported_sender_address = updates.twilio_reported_sender_address;
     if (updates.imessage_guid !== undefined) updateData.imessage_guid = updates.imessage_guid;
     if (updates.sent_at !== undefined) updateData.sent_at = updates.sent_at;
     if (updates.from_number_e164 !== undefined) updateData.from_number_e164 = updates.from_number_e164;

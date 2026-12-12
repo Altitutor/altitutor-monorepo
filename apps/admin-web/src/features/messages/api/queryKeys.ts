@@ -19,6 +19,8 @@ export const messagesKeys = {
     [...messagesKeys.all, 'messages-for-contact', contactId] as const,
   messagesForContact: (contactId: string, ownedNumberId?: string | null) =>
     [...messagesKeys.messagesForContactBase(contactId), ownedNumberId ?? 'all'] as const,
+  retryPreview: (messageId: string) => [...messagesKeys.all, 'retry-preview', messageId] as const,
+  retainedMessage: (messageId?: string | null) => [...messagesKeys.all, 'retained-message', messageId] as const,
   lastInboundOwnedNumber: (contactId: string) =>
     [...messagesKeys.all, 'last-inbound-owned-number', contactId] as const,
   templates: () => [...messagesKeys.all, 'templates'] as const,
@@ -29,6 +31,12 @@ export const messagesKeys = {
   conversationForRelated: (relatedId: string, type: 'student' | 'staff' | 'parent') =>
     [...messagesKeys.all, 'conversation-for-related', relatedId, type] as const,
 };
+
+export function isFailureDetailQuery(key: readonly unknown[], messageIds: readonly string[]) {
+  return key[0] === messagesKeys.all[0]
+    && (key[1] === messagesKeys.retryPreview('')[1] || key[1] === messagesKeys.retainedMessage()[1])
+    && typeof key[2] === 'string' && messageIds.includes(key[2]);
+}
 
 
 
