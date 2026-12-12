@@ -14,7 +14,7 @@ import { useContextualChipHoverActions } from './chipHoverActions';
 import { openEntityReference } from '@/shared/utils/entityReference';
 import type { RecordMenuAction } from '@/shared/components/recordMenuActions';
 
-export function EntityReferencePreview({ type, id, fallbackTitle, embedded = false, onActivate, contextualActions, autoFocusSearch = false }: { type: string; id: string; fallbackTitle?: string; embedded?: boolean; onActivate?: () => void; contextualActions?: RecordMenuAction[]; autoFocusSearch?: boolean }) {
+export function EntityReferencePreview({ type, id, fallbackTitle, embedded = false, actionsOnly = false, onActivate, contextualActions, autoFocusSearch = false }: { type: string; id: string; fallbackTitle?: string; embedded?: boolean; actionsOnly?: boolean; onActivate?: () => void; contextualActions?: RecordMenuAction[]; autoFocusSearch?: boolean }) {
   const query = useQuery<ReferenceDetails>({
     queryKey: ["entity-reference", type, id],
     queryFn: async ({ signal }) => {
@@ -28,6 +28,24 @@ export function EntityReferencePreview({ type, id, fallbackTitle, embedded = fal
     staleTime: 30_000,
     retry: false,
   });
+  const actions = (
+<ActionSearchScope alwaysSearchable autoFocus={autoFocusSearch}>
+          <ReferenceActions
+            type={type}
+            id={id}
+            details={query.data}
+            fallbackTitle={fallbackTitle}
+            onActivate={onActivate}
+          />
+          {contextualActions?.length ? (
+            <ReferenceActionList
+              actions={contextualActions}
+              onActivate={onActivate}
+            />
+          ) : null}
+      </ActionSearchScope>
+  );
+  if (actionsOnly) return actions;
   const label =
     type === "workspace-file" ? "File" : type === "note"
       ? "Document"
@@ -95,21 +113,7 @@ export function EntityReferencePreview({ type, id, fallbackTitle, embedded = fal
         ) : null}
         </>
       )}
-      <div className="-mx-4 mt-3 border-t"><ActionSearchScope alwaysSearchable autoFocus={autoFocusSearch}>
-          <ReferenceActions
-            type={type}
-            id={id}
-            details={query.data}
-            fallbackTitle={fallbackTitle}
-            onActivate={onActivate}
-          />
-          {contextualActions?.length ? (
-            <ReferenceActionList
-              actions={contextualActions}
-              onActivate={onActivate}
-            />
-          ) : null}
-      </ActionSearchScope></div>
+      <div className="-mx-4 mt-3 border-t">{actions}</div>
     </div>
   );
 }
