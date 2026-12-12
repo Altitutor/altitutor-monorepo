@@ -46,8 +46,13 @@ export function formatAuthoredMail(html: string) {
       block.style.borderLeft = "4px solid #d1d5db";
       block.style.fontStyle = "italic";
     }
-    // A real line box survives in Sent and recipient clients without an editor BR.
-    if (block.matches("p:empty")) block.textContent = "\u00a0";
+    // The space gives empty paragraphs and legacy break-only paragraphs the
+    // same final line box in message HTML that TipTap supplies in the editor.
+    if (
+      block.matches("p") &&
+      (!block.lastChild || block.lastChild.nodeName === "BR")
+    )
+      block.append("\u00a0");
   }
   const formatted = template.innerHTML;
   return formatted === unformatted ? html : formatted;
@@ -55,7 +60,7 @@ export function formatAuthoredMail(html: string) {
 
 export function restoreAuthoredBlankParagraphs(html: string) {
   return html.replace(
-    /(<p\b[^>]*>)(?:&nbsp;|&#160;|&#xa0;|\u00a0)(<\/p>)/gi,
+    /(<p\b[^>]*>|<br\s*\/?\s*>)(?:&nbsp;|&#160;|&#xa0;|\u00a0)(<\/p>)/gi,
     "$1$2",
   );
 }

@@ -16,7 +16,7 @@ import {
 } from "../api/attachments";
 import { emailAttachmentKey, type EmailAttachment } from "../api/attachments";
 import { formatAuthoredMail } from "../authored-spacing";
-import { splitProviderHtml } from "../provider-history";
+import { splitProviderHtml, withoutRecoveredHistory } from "../provider-history";
 import {
   blankMailParagraph,
   hardBreakMailParagraph,
@@ -42,6 +42,7 @@ type Content = {
   cc: string;
   bcc: string;
 };
+type DraftRecovery = Content & { authoredBodyOnly?: boolean };
 export type RegisterDraftClose = (
   id: string,
   prepare: () => Promise<boolean>,
@@ -170,7 +171,8 @@ export function useEmailDraftEditor({
   const [blockedByConflict, setBlocked] = useState(false);
   const blocked = blockedByConflict || Boolean(disabledReason);
   const [sending, setSending] = useState(false);
-  const [recovery, setRecovery] = useState<Content | null>(null);
+  const [recovery, setRecovery] = useState<DraftRecovery | null>(null);
+  const [preserveRecoveredBody, setPreserveRecoveredBody] = useState(false);
   const editToken = useRef<string | null>(null);
   const busy = useRef(false);
   const idleWaiters = useRef<Array<() => void>>([]);
@@ -233,7 +235,7 @@ export function useEmailDraftEditor({
         try {
           localStorage.setItem(
             providerRecoveryKey,
-            JSON.stringify(current.current),
+            JSON.stringify({ ...current.current, authoredBodyOnly: authored }),
           );
           localStorage.removeItem(recoveryKey);
         } catch {
@@ -273,6 +275,7 @@ export function useEmailDraftEditor({
           subject: z.string(),
           bodyText: z.string(),
           bodyHtml: z.string().optional(),
+          authoredBodyOnly: z.boolean().optional(),
           to: z.string(),
           cc: z.string(),
           bcc: z.string(),
@@ -288,13 +291,16 @@ export function useEmailDraftEditor({
   useEffect(() => {
     if (!dirty) return;
     try {
-      localStorage.setItem(recoveryKey, JSON.stringify(content));
+      localStorage.setItem(
+        recoveryKey,
+        JSON.stringify({ ...content, authoredBodyOnly: authored && !preserveRecoveredBody }),
+      );
     } catch {
       /* Text remains available in this editor. */
     }
-  }, [content, dirty, recoveryKey]);
+  }, [authored, content, dirty, preserveRecoveredBody, recoveryKey]);
   function bodyHtmlForSave(snapshot: Content) {
-    if (!authored) return snapshot.bodyHtml;
+    if (!authored || preserveRecoveredBody) return snapshot.bodyHtml;
     return formatAuthoredMail(
       snapshot.bodyHtml ?? textHtml(snapshot.bodyText, blankParagraph),
     );
@@ -767,9 +773,21 @@ export function useEmailDraftEditor({
 
   function recoverText() {
     if (recovery) {
-      const recovered = draftBody(recovery.bodyHtml);
+      const { authoredBodyOnly, ...savedContent } = recovery;
+      const recovered = draftBody(savedContent.bodyHtml);
+      let bodyHtml = recovered.main ?? undefined;
       if (!providerHistory && recovered.history) setDraftBody(recovered);
-      setContent({ ...recovery, bodyHtml: recovered.main ?? undefined });
+      if (providerHistory && bodyHtml && !authoredBodyOnly && !recovered.history) {
+        const main = withoutRecoveredHistory(bodyHtml, providerHistory);
+        if (main === null) {
+          // The legacy editor did not keep a boundary. Preserve ambiguous text as saved.
+          setDraftBody({ main: bodyHtml, history: "" });
+          setPreserveRecoveredBody(true);
+        } else {
+          bodyHtml = main;
+        }
+      }
+      setContent({ ...savedContent, bodyHtml });
       setRecovery(null);
       setDirty(true);
     }
@@ -787,9 +805,10 @@ export function useEmailDraftEditor({
     version.current = conflict.changeKey ?? "";
     setMessage(conflict);
     lastSavedContent.current = null;
+    const source = draftBody(conflict.bodyHtml);
+    if (!keepText || !preserveRecoveredBody) setDraftBody(source);
     if (!keepText) {
-      const source = draftBody(conflict.bodyHtml);
-      setDraftBody(source);
+      setPreserveRecoveredBody(false);
       setContent({
         subject: conflict.subject,
         bodyText: conflict.bodyText,

@@ -51,7 +51,7 @@ it("saves the spacing of an older AdminWeb draft before sending it without edits
   const olderDraft: EmailMessage = {
     ...draft,
     draftMode: "reply",
-    bodyHtml: "<p>Original</p><p></p><p>After the gap</p>",
+    bodyHtml: "<p>Original<br></p><p></p><p><br></p><p>After the gap</p>",
   };
   const commands: Array<{
     action: string;
@@ -70,7 +70,8 @@ it("saves the spacing of an older AdminWeb draft before sending it without edits
     } as Response;
   });
   const { result } = renderHook(
-    () => useEmailDraftEditor({ draft: olderDraft, mailbox, onClose: () => {} }),
+    () =>
+      useEmailDraftEditor({ draft: olderDraft, mailbox, onClose: () => {} }),
     { wrapper },
   );
   expect(result.current.dirty).toBe(false);
@@ -81,6 +82,8 @@ it("saves the spacing of an older AdminWeb draft before sending it without edits
   expect(commands.map((command) => command.action)).toEqual(["save", "send"]);
   expect(commands[0].content?.bodyHtml).toMatch(/line-height:\s*24px/);
   expect(commands[0].content?.bodyHtml).toContain("&nbsp;");
+  expect(commands[0].content?.bodyHtml).toContain("Original<br>&nbsp;");
+  expect(commands[0].content?.bodyHtml).toMatch(/><br>&nbsp;<\/p>/);
   expect(commands[1].changeKey).toBe("v2");
 });
 
@@ -128,7 +131,8 @@ it.each([undefined, "forward"] as const)(
 );
 
 it("keeps provider history intact through an authored reply edit, reopen and send", async () => {
-  const history = '<div id="divRplyFwdMsg"><p style="margin: 12px">History</p></div>';
+  const history =
+    '<div id="divRplyFwdMsg"><p style="margin: 12px">History</p></div>';
   const olderReply: EmailMessage = {
     ...draft,
     draftMode: "reply",
@@ -154,7 +158,8 @@ it("keeps provider history intact through an authored reply edit, reopen and sen
     } as Response;
   });
   const reply = renderHook(
-    () => useEmailDraftEditor({ draft: olderReply, mailbox, onClose: () => {} }),
+    () =>
+      useEmailDraftEditor({ draft: olderReply, mailbox, onClose: () => {} }),
     { wrapper },
   );
   expect(reply.result.current.content.bodyHtml).toBe("<p>Original</p>");
@@ -185,51 +190,106 @@ it("keeps provider history intact through an authored reply edit, reopen and sen
   expect(saved.bodyHtml?.endsWith(history)).toBe(true);
 });
 
-it("does not repeat provider history when recovering a draft saved before the spacing change", async () => {
-  const history = '<blockquote type="cite"><p>Previous message</p></blockquote>';
+it.each(["marked", "flattened"] as const)(
+  "does not repeat %s provider history when recovering an older draft",
+  async (representation) => {
+    const history =
+      '<blockquote type="cite"><p>Previous message</p></blockquote>';
+    const reply: EmailMessage = {
+      ...draft,
+      draftMode: "reply",
+      bodyHtml: "<p>Original</p>" + history,
+    };
+    localStorage.setItem(
+      "email-draft-recovery:staff:provider-draft",
+      JSON.stringify({
+        subject: "Recovered subject",
+        bodyHtml:
+          representation === "marked"
+            ? reply.bodyHtml
+            : "<p>Updated</p><p>Previous message</p>",
+        bodyText: "Original",
+        to: "parent@example.test",
+        cc: "",
+        bcc: "",
+      }),
+    );
+    let savedHtml: string | undefined;
+    global.fetch = jest.fn(async (_url, init) => {
+      const command = JSON.parse(String(init?.body)) as {
+        content: { bodyHtml: string };
+      };
+      savedHtml = command.content.bodyHtml;
+      return {
+        ok: true,
+        json: async () => ({
+          state: "saved",
+          message: { ...reply, bodyHtml: savedHtml, changeKey: "v2" },
+        }),
+      } as Response;
+    });
+    const { result } = renderHook(
+      () => useEmailDraftEditor({ draft: reply, mailbox, onClose: () => {} }),
+      { wrapper },
+    );
+    expect(result.current.recovery).not.toBeNull();
+    act(() => result.current.recoverText());
+    await act(async () => {
+      expect(await result.current.save()).toBe(true);
+    });
+    expect(savedHtml?.split(history)).toEqual([
+      expect.stringMatching(/line-height:\s*24px/),
+      "",
+    ]);
+  },
+);
+
+it("keeps local text with the newer provider history after a draft conflict", async () => {
+  const oldHistory = '<blockquote type="cite"><p>Old history</p></blockquote>';
+  const newHistory =
+    '<blockquote type="cite"><p>Updated history</p></blockquote>';
   const reply: EmailMessage = {
     ...draft,
     draftMode: "reply",
-    bodyHtml: "<p>Original</p>" + history,
+    bodyHtml: "<p>Original</p>" + oldHistory,
   };
-  localStorage.setItem(
-    "email-draft-recovery:staff:provider-draft",
-    JSON.stringify({
-      subject: "Recovered subject",
-      bodyHtml: reply.bodyHtml,
-      bodyText: "Original",
-      to: "parent@example.test",
-      cc: "",
-      bcc: "",
-    }),
-  );
-  let savedHtml: string | undefined;
+  const commands: Array<{ bodyHtml: string; expectedChangeKey: string }> = [];
   global.fetch = jest.fn(async (_url, init) => {
-    const command = JSON.parse(String(init?.body)) as {
-      content: { bodyHtml: string };
+    const { content } = JSON.parse(String(init?.body)) as {
+      content: (typeof commands)[number];
     };
-    savedHtml = command.content.bodyHtml;
+    commands.push(content);
     return {
       ok: true,
-      json: async () => ({
-        state: "saved",
-        message: { ...reply, bodyHtml: savedHtml, changeKey: "v2" },
-      }),
+      json: async () =>
+        commands.length === 1
+          ? {
+              state: "conflict",
+              message: {
+                ...reply,
+                changeKey: "v2",
+                bodyHtml: "<p>Edited in Outlook</p>" + newHistory,
+              },
+            }
+          : { state: "saved", message: { ...reply, changeKey: "v3" } },
     } as Response;
   });
   const { result } = renderHook(
     () => useEmailDraftEditor({ draft: reply, mailbox, onClose: () => {} }),
     { wrapper },
   );
-  expect(result.current.recovery).not.toBeNull();
-  act(() => result.current.recoverText());
+  act(() => result.current.patch({ bodyHtml: "<p>Keep my text</p>" }));
+  await act(async () => {
+    expect(await result.current.save()).toBe(false);
+  });
+  act(() => result.current.chooseVersion(true));
   await act(async () => {
     expect(await result.current.save()).toBe(true);
   });
-  expect(savedHtml?.split(history)).toEqual([
-    expect.stringMatching(/line-height:\s*24px/),
-    "",
-  ]);
+  expect(commands[1].expectedChangeKey).toBe("v2");
+  expect(commands[1].bodyHtml).toContain("Keep my text");
+  expect(commands[1].bodyHtml.endsWith(newHistory)).toBe(true);
+  expect(commands[1].bodyHtml).not.toContain(oldHistory);
 });
 
 it("preserves editable text and blocks a repeat submission after an uncertain send", async () => {
