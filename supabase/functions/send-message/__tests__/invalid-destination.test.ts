@@ -233,6 +233,9 @@ function fixture(
       rows = allRows.filter(matches);
       rows.forEach((row) => {
         Object.assign(row, patch);
+        if (table === "messages" && patch.status === "SENDING" && row.fixture_stale_meeting_invitation) {
+          row.status = "CANCELED";
+        }
         // External database boundary implements the separately tested status trigger.
         if (table === "messages" && patch.error_code === 21211) {
           for (
@@ -504,6 +507,12 @@ Deno.test("scheduled text is held until due and repeated sends claim it once", a
     assertEquals(results.map((response) => response.status), [200, 200]);
     assertEquals(providerAttempts, [1, 0]);
     assertEquals(db.messages[0].status, "SENDING");
+
+    db.messages[0].status = "SCHEDULED";
+    db.messages[0].fixture_stale_meeting_invitation = true;
+    assertEquals((await send()).status, 200);
+    assertEquals(db.messages[0].status, "CANCELED");
+    assertEquals(providerAttempts, [1, 0]);
   } finally {
     Deno.env.delete("SCHEDULED_TEXT_DISPATCH_SECRET");
     globalThis.fetch = fetchBefore;

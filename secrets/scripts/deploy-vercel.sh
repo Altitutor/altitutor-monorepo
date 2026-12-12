@@ -333,8 +333,9 @@ while IFS='=' read -r key value; do
     elif [[ "$key" == "CRON_SECRET" ]]; then
         deploy_ucat_web_server_config "$key" "$value" "preview"
         deploy_tutor_web_server_secret "$key" "$value" "preview"
-    # Daily is server-only and used by the two interview portals.
+    # Daily is server-only for manual meetings and interviews.
     elif [[ "$key" == "DAILY_API_KEY" ]]; then
+        deploy_vercel_secret "$key" "$value" "$VERCEL_ADMIN_PROJECT" "preview"
         deploy_vercel_secret "$key" "$value" "$VERCEL_TUTOR_PROJECT" "preview"
         deploy_vercel_secret "$key" "$value" "$VERCEL_STUDENT_PROJECT" "preview"
     # Deploy server-side secrets needed for API routes
@@ -416,8 +417,9 @@ while IFS='=' read -r key value; do
     elif [[ "$key" == "CRON_SECRET" ]]; then
         deploy_ucat_web_server_config "$key" "$value" "production"
         deploy_tutor_web_server_secret "$key" "$value" "production"
-    # Daily is server-only and used by the two interview portals.
+    # Daily is server-only for manual meetings and interviews.
     elif [[ "$key" == "DAILY_API_KEY" ]]; then
+        deploy_vercel_secret "$key" "$value" "$VERCEL_ADMIN_PROJECT" "production"
         deploy_vercel_secret "$key" "$value" "$VERCEL_TUTOR_PROJECT" "production"
         deploy_vercel_secret "$key" "$value" "$VERCEL_STUDENT_PROJECT" "production"
     # Deploy server-side secrets needed for API routes

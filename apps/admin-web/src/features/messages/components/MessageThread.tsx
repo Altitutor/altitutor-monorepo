@@ -1276,8 +1276,11 @@ export function MessageThread({
                         )}
                         {direction === "OUTBOUND" && !m.is_reaction && (
                           m.status === "FAILED" || m.status === "UNDELIVERED" || canReviewSmsFallback
-                        ) && <FailedMessageActions key={m.id} messageId={m.id} />}
+                        ) && (m.manual_meeting_invitation_id
+                          ? <span className="text-xs text-muted-foreground">Retry delivery from the meeting.</span>
+                          : <FailedMessageActions key={m.id} messageId={m.id} />)}
                         {direction === 'OUTBOUND' && m.error_code === 21211 && !m.created_by_staff_id &&
+                          !m.manual_meeting_invitation_id &&
                           (m.status === 'FAILED' || m.status === 'UNDELIVERED') && (
                           <Button type="button" variant="ghost" size="sm" className="h-6 px-1.5 text-[10px]"
                             onClick={() => setRecoveryMessageId(m.id)}>Review failed message</Button>

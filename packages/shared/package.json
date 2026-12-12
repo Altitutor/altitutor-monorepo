@@ -29,6 +29,10 @@
       "types": "./dist/interviews/server/index.d.ts",
       "default": "./dist/interviews/server/index.js"
     },
+    "./manual-meetings/server": {
+      "types": "./dist/manual-meetings/server.d.ts",
+      "default": "./dist/manual-meetings/server.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"

@@ -77,7 +77,7 @@ export class DailyInterviewProvider {
     actorId: string,
     name: string,
     expires: number,
-    permissions: { canSend: boolean; canReceive: boolean },
+    permissions: { canSend: boolean; canReceive: boolean; ejectAtExpiration?: boolean },
   ): Promise<string> {
     const result = await this.request("/meeting-tokens", "POST", {
       properties: {
@@ -86,7 +86,7 @@ export class DailyInterviewProvider {
         user_name: name,
         is_owner: false,
         exp: expires,
-        eject_at_token_exp: true,
+        eject_at_token_exp: permissions.ejectAtExpiration ?? true,
         enable_screenshare: false,
         enable_recording_ui: false,
         permissions: {

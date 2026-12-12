@@ -44,6 +44,7 @@ interface FixtureOptions {
   revoked?: boolean;
   completed?: boolean;
   absentSecondStudent?: boolean;
+  managed?: boolean;
 }
 
 function fixtureClient({
@@ -52,6 +53,7 @@ function fixtureClient({
   revoked = false,
   completed = false,
   absentSecondStudent = false,
+  managed = false,
 }: FixtureOptions = {}) {
   const rows = students.slice(0, count).map(student => ({ ...student, deleted_at: retired ? '2026-01-01T00:00:00Z' : null }));
   return createClient<Database>(
@@ -88,6 +90,7 @@ function fixtureClient({
                 ? "2000-01-01T05:30:00Z"
                 : "2099-01-01T05:30:00Z",
               subject_id: null,
+              manual_meetings: managed ? { session_id: sessionId } : null,
             };
           } else if (url.pathname.endsWith("/students_subjects")) body = [];
           else if (url.pathname.endsWith("/students")) {
@@ -153,6 +156,12 @@ describe("public booking lookup with multiple students", () => {
     const response = await load({}, "synthetic-booking-token");
     expect(response.status).toBe(200);
     expect((await response.json()).students).toHaveLength(2);
+  });
+
+  it.each([sessionId, 'synthetic-booking-token'])('denies the legacy route for a lifecycle-managed Trial booking (%s)', async (identifier) => {
+    const response = await load({ managed: true }, identifier);
+    expect(response.status).toBe(404);
+    expect(await response.text()).not.toContain('first@example.test');
   });
 
   it("does not include a student marked absent", async () => {

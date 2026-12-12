@@ -92,11 +92,11 @@ export async function loadPublicBookingSession(
     : 'booking_public_token';
   const { data: session, error: sessionError } = await supabase
     .from('sessions')
-    .select('id, start_at, end_at, type, status, subject_id')
+    .select('id, start_at, end_at, type, status, subject_id, manual_meetings(session_id)')
     .eq(identifierColumn, publicIdentifier)
     .single();
 
-  if (sessionError || !session || !isPublicBookingSessionType(session.type)) {
+  if (sessionError || !session || session.manual_meetings || !isPublicBookingSessionType(session.type)) {
     return null;
   }
 

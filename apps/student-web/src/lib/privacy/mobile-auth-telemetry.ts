@@ -1,7 +1,7 @@
-// Auth bridge URLs can also appear inside encoded login return URLs.
-// Never send these URLs, tickets, or related request bodies to telemetry.
-const MOBILE_AUTH_PATH =
+// Capability URLs can appear inside encoded URLs and request payloads.
+const PRIVATE_AUTH_PATH =
   /\/(?:mobile-auth|mobile-browser)(?=[/?#\s"'&]|$)|\/api\/auth\/(?:native|browser)\/(?:ticket|exchange)(?=[/?#\s"'&]|$)/;
+const MANUAL_MEETING_CAPABILITY = /\bm_[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])|\/api\/manual-meetings\/guest(?=[/?#\s"'&]|$)/;
 
 export function containsMobileAuthData(value: unknown): boolean {
   const visited = new WeakSet<object>();
@@ -9,7 +9,7 @@ export function containsMobileAuthData(value: unknown): boolean {
     if (typeof item === "string") {
       let decoded = item;
       for (let depth = 0; depth < 5; depth++) {
-        if (MOBILE_AUTH_PATH.test(decoded)) return true;
+        if (PRIVATE_AUTH_PATH.test(decoded) || MANUAL_MEETING_CAPABILITY.test(decoded)) return true;
         try {
           const next = decodeURIComponent(decoded);
           if (next === decoded) break;
