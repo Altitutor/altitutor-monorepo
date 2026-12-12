@@ -40,6 +40,7 @@ import {
   signatureHtml,
 } from "./EmailBodyEditor";
 import { EmailIconButton } from "./EmailIconButton";
+import { EmailQuotedHistory } from "./EmailMessageBody";
 import { EmailRecipients } from "./EmailRecipients";
 import { type EmailMessage, type MailboxData } from "../types";
 import {
@@ -107,6 +108,7 @@ export function EmailComposer({
   const [scheduledAt, setScheduledAt] = useState<string | null>(null);
   const [draggingFiles, setDraggingFiles] = useState(false);
   const upload = useRef<HTMLInputElement>(null);
+  const bodyEdited = useRef(false);
   const editorState = useEmailDraftEditor({
     draft,
     mailbox,
@@ -123,6 +125,9 @@ export function EmailComposer({
     registerForClose,
   });
   const {
+    authored,
+    blankParagraph,
+    providerHistory,
     content,
     patch,
     message,
@@ -180,12 +185,22 @@ export function EmailComposer({
     quickReplyThread && !editedReply.trim() ? baseReply : null;
   function insertQuickReply() {
     if (!suggestedReply || blocked || editedReply.trim()) return;
+    const existingHtml =
+      content.bodyHtml ?? textHtml(content.bodyText, blankParagraph);
+    const signatureOnlyHtml = signature
+      ? blankParagraph.repeat(2) + signatureHtml(signature, blankParagraph)
+      : "";
+    const afterSuggestion =
+      authored &&
+      signature &&
+      !bodyEdited.current &&
+      existingHtml === signatureOnlyHtml
+        ? existingHtml.slice(blankParagraph.length)
+        : existingHtml;
     setEditedReply(suggestedReply);
     patch({
       bodyText: `${suggestedReply}\n\n${content.bodyText}`,
-      bodyHtml:
-        textHtml(suggestedReply) +
-        (content.bodyHtml ?? textHtml(content.bodyText)),
+      bodyHtml: textHtml(suggestedReply, blankParagraph) + afterSuggestion,
     });
     richEditor?.commands.focus("start");
   }
@@ -207,7 +222,7 @@ export function EmailComposer({
                       if (template)
                         patch({
                           bodyText: template.body_text,
-                          bodyHtml: `${signatureHtml(template.body_text)}${signature ? `<p><br></p>${signatureHtml(signature)}` : ""}`,
+                          bodyHtml: `${signatureHtml(template.body_text, blankParagraph)}${signature ? blankParagraph + signatureHtml(signature, blankParagraph) : ""}`,
                           ...(template.subject &&
                           (message.draftMode === "new" ||
                             !content.subject.trim())
@@ -430,9 +445,11 @@ export function EmailComposer({
           }}
         >
           <EmailBodyEditor
-            html={content.bodyHtml ?? textHtml(content.bodyText)}
+            authored={authored}
+            html={content.bodyHtml ?? textHtml(content.bodyText, blankParagraph)}
             disabled={blocked}
             onChange={(body) => {
+              bodyEdited.current = true;
               if (quickReplyThread) {
                 const text = body.bodyText;
                 const boundary = signature ? text.indexOf(signature) : -1;
@@ -445,6 +462,9 @@ export function EmailComposer({
             onEditorReady={setRichEditor}
           />
         </div>
+        {providerHistory && (
+          <EmailQuotedHistory key={providerHistory} history={providerHistory} html />
+        )}
       </div>
       {creationError && (
         <p role="alert" className="text-xs text-destructive">
