@@ -47,6 +47,28 @@ describe('resolveQuickFilterPlaceholders', () => {
     expect(result.to?.[0]).toBe('2024-01-21'); // Sunday
   });
 
+  it('recomputes saved relative bounds when the Adelaide calendar date changes', () => {
+    const marker = { token: '$TODAY-3$', fromKey: 'start', toKey: 'end', operator: 'between' };
+    const saved = resolveQuickFilterPlaceholders({ date__relative: [marker] });
+    expect(saved).toEqual({ date__relative: [marker], start: ['2024-01-12'], end: ['2024-01-12'] });
+
+    jest.setSystemTime(new Date('2024-01-21T14:00:00Z'));
+    expect(resolveQuickFilterPlaceholders(saved)).toEqual({
+      date__relative: [marker], start: ['2024-01-19'], end: ['2024-01-19'],
+    });
+    expect(resolveQuickFilterPlaceholders({
+      start: ['$MONDAY_THIS_WEEK$'], end: ['$SUNDAY_THIS_WEEK$'], offset: ['$TODAY+2$'],
+    })).toEqual({ start: ['2024-01-22'], end: ['2024-01-28'], offset: ['2024-01-24'] });
+  });
+
+  it('uses the selected calendar timezone for relative days', () => {
+    jest.setSystemTime(new Date('2024-01-21T14:00:00Z'));
+    const config = { date__relative: [{ token: '$TODAY$', fromKey: 'from', toKey: 'to', operator: 'between' }] };
+    expect(resolveQuickFilterPlaceholders(config, undefined, 'America/Los_Angeles')).toMatchObject({
+      from: ['2024-01-21'], to: ['2024-01-21'],
+    });
+  });
+
   it('passes through non-placeholder strings', () => {
     const config = { status: ['ACTIVE', 'INACTIVE'] };
     expect(resolveQuickFilterPlaceholders(config)).toEqual(config);

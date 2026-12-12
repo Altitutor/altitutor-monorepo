@@ -258,6 +258,7 @@ export function SessionsTable({
     return [builtIn("calendar", "Calendar", settings), ...savedViews];
   }, [savedViews, toolbarView, defaultSort, defaultVisibleColumns, studentId, staffId, parentId]);
 
+  const { timezone } = useCalendarTimezones(renderMode === "calendar");
   const {
     state,
     setSearch,
@@ -269,6 +270,7 @@ export function SessionsTable({
     applyQuickFilter,
     resetFilters,
   } = useDataTable({
+    dateFilterTimezone: timezone,
     defaultFilters,
     defaultSort,
     defaultVisibleColumns,
@@ -292,7 +294,6 @@ export function SessionsTable({
   };
   const calendarFrom = String(state.filters.from?.[0] ?? "");
   const calendarTo = String(state.filters.to?.[0] ?? "");
-  const { timezone } = useCalendarTimezones(renderMode === "calendar");
   const calendarTimezone = renderMode === "calendar" ? timezone : undefined;
   const queryRangeStart =
     renderMode === "calendar"
@@ -530,6 +531,7 @@ export function SessionsTable({
     },
     state.search,
     { studentId, staffId, parentId, classId, adminShiftId },
+    calendarTimezone,
   );
   const combinedEntries = [
     ...filteredSessions.map((session) => ({
@@ -633,6 +635,7 @@ export function SessionsTable({
           className={cn("flex flex-col gap-2", fillHeight && "shrink-0 pt-1.5")}
         >
           <DataTableToolbar
+            dateFilterTimezone={timezone}
             state={state}
             view={toolbarView}
             onSearchChange={setSearch}
@@ -655,8 +658,8 @@ export function SessionsTable({
                       key={days}
                       type="button"
                       size="sm"
-                      variant={calendarDays(filters) === days ? "secondary" : "outline"}
-                      className="h-7 rounded-full px-2.5 text-xs"
+                      variant="outline"
+                      className="h-7 rounded-full px-2.5 text-xs aria-pressed:bg-muted aria-pressed:text-foreground"
                       aria-pressed={calendarDays(filters) === days}
                       onClick={() => {
                         const next = { ...filters };
