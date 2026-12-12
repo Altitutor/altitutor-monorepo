@@ -212,7 +212,7 @@ it("allows confirmation despite an availability warning and keeps messaging opti
     ),
   );
   expect(await screen.findByText("Check-in booked successfully")).toBeVisible();
-  expect(await screen.findByRole('button', { name: 'Send text', exact: true })).toBeVisible();
+  expect(await screen.findByRole('button', { name: /^Send text$/ })).toBeVisible();
   expect(fetch).not.toHaveBeenCalledWith('/api/sessions/manual-meeting/created-meeting', expect.objectContaining({ method: 'POST' }));
   expect(onCreated).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Done" }));
