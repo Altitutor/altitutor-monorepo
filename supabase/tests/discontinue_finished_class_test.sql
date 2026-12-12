@@ -1,9 +1,12 @@
 BEGIN;
-SELECT plan(9);
+SELECT plan(17);
 
 INSERT INTO public.students (id, first_name, last_name, status) VALUES
   ('f5290000-0000-4000-8000-000000000011', 'Alex', 'Class Closeout', 'ACTIVE'),
   ('f5290000-0000-4000-8000-000000000012', 'Robin', 'Class Closeout', 'ACTIVE');
+
+UPDATE public.students SET active_at = '2026-01-20T00:00:00Z'
+WHERE id = 'f5290000-0000-4000-8000-000000000011';
 
 INSERT INTO public.classes
   (id, subject_id, status, session_start_date, session_end_date, day_of_week, start_time, end_time)
@@ -53,8 +56,9 @@ RESET ROLE;
 UPDATE public.sessions SET status = 'INACTIVE' WHERE id = 'f5290000-0000-4000-8000-000000000032';
 SET LOCAL ROLE authenticated;
 
-SELECT is(public.discontinue_student('f5290000-0000-4000-8000-000000000011',
-  '00000000-0000-0000-0000-000000000001')->>'success', 'true',
+CREATE TEMP TABLE closeout_result AS SELECT public.discontinue_student('f5290000-0000-4000-8000-000000000011',
+  '00000000-0000-0000-0000-000000000001') AS result;
+SELECT is((SELECT result->>'success' FROM closeout_result), 'true',
   'a student with only a finished class can be discontinued');
 SELECT is((SELECT status::text FROM public.students WHERE id = 'f5290000-0000-4000-8000-000000000011'),
   'DISCONTINUED', 'closeout uses the existing in-person relationship status');
@@ -80,6 +84,30 @@ SELECT throws_ok(
   'the ordinary booking operation rejects future sessions for a discontinued relationship'
 );
 
+SELECT lives_ok($$SELECT public.undo_student_discontinuation((SELECT (result->>'undo_id')::uuid FROM closeout_result))$$,
+  'the same staff member can undo their exact closeout');
+SELECT is((SELECT status FROM public.students WHERE id = 'f5290000-0000-4000-8000-000000000011'),
+  'ACTIVE', 'undo restores the previous status');
+SELECT ok(EXISTS (SELECT 1 FROM public.classes_students WHERE student_id = 'f5290000-0000-4000-8000-000000000011'
+  AND unenrolled_at IS NULL AND unenrolled_by IS NULL), 'undo restores the original finished class enrolment');
+SELECT is((SELECT active_at FROM public.students WHERE id = 'f5290000-0000-4000-8000-000000000011'),
+  '2026-01-20T00:00:00Z'::timestamptz, 'undo preserves the original activation timestamp');
+SELECT ok((SELECT discontinued_at IS NULL AND discontinued_by IS NULL FROM public.students
+  WHERE id = 'f5290000-0000-4000-8000-000000000011'), 'undo removes the accidental discontinuation from reporting');
+CREATE TEMP TABLE scheduled_enrolment AS
+SELECT public.enroll_student_in_class(
+  'f5290000-0000-4000-8000-000000000022',
+  'f5290000-0000-4000-8000-000000000011',
+  now() + interval '2 days',
+  '00000000-0000-0000-0000-000000000001'
+) AS id;
+SELECT lives_ok($$SELECT public.undo_new_scheduled_class_enrolment(id) FROM scheduled_enrolment$$,
+  'the staff member can undo the exact scheduled enrolment before the first lesson');
+SELECT ok(NOT EXISTS (SELECT 1 FROM public.classes_students WHERE id = (SELECT id FROM scheduled_enrolment)),
+  'undo removes the scheduled enrolment');
 RESET ROLE;
+SELECT ok(NOT EXISTS (SELECT 1 FROM public.domain_events
+  WHERE event_name = 'student.reactivated' AND subject_id = 'f5290000-0000-4000-8000-000000000011'),
+  'undo does not fire real reactivation automations');
 SELECT * FROM finish();
 ROLLBACK;

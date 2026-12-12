@@ -1,5 +1,11 @@
 "use client";
-import { forwardRef, useEffect, useRef, useState } from "react";
+import {
+  forwardRef,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import type { Editor } from "@tiptap/core";
 import {
   RichTextEditor,
@@ -19,14 +25,31 @@ import {
   Link,
 } from "lucide-react";
 import { AdminDialogShell } from "@/shared/components/dialog-shell";
+import {
+  authoredMailSpacing,
+  restoreAuthoredBlankParagraphs,
+} from "../authored-spacing";
 import { EmailIconButton } from "./EmailIconButton";
+import styles from "./email-body-editor.module.css";
+
+const spacingVariables = {
+  "--mail-font-size": authoredMailSpacing.fontSize,
+  "--mail-line-height": authoredMailSpacing.lineHeight,
+  "--mail-block-gap": authoredMailSpacing.blockGap,
+  "--mail-list-indent": authoredMailSpacing.listIndent,
+  "--mail-quote-indent": authoredMailSpacing.quoteIndent,
+} as CSSProperties;
+
 // TipTap whitelists the document schema; these otherwise-supported embedded
 // resources must also be blocked before parsing provider HTML or pasted mail.
-function editorHtml(html: string) {
-  return html.replace(
+function editorHtml(html: string, authored = false) {
+  const withoutResources = html.replace(
     /<(?:img|iframe|object|embed|video|audio|source|link)\b[^>]*>/gi,
     "",
   );
+  return authored
+    ? restoreAuthoredBlankParagraphs(withoutResources)
+    : withoutResources;
 }
 export { textHtml, signatureHtml } from "../draft-content";
 export function EmailFormatting({
@@ -133,24 +156,29 @@ export const EmailBodyEditor = forwardRef<
   {
     html: string;
     disabled: boolean;
+    authored?: boolean;
     onChange: (value: { bodyText: string; bodyHtml: string }) => void;
     onEditorReady?: (editor: Editor) => void;
   }
->(function EmailBodyEditor({ html, disabled, onChange, onEditorReady }, ref) {
+>(function EmailBodyEditor(
+  { html, disabled, authored, onChange, onEditorReady },
+  ref,
+) {
   const editor = useRef<Editor | null>(null);
   const [document, setDocument] = useState<JSONContent | string>(() =>
-    editorHtml(html),
+    editorHtml(html, authored),
   );
   const emittedHtml = useRef(html);
   useEffect(() => {
     if (html !== emittedHtml.current) {
       emittedHtml.current = html;
-      setDocument(editorHtml(html));
+      setDocument(editorHtml(html, authored));
     }
-  }, [html]);
+  }, [html, authored]);
   return (
     <div
-      className="min-h-40 text-sm [&_.tiptap]:min-h-40 [&_.tiptap]:border-0 [&_.tiptap]:p-0 [&_.tiptap]:outline-none"
+      className={`min-h-40 text-sm [&_.tiptap]:min-h-40 [&_.tiptap]:border-0 [&_.tiptap]:p-0 [&_.tiptap]:outline-none ${authored ? styles.authored : ""}`}
+      style={authored ? spacingVariables : undefined}
       aria-label="Email body editor"
       onPasteCapture={(event) => {
         const pastedHtml = event.clipboardData.getData("text/html");

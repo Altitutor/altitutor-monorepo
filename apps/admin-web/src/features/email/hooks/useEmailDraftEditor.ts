@@ -1,5 +1,10 @@
 "use client";
-import { useEffect, useRef, useState, type MutableRefObject } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type MutableRefObject,
+} from "react";
 import { z } from "zod";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -10,9 +15,21 @@ import {
   EmailAttachmentUploadError,
 } from "../api/attachments";
 import { emailAttachmentKey, type EmailAttachment } from "../api/attachments";
-import { textHtml, signatureHtml } from "../draft-content";
+import {
+  formatAuthoredMail,
+  preserveRecoveredMail,
+  readPreservedMail,
+} from "../authored-spacing";
+import { joinProviderHtml, splitProviderHtml } from "../provider-history";
+import {
+  blankMailParagraph,
+  hardBreakMailParagraph,
+  signatureHtml,
+  textHtml,
+} from "../draft-content";
 import {
   draftResponseSchema,
+  draftContentSchema,
   type EmailMessage,
   type MailboxData,
   type EmailCommand,
@@ -30,6 +47,7 @@ type Content = {
   cc: string;
   bcc: string;
 };
+type DraftRecovery = Content & { authoredBodyOnly?: boolean };
 export type RegisterDraftClose = (
   id: string,
   prepare: () => Promise<boolean>,
@@ -104,6 +122,30 @@ export function useEmailDraftEditor({
   >(null);
   const [saveRevision, setSaveRevision] = useState(0);
   const [message, setMessage] = useState(draft);
+  const authored =
+    draft.draftMode === "new" ||
+    draft.draftMode === "reply" ||
+    draft.draftMode === "replyAll";
+  function draftBody(bodyHtml?: string | null) {
+    const recovered =
+      authored && bodyHtml ? readPreservedMail(bodyHtml) : undefined;
+    if (recovered !== undefined)
+      return {
+        main: recovered,
+        history: "",
+        wrapperDepth: 0,
+        originalHtml: bodyHtml,
+        preserve: true,
+      };
+    return authored && bodyHtml
+      ? { ...splitProviderHtml(bodyHtml, true), originalHtml: bodyHtml, preserve: false }
+      : { main: bodyHtml, history: "", wrapperDepth: 0, originalHtml: bodyHtml, preserve: false };
+  }
+  // Keep recognized provider history out of TipTap, which can flatten its marker.
+  const [sourceBody, setDraftBody] = useState(() => draftBody(draft.bodyHtml));
+  const { main: initialHtml, history: providerHistory, originalHtml } = sourceBody;
+  const blankParagraph = authored ? blankMailParagraph : hardBreakMailParagraph;
+  const lastSavedContent = useRef<Content | null>(null);
   const [content, setContent] = useState<Content>(() => ({
     subject: initialContent?.subject ?? draft.subject,
     bodyText:
@@ -113,11 +155,17 @@ export function useEmailDraftEditor({
           ? `\n\n${signature}${draft.bodyText ? `\n\n${draft.bodyText}` : ""}`
           : draft.bodyText),
     bodyHtml: initialContent
-      ? textHtml(initialContent.bodyText)
-      : (acceptedReply ? textHtml(acceptedReply) : "") +
+      ? textHtml(initialContent.bodyText, blankParagraph)
+      : (acceptedReply ? textHtml(acceptedReply, blankParagraph) : "") +
         (signature
-          ? `<p><br></p>${signatureHtml(signature)}${draft.bodyHtml ?? textHtml(draft.bodyText)}`
-          : (draft.bodyHtml ?? textHtml(draft.bodyText))),
+          ? (authored && !acceptedReply ? blankParagraph : "") +
+            blankParagraph +
+            signatureHtml(signature, blankParagraph) +
+            (initialHtml ??
+              (authored && !draft.bodyText
+                ? ""
+                : textHtml(draft.bodyText, blankParagraph)))
+          : (initialHtml ?? textHtml(draft.bodyText, blankParagraph))),
     to: (initialContent?.to ?? draft.to).join(", "),
     cc: draft.cc.join(", "),
     bcc: draft.bcc.join(", "),
@@ -137,7 +185,10 @@ export function useEmailDraftEditor({
   const [blockedByConflict, setBlocked] = useState(false);
   const blocked = blockedByConflict || Boolean(disabledReason);
   const [sending, setSending] = useState(false);
-  const [recovery, setRecovery] = useState<Content | null>(null);
+  const [recovery, setRecovery] = useState<DraftRecovery | null>(null);
+  const [preserveRecoveredBody, setPreserveRecoveredBody] = useState(
+    sourceBody.preserve,
+  );
   const editToken = useRef<string | null>(null);
   const busy = useRef(false);
   const idleWaiters = useRef<Array<() => void>>([]);
@@ -200,7 +251,7 @@ export function useEmailDraftEditor({
         try {
           localStorage.setItem(
             providerRecoveryKey,
-            JSON.stringify(current.current),
+            JSON.stringify({ ...current.current, authoredBodyOnly: authored }),
           );
           localStorage.removeItem(recoveryKey);
         } catch {
@@ -240,6 +291,7 @@ export function useEmailDraftEditor({
           subject: z.string(),
           bodyText: z.string(),
           bodyHtml: z.string().optional(),
+          authoredBodyOnly: z.boolean().optional(),
           to: z.string(),
           cc: z.string(),
           bcc: z.string(),
@@ -255,11 +307,38 @@ export function useEmailDraftEditor({
   useEffect(() => {
     if (!dirty) return;
     try {
-      localStorage.setItem(recoveryKey, JSON.stringify(content));
+      localStorage.setItem(
+        recoveryKey,
+        JSON.stringify({
+          ...content,
+          authoredBodyOnly: authored && !preserveRecoveredBody,
+        }),
+      );
     } catch {
       /* Text remains available in this editor. */
     }
-  }, [content, dirty, recoveryKey]);
+  }, [authored, content, dirty, preserveRecoveredBody, recoveryKey]);
+  function outgoingHtml(snapshot: Content, includeSpacing = true) {
+    const keepSource =
+      providerHistory && originalHtml && snapshot.bodyHtml === initialHtml;
+    const bodyHtml = keepSource ? originalHtml : snapshot.bodyHtml;
+    const history = keepSource ? "" : providerHistory;
+    const join = (main: string) => joinProviderHtml(main, history, history ? sourceBody.wrapperDepth : 0);
+    const unformatted = history ? join(bodyHtml ?? "") : bodyHtml;
+    if (!authored || !includeSpacing || (preserveRecoveredBody && !bodyHtml))
+      return unformatted;
+    const html = bodyHtml ?? textHtml(snapshot.bodyText, blankParagraph);
+    const formatted = join(
+      preserveRecoveredBody ? preserveRecoveredMail(html) : formatAuthoredMail(html),
+    );
+    if (draftContentSchema.shape.bodyHtml.safeParse(formatted).success)
+      return formatted;
+    if (preserveRecoveredBody) return unformatted;
+    const withBlankLines = join(formatAuthoredMail(html, false));
+    return draftContentSchema.shape.bodyHtml.safeParse(withBlankLines).success
+      ? withBlankLines
+      : unformatted;
+  }
   async function save() {
     if (
       busy.current ||
@@ -293,7 +372,7 @@ export function useEmailDraftEditor({
             expectedChangeKey: version.current,
             subject: snapshot.subject,
             bodyText: snapshot.bodyText,
-            bodyHtml: snapshot.bodyHtml,
+            bodyHtml: outgoingHtml(snapshot),
             to: addresses(snapshot.to),
             cc: addresses(snapshot.cc),
             bcc: addresses(snapshot.bcc),
@@ -316,6 +395,7 @@ export function useEmailDraftEditor({
         return false;
       }
       version.current = result.message.changeKey ?? "";
+      lastSavedContent.current = snapshot;
       setMessage(result.message);
       const unchanged =
         JSON.stringify(snapshot) === JSON.stringify(current.current);
@@ -558,7 +638,13 @@ export function useEmailDraftEditor({
       return;
     setSending(true);
     try {
-      if (dirty && !(await save())) return;
+      const snapshot = current.current;
+      const needsSpacingSave =
+        !dirty &&
+        !preserveRecoveredBody &&
+        snapshot !== lastSavedContent.current &&
+        outgoingHtml(snapshot) !== outgoingHtml(snapshot, false);
+      if ((dirty || needsSpacingSave) && !(await save())) return;
       setBlocked(true);
       setStatus("Submitting to Microsoft…");
       const result = draftResponseSchema.parse(
@@ -610,6 +696,11 @@ export function useEmailDraftEditor({
   function patch(values: Partial<Content>) {
     startDraft();
     if (values.subject !== undefined) onSubjectChange?.(values.subject);
+    if (
+      values.bodyHtml !== undefined &&
+      values.bodyHtml !== current.current.bodyHtml
+    )
+      setPreserveRecoveredBody(false);
     setContent((all) => ({ ...all, ...values }));
     setDirty(true);
   }
@@ -662,6 +753,9 @@ export function useEmailDraftEditor({
     conflict,
     blocked,
     pendingRecipients,
+    authored,
+    preserveRecoveredBody,
+    sourceBody,
   ]);
 
   function close() {
@@ -720,7 +814,23 @@ export function useEmailDraftEditor({
 
   function recoverText() {
     if (recovery) {
-      setContent(recovery);
+      const { authoredBodyOnly, ...savedContent } = recovery;
+      const recovered = draftBody(savedContent.bodyHtml);
+      if (!providerHistory && recovered.history) setDraftBody(recovered);
+      const mixedLegacyBody = Boolean(
+        providerHistory &&
+        recovered.main &&
+        !authoredBodyOnly &&
+        !recovered.history,
+      );
+      if (mixedLegacyBody) {
+        // The legacy editor did not keep a boundary. Preserve the entire saved body.
+        setDraftBody(recovered);
+      }
+      setPreserveRecoveredBody(
+        recovered.preserve || mixedLegacyBody || (!authoredBodyOnly && sourceBody.preserve),
+      );
+      setContent({ ...savedContent, bodyHtml: recovered.main ?? undefined });
       setRecovery(null);
       setDirty(true);
     }
@@ -737,11 +847,16 @@ export function useEmailDraftEditor({
     if (!conflict) return;
     version.current = conflict.changeKey ?? "";
     setMessage(conflict);
+    lastSavedContent.current = null;
+    const source = draftBody(conflict.bodyHtml);
+    if (!keepText || !preserveRecoveredBody) setDraftBody(source);
     if (!keepText) {
+      setPreserveRecoveredBody(source.preserve);
       setContent({
         subject: conflict.subject,
         bodyText: conflict.bodyText,
-        bodyHtml: conflict.bodyHtml ?? textHtml(conflict.bodyText),
+        bodyHtml:
+          source.main ?? textHtml(conflict.bodyText, blankParagraph),
         to: conflict.to.join(", "),
         cc: conflict.cc.join(", "),
         bcc: conflict.bcc.join(", "),
@@ -752,6 +867,9 @@ export function useEmailDraftEditor({
     setDirty(keepText);
   }
   return {
+    authored,
+    blankParagraph,
+    providerHistory,
     content,
     patch,
     message,

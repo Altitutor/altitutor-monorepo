@@ -580,6 +580,26 @@ export function EmailThreadView({
           .map((message) => {
             const collapsed = collapsedEmails.has(message.id);
             const bodyId = `email-body-${message.id}`;
+            const folderRole =
+              mailbox.data!.folders.find((folder) => folder.id === message.folderId)
+                ?.role ?? message.folderId;
+            const sender = message.sender.trim().toLowerCase();
+            const addressedToMailbox = message.to.some(
+              (address) => address.trim().toLowerCase() === mailboxAddress,
+            );
+            const sentFromMailbox =
+              folderRole === "sentitems" ||
+              Boolean(message.draftMode) ||
+              data?.sends.some(
+                (send) => send.message_id === message.id && send.state === "sent",
+              );
+            const received =
+              !sentFromMailbox &&
+              (folderRole === "inbox" ||
+                (!sender && addressedToMailbox) ||
+                Boolean(
+                  message.receivedAt && sender && sender !== mailboxAddress,
+                ));
             const content = (
               <article
                 data-email-message-id={message.id}
@@ -697,7 +717,11 @@ export function EmailThreadView({
                 >
                   <div className="min-h-0 overflow-hidden">
                     <div className="pt-4">
-                      <EmailBody html={message.bodyHtml} text={message.bodyText} />
+                      <EmailBody
+                        html={message.bodyHtml}
+                        text={message.bodyText}
+                        openWebLinksInNewTab={received}
+                      />
                       {message.removed && (
                         <p className="mt-2 text-xs text-muted-foreground">
                           Saved correspondence history

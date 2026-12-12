@@ -1,4 +1,5 @@
 'use client';
+import { useDiscontinuationToast } from '@/features/students/hooks/useDiscontinuationToast';
 import { EntitySidebarSection } from '@/shared/components/EntitySidebarCard';
 
 
@@ -91,6 +92,7 @@ export default function StudentDetailPage(props: { params: Promise<{ id: string 
   const queryClient = useQueryClient();
   const { data: currentStaff } = useCurrentStaff();
   const { toast } = useToast();
+  const showDiscontinuationToast = useDiscontinuationToast();
   const { openCheckInModal } = useQuickActions();
   const entityModals = useEntityNavigation();
 
@@ -539,10 +541,7 @@ export default function StudentDetailPage(props: { params: Promise<{ id: string 
               const result = await studentsApi.discontinueStudent(student.id, currentStaff.id);
               if (!result.success) throw new Error(result.error);
               await invalidateStudentDetail(queryClient, student.id);
-              toast({
-                title: 'Success',
-                description: 'Student discontinued successfully.',
-              });
+              showDiscontinuationToast(result.undoId, () => invalidateStudentDetail(queryClient, student.id));
               return true;
             } catch (error) {
               toast({

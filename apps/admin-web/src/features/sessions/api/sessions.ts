@@ -643,6 +643,19 @@ export const sessionsApi = {
     }
   },
 
+  changeStudentSessionMembership: async (sessionId: string, studentId: string, add: boolean): Promise<string | null> => {
+    const { data, error } = await getSupabaseClient().rpc('change_student_session_membership', {
+      p_session_id: sessionId, p_student_id: studentId, p_add: add,
+    });
+    if (error) throw new Error(error.message);
+    return data;
+  },
+
+  undoStudentSessionMembership: async (undoId: string) => {
+    const { error } = await getSupabaseClient().rpc('undo_student_session_membership', { p_undo_id: undoId });
+    if (error) throw new Error(error.message);
+  },
+
   /**
    * Remove a student from a session
    */

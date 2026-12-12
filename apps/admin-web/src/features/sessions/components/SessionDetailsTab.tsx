@@ -175,6 +175,11 @@ export function SessionDetailsTab({
 
   if (!session) return null;
 
+  const futureIndependentSession = meetingMode && !session.class_id && !session.admin_shift_id
+    && session.status === 'ACTIVE'
+    && session.type !== 'TRIAL_SESSION' && session.type !== 'SUBSIDY_INTERVIEW'
+    && Boolean(session.start_at && new Date(session.start_at).getTime() > Date.now());
+
   return (
     <div className="space-y-6">
       {/* Session Information */}
@@ -396,7 +401,7 @@ export function SessionDetailsTab({
                                   !(
                                     !hasTutorLog &&
                                     !data.hasInvoiceItems &&
-                                    (data.plannedStatus === 'attending-extra' ||
+                                    (futureIndependentSession || data.plannedStatus === 'attending-extra' ||
                                       data.plannedStatus === 'attending-extra-trial') &&
                                     onRemoveStudentFromSession
                                   )
@@ -408,7 +413,7 @@ export function SessionDetailsTab({
                                   const canRemove =
                                     !hasTutorLog &&
                                     !data.hasInvoiceItems &&
-                                    (data.plannedStatus === 'attending-extra' ||
+                                    (futureIndependentSession || data.plannedStatus === 'attending-extra' ||
                                       data.plannedStatus === 'attending-extra-trial') &&
                                     onRemoveStudentFromSession;
                                   if (canRemove) {
@@ -421,7 +426,7 @@ export function SessionDetailsTab({
                                         ? 'Session has a tutor log; cannot remove student.'
                                         : data.hasInvoiceItems
                                           ? 'Student has an invoice item for this session.'
-                                          : data.plannedStatus !== 'attending-extra' &&
+                                          : !futureIndependentSession && data.plannedStatus !== 'attending-extra' &&
                                               data.plannedStatus !== 'attending-extra-trial'
                                             ? 'Only extra or trial students can be removed.'
                                             : 'Remove from session is not available.',

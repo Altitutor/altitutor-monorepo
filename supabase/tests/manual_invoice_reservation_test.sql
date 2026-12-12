@@ -1,6 +1,6 @@
 BEGIN;
 
-SELECT plan(19);
+SELECT plan(23);
 
 SELECT set_config('app.class_schedule_apply', 'true', true);
 INSERT INTO public.sessions (id, class_id, subject_id, type, start_at, end_at, status, billing_type)
@@ -103,6 +103,31 @@ SELECT is(public.settle_expired_unbound_invoice_claims(), 0, 'a recent unbound c
 UPDATE public.invoice_session_reservations SET created_at = now() - interval '24 hours'
 WHERE operation_id = 'fd469000-0000-4000-8000-000000000003';
 SELECT is(public.settle_expired_unbound_invoice_claims(), 1, 'an expired unbound claim is fenced and released');
+
+
+SELECT is((public.begin_manual_invoice(
+  'fc469000-0000-4000-8000-000000000003', '10000000-0000-0000-0000-000000000001',
+  '00000000-0000-0000-0000-000000000001', 'cus_dev469_manual', '{"lines":[{}]}',
+  ARRAY['fb469000-0000-4000-8000-000000000002']::uuid[]
+)).id, 'fc469000-0000-4000-8000-000000000003'::uuid, 'manual operation holds the session before Stripe finalization');
+
+CREATE FUNCTION pg_temp.waive_reserved_session() RETURNS jsonb LANGUAGE sql AS $$
+  SELECT public.save_student_absence_decisions(
+    '[{"student_id":"10000000-0000-0000-0000-000000000001","original_sessions_students_id":"fb469000-0000-4000-8000-000000000002","mode":"log","billing_treatment":"credit"}]',
+    '00000000-0000-0000-0000-000000000001', 'admin_discretion', 'Waive the original session.'
+  );
+$$;
+
+SELECT is((pg_temp.waive_reserved_session()->>'success')::boolean, false,
+  'a waiver cannot succeed while the invoice line has not settled');
+SELECT ok(public.session_student_is_chargeable('fb469000-0000-4000-8000-000000000002'),
+  'the blocked absence leaves the reserved billing obligation consistent');
+
+UPDATE public.manual_invoice_operations SET stripe_invoice_id = 'in_dev469_released'
+WHERE id = 'fc469000-0000-4000-8000-000000000003';
+SELECT public.cancel_unpublished_manual_invoice('in_dev469_released');
+SELECT is((pg_temp.waive_reserved_session()->>'success')::boolean, true,
+  'the waiver succeeds after the reservation is cancelled');
 
 SELECT * FROM finish();
 ROLLBACK;

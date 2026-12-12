@@ -1,5 +1,6 @@
 "use client";
 
+import { sessionsApi } from "@/features/sessions/api/sessions";
 import { useCalendarTimezones } from "@altitutor/ui";
 import { requestPane } from "@/shared/components/pane-workspace/pane-routing";
 import { PrimaryEntityBreadcrumb } from "@/shared/components/PrimaryEntityBreadcrumb";
@@ -132,7 +133,7 @@ function SessionDetailView({ id }: { id: string }) {
     },
     { enabled: !!(classId || adminShiftId) },
   );
-  const removeStudentMutation = useRemoveStudentFromSession();
+  const removeStudentMutation = useRemoveStudentFromSession(true);
   const removeStaffMutation = useRemoveStaffFromSession();
   const removeParentMutation = useRemoveParentFromSession();
   const undoAbsenceMutation = useUndoAbsences();
@@ -144,7 +145,7 @@ function SessionDetailView({ id }: { id: string }) {
     useState<SessionEditFormData | null>(null);
   const modals = useSessionModals();
   const { toast } = useToast();
-  const addStudentMutation = useAddStudentToSession();
+  const addStudentMutation = useAddStudentToSession(true);
   const addStaffMutation = useAssignStaffToSession();
   const addParentMutation = useAddParentToSession();
   const [addingParticipant, setAddingParticipant] =
@@ -341,6 +342,15 @@ function SessionDetailView({ id }: { id: string }) {
     ? staffData.map(({ staff }) => staff.id)
     : sessionsStaff.map((row) => row.staff_id).filter((id): id is string => !!id);
 
+  const undoSessionMembership = (undoId: string) => ({
+    label: "Undo",
+    onClick: () => {
+      void sessionsApi.undoStudentSessionMembership(undoId).then(async () => {
+        await sessionData.refresh();
+        toast({ title: "Session change undone" });
+      }).catch(handleMutationError);
+    },
+  });
   const saveParticipant = async (
     save: () => Promise<unknown>,
     kind: NonNullable<typeof addingParticipant>,
@@ -348,10 +358,11 @@ function SessionDetailView({ id }: { id: string }) {
   ) => {
     setAddingParticipant(kind);
     try {
-      await save();
+      const undoId = await save();
       await sessionData.refresh();
       toast({
         title: `${kind} added`,
+        action: typeof undoId === "string" ? undoSessionMembership(undoId) : undefined,
         description:
           `${person.first_name ?? ""} ${person.last_name ?? ""}`.trim(),
       });
@@ -725,8 +736,9 @@ function SessionDetailView({ id }: { id: string }) {
             if (!id || !modals.removeFromSessionTarget) return;
             const target = modals.removeFromSessionTarget;
             try {
+              let undoId: string | void | null = null;
               if (target.entityType === "student") {
-                await removeStudentMutation.mutateAsync({
+                undoId = await removeStudentMutation.mutateAsync({
                   sessionId: id,
                   studentId: target.entityId,
                 });
@@ -746,6 +758,7 @@ function SessionDetailView({ id }: { id: string }) {
               toast({
                 title: `${target.entityType === "student" ? "Student" : target.entityType === "staff" ? "Staff" : "Parent"} removed`,
                 description: `${target.entityName} removed from session.`,
+                action: undoId ? undoSessionMembership(undoId) : undefined,
               });
             } catch (error) {
               handleMutationError(error);
