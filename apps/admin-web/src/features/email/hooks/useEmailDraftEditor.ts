@@ -20,7 +20,7 @@ import {
   preserveRecoveredMail,
   readPreservedMail,
 } from "../authored-spacing";
-import { splitProviderHtml } from "../provider-history";
+import { joinProviderHtml, splitProviderHtml } from "../provider-history";
 import {
   blankMailParagraph,
   hardBreakMailParagraph,
@@ -133,12 +133,13 @@ export function useEmailDraftEditor({
       return {
         main: recovered,
         history: "",
+        wrapperDepth: 0,
         originalHtml: bodyHtml,
         preserve: true,
       };
     return authored && bodyHtml
       ? { ...splitProviderHtml(bodyHtml, true), originalHtml: bodyHtml, preserve: false }
-      : { main: bodyHtml, history: "", originalHtml: bodyHtml, preserve: false };
+      : { main: bodyHtml, history: "", wrapperDepth: 0, originalHtml: bodyHtml, preserve: false };
   }
   // Keep recognized provider history out of TipTap, which can flatten its marker.
   const [sourceBody, setDraftBody] = useState(() => draftBody(draft.bodyHtml));
@@ -322,17 +323,18 @@ export function useEmailDraftEditor({
       providerHistory && originalHtml && snapshot.bodyHtml === initialHtml;
     const bodyHtml = keepSource ? originalHtml : snapshot.bodyHtml;
     const history = keepSource ? "" : providerHistory;
-    const unformatted = history ? (bodyHtml ?? "") + history : bodyHtml;
+    const join = (main: string) => joinProviderHtml(main, history, history ? sourceBody.wrapperDepth : 0);
+    const unformatted = history ? join(bodyHtml ?? "") : bodyHtml;
     if (!authored || !includeSpacing || (preserveRecoveredBody && !bodyHtml))
       return unformatted;
     const html = bodyHtml ?? textHtml(snapshot.bodyText, blankParagraph);
-    const formatted =
-      (preserveRecoveredBody ? preserveRecoveredMail(html) : formatAuthoredMail(html)) +
-      history;
+    const formatted = join(
+      preserveRecoveredBody ? preserveRecoveredMail(html) : formatAuthoredMail(html),
+    );
     if (draftContentSchema.shape.bodyHtml.safeParse(formatted).success)
       return formatted;
     if (preserveRecoveredBody) return unformatted;
-    const withBlankLines = formatAuthoredMail(html, false) + history;
+    const withBlankLines = join(formatAuthoredMail(html, false));
     return draftContentSchema.shape.bodyHtml.safeParse(withBlankLines).success
       ? withBlankLines
       : unformatted;

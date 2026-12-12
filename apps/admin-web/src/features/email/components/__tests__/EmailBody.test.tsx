@@ -18,6 +18,7 @@ it("opens received web links with no opener or referrer and leaves other schemes
   const html =
     '<a href="https://example.test/help">Help</a>' +
     '<a class="button" href="http://example.test/book"><span>Book</span></a>' +
+    '<a href="//example.test/relative">Protocol-relative link</a>' +
     '<a href="mailto:hello@example.test">Email</a>' +
     '<a href="#more">On this page</a>' +
     '<a href="javascript:void(0)">Script</a>';
@@ -41,13 +42,15 @@ it("opens received web links with no opener or referrer and leaves other schemes
   expect(fireEvent.keyDown(links[1], { key: "Enter" })).toBe(true);
   expect(forwarded).not.toHaveBeenCalled();
   expect(fireEvent.click(links[1].firstElementChild!, { detail: 0 })).toBe(false);
-  for (const link of [...links].slice(2)) {
+  expect(fireEvent.click(links[2])).toBe(false);
+  for (const link of [...links].slice(3)) {
     expect(fireEvent.click(link)).toBe(true);
   }
   expect(open.mock.calls).toEqual([
     ["https://example.test/help", "_blank", "noopener,noreferrer"],
     ["https://example.test/help", "_blank", "noopener,noreferrer"],
     ["http://example.test/book", "_blank", "noopener,noreferrer"],
+    [new URL("//example.test/relative", doc.baseURI).href, "_blank", "noopener,noreferrer"],
   ]);
   expect(frame).toHaveAttribute("sandbox", "allow-same-origin");
   expect(frame).toHaveAttribute("referrerpolicy", "no-referrer");

@@ -23,9 +23,12 @@ function webDestination(target: EventTarget | null) {
   const link = (target as Element).closest("a[href]:not([download])");
   const href = link?.getAttribute("href")?.trim();
   // Fragment links and other schemes keep the iframe's normal handling.
-  if (!href || !/^https?:\/\//i.test(href)) return null;
+  if (!link || !href || !/^(?:https?:)?\/\//i.test(href)) return null;
   try {
-    return new URL(href).href;
+    const destination = new URL(href, link.ownerDocument.baseURI);
+    return destination.protocol === "https:" || destination.protocol === "http:"
+      ? destination.href
+      : null;
   } catch {
     return null;
   }

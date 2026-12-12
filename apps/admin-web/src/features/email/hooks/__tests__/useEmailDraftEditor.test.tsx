@@ -419,6 +419,54 @@ it("keeps local text with the newer provider history after a draft conflict", as
   expect(commands[1].bodyHtml).not.toContain(oldHistory);
 });
 
+it("rejoins a near-limit reply under one shared wrapper after a provider conflict", async () => {
+  const oldHistory = '<blockquote type="cite"><p>Old history</p></blockquote>';
+  const newHistory = '<blockquote type="cite"><p>New history</p></blockquote>';
+  const wrapped = (prefix: string, history: string) =>
+    `<div class="shared-mail-wrapper"><p>${prefix}</p>${history}</div>`;
+  const localText = "x".repeat(999_990 - wrapped("", oldHistory).length);
+  const reply: EmailMessage = {
+    ...draft,
+    draftMode: "reply",
+    bodyHtml: wrapped(localText, oldHistory),
+  };
+  const commands: Array<{ bodyHtml: string; expectedChangeKey: string }> = [];
+  global.fetch = jest.fn(async (_url, init) => {
+    const { content } = JSON.parse(String(init?.body)) as {
+      content: (typeof commands)[number];
+    };
+    commands.push(content);
+    return {
+      ok: true,
+      json: async () =>
+        commands.length === 1
+          ? {
+              state: "conflict",
+              message: {
+                ...reply,
+                changeKey: "v2",
+                bodyHtml: wrapped("y".repeat(localText.length), newHistory),
+              },
+            }
+          : { state: "saved", message: { ...reply, changeKey: "v3" } },
+    } as Response;
+  });
+  const { result } = renderHook(
+    () => useEmailDraftEditor({ draft: reply, mailbox, onClose: () => {} }),
+    { wrapper },
+  );
+  act(() => result.current.patch({ subject: "Keep my subject" }));
+  await act(async () => {
+    expect(await result.current.save()).toBe(false);
+  });
+  act(() => result.current.chooseVersion(true));
+  await act(async () => {
+    expect(await result.current.save()).toBe(true);
+  });
+  expect(commands[1]).toMatchObject({ expectedChangeKey: "v2" });
+  expect(commands[1].bodyHtml).toBe(wrapped(localText, newHistory));
+});
+
 it("preserves editable text and blocks a repeat submission after an uncertain send", async () => {
   let submissions = 0;
   global.fetch = jest.fn(async (_url, init) => {
