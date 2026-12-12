@@ -87,35 +87,49 @@ it("saves the spacing of an older AdminWeb draft before sending it without edits
   expect(commands[1].changeKey).toBe("v2");
 });
 
-it("keeps a valid near-limit draft sendable when inline styles would exceed the body limit", async () => {
-  const olderDraft: EmailMessage = {
-    ...draft,
-    draftMode: "new",
-    bodyHtml: `<p>${"x".repeat(999_950)}</p>`,
-  };
-  const commands: Array<{ action: string; content?: { bodyHtml: string } }> = [];
-  global.fetch = jest.fn(async (_url, init) => {
-    const command = JSON.parse(String(init?.body)) as (typeof commands)[number];
-    commands.push(command);
-    return {
-      ok: true,
-      json: async () =>
-        command.action === "save"
-          ? { state: "saved", message: { ...olderDraft, changeKey: "v2" } }
-          : { state: "queued" },
-    } as Response;
-  });
-  const { result } = renderHook(
-    () => useEmailDraftEditor({ draft: olderDraft, mailbox, onClose: () => {} }),
-    { wrapper },
-  );
-  act(() => result.current.patch({ subject: "New subject" }));
-  await act(async () => {
-    await result.current.send();
-  });
-  expect(commands.map((command) => command.action)).toEqual(["save", "send"]);
-  expect(commands[0].content?.bodyHtml).toBe(olderDraft.bodyHtml);
-});
+it.each([
+  [999_950, true],
+  [999_985, false],
+])(
+  "keeps a %i-character draft sendable within the HTML limit",
+  async (length, roomForBlankLine) => {
+    const olderDraft: EmailMessage = {
+      ...draft,
+      draftMode: "new",
+      bodyHtml: `<p>${"x".repeat(length)}</p><p></p>`,
+    };
+    const commands: Array<{ action: string; content?: { bodyHtml: string } }> =
+      [];
+    global.fetch = jest.fn(async (_url, init) => {
+      const command = JSON.parse(
+        String(init?.body),
+      ) as (typeof commands)[number];
+      commands.push(command);
+      return {
+        ok: true,
+        json: async () =>
+          command.action === "save"
+            ? { state: "saved", message: { ...olderDraft, changeKey: "v2" } }
+            : { state: "queued" },
+      } as Response;
+    });
+    const { result } = renderHook(
+      () =>
+        useEmailDraftEditor({ draft: olderDraft, mailbox, onClose: () => {} }),
+      { wrapper },
+    );
+    act(() => result.current.patch({ subject: "New subject" }));
+    await act(async () => {
+      await result.current.send();
+    });
+    expect(commands.map((command) => command.action)).toEqual(["save", "send"]);
+    expect(commands[0].content?.bodyHtml).toBe(
+      roomForBlankLine
+        ? olderDraft.bodyHtml?.replace("<p></p>", "<p>&nbsp;</p>")
+        : olderDraft.bodyHtml,
+    );
+  },
+);
 
 it.each([undefined, "forward"] as const)(
   "leaves provider history outside the authored spacing policy for draft mode %s",

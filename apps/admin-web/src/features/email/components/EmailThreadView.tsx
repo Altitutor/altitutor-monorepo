@@ -589,13 +589,19 @@ export function EmailThreadView({
               ...message.cc,
               ...message.bcc,
             ].some((address) => address.trim().toLowerCase() === mailboxAddress);
+            const sentFromMailbox =
+              folderRole === "sentitems" ||
+              Boolean(message.draftMode) ||
+              data?.sends.some(
+                (send) => send.message_id === message.id && send.state === "sent",
+              );
             const received =
-              folderRole === "inbox" ||
-              (folderRole !== "sentitems" &&
-                (addressedToMailbox ||
-                  Boolean(
-                    message.receivedAt && sender && sender !== mailboxAddress,
-                  )));
+              !sentFromMailbox &&
+              (folderRole === "inbox" ||
+                addressedToMailbox ||
+                Boolean(
+                  message.receivedAt && sender && sender !== mailboxAddress,
+                ));
             const content = (
               <article
                 data-email-message-id={message.id}

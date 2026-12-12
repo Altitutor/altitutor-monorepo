@@ -329,8 +329,12 @@ export function useEmailDraftEditor({
     const formatted =
       (preserveRecoveredBody ? preserveRecoveredMail(html) : formatAuthoredMail(html)) +
       history;
-    return draftContentSchema.shape.bodyHtml.safeParse(formatted).success
-      ? formatted
+    if (draftContentSchema.shape.bodyHtml.safeParse(formatted).success)
+      return formatted;
+    if (preserveRecoveredBody) return unformatted;
+    const withBlankLines = formatAuthoredMail(html, false) + history;
+    return draftContentSchema.shape.bodyHtml.safeParse(withBlankLines).success
+      ? withBlankLines
       : unformatted;
   }
   async function save() {

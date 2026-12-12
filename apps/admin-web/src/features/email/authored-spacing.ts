@@ -33,7 +33,7 @@ export function readPreservedMail(html: string) {
 }
 
 /** Carry the Mail editor's spacing into clients that render only message HTML. */
-export function formatAuthoredMail(html: string) {
+export function formatAuthoredMail(html: string, includeStyles = true) {
   const template = document.createElement("template");
   template.innerHTML = html;
   const unformatted = template.innerHTML;
@@ -53,20 +53,22 @@ export function formatAuthoredMail(html: string) {
     )
       continue;
 
-    const lastInQuoteOrItem =
-      !block.nextElementSibling &&
-      block.parentElement?.matches("blockquote, li");
-    block.style.fontSize = fontSize;
-    block.style.lineHeight = lineHeight;
-    block.style.margin = lastInQuoteOrItem ? "0" : `0 0 ${blockGap}`;
-    if (block.matches("ol, ul")) {
-      block.style.paddingLeft = listIndent;
-      block.style.listStylePosition = "outside";
-    }
-    if (block.matches("blockquote")) {
-      block.style.paddingLeft = quoteIndent;
-      block.style.borderLeft = "4px solid #d1d5db";
-      block.style.fontStyle = "italic";
+    if (includeStyles) {
+      const lastInQuoteOrItem =
+        !block.nextElementSibling &&
+        block.parentElement?.matches("blockquote, li");
+      block.style.fontSize = fontSize;
+      block.style.lineHeight = lineHeight;
+      block.style.margin = lastInQuoteOrItem ? "0" : `0 0 ${blockGap}`;
+      if (block.matches("ol, ul")) {
+        block.style.paddingLeft = listIndent;
+        block.style.listStylePosition = "outside";
+      }
+      if (block.matches("blockquote")) {
+        block.style.paddingLeft = quoteIndent;
+        block.style.borderLeft = "4px solid #d1d5db";
+        block.style.fontStyle = "italic";
+      }
     }
     // The space gives empty paragraphs and legacy break-only paragraphs the
     // same final line box in message HTML that TipTap supplies in the editor.

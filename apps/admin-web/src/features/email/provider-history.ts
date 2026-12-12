@@ -11,7 +11,7 @@ export function splitProviderHtml(html: string, editingDraft = false) {
   const range = document.createRange();
   range.selectNodeContents(template.content);
   range.setStartBefore(marker);
-  const history = document.createElement("div");
+  const history = document.createElement("template");
   const sharedWrappers: Element[] = [];
   if (editingDraft) {
     for (
@@ -21,7 +21,7 @@ export function splitProviderHtml(html: string, editingDraft = false) {
     )
       sharedWrappers.push(parent);
   }
-  history.append(range.extractContents());
+  history.content.append(range.extractContents());
   // The provider history keeps the original IDs when a draft rejoins the fragments.
   for (const wrapper of sharedWrappers) wrapper.removeAttribute("id");
   return { main: template.innerHTML, history: history.innerHTML };
