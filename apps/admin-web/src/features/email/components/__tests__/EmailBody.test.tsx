@@ -32,6 +32,12 @@ it("opens received web links with no opener or referrer and leaves other schemes
   fireEvent.load(frame);
   const links = doc.querySelectorAll("a");
   expect(fireEvent.click(links[0])).toBe(false);
+  expect(
+    fireEvent(
+      links[0],
+      new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }),
+    ),
+  ).toBe(false);
   expect(fireEvent.keyDown(links[1], { key: "Enter" })).toBe(true);
   expect(forwarded).not.toHaveBeenCalled();
   expect(fireEvent.click(links[1].firstElementChild!, { detail: 0 })).toBe(false);
@@ -39,6 +45,7 @@ it("opens received web links with no opener or referrer and leaves other schemes
     expect(fireEvent.click(link)).toBe(true);
   }
   expect(open.mock.calls).toEqual([
+    ["https://example.test/help", "_blank", "noopener,noreferrer"],
     ["https://example.test/help", "_blank", "noopener,noreferrer"],
     ["http://example.test/book", "_blank", "noopener,noreferrer"],
   ]);

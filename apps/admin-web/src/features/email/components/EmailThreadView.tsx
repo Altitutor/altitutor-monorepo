@@ -584,11 +584,9 @@ export function EmailThreadView({
               mailbox.data!.folders.find((folder) => folder.id === message.folderId)
                 ?.role ?? message.folderId;
             const sender = message.sender.trim().toLowerCase();
-            const addressedToMailbox = [
-              ...message.to,
-              ...message.cc,
-              ...message.bcc,
-            ].some((address) => address.trim().toLowerCase() === mailboxAddress);
+            const addressedToMailbox = message.to.some(
+              (address) => address.trim().toLowerCase() === mailboxAddress,
+            );
             const sentFromMailbox =
               folderRole === "sentitems" ||
               Boolean(message.draftMode) ||
@@ -598,7 +596,7 @@ export function EmailThreadView({
             const received =
               !sentFromMailbox &&
               (folderRole === "inbox" ||
-                addressedToMailbox ||
+                (!sender && addressedToMailbox) ||
                 Boolean(
                   message.receivedAt && sender && sender !== mailboxAddress,
                 ));

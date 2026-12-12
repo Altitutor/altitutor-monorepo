@@ -108,6 +108,7 @@ export function EmailComposer({
   const [scheduledAt, setScheduledAt] = useState<string | null>(null);
   const [draggingFiles, setDraggingFiles] = useState(false);
   const upload = useRef<HTMLInputElement>(null);
+  const bodyEdited = useRef(false);
   const editorState = useEmailDraftEditor({
     draft,
     mailbox,
@@ -190,7 +191,10 @@ export function EmailComposer({
       ? blankParagraph.repeat(2) + signatureHtml(signature, blankParagraph)
       : "";
     const afterSuggestion =
-      authored && signature && existingHtml === signatureOnlyHtml
+      authored &&
+      signature &&
+      !bodyEdited.current &&
+      existingHtml === signatureOnlyHtml
         ? existingHtml.slice(blankParagraph.length)
         : existingHtml;
     setEditedReply(suggestedReply);
@@ -445,6 +449,7 @@ export function EmailComposer({
             html={content.bodyHtml ?? textHtml(content.bodyText, blankParagraph)}
             disabled={blocked}
             onChange={(body) => {
+              bodyEdited.current = true;
               if (quickReplyThread) {
                 const text = body.bodyText;
                 const boundary = signature ? text.indexOf(signature) : -1;

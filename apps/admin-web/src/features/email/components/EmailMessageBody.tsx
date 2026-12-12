@@ -69,7 +69,12 @@ function IsolatedBody({
             : new ResizeObserver(measure);
         observer?.observe(body);
         const openWebLink = (click: MouseEvent) => {
-          if (!linkPolicy.current || click.defaultPrevented || click.button !== 0)
+          const expectedButton = click.type === "auxclick" ? 1 : 0;
+          if (
+            !linkPolicy.current ||
+            click.defaultPrevented ||
+            click.button !== expectedButton
+          )
             return;
           const destination = webDestination(click.target);
           const host = frame.ownerDocument.defaultView;
@@ -114,11 +119,13 @@ function IsolatedBody({
           if (!frame.dispatchEvent(forwarded)) key.preventDefault();
         };
         doc.addEventListener("click", openWebLink);
+        doc.addEventListener("auxclick", openWebLink);
         doc.addEventListener("keydown", keyboard);
         doc.addEventListener("keyup", keyboard);
         cleanup.current = () => {
           observer?.disconnect();
           doc.removeEventListener("click", openWebLink);
+          doc.removeEventListener("auxclick", openWebLink);
           doc.removeEventListener("keydown", keyboard);
           doc.removeEventListener("keyup", keyboard);
         };
