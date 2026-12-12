@@ -56,8 +56,8 @@ export function useSessionData({
   );
 
   const classStaffQuery = useQuery({
-    queryKey: ['classes', classId ?? '', 'staff'],
-    queryFn: () => classesApi.getClassStaff(classId!),
+    queryKey: ['classes', classId ?? '', 'staff', session?.start_at],
+    queryFn: () => classesApi.getClassStaff(classId!, session?.start_at ?? undefined),
     enabled: enabled && !!classId,
     staleTime: 1000 * 60 * 2,
     gcTime: 1000 * 60 * 5,

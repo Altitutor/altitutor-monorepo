@@ -98,7 +98,7 @@ export function ClassesTab({
     currentStaffId: string;
   }) => {
     try {
-      await classesApi.assignStaff(params.classId, params.staffId, params.currentStaffId);
+      await classesApi.assignStaff(params.classId, params.staffId, params.currentStaffId, params.assignedAt);
       await queryClient.invalidateQueries({ queryKey: ['staff', staff.id, 'classes'] });
       await queryClient.invalidateQueries({ queryKey: ['classes', 'withDetails'] });
       onStaffUpdated?.();
@@ -111,7 +111,7 @@ export function ClassesTab({
       console.error('Failed to assign to class:', error);
       toast({
         title: "Assignment failed",
-        description: "There was an error assigning the staff member to the class. Please try again.",
+        description: error instanceof Error ? error.message : "Could not assign Staff to the Class.",
         variant: "destructive",
       });
       throw error;
@@ -123,9 +123,9 @@ export function ClassesTab({
     setIsClassModalOpen(true);
   };
 
-  const handleUnassign = async (classId: string) => {
+  const handleUnassign = async (classId: string, assignmentId: string) => {
     try {
-      await classesApi.unassignStaff(classId, staff.id, currentStaff?.id);
+      await classesApi.unassignStaff(classId, staff.id, currentStaff?.id, assignmentId);
       await queryClient.invalidateQueries({ queryKey: ['staff', staff.id, 'classes'] });
       await queryClient.invalidateQueries({ queryKey: ['classes', 'withDetails'] });
       onStaffUpdated?.();
@@ -184,6 +184,7 @@ export function ClassesTab({
   };
 
   const renderClassCard = (staffClass: StaffClass, keyPrefix = '') => {
+    const assignmentId = staffClass.removableAssignmentId;
     const students = allClassesWithDetailsData?.classStudents?.[staffClass.class.id] || [];
     return (
       <ClassCard
@@ -193,7 +194,7 @@ export function ClassesTab({
         staff={staffClass.staff}
         students={students}
         onClick={keyPrefix ? undefined : () => handleClassClick(staffClass.class.id)}
-        onUnassign={keyPrefix ? undefined : () => void handleUnassign(staffClass.class.id)}
+        onUnassign={keyPrefix || !assignmentId ? undefined : () => void handleUnassign(staffClass.class.id, assignmentId)}
       />
     );
   };

@@ -12,33 +12,85 @@ import {
 } from '../utils/unreadQueryCache';
 import type { Database } from '@altitutor/shared';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { AgentDraftRecipient, AgentDraftSenderRoute } from '../agent-draft';
 import { outboundMessageDestination } from '../utils/messagingHandle';
+
+export interface SendMessageInput {
+  contactId?: string | null;
+  conversationId?: string | null;
+  groupChatId?: string | null;
+  body: string;
+  linkCopyBody?: string;
+  selectedSenderId: string;
+  destinationAddress?: string | null;
+  draftRecipient?: AgentDraftRecipient;
+  draftSenderRoute?: AgentDraftSenderRoute;
+  draftActor?: string;
+  resentFromMessageId?: string;
+  scheduledAt?: string;
+  sendRequestIds?: { message: string; linkCopy: string };
+  onboarding?: { journeyId: string; purpose: 'registration_link' | 'ucat_link' | 'followup' };
+  attachments?: Array<{
+    storageUrl: string;
+    filename: string;
+    mimeType: string;
+    sizeBytes: number;
+  }>;
+}
+
+function refreshSentMessages(qc: ReturnType<typeof useQueryClient>, conversationId: string, contactId?: string | null) {
+  if (contactId) qc.invalidateQueries({ queryKey: messagesKeys.messagesForContactBase(contactId) });
+  qc.invalidateQueries({ queryKey: messagesKeys.messages(conversationId) });
+  qc.invalidateQueries({ queryKey: messagesKeys.conversations() });
+  qc.invalidateQueries({ queryKey: messagesKeys.conversationsByContactBase() });
+  qc.invalidateQueries({ queryKey: messagesKeys.unreadCount() });
+  qc.invalidateQueries({ queryKey: ['entity-communication', 'messages'] });
+}
+
+type StopAgentDraftRetryInput = {
+  actor: string;
+  conversationId: string;
+  requestIds: string[];
+  contactId?: string | null;
+};
+
+export function useStopAgentDraftRetry() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ actor, conversationId, requestIds }: StopAgentDraftRetryInput) => {
+      const supabase = getSupabaseClient() as SupabaseClient<Database>;
+      const { data, error } = await supabase.rpc('stop_admin_agent_text_retry', {
+        p_actor: actor, p_conversation_id: conversationId, p_request_ids: requestIds,
+      });
+      if (error) throw error;
+      return data;
+    },
+    onSuccess: (_saved, { conversationId, contactId }) => refreshSentMessages(qc, conversationId, contactId),
+  });
+}
+
+class AgentDraftRecipientChangedError extends Error {
+  constructor() {
+    super('The recipient changed. Ask Alti Agent to prepare a fresh draft.');
+  }
+}
 
 export function useSendMessage() {
   const qc = useQueryClient();
   const user = useAuthStore(s => s.user);
   return useMutation({
-    mutationFn: async (args: { 
-      contactId?: string | null;
-      conversationId?: string | null;
-      groupChatId?: string | null;
-      body: string;
-      linkCopyBody?: string;
-      selectedSenderId: string;
-      destinationAddress?: string | null;
-      resentFromMessageId?: string;
-      scheduledAt?: string;
-      scheduleRequestIds?: { message: string; linkCopy: string };
-      onboarding?: { journeyId: string; purpose: 'registration_link' | 'ucat_link' | 'followup' };
-      attachments?: Array<{
-        storageUrl: string;
-        filename: string;
-        mimeType: string;
-        sizeBytes: number;
-      }>;
-    }) => {
+    mutationFn: async (args: SendMessageInput) => {
       const supabase = (getSupabaseClient() as SupabaseClient<Database>);
-      if (args.scheduledAt && !(Date.parse(args.scheduledAt) > Date.now())) {
+      if (args.draftActor && args.draftActor !== useAuthStore.getState().user?.id) {
+        throw new Error('The signed-in operator changed. Ask Alti Agent to prepare a fresh draft.');
+      }
+      if (args.draftActor && !args.groupChatId && !args.destinationAddress) {
+        throw new Error('Choose a current message destination.');
+      }
+      if (args.draftActor && !args.sendRequestIds) {
+        throw new Error('The draft must have a saved send request.');
+      }
+      if (args.scheduledAt && !args.draftActor && !(Date.parse(args.scheduledAt) > Date.now())) {
         throw new Error('Choose a future time to schedule this text.');
       }
 
@@ -49,23 +101,95 @@ export function useSendMessage() {
         .eq('user_id', user?.id || '')
         .maybeSingle();
 
-      const addresses = args.contactId && !args.groupChatId
-        ? await fetchContactMessagingAddresses(args.contactId)
-        : null;
+      const draftActor = args.draftActor;
+      const attachments = args.attachments?.map(att => ({
+        storage_url: att.storageUrl,
+        filename: att.filename,
+        mime_type: att.mimeType,
+        size_bytes: att.sizeBytes,
+      })) ?? [];
+      const queueDraft = async (body: string, primary: boolean, routing?: {
+        conversationId: string; fromNumber: string | null;
+      }) => {
+        if (!draftActor) throw new Error('The draft operator is unavailable.');
+        const conversationId = routing?.conversationId ?? args.conversationId;
+        const { data, error } = await supabase.rpc('queue_admin_agent_draft_text', {
+          p_recipient: args.draftRecipient ?? null,
+          p_actor: draftActor,
+          p_message: {
+            body,
+            sender_id: args.selectedSenderId,
+            sender_route: args.draftSenderRoute ?? null,
+            to_number_e164: args.groupChatId ?? args.destinationAddress ?? null,
+            conversation_id: conversationId ?? null,
+            from_number_e164: routing?.fromNumber ?? null,
+            ...(primary && {
+              resent_from_message_id: args.resentFromMessageId ?? null,
+              ...(args.onboarding && { onboarding_journey_id: args.onboarding.journeyId, onboarding_purpose: args.onboarding.purpose }),
+            }),
+          },
+          p_scheduled_at: args.scheduledAt,
+          p_message_id: primary ? args.sendRequestIds?.message : args.sendRequestIds?.linkCopy,
+          p_attachments: primary ? attachments : undefined,
+          p_recover_only: !routing,
+        });
+        if (error?.code === 'PT409') throw new AgentDraftRecipientChangedError();
+        if (error) throw error;
+        return data;
+      };
+      const savedOriginal = draftActor ? await queueDraft(args.body, true) : null;
+      const recoverReceipt = async (messageId: string, copyFailure?: { retryable: boolean }) => {
+        const { data, error } = await supabase.from('messages').select('conversation_id,status').eq('id', messageId).single();
+        const conversationId = data?.conversation_id ?? args.conversationId;
+        if (!conversationId) throw error ?? new Error('The saved conversation could not be found.');
+        return { messageId, conversationId, messageStatus: data?.status,
+          ...(copyFailure ? { linkCopyFailed: true, linkCopyRetryable: copyFailure.retryable } : {}) };
+      };
+      const copyFailed = (messageId: string, error: unknown) => {
+        console.error('[useSendMessage] Could not confirm link copy', error);
+        return recoverReceipt(messageId, { retryable: !(error instanceof AgentDraftRecipientChangedError) });
+      };
+      let savedCopy: string | null = null;
+      if (draftActor && args.linkCopyBody) {
+        try {
+          savedCopy = await queueDraft(args.linkCopyBody, false);
+        } catch (error) {
+          if (savedOriginal) return copyFailed(savedOriginal, error);
+          throw error;
+        }
+      }
+      if (savedOriginal && (!args.linkCopyBody || savedCopy)) return recoverReceipt(savedOriginal);
+      if (draftActor && (!args.conversationId || !args.draftSenderRoute)) {
+        if (savedOriginal) return recoverReceipt(savedOriginal, { retryable: false });
+        throw new AgentDraftRecipientChangedError();
+      }
 
-      // Get selected sender details
-      const { data: sender } = await supabase
+      let addresses: Awaited<ReturnType<typeof fetchContactMessagingAddresses>> | null = null;
+      try {
+        if (args.contactId && !args.groupChatId) addresses = await fetchContactMessagingAddresses(args.contactId);
+      } catch (error) {
+        if (savedOriginal) return copyFailed(savedOriginal, error);
+        throw error;
+      }
+
+      const { data: sender, error: senderError } = await supabase
         .from('owned_numbers')
         .select('id, phone_e164, alphanumeric_sender_id, sender_type, label, provider')
         .eq('id', args.selectedSenderId)
         .maybeSingle();
+      if (senderError) {
+        if (savedOriginal) return copyFailed(savedOriginal, senderError);
+        throw senderError;
+      }
 
       if (!sender) {
+        if (savedOriginal) return recoverReceipt(savedOriginal, { retryable: false });
         throw new Error('Selected sender not found');
       }
 
       if (args.destinationAddress && args.destinationAddress !== addresses?.phone
         && !(sender.provider === 'IMESSAGE' && args.destinationAddress === addresses?.email)) {
+        if (savedOriginal) return recoverReceipt(savedOriginal, { retryable: false });
         throw new Error('Selected destination is not available for this contact and sender');
       }
       const toNumber = outboundMessageDestination({
@@ -76,6 +200,7 @@ export function useSendMessage() {
         provider: sender.provider,
       });
       if (!toNumber) {
+        if (savedOriginal) return recoverReceipt(savedOriginal, { retryable: false });
         if (addresses?.email && !addresses.phone && !args.groupChatId && sender.provider !== 'IMESSAGE') {
           throw new Error('This contact can only be reached by iMessage email. Select the iMessage number.');
         }
@@ -83,6 +208,7 @@ export function useSendMessage() {
       }
 
       if (args.groupChatId && sender.provider !== 'IMESSAGE') {
+        if (savedOriginal) return recoverReceipt(savedOriginal, { retryable: false });
         throw new Error('Group chats require an iMessage sender');
       }
 
@@ -98,6 +224,7 @@ export function useSendMessage() {
         : sender.phone_e164;
       
       if (!fromValue) {
+        if (savedOriginal) return recoverReceipt(savedOriginal, { retryable: false });
         throw new Error('Sender has no valid from value');
       }
 
@@ -109,18 +236,20 @@ export function useSendMessage() {
         from_number_e164: sender.sender_type === 'PHONE' ? sender.phone_e164 : null,
         to_number_e164: toNumber,
       } as const;
-      const attachments = args.attachments?.map(att => ({
-        storage_url: att.storageUrl,
-        filename: att.filename,
-        mime_type: att.mimeType,
-        size_bytes: att.sizeBytes,
-      })) ?? [];
+      const message = {
+        ...outboundMessage,
+        body: args.body,
+        resent_from_message_id: args.resentFromMessageId ?? null,
+        ...(args.onboarding ? { onboarding_journey_id: args.onboarding.journeyId, onboarding_purpose: args.onboarding.purpose } : {}),
+      };
 
       const scheduleAt = args.scheduledAt;
       if (scheduleAt) {
         const schedule = async (body: string, includeAttachments: boolean) => {
+          if (draftActor) return (includeAttachments ? savedOriginal : savedCopy) ??
+            queueDraft(body, includeAttachments, { conversationId, fromNumber: outboundMessage.from_number_e164 });
           const { data, error } = await supabase.rpc('create_scheduled_admin_text', {
-            p_message_id: includeAttachments ? args.scheduleRequestIds?.message : args.scheduleRequestIds?.linkCopy,
+            p_message_id: includeAttachments ? args.sendRequestIds?.message : args.sendRequestIds?.linkCopy,
             p_conversation_id: conversationId,
             p_body: body,
             p_from_number: outboundMessage.from_number_e164 ?? undefined,
@@ -142,23 +271,22 @@ export function useSendMessage() {
           await schedule(args.linkCopyBody, false);
           return result;
         } catch (error) {
+          if (draftActor) return copyFailed(result.messageId, error);
           console.error('[useSendMessage] Could not schedule link copy', error);
           return { ...result, linkCopyFailed: true };
         }
       }
 
-      const { data: created, error: insertErr } = await supabase
-        .from('messages')
-        .insert({
-          ...outboundMessage,
-          body: args.body,
-          resent_from_message_id: args.resentFromMessageId ?? null,
-          ...(args.onboarding ? { onboarding_journey_id: args.onboarding.journeyId, onboarding_purpose: args.onboarding.purpose } : {}),
-        })
-        .select('id')
-        .single();
-      if (insertErr) throw insertErr;
-      if (staffRow?.id) {
+      const queue = async (body: string, primary: boolean) => {
+        if (draftActor) return (primary ? savedOriginal : savedCopy) ??
+          queueDraft(body, primary, { conversationId, fromNumber: outboundMessage.from_number_e164 });
+        const { data, error } = await supabase.from('messages')
+          .insert(primary ? { ...message, body } : { ...outboundMessage, body }).select('id').single();
+        if (error) throw error;
+        return data.id;
+      };
+      const messageId = await queue(args.body, true);
+      if (staffRow?.id && !(draftActor && args.draftSenderRoute?.provider === 'TWILIO')) {
         const { error: unassignError } = await supabase
           .from('conversations')
           .update({ assigned_staff_id: null })
@@ -170,8 +298,8 @@ export function useSendMessage() {
       }
 
       // Create message_attachments records if attachments provided
-      if (attachments.length > 0) {
-        const attachmentInserts = attachments.map(att => ({ ...att, message_id: created.id }));
+      if (!draftActor && attachments.length > 0) {
+        const attachmentInserts = attachments.map(att => ({ ...att, message_id: messageId }));
 
         const { error: attErr } = await supabase
           .from('message_attachments')
@@ -188,39 +316,23 @@ export function useSendMessage() {
         void supabase.functions.invoke('send-message', { body: { messageId } })
           .catch((error: unknown) => console.error('[send-message invoke] error', error));
       };
-      dispatch(created.id);
+      dispatch(messageId);
 
-      const result = { messageId: created.id, conversationId };
+      const result = { messageId, conversationId };
       if (!args.linkCopyBody) return result;
 
       try {
-        const { data: copy, error } = await supabase
-          .from('messages')
-          .insert({ ...outboundMessage, body: args.linkCopyBody })
-          .select('id')
-          .single();
-        if (error) throw error;
-        dispatch(copy.id);
+        const copyId = await queue(args.linkCopyBody, false);
+        dispatch(copyId);
         return result;
       } catch (error) {
+        if (draftActor) return copyFailed(messageId, error);
         // The original is already queued. Report the copy failure separately.
         console.error('[useSendMessage] Could not queue link copy', error);
         return { ...result, linkCopyFailed: true };
       }
     },
-    onSuccess: (result, vars) => {
-      // Invalidate messages for this contact (aggregated view)
-      if (vars.contactId) {
-        qc.invalidateQueries({ queryKey: messagesKeys.messagesForContactBase(vars.contactId) });
-      }
-      // Also invalidate the specific conversation's messages (for backward compatibility)
-      qc.invalidateQueries({ queryKey: messagesKeys.messages(result.conversationId) });
-      // Invalidate conversations list (both old and new aggregated)
-      qc.invalidateQueries({ queryKey: messagesKeys.conversations() });
-      qc.invalidateQueries({ queryKey: messagesKeys.conversationsByContactBase() });
-      qc.invalidateQueries({ queryKey: messagesKeys.unreadCount() });
-      qc.invalidateQueries({ queryKey: ['entity-communication', 'messages'] });
-    },
+    onSuccess: (result, vars) => refreshSentMessages(qc, result.conversationId, vars.contactId),
   });
 }
 

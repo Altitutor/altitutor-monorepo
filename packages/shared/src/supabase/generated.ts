@@ -315,10 +315,60 @@ export type Database = {
           },
         ]
       }
+      admin_agent_stopped_text_requests: {
+        Row: {
+          request_id: string
+          staff_id: string
+          stopped_at: string
+        }
+        Insert: {
+          request_id: string
+          staff_id: string
+          stopped_at?: string
+        }
+        Update: {
+          request_id?: string
+          staff_id?: string
+          stopped_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "admin_agent_stopped_text_requests_staff_id_fkey"
+            columns: ["staff_id"]
+            isOneToOne: false
+            referencedRelation: "staff"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "admin_agent_stopped_text_requests_staff_id_fkey"
+            columns: ["staff_id"]
+            isOneToOne: false
+            referencedRelation: "vmarketing_staff_profiles"
+            referencedColumns: ["staff_id"]
+          },
+          {
+            foreignKeyName: "admin_agent_stopped_text_requests_staff_id_fkey"
+            columns: ["staff_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_pay_tier_profile"
+            referencedColumns: ["staff_id"]
+          },
+          {
+            foreignKeyName: "admin_agent_stopped_text_requests_staff_id_fkey"
+            columns: ["staff_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_profile"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       admin_agent_write_proposals: {
         Row: {
           created_at: string
           decided_at: string | null
+          decided_by_staff_id: string | null
+          domain_result: Json | null
+          domain_review: Json | null
           expires_at: string
           failure: string | null
           id: string
@@ -326,6 +376,8 @@ export type Database = {
           previous_values: Json
           properties: Json
           result_id: string | null
+          skill_citations: Json
+          skill_revision_ids: string[]
           state: string
           target_id: string | null
           target_revision: number | null
@@ -336,6 +388,9 @@ export type Database = {
         Insert: {
           created_at?: string
           decided_at?: string | null
+          decided_by_staff_id?: string | null
+          domain_result?: Json | null
+          domain_review?: Json | null
           expires_at?: string
           failure?: string | null
           id?: string
@@ -343,6 +398,8 @@ export type Database = {
           previous_values?: Json
           properties: Json
           result_id?: string | null
+          skill_citations?: Json
+          skill_revision_ids?: string[]
           state?: string
           target_id?: string | null
           target_revision?: number | null
@@ -353,6 +410,9 @@ export type Database = {
         Update: {
           created_at?: string
           decided_at?: string | null
+          decided_by_staff_id?: string | null
+          domain_result?: Json | null
+          domain_review?: Json | null
           expires_at?: string
           failure?: string | null
           id?: string
@@ -360,6 +420,8 @@ export type Database = {
           previous_values?: Json
           properties?: Json
           result_id?: string | null
+          skill_citations?: Json
+          skill_revision_ids?: string[]
           state?: string
           target_id?: string | null
           target_revision?: number | null
@@ -368,6 +430,34 @@ export type Database = {
           user_id?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "admin_agent_write_proposals_decided_by_staff_id_fkey"
+            columns: ["decided_by_staff_id"]
+            isOneToOne: false
+            referencedRelation: "staff"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "admin_agent_write_proposals_decided_by_staff_id_fkey"
+            columns: ["decided_by_staff_id"]
+            isOneToOne: false
+            referencedRelation: "vmarketing_staff_profiles"
+            referencedColumns: ["staff_id"]
+          },
+          {
+            foreignKeyName: "admin_agent_write_proposals_decided_by_staff_id_fkey"
+            columns: ["decided_by_staff_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_pay_tier_profile"
+            referencedColumns: ["staff_id"]
+          },
+          {
+            foreignKeyName: "admin_agent_write_proposals_decided_by_staff_id_fkey"
+            columns: ["decided_by_staff_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_profile"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "admin_agent_write_proposals_thread_id_fkey"
             columns: ["thread_id"]
@@ -3090,6 +3180,7 @@ export type Database = {
       conversations: {
         Row: {
           assigned_staff_id: string | null
+          assignment_revision: number
           contact_id: string | null
           created_at: string | null
           created_by_staff_id: string | null
@@ -3109,6 +3200,7 @@ export type Database = {
         }
         Insert: {
           assigned_staff_id?: string | null
+          assignment_revision?: number
           contact_id?: string | null
           created_at?: string | null
           created_by_staff_id?: string | null
@@ -3128,6 +3220,7 @@ export type Database = {
         }
         Update: {
           assigned_staff_id?: string | null
+          assignment_revision?: number
           contact_id?: string | null
           created_at?: string | null
           created_by_staff_id?: string | null
@@ -7820,6 +7913,7 @@ export type Database = {
       messages: {
         Row: {
           account_sid: string | null
+          admin_agent_draft_recipient: Json | null
           announcement_batch_id: string | null
           apple_service: string | null
           associated_message_guid: string | null
@@ -7854,6 +7948,7 @@ export type Database = {
           scheduled_at: string | null
           scheduled_dispatch_at: string | null
           sent_at: string | null
+          sms_assignment_revision: number | null
           staff_retry_provider: string | null
           staff_retry_sender_address: string | null
           staff_sms_claimed_at: string | null
@@ -7865,6 +7960,7 @@ export type Database = {
         }
         Insert: {
           account_sid?: string | null
+          admin_agent_draft_recipient?: Json | null
           announcement_batch_id?: string | null
           apple_service?: string | null
           associated_message_guid?: string | null
@@ -7899,6 +7995,7 @@ export type Database = {
           scheduled_at?: string | null
           scheduled_dispatch_at?: string | null
           sent_at?: string | null
+          sms_assignment_revision?: number | null
           staff_retry_provider?: string | null
           staff_retry_sender_address?: string | null
           staff_sms_claimed_at?: string | null
@@ -7910,6 +8007,7 @@ export type Database = {
         }
         Update: {
           account_sid?: string | null
+          admin_agent_draft_recipient?: Json | null
           announcement_batch_id?: string | null
           apple_service?: string | null
           associated_message_guid?: string | null
@@ -7944,6 +8042,7 @@ export type Database = {
           scheduled_at?: string | null
           scheduled_dispatch_at?: string | null
           sent_at?: string | null
+          sms_assignment_revision?: number | null
           staff_retry_provider?: string | null
           staff_retry_sender_address?: string | null
           staff_sms_claimed_at?: string | null
@@ -11911,12 +12010,14 @@ export type Database = {
       session_billing_adjustments: {
         Row: {
           additional_dependency_id: string | null
+          admin_agent_billing_review: Json | null
           amount_cents: number | null
           attempt_count: number
           completed_at: string | null
           created_at: string
           created_by: string | null
           currency: string
+          deferred_invoice_attempt: Json | null
           depends_on_adjustment_id: string | null
           id: string
           idempotency_key: string
@@ -11926,6 +12027,11 @@ export type Database = {
           next_attempt_at: string
           reason_category: string
           reason_note: string | null
+          reviewed_draft_deletion_pending: boolean
+          reviewed_draft_hold_reason: string | null
+          reviewed_invoice_create_requested_at: string | null
+          reviewed_issued_invoice: Json | null
+          reviewed_stripe_invoice_id: string | null
           sessions_students_id: string
           source_credit_note_id: string | null
           source_invoice_item_id: string | null
@@ -11937,12 +12043,14 @@ export type Database = {
         }
         Insert: {
           additional_dependency_id?: string | null
+          admin_agent_billing_review?: Json | null
           amount_cents?: number | null
           attempt_count?: number
           completed_at?: string | null
           created_at?: string
           created_by?: string | null
           currency?: string
+          deferred_invoice_attempt?: Json | null
           depends_on_adjustment_id?: string | null
           id?: string
           idempotency_key: string
@@ -11952,6 +12060,11 @@ export type Database = {
           next_attempt_at?: string
           reason_category: string
           reason_note?: string | null
+          reviewed_draft_deletion_pending?: boolean
+          reviewed_draft_hold_reason?: string | null
+          reviewed_invoice_create_requested_at?: string | null
+          reviewed_issued_invoice?: Json | null
+          reviewed_stripe_invoice_id?: string | null
           sessions_students_id: string
           source_credit_note_id?: string | null
           source_invoice_item_id?: string | null
@@ -11963,12 +12076,14 @@ export type Database = {
         }
         Update: {
           additional_dependency_id?: string | null
+          admin_agent_billing_review?: Json | null
           amount_cents?: number | null
           attempt_count?: number
           completed_at?: string | null
           created_at?: string
           created_by?: string | null
           currency?: string
+          deferred_invoice_attempt?: Json | null
           depends_on_adjustment_id?: string | null
           id?: string
           idempotency_key?: string
@@ -11978,6 +12093,11 @@ export type Database = {
           next_attempt_at?: string
           reason_category?: string
           reason_note?: string | null
+          reviewed_draft_deletion_pending?: boolean
+          reviewed_draft_hold_reason?: string | null
+          reviewed_invoice_create_requested_at?: string | null
+          reviewed_issued_invoice?: Json | null
+          reviewed_stripe_invoice_id?: string | null
           sessions_students_id?: string
           source_credit_note_id?: string | null
           source_invoice_item_id?: string | null
@@ -48792,6 +48912,27 @@ export type Database = {
         }
         Returns: undefined
       }
+      assign_admin_class_staff_now: {
+        Args: { p_class: string; p_staff: string }
+        Returns: {
+          assigned_at: string
+          assigned_by: string | null
+          class_id: string
+          created_at: string | null
+          created_by: string | null
+          id: string
+          staff_id: string
+          unassigned_at: string | null
+          unassigned_by: string | null
+          updated_at: string | null
+        }
+        SetofOptions: {
+          from: "*"
+          to: "classes_staff"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
       assign_staff_to_booking: {
         Args: {
           p_available_staff_ids: string[]
@@ -49000,12 +49141,14 @@ export type Database = {
         Args: { p_limit?: number }
         Returns: {
           additional_dependency_id: string | null
+          admin_agent_billing_review: Json | null
           amount_cents: number | null
           attempt_count: number
           completed_at: string | null
           created_at: string
           created_by: string | null
           currency: string
+          deferred_invoice_attempt: Json | null
           depends_on_adjustment_id: string | null
           id: string
           idempotency_key: string
@@ -49015,6 +49158,11 @@ export type Database = {
           next_attempt_at: string
           reason_category: string
           reason_note: string | null
+          reviewed_draft_deletion_pending: boolean
+          reviewed_draft_hold_reason: string | null
+          reviewed_invoice_create_requested_at: string | null
+          reviewed_issued_invoice: Json | null
+          reviewed_stripe_invoice_id: string | null
           sessions_students_id: string
           source_credit_note_id: string | null
           source_invoice_item_id: string | null
@@ -49035,12 +49183,14 @@ export type Database = {
         Args: { p_adjustment_ids: string[]; p_limit?: number }
         Returns: {
           additional_dependency_id: string | null
+          admin_agent_billing_review: Json | null
           amount_cents: number | null
           attempt_count: number
           completed_at: string | null
           created_at: string
           created_by: string | null
           currency: string
+          deferred_invoice_attempt: Json | null
           depends_on_adjustment_id: string | null
           id: string
           idempotency_key: string
@@ -49050,6 +49200,11 @@ export type Database = {
           next_attempt_at: string
           reason_category: string
           reason_note: string | null
+          reviewed_draft_deletion_pending: boolean
+          reviewed_draft_hold_reason: string | null
+          reviewed_invoice_create_requested_at: string | null
+          reviewed_issued_invoice: Json | null
+          reviewed_stripe_invoice_id: string | null
           sessions_students_id: string
           source_credit_note_id: string | null
           source_invoice_item_id: string | null
@@ -50056,6 +50211,14 @@ export type Database = {
         Args: { p_adjustment_id: string; p_error: string }
         Returns: undefined
       }
+      finish_reviewed_draft_deletion: {
+        Args: {
+          p_adjustment: string
+          p_attempt: number
+          p_stripe_invoice_id: string
+        }
+        Returns: string
+      }
       finish_teaching_document_expiry: {
         Args: { p_artifact_id: string }
         Returns: undefined
@@ -50149,6 +50312,17 @@ export type Database = {
         Returns: string
       }
       generate_public_journey_token: { Args: never; Returns: string }
+      get_admin_agent_billing_credit_holds: {
+        Args: { p_adjustments: string[] }
+        Returns: {
+          adjustment_id: string
+          reason: string
+        }[]
+      }
+      get_admin_agent_billing_dispatch: {
+        Args: { p_adjustment: string }
+        Returns: Json
+      }
       get_announcement_recipient_attempts: {
         Args: { p_message_ids: string[] }
         Returns: {
@@ -50244,6 +50418,7 @@ export type Database = {
         Args: { p_failed_sender_ids?: string[]; p_owned_number_id?: string }
         Returns: {
           assigned_staff_id: string | null
+          assignment_revision: number
           contact_id: string | null
           created_at: string | null
           created_by_staff_id: string | null
@@ -50305,6 +50480,10 @@ export type Database = {
         }[]
       }
       get_service_role_key: { Args: never; Returns: string }
+      get_session_billing_credit_dispatch: {
+        Args: { p_adjustment: string }
+        Returns: Json
+      }
       get_session_id_from_storage_path: {
         Args: { file_path: string }
         Returns: string
@@ -51051,6 +51230,18 @@ export type Database = {
         }
         Returns: string
       }
+      queue_admin_agent_draft_text: {
+        Args: {
+          p_actor: string
+          p_attachments?: Json
+          p_message: Json
+          p_message_id?: string
+          p_recipient: Json
+          p_recover_only?: boolean
+          p_scheduled_at?: string
+        }
+        Returns: string
+      }
       queue_rejected_announcement_recipient: {
         Args: {
           p_batch_id: string
@@ -51120,6 +51311,18 @@ export type Database = {
         }
         Returns: string
       }
+      record_admin_agent_sms_status: {
+        Args: {
+          p_error_code?: number
+          p_error_message?: string
+          p_from?: string
+          p_message_id: string
+          p_messaging_service_sid?: string
+          p_sid: string
+          p_status: string
+        }
+        Returns: boolean
+      }
       record_admin_reply_promise: {
         Args: { p_promise: Json }
         Returns: undefined
@@ -51160,6 +51363,18 @@ export type Database = {
           p_subject_type: string
         }
         Returns: string
+      }
+      record_scheduled_sms_status: {
+        Args: {
+          p_error_code?: number
+          p_error_message?: string
+          p_from?: string
+          p_message_id: string
+          p_messaging_service_sid?: string
+          p_sid: string
+          p_status: string
+        }
+        Returns: boolean
       }
       record_staff_sms_retry_status: {
         Args: {
@@ -51443,6 +51658,14 @@ export type Database = {
         Returns: string
       }
       resolve_overlapping_student_subsidies: { Args: never; Returns: undefined }
+      resolve_session_billing_type: {
+        Args: {
+          p_class_id: string
+          p_start_at: string
+          p_type: Database["public"]["Enums"]["session_type"]
+        }
+        Returns: Database["public"]["Enums"]["billing_type"]
+      }
       resolve_ucat_signup_email_state: {
         Args: { p_client_key: string; p_email: string }
         Returns: string
@@ -51532,6 +51755,17 @@ export type Database = {
         Returns: string
       }
       scheduling_venue_timezone: { Args: never; Returns: string }
+      search_admin_agent_published_skills: {
+        Args: { p_offset: number; p_terms: string[] }
+        Returns: {
+          approved_at: string
+          description: string
+          document_id: string
+          document_revision: number
+          id: string
+          title: string
+        }[]
+      }
       search_classes_admin: {
         Args: {
           p_ascending?: boolean
@@ -51771,6 +52005,10 @@ export type Database = {
         Args: { p_started_by?: string; p_stem_id: string }
         Returns: string
       }
+      session_billing_credit_prerequisite_hold: {
+        Args: { p_adjustment: string }
+        Returns: string
+      }
       session_billing_obligation_is_chargeable: {
         Args: {
           p_absence_billing_treatment: string
@@ -51880,6 +52118,14 @@ export type Database = {
       start_ucat_skill_trainer_attempt: {
         Args: { p_trainer_key: string; p_user_id: string }
         Returns: Json
+      }
+      stop_admin_agent_text_retry: {
+        Args: {
+          p_actor: string
+          p_conversation_id: string
+          p_request_ids: string[]
+        }
+        Returns: string[]
       }
       student_complete_onboarding_tour: {
         Args: { p_tour_id: string; p_version?: number }

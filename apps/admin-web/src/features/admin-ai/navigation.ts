@@ -1,6 +1,17 @@
 import type { UIMessage } from 'ai';
 import { z } from 'zod';
+import { agentMessageDraft } from '@/features/messages/agent-draft';
 import { entityIdentity } from './chat-content';
+import { agentWriteName } from './write-tools';
+
+const recordId = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
+export const studentBillingHandoff = new RegExp('^/students/(' + recordId + ')\\?tab=billing$');
+export const manualReviewLinks = new RegExp(
+  '/(?:classes|sessions|students|parents|staff|invoices)/' + recordId + '(?:\\?tab=billing)?\\b', 'g',
+);
+
+export const staffCreationPane = { href: '/staff?create=1', title: 'Create Staff' };
+export const staffInviteCreationPane = { href: '/staff?create=login', title: 'Create Staff for invitation' };
 
 export const agentPages = {
   dashboard: { href: '/dashboard', title: 'Home' },
@@ -33,14 +44,19 @@ export const agentNavigationInput = z.object({
 });
 
 export const agentNavigationOutput = z.object({
-  pane: z.object({ href: z.string().max(1600), title: z.string().min(1).max(160) }),
+  pane: z.object({ href: z.string().max(1600), title: z.string().min(1).max(160), draft: agentMessageDraft.optional() }),
 });
 
 export function readAgentPaneTarget(parts: UIMessage['parts']) {
   for (const part of parts) {
     if (!('toolCallId' in part) || part.state !== 'output-available') continue;
-    if (part.type !== 'tool-open_admin_pane' && !(part.type === 'dynamic-tool' && part.toolName === 'open_admin_pane')) continue;
+    const name = part.type === 'dynamic-tool' ? part.toolName : part.type.slice(5);
     const result = agentNavigationOutput.safeParse(part.output);
-    if (result.success) return result.data.pane;
+    if (!result.success) continue;
+    const { pane } = result.data;
+    if (name === 'draft_admin_message' && pane.draft) return pane;
+    if (!pane.draft && (name === 'open_admin_pane' ||
+      (agentWriteName.safeParse(name).success && studentBillingHandoff.test(pane.href)) ||
+      (name === 'create_admin_staff' && [staffCreationPane.href, staffInviteCreationPane.href].includes(pane.href)))) return pane;
   }
 }

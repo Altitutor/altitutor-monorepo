@@ -45,6 +45,7 @@ class TwilioSendError extends Error {
 }
 
 class RecoveryOutcomeUnknownError extends Error {}
+class ReviewedRouteChangedError extends Error {}
 
 // ========================
 // TWILIO HANDLER
@@ -131,11 +132,18 @@ async function handleTwilio(
   data: Awaited<ReturnType<typeof loadMessageSendData>>,
   messageId: string,
   staffRequest: boolean,
+  reviewedSenderAddress: string | undefined,
+  onClaim: () => void,
 ) {
   const { message, contact, ownedNumber } = data;
   const staffRetry = message.staff_retry_provider === "TWILIO";
   const immediateStaffSend = !message.scheduled_at && (staffRequest || Boolean(message.created_by_staff_id));
-  const destination = staffRetry ? message.to_number_e164 : contact?.phone_e164;
+  const reviewedAgentDraft = !staffRetry && Boolean(message.admin_agent_draft_recipient);
+  const ordinaryScheduledText = !staffRetry && !reviewedAgentDraft && Boolean(message.scheduled_at);
+  const callback = staffRetry ? { parameter: "staffRetryId", rpc: "record_staff_sms_retry_status" } :
+    reviewedAgentDraft ? { parameter: "agentSmsId", rpc: "record_admin_agent_sms_status" } :
+    ordinaryScheduledText ? { parameter: "scheduledSmsId", rpc: "record_scheduled_sms_status" } : null;
+  const destination = staffRetry || reviewedAgentDraft ? message.to_number_e164 : contact?.phone_e164;
 
   if (!destination) {
     throw new Error("Contact phone number not found");
@@ -145,20 +153,23 @@ async function handleTwilio(
     "claim_automation_message_send",
     { p_message_id: messageId, p_destination: destination },
   );
+  if (reviewedAgentDraft && claimError?.code === "PT409") {
+    throw new ReviewedRouteChangedError(claimError.message);
+  }
   if (claimError) throw claimError;
   if (sendClaim?.blocked) {
     throw new TwilioSendError("Destination rejected (21211); staff recovery required", 21211);
   }
-  if (sendClaim?.dispatch === false) return { success: true, queued: true };
+  if (sendClaim?.dispatch !== true) return { success: true, queued: true };
+  onClaim();
   // Retain the actual attempted destination even when the provider rejects it.
   const { error: destinationError } = await supabase.from("messages")
     .update({ to_number_e164: destination }).eq("id", messageId);
   if (destinationError) throw destinationError;
 
   // Determine from value based on sender type
-  const fromValue = staffRetry ? message.staff_retry_sender_address : ownedNumber.sender_type === "ALPHANUMERIC"
-    ? ownedNumber.alphanumeric_sender_id
-    : ownedNumber.phone_e164;
+  const fromValue = staffRetry ? message.staff_retry_sender_address : reviewedSenderAddress ??
+    (ownedNumber.sender_type === "ALPHANUMERIC" ? ownedNumber.alphanumeric_sender_id : ownedNumber.phone_e164);
 
   console.log("[send-message] Handling Twilio", {
     to: destination,
@@ -170,22 +181,23 @@ async function handleTwilio(
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
   const defaultCallback = new URL("/functions/v1/twilio-status", supabaseUrl);
   const callbackOverride = Deno.env.get("TWILIO_PUBLIC_URL_STATUS") || Deno.env.get("TWILIO_PUBLIC_URL");
-  const statusCallback = new URL((staffRetry && callbackOverride) || defaultCallback.href);
-  if (staffRetry) statusCallback.searchParams.set("staffRetryId", messageId);
+  const statusCallback = new URL((callback && callbackOverride) || defaultCallback.href);
+  if (callback) statusCallback.searchParams.set(callback.parameter, messageId);
 
   try {
     const tw = await callTwilioSend(
       destination, message.body, fromValue || undefined,
-      ownedNumber.messaging_service_sid || undefined, statusCallback.toString(), staffRetry,
+      ownedNumber.messaging_service_sid || undefined, statusCallback.toString(),
+      staffRetry || Boolean(message.admin_agent_draft_recipient),
     );
     const reportedSender = typeof tw.from === "string" ? tw.from : null;
     const serviceSid = typeof tw.messaging_service_sid === "string" ? tw.messaging_service_sid : ownedNumber.messaging_service_sid;
-    if (staffRetry) {
-      const { data: recorded, error } = await supabase.rpc("record_staff_sms_retry_status", {
+    if (callback) {
+      const { data: recorded, error } = await supabase.rpc(callback.rpc, {
         p_message_id: messageId, p_sid: tw.sid, p_status: "SENDING",
         p_from: reportedSender, p_messaging_service_sid: serviceSid,
       });
-      if (error || !recorded) throw new RecoveryOutcomeUnknownError("Could not record the retry acknowledgement.");
+      if (error || !recorded) throw new RecoveryOutcomeUnknownError("Could not record the provider acknowledgement.");
     } else {
       await updateMessageStatus(supabase, messageId, "SENDING", {
         message_sid: tw.sid,
@@ -199,8 +211,8 @@ async function handleTwilio(
 
     return { success: true, sid: tw.sid };
   } catch (error) {
-    if (((sendClaim?.recovery || message.scheduled_at) && !(error instanceof TwilioSendError)) ||
-        ((staffRetry || immediateStaffSend) && (!(error instanceof TwilioSendError) || !error.confirmed))) {
+    if ((sendClaim?.recovery || message.scheduled_at || staffRetry || immediateStaffSend) &&
+      (!(error instanceof TwilioSendError) || !error.confirmed)) {
       throw new RecoveryOutcomeUnknownError(
         "Recovery outcome unconfirmed. Reconcile the provider outcome before sending again.",
       );
@@ -276,9 +288,8 @@ serveWithSentry("send-message", async (req: Request, sentry) => {
   if (req.method !== "POST") return Response.json({ error: "Method not allowed" }, { headers: cors, status: 405 });
 
   let messageId: string | undefined;
-  let canMarkFailed = false;
-  let dispatchLoaded = false;
-  let claimedStaffSms = false;
+  let claimedFailureStatuses: string[] | undefined;
+  let wonDispatch = false;
   const scheduledRequest = req.headers.has("x-scheduled-text-dispatch");
   const staffSmsRequest = req.headers.has("x-staff-sms-dispatch");
 
@@ -311,13 +322,15 @@ serveWithSentry("send-message", async (req: Request, sentry) => {
 
     // Load all required data
     const data = await loadMessageSendData(supabase, messageId);
-    if (scheduledRequest && !data.message.scheduled_at) {
+    const approval = data.message.admin_agent_draft_recipient as { senderRoute?: { provider?: string; address?: string } } | null;
+    const reviewedProvider = approval?.senderRoute?.provider;
+    const queuedAgentText = !data.message.scheduled_at && reviewedProvider === "TWILIO";
+    if (scheduledRequest && !data.message.scheduled_at && !queuedAgentText) {
       return Response.json({ error: "Scheduled text required" }, { headers: cors, status: 403 });
     }
     if (staffSmsRequest && data.message.staff_retry_provider !== "TWILIO") {
       return Response.json({ error: "Staff SMS retry required" }, { headers: cors, status: 403 });
     }
-    dispatchLoaded = true;
     console.log("[send-message] Loaded data", {
       messageId: data.message.id,
       conversationId: data.conversation.id,
@@ -326,6 +339,15 @@ serveWithSentry("send-message", async (req: Request, sentry) => {
     });
 
     const provider = data.ownedNumber.provider;
+    if (queuedAgentText && provider !== reviewedProvider) {
+      const { error } = await supabase.from("messages").update({
+        status: "FAILED",
+        error_message: "The reviewed sender provider changed. Prepare a fresh draft.",
+        status_updated_at: new Date().toISOString(),
+      }).eq("id", messageId).is("scheduled_at", null).is("message_sid", null).eq("status", "QUEUED");
+      if (error) throw error;
+      return Response.json({ error: "The reviewed sender provider changed." }, { headers: cors, status: 409 });
+    }
     if (data.message.staff_retry_provider) {
       // A linked iMessage retry was queued transactionally with its attachments.
       // An SMS retry has a single dispatch claim even if HTTP is retried.
@@ -334,7 +356,7 @@ serveWithSentry("send-message", async (req: Request, sentry) => {
         : null;
       if (claim?.error) throw claim.error;
       if (!claim?.data) return Response.json({ success: true, queued: true }, { headers: cors });
-      claimedStaffSms = true;
+      claimedFailureStatuses = ["SENDING", "QUEUED"];
     }
     if (data.message.scheduled_at) {
       // Repeated cron requests and simultaneous invocations must claim the same
@@ -350,17 +372,18 @@ serveWithSentry("send-message", async (req: Request, sentry) => {
       if (!claimed?.length) return Response.json({ success: true, queued: true }, {
         headers: cors,
       });
-      canMarkFailed = true;
+      claimedFailureStatuses = ["SENDING"];
 
+      if (reviewedProvider && reviewedProvider !== provider) throw new Error("The reviewed sender provider changed.");
       const address = data.message.to_number_e164;
+      const matchesAppleId = provider === "IMESSAGE" && Boolean(address?.trim() &&
+        address.trim().toLowerCase() === data.contact?.email?.trim().toLowerCase());
       if (data.contact?.is_opted_out || (data.conversation.is_group_chat
           ? address !== data.conversation.group_chat_id
-          : address !== data.contact?.phone_e164
-            && (provider !== "IMESSAGE" || address !== data.contact?.email))) {
+          : address !== data.contact?.phone_e164 && !matchesAppleId)) {
         throw new Error("The scheduled recipient changed or opted out. Review the recipient before sending.");
       }
     }
-    canMarkFailed = true;
     let result: {
       success: boolean;
       sid?: string;
@@ -372,9 +395,14 @@ serveWithSentry("send-message", async (req: Request, sentry) => {
     switch (provider) {
       case "IMESSAGE":
         result = await handleIMessage(supabase, data, messageId);
+        wonDispatch = true;
         break;
       case "TWILIO":
-        result = await handleTwilio(supabase, data, messageId, access.staffRequest === true);
+        result = await handleTwilio(supabase, data, messageId, access.staffRequest === true,
+          approval?.senderRoute?.address, () => {
+            claimedFailureStatuses ??= queuedAgentText ? ["SENDING"] : ["SENDING", "QUEUED"];
+            wonDispatch = true;
+          });
         break;
       default: {
         const exhaustive: never = provider;
@@ -384,7 +412,8 @@ serveWithSentry("send-message", async (req: Request, sentry) => {
       }
     }
 
-    if (data.message.scheduled_at && data.message.created_by_staff_id) {
+    // Twilio acknowledgements and signed callbacks share assignment cleanup.
+    if (wonDispatch && data.message.scheduled_at && provider !== "TWILIO" && data.message.created_by_staff_id) {
       const { error } = await supabase.from("conversations")
         .update({ assigned_staff_id: null })
         .eq("id", data.conversation.id)
@@ -408,39 +437,26 @@ serveWithSentry("send-message", async (req: Request, sentry) => {
     const msg = e instanceof Error ? e.message : String(e);
     console.error("[send-message] Error", msg);
 
-    // Best effort: if we have messageId (captured before error), mark message as failed
-    if (messageId && (canMarkFailed || (!scheduledRequest && !staffSmsRequest && !dispatchLoaded))) {
+    // Agent, scheduled and Staff retry rows keep their own pre-claim recovery paths.
+    // A later provider acknowledgement takes precedence over this attempt's error.
+    const pendingStatuses = claimedFailureStatuses ?? (e instanceof ReviewedRouteChangedError ? ["QUEUED"] : undefined);
+    const ordinaryUnclaimedSend = !pendingStatuses && !scheduledRequest && !staffSmsRequest;
+    if (messageId && (pendingStatuses || ordinaryUnclaimedSend)) {
       try {
         const supabase = createSupabaseClient();
-        if (claimedStaffSms) {
-          // A signed callback can reconcile even if the HTTP send response was lost.
-          // Do not overwrite that callback's result when the send then times out.
-          const { error } = await supabase.from("messages").update({
-            status: e instanceof RecoveryOutcomeUnknownError ? "AMBIGUOUS" : "FAILED",
-            status_updated_at: new Date().toISOString(), error_message: msg,
-            ...(e instanceof TwilioSendError ? { error_code: e.code } : {}),
-          }).eq("id", messageId).is("message_sid", null).in("status", ["SENDING", "QUEUED"]);
-          if (error) throw error;
-        } else if (canMarkFailed) {
-          await updateMessageStatus(supabase, messageId, e instanceof RecoveryOutcomeUnknownError ? "AMBIGUOUS" : "FAILED", {
-            error_message: msg,
-            ...(e instanceof TwilioSendError ? { error_code: e.code } : {}),
-          });
-        } else {
-          // Preserve the immediate-send failure status without changing a
-          // scheduled message that has not been claimed by this invocation.
-          const { error } = await supabase.from("messages")
-            .update({ status: "FAILED", error_message: msg, status_updated_at: new Date().toISOString() })
-            .eq("id", messageId)
-            .is("scheduled_at", null)
-            .is("staff_retry_provider", null);
-          if (error) throw error;
+        let failedAttempt = supabase.from("messages").update({
+          status: e instanceof RecoveryOutcomeUnknownError ? "AMBIGUOUS" : "FAILED",
+          status_updated_at: new Date().toISOString(), error_message: msg,
+          ...(e instanceof TwilioSendError ? { error_code: e.code } : {}),
+        }).eq("id", messageId).is("message_sid", null).in("status", pendingStatuses ?? ["QUEUED"]);
+        if (ordinaryUnclaimedSend) {
+          failedAttempt = failedAttempt.is("scheduled_at", null).is("staff_retry_provider", null)
+            .is("admin_agent_draft_recipient", null);
         }
+        const { error } = await failedAttempt;
+        if (error) throw error;
       } catch (updateErr) {
-        console.error(
-          "[send-message] Failed to update message status",
-          updateErr,
-        );
+        console.error("[send-message] Failed to update message status", updateErr);
       }
     }
 

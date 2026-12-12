@@ -7,65 +7,16 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Button } from '@altitutor/ui';
 import { useSessionsWithDetails } from '@/features/sessions/hooks/useSessionsQuery';
 import { SessionsCard } from '@/features/sessions/components/SessionsCard';
-import { adelaideTimeToMinutes, combineLocalDateAndTime } from '@/shared/utils/datetime';
+import { adelaideTimeToMinutes } from '@/shared/utils/datetime';
+import { adelaideCalendarDate } from '../utils/enrollmentStartDates';
 import { cn } from '@/shared/utils';
 import type { Tables, ClassWithExpandedSubject } from '@altitutor/shared';
 import type { AssignStaffContext } from '../types/enrollment';
 
-interface GeneratedSession {
-  id: string;
-  start_at: string;
-  end_at: string;
-  class_id: string | null;
-  type: string;
-  isPotential: boolean;
-}
-
-function generateClassSessions(
-  classData: Pick<Tables<'classes'>, 'day_of_week' | 'start_time' | 'end_time'>,
-  weekStart: Date,
-  weekEnd: Date,
-  assignmentDate: Date
-): GeneratedSession[] {
-  const sessions: GeneratedSession[] = [];
-  const currentDate = new Date(weekStart);
-
-  while (currentDate <= weekEnd) {
-    const dayOfWeek = currentDate.getDay();
-    const dateStr = format(currentDate, 'yyyy-MM-dd');
-
-    if (dayOfWeek === classData.day_of_week) {
-      const dateOnly = new Date(currentDate.getFullYear(), currentDate.getMonth(), currentDate.getDate());
-      const assignmentDateOnly = new Date(assignmentDate.getFullYear(), assignmentDate.getMonth(), assignmentDate.getDate());
-
-      if (dateOnly >= assignmentDateOnly) {
-        const startAt = combineLocalDateAndTime(dateStr, classData.start_time);
-        const endAt = combineLocalDateAndTime(dateStr, classData.end_time);
-        if (!startAt || !endAt) {
-          currentDate.setDate(currentDate.getDate() + 1);
-          continue;
-        }
-        sessions.push({
-          id: `potential-${dateStr}-${classData.start_time}`,
-          start_at: startAt,
-          end_at: endAt,
-          class_id: null,
-          type: 'CLASS',
-          isPotential: true,
-        });
-      }
-    }
-
-    currentDate.setDate(currentDate.getDate() + 1);
-  }
-
-  return sessions;
-}
-
 interface AssignStaffWeekCalendarProps {
   context: AssignStaffContext;
   assignmentDate: string;
-  onDateChange?: (date: string) => void;
+  upcomingSessions: Tables<'sessions'>[];
   staffId?: string;
   staff?: Tables<'staff'>;
   selectedClasses?: ClassWithExpandedSubject[];
@@ -75,10 +26,16 @@ interface AssignStaffWeekCalendarProps {
   selectedStaff?: Tables<'staff'>[];
 }
 
+function isInStaffingPreview(start: Date, assignmentDate: string, now: Date) {
+  return assignmentDate === adelaideCalendarDate(now)
+    ? start >= now
+    : assignmentDate !== '' && adelaideCalendarDate(start) >= assignmentDate;
+}
+
 export function AssignStaffWeekCalendar({
   context,
   assignmentDate,
-  onDateChange: _onDateChange,
+  upcomingSessions,
   staffId,
   staff: _staff,
   selectedClasses,
@@ -88,10 +45,11 @@ export function AssignStaffWeekCalendar({
   selectedStaff = [],
 }: AssignStaffWeekCalendarProps) {
   const assignmentDateObj = useMemo(() => {
-    return assignmentDate ? new Date(assignmentDate) : new Date();
+    return assignmentDate ? new Date(`${assignmentDate}T12:00:00`) : new Date();
   }, [assignmentDate]);
 
   const [weekAnchor, setWeekAnchor] = useState<Date>(assignmentDateObj);
+  const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
     setWeekAnchor(assignmentDateObj);
@@ -111,37 +69,33 @@ export function AssignStaffWeekCalendar({
     includeInactive: false,
   });
 
-  // Potential sessions: staff context = selected classes; class context = none
-  const potentialSessions = useMemo(() => {
-    if (context !== 'staff' || !selectedClasses?.length) return [];
-
-    const all: GeneratedSession[] = [];
-    selectedClasses.forEach((c) => {
-      if (c.day_of_week === undefined || !c.start_time || !c.end_time) return;
-      all.push(
-        ...generateClassSessions(
-          { day_of_week: c.day_of_week, start_time: c.start_time, end_time: c.end_time },
-          weekStart,
-          weekEnd,
-          assignmentDateObj
-        )
-      );
-    });
-    return all;
-  }, [context, selectedClasses, weekStart, weekEnd, assignmentDateObj]);
+  useEffect(() => {
+    const starts = [...(data?.sessions ?? []), ...upcomingSessions];
+    const nowMs = now.getTime();
+    const nextChange = starts.reduce((delay, session) => {
+      const startsAt = Date.parse(session.start_at ?? '');
+      return startsAt > nowMs ? Math.min(delay, startsAt - nowMs + 1) : delay;
+    }, 60_000);
+    const timer = window.setTimeout(() => setNow(new Date()), Math.max(0, nowMs + nextChange - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [data?.sessions, now, upcomingSessions]);
 
   const allSessions = useMemo(() => {
-    const existing = ((data?.sessions as Tables<'sessions'>[]) || []).map((s) => ({
-      ...s,
-      isPotential: false,
-    }));
-
-    if (context === 'staff') {
-      return [...existing, ...potentialSessions];
+    const existing = (data?.sessions as Tables<'sessions'>[] | undefined) ?? [];
+    const sessions = existing.map((session) => ({ ...session, isPotential: false }));
+    if (assignmentDate) {
+      const existingIds = new Set(existing.map((session) => session.id));
+      for (const session of upcomingSessions) {
+        if (!session.start_at || existingIds.has(session.id)) continue;
+        const start = new Date(session.start_at);
+        const date = adelaideCalendarDate(start);
+        if (date >= rangeStartStr && date <= rangeEndStr && isInStaffingPreview(start, assignmentDate, now)) {
+          sessions.push({ ...session, isPotential: context === 'staff' });
+        }
+      }
     }
-
-    return existing;
-  }, [data?.sessions, context, potentialSessions]);
+    return sessions;
+  }, [data?.sessions, context, assignmentDate, upcomingSessions, rangeStartStr, rangeEndStr, now]);
 
   const { firstHour: startHour, slots } = useMemo(
     () => sessionCalendarHours(allSessions),
@@ -151,10 +105,10 @@ export function AssignStaffWeekCalendar({
   const slotHeight = 75;
   const headerHeight = 40;
 
-  const getDaySessions = (d: Date): Array<Tables<'sessions'> | GeneratedSession> => {
+  const getDaySessions = (d: Date) => {
     return allSessions.filter((s) => {
       if (!s.start_at) return false;
-      return isSameDay(new Date(s.start_at), d);
+      return adelaideCalendarDate(new Date(s.start_at)) === format(d, 'yyyy-MM-dd');
     });
   };
 
@@ -164,7 +118,6 @@ export function AssignStaffWeekCalendar({
   };
 
   const days = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
-  const now = new Date();
   const todayDayIndex = days.findIndex((d) => isSameDay(d, now));
   const currentMinutesFromStart = now.getHours() * 60 + now.getMinutes() - startHour * 60;
   const showTodayIndicator =
@@ -260,7 +213,7 @@ export function AssignStaffWeekCalendar({
                           </div>
                         )}
                         {(() => {
-                          type SessionForDay = Tables<'sessions'> | GeneratedSession;
+                          type SessionForDay = typeof allSessions[number];
                           const daySessions = getDaySessions(d)
                             .filter(
                               (s): s is SessionForDay & { start_at: string; end_at: string } =>
@@ -273,7 +226,7 @@ export function AssignStaffWeekCalendar({
 
                           const blocks: React.JSX.Element[] = [];
                           daySessions.forEach((s) => {
-                            const isPotential = 'isPotential' in s && s.isPotential;
+                            const isPotential = s.isPotential;
                             const sStartMinutes = adelaideTimeToMinutes(s.start_at);
                             const sEndMinutes = adelaideTimeToMinutes(s.end_at);
                             const top = Math.max(
@@ -290,32 +243,16 @@ export function AssignStaffWeekCalendar({
                             const shouldReduceOpacity =
                               context === 'staff' ? !isPotential : false;
 
-                            const cls: Tables<'classes'> | ClassWithExpandedSubject | undefined =
-                              isPotential && selectedClasses?.[0]
-                                ? selectedClasses[0]
-                                : data?.classesById?.[s.class_id || ''];
-                            const subj =
-                              'subject_id' in s && s.subject_id ? data?.subjectsById?.[s.subject_id] : cls && 'subject_id' in cls && cls.subject_id
-                                ? data?.subjectsById?.[cls.subject_id]
-                                : classSubject;
+                            const selectedClass = selectedClasses?.find((candidate) => candidate.id === s.class_id);
+                            const cls = data?.classesById?.[s.class_id ?? ''] ?? selectedClass;
+                            const subjectId = s.subject_id ?? cls?.subject_id;
+                            const subj = (subjectId ? data?.subjectsById?.[subjectId] : undefined) ??
+                              selectedClass?.subject ?? classSubject;
 
                             let sessionStaff: Array<Tables<'staff'> & { planned_absence?: boolean; is_swapped_in?: boolean }> =
                               (data?.sessionStaff?.[s.id] as Array<Tables<'staff'> & { planned_absence?: boolean; is_swapped_in?: boolean }>) || [];
 
-                            const sessionDateOnly = s.start_at
-                              ? new Date(
-                                  new Date(s.start_at).getFullYear(),
-                                  new Date(s.start_at).getMonth(),
-                                  new Date(s.start_at).getDate()
-                                )
-                              : null;
-                            const assignmentDateOnly = new Date(
-                              assignmentDateObj.getFullYear(),
-                              assignmentDateObj.getMonth(),
-                              assignmentDateObj.getDate()
-                            );
-                            const isAfterAssignment =
-                              sessionDateOnly && sessionDateOnly >= assignmentDateOnly;
+                            const isAfterAssignment = isInStaffingPreview(new Date(s.start_at), assignmentDate, now);
 
                             if (context === 'class' && selectedStaff?.length && isAfterAssignment) {
                               const existingIds = new Set(sessionStaff.map((st) => st.id));
@@ -330,8 +267,8 @@ export function AssignStaffWeekCalendar({
                               ];
                             }
 
-                            if (isPotential && selectedClasses?.[0]?.staff) {
-                              sessionStaff = selectedClasses[0].staff.map((st) => ({
+                            if (isPotential && selectedClass?.staff) {
+                              sessionStaff = selectedClass.staff.map((st) => ({
                                 ...st,
                                 planned_absence: false,
                                 is_swapped_in: false,
@@ -340,25 +277,6 @@ export function AssignStaffWeekCalendar({
 
                             const sessionStudents =
                               (data?.sessionStudents?.[s.id] as Array<Tables<'students'> & { planned_absence?: boolean; is_extra?: boolean }>) || [];
-
-                            const mockSession: Tables<'sessions'> = {
-                              id: s.id,
-                              start_at: s.start_at,
-                              end_at: s.end_at,
-                              class_id: s.class_id,
-                              type: (s.type as 'CLASS' | 'PRIVATE' | 'GROUP') || 'CLASS',
-                              created_at: new Date().toISOString(),
-                              updated_at: new Date().toISOString(),
-                              billing_type: cls?.billing_type ?? 'CLASS',
-                              admin_shift_id: null,
-                              status: 'SCHEDULED',
-                              subject_id: cls && 'subject_id' in cls ? cls.subject_id : null,
-                              is_cancelled: false,
-                              cancellation_reason: null,
-                              cancellation_notes: null,
-                              cancelled_at: null,
-                              cancelled_by: null,
-                            } as unknown as Tables<'sessions'>;
 
                             blocks.push(
                               <div
@@ -375,7 +293,7 @@ export function AssignStaffWeekCalendar({
                               >
                                 <SessionsCard
                                   hasTutorLog={Boolean(data?.tutorLogs?.[s.id])}
-                                  session={mockSession}
+                                  session={s}
                                   classData={cls}
                                   subject={subj}
                                   staff={sessionStaff}

@@ -468,6 +468,7 @@ export async function getStaffClasses(staffId: string): Promise<Array<{
   subject: Tables<'subjects'> | null;
 }>> {
   const supabase = getSupabaseClient();
+  const currentTime = new Date().toISOString();
   
   const { data, error } = await supabase
     .from('classes_staff')
@@ -478,7 +479,8 @@ export async function getStaffClasses(staffId: string): Promise<Array<{
       )
     `)
     .eq('staff_id', staffId)
-    .is('unassigned_at', null);
+    .lte('assigned_at', currentTime)
+    .or(`unassigned_at.is.null,unassigned_at.gt.${currentTime}`);
   
   if (error) throw error;
   

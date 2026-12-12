@@ -1,12 +1,17 @@
 'use client';
 
-import { usePersistedConversationDraft } from '../state/messagingUiStore';
+import {
+  usePersistedConversationDraft,
+  type DraftRouting,
+  type DraftSendAttempt,
+  type DraftSendPayload,
+} from '../state/messagingUiStore';
 import { useState, useRef, useEffect, useSyncExternalStore, type ReactNode } from 'react';
 import { AdminDialogShell } from '@/shared/components';
 import { formatScheduledTextTime, quietHoursSendTime } from '../utils/textSchedule';
 import { outboundMessageDestination } from '../utils/messagingHandle';
 import { useContactMessagingAddresses } from '../api/queries';
-import { useSendMessage } from '../api/mutations';
+import { useSendMessage, useStopAgentDraftRetry, type SendMessageInput } from '../api/mutations';
 import { MessageTemplatesPicker } from './MessageTemplatesPicker';
 import { replaceVariables } from '../utils/variableReplacer';
 import { replaceVariablesForParent } from '../utils/variableReplacerParent';
@@ -86,8 +91,12 @@ interface Props {
   quickSuggestions?: QuickSuggestions;
   onBeforeSend?: (messageBody: string, selectedSenderId: string) => Promise<string | null>;
   draft?: string;
-  onDraftChange?: (draft: string) => void;
+  onDraftChange?: (draft: string, routing?: DraftRouting) => void;
   onDraftClear?: () => void;
+  savedDraftRouting?: DraftRouting;
+  pendingAttempt?: DraftSendAttempt;
+  prepareSendRequest?: (fingerprint: string, payload: DraftSendPayload) => DraftSendAttempt['ids'] | undefined;
+  resolveStoppedRetry?: (requestId: string, hasSavedText: boolean) => boolean;
   /** Sits immediately before the template button in the bottom toolbar. */
   toolbarBeforeTemplate?: ReactNode;
   recipients?: ComposerRecipientSelection;
@@ -97,11 +106,13 @@ interface Props {
  * Keep the persisted draft subscription next to the input. Typing should
  * update the composer without rendering its conversation list and thread.
  */
-export function PersistedComposer({ draftKey, ...props }: Omit<Props, 'draft' | 'onDraftChange' | 'onDraftClear'> & {
+export function PersistedComposer({ draftKey, ...props }: Omit<Props,
+  'draft' | 'onDraftChange' | 'onDraftClear' | 'savedDraftRouting' | 'pendingAttempt' | 'prepareSendRequest' | 'resolveStoppedRetry'
+> & {
   draftKey: string | null;
 }) {
-  const { draft, onDraftChange, onDraftClear } = usePersistedConversationDraft(draftKey);
-  return <Composer {...props} draft={draft} onDraftChange={onDraftChange} onDraftClear={onDraftClear} />;
+  const { routing, ...persistedDraft } = usePersistedConversationDraft(draftKey);
+  return <Composer {...props} {...persistedDraft} savedDraftRouting={routing} />;
 }
 
 export function Composer({
@@ -120,16 +131,27 @@ export function Composer({
   draft,
   onDraftChange,
   onDraftClear,
+  savedDraftRouting,
+  pendingAttempt,
+  prepareSendRequest,
+  resolveStoppedRetry,
   toolbarBeforeTemplate,
   recipients,
 }: Props) {
   // Use controlled draft if provided, otherwise fall back to internal state
   const [internalText, setInternalText] = useState('');
   const text = draft !== undefined ? draft : internalText;
-  const setText = draft !== undefined && onDraftChange ? onDraftChange : setInternalText;
-
-  const [selectedSenderId, setSelectedSenderId] = useState<string | null>(initialSenderId ?? null);
-  const [destinationAddress, setDestinationAddress] = useState(initialDestinationAddress ?? '');
+  const [selectedSenderId, setSelectedSenderId] = useState<string | null>(savedDraftRouting?.senderId ?? initialSenderId ?? null);
+  const [destinationAddress, setDestinationAddress] = useState(savedDraftRouting
+    ? savedDraftRouting.destinationAddress ?? ''
+    : initialDestinationAddress ?? '');
+  const setText = (next: string) => {
+    if (draft === undefined || !onDraftChange) {
+      setInternalText(next);
+      return;
+    }
+    onDraftChange(next, selectedSenderId ? { senderId: selectedSenderId, destinationAddress: destinationAddress || null } : undefined);
+  };
   const { data: messagingAddresses } = useContactMessagingAddresses(groupChatId ? null : contactId);
   const [isGeneratingTokens, setIsGeneratingTokens] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
@@ -143,8 +165,9 @@ export function Composer({
   const [draftSchedule, setDraftSchedule] = useState<string | null>(null);
   const { toast } = useToast();
   const send = useSendMessage();
+  const stopRetry = useStopAgentDraftRetry();
   const sendingRef = useRef(false);
-  const scheduledRequest = useRef<{ fingerprint: string; ids: { message: string; linkCopy: string } } | null>(null);
+  const sendRequest = useRef<{ fingerprint: string; ids: { message: string; linkCopy: string } } | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -189,22 +212,16 @@ export function Composer({
   } = useMessageAttachments();
 
   useEffect(() => {
-    setSelectedSenderId(initialSenderId ?? preferredSenderId ?? null);
-    setDestinationAddress(initialDestinationAddress ?? '');
-  }, [contactId, groupChatId, initialDestinationAddress, initialSenderId, preferredSenderId]);
+    setSelectedSenderId(savedDraftRouting?.senderId ?? initialSenderId ?? preferredSenderId ?? null);
+    setDestinationAddress(savedDraftRouting ? savedDraftRouting.destinationAddress ?? '' : initialDestinationAddress ?? '');
+  }, [contactId, groupChatId, initialDestinationAddress, initialSenderId, preferredSenderId, savedDraftRouting]);
 
   useEffect(() => {
     setSendLinkCopy(false);
   }, [contactId, conversationId, groupChatId]);
 
   useEffect(() => {
-    if (preferredSenderId) {
-      setSelectedSenderId(preferredSenderId);
-    }
-  }, [preferredSenderId]);
-
-  useEffect(() => {
-    if (selectedSenderId || !availableSenders || availableSenders.length === 0) return;
+    if (selectedSenderId || savedDraftRouting || !availableSenders || availableSenders.length === 0) return;
     if (!groupChatId && contactId && !lastInboundFetched) return;
 
     const nextSenderId = resolveComposerSenderId({
@@ -219,11 +236,13 @@ export function Composer({
     groupChatId,
     lastInboundFetched,
     lastInboundOwnedNumberId,
+    savedDraftRouting,
     selectedSenderId,
   ]);
 
   // Check if selected sender is iMessage
   const selectedSender = availableSenders?.find(s => s.id === selectedSenderId);
+  const reviewedSenderId = savedDraftRouting?.agentActor ? savedDraftRouting.senderId : undefined;
   const isIMessageSender = selectedSender?.provider === 'IMESSAGE';
   const isSMSSender = selectedSender?.provider === 'TWILIO';
 
@@ -278,7 +297,12 @@ export function Composer({
   const recipientName = recipient ? [recipient.first_name, recipient.last_name].filter(Boolean).join(' ') : undefined;
   const addresses = isIMessageSender && messagingAddresses?.phone && messagingAddresses.email ? {
     value: destinationAddress,
-    onChange: setDestinationAddress,
+    onChange: (nextAddress: string) => {
+      setDestinationAddress(nextAddress);
+      if (draft?.trim() && selectedSenderId) {
+        onDraftChange?.(draft, { senderId: selectedSenderId, destinationAddress: nextAddress || null });
+      }
+    },
     options: [
       { value: '', label: `Automatic: ${outboundMessageDestination({ ...messagingAddresses, provider: 'IMESSAGE' })}` },
       { value: messagingAddresses.phone, label: `Phone: ${messagingAddresses.phone}` },
@@ -323,6 +347,94 @@ export function Composer({
     if (onTyping) onTyping();
   };
 
+  const submitMessage = async (request: SendMessageInput) => {
+    if (sendingRef.current) return;
+    const { body, draftActor, scheduledAt: sendAt, selectedSenderId: senderId } = request;
+    sendingRef.current = true;
+    if (!draftActor) {
+      if (onDraftClear) onDraftClear();
+      else setText('');
+    }
+
+    try {
+      await onBeforeSend?.(body, senderId);
+      const result = await send.mutateAsync(request);
+
+      if ('linkCopyRetryable' in result && result.linkCopyRetryable) {
+        toast({
+          title: 'The original text was saved',
+          description: 'The link copy could not be confirmed. Retry to recover or queue only the copy.',
+          variant: 'destructive',
+        });
+        return;
+      }
+
+      if (draftActor) onDraftClear?.();
+      sendRequest.current = null;
+      clearAll();
+      setSendLinkCopy(false);
+      setScheduledAt(null);
+      if ('messageStatus' in result && typeof result.messageStatus === 'string' && result.messageStatus !== 'SCHEDULED') {
+        toast({ title: 'Saved text recovered', description: 'Status: ' + result.messageStatus.toLowerCase() });
+      } else if (sendAt) {
+        toast({ title: 'Text scheduled', description: formatScheduledTextTime(sendAt) + ' Adelaide time' });
+      }
+      if ('linkCopyFailed' in result) {
+        toast({
+          title: 'Link copy could not be queued',
+          description: 'The original message was queued. Review the conversation before sending the links separately.',
+          variant: 'destructive',
+        });
+      }
+      onQueued?.();
+    } catch (e) {
+      console.error(e);
+      if (!draftActor) setText(body);
+      const recipientChanged = e instanceof Error && e.message === 'The recipient changed. Ask Alti Agent to prepare a fresh draft.';
+      const destinationChanged = e instanceof Error && e.message === 'Selected destination is not available for this contact and sender';
+      toast({
+        title: recipientChanged ? 'The recipient changed. Ask Alti Agent to prepare a fresh draft.'
+          : destinationChanged ? 'The recipient address changed. Review it before sending.'
+          : sendAt ? 'Could not schedule text' : 'Could not send text',
+        variant: 'destructive',
+      });
+    } finally {
+      sendingRef.current = false;
+    }
+  };
+
+  const onStopRetry = async ({ payload, ids }: DraftSendAttempt) => {
+    if (sendingRef.current || !payload?.draftActor || !payload.conversationId) return;
+    sendingRef.current = true;
+    try {
+      const saved = await stopRetry.mutateAsync({
+        actor: payload.draftActor,
+        conversationId: payload.conversationId,
+        contactId: payload.contactId,
+        requestIds: payload.linkCopyBody ? [ids.message, ids.linkCopy] : [ids.message],
+      });
+      if (!resolveStoppedRetry?.(ids.message, saved.length > 0)) return;
+      if (!saved.length) {
+        toast({ title: 'Send retry stopped', description: 'You can edit the unsent text.' });
+        return;
+      }
+      clearAll();
+      setSendLinkCopy(false);
+      setScheduledAt(null);
+      toast({
+        title: saved.includes(ids.message) ? 'The original text was saved' : 'The link copy was saved',
+        ...(payload.linkCopyBody && saved.includes(ids.message) && {
+          description: saved.includes(ids.linkCopy) ? 'The link copy was saved too.' : 'The unsent link copy was stopped.',
+        }),
+      });
+      onQueued?.();
+    } catch {
+      toast({ title: 'Could not confirm the send request', description: 'The original retry is still available.', variant: 'destructive' });
+    } finally {
+      sendingRef.current = false;
+    }
+  };
+
   const onSend = async () => {
     const body = text.trim();
     const sendAt = scheduledAt ?? (autoSchedule ? quietHoursSendTime(new Date()) : undefined);
@@ -330,100 +442,68 @@ export function Composer({
       toast({ title: 'Choose a future time to schedule this text', variant: 'destructive' });
       return;
     }
-    // Allow sending if there's text OR attachments (for iMessage, can send attachments without text)
     const hasContent = body || (isIMessageSender && hasAttachments);
     if (sendingRef.current || !hasContent || (!contactId && !conversationId) || !selectedSenderId) return;
 
-    // Get successful attachments
-    const successfulAttachments = getSuccessfulAttachments();
-
-    // Don't send if there are failed uploads
-    const hasFailedUploads = attachments.some(att => att.status === 'error');
-    if (hasFailedUploads) {
+    if (attachments.some(att => att.status === 'error')) {
       alert('Please remove failed uploads before sending');
       return;
     }
-
-    // Don't send if there are still uploading files
-    const hasUploadingFiles = attachments.some(att => att.status === 'uploading');
-    if (hasUploadingFiles) {
+    if (attachments.some(att => att.status === 'uploading')) {
       alert('Please wait for all files to finish uploading');
       return;
     }
 
-    const address = isIMessageSender && !groupChatId ? destinationAddress || undefined : undefined;
+    const draftActor = savedDraftRouting?.agentActor;
+    const reviewedConversation = savedDraftRouting?.conversationId;
+    const reviewedGroup = savedDraftRouting?.groupChatId;
+    if (draftActor && groupChatId && !reviewedGroup) {
+      toast({ title: 'Ask Alti Agent to prepare a fresh group draft', variant: 'destructive' });
+      return;
+    }
+    const address = groupChatId ? undefined : draftActor
+      ? destinationAddress || outboundMessageDestination({
+          ...messagingAddresses, provider: isIMessageSender ? 'IMESSAGE' : 'TWILIO',
+        }) || undefined
+      : (isIMessageSender || savedDraftRouting) && destinationAddress || undefined;
+    if (draftActor && !groupChatId && !address) {
+      toast({ title: 'Choose a current message destination', variant: 'destructive' });
+      return;
+    }
     const linkCopyBody = sendLinkCopy ? getLinkCopyBody(body) : undefined;
-    const uploaded = successfulAttachments.map((att) => ({
+    const uploaded = getSuccessfulAttachments().map((att) => ({
       storageUrl: att.storageUrl!,
       filename: att.file.name,
       mimeType: att.file.type,
       sizeBytes: att.file.size,
     }));
-    if (sendAt) {
-      const fingerprint = JSON.stringify([scheduleRecipient, sendAt, selectedSenderId, address, body, linkCopyBody, uploaded, onboarding]);
-      if (scheduledRequest.current?.fingerprint !== fingerprint) {
-        scheduledRequest.current = {
-          fingerprint,
-          ids: { message: crypto.randomUUID(), linkCopy: crypto.randomUUID() },
-        };
+    const request: DraftSendPayload = {
+      contactId, onboarding, conversationId: draftActor ? reviewedConversation : conversationId,
+      groupChatId: draftActor ? reviewedGroup : groupChatId, body, scheduledAt: sendAt, linkCopyBody,
+      selectedSenderId, destinationAddress: address, draftRecipient: savedDraftRouting?.recipient,
+      draftActor, draftSenderRoute: savedDraftRouting?.senderRoute, attachments: uploaded,
+    };
+    let requestIds: DraftSendAttempt['ids'] | undefined;
+    if (sendAt || draftActor) {
+      const fingerprint = JSON.stringify([scheduleRecipient, sendAt, selectedSenderId, address, body, linkCopyBody,
+        uploaded, onboarding, draftActor, savedDraftRouting?.recipient, reviewedConversation, reviewedGroup, request.draftSenderRoute]);
+      if (draftActor) {
+        try {
+          requestIds = prepareSendRequest?.(fingerprint, request);
+          if (!requestIds) throw new Error('The draft operator is unavailable.');
+        } catch {
+          toast({ title: 'Could not preserve this draft for a safe retry', variant: 'destructive' });
+          return;
+        }
+      } else {
+        if (sendRequest.current?.fingerprint !== fingerprint) {
+          sendRequest.current = { fingerprint, ids: { message: crypto.randomUUID(), linkCopy: crypto.randomUUID() } };
+        }
+        requestIds = sendRequest.current.ids;
       }
-    } else {
-      scheduledRequest.current = null;
-    }
+    } else sendRequest.current = null;
 
-    sendingRef.current = true;
-
-    // Clear draft (either via callback or directly)
-    if (onDraftClear) {
-      onDraftClear();
-    } else {
-      setText('');
-    }
-
-    try {
-      // Call onBeforeSend if provided (for backward compatibility)
-      if (onBeforeSend) {
-        await onBeforeSend(body, selectedSenderId);
-      }
-
-      const result = await send.mutateAsync({
-        contactId,
-        onboarding,
-        conversationId,
-        groupChatId,
-        body,
-        scheduledAt: sendAt,
-        scheduleRequestIds: scheduledRequest.current?.ids,
-        linkCopyBody,
-        selectedSenderId,
-        destinationAddress: address,
-        attachments: uploaded,
-      });
-
-      // Keep the same scheduled IDs until a successful response is observed.
-      scheduledRequest.current = null;
-      clearAll();
-      setSendLinkCopy(false);
-      setScheduledAt(null);
-      if (sendAt) {
-        toast({ title: 'Text scheduled', description: formatScheduledTextTime(sendAt) + ' Adelaide time' });
-      }
-      if ('linkCopyFailed' in result) {
-        toast({
-          title: 'Link copy could not be queued',
-          description: 'The original message was queued. You can send the links separately from the conversation.',
-          variant: 'destructive',
-        });
-      }
-      onQueued?.();
-    } catch (e) {
-      console.error(e);
-      // Restore draft on error
-      setText(body);
-      toast({ title: sendAt ? 'Could not schedule text' : 'Could not send text', variant: 'destructive' });
-    } finally {
-      sendingRef.current = false;
-    }
+    await submitMessage({ ...request, sendRequestIds: requestIds });
   };
   const handleTemplateSelect = async (template: Tables<'message_templates'>) => {
     let content = template.content;
@@ -623,6 +703,28 @@ export function Composer({
     textareaRef.current?.focus();
   }
 
+  if (pendingAttempt?.payload) {
+    const { payload, ids } = pendingAttempt;
+    return (
+      <div className="flex flex-shrink-0 flex-col gap-2 border-t p-3">
+        <div role="status" className="text-sm">
+          {stopRetry.isPending ? 'Checking saved texts…' : send.isPending ? 'Submitting text…' : 'Send confirmation is pending.'}
+          {payload.scheduledAt && ` Scheduled for ${formatScheduledTextTime(payload.scheduledAt)} Adelaide time.`}
+        </div>
+        <p className="max-h-32 overflow-auto whitespace-pre-wrap text-sm">{payload.body}</p>
+        {!send.isPending && !stopRetry.isPending && (
+          <>
+            <p className="text-xs text-muted-foreground">Retry keeps the original text, attachments and schedule. Stop retry checks for saved texts and stops any remaining unsaved send.</p>
+            <div className="flex gap-2">
+              <Button type="button" size="sm" onClick={() => void submitMessage({ ...payload, sendRequestIds: ids })}>Retry send</Button>
+              <Button type="button" size="sm" variant="outline" onClick={() => void onStopRetry(pendingAttempt)}>Stop retry</Button>
+            </div>
+          </>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div ref={containerRef} className="border-t dark:border-brand-dark-border flex-shrink-0">
       {/* Attachment previews */}
@@ -787,12 +889,24 @@ export function Composer({
             )}
 
             {(contactId || conversationId) && availableSenders && availableSenders.length > 0 && (
-              <ComposerControlTooltip label="Select sender" compact={!canExpand}><ComposerSenderSelector
-                availableSenders={groupChatId ? availableSenders.filter((sender) => sender.provider === 'IMESSAGE') : availableSenders}
+              <ComposerControlTooltip label={reviewedSenderId ? 'Reviewed sender' : 'Select sender'} compact={!canExpand}><ComposerSenderSelector
+                availableSenders={availableSenders.filter((sender) => reviewedSenderId ? sender.id === reviewedSenderId
+                  : !groupChatId || sender.provider === 'IMESSAGE')}
                 selectedSenderId={selectedSenderId}
-                onSelectSender={setSelectedSenderId}
+                onSelectSender={(senderId) => {
+                  if (reviewedSenderId) return;
+                  const selected = availableSenders.find(({ id }) => id === senderId);
+                  const destination = selected?.provider === 'TWILIO' && destinationAddress.includes('@')
+                    ? messagingAddresses?.phone ?? '' : destinationAddress;
+                  setSelectedSenderId(senderId);
+                  setDestinationAddress(destination);
+                  if (draft?.trim()) {
+                    onDraftChange?.(draft, { senderId, destinationAddress: destination || null });
+                  }
+                }}
                 canExpand={canExpand}
-                disabled={send.isPending || (!contactId && !conversationId)}
+                disabled={Boolean(reviewedSenderId) || send.isPending || (!contactId && !conversationId)}
+                description={reviewedSenderId ? 'The sender was verified with this Agent draft. Prepare a new draft to change it.' : undefined}
               /></ComposerControlTooltip>
             )}
             <ComposerRecipientSelector

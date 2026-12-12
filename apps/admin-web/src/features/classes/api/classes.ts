@@ -4,6 +4,7 @@ import { getSupabaseClient } from '@/shared/lib/supabase/client';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { isTiptapContentEmpty } from '@/shared/utils/plainTextToTiptapJson';
 import type { ClassSchedulePlan, ClassScheduleProposal, StoredClassSchedule } from '../types/schedule';
+import { requestSessionBillingAdjustments } from '@/features/billing/api/session-adjustments';
 import { retainSchedulesForEditing } from '../utils/classScheduleTimeline';
 
 type ScheduleRevisionWithSlots = Tables<'class_schedule_revisions'> & {
@@ -43,7 +44,7 @@ export type MinimalClass = Pick<
 };
 
 export type ClassStudent = Tables<'students'> & { enrolled_at: string };
-export type ClassStaff = Tables<'staff'> & { assigned_at: string };
+export type ClassStaff = Tables<'staff'> & { assignment_id?: string; assigned_at: string; unassigned_at?: string | null };
 
 export interface ClassDeleteImpact {
   futureSessionCount: number;
@@ -56,6 +57,22 @@ export interface ClassDeleteImpact {
  * Classes API client for working with class data
  */
 export const classesApi = {
+  getUpcomingStaffAssignmentSessions: async (classIds: string[], from: string) => {
+    const supabase = (getSupabaseClient() as SupabaseClient<Database>);
+    const { data, error } = await supabase
+      .from('sessions')
+      .select('*')
+      .in('class_id', classIds)
+      .is('deleted_at', null)
+      .is('calendar_tombstone_until', null)
+      .gte('start_at', from)
+      .order('start_at')
+      .order('id')
+      .limit(256);
+    if (error) throw error;
+    return data ?? [];
+  },
+
   getLatestSchedule: async (classId: string): Promise<StoredClassSchedule | null> => {
     const supabase = getSupabaseClient() as SupabaseClient<Database>;
     const { data, error } = await supabase
@@ -484,7 +501,8 @@ export const classesApi = {
             .from('classes_staff')
             .select('class_id, staff:staff!class_assignments_staff_id_fkey(*)')
             .in('class_id', classIds)
-            .is('unassigned_at', null),
+            .lte('assigned_at', nowIso)
+            .or(`unassigned_at.is.null,unassigned_at.gt.${nowIso}`),
           supabase
             .from('classes_students')
             .select('class_id, student:students(*)')
@@ -580,15 +598,18 @@ export const classesApi = {
     type AssignmentRow = { class_id: string; staff: Tables<'staff'> | null };
     
     try {
-      // Get class ids for the staff member (where unassigned_at IS NULL)
+      const currentTime = new Date().toISOString();
+      const endAfterCurrentTime = `unassigned_at.is.null,unassigned_at.gt.${currentTime}`;
+      // Get classes where this Staff member's coverage is effective.
       const { data: assignmentData, error: assignmentError } = await supabase
         .from('classes_staff')
         .select('class_id')
         .eq('staff_id', staffId)
-        .is('unassigned_at', null);
+        .lte('assigned_at', currentTime)
+        .or(endAfterCurrentTime);
       if (assignmentError) throw assignmentError;
       const assignmentRows: Array<{ class_id: string }> = (assignmentData ?? []) as Array<{ class_id: string }>;
-      const classIds = assignmentRows.map((r) => r.class_id);
+      const classIds = [...new Set(assignmentRows.map((r) => r.class_id))];
       if (!classIds.length) {
         return { classes: [], classSubjects: {}, classStudents: {}, classStaff: {} };
       }
@@ -600,7 +621,8 @@ export const classesApi = {
           id, subject_id, day_of_week, start_time, end_time, status, room,
           subject_details:subjects(*)
         `)
-        .in('id', classIds);
+        .in('id', classIds)
+        .is('deleted_at', null);
       if (classesError) throw classesError;
 
       // Enrollments for those classes (current and future enrollments)
@@ -618,7 +640,7 @@ export const classesApi = {
         .or(`unenrolled_at.is.null,unenrolled_at.gt.${new Date().toISOString()}`);
       if (enrollmentsError) throw enrollmentsError;
 
-      // Staff for those classes (where unassigned_at IS NULL)
+      // Staff whose coverage is effective in those classes.
       const { data: assignmentsData, error: assignmentsError } = await supabase
         .from('classes_staff')
         .select(`
@@ -626,7 +648,8 @@ export const classesApi = {
           staff:staff!class_assignments_staff_id_fkey(*)
         `)
         .in('class_id', classIds)
-        .is('unassigned_at', null);
+        .lte('assigned_at', currentTime)
+        .or(endAfterCurrentTime);
       if (assignmentsError) throw assignmentsError;
 
       // Transform
@@ -743,11 +766,15 @@ export const classesApi = {
       const { data: staffData, error: staffError } = await supabase
         .from('classes_staff')
         .select(`
+          id,
           assigned_at,
+          unassigned_at,
           staff:staff!class_assignments_staff_id_fkey(*)
         `)
         .eq('class_id', classId)
-        .is('unassigned_at', null);
+        .or(`unassigned_at.is.null,unassigned_at.gt.${new Date().toISOString()}`)
+        .order('assigned_at')
+        .order('id');
       
       if (staffError) throw staffError;
       
@@ -757,11 +784,10 @@ export const classesApi = {
       const students = ((studentsData as Array<{ enrolled_at: string; student: Tables<'students'> | null }> | null) ?? [])
         .filter((row): row is { enrolled_at: string; student: Tables<'students'> } => row.student != null)
         .map((row) => ({ ...row.student, enrolled_at: row.enrolled_at }));
-      const staffRows: Array<{ assigned_at: string; staff: Tables<'staff'> | null }> = staffData ? ((staffData as unknown) as Array<{ assigned_at: string; staff: Tables<'staff'> | null }>) : [];
-      const staff = staffRows
-        .filter((row): row is { assigned_at: string; staff: Tables<'staff'> } => row.staff != null)
-        .map((row) => ({ ...row.staff, assigned_at: row.assigned_at }));
-      
+      const staff = (staffData ?? []).flatMap(({ staff, id, assigned_at, unassigned_at }) =>
+        staff ? [{ ...staff, assignment_id: id, assigned_at, unassigned_at }] : [],
+      );
+
       return { class: cls, subject, students, staff };
       
     } catch (error) {
@@ -943,17 +969,17 @@ export const classesApi = {
   /**
    * Get all staff assigned to a class
    */
-  getClassStaff: async (classId: string): Promise<Tables<'staff'>[]> => {
+  getClassStaff: async (classId: string, effectiveAt = new Date().toISOString()): Promise<Tables<'staff'>[]> => {
     try {
-      // Get all class assignments for this class (where unassigned_at IS NULL)
       // Use the correct foreign key hint: class_assignments_staff_id_fkey (the main staff_id relationship)
       const { data: assignments, error } = await (getSupabaseClient() as SupabaseClient<Database>)
         .from('classes_staff')
         .select('staff:staff!class_assignments_staff_id_fkey(*), class_id')
         .eq('class_id', classId)
-        .is('unassigned_at', null);
+        .lte('assigned_at', effectiveAt)
+        .or(`unassigned_at.is.null,unassigned_at.gt.${effectiveAt}`);
       if (error) throw error;
-      
+
       // Filter for active assignments
       if (!(assignments ?? []).length) {
         return [];
@@ -1024,7 +1050,7 @@ export const classesApi = {
         p_unenrolled_at: (unenrolledAt || new Date()).toISOString(), p_staff_id: staffId,
       });
       if (error) throw error;
-      await processEnrolmentBilling(supabase, data ?? []);
+      await requestSessionBillingAdjustments(supabase, data ?? []);
     } catch (error) {
       console.error('Error unenrolling student:', error);
       throw error;
@@ -1105,7 +1131,7 @@ export const classesApi = {
         p_staff_id: params.staffId,
       });
       if (error) throw error;
-      await processEnrolmentBilling(supabase, data ?? []);
+      await requestSessionBillingAdjustments(supabase, data ?? []);
     } catch (error) {
       console.error('Error changing class:', error);
       throw error;
@@ -1171,7 +1197,7 @@ export const classesApi = {
         p_reason: isTiptapContentEmpty(params.reason) ? undefined : params.reason as Json,
       });
       if (error) throw error;
-      await processEnrolmentBilling(supabase, data ?? []);
+      await requestSessionBillingAdjustments(supabase, data ?? []);
     } catch (error) {
       console.error('Error unenrolling student with reason:', error);
       throw error;
@@ -1184,52 +1210,20 @@ export const classesApi = {
   assignStaff: async (
     classId: string, 
     staffId: string, 
-    currentStaffId?: string
+    _currentStaffId?: string,
+    startAt = new Date(),
   ): Promise<Tables<'classes_staff'>> => {
+    if (startAt.getTime() > Date.now()) {
+      throw new Error('Future Class Staff starts are paused while Tutor access is reviewed.');
+    }
     try {
       const supabase = (getSupabaseClient() as SupabaseClient<Database>);
       
-      // Get current staff ID if not provided
-      let assignedBy = currentStaffId;
-      if (!assignedBy) {
-        const { data: userData } = await supabase.auth.getUser();
-        if (userData?.user) {
-          const { data: staffData } = await supabase
-            .from('staff')
-            .select('id')
-            .eq('user_id', userData.user.id)
-            .single();
-          if (staffData) {
-            assignedBy = staffData.id;
-          }
-        }
-      }
-      
-      // Check for existing open assignment (unassigned_at IS NULL)
-      const { data: existing, error: existingError } = await supabase
-        .from('classes_staff')
-        .select('id')
-        .eq('class_id', classId)
-        .eq('staff_id', staffId)
-        .is('unassigned_at', null)
-        .limit(1);
-      if (existingError) throw existingError;
-      if ((existing ?? []).length) return (existing![0] as Tables<'classes_staff'>);
-
-      const payload: TablesInsert<'classes_staff'> = {
-        id: crypto.randomUUID(),
-        class_id: classId,
-        staff_id: staffId,
-        assigned_at: new Date().toISOString(),
-        assigned_by: assignedBy || null,
-      };
-      const { data, error } = await supabase
-        .from('classes_staff')
-        .insert(payload)
-        .select()
-        .single();
+      const { data, error } = await supabase.rpc('assign_admin_class_staff_now', {
+        p_class: classId, p_staff: staffId,
+      });
       if (error) throw error;
-      return data as Tables<'classes_staff'>;
+      return data;
     } catch (error) {
       console.error('Error assigning staff:', error);
       throw error;
@@ -1240,9 +1234,10 @@ export const classesApi = {
    * Remove a staff member from a class
    */
   unassignStaff: async (
-    classId: string, 
-    staffId: string, 
-    currentStaffId?: string
+    classId: string,
+    staffId: string,
+    currentStaffId?: string,
+    assignmentId?: string,
   ): Promise<void> => {
     try {
       const supabase = (getSupabaseClient() as SupabaseClient<Database>);
@@ -1263,7 +1258,7 @@ export const classesApi = {
         }
       }
       
-      const { error } = await supabase
+      const update = supabase
         .from('classes_staff')
         .update({ 
           unassigned_at: new Date().toISOString(),
@@ -1272,7 +1267,9 @@ export const classesApi = {
         .eq('class_id', classId)
         .eq('staff_id', staffId)
         .is('unassigned_at', null);
+      const { data: ended, error } = await (assignmentId ? update.eq('id', assignmentId) : update).select('id');
       if (error) throw error;
+      if (!ended.length) throw new Error('This Class Staff assignment has changed. Reload Class staffing before trying again.');
     } catch (error) {
       console.error('Error unassigning staff:', error);
       throw error;
@@ -1485,22 +1482,4 @@ export const classesApi = {
       }))
     })) as unknown as ClassWithExpandedSubject[];
   },
-}; 
-
-/** The enrolment is already committed; failed immediate credits remain in the durable queue. */
-async function processEnrolmentBilling(supabase: SupabaseClient<Database>, adjustmentIds: string[]): Promise<void> {
-  if (adjustmentIds.length === 0) return;
-  try {
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session) return;
-    for (let offset = 0; offset < adjustmentIds.length; offset += 100) {
-      const { error } = await supabase.functions.invoke('billing-runner', {
-        headers: { 'x-admin-token': session.access_token },
-        body: { adjustmentsOnly: true, adjustmentIds: adjustmentIds.slice(offset, offset + 100) },
-      });
-      if (error) console.error('Enrolment saved; billing adjustment remains queued:', error);
-    }
-  } catch (error) {
-    console.error('Enrolment saved; billing adjustment remains queued:', error);
-  }
-}
+};

@@ -44,8 +44,7 @@ const formulaRewrite = {
   })).max(workbookLimits.trackedCells),
 };
 
-export const patchWorkbookRequest = z.discriminatedUnion('type', [
-  z.strictObject({
+export const editWorkbookCells = z.strictObject({
     type: z.literal('edit-cells'),
     requestId,
     sheetId: z.guid(),
@@ -57,7 +56,10 @@ export const patchWorkbookRequest = z.discriminatedUnion('type', [
       format: cellFormat.optional(),
       expectedVersion: z.int().nonnegative(),
     })).min(1).max(workbookLimits.cellsPerChange),
-  }),
+  });
+
+export const patchWorkbookRequest = z.discriminatedUnion('type', [
+  editWorkbookCells,
   z.strictObject({
     ...structure,
     type: z.literal('insert-axis'),

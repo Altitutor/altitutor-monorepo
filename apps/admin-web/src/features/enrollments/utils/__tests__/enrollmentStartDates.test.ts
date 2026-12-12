@@ -1,4 +1,4 @@
-import { enrollmentStartDateOptions } from '../enrollmentStartDates';
+import { enrollmentStartDateOptions, upcomingStaffAssignmentStart } from '../enrollmentStartDates';
 
 const now = new Date('2026-10-23T03:30:00.000Z');
 
@@ -36,4 +36,10 @@ it('still offers the latest past session when every session has already started'
   ], now);
 
   expect(options.map((option) => option.value)).toEqual(['2026-10-22']);
+});
+
+it('starts same-day staffing now and holds other dates', () => {
+  expect(upcomingStaffAssignmentStart('2026-10-23', now)).toEqual(now);
+  expect(upcomingStaffAssignmentStart('2026-10-22', now)).toBeNull();
+  expect(upcomingStaffAssignmentStart('2026-10-24', now)).toBeNull();
 });

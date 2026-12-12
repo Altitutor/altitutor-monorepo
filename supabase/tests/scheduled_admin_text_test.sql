@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(35);
+SELECT plan(46);
 
 -- The local API seed grants more table access than production. Match production
 -- for this test transaction to exercise the authenticated cancellation.
@@ -143,6 +143,65 @@ SELECT is((SELECT status FROM public.imessage_commands WHERE id = current_settin
 SELECT is((SELECT status FROM public.messages WHERE id = 'f9600000-0000-4000-8000-000000000006'),
   'FAILED', 'The original scheduled message records the delivery failure');
 
+-- The address stays the same while its linked owner changes.
+SET LOCAL ROLE authenticated;
+SET LOCAL request.jwt.claims = '{"role":"authenticated","sub":"00000000-0000-0000-0000-000000000001"}';
+SELECT is(public.queue_admin_agent_draft_text(
+  '{"contactId":"f9600000-0000-4000-8000-000000000001","studentId":null,"parentId":null,"staffId":null}',
+  '{"conversation_id":"f9600000-0000-4000-8000-000000000004","body":"Reviewed scheduled draft","sender_route":{"provider":"IMESSAGE","address":"+61400996903"},"from_number_e164":"+61400996903","to_number_e164":"+61400996901"}',
+  '00000000-0000-0000-0000-000000000001',now()+interval '1 hour','f9600000-0000-4000-8000-000000000012'
+), 'f9600000-0000-4000-8000-000000000012'::uuid, 'Save a fictional scheduled draft with its lead identity');
+RESET ROLE;
+UPDATE public.messages SET scheduled_at=now()-interval '1 minute',status='SENDING'
+  WHERE id='f9600000-0000-4000-8000-000000000012';
+SELECT set_config('scheduled_text_test.agent_command',
+  (public.ensure_imessage_send_command('f9600000-0000-4000-8000-000000000012')).id::text,true);
+INSERT INTO public.students(id,first_name,last_name,status)
+VALUES ('f9600000-0000-4000-8000-000000000013','Fictional','Scheduled Draft Student','ACTIVE');
+UPDATE public.contacts SET student_id='f9600000-0000-4000-8000-000000000013',contact_type='STUDENT'
+  WHERE id='f9600000-0000-4000-8000-000000000001';
+SELECT is((SELECT count(*) FROM public.claim_imessage_commands('scheduled-text-test',100) AS item
+  WHERE item->>'id'=current_setting('scheduled_text_test.agent_command')),
+  0::bigint, 'The connector receives no claim after the same address is linked to someone else');
+SELECT is((SELECT status FROM public.imessage_commands WHERE id=current_setting('scheduled_text_test.agent_command')::uuid),
+  'failed','The changed linked identity terminally rejects the connector command');
+SELECT is((SELECT status FROM public.messages WHERE id='f9600000-0000-4000-8000-000000000012'),
+  'FAILED','The rejected draft has an observable delivery failure');
+UPDATE public.contacts SET student_id=null,contact_type='OTHER' WHERE id='f9600000-0000-4000-8000-000000000001';
+
+UPDATE public.contacts SET email='  Fictional.Apple@Example.Test  '
+WHERE id='f9600000-0000-4000-8000-000000000001';
+SET LOCAL ROLE authenticated;
+SET LOCAL request.jwt.claims = '{"role":"authenticated","sub":"00000000-0000-0000-0000-000000000001"}';
+SELECT is(public.queue_admin_agent_draft_text(
+  '{"contactId":"f9600000-0000-4000-8000-000000000001","studentId":null,"parentId":null,"staffId":null}',
+  '{"conversation_id":"f9600000-0000-4000-8000-000000000004","body":"Reviewed Apple ID","sender_route":{"provider":"IMESSAGE","address":"+61400996903"},"to_number_e164":"fictional.apple@example.test"}',
+  '00000000-0000-0000-0000-000000000001',now()+interval '2 hours','f9600000-0000-4000-8000-000000000022'
+), 'f9600000-0000-4000-8000-000000000022'::uuid,'the queue accepts the reviewed normalized Apple ID');
+RESET ROLE;
+UPDATE public.messages SET status='SENDING',scheduled_at=now()-interval '1 second'
+WHERE id='f9600000-0000-4000-8000-000000000022';
+SELECT set_config('scheduled_text_test.normalized_command',
+  (public.ensure_imessage_send_command('f9600000-0000-4000-8000-000000000022')).id::text,true);
+SELECT is((SELECT item->'payload'->>'to' FROM public.claim_imessage_commands('scheduled-text-test',100) AS item
+  WHERE item->>'id'=current_setting('scheduled_text_test.normalized_command')),
+  'fictional.apple@example.test','the connector claims the same normalized reviewed address');
+
+INSERT INTO public.conversations(id,owned_number_id,is_group_chat,group_chat_id,status)
+VALUES ('f9600000-0000-4000-8000-000000000023','f9600000-0000-4000-8000-000000000003',
+  true,'iMessage;+;fictional-replacement-group','OPEN');
+SET LOCAL ROLE authenticated;
+SET LOCAL request.jwt.claims = '{"role":"authenticated","sub":"00000000-0000-0000-0000-000000000001"}';
+SELECT throws_ok($$SELECT public.queue_admin_agent_draft_text(
+  null,'{"conversation_id":"f9600000-0000-4000-8000-000000000023","body":"Reviewed group body","sender_route":{"provider":"IMESSAGE","address":"+61400996903"},"to_number_e164":"iMessage;+;fictional-reviewed-group"}',
+  '00000000-0000-0000-0000-000000000001',null,'f9600000-0000-4000-8000-000000000024'
+)$$,'PT409','The recipient changed. Ask Alti Agent to prepare a fresh draft.',
+  'a live group ID on the same conversation cannot replace the reviewed destination');
+SELECT is((SELECT count(*) FROM public.messages WHERE id='f9600000-0000-4000-8000-000000000024'),
+  0::bigint,'a stale group queues no message');
+RESET ROLE;
+
+
 INSERT INTO public.messages (id, conversation_id, direction, status, body, from_number_e164, to_number_e164, scheduled_at)
 VALUES ('f9600000-0000-4000-8000-000000000007', 'f9600000-0000-4000-8000-000000000004',
   'OUTBOUND', 'SCHEDULED', 'Pending move', '+61400996903', '+61400996901', now() + interval '2 hours');
@@ -176,12 +235,33 @@ SELECT set_config('app.settings.supabase_url', 'https://scheduled-dispatch.examp
 INSERT INTO public.messages (id, conversation_id, direction, status, body, from_number_e164, to_number_e164, scheduled_at)
 VALUES ('f9600000-0000-4000-8000-000000000099', 'f9600000-0000-4000-8000-000000000005',
   'OUTBOUND', 'SCHEDULED', 'Due for cron', '+61400996903', '+61400996902', now() - interval '1 minute');
+INSERT INTO public.owned_numbers (id, phone_e164, provider)
+VALUES ('f9600000-0000-4000-8000-000000000090', '+61400996904', 'TWILIO');
+INSERT INTO public.conversations (id, contact_id, owned_number_id)
+VALUES ('f9600000-0000-4000-8000-000000000091', 'f9600000-0000-4000-8000-000000000002',
+  'f9600000-0000-4000-8000-000000000090');
+INSERT INTO public.messages (id, conversation_id, direction, status, body, to_number_e164, admin_agent_draft_recipient)
+VALUES
+ ('f9600000-0000-4000-8000-000000000092','f9600000-0000-4000-8000-000000000091','OUTBOUND','QUEUED',
+  'Approved Agent SMS awaiting first dispatch','+61400996902',
+  '{"contactId":"f9600000-0000-4000-8000-000000000002","studentId":null,"parentId":null,"staffId":null,"senderId":"f9600000-0000-4000-8000-000000000090","senderRoute":{"provider":"TWILIO","address":"+61400996904"}}'),
+ ('f9600000-0000-4000-8000-000000000093','f9600000-0000-4000-8000-000000000091','OUTBOUND','QUEUED',
+  'Ordinary SMS awaiting browser dispatch','+61400996902',null);
 DO $$ BEGIN PERFORM private.dispatch_scheduled_admin_texts(); END $$;
 SELECT is((
   SELECT count(*) FROM net.http_request_queue
   WHERE convert_from(body, 'UTF8')::jsonb->>'messageId' = 'f9600000-0000-4000-8000-000000000099'
     AND headers ? 'x-scheduled-text-dispatch' AND NOT headers ? 'Authorization'
 ), 1::bigint, 'Cron sends the scoped credential on a due scheduled text');
+SELECT is((SELECT count(*) FROM net.http_request_queue
+  WHERE convert_from(body,'UTF8')::jsonb->>'messageId'='f9600000-0000-4000-8000-000000000092'
+    AND headers ? 'x-scheduled-text-dispatch'),1::bigint,
+  'the existing scheduler recovers a confirmed immediate Agent SMS after the browser invocation is lost');
+SELECT is((SELECT count(*) FROM net.http_request_queue
+  WHERE convert_from(body,'UTF8')::jsonb->>'messageId'='f9600000-0000-4000-8000-000000000093'),0::bigint,
+  'the fallback keeps ordinary immediate SMS outside its scope');
+SELECT is(public.claim_automation_message_send('f9600000-0000-4000-8000-000000000092','+61400996902')->>'dispatch',
+  'true','Edge can obtain the normal one-time claim for the persisted immediate send');
 SELECT is((
   SELECT count(*) FROM net.http_request_queue
   WHERE convert_from(body, 'UTF8')::jsonb->>'messageId' = 'f9600000-0000-4000-8000-000000000007'

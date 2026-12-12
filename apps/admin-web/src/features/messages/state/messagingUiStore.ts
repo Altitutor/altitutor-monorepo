@@ -3,10 +3,29 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
+import type { SendMessageInput } from '../api/mutations';
+import type { AgentDraftRecipient, AgentDraftSenderRoute } from '../agent-draft';
 import type { ConversationSelection } from '../types';
+import { useAuthStore } from '@/shared/lib/supabase/auth';
 
 export type ConversationListFilter = 'all' | 'unread' | 'unreplied' | 'to_follow_up';
 export type MessagingFilterScope = 'dropdown' | 'page' | `tab:${string}`;
+export type DraftRouting = {
+  senderId: string;
+  destinationAddress: string | null;
+  recipient?: AgentDraftRecipient;
+  senderRoute?: AgentDraftSenderRoute;
+  conversationId?: string;
+  groupChatId?: string;
+  agentActor?: string;
+};
+
+export type DraftSendPayload = Omit<SendMessageInput, 'sendRequestIds'>;
+export type DraftSendAttempt = {
+  fingerprint: string;
+  ids: { message: string; linkCopy: string };
+  payload?: DraftSendPayload;
+};
 
 type MessagingListFilters = {
   listFilter: ConversationListFilter;
@@ -23,12 +42,17 @@ type MessagingUiState = {
   dropdownSelection: ConversationSelection | null;
   filters: Record<MessagingFilterScope, MessagingListFilters>;
   drafts: Record<string, string>;
+  draftRouting: Record<string, DraftRouting>;
+  draftSendAttempts: Record<string, DraftSendAttempt>;
   setDropdownView: (view: 'list' | 'thread') => void;
   setDropdownSelection: (selection: ConversationSelection | null) => void;
   setListFilter: (scope: MessagingFilterScope, filter: ConversationListFilter) => void;
   setOwnedNumberFilter: (scope: MessagingFilterScope, ownedNumberId: string | null) => void;
-  setDraft: (key: string, text: string) => void;
-  clearDraft: (key: string) => void;
+  setDraft: (key: string, text: string, routing?: DraftRouting) => void;
+  clearDraft: (key: string, keepLegacy: boolean) => void;
+  prepareDraftSend: (key: string, fingerprint: string, payload?: DraftSendPayload) => DraftSendAttempt['ids'];
+  clearDraftSend: (key: string) => void;
+  importAgentDraft: (key: string, actor: string, text: string, routing: DraftRouting) => void;
 };
 
 const sessionStorageImpl = {
@@ -56,9 +80,16 @@ export function getMessagingDraftKey(
   return `group:${selection.conversationId}`;
 }
 
+const actorDraftKey = (key: string, actor: string) => `agent:${actor}:${key}`;
+
+export function currentMessageDraftKey(drafts: MessagingUiState['drafts'], key: string, actor: string | null) {
+  const scoped = actor ? actorDraftKey(key, actor) : null;
+  return scoped && Object.hasOwn(drafts, scoped) ? scoped : key;
+}
+
 export const useMessagingUiStore = create<MessagingUiState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       dropdownView: 'list',
       dropdownSelection: null,
       filters: {
@@ -66,6 +97,8 @@ export const useMessagingUiStore = create<MessagingUiState>()(
         page: { ...EMPTY_LIST_FILTERS },
       },
       drafts: {},
+      draftRouting: {},
+      draftSendAttempts: {},
       setDropdownView: (dropdownView) => set({ dropdownView }),
       setDropdownSelection: (dropdownSelection) => set({ dropdownSelection }),
       setListFilter: (scope, listFilter) =>
@@ -82,18 +115,56 @@ export const useMessagingUiStore = create<MessagingUiState>()(
             [scope]: { ...(state.filters[scope] ?? EMPTY_LIST_FILTERS), ownedNumberFilter },
           },
         })),
-      setDraft: (key, text) =>
+      setDraft: (key, text, routing) =>
         set((state) => {
-          if ((state.drafts[key] ?? '') === text) return state;
-          return { drafts: { ...state.drafts, [key]: text } };
+          const previous = state.draftRouting[key];
+          if ((state.drafts[key] ?? '') === text &&
+            (!routing || (routing.senderId === previous?.senderId &&
+              routing.destinationAddress === previous?.destinationAddress))) return state;
+          const draftRouting = { ...state.draftRouting };
+          if (!text.trim() && !previous?.agentActor) delete draftRouting[key];
+          else if (routing) draftRouting[key] = {
+            ...routing,
+            ...(previous?.agentActor && {
+              agentActor: previous.agentActor, recipient: previous.recipient, conversationId: previous.conversationId,
+              senderRoute: previous.senderRoute, groupChatId: previous.groupChatId,
+            }),
+          };
+          return { drafts: { ...state.drafts, [key]: text }, draftRouting };
         }),
-      clearDraft: (key) =>
+      importAgentDraft: (key, actor, text, routing) =>
         set((state) => {
-          if (!(key in state.drafts)) return state;
-          const rest = { ...state.drafts };
-          delete rest[key];
-          return { drafts: rest };
+          const scoped = actorDraftKey(key, actor);
+          const drafts = { ...state.drafts, [scoped]: text };
+          const draftRouting = { ...state.draftRouting, [scoped]: { ...routing, agentActor: actor } };
+          return { drafts, draftRouting };
         }),
+      clearDraft: (key, keepLegacy) =>
+        set((state) => {
+          const drafts = { ...state.drafts };
+          const draftRouting = { ...state.draftRouting };
+          const draftSendAttempts = { ...state.draftSendAttempts };
+          if (keepLegacy) drafts[key] = '';
+          else delete drafts[key];
+          delete draftRouting[key];
+          delete draftSendAttempts[key];
+          return { drafts, draftRouting, draftSendAttempts };
+        }),
+      prepareDraftSend: (key, fingerprint, payload) => {
+        const previous = get().draftSendAttempts[key];
+        if (previous?.payload) return previous.ids;
+        const ids = previous?.fingerprint === fingerprint ? previous.ids
+          : { message: crypto.randomUUID(), linkCopy: crypto.randomUUID() };
+        set((state) => ({ draftSendAttempts: {
+          ...state.draftSendAttempts, [key]: { fingerprint, ids, payload },
+        } }));
+        return ids;
+      },
+      clearDraftSend: (key) => set((state) => {
+        const draftSendAttempts = { ...state.draftSendAttempts };
+        delete draftSendAttempts[key];
+        return { draftSendAttempts };
+      }),
     }),
     {
       name: 'admin-messaging-ui',
@@ -104,6 +175,8 @@ export const useMessagingUiStore = create<MessagingUiState>()(
         dropdownSelection: state.dropdownSelection,
         filters: state.filters,
         drafts: state.drafts,
+        draftRouting: state.draftRouting,
+        draftSendAttempts: state.draftSendAttempts,
       }),
       merge: (persistedState, currentState) => {
         const persisted = (persistedState ?? {}) as Partial<MessagingUiState>;
@@ -142,19 +215,43 @@ export function useMessagingListFilters(scope: MessagingFilterScope) {
   };
 }
 
+export function usePendingAgentDraftAttempt(draftKey: string | null, actor: string | null) {
+  const scopedKey = actor && draftKey ? actorDraftKey(draftKey, actor) : null;
+  return useMessagingUiStore((state) => scopedKey ? state.draftSendAttempts[scopedKey]?.payload : undefined);
+}
+
 export function usePersistedConversationDraft(draftKey: string | null) {
   useMessagingUiHydration();
-  const draft = useMessagingUiStore((s) => (draftKey ? (s.drafts[draftKey] ?? '') : ''));
+  const actor = useAuthStore((s) => s.loading ? null : s.user?.id ?? null);
+  const key = useMessagingUiStore((s) => draftKey ? currentMessageDraftKey(s.drafts, draftKey, actor) : null);
+  const scopedKey = actor && draftKey ? actorDraftKey(draftKey, actor) : null;
+  const draft = useMessagingUiStore((s) => (key ? (s.drafts[key] ?? '') : ''));
+  const routing = useMessagingUiStore((s) => key ? s.draftRouting[key] : undefined);
   const setDraft = useMessagingUiStore((s) => s.setDraft);
   const clearDraft = useMessagingUiStore((s) => s.clearDraft);
+  const prepareDraftSend = useMessagingUiStore((s) => s.prepareDraftSend);
+  const clearDraftSend = useMessagingUiStore((s) => s.clearDraftSend);
+  const pendingAttempt = useMessagingUiStore((s) => scopedKey ? s.draftSendAttempts[scopedKey] : undefined);
 
   return {
     draft,
-    onDraftChange: (text: string) => {
-      if (draftKey) setDraft(draftKey, text);
+    routing,
+    onDraftChange: (text: string, nextRouting?: DraftRouting) => {
+      if (scopedKey) setDraft(scopedKey, text, nextRouting ?? routing);
     },
     onDraftClear: () => {
-      if (draftKey) clearDraft(draftKey);
+      if (scopedKey) clearDraft(scopedKey, Boolean(draftKey && Object.hasOwn(useMessagingUiStore.getState().drafts, draftKey)));
+    },
+    pendingAttempt,
+    prepareSendRequest: (fingerprint: string, payload?: DraftSendPayload) =>
+      scopedKey ? prepareDraftSend(scopedKey, fingerprint, payload) : undefined,
+    resolveStoppedRetry: (requestId: string, hasSavedText: boolean) => {
+      if (!scopedKey) return false;
+      const current = useMessagingUiStore.getState();
+      if (current.draftSendAttempts[scopedKey]?.ids.message !== requestId) return false;
+      if (hasSavedText) clearDraft(scopedKey, Boolean(draftKey && Object.hasOwn(current.drafts, draftKey)));
+      else clearDraftSend(scopedKey);
+      return true;
     },
   };
 }

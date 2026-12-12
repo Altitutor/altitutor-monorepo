@@ -2,13 +2,17 @@ import { formatDate } from '@/shared/utils';
 
 const ADELAIDE_TIME_ZONE = 'Australia/Adelaide';
 
-function adelaideCalendarDate(instant: Date): string {
+export function adelaideCalendarDate(instant: Date): string {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: ADELAIDE_TIME_ZONE,
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
   }).format(instant);
+}
+
+export function upcomingStaffAssignmentStart(date: string, now = new Date()): Date | null {
+  return date === adelaideCalendarDate(now) ? now : null;
 }
 
 function sessionDateLabel(date: string): string {

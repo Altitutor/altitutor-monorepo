@@ -20,6 +20,12 @@ function timingSafeEqual(a: string, b: string) {
   return result === 0;
 }
 
+const correlatedCallbacks = {
+  staffRetryId: 'record_staff_sms_retry_status',
+  agentSmsId: 'record_admin_agent_sms_status',
+  scheduledSmsId: 'record_scheduled_sms_status',
+} as const;
+
 async function verifyTwilioSignature(req: Request, bodyObj: Record<string, string>, rawBody: string): Promise<{ ok: boolean; verified?: boolean; provided?: string; url?: string; tried?: string[] }> {
   const authToken = Deno.env.get('TWILIO_AUTH_TOKEN');
   const verifyEnabled = (Deno.env.get('TWILIO_VERIFY_SIGNATURE') ?? 'true') === 'true';
@@ -34,7 +40,7 @@ async function verifyTwilioSignature(req: Request, bodyObj: Record<string, strin
   if (!path.startsWith('/functions/v1/')) path = `/functions/v1${path}`;
   const override = Deno.env.get('TWILIO_PUBLIC_URL_STATUS') || Deno.env.get('TWILIO_PUBLIC_URL');
   let url = override || `${hdrProto}://${hdrHost}${path}`;
-  if (observed.searchParams.has('staffRetryId')) {
+  if (Object.keys(correlatedCallbacks).some((key) => observed.searchParams.has(key))) {
     const callbackUrl = new URL(url);
     callbackUrl.search = observed.search;
     url = callbackUrl.toString();
@@ -71,9 +77,12 @@ async function verifyTwilioSignature(req: Request, bodyObj: Record<string, strin
 }
 
 async function updateStatus(input: {
-  messageSid: string; status: string; retryId?: string; from?: string; serviceSid?: string; errorCode?: string; errorMessage?: string;
+  messageSid: string; status: string; scheduledBySid?: boolean;
+  correlation?: { id: string; rpc: typeof correlatedCallbacks[keyof typeof correlatedCallbacks] };
+  from?: string; serviceSid?: string; errorCode?: string; errorMessage?: string;
 }) {
-  const { messageSid, status, retryId, from, serviceSid, errorCode, errorMessage } = input;
+  const { messageSid, status, from, serviceSid, errorCode, errorMessage } = input;
+  let correlation = input.correlation;
   const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
   const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
   const supabase = createClient(supabaseUrl, supabaseKey, { auth: { persistSession: false } });
@@ -88,12 +97,19 @@ async function updateStatus(input: {
     failed: 'FAILED',
   };
   const dbStatus = map[status?.toLowerCase?.()] || 'SENT';
-  if (retryId) {
-    // The URL was signed by Twilio. It can identify a claimed retry even
-    // when the synchronous acknowledgement never returned its SID.
+  if (input.scheduledBySid) {
+    const { data, error } = await supabase.from('messages').select('id')
+      .eq('message_sid', messageSid).not('scheduled_at', 'is', null)
+      .is('admin_agent_draft_recipient', null).is('staff_retry_provider', null).maybeSingle();
+    if (error) throw error;
+    if (!data) return;
+    correlation = { id: data.id, rpc: correlatedCallbacks.scheduledSmsId };
+  }
+  if (correlation) {
+    // The signed callback identifies the claimed send even if its acknowledgement was lost.
     if (!map[status?.toLowerCase?.()]) return;
-    const { error } = await supabase.rpc('record_staff_sms_retry_status', {
-      p_message_id: retryId, p_sid: messageSid, p_status: dbStatus,
+    const { error } = await supabase.rpc(correlation.rpc, {
+      p_message_id: correlation.id, p_sid: messageSid, p_status: dbStatus,
       p_from: from, p_messaging_service_sid: serviceSid,
       p_error_code: errorCode ? Number(errorCode) : undefined, p_error_message: errorMessage,
     });
@@ -109,11 +125,9 @@ async function updateStatus(input: {
   if (from) updates.twilio_reported_sender_address = from;
   if (serviceSid) updates.messaging_service_sid = serviceSid;
 
-  await supabase
-    .from('messages')
-    .update(updates)
-    .eq('message_sid', messageSid)
-    .is('staff_retry_provider', null);
+  const { error } = await supabase.from('messages').update(updates)
+    .eq('message_sid', messageSid).is('staff_retry_provider', null);
+  if (error) throw error;
 }
 
 serveWithSentry('twilio-status', async (req: Request, sentry) => {
@@ -125,9 +139,12 @@ serveWithSentry('twilio-status', async (req: Request, sentry) => {
     const raw = await req.text();
     const body = contentType.includes('application/x-www-form-urlencoded') ? parseFormEncoded(raw) : (raw ? JSON.parse(raw) : {});
 
-    const retryId = new URL(req.url).searchParams.get('staffRetryId') ?? undefined;
+    const parameters = new URL(req.url).searchParams;
+    const correlations = Object.entries(correlatedCallbacks).flatMap(([parameter, rpc]) =>
+      parameters.getAll(parameter).map((id) => ({ id, rpc })));
     const sig = await verifyTwilioSignature(req, body as Record<string,string>, raw);
-    if (!sig.ok || (retryId && !sig.verified)) {
+    const scheduledBySid = !sig.verified && correlations[0]?.rpc === correlatedCallbacks.scheduledSmsId;
+    if (!sig.ok || (correlations.length > 0 && !sig.verified && !scheduledBySid) || correlations.length > 1) {
       console.log('Twilio status signature failed', { provided: sig.provided, url: sig.url, tried: sig.tried });
       return new Response(JSON.stringify({ error: 'invalid signature' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
     }
@@ -142,7 +159,8 @@ serveWithSentry('twilio-status', async (req: Request, sentry) => {
 
     console.log('[twilio-status] payload', { messageSid, messageStatus, errorCode, hasRaw: !!raw, ct: contentType });
     await updateStatus({
-      messageSid, status: messageStatus, retryId, errorCode, errorMessage,
+      messageSid, status: messageStatus, correlation: sig.verified ? correlations[0] : undefined,
+      scheduledBySid, errorCode, errorMessage,
       from: sig.verified && typeof body.From === 'string' ? body.From : undefined,
       serviceSid: sig.verified && typeof body.MessagingServiceSid === 'string' ? body.MessagingServiceSid : undefined,
     });

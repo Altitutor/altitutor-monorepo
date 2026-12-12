@@ -22,14 +22,19 @@ async function sign(url: string, fields: Record<string, string>) {
   return btoa(String.fromCharCode(...new Uint8Array(signature)));
 }
 
-Deno.test("a signed Twilio callback can reconcile a retry with no persisted provider SID", async () => {
+for (const [parameter, rpc] of [
+  ["staffRetryId", "record_staff_sms_retry_status"],
+  ["agentSmsId", "record_admin_agent_sms_status"],
+  ["scheduledSmsId", "record_scheduled_sms_status"],
+]) {
+Deno.test(`a signed Twilio ${parameter} callback reconciles a send with no persisted provider SID`, async () => {
   const fields = { MessageSid: "SMsynthetic", MessageStatus: "sent", From: "+15555550101" };
-  const callbackUrl = publicUrl + "?staffRetryId=" + messageId;
+  const callbackUrl = publicUrl + "?" + parameter + "=" + messageId;
   const originalFetch = globalThis.fetch;
   const writes: unknown[] = [];
   globalThis.fetch = async (input, init) => {
     const request = new Request(input, init);
-    assertEquals(request.url, "https://synthetic.invalid/rest/v1/rpc/record_staff_sms_retry_status");
+    assertEquals(request.url, "https://synthetic.invalid/rest/v1/rpc/" + rpc);
     writes.push(await request.json());
     return Response.json(true);
   };
@@ -47,6 +52,53 @@ Deno.test("a signed Twilio callback can reconcile a retry with no persisted prov
     await legitimate.body?.cancel();
     await changed.body?.cancel();
   } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+}
+
+Deno.test("unsigned ordinary scheduled callbacks settle only the known SID through the guarded transition", async () => {
+  const originalFetch = globalThis.fetch;
+  const paths: URLSearchParams[] = [];
+  const writes: unknown[] = [];
+  let failSettlement = false;
+  Deno.env.set("TWILIO_VERIFY_SIGNATURE", "false");
+  globalThis.fetch = async (input, init) => {
+    const request = new Request(input, init);
+    const url = new URL(request.url);
+    if (request.method === "GET") {
+      assertEquals(url.pathname, "/rest/v1/messages");
+      paths.push(url.searchParams);
+      return Response.json(url.searchParams.get("message_sid") === "eq.SMknown" ? [{ id: messageId }] : []);
+    }
+    assertEquals(url.pathname, "/rest/v1/rpc/record_scheduled_sms_status");
+    writes.push(await request.json());
+    return failSettlement ? Response.json({ message: "Synthetic settlement failure" }, { status: 500 }) : Response.json(true);
+  };
+  const callback = (sid: string, status: string) => handler!(new Request(publicUrl + "?scheduledSmsId=untrusted", {
+    method: "POST", body: new URLSearchParams({ MessageSid: sid, MessageStatus: status }),
+  }));
+  try {
+    for (const [sid, status] of [["SMknown", "delivered"], ["SMknown", "sent"], ["SMunknown", "delivered"]]) {
+      const response = await callback(sid, status);
+      assertEquals(response.status, 200);
+      await response.body?.cancel();
+    }
+    assertEquals(paths[0].get("message_sid"), "eq.SMknown");
+    assertEquals(paths[0].get("scheduled_at"), "not.is.null");
+    assertEquals(paths[0].get("admin_agent_draft_recipient"), "is.null");
+    assertEquals(paths[0].get("staff_retry_provider"), "is.null");
+    assertEquals(paths[0].get("id"), null);
+    assertEquals(writes, [
+      { p_message_id: messageId, p_sid: "SMknown", p_status: "DELIVERED" },
+      { p_message_id: messageId, p_sid: "SMknown", p_status: "SENT" },
+    ]);
+    failSettlement = true;
+    const failed = await callback("SMknown", "delivered");
+    assertEquals(failed.status, 500);
+    await failed.body?.cancel();
+  } finally {
+    Deno.env.set("TWILIO_VERIFY_SIGNATURE", "true");
     globalThis.fetch = originalFetch;
   }
 });

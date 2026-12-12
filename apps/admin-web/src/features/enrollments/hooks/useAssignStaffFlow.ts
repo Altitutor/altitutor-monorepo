@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react';
 import type { Tables } from '@altitutor/shared';
-import { getMidnightAdelaide } from '@/shared/utils/enrollment';
+import { useToast } from '@altitutor/ui';
+import { upcomingStaffAssignmentStart } from '../utils/enrollmentStartDates';
 import type { AssignStaffContext } from '../types/enrollment';
 
 interface UseAssignStaffFlowProps {
@@ -18,6 +19,7 @@ interface UseAssignStaffFlowProps {
   selectedStaffIds: string[];
   selectedClassIds: string[];
   assignmentDate: string;
+  selectIncompleteTargets: (targetIds: string[]) => void;
   onClose: () => void;
 }
 
@@ -31,59 +33,45 @@ export function useAssignStaffFlow({
   selectedStaffIds,
   selectedClassIds,
   assignmentDate,
+  selectIncompleteTargets,
   onClose,
 }: UseAssignStaffFlowProps) {
+  const { toast } = useToast();
   const [isAssigning, setIsAssigning] = useState(false);
 
   const handleConfirm = useCallback(async () => {
-    if (context === 'staff' && staff) {
-      // Assign staff to all selected classes
-      if (selectedClassIds.length === 0) return;
-      
-      setIsAssigning(true);
-      try {
-        const assignedAt = getMidnightAdelaide(new Date(assignmentDate));
-        await Promise.all(
-          selectedClassIds.map(classId =>
-            onAssign({
-              staffId: staff.id,
-              classId,
-              assignedAt,
-              currentStaffId,
-            })
-          )
-        );
-        onClose();
-      } catch (error) {
-        console.error('Error assigning staff:', error);
-        throw error;
-      } finally {
-        setIsAssigning(false);
+    const assignedAt = upcomingStaffAssignmentStart(assignmentDate);
+    if (!assignedAt) return;
+
+    const assignments = context === 'staff'
+      ? (staff ? selectedClassIds.map(classId => ({ staffId: staff.id, classId, targetId: classId })) : [])
+      : (classData ? selectedStaffIds.map(staffId => ({ staffId, classId: classData.id, targetId: staffId })) : []);
+    if (assignments.length === 0) return;
+
+    setIsAssigning(true);
+    try {
+      const incompleteTargets: string[] = [];
+      // Each request shares a coverage or Class lock with the other selections.
+      for (const { targetId, ...assignment } of assignments) {
+        try {
+          await onAssign({ ...assignment, assignedAt, currentStaffId });
+        } catch {
+          // The caller reports the error for the native operation.
+          incompleteTargets.push(targetId);
+        }
       }
-    } else if (context === 'class' && classData) {
-      // Assign all selected staff to class
-      if (selectedStaffIds.length === 0) return;
-      
-      setIsAssigning(true);
-      try {
-        const assignedAt = getMidnightAdelaide(new Date(assignmentDate));
-        await Promise.all(
-          selectedStaffIds.map(staffId =>
-            onAssign({
-              staffId,
-              classId: classData.id,
-              assignedAt,
-              currentStaffId,
-            })
-          )
-        );
+      if (incompleteTargets.length === 0) {
         onClose();
-      } catch (error) {
-        console.error('Error assigning staff:', error);
-        throw error;
-      } finally {
-        setIsAssigning(false);
+      } else if (incompleteTargets.length < assignments.length) {
+        selectIncompleteTargets(incompleteTargets);
+        const label = context === 'staff' ? 'Class' : 'Staff';
+        toast({
+          title: `Some ${label} assignments saved`,
+          description: `${assignments.length - incompleteTargets.length} of ${assignments.length} ${label} assignments saved. Review the remaining selections and retry.`,
+        });
       }
+    } finally {
+      setIsAssigning(false);
     }
   }, [
     context,
@@ -94,6 +82,8 @@ export function useAssignStaffFlow({
     assignmentDate,
     onAssign,
     currentStaffId,
+    selectIncompleteTargets,
+    toast,
     onClose,
   ]);
 

@@ -39,6 +39,7 @@ import { ClassPeopleTab } from '@/features/classes/components/modal/tabs/ClassPe
 import { ClassSessionsTab } from '@/features/classes/components/modal/tabs/ClassSessionsTab';
 import { ClassActivityTab } from '@/features/activity/components/tabs/ClassActivityTab';
 import { AdminLoadingSkeleton } from '@/shared/components';
+import { getErrorMessage } from '@/shared/utils';
 import {
   invalidateClassDetail,
   invalidateClassSurfaces,
@@ -70,31 +71,18 @@ export default function ClassDetailPage(props: { params: Promise<{ id: string }>
 
   const { data: deleteImpact, isLoading: isDeleteImpactLoading, isError: isDeleteImpactError } = useClassDeleteImpact(id, isDeleteDialogOpen);
 
-  const handleAssignStaff = async (staffId: string) => {
+  const handleAssignStaff = async (staffId: string, assignedAt: Date) => {
     if (!classData) return;
 
-    try {
-      await classesApi.assignStaff(classData.id, staffId);
-      await invalidateClassSurfaces(queryClient, classData.id);
-      toast({
-        title: 'Success',
-        description: 'Staff assigned successfully.',
-      });
-    } catch (err) {
-      console.error('Failed to assign staff:', err);
-      toast({
-        title: 'Assignment failed',
-        description: 'There was an error assigning the staff. Please try again.',
-        variant: 'destructive',
-      });
-    }
+    await classesApi.assignStaff(classData.id, staffId, undefined, assignedAt);
+    await invalidateClassSurfaces(queryClient, classData.id);
   };
 
-  const handleRemoveStaff = async (staffId: string) => {
+  const handleRemoveStaff = async (staffId: string, assignmentId?: string) => {
     if (!classData) return;
 
     try {
-      await classesApi.unassignStaff(classData.id, staffId);
+      await classesApi.unassignStaff(classData.id, staffId, undefined, assignmentId);
       await invalidateClassSurfaces(queryClient, classData.id);
       toast({
         title: 'Success',
@@ -102,9 +90,10 @@ export default function ClassDetailPage(props: { params: Promise<{ id: string }>
       });
     } catch (err) {
       console.error('Failed to remove staff:', err);
+      await invalidateClassDetail(queryClient, classData.id);
       toast({
         title: 'Removal failed',
-        description: 'There was an error removing the staff. Please try again.',
+        description: getErrorMessage(err),
         variant: 'destructive',
       });
     }

@@ -72,7 +72,7 @@ const operators = new Set([
 ]);
 
 /** Parse, check and serialize: never execute the caller's original SQL text. */
-export function prepareReportingQuery(input: string): string {
+export function prepareReportingQuery(input: string, publishedProceduresOnly = false): string {
   if (!input || input.length > 32_000)
     throw new Error("Query must contain 1–32000 characters.");
   let statements;
@@ -112,6 +112,9 @@ export function prepareReportingQuery(input: string): string {
         name.schema ? name.schema !== "admin_reporting" : !ctes.has(name.name)
       )
         throw new Error("Use explicitly qualified admin_reporting datasets.");
+      if (publishedProceduresOnly && name.schema && name.name === "notes_documents") {
+        throw new Error("Search published skills for procedures or open the document in Files.");
+      }
       if (name.schema && !datasets.some((d) => d.name === name.name))
         throw new Error("Dataset is not in the reporting catalog.");
     }
@@ -149,8 +152,9 @@ export async function runReportingQuery(
   input: string,
   rowLimit = 200,
   signal?: AbortSignal,
+  publishedProceduresOnly = false,
 ) {
-  const query = prepareReportingQuery(input);
+  const query = prepareReportingQuery(input, publishedProceduresOnly);
   if (!Number.isInteger(rowLimit) || rowLimit < 1 || rowLimit > 1000)
     throw new Error("rowLimit must be between 1 and 1000.");
   const url = process.env.ADMIN_REPORTING_DATABASE_URL;

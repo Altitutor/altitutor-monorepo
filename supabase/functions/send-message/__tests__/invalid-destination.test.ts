@@ -156,6 +156,14 @@ function fixture(
       message.status = "SENDING";
       return Response.json(true);
     }
+    if (table === "record_scheduled_sms_status") {
+      const args = await req.json() as { p_message_id: string; p_sid: string; p_status: string };
+      const message = db.messages.find((row) => row.id === args.p_message_id);
+      if (!message || !message.scheduled_at || message.status !== "SENDING") return Response.json(false);
+      message.message_sid = args.p_sid;
+      message.status = args.p_status;
+      return Response.json(true);
+    }
     if (table === "claim_automation_message_send") {
       return Response.json({
         dispatch: true,

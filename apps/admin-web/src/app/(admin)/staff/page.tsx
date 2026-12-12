@@ -7,10 +7,15 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import { StaffTable, AddStaffModal, ViewStaffModal } from '@/features/staff';
 import { AdminPageActionButton } from '@/shared/components';
 import { Plus } from 'lucide-react';
+import type { Tables } from '@altitutor/shared';
+import { PersonAccountDialog } from '@/features/auth/components/PersonAccountDialog';
 
 export default function StaffPage() {
   const searchParams = useSearchParams();
   const router = useRouter();
+  const creatingForInvite = searchParams.get('create') === 'login';
+  const openingStaffCreation = creatingForInvite || searchParams.get('create') === '1';
+  const [staffForInvite, setStaffForInvite] = useState<Tables<'staff'> | null>(null);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [refreshCounter, setRefreshCounter] = useState(0);
   const [selectedStaffId, setSelectedStaffId] = useState<string | null>(null);
@@ -24,8 +29,9 @@ export default function StaffPage() {
     }
   }, [searchParams]);
 
-  const handleStaffAdded = () => {
+  const handleStaffAdded = (person?: Tables<'staff'>) => {
     setRefreshCounter(prev => prev + 1);
+    if (creatingForInvite && person) setStaffForInvite(person);
   };
 
   const handleCloseViewModal = () => {
@@ -56,10 +62,26 @@ export default function StaffPage() {
       </Suspense>
 
       <AddStaffModal
-        isOpen={isAddModalOpen}
-        onClose={() => setIsAddModalOpen(false)}
+        isOpen={openingStaffCreation || isAddModalOpen}
+        onClose={() => {
+          setIsAddModalOpen(false);
+          if (openingStaffCreation) {
+            const remaining = new URLSearchParams(searchParams.toString());
+            remaining.delete('create');
+            router.replace(remaining.size ? '/staff?' + remaining.toString() : '/staff');
+          }
+        }}
         onStaffAdded={handleStaffAdded}
       />
+
+      {staffForInvite && (
+        <PersonAccountDialog
+          type="staff"
+          person={staffForInvite}
+          open
+          onClose={() => setStaffForInvite(null)}
+        />
+      )}
 
       <ViewStaffModal
         isOpen={isViewModalOpen}

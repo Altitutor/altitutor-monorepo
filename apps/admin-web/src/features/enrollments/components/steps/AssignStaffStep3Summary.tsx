@@ -34,7 +34,6 @@ export function AssignStaffStep3Summary({
   staff,
   staffSubjects: _staffSubjects,
   classData,
-  classSubject,
   classStaff: _classStaff,
   assignmentDate,
   staffConflicts,
@@ -88,14 +87,14 @@ export function AssignStaffStep3Summary({
         ? selectedStaff.map(s => staffDisplayName(s)).join(', ')
         : '—');
 
-  const className = context === 'class' && classData && classSubject
-    ? (classData.long_name?.trim() ?? '')
+  const className = context === 'class' && classData
+    ? (classData.long_name?.trim() || classData.short_name?.trim() || 'Class')
     : (selectedClasses && selectedClasses.length > 0
-        ? selectedClasses.map(c => c.long_name?.trim() ?? '').join(', ')
+        ? selectedClasses.map(c => c.long_name?.trim() || c.short_name?.trim() || 'Class').join(', ')
         : '—');
 
   const dateDisplay = assignmentDate
-    ? formatDate(new Date(assignmentDate))
+    ? formatDate(new Date(`${assignmentDate}T12:00:00`))
     : '—';
 
   return (

@@ -9,3 +9,8 @@ it('uses exactly the saved guidance when staff edit the default', () => {
   const edited = defaultAgentSystemPrompt.replace('natural contractions and short paragraphs', 'short paragraphs');
   expect(agentSystemInstructions(edited)).toBe(edited);
 });
+
+it('uses published revisions for procedures in the default', () => {
+  expect(defaultAgentSystemPrompt).toContain('currently published skill');
+  expect(defaultAgentSystemPrompt).not.toContain('get_admin_entity');
+});

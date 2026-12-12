@@ -11,6 +11,7 @@ interface ComposerSenderSelectorProps {
   onSelectSender: (senderId: string) => void;
   canExpand: boolean;
   disabled: boolean;
+  description?: string;
 }
 
 function getSenderDisplayName(sender: Sender | undefined): string {
@@ -27,6 +28,7 @@ export function ComposerSenderSelector({
   onSelectSender,
   canExpand,
   disabled,
+  description,
 }: ComposerSenderSelectorProps) {
   const selectedSender = availableSenders.find((s) => s.id === selectedSenderId);
   const imessageSenders = availableSenders.filter((s) => s.provider === 'IMESSAGE');
@@ -79,7 +81,7 @@ export function ComposerSenderSelector({
   );
 
   return (
-    <div className="flex-shrink-0">
+    <div className="flex-shrink-0" title={description}>
       <SearchableSelect<Sender>
         items={[]}
         groups={groups}

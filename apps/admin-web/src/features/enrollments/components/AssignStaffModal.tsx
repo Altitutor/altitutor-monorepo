@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { Button } from '@altitutor/ui';
+import { useQuery } from '@tanstack/react-query';
+import { classesApi } from '@/features/classes/api/classes';
 import { Loader2, ChevronLeft, ChevronRight } from 'lucide-react';
 import {
   useAssignStaffData,
@@ -13,6 +15,7 @@ import {
   AssignStaffStep2SelectDate,
   AssignStaffStep3Summary,
 } from './steps';
+import { adelaideCalendarDate } from '../utils/enrollmentStartDates';
 import type { AssignStaffModalProps } from '../types/enrollment';
 import { AdminDialogShell } from '@/shared/components/dialog-shell';
 
@@ -33,9 +36,8 @@ export function AssignStaffModal({
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [selectedClassIds, setSelectedClassIds] = useState<string[]>([]);
   const [selectedStaffIds, setSelectedStaffIds] = useState<string[]>([]);
-  const [assignmentDate, setAssignmentDate] = useState<string>(
-    new Date().toISOString().split('T')[0]
-  );
+  const [assignmentDate, setAssignmentDate] = useState('');
+  const today = adelaideCalendarDate(new Date());
   const [searchQuery, setSearchQuery] = useState('');
   const [dayFilters, setDayFilters] = useState<number[]>([]);
   const [subjectFilters, setSubjectFilters] = useState<string[]>([]);
@@ -76,6 +78,22 @@ export function AssignStaffModal({
   const selectedClasses = filteredClasses.filter(c => selectedClassIds.includes(c.id));
   const selectedStaff = filteredStaff.filter(s => selectedStaffIds.includes(s.id));
 
+  const assignmentClassIds = context === 'class' && classData ? [classData.id] : selectedClassIds;
+  const { data: upcomingSessions, isError: sessionsUnavailable, isPending: sessionsLoading } = useQuery({
+    queryKey: ['classes', 'staff-assignment-sessions', assignmentClassIds, today],
+    queryFn: () => classesApi.getUpcomingStaffAssignmentSessions(
+      assignmentClassIds, new Date().toISOString(),
+    ),
+    enabled: isOpen && step >= 2 && assignmentClassIds.length > 0,
+  });
+  const assignmentDates = useMemo(() => Array.from(new Set([
+    today,
+    ...(upcomingSessions ?? []).flatMap((session) => session.start_at ? [adelaideCalendarDate(new Date(session.start_at))] : []),
+  ])).slice(0, 16), [today, upcomingSessions]);
+  useEffect(() => {
+    if (step === 2 && !assignmentDate) setAssignmentDate(today);
+  }, [assignmentDate, today, step]);
+
   // Check conflicts
   const {
     staffConflicts,
@@ -107,6 +125,7 @@ export function AssignStaffModal({
     selectedStaffIds,
     selectedClassIds,
     assignmentDate,
+    selectIncompleteTargets: context === 'staff' ? setSelectedClassIds : setSelectedStaffIds,
     onClose,
   });
 
@@ -116,7 +135,7 @@ export function AssignStaffModal({
       setStep(1);
       setSelectedClassIds([]);
       setSelectedStaffIds([]);
-      setAssignmentDate(new Date().toISOString().split('T')[0]);
+      setAssignmentDate('');
       setSearchQuery('');
       setDayFilters([]);
       setSubjectFilters([]);
@@ -182,9 +201,7 @@ export function AssignStaffModal({
   const canProceed =
     step === 1
       ? (context === 'staff' && selectedClassIds.length > 0) || (context === 'class' && selectedStaffIds.length > 0)
-      : step === 2
-        ? !!assignmentDate && assignmentDate.trim() !== ''
-        : true;
+      : assignmentDate === today;
 
   const stepDescription =
     step === 1 ? 'Choose Class or Staff' : step === 2 ? 'Choose Date' : 'Summary & Confirm';
@@ -238,7 +255,7 @@ export function AssignStaffModal({
                 <ChevronRight className="h-4 w-4 ml-2" />
               </Button>
             ) : (
-              <Button onClick={handleConfirm} disabled={isAssigning}>
+              <Button onClick={handleConfirm} disabled={isAssigning || !canProceed}>
                 {isAssigning ? (
                   <>
                     <Loader2 className="h-4 w-4 mr-2 animate-spin" />
@@ -290,6 +307,11 @@ export function AssignStaffModal({
               context={context}
               assignmentDate={assignmentDate}
               onDateChange={setAssignmentDate}
+              assignmentDates={assignmentDates}
+              today={today}
+              upcomingSessions={upcomingSessions ?? []}
+              sessionsUnavailable={sessionsUnavailable}
+              sessionsLoading={sessionsLoading}
               classData={classData}
               classSubject={classSubject}
               classStaff={classStaff}

@@ -1,5 +1,6 @@
 'use client';
 import { useQuickReplies, type QuickReplyThread } from "@/features/quick-replies/hooks";
+import { Button } from '@altitutor/ui';
 import { Mail, MailOpen, UserRound } from 'lucide-react';
 import { useRegisterRecordActions } from '@/features/command-palette/RecordActionsContext';
 import { useAccessoryTitle } from '@/shared/hooks/useAccessoryTitle';
@@ -9,7 +10,7 @@ import { ConversationList } from '@/features/messages/components/ConversationLis
 import { MessageThread } from '@/features/messages/components/MessageThread';
 import { ConversationHeader } from '@/features/messages/components/ConversationHeader';
 import { PersistedComposer } from '@/features/messages/components/Composer';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Breadcrumb } from '@/shared/components/Breadcrumb';
 import { ListSettingsMenu } from '@/shared/components/ListSettingsMenu';
@@ -20,7 +21,7 @@ import { usePaneNavigation } from '@/shared/hooks/usePaneNavigation';
 import { useAccessoryTab } from '@/shared/contexts/AccessoryTabContext';
 import { getSupabaseClient } from '@/shared/lib/supabase/client';
 import { useQuery } from '@tanstack/react-query';
-import { useActiveAdminStaff, useConversationList } from '@/features/messages/api/queries';
+import { useActiveAdminStaff, useAvailableSenders, useConversationList } from '@/features/messages/api/queries';
 import {
   useAssignConversations,
   useMarkConversationRead,
@@ -42,9 +43,37 @@ import {
 } from '@/features/messages/types';
 import { GroupConversationActions } from '@/features/messages/imessage/GroupConversationActions';
 import {
+  usePendingAgentDraftAttempt,
+  currentMessageDraftKey,
   getMessagingDraftKey,
   useMessagingListFilters,
+  useMessagingUiStore,
 } from '@/features/messages/state/messagingUiStore';
+
+import { matchesAgentDraftRecipient, takeAgentMessageDraft, type AgentMessageDraft } from '../agent-draft';
+import { useAuthStore } from '@/shared/lib/supabase/auth';
+
+async function checkDraftRoute(draft: AgentMessageDraft) {
+  const client = getSupabaseClient();
+  const [{ data: conversation }, { data }, { data: sender }] = await Promise.all([
+    client.from('conversations').select('contact_id,is_group_chat,group_chat_id').eq('id', draft.conversationId)
+      .eq('owned_number_id', draft.senderId).in('status', ['OPEN', 'SNOOZED']).maybeSingle(),
+    draft.recipient ? client.from('contacts').select('id,student_id,parent_id,staff_id,phone_e164,email')
+      .eq('id', draft.recipient.contactId).is('retired_at', null).eq('is_opted_out', false).maybeSingle() : { data: null },
+    client.from('owned_numbers').select('provider,sender_type,phone_e164,alphanumeric_sender_id')
+      .eq('id', draft.senderId).maybeSingle(),
+  ]);
+  const senderAddress = sender?.sender_type === 'ALPHANUMERIC' ? sender.alphanumeric_sender_id : sender?.phone_e164;
+  if (!conversation || sender?.provider !== draft.senderRoute.provider || senderAddress !== draft.senderRoute.address) {
+    return false;
+  }
+  if (!draft.recipient) return draft.contactId === null && conversation.is_group_chat &&
+    conversation.group_chat_id === draft.groupChatId;
+  if (conversation.is_group_chat || conversation.contact_id !== draft.recipient.contactId) return false;
+  const address = draft.destinationAddress?.toLowerCase();
+  return Boolean(data && address && matchesAgentDraftRecipient(draft.recipient, data) &&
+    (data.phone_e164 === address || (sender.provider === 'IMESSAGE' && data.email?.trim().toLowerCase() === address)));
+}
 
 export function MessagesView() {
   const { searchParams, router } = usePaneNavigation();
@@ -53,6 +82,18 @@ export function MessagesView() {
   const conversationParam = searchParams.get('conversation'); // For backward compatibility
   const contactParam = searchParams.get('contact');
   const groupParam = searchParams.get('group');
+  const agentDraftId = searchParams.get('agentDraft');
+  const draftActor = useAuthStore((state) => state.loading ? null : state.user?.id ?? null);
+  const [agentDraft, setAgentDraft] = useState<AgentMessageDraft | null>(null);
+  const [draftConflict, setDraftConflict] = useState(false);
+  const draftDecision = useRef(0);
+  const [draftError, setDraftError] = useState('');
+  const { data: senders } = useAvailableSenders();
+  useEffect(() => {
+    if (!agentDraftId || !draftActor) return;
+    const draft = takeAgentMessageDraft(agentDraftId, draftActor);
+    if (draft) setAgentDraft(draft);
+  }, [agentDraftId, draftActor]);
   const [activeContactId, setActiveContactId] = useState<string | null>(contactParam);
   const [composeIntent, setComposeIntent] = useState<{ contactId: string; destinationAddress?: string; senderId?: string } | null>(null);
   const [activeGroupId, setActiveGroupId] = useState<string | null>(groupParam);
@@ -71,6 +112,7 @@ export function MessagesView() {
       : { kind: "contact", contactId: activeContactId },
   );
 
+  const pendingDraftSend = usePendingAgentDraftAttempt(draftKey, draftActor);
   const { data: conversationsByContact } = useConversationList(
     selectedOwnedNumberId,
   );
@@ -127,7 +169,7 @@ export function MessagesView() {
           `
           id,
           phone_e164, email,
-          contact_type,
+          contact_type, retired_at, is_opted_out,
           students (id, first_name, last_name),
           parents (id, first_name, last_name, parents_students (students (id, first_name, last_name))),
           staff (id, first_name, last_name, role)
@@ -186,7 +228,91 @@ export function MessagesView() {
     },
   });
   const activeGroup = listedGroup ?? groupDetails;
+  const readyDraft = agentDraft?.actor === draftActor && (
+    (agentDraft.contactId && agentDraft.contactId === activeContact?.id) ||
+    (!agentDraft.contactId && agentDraft.conversationId === activeGroup?.conversationId)
+  ) ? agentDraft : null;
+
+  useEffect(() => {
+    if (!readyDraft || !draftKey || !senders) return;
+    const sender = senders.find(({ id }) => id === readyDraft.senderId);
+    if (!sender || (!readyDraft.contactId && activeGroup?.ownedNumberId !== readyDraft.senderId)) {
+      setDraftError('The recipient or sender changed. Ask Alti Agent to prepare the draft again.');
+      setAgentDraft(null);
+      return;
+    }
+    let currentRequest = true;
+    void Promise.all([useMessagingUiStore.persist.rehydrate(), checkDraftRoute(readyDraft)]).then(([, routeMatches]) => {
+      if (!currentRequest) return;
+      if (!routeMatches) {
+        setDraftError('The recipient or sender changed. Ask Alti Agent to prepare a fresh draft.');
+        setAgentDraft(null);
+        return;
+      }
+      const storage = useMessagingUiStore.getState();
+      if (useAuthStore.getState().user?.id !== readyDraft.actor) return;
+      const currentKey = currentMessageDraftKey(storage.drafts, draftKey, readyDraft.actor);
+      if (storage.draftSendAttempts[currentKey]?.payload) {
+        setDraftError('Resolve the pending send before opening another draft.');
+        setAgentDraft(null);
+        return;
+      }
+      const existing = storage.drafts[currentKey];
+      const routing = storage.draftRouting[currentKey];
+      const previousRecipient = routing?.recipient;
+      const nextRecipient = readyDraft.recipient;
+      const recipientChanged = previousRecipient && (!nextRecipient || !matchesAgentDraftRecipient(previousRecipient, {
+        id: nextRecipient.contactId, student_id: nextRecipient.studentId, parent_id: nextRecipient.parentId, staff_id: nextRecipient.staffId,
+      }));
+      if (existing?.trim() && (existing !== readyDraft.body || recipientChanged ||
+        routing?.senderId !== readyDraft.senderId || routing.destinationAddress !== readyDraft.destinationAddress ||
+        routing.conversationId !== readyDraft.conversationId || (routing.groupChatId ?? null) !== readyDraft.groupChatId ||
+        routing.senderRoute?.provider !== readyDraft.senderRoute.provider ||
+        routing.senderRoute?.address !== readyDraft.senderRoute.address)) {
+        setDraftConflict(true);
+        return;
+      }
+      storage.importAgentDraft(draftKey, readyDraft.actor, readyDraft.body, {
+        senderId: readyDraft.senderId, destinationAddress: readyDraft.destinationAddress,
+        recipient: readyDraft.recipient ?? undefined, conversationId: readyDraft.conversationId, senderRoute: readyDraft.senderRoute,
+        groupChatId: readyDraft.groupChatId ?? undefined,
+      });
+      setAgentDraft(null);
+    });
+    return () => {
+      currentRequest = false;
+      draftDecision.current += 1;
+    };
+  }, [readyDraft, draftKey, senders, activeContact, activeGroup?.ownedNumberId]);
+
+  async function decideDraft(replace: boolean) {
+    const decision = ++draftDecision.current;
+    if (replace && readyDraft && draftKey) {
+      const routeMatches = await checkDraftRoute(readyDraft);
+      if (draftDecision.current !== decision || useAuthStore.getState().user?.id !== readyDraft.actor) return;
+      const storage = useMessagingUiStore.getState();
+      const currentKey = currentMessageDraftKey(storage.drafts, draftKey, readyDraft.actor);
+      if (storage.draftSendAttempts[currentKey]?.payload) {
+        setDraftError('Resolve the pending send before opening another draft.');
+      } else if (routeMatches) {
+        storage.importAgentDraft(draftKey, readyDraft.actor, readyDraft.body, {
+          senderId: readyDraft.senderId, destinationAddress: readyDraft.destinationAddress,
+          recipient: readyDraft.recipient ?? undefined, conversationId: readyDraft.conversationId, senderRoute: readyDraft.senderRoute,
+          groupChatId: readyDraft.groupChatId ?? undefined,
+        });
+      } else {
+        setDraftError('The recipient or sender changed. Ask Alti Agent to prepare a fresh draft.');
+      }
+    }
+    setDraftConflict(false);
+    setAgentDraft(null);
+  }
+
   const linkedEntity = linkedConversationEntity(activeContact);
+  const recoveringHistoricalDraft = Boolean(pendingDraftSend && activeContact &&
+    (activeContact.retired_at || activeContact.is_opted_out ||
+      ![activeContact.phone_e164, activeContact.email?.toLowerCase()].includes(pendingDraftSend.destinationAddress)));
+
   const latestForSuggestion = activeGroupId ? listedGroup?.latestMessage : activeAggregated?.latestMessage;
   const quickReplyThread: QuickReplyThread | null = latestForSuggestion && (activeGroupId || activeContactId)
     ? {
@@ -399,6 +525,17 @@ export function MessagesView() {
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
       {conversationHeader}
+      {draftError && <p role="alert" className="border-b p-3 text-sm">{draftError}</p>}
+      {draftConflict && readyDraft && (
+        <div role="group" aria-label="Choose which message draft to keep" className="space-y-2 border-b p-3 text-sm">
+          <p>This conversation already has a draft.</p>
+          <p className="max-h-24 overflow-y-auto whitespace-pre-wrap text-muted-foreground">{readyDraft.body}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" onClick={() => void decideDraft(false)}>Keep existing draft</Button>
+            <Button size="sm" onClick={() => void decideDraft(true)}>Replace draft</Button>
+          </div>
+        </div>
+      )}
       <ConversationPanes
         label="Messages conversation"
         threadOnly={Boolean(tabScope)}
@@ -413,8 +550,9 @@ export function MessagesView() {
         }
         thread={showConversation && (
           <div className="flex-1 flex flex-col min-h-0">
-            {linkedEntity && activeContactId && !targetMessageId ? (
+            {linkedEntity && activeContactId && !targetMessageId && !recoveringHistoricalDraft ? (
               <EntityCommunicationPanel
+                initialConversationId={agentDraftId ? conversationParam ?? undefined : undefined}
                 key={`${linkedEntity.type}:${linkedEntity.id}:${activeContactId}`}
                 entityType={linkedEntity.type}
                 entityId={linkedEntity.id}
@@ -450,8 +588,8 @@ export function MessagesView() {
                   targetMessageId={targetMessageId}
                   contactId={activeContactId}
                   conversationId={
-                    targetMessageId
-                      ? conversationParam
+                    targetMessageId || agentDraftId
+                      ? conversationParam ?? activeGroup?.conversationId
                       : activeGroup?.conversationId
                   }
                   ownedNumberId={selectedOwnedNumberId}

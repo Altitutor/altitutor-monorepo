@@ -39,6 +39,7 @@ export async function referenceDetails(
   type: string,
   id: string,
 ): Promise<ReferenceDetails | null> {
+  const now = new Date().toISOString();
   switch (type) {
     case "student": {
       const row = await read(
@@ -54,7 +55,8 @@ export async function referenceDetails(
           .from("classes_students")
           .select("classes(short_name)")
           .eq("student_id", id)
-          .is("unenrolled_at", null),
+          .lte("enrolled_at", now)
+          .or(`unenrolled_at.is.null,unenrolled_at.gt.${now}`),
       );
       return {
         title: person(row),
@@ -108,7 +110,8 @@ export async function referenceDetails(
           .from("classes_staff")
           .select("classes(short_name)")
           .eq("staff_id", id)
-          .is("unassigned_at", null),
+          .lte("assigned_at", now)
+          .or(`unassigned_at.is.null,unassigned_at.gt.${now}`),
       );
       return {
         title: person(row),
@@ -140,7 +143,8 @@ export async function referenceDetails(
             .from("classes_students")
             .select("students(first_name,last_name)")
             .eq("class_id", id)
-            .is("unenrolled_at", null),
+            .lte("enrolled_at", now)
+            .or(`unenrolled_at.is.null,unenrolled_at.gt.${now}`),
         ),
         read(
           db
@@ -149,7 +153,8 @@ export async function referenceDetails(
               "staff!class_assignments_staff_id_fkey(first_name,last_name)",
             )
             .eq("class_id", id)
-            .is("unassigned_at", null),
+            .lte("assigned_at", now)
+            .or(`unassigned_at.is.null,unassigned_at.gt.${now}`),
         ),
       ]);
       return {

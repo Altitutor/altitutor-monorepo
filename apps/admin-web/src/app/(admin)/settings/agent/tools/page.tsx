@@ -15,9 +15,9 @@ export default async function AgentWriteToolsPage() {
       <p className="mb-4 text-sm text-muted-foreground">Enabled tools can propose changes. Every change requires staff approval.</p>
       <ul className="divide-y rounded-lg border">
         {agentWriteNames.map((name) => {
-          const { create, noun } = describeWriteTool(name);
+          const { verb, noun } = describeWriteTool(name);
           const on = enabled.has(name);
-          const label = `${create ? 'Create' : 'Update'} ${noun}`;
+          const label = `${verb} ${noun}`;
           return <AgentWriteToolSwitch key={name} tool={name} label={label} enabled={on} />;
         })}
       </ul>

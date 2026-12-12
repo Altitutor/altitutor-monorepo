@@ -79,16 +79,21 @@ export const databaseColumnSettings = z.strictObject({
 }).refine(({ entityType }) => entityType !== 'adminShift' && entityType !== 'tutorLog');
 
 const schema = { expectedSchemaRevision: version };
+export const addFieldOperation = z.strictObject({ type: z.literal('add-field'), id, name, fieldType, options: z.array(fieldOption).max(100), ...schema });
+export const insertFieldOperation = z.strictObject({ type: z.literal('insert-field'), id, name, column: databaseColumnSettings,
+    anchor: z.strictObject({ fieldId: id, side: z.enum(['before', 'after']) }).nullable(), ...schema });
+export const addRecordOperation = z.strictObject({ type: z.literal('add-record'), id });
+export const setCellOperation = z.strictObject({ type: z.literal('set-cell'), recordId: id, fieldId: id, value: databaseCellValue, expectedRevision: version });
+
 export const databaseOperation = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('rename-database'), name, ...schema }),
   z.strictObject({ type: z.literal('move-database'), folderId: id.nullable(), ...schema }),
   z.strictObject({ type: z.literal('trash-database'), ...schema }),
   z.strictObject({ type: z.literal('restore-database'), ...schema }),
-  z.strictObject({ type: z.literal('add-field'), id, name, fieldType, options: z.array(fieldOption).max(100), ...schema }),
+  addFieldOperation,
   z.strictObject({ type: z.literal('add-formula-field'), id, name, formula: databaseFormula, ...schema }),
   z.strictObject({ type: z.literal('update-formula-field'), id, formula: databaseFormula, ...schema }),
-  z.strictObject({ type: z.literal('insert-field'), id, name, column: databaseColumnSettings,
-    anchor: z.strictObject({ fieldId: id, side: z.enum(['before', 'after']) }).nullable(), ...schema }),
+  insertFieldOperation,
   z.strictObject({ type: z.literal('change-field'), id, column: databaseColumnSettings, ...schema }),
   z.strictObject({ type: z.literal('move-field'), id, direction: z.enum(['left', 'right']), ...schema }),
   z.strictObject({ type: z.literal('edit-select-options'), id, options: z.array(selectOption).max(100), ...schema }),
@@ -96,11 +101,11 @@ export const databaseOperation = z.discriminatedUnion('type', [
     value: z.union([fieldOption, z.array(fieldOption).min(1).max(100)]), expectedRevision: version, ...schema }),
   z.strictObject({ type: z.literal('rename-field'), id, name, ...schema }),
   z.strictObject({ type: z.literal('trash-field'), id, ...schema }),
-  z.strictObject({ type: z.literal('add-record'), id }),
+  addRecordOperation,
   z.strictObject({ type: z.literal('duplicate-record'), id, recordId: id, expectedRecordRevision: version }),
   z.strictObject({ type: z.literal('trash-record'), id, expectedRecordRevision: version }),
   z.strictObject({ type: z.literal('restore-record'), id, expectedRecordRevision: version }),
-  z.strictObject({ type: z.literal('set-cell'), recordId: id, fieldId: id, value: databaseCellValue, expectedRevision: version }),
+  setCellOperation,
   z.strictObject({ type: z.literal('save-view'), id, name, config: databaseViewConfig, ...schema }),
   z.strictObject({ type: z.literal('rename-view'), id, name, ...schema }),
   z.strictObject({ type: z.literal('update-view'), id, name: name.optional(), config: databaseViewConfig, ...schema }),
