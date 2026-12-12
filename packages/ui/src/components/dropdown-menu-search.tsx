@@ -1,5 +1,6 @@
 "use client";
 import * as React from "react";
+import { createPortal } from "react-dom";
 import * as Primitive from "@radix-ui/react-dropdown-menu";
 import { isTypingTarget, useKeyboardNavigation } from "./keyboard-navigation";
 import {
@@ -99,6 +100,14 @@ export function ActionSearchScope({
       </MenuSearchContent>
     </MenuContext.Provider>
   );
+}
+
+const InlineActionPanelContext = React.createContext<HTMLElement | null>(null);
+
+/** Keep a nested action editor in the current preview, outside its hidden search sources. */
+export function InlineActionPanel({ children }: { children: React.ReactNode }) {
+  const container = React.useContext(InlineActionPanelContext);
+  return container ? createPortal(children, container) : <>{children}</>;
 }
 
 export function MenuSearchSub({
@@ -236,6 +245,7 @@ export function MenuSearchContent({
     if (searching && (!alwaysSearchable || (autoFocus && !isTypingTarget(document.activeElement)))) input.current?.focus();
   }, [searching, alwaysSearchable, autoFocus]);
   const root = React.useRef<HTMLDivElement>(null);
+  const [inlinePanel, setInlinePanel] = React.useState<HTMLDivElement | null>(null);
   const pendingSubmenu = React.useRef<HTMLElement | null>(null);
   const previousSearching = React.useRef(searching);
   React.useLayoutEffect(() => {
@@ -326,10 +336,14 @@ export function MenuSearchContent({
   });
   if (!store) return <>{children}</>;
   return (
+    <InlineActionPanelContext.Provider value={inlinePanel}>
     <SearchingContext.Provider value={searching}>
       <div
         ref={root}
-        className={searching && !showSearchTrigger ? "-m-1" : undefined}
+        className={[
+          searching && !showSearchTrigger && "-m-1",
+          alwaysSearchable && "[&:has(>[data-inline-action-panel]:not(:empty))>[cmdk-root]]:hidden",
+        ].filter(Boolean).join(" ") || undefined}
       >
         {!searching && showSearchTrigger && (
           <button
@@ -393,8 +407,10 @@ export function MenuSearchContent({
           </Command>
         )}
         <div hidden={searching}>{children}</div>
+        {alwaysSearchable && <div ref={setInlinePanel} data-inline-action-panel />}
       </div>
     </SearchingContext.Provider>
+    </InlineActionPanelContext.Provider>
   );
 }
 export function assignMenuRef<T>(ref: React.ForwardedRef<T>, value: T | null) {

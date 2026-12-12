@@ -1,7 +1,7 @@
 "use client";
-import { useMemo, useRef, useState } from "react";
-import { Calendar, ChevronRight } from "lucide-react";
-import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, useSearchableAction } from "@altitutor/ui";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Calendar, ChevronLeft, ChevronRight } from "lucide-react";
+import { Button, InlineActionPanel, useSearchableAction } from "@altitutor/ui";
 import { ActionEntityChip } from "./ActionEntityChip";
 import type { RecordMenuAction } from "@/shared/components/recordMenuActions";
 
@@ -46,48 +46,61 @@ function ReferenceActionGroup({
   actions: RecordMenuAction[];
   onActivate?: () => void;
 }) {
-  const ref = useRef<HTMLButtonElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const backRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  useSearchableAction(ref, false, false);
-  const portal = ref.current?.closest("[data-entity-reference-preview]")?.parentElement;
+  useSearchableAction(triggerRef, false, false);
+  useEffect(() => {
+    if (open) backRef.current?.focus();
+  }, [open]);
+
+  function close() {
+    setOpen(false);
+    requestAnimationFrame(() => triggerRef.current?.focus());
+  }
+
   return (
-    <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
-      <DropdownMenuTrigger asChild>
-        <Button
-          ref={ref}
-          variant="ghost"
-          size="sm"
-          className="h-auto w-full justify-start py-1.5"
-          onClick={(event) => { if (event.detail === 0) setOpen(true); }}
-          onKeyDown={(event) => {
-            if (event.key === "ArrowRight") {
-              event.preventDefault();
-              setOpen(true);
-            }
-          }}
-        >
-          <Calendar className="mr-2 size-4 shrink-0" />
-          {group}
-          <ChevronRight className="ml-auto size-4" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent side="right" align="start" portalContainer={portal}>
-        {actions.map((action) => (
-          <DropdownMenuItem
-            key={action.id}
-            disabled={action.disabled}
-            onClick={(event) => {
-              onActivate?.();
-              (event.shiftKey ? action.openInNewPane ?? action.action : action.action)();
-            }}
-          >
-            <action.icon className="mr-2 size-4 shrink-0" />
-            {action.renderTitle ?? action.title}
-            {action.context && <ActionEntityChip {...action.context} />}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <div onKeyDown={(event) => {
+      if (open && (event.key === "Escape" || event.key === "ArrowLeft")) {
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+      }
+    }}>
+      <Button
+        ref={triggerRef}
+        variant="ghost"
+        size="sm"
+        aria-expanded={open}
+        className={open ? "sr-only" : "h-auto w-full justify-start py-1.5"}
+        tabIndex={open ? -1 : undefined}
+        onClick={() => setOpen(true)}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowRight") {
+            event.preventDefault();
+            setOpen(true);
+          }
+        }}
+      >
+        <Calendar aria-hidden className="mr-2 size-4 shrink-0" />
+        {group}
+        <ChevronRight aria-hidden className="ml-auto size-4" />
+      </Button>
+      {open && (
+        <InlineActionPanel>
+        <div role="group" aria-label={group} onKeyDown={(event) => {
+          if (event.key === "Escape" || event.key === "ArrowLeft") {
+            event.preventDefault(); event.stopPropagation(); close();
+          }
+        }} className="ml-2 space-y-0.5 border-l pl-2">
+          <Button ref={backRef} type="button" variant="ghost" size="sm" className="h-auto w-full justify-start py-1.5" onClick={close}>
+            <ChevronLeft aria-hidden className="mr-2 size-4" /> Back to actions
+          </Button>
+          {actions.map((action) => <ReferenceActionButton key={action.id} action={action} onActivate={onActivate} />)}
+        </div>
+        </InlineActionPanel>
+      )}
+    </div>
   );
 }
 

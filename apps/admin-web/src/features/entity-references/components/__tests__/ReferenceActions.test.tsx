@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { useEffect, useState, useRef, type ComponentRef } from "react";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -12,14 +13,23 @@ import { Minus } from "lucide-react";
 import { EntityReferenceHovers } from "../EntityReferenceHovers";
 import { EntityReferencePreview } from "../EntityReferenceHovers";
 import { ReferenceActions } from "../ReferenceActions";
+import * as workItemApi from "@/features/work-item-editing/api";
+import { ReferenceActionList } from "../ReferenceActionList";
+
 import { RichTextTemplateRecordActions } from '@/features/rich-text-templates/components/RichTextTemplateMenuItems';
 
 beforeAll(() => {
+  Object.defineProperty(globalThis.crypto, "randomUUID", { value: randomUUID, configurable: true });
   global.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
   Element.prototype.scrollIntoView = jest.fn();
   Range.prototype.getClientRects ??= () => document.body.getClientRects();
   Range.prototype.getBoundingClientRect ??= () => document.body.getBoundingClientRect();
 });
+jest.mock("@/features/work-item-editing/api", () => ({
+  ...jest.requireActual("@/features/work-item-editing/api"),
+  readWorkItem: jest.fn(),
+  patchWorkItem: jest.fn(),
+}));
 jest.mock("next/navigation", () => ({
   usePathname: () => window.location.pathname,
 }));
@@ -408,55 +418,41 @@ it('preserves keyboard resize focus when a layout change brings a chip under the
   }
 });
 
-it("sets a task property through its existing picker after opening the record", async () => {
+it("sets a task property inside the originating preview without opening the task", async () => {
   window.history.replaceState({}, "", "/tasks");
   const originalFetch = globalThis.fetch;
   globalThis.fetch = jest.fn().mockResolvedValue({
     ok: true,
     json: async () => ({ title: "Follow up", fields: [] }),
   });
+  const read = jest.mocked(workItemApi.readWorkItem)
+    .mockResolvedValue({ record: { estimate: 1 }, user_id: "staff", conflicts: [] });
+  const patch = jest.mocked(workItemApi.patchWorkItem)
+    .mockResolvedValue({ record: { estimate: 3 }, user_id: "staff", conflicts: [] });
   const queryClient = new QueryClient();
-  const openPicker = jest.fn();
   const geometry = jest.spyOn(HTMLElement.prototype, "getClientRects")
     .mockReturnValue([{}] as unknown as DOMRectList);
-
-  function TaskFixture() {
-    const [destination, setDestination] = useState(false);
-    useEffect(() => {
-      const navigate = () => {
-        window.history.replaceState({}, "", "/tasks/requested-task");
-        setDestination(true);
-      };
-      window.addEventListener("mentionClick", navigate);
-      return () => window.removeEventListener("mentionClick", navigate);
-    }, []);
-
-    return (
-      <>
-        <EntityReferencePreview type="task" id="requested-task" />
-        {destination && (
-          <main data-work-item-detail>
-            <ActionsMenu type="task" entityId="requested-task" propertyActions={{ ready: true, editable: true }} />
-            <div data-shortcut-field="e"><button onClick={openPicker}>Estimate picker</button></div>
-          </main>
-        )}
-      </>
-    );
-  }
   try {
     render(
       <QueryClientProvider client={queryClient}>
         <ToastProvider>
           <QuickActionsProvider>
-            <RecordActionsProvider><TaskFixture /></RecordActionsProvider>
+            <RecordActionsProvider>
+              <EntityReferencePreview type="task" id="requested-task" />
+            </RecordActionsProvider>
           </QuickActionsProvider>
         </ToastProvider>
       </QueryClientProvider>,
     );
     await userEvent.click(await screen.findByRole("option", { name: "Set estimate" }));
-    await waitFor(() => expect(openPicker).toHaveBeenCalledTimes(1));
-    expect(window.location.pathname).toBe("/tasks/requested-task");
+    await userEvent.click(await screen.findByRole("option", { name: "M" }));
+    await waitFor(() => expect(patch).toHaveBeenCalledWith(
+      "task", "requested-task", { estimate: 3 }, { estimate: 1 }, expect.any(String),
+    ));
+    expect(window.location.pathname).toBe("/tasks");
   } finally {
+    read.mockReset();
+    patch.mockReset();
     geometry.mockRestore();
     globalThis.fetch = originalFetch;
     queryClient.clear();
@@ -499,4 +495,16 @@ it("edits a session from its reference without navigating", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Edit details" }));
   expect(screen.getByText("requested-session")).toBeVisible();
   expect(window.location.pathname).toBe("/classes/current-class");
+});
+
+it("keeps grouped actions within the hover surface when choosing a submenu action", async () => {
+  const run = jest.fn();
+  render(<div data-entity-reference-preview>
+    <ReferenceActionList actions={[{ id: "lesson", title: "Book lesson", group: "Book meeting", icon: Minus, action: run }]} />
+  </div>);
+  await userEvent.click(screen.getByRole("button", { name: "Book meeting" }));
+  const item = screen.getByRole("button", { name: "Book lesson" });
+  expect(item.closest("[data-entity-reference-preview]")).not.toBeNull();
+  await userEvent.click(item);
+  expect(run).toHaveBeenCalledTimes(1);
 });

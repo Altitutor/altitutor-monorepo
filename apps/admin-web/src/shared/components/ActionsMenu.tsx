@@ -1,5 +1,6 @@
 "use client";
 
+import { isInlineWorkItemKind, WorkItemPropertyEditor } from "@/features/work-item-editing/WorkItemPropertyEditor";
 import { useRef, useState } from "react";
 import { getSupabaseClient } from "@/shared/lib/supabase/client";
 import { EntityChipIcon } from "@altitutor/ui";
@@ -382,7 +383,9 @@ export function ActionsMenu(props: ActionsMenuProps) {
   const allActions = [...commonActions, ...propertyActions];
   const route = props.type === 'class' ? 'classes' : props.type === 'staff' ? 'staff' : props.type === 'adminShift' ? 'admin-shifts' : props.type === 'document' ? 'documents' : `${props.type}s`;
   const isOwnPage = Boolean(props.entityId && pathname?.endsWith(`/${route}/${props.entityId}`));
-  const actions = allActions.filter((action) => !(isOwnPage && action.id === 'open'));
+  const workItemKind = isInlineWorkItemKind(props.type) ? props.type : null;
+  const actions = allActions.filter((action) => !(isOwnPage && action.id === 'open') &&
+    !(workItemKind && propertyActions.includes(action)));
   useRegisterRecordActions(
     props.type,
     props.entityId,
@@ -567,6 +570,17 @@ export function ActionsMenu(props: ActionsMenuProps) {
               {actions
                 .filter((action) => !action.group && !action.destructive)
                 .map(renderAction)}
+              {workItemKind && props.entityId && propertyActions.map((action) => (
+                <DropdownMenuSub key={action.id}>
+                  <DropdownMenuSubTrigger disabled={action.disabled}>
+                    <action.icon className="mr-2 size-4" />{action.title}
+                  </DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent className="w-64 max-w-[calc(100dvw-16px)]" collisionPadding={8}
+                    onFocusOutside={(event) => event.preventDefault()}>
+                    <WorkItemPropertyEditor kind={workItemKind} id={props.entityId!} actionId={action.id} />
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+              ))}
               {"richTextTemplateConfig" in props &&
                 props.richTextTemplateConfig && (
                   <RichTextTemplateMenuItems

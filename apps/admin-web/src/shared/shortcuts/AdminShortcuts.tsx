@@ -395,10 +395,21 @@ export function AdminShortcuts({ children, peerGoHintsActive = false, peerPalett
         if (!forwardWorkspaceShortcut("left")) toggleLeftSidebar();
       } else if (id === "right") panel?.toggle();
     };
+    const blurOnEscape = (event: KeyboardEvent) => {
+      if (!event.defaultPrevented && !event.altKey && !event.metaKey && !event.ctrlKey && !event.isComposing &&
+        event.key === "Escape" && !activeDialog() && event.target instanceof HTMLElement &&
+        event.target === document.activeElement &&
+        event.target.matches('input:not([type]), input[type="text"], input[type="search"], input[type="url"], input[type="email"], input[type="tel"], input[type="number"], input[type="password"], textarea, [contenteditable]:not([contenteditable="false"]):not(.tiptap)') &&
+        !event.target.closest('[role="combobox"], [role="menu"], [role="listbox"], [aria-expanded="true"], [cmdk-input]')) {
+        event.preventDefault();
+        event.target.blur();
+      }
+    };
     document.addEventListener("focusin", focus);
     document.addEventListener("focusout", focusout);
     window.addEventListener(workspaceShortcutEvent, receiveWorkspaceShortcut);
     window.addEventListener("keydown", keydown, true);
+    window.addEventListener("keydown", blurOnEscape);
     window.addEventListener("keyup", keyup, true);
     window.addEventListener("blur", reset);
     document.addEventListener("visibilitychange", reset);
@@ -407,6 +418,7 @@ export function AdminShortcuts({ children, peerGoHintsActive = false, peerPalett
       document.removeEventListener("focusout", focusout);
       window.removeEventListener(workspaceShortcutEvent, receiveWorkspaceShortcut);
       window.removeEventListener("keydown", keydown, true);
+      window.removeEventListener("keydown", blurOnEscape);
       window.removeEventListener("keyup", keyup, true);
       window.removeEventListener("blur", reset);
       document.removeEventListener("visibilitychange", reset);
