@@ -136,7 +136,7 @@ export function useEmailDraftEditor({
         preserve: true,
       };
     return authored && bodyHtml
-      ? { ...splitProviderHtml(bodyHtml), originalHtml: bodyHtml, preserve: false }
+      ? { ...splitProviderHtml(bodyHtml, true), originalHtml: bodyHtml, preserve: false }
       : { main: bodyHtml, history: "", originalHtml: bodyHtml, preserve: false };
   }
   // Keep recognized provider history out of TipTap, which can flatten its marker.

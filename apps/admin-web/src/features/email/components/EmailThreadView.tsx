@@ -697,7 +697,15 @@ export function EmailThreadView({
                 >
                   <div className="min-h-0 overflow-hidden">
                     <div className="pt-4">
-                      <EmailBody html={message.bodyHtml} text={message.bodyText} />
+                      <EmailBody
+                        html={message.bodyHtml}
+                        text={message.bodyText}
+                        openWebLinksInNewTab={Boolean(
+                          message.receivedAt &&
+                          message.sender &&
+                          message.sender.trim().toLowerCase() !== mailboxAddress,
+                        )}
+                      />
                       {message.removed && (
                         <p className="mt-2 text-xs text-muted-foreground">
                           Saved correspondence history

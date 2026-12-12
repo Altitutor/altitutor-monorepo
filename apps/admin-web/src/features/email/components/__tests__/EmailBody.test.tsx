@@ -12,6 +12,41 @@ it("shows the full message height rather than capping it at an internally scroll
   expect(frame).toHaveStyle({ height: "6500px" });
 });
 
+it("opens received web links with no opener or referrer and leaves other schemes alone", () => {
+  const open = jest.spyOn(window, "open").mockImplementation(() => null);
+  const forwarded = jest.fn();
+  const html =
+    '<a href="https://example.test/help">Help</a>' +
+    '<a class="button" href="http://example.test/book"><span>Book</span></a>' +
+    '<a href="mailto:hello@example.test">Email</a>' +
+    '<a href="#more">On this page</a>' +
+    '<a href="javascript:void(0)">Script</a>';
+  render(
+    <div onKeyDown={forwarded}>
+      <EmailBody html={html} text="" openWebLinksInNewTab />
+    </div>,
+  );
+  const frame = screen.getByTitle("Email content") as HTMLIFrameElement;
+  const doc = frame.contentDocument!;
+  doc.body.innerHTML = html;
+  fireEvent.load(frame);
+  const links = doc.querySelectorAll("a");
+  expect(fireEvent.click(links[0])).toBe(false);
+  expect(fireEvent.keyDown(links[1], { key: "Enter" })).toBe(true);
+  expect(forwarded).not.toHaveBeenCalled();
+  expect(fireEvent.click(links[1].firstElementChild!, { detail: 0 })).toBe(false);
+  for (const link of [...links].slice(2)) {
+    expect(fireEvent.click(link)).toBe(true);
+  }
+  expect(open.mock.calls).toEqual([
+    ["https://example.test/help", "_blank", "noopener,noreferrer"],
+    ["http://example.test/book", "_blank", "noopener,noreferrer"],
+  ]);
+  expect(frame).toHaveAttribute("sandbox", "allow-same-origin");
+  expect(frame).toHaveAttribute("referrerpolicy", "no-referrer");
+  open.mockRestore();
+});
+
 it("keeps Outlook quoted history collapsed until explicitly expanded", async () => {
   render(
     <EmailBody

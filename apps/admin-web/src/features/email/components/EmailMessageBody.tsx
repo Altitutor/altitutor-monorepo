@@ -16,7 +16,30 @@ function splitText(text: string) {
       }
     : { main: text, history: "" };
 }
-function IsolatedBody({ html, title }: { html: string; title: string }) {
+function webDestination(target: EventTarget | null) {
+  // The target belongs to the iframe's realm, so a parent instanceof check fails.
+  if (!target || !("nodeType" in target) || target.nodeType !== Node.ELEMENT_NODE)
+    return null;
+  const link = (target as Element).closest("a[href]:not([download])");
+  const href = link?.getAttribute("href")?.trim();
+  // Fragment links and other schemes keep the iframe's normal handling.
+  if (!href || !/^https?:\/\//i.test(href)) return null;
+  try {
+    return new URL(href).href;
+  } catch {
+    return null;
+  }
+}
+
+function IsolatedBody({
+  html,
+  title,
+  openWebLinksInNewTab,
+}: {
+  html: string;
+  title: string;
+  openWebLinksInNewTab: boolean;
+}) {
   const [height, setHeight] = useState(100);
   const cleanup = useRef<() => void>(() => {});
   useEffect(() => () => cleanup.current(), []);
@@ -43,6 +66,14 @@ function IsolatedBody({ html, title }: { html: string; title: string }) {
             ? null
             : new ResizeObserver(measure);
         observer?.observe(body);
+        const openWebLink = (click: MouseEvent) => {
+          if (click.defaultPrevented || click.button !== 0) return;
+          const destination = webDestination(click.target);
+          const host = frame.ownerDocument.defaultView;
+          if (!destination || !host) return;
+          click.preventDefault();
+          host.open(destination, "_blank", "noopener,noreferrer");
+        };
         const keyboard = (key: KeyboardEvent) => {
           const target = key.target;
           if (
@@ -53,6 +84,14 @@ function IsolatedBody({ html, title }: { html: string; title: string }) {
               target.closest(
                 "input,textarea,select,[contenteditable],[role=combobox],[role=menu],[role=dialog]",
               ))
+          )
+            return;
+          // Let Enter activate the anchor natively instead of forwarding it
+          // into Mail's conversation shortcuts.
+          if (
+            openWebLinksInNewTab &&
+            key.key === "Enter" &&
+            webDestination(target)
           )
             return;
           // Forward all non-editing keys so every global sequence and Option
@@ -71,10 +110,12 @@ function IsolatedBody({ html, title }: { html: string; title: string }) {
           });
           if (!frame.dispatchEvent(forwarded)) key.preventDefault();
         };
+        if (openWebLinksInNewTab) doc.addEventListener("click", openWebLink);
         doc.addEventListener("keydown", keyboard);
         doc.addEventListener("keyup", keyboard);
         cleanup.current = () => {
           observer?.disconnect();
+          doc.removeEventListener("click", openWebLink);
           doc.removeEventListener("keydown", keyboard);
           doc.removeEventListener("keyup", keyboard);
         };
@@ -85,9 +126,11 @@ function IsolatedBody({ html, title }: { html: string; title: string }) {
 export function EmailQuotedHistory({
   history,
   html,
+  openWebLinksInNewTab = false,
 }: {
   history: string;
   html: boolean;
+  openWebLinksInNewTab?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   return (
@@ -105,7 +148,11 @@ export function EmailQuotedHistory({
       <div>
         {expanded &&
           (html ? (
-            <IsolatedBody html={history} title="Quoted email history" />
+            <IsolatedBody
+              html={history}
+              title="Quoted email history"
+              openWebLinksInNewTab={openWebLinksInNewTab}
+            />
           ) : (
             <p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">
               {history}
@@ -120,9 +167,11 @@ export function EmailQuotedHistory({
 export function EmailBody({
   html,
   text,
+  openWebLinksInNewTab = false,
 }: {
   html?: string | null;
   text: string;
+  openWebLinksInNewTab?: boolean;
 }) {
   const [parts, setParts] = useState(() => ({
     ...(html ? { main: "", history: "" } : splitText(text)),
@@ -137,7 +186,11 @@ export function EmailBody({
   return (
     <div className="min-w-0 space-y-2">
       {html ? (
-        <IsolatedBody html={parts.main} title="Email content" />
+        <IsolatedBody
+          html={parts.main}
+          title="Email content"
+          openWebLinksInNewTab={openWebLinksInNewTab}
+        />
       ) : (
         <p className="whitespace-pre-wrap break-words text-sm leading-7">
           {parts.main}
@@ -148,6 +201,7 @@ export function EmailBody({
           key={parts.revision}
           history={parts.history}
           html={Boolean(html)}
+          openWebLinksInNewTab={openWebLinksInNewTab}
         />
       )}
     </div>

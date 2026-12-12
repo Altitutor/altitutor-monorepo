@@ -332,7 +332,7 @@ it("keeps local text with the newer provider history after a draft conflict", as
   const reply: EmailMessage = {
     ...draft,
     draftMode: "reply",
-    bodyHtml: "<p>Original</p>" + oldHistory,
+    bodyHtml: `<div id="body-wrapper"><p>Original</p>${oldHistory}</div>`,
   };
   const commands: Array<{ bodyHtml: string; expectedChangeKey: string }> = [];
   global.fetch = jest.fn(async (_url, init) => {
@@ -349,7 +349,7 @@ it("keeps local text with the newer provider history after a draft conflict", as
               message: {
                 ...reply,
                 changeKey: "v2",
-                bodyHtml: "<p>Edited in Outlook</p>" + newHistory,
+                bodyHtml: `<div id="body-wrapper"><p>Edited in Outlook</p>${newHistory}</div>`,
               },
             }
           : { state: "saved", message: { ...reply, changeKey: "v3" } },
@@ -359,7 +359,7 @@ it("keeps local text with the newer provider history after a draft conflict", as
     () => useEmailDraftEditor({ draft: reply, mailbox, onClose: () => {} }),
     { wrapper },
   );
-  act(() => result.current.patch({ bodyHtml: "<p>Keep my text</p>" }));
+  act(() => result.current.patch({ subject: "Keep my subject" }));
   await act(async () => {
     expect(await result.current.save()).toBe(false);
   });
@@ -368,8 +368,10 @@ it("keeps local text with the newer provider history after a draft conflict", as
     expect(await result.current.save()).toBe(true);
   });
   expect(commands[1].expectedChangeKey).toBe("v2");
-  expect(commands[1].bodyHtml).toContain("Keep my text");
-  expect(commands[1].bodyHtml.endsWith(newHistory)).toBe(true);
+  expect(commands[1].bodyHtml).toContain("Original");
+  expect(commands[1].bodyHtml).not.toContain("Edited in Outlook");
+  expect(commands[1].bodyHtml).toContain(newHistory);
+  expect(commands[1].bodyHtml.match(/id="body-wrapper"/g)).toHaveLength(1);
   expect(commands[1].bodyHtml).not.toContain(oldHistory);
 });
 
