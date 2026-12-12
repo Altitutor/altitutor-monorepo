@@ -59,13 +59,13 @@ export function GuestMeetingBooking({ token }: { token: string }) {
   const details = booking.data;
 
   if (unavailable) return (
-    <main className="mx-auto max-w-xl px-5 py-12">
+    <section aria-label="Guest meeting booking" className="mx-auto max-w-xl px-5 py-12">
       <h1 className="text-2xl font-semibold">Meeting invitation unavailable</h1>
       <p className="mt-2 text-muted-foreground">If your meeting was rescheduled or restored, use the latest invitation.</p>
-    </main>
+    </section>
   );
   if (!details) return (
-    <main className="mx-auto max-w-xl px-5 py-12">
+    <section aria-label="Guest meeting booking" className="mx-auto max-w-xl px-5 py-12">
       <h1 className="text-2xl font-semibold">Meeting booking</h1>
       {booking.isError ? (
         <div className="mt-4 space-y-3">
@@ -73,17 +73,17 @@ export function GuestMeetingBooking({ token }: { token: string }) {
           <Button onClick={() => void booking.refetch()}>Retry</Button>
         </div>
       ) : <p role="status" className="mt-3">Loading your invitation…</p>}
-    </main>
+    </section>
   );
 
   const { sessionDate, sessionTime } = bookingNotificationDateTime(details.startAt, details.endAt, details.timezone);
   const booked = details.status === 'booked';
   const online = details.format === 'online';
   const admitted = details.admission === 'admitted';
-  const inCall = online && admitted && ticket?.roomId === details.admittedRoom && !booking.isError ? ticket : undefined;
+  const inCall = online && admitted && ticket?.roomId === details.admittedRoom ? ticket : undefined;
 
   return (
-    <main className={`mx-auto px-5 py-8 sm:py-12 ${inCall ? 'max-w-4xl' : 'max-w-xl'}`}>
+    <section aria-label="Guest meeting booking" className={`mx-auto px-5 py-8 sm:py-12 ${inCall ? 'max-w-4xl' : 'max-w-xl'}`}>
       <section className="space-y-4 rounded-xl border bg-card p-5 shadow-sm sm:p-6">
         <div className="space-y-1">
           <p className="text-sm font-medium text-muted-foreground">{manualMeetingStatusLabels[details.status]}</p>
@@ -127,6 +127,6 @@ export function GuestMeetingBooking({ token }: { token: string }) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </main>
+    </section>
   );
 }

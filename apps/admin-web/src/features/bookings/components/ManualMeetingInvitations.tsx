@@ -5,7 +5,8 @@ import { Button, useToast } from '@altitutor/ui';
 import { manualMeetingQueryKey, updateManualMeeting, useManualMeetingDetails, type ManualMeetingInvitation } from '../api/manual-meeting-details';
 
 const statusLabels: Record<ManualMeetingInvitation['status'], string> = {
-  pending: 'Ready to send', sending: 'Sending', sent: 'Sent', failed: 'Delivery failed', missing_contact: 'No deliverable email address',
+  pending: 'Ready to send', sending: 'Sending', sent: 'Sent', failed: 'Delivery failed',
+  missing_contact: 'No deliverable contact', unconfirmed: 'Delivery unconfirmed. Check Messages before resending.',
 };
 
 export function ManualMeetingInvitations({ sessionId }: { sessionId: string }) {
@@ -39,7 +40,7 @@ export function ManualMeetingInvitations({ sessionId }: { sessionId: string }) {
               <Button variant="ghost" size="sm" onClick={() => window.open(invitation.url, '_blank', 'noopener,noreferrer')}>Open invitation</Button>
               <Button variant="ghost" size="sm" onClick={() => void navigator.clipboard.writeText(invitation.url)
                 .then(() => toast({ title: 'Invitation copied' }), () => toast({ title: 'Could not copy invitation', variant: 'destructive' }))}>Copy link</Button>
-              {invitation.status !== 'sent' && invitation.status !== 'sending' && (
+              {['pending', 'failed', 'missing_contact'].includes(invitation.status) && (
                 <Button variant="outline" size="sm" disabled={send.isPending} onClick={() => send.mutate(invitation.id)}>
                   {invitation.status === 'pending' ? 'Send invitation' : 'Retry delivery'}
                 </Button>

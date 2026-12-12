@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(38);
+SELECT plan(48);
 
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
@@ -110,6 +110,59 @@ SET LOCAL ROLE authenticated;
 SELECT public.restore_business_record('session', session_id) FROM retirement_fixture;
 RESET ROLE;
 SELECT is((SELECT public.manual_meeting_guest(token) FROM retirement_fixture), NULL::jsonb, 'business record restoration does not revive a retired invitation');
+
+CREATE TEMP TABLE text_fixture AS
+WITH created AS (
+  INSERT INTO public.parents (first_name, last_name, phone) VALUES ('Fictional', 'Recipient', '+61400000563') RETURNING id
+) SELECT id AS parent_id FROM created;
+INSERT INTO public.parents_students(parent_id, student_id)
+SELECT parent_id, '10000000-0000-0000-0000-000000000001' FROM text_fixture;
+ALTER TABLE text_fixture ADD COLUMN session_id uuid, ADD COLUMN invitation_id uuid, ADD COLUMN revision uuid,
+  ADD COLUMN original_token text, ADD COLUMN restored_token text, ADD COLUMN conversation_id uuid, ADD COLUMN message_id uuid;
+GRANT ALL ON text_fixture TO authenticated;
+SET LOCAL ROLE authenticated;
+UPDATE text_fixture SET session_id = public.save_manual_meeting(
+  'TRIAL_SESSION', '2020-01-01 00:00Z', '2020-01-01 01:00Z', 'in_person',
+  ARRAY['10000000-0000-0000-0000-000000000001']::uuid[], '{}', '{}', '{}'
+);
+RESET ROLE;
+UPDATE text_fixture f SET (invitation_id, revision, original_token) = (
+  SELECT id, delivery_revision, token FROM public.manual_meeting_invitations WHERE session_id = f.session_id AND recipient_id = f.parent_id
+);
+SELECT ok((SELECT invitation_id IS NOT NULL FROM text_fixture), 'in-person Trial invitations include the existing linked parent contacts');
+WITH people AS (
+  SELECT id FROM public.contacts WHERE phone_e164 = '+61400000563' AND parent_id = (SELECT parent_id FROM text_fixture)
+), sender AS (
+  INSERT INTO public.owned_numbers(phone_e164, provider, sender_type) VALUES ('+61400010563', 'TWILIO', 'PHONE') RETURNING id
+), channel AS (
+  INSERT INTO public.conversations(contact_id, owned_number_id) SELECT people.id, sender.id FROM people CROSS JOIN sender RETURNING id
+)
+UPDATE text_fixture SET conversation_id = (SELECT id FROM channel);
+SELECT count(*) FROM text_fixture f CROSS JOIN LATERAL public.claim_manual_meeting_invitations(f.session_id, f.invitation_id);
+UPDATE text_fixture SET message_id = public.queue_manual_meeting_text(invitation_id, revision, conversation_id, '+61400000563', 'Fictional meeting link');
+SELECT is((SELECT m.status FROM public.messages m JOIN text_fixture f ON f.message_id = m.id), 'SCHEDULED', 'phone-only recipients use the scheduled text transport');
+SELECT is((SELECT public.queue_manual_meeting_text(invitation_id, revision, conversation_id, '+61400000563', 'Fictional meeting link') FROM text_fixture),
+  (SELECT message_id FROM text_fixture), 'replaying a text claim does not queue a second message');
+SET LOCAL ROLE authenticated;
+SELECT is((SELECT public.change_manual_meeting(session_id, 'cancel') FROM text_fixture), 'cancelled', 'cancel the phone-only booking');
+RESET ROLE;
+SELECT is((SELECT m.status FROM public.messages m JOIN text_fixture f ON f.message_id = m.id), 'CANCELED', 'revoking an invitation cancels its unsent text');
+SET LOCAL ROLE authenticated;
+SELECT is((SELECT public.change_manual_meeting(session_id, 'restore') FROM text_fixture), 'booked', 'restore the phone-only booking');
+RESET ROLE;
+SELECT is((SELECT public.manual_meeting_guest(original_token) FROM text_fixture), NULL::jsonb, 'the original phone invitation remains revoked');
+UPDATE text_fixture f SET restored_token = (
+  SELECT token FROM public.manual_meeting_invitations WHERE session_id = f.session_id AND recipient_id = f.parent_id AND revoked_at IS NULL
+);
+SELECT is((SELECT public.manual_meeting_guest(restored_token)->>'status' FROM text_fixture), 'booked', 'the restored linked parent receives a fresh active capability');
+SET LOCAL ROLE authenticated;
+SELECT public.retire_business_record('parent', parent_id) FROM text_fixture;
+RESET ROLE;
+SELECT is((SELECT public.manual_meeting_guest(restored_token, 'confirm') FROM text_fixture), NULL::jsonb, 'parent retention revokes the invitation');
+SET LOCAL ROLE authenticated;
+SELECT public.restore_business_record('parent', parent_id) FROM text_fixture;
+RESET ROLE;
+SELECT is((SELECT public.manual_meeting_guest(restored_token) FROM text_fixture), NULL::jsonb, 'parent restoration does not revive the invite');
 
 SELECT * FROM finish();
 ROLLBACK;

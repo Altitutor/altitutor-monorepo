@@ -1,7 +1,12 @@
 import { captureApiError } from '@/lib/sentry/capture-api-error';
-import { NextResponse } from 'next/server';
+import { after, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import type { Database } from '@altitutor/shared';
+import { manualMeetingAdminAccess } from '@/features/bookings/server/manual-meeting-access';
+import { reconcileManualMeetingRoster } from '@/features/bookings/server/reconcile-manual-meeting';
+import { z } from 'zod';
+
+const rosterOperations = z.array(z.object({ original_sessions_staff_id: z.guid() }));
 
 export async function POST(request: Request) {
   try {
@@ -53,6 +58,17 @@ export async function POST(request: Request) {
       return op;
     });
 
+    const relevant = rosterOperations.safeParse(cleanedOperations);
+    if (!relevant.success) return NextResponse.json({ error: 'Invalid staff assignment.' }, { status: 400 });
+    const assignmentIds = relevant.data.map((operation) => operation.original_sessions_staff_id);
+    const { data: assignments, error: assignmentError } = await supabase.from('sessions_staff')
+      .select('session_id,sessions!inner(manual_meetings!inner(session_id))').in('id', assignmentIds);
+    if (assignmentError) throw assignmentError;
+    const managedIds = [...new Set(assignments.map((assignment) => assignment.session_id))];
+    const access = managedIds.length ? await manualMeetingAdminAccess() : null;
+    if (access && access.status !== 200) return NextResponse.json({ error: 'Admin access required.' }, { status: access.status });
+    if (access && access.staffId !== staffId) return NextResponse.json({ error: 'Staff identity does not match.' }, { status: 403 });
+
     // Call the RPC function
     const { data, error } = await supabase.rpc('log_staff_absences', {
       operations: cleanedOperations as unknown as Database['public']['Functions']['log_staff_absences']['Args']['operations'],
@@ -76,6 +92,13 @@ export async function POST(request: Request) {
       );
     }
 
+    if (access) after(async () => {
+      try {
+        await Promise.all(managedIds.map((sessionId) => reconcileManualMeetingRoster(access, sessionId)));
+      } catch {
+        captureApiError(new Error('Could not reconcile meeting invitations after a staff absence'), '/api/staff-absences/log');
+      }
+    });
     return NextResponse.json({ success: true, data });
   } catch (error) {
     captureApiError(error, "/api/staff-absences/log");

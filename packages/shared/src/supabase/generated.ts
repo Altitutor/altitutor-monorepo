@@ -7771,6 +7771,7 @@ export type Database = {
           recipient_kind: string
           revoked_at: string | null
           session_id: string
+          sms_message_id: string | null
           token: string
           update_notice: boolean
         }
@@ -7783,6 +7784,7 @@ export type Database = {
           recipient_kind: string
           revoked_at?: string | null
           session_id: string
+          sms_message_id?: string | null
           token?: string
           update_notice?: boolean
         }
@@ -7795,6 +7797,7 @@ export type Database = {
           recipient_kind?: string
           revoked_at?: string | null
           session_id?: string
+          sms_message_id?: string | null
           token?: string
           update_notice?: boolean
         }
@@ -7805,6 +7808,20 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "manual_meetings"
             referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "manual_meeting_invitations_sms_message_id_fkey"
+            columns: ["sms_message_id"]
+            isOneToOne: false
+            referencedRelation: "messages"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "manual_meeting_invitations_sms_message_id_fkey"
+            columns: ["sms_message_id"]
+            isOneToOne: false
+            referencedRelation: "vadmin_reconciliation_unreplied_messages"
+            referencedColumns: ["last_message_id_detail"]
           },
         ]
       }
@@ -7889,6 +7906,7 @@ export type Database = {
             | null
           confirmed_at: string | null
           format: Database["public"]["Enums"]["manual_meeting_format"]
+          include_linked_parents: boolean
           session_id: string
         }
         Insert: {
@@ -7899,6 +7917,7 @@ export type Database = {
             | null
           confirmed_at?: string | null
           format?: Database["public"]["Enums"]["manual_meeting_format"]
+          include_linked_parents?: boolean
           session_id: string
         }
         Update: {
@@ -7909,6 +7928,7 @@ export type Database = {
             | null
           confirmed_at?: string | null
           format?: Database["public"]["Enums"]["manual_meeting_format"]
+          include_linked_parents?: boolean
           session_id?: string
         }
         Relationships: [
@@ -49272,6 +49292,7 @@ export type Database = {
           recipient_kind: string
           revoked_at: string | null
           session_id: string
+          sms_message_id: string | null
           token: string
           update_notice: boolean
         }[]
@@ -51204,6 +51225,13 @@ export type Database = {
         }
         Returns: Json
       }
+      manual_meeting_recipients: {
+        Args: { p_session_id: string }
+        Returns: {
+          id: string
+          kind: string
+        }[]
+      }
       map_tutor_to_id: {
         Args: { first_name: string; last_name: string }
         Returns: string
@@ -51379,6 +51407,16 @@ export type Database = {
           p_checkout_session_id: string
           p_referred_student_id: string
           p_subscription_id: string
+        }
+        Returns: string
+      }
+      queue_manual_meeting_text: {
+        Args: {
+          p_body: string
+          p_conversation_id: string
+          p_invitation_id: string
+          p_phone: string
+          p_revision: string
         }
         Returns: string
       }

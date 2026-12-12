@@ -873,6 +873,7 @@ function SessionDetailView({ id }: { id: string }) {
             onClose={async () => {
               modals.closeLogStudentAbsenceDialog();
               await sessionData.refresh();
+              if (managedMeeting) refreshMeetingInvitations();
             }}
             staffId={currentStaff.id}
             initialStudentId={modals.selectedStudentForAbsence}
@@ -889,6 +890,7 @@ function SessionDetailView({ id }: { id: string }) {
             onClose={async () => {
               modals.closeLogStaffAbsenceDialog();
               await sessionData.refresh();
+              if (managedMeeting) refreshMeetingInvitations();
             }}
             staffId={currentStaff.id}
             initialStaffId={modals.selectedStaffForAbsence}

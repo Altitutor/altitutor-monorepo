@@ -4,6 +4,7 @@ import { createManualMeetingProvider, retireManualMeetingRooms } from '@altituto
 import type { ManualMeetingStatus } from '@altitutor/shared';
 import { manualMeetingAdminAccess } from '@/features/bookings/server/manual-meeting-access';
 import { deliverManualMeetingInvitations, manualMeetingInvitations } from '@/features/bookings/server/manual-meeting-invitations';
+import { reconcileManualMeetingRoster } from '@/features/bookings/server/reconcile-manual-meeting';
 import { captureApiError } from '@/lib/sentry/capture-api-error';
 
 type Context = { params: Promise<{ sessionId: string }> };
@@ -59,12 +60,9 @@ export async function POST(request: Request, { params }: Context) {
 
     if (action === 'sync') {
       after(async () => {
-        const key = process.env.DAILY_API_KEY;
-        const results = await Promise.allSettled([
-          deliverManualMeetingInvitations(access.db, sessionId, access.staffId),
-          key ? retireManualMeetingRooms(access.db, createManualMeetingProvider(key), sessionId) : undefined,
-        ]);
-        if (results.some((result) => result.status === 'rejected')) {
+        try {
+          await reconcileManualMeetingRoster(access, sessionId);
+        } catch {
           captureApiError(new Error('Manual meeting participant effects could not be completed'), '/api/sessions/manual-meeting/[sessionId]');
         }
       });

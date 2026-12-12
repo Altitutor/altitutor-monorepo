@@ -6,7 +6,7 @@ export interface ManualMeetingInvitation {
   recipientId: string;
   recipientKind: 'student' | 'parent' | 'staff';
   name: string;
-  status: 'pending' | 'sending' | 'sent' | 'failed' | 'missing_contact';
+  status: 'pending' | 'sending' | 'sent' | 'failed' | 'missing_contact' | 'unconfirmed';
   url: string;
 }
 
