@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(45);
+SELECT plan(46);
 SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
 
 CREATE TEMP TABLE badge_baseline AS SELECT public.get_unread_contact_conversation_count() AS count;
@@ -176,6 +176,17 @@ SELECT is(cardinality(public.get_unread_message_conversation_ids(ARRAY['fa740000
 UPDATE public.messages SET status = 'SENT' WHERE id = (SELECT id FROM direct_mac_retry);
 SELECT is(cardinality(public.get_unread_message_conversation_ids(ARRAY['fa740000-0000-4000-8000-000000000083'::uuid])), 0, 'confirmed retry of a direct Mac reply clears Unread');
 DELETE FROM public.conversation_reads WHERE auto_read_message_id = (SELECT id FROM direct_mac_retry);
+
+-- Both human and automated iMessage sends could have this shape before connector commands existed.
+INSERT INTO public.messages (id, conversation_id, direction, body, from_number_e164, to_number_e164, status, imessage_guid, created_at)
+SELECT 'fa740000-0000-4000-8000-00000000008b', conversation_id, 'OUTBOUND',
+  'Fictional legacy message', '+61400999979', '+61400999980', 'FAILED', 'fixture-legacy-imessage-586', '2026-07-01 00:00:00+00'
+FROM public.messages WHERE id = (SELECT id FROM alternate_retry);
+CREATE TEMP TABLE legacy_mac_retry AS
+SELECT (public.queue_staff_message_retry('fa740000-0000-4000-8000-00000000008b',
+  'fa740000-0000-4000-8000-000000000082', '+61400999980')->>'messageId')::uuid AS id;
+UPDATE public.messages SET status = 'SENT' WHERE id = (SELECT id FROM legacy_mac_retry);
+SELECT is(cardinality(public.get_unread_message_conversation_ids(ARRAY['fa740000-0000-4000-8000-000000000083'::uuid])), 1, 'confirmed retry with ambiguous pre-connector origin preserves Unread');
 
 UPDATE public.conversations SET contact_id = null, is_group_chat = true, group_chat_id = 'reply-test-group' WHERE id = 'fa740000-0000-4000-8000-000000000083';
 INSERT INTO public.messages (conversation_id, direction, body, from_number_e164, to_number_e164, status, created_by_staff_id, created_at)

@@ -24,13 +24,16 @@ BEGIN
 
   -- A retry records the approving staff member. The original needs evidence of
   -- human authorship, including a direct Messages.app send without a connector command.
+  -- Before the July 17, 2026 durable connector deployment (run 29566750902),
+  -- automated iMessage sends could also have a provider GUID without a command.
   IF EXISTS (
     WITH RECURSIVE attempts(id, resent_from_message_id, is_human_authored, is_announcement) AS (
       SELECT NEW.id, NEW.resent_from_message_id, true, NEW.is_announcement
       UNION
       SELECT m.id, m.resent_from_message_id,
         m.created_by_staff_id IS NOT NULL OR (
-          m.imessage_guid IS NOT NULL AND m.imessage_temp_guid IS NULL
+          m.created_at >= TIMESTAMPTZ '2026-07-18 00:00:00+00'
+          AND m.imessage_guid IS NOT NULL AND m.imessage_temp_guid IS NULL
           AND NOT EXISTS (
             SELECT 1 FROM public.imessage_commands c
             WHERE c.message_id = m.id AND c.command_type = 'send_message'
