@@ -84,7 +84,7 @@ it("saves the spacing of an older AdminWeb draft before sending it without edits
   expect(commands[1].changeKey).toBe("v2");
 });
 
-it.each([undefined, "reply", "forward"] as const)(
+it.each([undefined, "forward"] as const)(
   "leaves provider history outside the authored spacing policy for draft mode %s",
   async (draftMode) => {
     const providerDraft: EmailMessage = {
@@ -126,6 +126,64 @@ it.each([undefined, "reply", "forward"] as const)(
     expect(savedHtml).toBe(editorHtml);
   },
 );
+
+it("keeps provider history intact through an authored reply edit, reopen and send", async () => {
+  const history = '<div id="divRplyFwdMsg"><p style="margin: 12px">History</p></div>';
+  const olderReply: EmailMessage = {
+    ...draft,
+    draftMode: "reply",
+    bodyHtml: "<p>Original</p>" + history,
+  };
+  let saved = olderReply;
+  const commands: string[] = [];
+  global.fetch = jest.fn(async (_url, init) => {
+    const command = JSON.parse(String(init?.body)) as {
+      action: string;
+      content: { bodyHtml: string };
+    };
+    commands.push(command.action);
+    if (command.action === "save") {
+      saved = { ...saved, bodyHtml: command.content.bodyHtml, changeKey: "v2" };
+    }
+    return {
+      ok: true,
+      json: async () =>
+        command.action === "save"
+          ? { state: "saved", message: saved }
+          : { state: "queued" },
+    } as Response;
+  });
+  const reply = renderHook(
+    () => useEmailDraftEditor({ draft: olderReply, mailbox, onClose: () => {} }),
+    { wrapper },
+  );
+  expect(reply.result.current.content.bodyHtml).toBe("<p>Original</p>");
+  expect(reply.result.current.providerHistory).toBe(history);
+  act(() =>
+    reply.result.current.patch({
+      bodyText: "Updated",
+      bodyHtml: "<p>Updated</p><p></p>",
+    }),
+  );
+  await act(async () => {
+    expect(await reply.result.current.save()).toBe(true);
+  });
+  expect(saved.bodyHtml).toMatch(/line-height:\s*24px/);
+  expect(saved.bodyHtml?.endsWith(history)).toBe(true);
+  reply.unmount();
+
+  const reopened = renderHook(
+    () => useEmailDraftEditor({ draft: saved, mailbox, onClose: () => {} }),
+    { wrapper },
+  );
+  expect(reopened.result.current.providerHistory).toBe(history);
+  expect(reopened.result.current.content.bodyHtml).not.toContain("History");
+  await act(async () => {
+    await reopened.result.current.send();
+  });
+  expect(commands).toEqual(["save", "send"]);
+  expect(saved.bodyHtml?.endsWith(history)).toBe(true);
+});
 
 it("preserves editable text and blocks a repeat submission after an uncertain send", async () => {
   let submissions = 0;

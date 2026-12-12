@@ -1,3 +1,5 @@
+import { providerHistorySelector } from "./provider-history";
+
 export const authoredMailSpacing = {
   fontSize: "14px",
   lineHeight: "24px",
@@ -6,17 +8,7 @@ export const authoredMailSpacing = {
   quoteIndent: "16px",
 };
 
-export const providerHistorySelector =
-  '.gmail_quote,.yahoo_quoted,.protonmail_quote,.moz-cite-prefix,#divRplyFwdMsg,blockquote[type="cite"],.ms-outlook-mobile-reference-message';
-
 const authoredBlocks = "p, ul, ol, li, blockquote";
-
-export function hasProviderHistory(html: string | null | undefined) {
-  if (!html || typeof document === "undefined") return false;
-  const template = document.createElement("template");
-  template.innerHTML = html;
-  return Boolean(template.content.querySelector(providerHistorySelector));
-}
 
 /** Carry the Mail editor's spacing into clients that render only message HTML. */
 export function formatAuthoredMail(html: string) {

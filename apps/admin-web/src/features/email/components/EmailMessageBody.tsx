@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@altitutor/ui";
 import { ChevronDown } from "lucide-react";
-import { providerHistorySelector } from "../authored-spacing";
+import { splitProviderHtml } from "../provider-history";
 
 function splitText(text: string) {
   const match =
@@ -15,19 +15,6 @@ function splitText(text: string) {
         history: text.slice(match.index).trim(),
       }
     : { main: text, history: "" };
-}
-function splitHtml(html: string) {
-  // Detached template contents remain inert, including provider images/scripts.
-  const template = document.createElement("template");
-  template.innerHTML = html;
-  const marker = template.content.querySelector(providerHistorySelector);
-  if (!marker) return { main: html, history: "" };
-  const range = document.createRange();
-  range.selectNodeContents(template.content);
-  range.setStartBefore(marker);
-  const history = document.createElement("div");
-  history.append(range.extractContents());
-  return { main: template.innerHTML, history: history.innerHTML };
 }
 function IsolatedBody({ html, title }: { html: string; title: string }) {
   const [height, setHeight] = useState(100);
@@ -95,6 +82,40 @@ function IsolatedBody({ html, title }: { html: string; title: string }) {
     />
   );
 }
+export function EmailQuotedHistory({
+  history,
+  html,
+}: {
+  history: string;
+  html: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <div>
+      <Button
+        aria-expanded={expanded}
+        onClick={() => setExpanded(!expanded)}
+        variant="ghost"
+        size="sm"
+        className="h-7 px-2 text-xs text-muted-foreground"
+      >
+        <ChevronDown className={`h-3 w-3 ${expanded ? "rotate-180" : ""}`} />
+        {expanded ? "Hide quoted history" : "Show quoted history"}
+      </Button>
+      <div>
+        {expanded &&
+          (html ? (
+            <IsolatedBody html={history} title="Quoted email history" />
+          ) : (
+            <p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">
+              {history}
+            </p>
+          ))}
+      </div>
+    </div>
+  );
+}
+
 /** Provider HTML stays isolated; quoted history is a disclosure, never discarded. */
 export function EmailBody({
   html,
@@ -103,13 +124,15 @@ export function EmailBody({
   html?: string | null;
   text: string;
 }) {
-  const [parts, setParts] = useState(() =>
-    html ? { main: "", history: "" } : splitText(text),
-  );
-  const [expanded, setExpanded] = useState(false);
+  const [parts, setParts] = useState(() => ({
+    ...(html ? { main: "", history: "" } : splitText(text)),
+    revision: 0,
+  }));
   useEffect(() => {
-    setParts(html ? splitHtml(html) : splitText(text));
-    setExpanded(false);
+    setParts((previous) => ({
+      ...(html ? splitProviderHtml(html) : splitText(text)),
+      revision: previous.revision + 1,
+    }));
   }, [html, text]);
   return (
     <div className="min-w-0 space-y-2">
@@ -121,33 +144,11 @@ export function EmailBody({
         </p>
       )}
       {parts.history && (
-        <div>
-          <Button
-            aria-expanded={expanded}
-            onClick={() => setExpanded(!expanded)}
-            variant="ghost"
-            size="sm"
-            className="h-7 px-2 text-xs text-muted-foreground"
-          >
-            <ChevronDown
-              className={`h-3 w-3 ${expanded ? "rotate-180" : ""}`}
-            />
-            {expanded ? "Hide quoted history" : "Show quoted history"}
-          </Button>
-          <div>
-            {expanded &&
-              (html ? (
-                <IsolatedBody
-                  html={parts.history}
-                  title="Quoted email history"
-                />
-              ) : (
-                <p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">
-                  {parts.history}
-                </p>
-              ))}
-          </div>
-        </div>
+        <EmailQuotedHistory
+          key={parts.revision}
+          history={parts.history}
+          html={Boolean(html)}
+        />
       )}
     </div>
   );

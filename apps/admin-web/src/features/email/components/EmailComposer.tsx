@@ -40,6 +40,7 @@ import {
   signatureHtml,
 } from "./EmailBodyEditor";
 import { EmailIconButton } from "./EmailIconButton";
+import { EmailQuotedHistory } from "./EmailMessageBody";
 import { EmailRecipients } from "./EmailRecipients";
 import { type EmailMessage, type MailboxData } from "../types";
 import {
@@ -125,6 +126,7 @@ export function EmailComposer({
   const {
     authored,
     blankParagraph,
+    providerHistory,
     content,
     patch,
     message,
@@ -182,12 +184,16 @@ export function EmailComposer({
     quickReplyThread && !editedReply.trim() ? baseReply : null;
   function insertQuickReply() {
     if (!suggestedReply || blocked || editedReply.trim()) return;
+    const existingHtml =
+      content.bodyHtml ?? textHtml(content.bodyText, blankParagraph);
+    const afterSuggestion =
+      authored && existingHtml.startsWith(blankParagraph)
+        ? existingHtml.slice(blankParagraph.length)
+        : existingHtml;
     setEditedReply(suggestedReply);
     patch({
       bodyText: `${suggestedReply}\n\n${content.bodyText}`,
-      bodyHtml:
-        textHtml(suggestedReply, blankParagraph) +
-        (content.bodyHtml ?? textHtml(content.bodyText, blankParagraph)),
+      bodyHtml: textHtml(suggestedReply, blankParagraph) + afterSuggestion,
     });
     richEditor?.commands.focus("start");
   }
@@ -448,6 +454,9 @@ export function EmailComposer({
             onEditorReady={setRichEditor}
           />
         </div>
+        {providerHistory && (
+          <EmailQuotedHistory key={providerHistory} history={providerHistory} html />
+        )}
       </div>
       {creationError && (
         <p role="alert" className="text-xs text-destructive">

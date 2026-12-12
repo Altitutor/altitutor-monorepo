@@ -205,6 +205,38 @@ it("autosaves authored spacing and reopens a blank paragraph without adding a ha
   ).toHaveLength(1);
 });
 
+it("inserts a suggested reply above a single signature separator", async () => {
+  localStorage.clear();
+  global.fetch = jest.fn(async () =>
+    ({ ok: false, json: async () => ({}) }) as Response,
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <TooltipProvider>
+        <EmailComposer
+          draft={{ ...draft, bodyText: "", draftMode: "reply" }}
+          mailbox={mailbox}
+          signature={"Morgan Example\nFictional Tutoring Desk"}
+          quickReplyThread={{
+            target: { kind: "email", id: draft.id },
+            revision: "v1",
+            unread: false,
+          }}
+          quickSuggestions={{ reply: "Friday works.", action: null, followThrough: [] }}
+          onClose={() => {}}
+        />
+      </TooltipProvider>
+    </QueryClientProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Use suggested reply" }));
+  const editor = screen.getByRole("textbox", { name: "Email body" });
+  await waitFor(() =>
+    expect(
+      [...editor.querySelectorAll("p")].map((paragraph) => paragraph.textContent),
+    ).toEqual(["Friday works.", "", "Morgan Example", "Fictional Tutoring Desk"]),
+  );
+});
+
 afterEach(() => {
   global.fetch = originalFetch;
   jest.useRealTimers();

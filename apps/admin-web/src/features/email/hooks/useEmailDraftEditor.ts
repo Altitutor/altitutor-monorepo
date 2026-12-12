@@ -1,7 +1,6 @@
 "use client";
 import {
   useEffect,
-  useMemo,
   useRef,
   useState,
   type MutableRefObject,
@@ -16,7 +15,8 @@ import {
   EmailAttachmentUploadError,
 } from "../api/attachments";
 import { emailAttachmentKey, type EmailAttachment } from "../api/attachments";
-import { formatAuthoredMail, hasProviderHistory } from "../authored-spacing";
+import { formatAuthoredMail } from "../authored-spacing";
+import { splitProviderHtml } from "../provider-history";
 import {
   blankMailParagraph,
   hardBreakMailParagraph,
@@ -116,15 +116,18 @@ export function useEmailDraftEditor({
   >(null);
   const [saveRevision, setSaveRevision] = useState(0);
   const [message, setMessage] = useState(draft);
-  const [sourceBodyHtml, setSourceBodyHtml] = useState(draft.bodyHtml);
-  // TipTap may flatten a provider quote marker when the draft body is edited.
-  const authored = useMemo(
-    () =>
-      (draft.draftMode === "new" ||
-        draft.draftMode === "reply" ||
-        draft.draftMode === "replyAll") &&
-      !hasProviderHistory(sourceBodyHtml),
-    [draft.draftMode, sourceBodyHtml],
+  const authored =
+    draft.draftMode === "new" ||
+    draft.draftMode === "reply" ||
+    draft.draftMode === "replyAll";
+  function draftBody(bodyHtml?: string | null) {
+    return authored && bodyHtml
+      ? splitProviderHtml(bodyHtml)
+      : { main: bodyHtml, history: "" };
+  }
+  // Keep recognized provider history out of TipTap, which can flatten its marker.
+  const [{ main: initialHtml, history: providerHistory }, setDraftBody] = useState(
+    () => draftBody(draft.bodyHtml),
   );
   const blankParagraph = authored ? blankMailParagraph : hardBreakMailParagraph;
   const lastSavedContent = useRef<Content | null>(null);
@@ -143,11 +146,11 @@ export function useEmailDraftEditor({
           ? (authored && !acceptedReply ? blankParagraph : "") +
             blankParagraph +
             signatureHtml(signature, blankParagraph) +
-            (draft.bodyHtml ??
+            (initialHtml ??
               (authored && !draft.bodyText
                 ? ""
                 : textHtml(draft.bodyText, blankParagraph)))
-          : (draft.bodyHtml ?? textHtml(draft.bodyText, blankParagraph))),
+          : (initialHtml ?? textHtml(draft.bodyText, blankParagraph))),
     to: (initialContent?.to ?? draft.to).join(", "),
     cc: draft.cc.join(", "),
     bcc: draft.bcc.join(", "),
@@ -320,6 +323,7 @@ export function useEmailDraftEditor({
     busy.current = true;
     setStatus("Saving shared draft…");
     try {
+      const authoredHtml = bodyHtmlForSave(snapshot);
       const result = draftResponseSchema.parse(
         await command.mutateAsync({
           action: "save",
@@ -329,7 +333,9 @@ export function useEmailDraftEditor({
             expectedChangeKey: version.current,
             subject: snapshot.subject,
             bodyText: snapshot.bodyText,
-            bodyHtml: bodyHtmlForSave(snapshot),
+            bodyHtml: providerHistory
+              ? (authoredHtml ?? "") + providerHistory
+              : authoredHtml,
             to: addresses(snapshot.to),
             cc: addresses(snapshot.cc),
             bcc: addresses(snapshot.bcc),
@@ -780,12 +786,13 @@ export function useEmailDraftEditor({
     setMessage(conflict);
     lastSavedContent.current = null;
     if (!keepText) {
-      setSourceBodyHtml(conflict.bodyHtml);
+      const source = draftBody(conflict.bodyHtml);
+      setDraftBody(source);
       setContent({
         subject: conflict.subject,
         bodyText: conflict.bodyText,
         bodyHtml:
-          conflict.bodyHtml ?? textHtml(conflict.bodyText, blankParagraph),
+          source.main ?? textHtml(conflict.bodyText, blankParagraph),
         to: conflict.to.join(", "),
         cc: conflict.cc.join(", "),
         bcc: conflict.bcc.join(", "),
@@ -798,6 +805,7 @@ export function useEmailDraftEditor({
   return {
     authored,
     blankParagraph,
+    providerHistory,
     content,
     patch,
     message,
