@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(38);
+SELECT plan(43);
 SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
 
 CREATE TEMP TABLE badge_baseline AS SELECT public.get_unread_contact_conversation_count() AS count;
@@ -120,6 +120,26 @@ SELECT is((SELECT staff_retry_provider FROM public.messages WHERE id = (SELECT i
 SELECT is((SELECT created_by_staff_id FROM public.messages WHERE id = (SELECT id FROM alternate_retry)),
   public.current_staff_id(), 'the alternate-provider retry retains the staff actor');
 
+-- The regular staff retry also works without a dedicated recovery record or retained automation ledger.
+INSERT INTO public.automation_executions (id, rule_id, entity_type, entity_id, event_type, source_key, status)
+VALUES ('fa740000-0000-4000-8000-000000000094', 'fa740000-0000-4000-8000-000000000090', 'students',
+  'fa740000-0000-4000-8000-000000000081', 'student.created', 'dev586-standard-retry', 'PROCESSING');
+INSERT INTO public.messages (id, conversation_id, direction, body, from_number_e164, to_number_e164, status)
+VALUES ('fa740000-0000-4000-8000-000000000088', 'fa740000-0000-4000-8000-000000000083',
+  'OUTBOUND', 'Fictional failed reminder', '+61400999981', '+61400999980', 'FAILED');
+INSERT INTO public.automation_message_deliveries (execution_id, action_id, contact_id, message_id)
+VALUES ('fa740000-0000-4000-8000-000000000094', 'fa740000-0000-4000-8000-000000000091',
+  'fa740000-0000-4000-8000-000000000081', 'fa740000-0000-4000-8000-000000000088');
+CREATE TEMP TABLE standard_automated_retry AS
+SELECT (public.queue_staff_message_retry('fa740000-0000-4000-8000-000000000088',
+  'fa740000-0000-4000-8000-000000000082', '+61400999980')->>'messageId')::uuid AS id;
+DELETE FROM public.automation_rules WHERE id = 'fa740000-0000-4000-8000-000000000090';
+UPDATE public.messages SET status = 'SENT' WHERE id = (SELECT id FROM standard_automated_retry);
+SELECT is(cardinality(public.get_unread_message_conversation_ids(ARRAY['fa740000-0000-4000-8000-000000000083'::uuid])), 1, 'standard automated retry preserves Unread after rule deletion');
+SELECT is(public.get_unread_contact_conversation_count(), (SELECT count + 1 FROM badge_baseline), 'standard automated retry preserves the badge after rule deletion');
+SELECT is((SELECT created_by_staff_id FROM public.messages WHERE id = (SELECT id FROM standard_automated_retry)),
+  public.current_staff_id(), 'standard automated retry keeps the approving staff member');
+
 -- Match the authenticated Messages upsert and delete for explicit read state.
 SET LOCAL ROLE authenticated;
 INSERT INTO public.conversation_reads (conversation_id, staff_id, last_read_message_id, last_read_at, auto_read_message_id)
@@ -132,6 +152,17 @@ DELETE FROM public.conversation_reads WHERE conversation_id = 'fa740000-0000-400
 SELECT is(cardinality(public.get_unread_message_conversation_ids(ARRAY['fa740000-0000-4000-8000-000000000083'::uuid])), 1, 'explicit staff unread restores Unread');
 RESET ROLE;
 SELECT is(public.get_unread_contact_conversation_count(), (SELECT count + 1 FROM badge_baseline), 'explicit staff unread restores the badge');
+
+INSERT INTO public.messages (id, conversation_id, direction, body, from_number_e164, to_number_e164, status, created_by_staff_id)
+VALUES ('fa740000-0000-4000-8000-000000000089', 'fa740000-0000-4000-8000-000000000083',
+  'OUTBOUND', 'Fictional failed human reply', '+61400999981', '+61400999980', 'FAILED', 'fa740000-0000-4000-8000-000000000080');
+CREATE TEMP TABLE human_retry AS
+SELECT (public.queue_staff_message_retry('fa740000-0000-4000-8000-000000000089',
+  'fa740000-0000-4000-8000-000000000082', '+61400999980')->>'messageId')::uuid AS id;
+SELECT is(cardinality(public.get_unread_message_conversation_ids(ARRAY['fa740000-0000-4000-8000-000000000083'::uuid])), 1, 'queued human reply retry preserves Unread');
+UPDATE public.messages SET status = 'SENT' WHERE id = (SELECT id FROM human_retry);
+SELECT is(cardinality(public.get_unread_message_conversation_ids(ARRAY['fa740000-0000-4000-8000-000000000083'::uuid])), 0, 'confirmed human reply retry clears Unread');
+DELETE FROM public.conversation_reads WHERE auto_read_message_id = (SELECT id FROM human_retry);
 
 UPDATE public.conversations SET contact_id = null, is_group_chat = true, group_chat_id = 'reply-test-group' WHERE id = 'fa740000-0000-4000-8000-000000000083';
 INSERT INTO public.messages (conversation_id, direction, body, from_number_e164, to_number_e164, status, created_by_staff_id, created_at)

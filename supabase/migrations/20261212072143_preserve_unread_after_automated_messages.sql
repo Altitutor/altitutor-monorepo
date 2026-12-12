@@ -22,18 +22,18 @@ BEGIN
   END IF;
   IF NEW.status NOT IN ('SENT', 'DELIVERED', 'READ') THEN RETURN NEW; END IF;
 
-  -- Keep the actor on the attempt for audit. Its purpose follows the original
-  -- message across retries, even when the sender or provider changes.
+  -- A retry records the approving staff member. The original still needs a
+  -- staff author to qualify as a reply, even if its automation ledger was deleted.
   IF EXISTS (
-    WITH RECURSIVE attempts(id, resent_from_message_id, is_announcement) AS (
-      SELECT NEW.id, NEW.resent_from_message_id, NEW.is_announcement
+    WITH RECURSIVE attempts(id, resent_from_message_id, created_by_staff_id, is_announcement) AS (
+      SELECT NEW.id, NEW.resent_from_message_id, NEW.created_by_staff_id, NEW.is_announcement
       UNION
-      SELECT m.id, m.resent_from_message_id, m.is_announcement
+      SELECT m.id, m.resent_from_message_id, m.created_by_staff_id, m.is_announcement
       FROM attempts a
       JOIN public.messages m ON m.id = a.resent_from_message_id
     )
     SELECT 1 FROM attempts a
-    WHERE a.is_announcement
+    WHERE a.created_by_staff_id IS NULL OR a.is_announcement
       OR EXISTS (SELECT 1 FROM public.automation_message_deliveries d WHERE d.message_id = a.id)
       OR EXISTS (SELECT 1 FROM public.automation_message_recovery_attempts r WHERE r.message_id = a.id)
   ) THEN RETURN NEW; END IF;
