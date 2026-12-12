@@ -24,7 +24,7 @@ import { BookSessionNotifyStep } from "./BookSessionNotifyStep";
 import { StaffInterviewMessageStep } from "./staff-interview/StaffInterviewMessageStep";
 import { studentsApi } from "@/features/students/api/students";
 import { staffApi } from "@/features/staff/api/staff";
-import { DEFAULT_VENUE_TIMEZONE, schedulingDateKey, type Tables } from "@altitutor/shared";
+import { DEFAULT_VENUE_TIMEZONE, schedulingDateKey, type ManualMeetingFormat, type Tables } from "@altitutor/shared";
 import { possibleSchedulingInstants, schedulingUtcOffset, wallTimeOf } from "@altitutor/shared/scheduling-instants";
 import { useCalendarTimezone } from "@/features/scheduling/hooks/useCalendarTimezone";
 import { useVenueTimezone } from "@/features/scheduling/hooks/useVenueTimezone";
@@ -43,6 +43,8 @@ import {
   type NotifyRecipient,
 } from "./BookingNotifyMessageScreen";
 import { useSessionDurationMinutes } from "../hooks/useBookingSettings";
+import { manualMeetingQueryKey } from '../api/manual-meeting-details';
+import { ManualMeetingInvitations } from './ManualMeetingInvitations';
 
 export type PlannedTrial = {
   input: ManualMeetingInput;
@@ -64,6 +66,7 @@ export type ManualMeetingModalProps = {
   initialStaffPhone?: string;
   originalSessionId?: string | null;
   originalSubjectId?: string | null;
+  originalMeetingFormat?: ManualMeetingFormat;
   trialPlan?: {
     students: MeetingPerson[];
     parent?: MeetingPerson;
@@ -118,6 +121,7 @@ export function ManualMeetingModal(props: ManualMeetingModalProps) {
     trialPlan,
   } = props;
   const includesFamily = sessionType !== "STAFF_INTERVIEW";
+  const managedMeeting = !trialPlan && (!originalSessionId || props.originalMeetingFormat !== undefined);
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [step, setStep] = useState(0);
@@ -134,6 +138,7 @@ export function ManualMeetingModal(props: ManualMeetingModalProps) {
   const [date, setDate] = useState("");
   const [time, setTime] = useState("09:00");
   const [duration, setDuration] = useState(60);
+  const [format, setFormat] = useState<ManualMeetingFormat>(props.originalMeetingFormat ?? 'in_person');
   const [subject, setSubject] = useState<Tables<"subjects"> | null>(null);
   const [addStudentOpen, setAddStudentOpen] = useState(false);
   const [addStaffOpen, setAddStaffOpen] = useState(false);
@@ -172,6 +177,7 @@ export function ManualMeetingModal(props: ManualMeetingModalProps) {
     setStep(0);
     setCreatedId(null);
     setSubject(null);
+    setFormat(props.originalMeetingFormat ?? 'in_person');
     const start = initialTrial?.input.startAt;
     const wall = start ? wallTimeOf(start, venueTimezone) : {
       date: schedulingDateKey(new Date(), venueTimezone),
@@ -199,6 +205,7 @@ export function ManualMeetingModal(props: ManualMeetingModalProps) {
     defaultDuration,
     props.initialCreateStudent,
     props.initialStaffPhone,
+    props.originalMeetingFormat,
     includesFamily,
     trialPlan,
     venue.data,
@@ -307,6 +314,7 @@ export function ManualMeetingModal(props: ManualMeetingModalProps) {
     receiverStaffIds: staff.filter((row) => row.receiver).map((row) => row.id),
     subjectId: subject?.id ?? originalSubjectId ?? null,
     originalSessionId,
+    ...(managedMeeting ? { format } : {}),
   } : null;
   const warnings = useQuery({
     queryKey: ["manual-meeting-warnings", input],
@@ -345,7 +353,10 @@ export function ManualMeetingModal(props: ManualMeetingModalProps) {
     try {
       const id = await createManualMeeting(input);
       setCreatedId(id);
-      await queryClient.invalidateQueries({ queryKey: ["sessions"] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["sessions"] }),
+        queryClient.invalidateQueries({ queryKey: manualMeetingQueryKey(id) }),
+      ]);
     } catch (error) {
       toast({
         title: "Could not book meeting",
@@ -414,10 +425,10 @@ export function ManualMeetingModal(props: ManualMeetingModalProps) {
       <AdminDialogShell
         open={isOpen}
         onClose={createdId ? finish : onClose}
-        title={trialPlan ? "Plan trial session" : `Book ${title}`}
+        title={trialPlan ? "Plan trial session" : `${originalSessionId ? 'Edit' : 'Book'} ${title}`}
         subtitle={
           createdId
-            ? "Meeting booked — send an optional message"
+            ? managedMeeting ? originalSessionId ? 'Meeting updated' : 'Booked' : "Meeting booked — send an optional message"
             : `${step + 1} of 3 · ${["People", "Schedule", "Preview and confirm"][step]}`
         }
         fillHeight
@@ -447,14 +458,25 @@ export function ManualMeetingModal(props: ManualMeetingModalProps) {
                 }
               >
                 {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                {step === 2 ? (trialPlan ? "Save trial time" : "Confirm booking") : "Next"}
+                {step === 2 ? (trialPlan ? "Save trial time" : originalSessionId ? 'Save changes' : "Confirm booking") : "Next"}
               </Button>
             </>
           )
         }
       >
         {createdId ? (
-          sessionType === "DRAFTING" ||
+          managedMeeting ? (
+            <div className="space-y-4">
+              <ManualMeetingInvitations sessionId={createdId} />
+              {format === 'in_person' && !originalSessionId && (
+                <BookingNotifyMessageScreen
+                  successMessage={`${title} booked successfully`}
+                  recipients={recipients}
+                  defaultDraft={input ? `Hi, your ${title.toLowerCase()} is booked for ${formatMeetingStart(input.startAt, venueTimezone)} (${venueTimezone.replaceAll('_', ' ')}).` : ''}
+                />
+              )}
+            </div>
+          ) : sessionType === "DRAFTING" ||
           sessionType === "TRIAL_SESSION" ||
           sessionType === "SUBSIDY_INTERVIEW" ? (
             <BookSessionNotifyStep
@@ -679,6 +701,18 @@ export function ManualMeetingModal(props: ManualMeetingModalProps) {
                   }}
                 />
               </PropertyFormRow>
+              {managedMeeting && (
+                <PropertyFormRow label="Format">
+                  <div role="radiogroup" aria-label="Meeting format" className="flex flex-wrap gap-4 text-sm">
+                    {(['in_person', 'online'] as const).map((option) => (
+                      <label key={option} className="inline-flex items-center gap-2">
+                        <input type="radio" name="manual-meeting-format" checked={format === option} onChange={() => setFormat(option)} />
+                        {option === 'in_person' ? 'In person' : 'Online'}
+                      </label>
+                    ))}
+                  </div>
+                </PropertyFormRow>
+              )}
               {sessionType === "DRAFTING" && (
                 <PropertyFormRow label="Subject">
                   <SubjectSelectPopover
@@ -714,6 +748,7 @@ export function ManualMeetingModal(props: ManualMeetingModalProps) {
             <dl className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-x-4 gap-y-3 text-sm [&>dt]:font-medium [&>dt]:text-muted-foreground [&>dd]:min-w-0 [&>dd]:break-words">
               <dt>Type</dt>
               <dd>{title}</dd>
+              {managedMeeting && <><dt>Format</dt><dd>{format === 'online' ? 'Online' : 'In person'}</dd></>}
               <dt>Time ({calendarTimezone.replaceAll("_", " ")})</dt>
               <dd>{input ? formatMeetingStart(input.startAt, calendarTimezone) : "—"}</dd>
               {venueTimezone !== calendarTimezone && <>

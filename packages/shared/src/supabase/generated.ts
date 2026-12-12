@@ -7707,6 +7707,294 @@ export type Database = {
           },
         ]
       }
+      manual_meeting_hosts: {
+        Row: {
+          last_seen_at: string
+          room_id: string
+          staff_id: string
+        }
+        Insert: {
+          last_seen_at?: string
+          room_id: string
+          staff_id: string
+        }
+        Update: {
+          last_seen_at?: string
+          room_id?: string
+          staff_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "manual_meeting_hosts_room_id_fkey"
+            columns: ["room_id"]
+            isOneToOne: false
+            referencedRelation: "manual_meeting_rooms"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "manual_meeting_hosts_staff_id_fkey"
+            columns: ["staff_id"]
+            isOneToOne: false
+            referencedRelation: "staff"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "manual_meeting_hosts_staff_id_fkey"
+            columns: ["staff_id"]
+            isOneToOne: false
+            referencedRelation: "vmarketing_staff_profiles"
+            referencedColumns: ["staff_id"]
+          },
+          {
+            foreignKeyName: "manual_meeting_hosts_staff_id_fkey"
+            columns: ["staff_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_pay_tier_profile"
+            referencedColumns: ["staff_id"]
+          },
+          {
+            foreignKeyName: "manual_meeting_hosts_staff_id_fkey"
+            columns: ["staff_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_profile"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      manual_meeting_invitations: {
+        Row: {
+          delivery_lease_until: string | null
+          delivery_revision: string
+          delivery_status: string
+          id: string
+          recipient_id: string
+          recipient_kind: string
+          revoked_at: string | null
+          session_id: string
+          token: string
+          update_notice: boolean
+        }
+        Insert: {
+          delivery_lease_until?: string | null
+          delivery_revision?: string
+          delivery_status?: string
+          id?: string
+          recipient_id: string
+          recipient_kind: string
+          revoked_at?: string | null
+          session_id: string
+          token?: string
+          update_notice?: boolean
+        }
+        Update: {
+          delivery_lease_until?: string | null
+          delivery_revision?: string
+          delivery_status?: string
+          id?: string
+          recipient_id?: string
+          recipient_kind?: string
+          revoked_at?: string | null
+          session_id?: string
+          token?: string
+          update_notice?: boolean
+        }
+        Relationships: [
+          {
+            foreignKeyName: "manual_meeting_invitations_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "manual_meetings"
+            referencedColumns: ["session_id"]
+          },
+        ]
+      }
+      manual_meeting_rooms: {
+        Row: {
+          created_at: string
+          expires_at: string
+          id: string
+          retired_at: string | null
+          session_id: string
+          url: string | null
+        }
+        Insert: {
+          created_at?: string
+          expires_at: string
+          id?: string
+          retired_at?: string | null
+          session_id: string
+          url?: string | null
+        }
+        Update: {
+          created_at?: string
+          expires_at?: string
+          id?: string
+          retired_at?: string | null
+          session_id?: string
+          url?: string | null
+        }
+        Relationships: []
+      }
+      manual_meeting_visits: {
+        Row: {
+          admitted_at: string | null
+          id: string
+          invitation_id: string
+          last_seen_at: string
+          proof: string
+          session_id: string
+        }
+        Insert: {
+          admitted_at?: string | null
+          id?: string
+          invitation_id: string
+          last_seen_at?: string
+          proof: string
+          session_id: string
+        }
+        Update: {
+          admitted_at?: string | null
+          id?: string
+          invitation_id?: string
+          last_seen_at?: string
+          proof?: string
+          session_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "manual_meeting_visits_invitation_id_fkey"
+            columns: ["invitation_id"]
+            isOneToOne: false
+            referencedRelation: "manual_meeting_invitations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "manual_meeting_visits_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "manual_meetings"
+            referencedColumns: ["session_id"]
+          },
+        ]
+      }
+      manual_meetings: {
+        Row: {
+          cancelled_at: string | null
+          completed_at: string | null
+          confirmation:
+            | Database["public"]["Enums"]["manual_meeting_confirmation"]
+            | null
+          confirmed_at: string | null
+          format: Database["public"]["Enums"]["manual_meeting_format"]
+          session_id: string
+        }
+        Insert: {
+          cancelled_at?: string | null
+          completed_at?: string | null
+          confirmation?:
+            | Database["public"]["Enums"]["manual_meeting_confirmation"]
+            | null
+          confirmed_at?: string | null
+          format?: Database["public"]["Enums"]["manual_meeting_format"]
+          session_id: string
+        }
+        Update: {
+          cancelled_at?: string | null
+          completed_at?: string | null
+          confirmation?:
+            | Database["public"]["Enums"]["manual_meeting_confirmation"]
+            | null
+          confirmed_at?: string | null
+          format?: Database["public"]["Enums"]["manual_meeting_format"]
+          session_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "manual_meetings_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: true
+            referencedRelation: "sessions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "manual_meetings_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: true
+            referencedRelation: "vadmin_reconciliation_unlogged_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "manual_meetings_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_operational_session_base"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "manual_meetings_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_operational_session_detail"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "manual_meetings_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_operational_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "manual_meetings_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_session_base"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "manual_meetings_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_session_detail"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "manual_meetings_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "manual_meetings_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: true
+            referencedRelation: "vtutor_operational_session_detail"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "manual_meetings_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: true
+            referencedRelation: "vtutor_operational_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "manual_meetings_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: true
+            referencedRelation: "vtutor_session_detail"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "manual_meetings_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: true
+            referencedRelation: "vtutor_sessions"
+            referencedColumns: ["session_id"]
+          },
+        ]
+      }
       message_attachments: {
         Row: {
           created_at: string | null
@@ -48913,6 +49201,10 @@ export type Database = {
         Args: { json_content: Json }
         Returns: string
       }
+      change_manual_meeting: {
+        Args: { p_action: string; p_session_id: string }
+        Returns: string
+      }
       change_student_class: {
         Args: {
           p_first_new_date: string
@@ -48965,6 +49257,27 @@ export type Database = {
       claim_imessage_commands: {
         Args: { p_connector_id: string; p_limit?: number }
         Returns: Json[]
+      }
+      claim_manual_meeting_invitations: {
+        Args: { p_retry_id?: string; p_session_id: string }
+        Returns: {
+          delivery_lease_until: string | null
+          delivery_revision: string
+          delivery_status: string
+          id: string
+          recipient_id: string
+          recipient_kind: string
+          revoked_at: string | null
+          session_id: string
+          token: string
+          update_notice: boolean
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "manual_meeting_invitations"
+          isOneToOne: false
+          isSetofReturn: true
+        }
       }
       claim_mobile_push_deliveries: {
         Args: { p_limit?: number }
@@ -50873,6 +51186,21 @@ export type Database = {
         }
         Returns: Json
       }
+      manual_meeting_guest: {
+        Args: { p_action?: string; p_token: string; p_visit_proof?: string }
+        Returns: Json
+      }
+      manual_meeting_host: {
+        Args: {
+          p_action: string
+          p_room_id?: string
+          p_room_url?: string
+          p_session_id: string
+          p_staff_id: string
+          p_visit_id?: string
+        }
+        Returns: Json
+      }
       map_tutor_to_id: {
         Args: { first_name: string; last_name: string }
         Returns: string
@@ -51499,6 +51827,21 @@ export type Database = {
         Returns: string
       }
       safe_text_to_jsonb: { Args: { text_content: string }; Returns: Json }
+      save_manual_meeting: {
+        Args: {
+          p_end_at: string
+          p_format: Database["public"]["Enums"]["manual_meeting_format"]
+          p_original_session_id?: string
+          p_parent_ids: string[]
+          p_receiver_staff_ids: string[]
+          p_staff_ids: string[]
+          p_start_at: string
+          p_student_ids: string[]
+          p_subject_id?: string
+          p_type: Database["public"]["Enums"]["session_type"]
+        }
+        Returns: string
+      }
       save_session_lesson_plan: {
         Args: {
           p_actor_id: string
@@ -53040,6 +53383,8 @@ export type Database = {
         | "subscription"
         | "stripe_dashboard"
         | "admin_manual"
+      manual_meeting_confirmation: "admin" | "guest_link"
+      manual_meeting_format: "in_person" | "online"
       resource_answers: "BLANK" | "ANSWERS"
       resource_type:
         | "NOTES"
@@ -53265,6 +53610,8 @@ export const Constants = {
         "stripe_dashboard",
         "admin_manual",
       ],
+      manual_meeting_confirmation: ["admin", "guest_link"],
+      manual_meeting_format: ["in_person", "online"],
       resource_answers: ["BLANK", "ANSWERS"],
       resource_type: [
         "NOTES",

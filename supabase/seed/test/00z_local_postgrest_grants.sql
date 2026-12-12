@@ -189,3 +189,8 @@ REVOKE INSERT, UPDATE, DELETE ON TABLE
   public.vtutor_pay_tier_requirements,
   public.vtutor_staff_tier_promotions
 FROM PUBLIC, anon, authenticated;
+
+-- DEV-563 capabilities are visible only through the meeting server boundary.
+REVOKE ALL ON public.manual_meeting_invitations, public.manual_meeting_visits,
+  public.manual_meeting_rooms, public.manual_meeting_hosts FROM PUBLIC, anon, authenticated;
+REVOKE DELETE, TRUNCATE, REFERENCES, TRIGGER ON public.manual_meetings FROM authenticated;
