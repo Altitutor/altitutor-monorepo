@@ -669,3 +669,20 @@ it("lets an active dialog handle Escape before the global text shortcut", () => 
   expect(dialogKeyDown).toHaveBeenCalledTimes(1);
   expect(field).toHaveFocus();
 });
+
+it("lets an inline editor consume Escape before the global blur fallback", () => {
+  const cancel = jest.fn();
+  render(<AdminShortcuts>
+    <input aria-label="Inline editor" onKeyDown={(event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        cancel();
+      }
+    }} />
+  </AdminShortcuts>);
+  const field = screen.getByRole("textbox", { name: "Inline editor" });
+  field.focus();
+  fireEvent.keyDown(field, { key: "Escape" });
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect(field).toHaveFocus();
+});
