@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(43);
+SELECT plan(45);
 SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
 
 CREATE TEMP TABLE badge_baseline AS SELECT public.get_unread_contact_conversation_count() AS count;
@@ -163,6 +163,19 @@ SELECT is(cardinality(public.get_unread_message_conversation_ids(ARRAY['fa740000
 UPDATE public.messages SET status = 'SENT' WHERE id = (SELECT id FROM human_retry);
 SELECT is(cardinality(public.get_unread_message_conversation_ids(ARRAY['fa740000-0000-4000-8000-000000000083'::uuid])), 0, 'confirmed human reply retry clears Unread');
 DELETE FROM public.conversation_reads WHERE auto_read_message_id = (SELECT id FROM human_retry);
+
+-- A direct Messages.app reply has a provider GUID and no connector command or AdminWeb author.
+INSERT INTO public.messages (id, conversation_id, direction, body, from_number_e164, to_number_e164, status, imessage_guid)
+SELECT 'fa740000-0000-4000-8000-00000000008a', conversation_id, 'OUTBOUND',
+  'Fictional direct Mac reply', '+61400999979', '+61400999980', 'FAILED', 'fixture-direct-mac-reply-586'
+FROM public.messages WHERE id = (SELECT id FROM alternate_retry);
+CREATE TEMP TABLE direct_mac_retry AS
+SELECT (public.queue_staff_message_retry('fa740000-0000-4000-8000-00000000008a',
+  'fa740000-0000-4000-8000-000000000082', '+61400999980')->>'messageId')::uuid AS id;
+SELECT is(cardinality(public.get_unread_message_conversation_ids(ARRAY['fa740000-0000-4000-8000-000000000083'::uuid])), 1, 'queued direct Mac reply retry preserves Unread');
+UPDATE public.messages SET status = 'SENT' WHERE id = (SELECT id FROM direct_mac_retry);
+SELECT is(cardinality(public.get_unread_message_conversation_ids(ARRAY['fa740000-0000-4000-8000-000000000083'::uuid])), 0, 'confirmed retry of a direct Mac reply clears Unread');
+DELETE FROM public.conversation_reads WHERE auto_read_message_id = (SELECT id FROM direct_mac_retry);
 
 UPDATE public.conversations SET contact_id = null, is_group_chat = true, group_chat_id = 'reply-test-group' WHERE id = 'fa740000-0000-4000-8000-000000000083';
 INSERT INTO public.messages (conversation_id, direction, body, from_number_e164, to_number_e164, status, created_by_staff_id, created_at)

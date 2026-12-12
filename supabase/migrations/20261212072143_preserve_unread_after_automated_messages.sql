@@ -22,18 +22,26 @@ BEGIN
   END IF;
   IF NEW.status NOT IN ('SENT', 'DELIVERED', 'READ') THEN RETURN NEW; END IF;
 
-  -- A retry records the approving staff member. The original still needs a
-  -- staff author to qualify as a reply, even if its automation ledger was deleted.
+  -- A retry records the approving staff member. The original needs evidence of
+  -- human authorship, including a direct Messages.app send without a connector command.
   IF EXISTS (
-    WITH RECURSIVE attempts(id, resent_from_message_id, created_by_staff_id, is_announcement) AS (
-      SELECT NEW.id, NEW.resent_from_message_id, NEW.created_by_staff_id, NEW.is_announcement
+    WITH RECURSIVE attempts(id, resent_from_message_id, is_human_authored, is_announcement) AS (
+      SELECT NEW.id, NEW.resent_from_message_id, true, NEW.is_announcement
       UNION
-      SELECT m.id, m.resent_from_message_id, m.created_by_staff_id, m.is_announcement
+      SELECT m.id, m.resent_from_message_id,
+        m.created_by_staff_id IS NOT NULL OR (
+          m.imessage_guid IS NOT NULL AND m.imessage_temp_guid IS NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM public.imessage_commands c
+            WHERE c.message_id = m.id AND c.command_type = 'send_message'
+          )
+        ),
+        m.is_announcement
       FROM attempts a
       JOIN public.messages m ON m.id = a.resent_from_message_id
     )
     SELECT 1 FROM attempts a
-    WHERE a.created_by_staff_id IS NULL OR a.is_announcement
+    WHERE NOT a.is_human_authored OR a.is_announcement
       OR EXISTS (SELECT 1 FROM public.automation_message_deliveries d WHERE d.message_id = a.id)
       OR EXISTS (SELECT 1 FROM public.automation_message_recovery_attempts r WHERE r.message_id = a.id)
   ) THEN RETURN NEW; END IF;
