@@ -767,7 +767,9 @@ export function useEmailDraftEditor({
 
   function recoverText() {
     if (recovery) {
-      setContent(recovery);
+      const recovered = draftBody(recovery.bodyHtml);
+      if (!providerHistory && recovered.history) setDraftBody(recovered);
+      setContent({ ...recovery, bodyHtml: recovered.main ?? undefined });
       setRecovery(null);
       setDirty(true);
     }

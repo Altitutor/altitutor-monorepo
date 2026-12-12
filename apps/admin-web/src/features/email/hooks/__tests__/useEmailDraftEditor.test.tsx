@@ -185,6 +185,53 @@ it("keeps provider history intact through an authored reply edit, reopen and sen
   expect(saved.bodyHtml?.endsWith(history)).toBe(true);
 });
 
+it("does not repeat provider history when recovering a draft saved before the spacing change", async () => {
+  const history = '<blockquote type="cite"><p>Previous message</p></blockquote>';
+  const reply: EmailMessage = {
+    ...draft,
+    draftMode: "reply",
+    bodyHtml: "<p>Original</p>" + history,
+  };
+  localStorage.setItem(
+    "email-draft-recovery:staff:provider-draft",
+    JSON.stringify({
+      subject: "Recovered subject",
+      bodyHtml: reply.bodyHtml,
+      bodyText: "Original",
+      to: "parent@example.test",
+      cc: "",
+      bcc: "",
+    }),
+  );
+  let savedHtml: string | undefined;
+  global.fetch = jest.fn(async (_url, init) => {
+    const command = JSON.parse(String(init?.body)) as {
+      content: { bodyHtml: string };
+    };
+    savedHtml = command.content.bodyHtml;
+    return {
+      ok: true,
+      json: async () => ({
+        state: "saved",
+        message: { ...reply, bodyHtml: savedHtml, changeKey: "v2" },
+      }),
+    } as Response;
+  });
+  const { result } = renderHook(
+    () => useEmailDraftEditor({ draft: reply, mailbox, onClose: () => {} }),
+    { wrapper },
+  );
+  expect(result.current.recovery).not.toBeNull();
+  act(() => result.current.recoverText());
+  await act(async () => {
+    expect(await result.current.save()).toBe(true);
+  });
+  expect(savedHtml?.split(history)).toEqual([
+    expect.stringMatching(/line-height:\s*24px/),
+    "",
+  ]);
+});
+
 it("preserves editable text and blocks a repeat submission after an uncertain send", async () => {
   let submissions = 0;
   global.fetch = jest.fn(async (_url, init) => {
