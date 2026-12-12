@@ -48901,9 +48901,17 @@ export type Database = {
       }
       can_tutor_create_file: { Args: { file_path: string }; Returns: boolean }
       can_tutor_read_file: { Args: { file_path: string }; Returns: boolean }
+      can_undo_new_class_enrolment: {
+        Args: { p_enrolment_id: string }
+        Returns: boolean
+      }
       cancel_scheduled_class_enrolment: {
         Args: { p_class_id: string; p_staff_id: string; p_student_id: string }
         Returns: undefined
+      }
+      cancel_scheduled_class_enrolment_with_undo: {
+        Args: { p_class_id: string; p_student_id: string }
+        Returns: string
       }
       cancel_unpublished_manual_invoice: {
         Args: { p_stripe_invoice_id: string }
@@ -48923,6 +48931,10 @@ export type Database = {
           p_student_id: string
         }
         Returns: string[]
+      }
+      change_student_session_membership: {
+        Args: { p_add: boolean; p_session_id: string; p_student_id: string }
+        Returns: string
       }
       check_registration_login_email: {
         Args: { p_email: string; p_student_id: string }
@@ -49883,6 +49895,15 @@ export type Database = {
           p_unenrolled_at: string
         }
         Returns: string[]
+      }
+      end_student_class_enrolment_with_undo: {
+        Args: {
+          p_class_id: string
+          p_reason?: Json
+          p_student_id: string
+          p_unenrolled_at: string
+        }
+        Returns: Json
       }
       enqueue_automation_execution: {
         Args: {
@@ -51787,6 +51808,10 @@ export type Database = {
         Args: { p_sessions_students_id: string }
         Returns: boolean
       }
+      set_student_subject: {
+        Args: { p_linked: boolean; p_student_id: string; p_subject_id: string }
+        Returns: string
+      }
       set_ucat_communication_preferences: {
         Args: {
           p_auth_user_id: string
@@ -52893,6 +52918,10 @@ export type Database = {
         Args: { p_stem_id: string }
         Returns: Json
       }
+      undo_class_enrolment_end: {
+        Args: { p_undo_id: string }
+        Returns: undefined
+      }
       undo_flashcard_answer: {
         Args: {
           p_answer_log_id: string
@@ -52910,6 +52939,10 @@ export type Database = {
         }
         Returns: Json
       }
+      undo_new_scheduled_class_enrolment: {
+        Args: { p_enrolment_id: string }
+        Returns: undefined
+      }
       undo_staff_absences: {
         Args: { logged_by_staff_id: string; operations: Json }
         Returns: Json
@@ -52926,6 +52959,15 @@ export type Database = {
         }
         Returns: Json
       }
+      undo_student_discontinuation: {
+        Args: { p_undo_id: string }
+        Returns: undefined
+      }
+      undo_student_session_membership: {
+        Args: { p_undo_id: string }
+        Returns: undefined
+      }
+      undo_student_subject: { Args: { p_undo_id: string }; Returns: undefined }
       update_tutor_log: {
         Args: {
           p_logged_for_staff_id: string

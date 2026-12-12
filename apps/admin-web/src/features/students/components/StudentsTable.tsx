@@ -1,4 +1,5 @@
 'use client';
+import { useDiscontinuationToast } from '../hooks/useDiscontinuationToast';
 import { EntityActionChip } from '@/shared/components/EntityActionChip';
 import { SubjectChip } from '@/shared/components/SubjectChip';
 import { StudentClassesCell, type DirectoryClass } from './StudentClassesCell';
@@ -143,6 +144,7 @@ export function StudentsTable({ onRefresh: _onRefresh, onStudentSelect: _onStude
   const { data: currentStaff } = useCurrentStaff();
   const { data: allSubjects = [] } = useSubjects();
   const { toast } = useToast();
+  const showDiscontinuationToast = useDiscontinuationToast();
   const { openCheckInModal } = useQuickActions();
   const [searchFields, setSearchFields] = useState<StudentSearchField[]>(['name', 'email', 'phone']);
 
@@ -922,10 +924,7 @@ export function StudentsTable({ onRefresh: _onRefresh, onStudentSelect: _onStude
               setIsDiscontinuing(true);
               const result = await studentsApi.discontinueStudent(studentToDiscontinue.id, currentStaff.id);
               if (!result.success) throw new Error(result.error);
-              toast({
-                title: 'Success',
-                description: 'Student discontinued successfully.',
-              });
+              showDiscontinuationToast(result.undoId, refetch);
               await refetch();
               return true;
             } catch (error) {

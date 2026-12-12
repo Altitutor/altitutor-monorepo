@@ -333,6 +333,26 @@ describe('SessionDetailsTab', () => {
     expect(removeOption.closest('[role="menuitem"]')).toHaveClass('text-muted-foreground');
   });
 
+  it('allows removing an ordinary student from a future independent session', async () => {
+    const user = userEvent.setup();
+    const onRemoveStudentFromSession = jest.fn();
+    renderComponent({
+      meetingMode: true,
+      session: {
+        id: 'meeting-1',
+        type: 'CHECK_IN',
+        status: 'ACTIVE',
+        start_at: new Date(Date.now() + 86_400_000).toISOString(),
+      },
+      onRemoveStudentFromSession,
+    });
+
+    const row = screen.getByRole('row', { name: /Normal Student/ });
+    await user.click(within(row).getAllByRole('button').at(-1)!);
+    await user.click(screen.getByRole('menuitem', { name: 'Remove from session' }));
+    expect(onRemoveStudentFromSession).toHaveBeenCalledWith('student-normal', 'Normal Student');
+  });
+
   it('does not show remove from session for invoiced extra students', async () => {
     const user = userEvent.setup();
     renderComponent({

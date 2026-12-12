@@ -8,6 +8,7 @@ import { useCurrentStaff } from '@/shared/hooks';
 import { useUndoAbsences } from '@/features/sessions/hooks/useAbsences';
 import { useRemoveStudentFromSession } from '@/features/sessions/hooks/useSessionsQuery';
 import { useQueryClient } from '@tanstack/react-query';
+import { sessionsApi } from '@/features/sessions/api/sessions';
 import { sessionsKeys } from '@/features/sessions/hooks/useSessionsQuery';
 import { useEntityNavigation } from '@/shared/contexts/EntityNavigation';
 
@@ -41,7 +42,7 @@ export function StudentSessionsTab({ student, onOpenSession }: StudentSessionsTa
   const { toast } = useToast();
   const { data: currentStaff } = useCurrentStaff();
   const undoAbsenceMutation = useUndoAbsences();
-  const removeStudentMutation = useRemoveStudentFromSession();
+  const removeStudentMutation = useRemoveStudentFromSession(true);
   const queryClient = useQueryClient();
   const entityModals = useEntityNavigation();
 
@@ -186,7 +187,7 @@ export function StudentSessionsTab({ student, onOpenSession }: StudentSessionsTa
             if (!removeFromSessionTarget) return;
             const target = removeFromSessionTarget;
             try {
-              await removeStudentMutation.mutateAsync({
+              const undoId = await removeStudentMutation.mutateAsync({
                 sessionId: target.sessionId,
                 studentId: target.entityId,
               });
@@ -194,6 +195,17 @@ export function StudentSessionsTab({ student, onOpenSession }: StudentSessionsTa
               toast({
                 title: "Student removed",
                 description: `${target.entityName} removed from session.`,
+                action: undoId ? {
+                  label: "Undo",
+                  onClick: () => {
+                    void sessionsApi.undoStudentSessionMembership(undoId).then(async () => {
+                      await queryClient.invalidateQueries({ queryKey: sessionsKeys.all });
+                      toast({ title: "Session change undone" });
+                    }).catch((error: unknown) => {
+                      toast({ title: "Could not undo session change", description: error instanceof Error ? error.message : undefined, variant: "destructive" });
+                    });
+                  },
+                } : undefined,
               });
             } catch (error) {
               const message =

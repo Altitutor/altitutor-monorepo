@@ -24,12 +24,14 @@ interface Step4MessageScreenProps {
   selectedStudent?: StudentWithEnrollmentInfo | Tables<'students'>;
   selectedClass?: ClassWithExpandedSubject;
   enrollmentDate: string;
+  onConfirmationSending?: () => void;
 }
 
 export function Step4MessageScreen({
   selectedStudent,
   selectedClass,
   enrollmentDate,
+  onConfirmationSending,
 }: Step4MessageScreenProps) {
   const [selectedRecipient, setSelectedRecipient] = useState<{ type: 'student' | 'parent'; id?: string; label: string; value: string } | null>(null);
   const [contactId, setContactId] = useState<string | null>(null);
@@ -244,8 +246,8 @@ export function Step4MessageScreen({
                   draft={composerDraft}
                   onDraftChange={setComposerDraft}
                   onDraftClear={() => setComposerDraft('')}
-                  onBeforeSend={async (_messageBody, _selectedSenderId) => {
-                    // Allow sending through Composer - it handles the message sending
+                  onBeforeSend={async () => {
+                    onConfirmationSending?.();
                     return null;
                   }}
                 />

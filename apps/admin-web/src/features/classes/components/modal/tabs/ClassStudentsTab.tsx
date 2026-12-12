@@ -1,3 +1,4 @@
+import { classUndoToastAction } from '@/features/enrollments/utils/classUndoToast';
 import { EntityActionChip } from '@/shared/components/EntityActionChip';
 import { useRegisterRecordActions } from '@/features/command-palette/RecordActionsContext';
 import { classStudentReferenceActions } from '@/features/classes/utils/classReferenceActions';
@@ -29,6 +30,7 @@ import {
 } from '@altitutor/ui';
 import { ArrowRightLeft, Eye, Link, Loader2, MessageSquare, MoreVertical, Plus, UserMinus } from 'lucide-react';
 import { ViewStudentModal } from '@/features/students';
+import type { EnrollmentReviewDraft, UnenrollmentReviewDraft } from '@/features/enrollments/types/enrollment';
 import { EnrollStudentModal, ChangeClassModal, UnenrollStudentModal } from '@/features/enrollments';
 import { classesApi } from '@/shared/api';
 import { useCurrentStaff } from '@/shared/hooks';
@@ -62,7 +64,7 @@ export function ClassStudentsTab({
   onViewStudent: _onViewStudent,
   onStudentsUpdated,
 }: ClassStudentsTabProps) {
-  const { toast } = useToast();
+  const { toast, dismiss } = useToast();
   const { data: currentStaff } = useCurrentStaff();
   const queryClient = useQueryClient();
   const openWindow = useChatStore((s) => s.openWindow);
@@ -73,6 +75,8 @@ export function ClassStudentsTab({
 
   // Modal states for enrollment workflows
   const [isEnrollModalOpen, setIsEnrollModalOpen] = useState(false);
+  const [enrolReview, setEnrolReview] = useState<{ draft: EnrollmentReviewDraft; revision: number } | null>(null);
+  const [unenrolReview, setUnenrolReview] = useState<{ draft: UnenrollmentReviewDraft; revision: number } | null>(null);
   const [isChangeClassModalOpen, setIsChangeClassModalOpen] = useState(false);
   const [isUnenrollModalOpen, setIsUnenrollModalOpen] = useState(false);
   const [isUnenrollmentLinkOpen, setIsUnenrollmentLinkOpen] = useState(false);
@@ -153,16 +157,22 @@ export function ClassStudentsTab({
     if (!cancelEnrolmentStudent || !currentStaff) return;
     setIsCancellingEnrolment(true);
     try {
-      await classesApi.cancelScheduledEnrolment({
+      const classId = classData.id;
+      const undoId = await classesApi.cancelScheduledEnrolment({
         studentId: cancelEnrolmentStudent.id,
-        classId: classData.id,
-        staffId: currentStaff.id,
+        classId: classId,
       });
-      await invalidateClassSurfaces(queryClient, classData.id);
+      await invalidateClassSurfaces(queryClient, classId);
       onStudentsUpdated?.();
       toast({
         title: 'Enrolment cancelled',
         description: 'The student was removed from the class before it started.',
+        action: undoId ? classUndoToastAction(toast, 'Could not undo cancellation', async () => {
+          await classesApi.undoClassEnrolmentEnd(undoId);
+          await invalidateClassSurfaces(queryClient, classId);
+          onStudentsUpdated?.();
+          toast({ title: 'Cancellation undone' });
+        }) : undefined,
       });
       setCancelEnrolmentStudent(null);
     } catch (err) {
@@ -177,15 +187,26 @@ export function ClassStudentsTab({
     }
   };
 
-  const handleEnroll = async (params: { studentId: string; classId: string; enrolledAt: Date; staffId: string }) => {
+  const handleEnroll = async (params: { studentId: string; classId: string; enrolledAt: Date; staffId: string }, reopenReview?: () => void) => {
     try {
-      await classesApi.enrollStudent(params.classId, params.studentId, params.enrolledAt, params.staffId);
+      const enrolment = await classesApi.enrollStudent(params.classId, params.studentId, params.enrolledAt, params.staffId);
+      const canUndo = await classesApi.canUndoNewClassEnrolment(enrolment.id);
       await invalidateClassSurfaces(queryClient, params.classId);
       onStudentsUpdated?.();
+      const toastId = canUndo ? `undo-enrolment-${enrolment.id}` : undefined;
       toast({
+        id: toastId,
         title: 'Success',
         description: 'Student enrolled successfully.',
+        action: canUndo ? classUndoToastAction(toast, 'Could not undo enrolment', async () => {
+          await classesApi.undoNewScheduledEnrolment(enrolment.id);
+          await invalidateClassSurfaces(queryClient, params.classId);
+          onStudentsUpdated?.();
+          toast({ title: 'Enrolment undone' });
+          reopenReview?.();
+        }) : undefined,
       });
+      return toastId ? () => dismiss(toastId) : undefined;
     } catch (err) {
       console.error('Failed to enroll student:', err);
       toast({
@@ -236,15 +257,25 @@ export function ClassStudentsTab({
     unenrolledAt: Date;
     reason: import('@tiptap/core').JSONContent;
     staffId: string;
-  }) => {
+  }, reopenReview?: () => void) => {
     try {
-      await classesApi.unenrollStudentWithReason(params);
+      const undoId = await classesApi.unenrollStudentWithReason(params);
       await invalidateClassSurfaces(queryClient, params.classId);
       onStudentsUpdated?.();
+      const toastId = undoId ? `undo-class-change-${undoId}` : undefined;
       toast({
+        id: toastId,
         title: 'Success',
         description: 'Student unenrolled successfully.',
+        action: undoId ? classUndoToastAction(toast, 'Could not undo unenrolment', async () => {
+          await classesApi.undoClassEnrolmentEnd(undoId);
+          await invalidateClassSurfaces(queryClient, params.classId);
+          onStudentsUpdated?.();
+          toast({ title: 'Unenrolment undone' });
+          reopenReview?.();
+        }) : undefined,
       });
+      return toastId ? () => dismiss(toastId) : undefined;
     } catch (err) {
       console.error('Failed to unenroll student:', err);
       toast({
@@ -549,8 +580,14 @@ export function ClassStudentsTab({
 
       {/* Enrollment Modals */}
       <EnrollStudentModal
+        key={`enrol-${enrolReview?.revision ?? 0}`}
+        reviewDraft={enrolReview?.draft}
+        onRestoreReview={(draft) => {
+          setEnrolReview((current) => ({ draft, revision: (current?.revision ?? 0) + 1 }));
+          setIsEnrollModalOpen(true);
+        }}
         isOpen={isEnrollModalOpen}
-        onClose={() => setIsEnrollModalOpen(false)}
+        onClose={() => { setIsEnrollModalOpen(false); setEnrolReview(null); }}
         context="class"
         classData={classData}
         classSubject={classSubject}
@@ -580,9 +617,17 @@ export function ClassStudentsTab({
 
       {selectedStudent && (
         <UnenrollStudentModal
+          key={`unenrol-${unenrolReview?.revision ?? 0}`}
+          reviewDraft={unenrolReview?.draft}
+          onRestoreReview={(draft) => {
+            setSelectedStudent(selectedStudent);
+            setUnenrolReview((current) => ({ draft, revision: (current?.revision ?? 0) + 1 }));
+            setIsUnenrollModalOpen(true);
+          }}
           isOpen={isUnenrollModalOpen}
           onClose={() => {
             setIsUnenrollModalOpen(false);
+            setUnenrolReview(null);
             setSelectedStudent(null);
           }}
           student={selectedStudent}
