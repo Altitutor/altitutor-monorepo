@@ -43,6 +43,7 @@ jest.mock('@/shared/components/dialog-shell', () => ({
 jest.mock('@/shared/components/EntityActionChip', () => ({
   EntityActionChip: ({ label }: { label: string }) => <span>{label}</span>,
 }));
+jest.mock('../../SessionsCard', () => ({ SessionsCard: ({ title }: { title: string }) => <span>{title}</span> }));
 jest.mock('../../SessionSelect', () => ({
   SessionSelect: ({ onValueChange }: { onValueChange(value: typeof mockHomework): void }) => (
     <button type="button" onClick={() => onValueChange(mockHomework)}>Choose Homework Help</button>
@@ -67,7 +68,7 @@ function open() {
 }
 
 function pickHomeworkAndReview() {
-  expect(screen.getByRole('radio', { name: 'Book a replacement' })).toBeChecked();
+  expect(screen.getByRole('radio', { name: 'Book replacement' })).toBeChecked();
   fireEvent.click(screen.getByRole('button', { name: 'Choose Homework Help' }));
   const billing = screen.getAllByRole('combobox')[1];
   fireEvent.change(billing, { target: { value: 'charge' } });
