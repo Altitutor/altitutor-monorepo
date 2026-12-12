@@ -47,6 +47,86 @@ function wrapper({ children }: { children: ReactNode }) {
   });
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 }
+it("saves the spacing of an older AdminWeb draft before sending it without edits", async () => {
+  const olderDraft: EmailMessage = {
+    ...draft,
+    draftMode: "reply",
+    bodyHtml: "<p>Original</p><p></p><p>After the gap</p>",
+  };
+  const commands: Array<{
+    action: string;
+    changeKey?: string;
+    content?: { bodyHtml: string };
+  }> = [];
+  global.fetch = jest.fn(async (_url, init) => {
+    const command = JSON.parse(String(init?.body)) as (typeof commands)[number];
+    commands.push(command);
+    return {
+      ok: true,
+      json: async () =>
+        command.action === "save"
+          ? { state: "saved", message: { ...olderDraft, changeKey: "v2" } }
+          : { state: "queued" },
+    } as Response;
+  });
+  const { result } = renderHook(
+    () => useEmailDraftEditor({ draft: olderDraft, mailbox, onClose: () => {} }),
+    { wrapper },
+  );
+  expect(result.current.dirty).toBe(false);
+  expect(commands).toHaveLength(0);
+  await act(async () => {
+    await result.current.send();
+  });
+  expect(commands.map((command) => command.action)).toEqual(["save", "send"]);
+  expect(commands[0].content?.bodyHtml).toMatch(/line-height:\s*24px/);
+  expect(commands[0].content?.bodyHtml).toContain("&nbsp;");
+  expect(commands[1].changeKey).toBe("v2");
+});
+
+it.each([undefined, "reply", "forward"] as const)(
+  "leaves provider history outside the authored spacing policy for draft mode %s",
+  async (draftMode) => {
+    const providerDraft: EmailMessage = {
+      ...draft,
+      draftMode,
+      bodyHtml:
+        draftMode === "forward"
+          ? "<p>Original</p><p>Forwarded message from Alex</p>"
+          : '<p>Original</p><div id="divRplyFwdMsg"><p>History</p></div>',
+    };
+    let savedHtml: string | undefined;
+    global.fetch = jest.fn(async (_url, init) => {
+      const command = JSON.parse(String(init?.body)) as {
+        content: { bodyHtml: string };
+      };
+      savedHtml = command.content.bodyHtml;
+      return {
+        ok: true,
+        json: async () => ({
+          state: "saved",
+          message: { ...providerDraft, changeKey: "v2" },
+        }),
+      } as Response;
+    });
+    const { result } = renderHook(
+      () =>
+        useEmailDraftEditor({
+          draft: providerDraft,
+          mailbox,
+          onClose: () => {},
+        }),
+      { wrapper },
+    );
+    const editorHtml = "<p>Updated draft</p><p>History</p>";
+    act(() => result.current.patch({ bodyHtml: editorHtml }));
+    await act(async () => {
+      await result.current.save();
+    });
+    expect(savedHtml).toBe(editorHtml);
+  },
+);
+
 it("preserves editable text and blocks a repeat submission after an uncertain send", async () => {
   let submissions = 0;
   global.fetch = jest.fn(async (_url, init) => {

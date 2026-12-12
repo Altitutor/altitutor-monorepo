@@ -1,5 +1,11 @@
 "use client";
-import { useEffect, useRef, useState, type MutableRefObject } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MutableRefObject,
+} from "react";
 import { z } from "zod";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -10,8 +16,13 @@ import {
   EmailAttachmentUploadError,
 } from "../api/attachments";
 import { emailAttachmentKey, type EmailAttachment } from "../api/attachments";
-import { formatAuthoredMail } from "../authored-spacing";
-import { textHtml, signatureHtml } from "../draft-content";
+import { formatAuthoredMail, hasProviderHistory } from "../authored-spacing";
+import {
+  blankMailParagraph,
+  hardBreakMailParagraph,
+  signatureHtml,
+  textHtml,
+} from "../draft-content";
 import {
   draftResponseSchema,
   type EmailMessage,
@@ -105,10 +116,18 @@ export function useEmailDraftEditor({
   >(null);
   const [saveRevision, setSaveRevision] = useState(0);
   const [message, setMessage] = useState(draft);
-  const providerBody = useRef({
-    bodyText: draft.bodyText,
-    bodyHtml: draft.bodyHtml ?? textHtml(draft.bodyText),
-  });
+  const [sourceBodyHtml, setSourceBodyHtml] = useState(draft.bodyHtml);
+  // TipTap may flatten a provider quote marker when the draft body is edited.
+  const authored = useMemo(
+    () =>
+      (draft.draftMode === "new" ||
+        draft.draftMode === "reply" ||
+        draft.draftMode === "replyAll") &&
+      !hasProviderHistory(sourceBodyHtml),
+    [draft.draftMode, sourceBodyHtml],
+  );
+  const blankParagraph = authored ? blankMailParagraph : hardBreakMailParagraph;
+  const lastSavedContent = useRef<Content | null>(null);
   const [content, setContent] = useState<Content>(() => ({
     subject: initialContent?.subject ?? draft.subject,
     bodyText:
@@ -118,11 +137,17 @@ export function useEmailDraftEditor({
           ? `\n\n${signature}${draft.bodyText ? `\n\n${draft.bodyText}` : ""}`
           : draft.bodyText),
     bodyHtml: initialContent
-      ? textHtml(initialContent.bodyText)
-      : (acceptedReply ? textHtml(acceptedReply) : "") +
+      ? textHtml(initialContent.bodyText, blankParagraph)
+      : (acceptedReply ? textHtml(acceptedReply, blankParagraph) : "") +
         (signature
-          ? `${acceptedReply ? "" : "<p></p>"}<p></p>${signatureHtml(signature)}${draft.bodyHtml ?? (draft.bodyText ? textHtml(draft.bodyText) : "")}`
-          : providerBody.current.bodyHtml),
+          ? (authored && !acceptedReply ? blankParagraph : "") +
+            blankParagraph +
+            signatureHtml(signature, blankParagraph) +
+            (draft.bodyHtml ??
+              (authored && !draft.bodyText
+                ? ""
+                : textHtml(draft.bodyText, blankParagraph)))
+          : (draft.bodyHtml ?? textHtml(draft.bodyText, blankParagraph))),
     to: (initialContent?.to ?? draft.to).join(", "),
     cc: draft.cc.join(", "),
     bcc: draft.bcc.join(", "),
@@ -265,6 +290,12 @@ export function useEmailDraftEditor({
       /* Text remains available in this editor. */
     }
   }, [content, dirty, recoveryKey]);
+  function bodyHtmlForSave(snapshot: Content) {
+    if (!authored) return snapshot.bodyHtml;
+    return formatAuthoredMail(
+      snapshot.bodyHtml ?? textHtml(snapshot.bodyText, blankParagraph),
+    );
+  }
   async function save() {
     if (
       busy.current ||
@@ -289,9 +320,6 @@ export function useEmailDraftEditor({
     busy.current = true;
     setStatus("Saving shared draft…");
     try {
-      const authoredBody =
-        snapshot.bodyHtml !== providerBody.current.bodyHtml ||
-        snapshot.bodyText !== providerBody.current.bodyText;
       const result = draftResponseSchema.parse(
         await command.mutateAsync({
           action: "save",
@@ -301,11 +329,7 @@ export function useEmailDraftEditor({
             expectedChangeKey: version.current,
             subject: snapshot.subject,
             bodyText: snapshot.bodyText,
-            bodyHtml: authoredBody
-              ? formatAuthoredMail(
-                  snapshot.bodyHtml ?? textHtml(snapshot.bodyText),
-                )
-              : snapshot.bodyHtml,
+            bodyHtml: bodyHtmlForSave(snapshot),
             to: addresses(snapshot.to),
             cc: addresses(snapshot.cc),
             bcc: addresses(snapshot.bcc),
@@ -328,6 +352,7 @@ export function useEmailDraftEditor({
         return false;
       }
       version.current = result.message.changeKey ?? "";
+      lastSavedContent.current = snapshot;
       setMessage(result.message);
       const unchanged =
         JSON.stringify(snapshot) === JSON.stringify(current.current);
@@ -570,7 +595,11 @@ export function useEmailDraftEditor({
       return;
     setSending(true);
     try {
-      if (dirty && !(await save())) return;
+      const snapshot = current.current;
+      const needsSpacingSave =
+        snapshot !== lastSavedContent.current &&
+        bodyHtmlForSave(snapshot) !== snapshot.bodyHtml;
+      if ((dirty || needsSpacingSave) && !(await save())) return;
       setBlocked(true);
       setStatus("Submitting to Microsoft…");
       const result = draftResponseSchema.parse(
@@ -749,14 +778,14 @@ export function useEmailDraftEditor({
     if (!conflict) return;
     version.current = conflict.changeKey ?? "";
     setMessage(conflict);
+    lastSavedContent.current = null;
     if (!keepText) {
-      providerBody.current = {
-        bodyText: conflict.bodyText,
-        bodyHtml: conflict.bodyHtml ?? textHtml(conflict.bodyText),
-      };
+      setSourceBodyHtml(conflict.bodyHtml);
       setContent({
         subject: conflict.subject,
-        ...providerBody.current,
+        bodyText: conflict.bodyText,
+        bodyHtml:
+          conflict.bodyHtml ?? textHtml(conflict.bodyText, blankParagraph),
         to: conflict.to.join(", "),
         cc: conflict.cc.join(", "),
         bcc: conflict.bcc.join(", "),
@@ -767,6 +796,8 @@ export function useEmailDraftEditor({
     setDirty(keepText);
   }
   return {
+    authored,
+    blankParagraph,
     content,
     patch,
     message,

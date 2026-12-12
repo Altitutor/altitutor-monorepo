@@ -123,6 +123,8 @@ export function EmailComposer({
     registerForClose,
   });
   const {
+    authored,
+    blankParagraph,
     content,
     patch,
     message,
@@ -184,8 +186,8 @@ export function EmailComposer({
     patch({
       bodyText: `${suggestedReply}\n\n${content.bodyText}`,
       bodyHtml:
-        textHtml(suggestedReply) +
-        (content.bodyHtml ?? textHtml(content.bodyText)),
+        textHtml(suggestedReply, blankParagraph) +
+        (content.bodyHtml ?? textHtml(content.bodyText, blankParagraph)),
     });
     richEditor?.commands.focus("start");
   }
@@ -207,7 +209,7 @@ export function EmailComposer({
                       if (template)
                         patch({
                           bodyText: template.body_text,
-                          bodyHtml: `${signatureHtml(template.body_text)}${signature ? `<p></p>${signatureHtml(signature)}` : ""}`,
+                          bodyHtml: `${signatureHtml(template.body_text, blankParagraph)}${signature ? blankParagraph + signatureHtml(signature, blankParagraph) : ""}`,
                           ...(template.subject &&
                           (message.draftMode === "new" ||
                             !content.subject.trim())
@@ -430,8 +432,8 @@ export function EmailComposer({
           }}
         >
           <EmailBodyEditor
-            authored
-            html={content.bodyHtml ?? textHtml(content.bodyText)}
+            authored={authored}
+            html={content.bodyHtml ?? textHtml(content.bodyText, blankParagraph)}
             disabled={blocked}
             onChange={(body) => {
               if (quickReplyThread) {

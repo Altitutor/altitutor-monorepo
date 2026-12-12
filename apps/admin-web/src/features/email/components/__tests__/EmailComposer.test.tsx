@@ -165,7 +165,7 @@ it("autosaves authored spacing and reopens a blank paragraph without adding a ha
       <QueryClientProvider client={new QueryClient()}>
         <TooltipProvider>
           <EmailComposer
-            draft={{ ...draft, bodyHtml }}
+            draft={{ ...draft, bodyHtml, draftMode: "reply" }}
             mailbox={mailbox}
             onClose={() => {}}
           />

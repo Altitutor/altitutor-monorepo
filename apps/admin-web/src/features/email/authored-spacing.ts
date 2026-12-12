@@ -11,10 +11,18 @@ export const providerHistorySelector =
 
 const authoredBlocks = "p, ul, ol, li, blockquote";
 
+export function hasProviderHistory(html: string | null | undefined) {
+  if (!html || typeof document === "undefined") return false;
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  return Boolean(template.content.querySelector(providerHistorySelector));
+}
+
 /** Carry the Mail editor's spacing into clients that render only message HTML. */
 export function formatAuthoredMail(html: string) {
   const template = document.createElement("template");
   template.innerHTML = html;
+  const unformatted = template.innerHTML;
   const history = template.content.querySelector(providerHistorySelector);
   const { fontSize, lineHeight, blockGap, listIndent, quoteIndent } =
     authoredMailSpacing;
@@ -49,7 +57,8 @@ export function formatAuthoredMail(html: string) {
     // A real line box survives in Sent and recipient clients without an editor BR.
     if (block.matches("p:empty")) block.textContent = "\u00a0";
   }
-  return template.innerHTML;
+  const formatted = template.innerHTML;
+  return formatted === unformatted ? html : formatted;
 }
 
 export function restoreAuthoredBlankParagraphs(html: string) {
