@@ -9,6 +9,28 @@ export const authoredMailSpacing = {
 };
 
 const authoredBlocks = "p, ul, ol, li, blockquote";
+const recoveredBodyId = "altitutor-recovered-mail-body";
+
+export function preserveRecoveredMail(html: string) {
+  return `<div id="${recoveredBodyId}">${html}</div>`;
+}
+
+export function readPreservedMail(html: string) {
+  if (typeof document === "undefined") return undefined;
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  const element = template.content.firstElementChild;
+  if (
+    element?.id === recoveredBodyId &&
+    [...template.content.childNodes].every(
+      (node) =>
+        node === element ||
+        (node.nodeType === Node.TEXT_NODE && !node.textContent?.trim()),
+    )
+  )
+    return element.innerHTML;
+  return undefined;
+}
 
 /** Carry the Mail editor's spacing into clients that render only message HTML. */
 export function formatAuthoredMail(html: string) {
@@ -48,11 +70,11 @@ export function formatAuthoredMail(html: string) {
     }
     // The space gives empty paragraphs and legacy break-only paragraphs the
     // same final line box in message HTML that TipTap supplies in the editor.
-    if (
-      block.matches("p") &&
-      (!block.lastChild || block.lastChild.nodeName === "BR")
-    )
-      block.append("\u00a0");
+    if (block.matches("p")) {
+      let last = block.lastChild;
+      while (last?.lastChild) last = last.lastChild;
+      if (!last || last.nodeName === "BR") block.append("\u00a0");
+    }
   }
   const formatted = template.innerHTML;
   return formatted === unformatted ? html : formatted;
@@ -60,7 +82,7 @@ export function formatAuthoredMail(html: string) {
 
 export function restoreAuthoredBlankParagraphs(html: string) {
   return html.replace(
-    /(<p\b[^>]*>|<br\s*\/?\s*>)(?:&nbsp;|&#160;|&#xa0;|\u00a0)(<\/p>)/gi,
+    /(<p\b[^>]*>|<br\s*\/?\s*>(?:<\/[\w:-]+>)*)(?:&nbsp;|&#160;|&#xa0;|\u00a0)(<\/p>)/gi,
     "$1$2",
   );
 }

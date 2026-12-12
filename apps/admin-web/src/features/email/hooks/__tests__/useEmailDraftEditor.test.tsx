@@ -196,6 +196,7 @@ it.each(["marked", "flattened"] as const)(
     const history =
       '<blockquote type="cite"><p>We can meet nowhere</p></blockquote>';
     const flattenedBody = "<p>Updated</p><p>We can meet now here</p>";
+    let prepareClose!: () => Promise<boolean>;
     const reply: EmailMessage = {
       ...draft,
       draftMode: "reply",
@@ -205,10 +206,7 @@ it.each(["marked", "flattened"] as const)(
       "email-draft-recovery:staff:provider-draft",
       JSON.stringify({
         subject: "Recovered subject",
-        bodyHtml:
-          representation === "marked"
-            ? reply.bodyHtml
-            : flattenedBody,
+        bodyHtml: representation === "marked" ? reply.bodyHtml : flattenedBody,
         bodyText: "Original",
         to: "parent@example.test",
         cc: "",
@@ -218,9 +216,10 @@ it.each(["marked", "flattened"] as const)(
     let savedHtml: string | undefined;
     global.fetch = jest.fn(async (_url, init) => {
       const command = JSON.parse(String(init?.body)) as {
+        action: string;
         content: { bodyHtml: string };
       };
-      savedHtml = command.content.bodyHtml;
+      if (command.action === "save") savedHtml = command.content.bodyHtml;
       return {
         ok: true,
         json: async () => ({
@@ -229,14 +228,26 @@ it.each(["marked", "flattened"] as const)(
         }),
       } as Response;
     });
-    const { result } = renderHook(
-      () => useEmailDraftEditor({ draft: reply, mailbox, onClose: () => {} }),
+    const registerForClose = (_id: string, close: () => Promise<boolean>) => {
+      prepareClose = close;
+      return () => {};
+    };
+    const initial = renderHook(
+      () =>
+        useEmailDraftEditor({
+          draft: reply,
+          mailbox,
+          registerForClose,
+          onClose: () => {},
+        }),
       { wrapper },
     );
+    const { result } = initial;
     expect(result.current.recovery).not.toBeNull();
+    act(() => result.current.patch({ subject: "An unsaved envelope edit" }));
     act(() => result.current.recoverText());
     await act(async () => {
-      expect(await result.current.save()).toBe(true);
+      expect(await prepareClose()).toBe(true);
     });
     if (representation === "marked") {
       expect(savedHtml?.split(history)).toEqual([
@@ -244,14 +255,33 @@ it.each(["marked", "flattened"] as const)(
         "",
       ]);
     } else {
-      expect(savedHtml).toBe(flattenedBody);
+      const rawBody = `<div id="altitutor-recovered-mail-body">${flattenedBody}</div>`;
+      expect(savedHtml).toBe(rawBody);
+      initial.unmount();
+      const reopened = renderHook(
+        () =>
+          useEmailDraftEditor({
+            draft: { ...reply, bodyHtml: savedHtml },
+            mailbox,
+            onClose: () => {},
+          }),
+        { wrapper },
+      );
+      expect(reopened.result.current.content.bodyHtml).toBe(flattenedBody);
       act(() =>
-        result.current.patch({
+        reopened.result.current.patch({ subject: "Only the subject changed" }),
+      );
+      await act(async () => {
+        expect(await reopened.result.current.save()).toBe(true);
+      });
+      expect(savedHtml).toBe(rawBody);
+      act(() =>
+        reopened.result.current.patch({
           bodyHtml: flattenedBody + "<p></p><p>New text</p>",
         }),
       );
       await act(async () => {
-        expect(await result.current.save()).toBe(true);
+        expect(await reopened.result.current.save()).toBe(true);
       });
       expect(savedHtml).toContain("We can meet now here");
       expect(savedHtml).toContain("&nbsp;");
@@ -259,6 +289,41 @@ it.each(["marked", "flattened"] as const)(
     }
   },
 );
+
+it("keeps a wrapper around a nested Outlook quote stable across envelope-only saves", async () => {
+  const history = '<div id="divRplyFwdMsg"><p>Older text</p></div>';
+  let saved: EmailMessage = {
+    ...draft,
+    draftMode: "reply",
+    bodyHtml: `<div id="body-wrapper"><p>My reply</p>${history}</div>`,
+  };
+  global.fetch = jest.fn(async (_url, init) => {
+    const command = JSON.parse(String(init?.body)) as {
+      content: { bodyHtml: string };
+    };
+    saved = { ...saved, bodyHtml: command.content.bodyHtml };
+    return {
+      ok: true,
+      json: async () => ({ state: "saved", message: saved }),
+    } as Response;
+  });
+  for (const subject of ["First envelope edit", "Second envelope edit"]) {
+    const editor = renderHook(
+      () => useEmailDraftEditor({ draft: saved, mailbox, onClose: () => {} }),
+      { wrapper },
+    );
+    act(() => editor.result.current.patch({ subject }));
+    await act(async () => {
+      expect(await editor.result.current.save()).toBe(true);
+    });
+    expect(saved.bodyHtml?.match(/id="body-wrapper"/g)).toHaveLength(1);
+    expect(saved.bodyHtml).toMatch(
+      /<p style="[^"]*line-height:\s*24px[^"]*">My reply<\/p>/,
+    );
+    expect(saved.bodyHtml).toContain(history);
+    editor.unmount();
+  }
+});
 
 it("keeps local text with the newer provider history after a draft conflict", async () => {
   const oldHistory = '<blockquote type="cite"><p>Old history</p></blockquote>';
