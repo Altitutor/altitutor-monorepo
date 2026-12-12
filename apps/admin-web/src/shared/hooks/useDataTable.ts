@@ -106,6 +106,7 @@ interface UseDataTableOptions {
   pageSize?: number;
   skipUrlSync?: boolean;
   filterKeys?: string[];
+  dateFilterTimezone?: string;
 }
 
 export function useDataTable({
@@ -116,6 +117,7 @@ export function useDataTable({
   pageSize: initialPageSize = 50,
   skipUrlSync = false,
   filterKeys,
+  dateFilterTimezone,
 }: UseDataTableOptions = {}) {
   const { router, searchParams, pathname } = usePaneNavigation();
   const isInitialLoad = useRef(true);
@@ -148,8 +150,8 @@ export function useDataTable({
         });
       }
     });
-    return resolveQuickFilterPlaceholders(filters);
-  }, [searchParams, skipUrlSync, filterKeys]);
+    return resolveQuickFilterPlaceholders(filters, undefined, dateFilterTimezone);
+  }, [searchParams, skipUrlSync, filterKeys, dateFilterTimezone]);
 
   // Helper to get initial state from URL or defaults
   const getInitialState = useCallback((): DataTableState => {
@@ -318,12 +320,12 @@ export function useDataTable({
   const applyQuickFilter = useCallback((qf: QuickFilter, currentUserId?: string | null) => {
     const display = getViewSettings(qf.config);
     if (display) {
-      updateUrl({filters: resolveQuickFilterPlaceholders(display.filters,currentUserId ?? undefined),sortBy:display.sortBy,sortDirection:display.sortDirection,groupBy:display.groupBy,visibleColumns:display.visibleColumns,columnsConfigured:true,...(display.layout ? {view:display.layout} : {}),page:1});
+      updateUrl({filters: resolveQuickFilterPlaceholders(display.filters,currentUserId ?? undefined,dateFilterTimezone),sortBy:display.sortBy,sortDirection:display.sortDirection,groupBy:display.groupBy,visibleColumns:display.visibleColumns,columnsConfigured:true,...(display.layout ? {view:display.layout} : {}),page:1});
       return;
     }
-    const normalizedConfig = readViewSettings(qf.config, {filters:{},sortBy:null,sortDirection:'asc',groupBy:null,visibleColumns:[]},currentUserId ?? undefined).filters;
+    const normalizedConfig = readViewSettings(qf.config, {filters:{},sortBy:null,sortDirection:'asc',groupBy:null,visibleColumns:[]},currentUserId ?? undefined,dateFilterTimezone).filters;
     setFilters(normalizedConfig);
-  }, [setFilters, updateUrl]);
+  }, [setFilters, updateUrl, dateFilterTimezone]);
 
   const resetFilters = useCallback(() => {
     const resetState: DataTableState = {

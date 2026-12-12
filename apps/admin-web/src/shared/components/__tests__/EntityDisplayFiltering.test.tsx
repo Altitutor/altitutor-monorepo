@@ -145,7 +145,7 @@ it("saves and applies a date-filtered entity View without exposing virtual toolb
   expect(screen.queryByText("Next day")).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "New view" }));
   expect(
-    screen.getByRole("button", { name: "Change start date for Due date" }),
+    screen.getByRole("button", { name: "Change value for Due date" }),
   ).toHaveTextContent("2026-10-22");
   await userEvent.click(screen.getByRole("button", { name: "Choose Sort" }));
   await userEvent.click(await screen.findByRole("option", { name: "None" }));

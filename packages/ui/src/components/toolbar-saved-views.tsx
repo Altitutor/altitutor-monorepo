@@ -373,7 +373,7 @@ export function ToolbarSavedViews({
               }}
             >
               {view.name}
-              {!hideShortcutHints && hints && index < 9 && <KeyboardShortcut keys={[String(index + 1)]} className="ml-2" />}
+              {!hideShortcutHints && keyboardEnabled && index < 9 && <KeyboardShortcut keys={[String(index + 1)]} className={cn("ml-2", !hints && "invisible")} />}
               {ViewBadge && savedViewShowsBadge(view.config) !== false && <ViewBadge
                 view={view}
                 count={countViewMatches && savedViewShowsBadge(view.config)
