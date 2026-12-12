@@ -19,6 +19,7 @@ export interface BookingNotifyMessageScreenProps {
   recipients: NotifyRecipient[];
   defaultDraft?: string;
   draftForRecipient?: (recipient: NotifyRecipient) => string;
+  onBeforeSend?: (recipient: NotifyRecipient, body: string) => Promise<void>;
 }
 
 export function BookingNotifyMessageScreen({
@@ -26,6 +27,7 @@ export function BookingNotifyMessageScreen({
   recipients,
   defaultDraft = '',
   draftForRecipient,
+  onBeforeSend,
 }: BookingNotifyMessageScreenProps) {
   const [selectedRecipientKey, setSelectedRecipientKey] = useState<string | null>(null);
   const [draftOverride, setDraftOverride] = useState<{ recipientKey: string; source: string; value: string }>();
@@ -114,7 +116,10 @@ export function BookingNotifyMessageScreen({
                   draft={composerDraft}
                   onDraftChange={setComposerDraft}
                   onDraftClear={() => setComposerDraft('')}
-                  onBeforeSend={async () => null}
+                  onBeforeSend={async (body) => {
+                    await onBeforeSend?.(selectedRecipient, body);
+                    return null;
+                  }}
                 />
               </div>
             </>

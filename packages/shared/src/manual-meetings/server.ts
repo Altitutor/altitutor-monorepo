@@ -41,6 +41,10 @@ export async function retireManualMeetingRooms(
   provider: Pick<DailyInterviewProvider, 'closeRoom'>,
   sessionId?: string,
 ) {
+  if (!sessionId) {
+    const { error } = await db.rpc('reconcile_manual_meeting_rooms');
+    if (error) throw new Error('Could not reconcile active meeting rooms.');
+  }
   // A create request may still be in flight. Wait out its deadline before
   // treating deletion of an unpublished room as definitive.
   let query = db.from('manual_meeting_rooms').select('id')

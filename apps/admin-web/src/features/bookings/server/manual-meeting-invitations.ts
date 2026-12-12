@@ -45,6 +45,7 @@ export async function manualMeetingInvitations(db: Client, sessionId: string) {
     recipientId: invitation.recipient_id,
     recipientKind: recipientKind(invitation),
     name: (await loadRecipient(db, invitation)).name,
+    selected: invitation.selected,
     status: invitationDeliveryStatus(invitation, invitation.sms_message_id ? textById.get(invitation.sms_message_id) : undefined),
     url: getBookingConfirmationUrl(invitation.token),
   })));

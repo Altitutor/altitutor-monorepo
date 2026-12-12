@@ -43,7 +43,7 @@ import {
   type NotifyRecipient,
 } from "./BookingNotifyMessageScreen";
 import { useSessionDurationMinutes } from "../hooks/useBookingSettings";
-import { manualMeetingQueryKey, useManualMeetingDetails } from '../api/manual-meeting-details';
+import { manualMeetingQueryKey, updateManualMeeting, useManualMeetingDetails } from '../api/manual-meeting-details';
 import { ManualMeetingInvitations } from './ManualMeetingInvitations';
 
 export type PlannedTrial = {
@@ -481,6 +481,12 @@ export function ManualMeetingModal(props: ManualMeetingModalProps) {
                   successMessage={`${title} booked successfully`}
                   recipients={recipients.filter((person) => invitations?.some((invitation) => invitation.recipientId === person.id && invitation.recipientKind === person.type))}
                   draftForRecipient={draftForRecipient}
+                  onBeforeSend={async (recipient, body) => {
+                    const invitation = invitations?.find((row) => row.recipientId === recipient.id && row.recipientKind === recipient.type);
+                    if (invitation && body.includes(invitation.url)) {
+                      await updateManualMeeting(createdId, { action: 'select', invitationId: invitation.id });
+                    }
+                  }}
                 />
               )}
             </div>

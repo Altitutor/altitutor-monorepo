@@ -345,9 +345,9 @@ serveWithSentry("send-message", async (req: Request, sentry) => {
         .eq("id", messageId)
         .eq("status", "SCHEDULED")
         .lte("scheduled_at", now)
-        .select("id");
+        .select("status");
       if (error) throw error;
-      if (!claimed?.length) return Response.json({ success: true, queued: true }, {
+      if (claimed?.[0]?.status !== "SENDING") return Response.json({ success: true, queued: !claimed?.length }, {
         headers: cors,
       });
       canMarkFailed = true;

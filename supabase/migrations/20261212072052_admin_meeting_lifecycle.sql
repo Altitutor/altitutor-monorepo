@@ -5,7 +5,7 @@ CREATE TYPE public.manual_meeting_confirmation AS ENUM ('admin', 'guest_link');
 CREATE TABLE public.manual_meetings (
   session_id uuid PRIMARY KEY REFERENCES public.sessions(id) ON DELETE CASCADE,
   format public.manual_meeting_format NOT NULL DEFAULT 'in_person',
-  include_linked_parents boolean NOT NULL DEFAULT false,
+  selected_linked_parents uuid[] NOT NULL DEFAULT '{}',
   confirmation public.manual_meeting_confirmation,
   confirmed_at timestamptz,
   cancelled_at timestamptz,
@@ -20,6 +20,7 @@ CREATE TABLE public.manual_meeting_invitations (
   recipient_id uuid NOT NULL,
   token text NOT NULL UNIQUE DEFAULT ('m_' || translate(rtrim(encode(extensions.gen_random_bytes(32), 'base64'), '='), '+/', '-_')),
   revoked_at timestamptz,
+  selected boolean NOT NULL DEFAULT true,
   delivery_status text NOT NULL DEFAULT 'pending' CHECK (delivery_status IN ('pending', 'sending', 'sent', 'failed', 'missing_contact')),
   delivery_revision uuid NOT NULL DEFAULT gen_random_uuid(),
   delivery_lease_until timestamptz,
@@ -29,6 +30,9 @@ CREATE TABLE public.manual_meeting_invitations (
 CREATE INDEX manual_meeting_invitation_session ON public.manual_meeting_invitations(session_id);
 CREATE UNIQUE INDEX manual_meeting_invitation_active_recipient
   ON public.manual_meeting_invitations(session_id, recipient_kind, recipient_id) WHERE revoked_at IS NULL;
+
+-- Keep the dispatch guard even if the invitation or meeting is later deleted.
+ALTER TABLE public.messages ADD COLUMN manual_meeting_invitation_id uuid;
 
 CREATE TABLE public.manual_meeting_visits (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -99,26 +103,29 @@ LANGUAGE sql SET search_path = '' AS $$
 $$;
 
 CREATE FUNCTION public.manual_meeting_recipients(p_session_id uuid)
-RETURNS TABLE (kind text, id uuid)
+RETURNS TABLE (kind text, id uuid, automatic boolean)
 LANGUAGE sql STABLE SET search_path = '' AS $$
-  SELECT 'student', ss.student_id FROM public.sessions_students ss
+  SELECT r.kind, r.id, bool_or(r.automatic) FROM (
+  SELECT 'student' AS kind, ss.student_id AS id, true AS automatic FROM public.sessions_students ss
     JOIN public.students s ON s.id = ss.student_id AND s.deleted_at IS NULL
     WHERE ss.session_id = p_session_id AND NOT ss.planned_absence
-  UNION
-  SELECT 'parent', sp.parent_id FROM public.sessions_parents sp
+  UNION ALL
+  SELECT 'parent', sp.parent_id, true FROM public.sessions_parents sp
     JOIN public.parents p ON p.id = sp.parent_id AND p.deleted_at IS NULL
     WHERE sp.session_id = p_session_id
-  UNION
-  SELECT 'parent', p.id FROM public.manual_meetings m
+  UNION ALL
+  SELECT 'parent', p.id, p.id = ANY(m.selected_linked_parents) FROM public.manual_meetings m
+    JOIN public.sessions session ON session.id = m.session_id AND session.type IN ('TRIAL_SESSION', 'SUBSIDY_INTERVIEW')
     JOIN public.sessions_students ss ON ss.session_id = m.session_id AND NOT ss.planned_absence
     JOIN public.students s ON s.id = ss.student_id AND s.deleted_at IS NULL
     JOIN public.parents_students ps ON ps.student_id = s.id
     JOIN public.parents p ON p.id = ps.parent_id AND p.deleted_at IS NULL
-    WHERE m.session_id = p_session_id AND m.include_linked_parents
-  UNION
-  SELECT 'staff', ss.staff_id FROM public.sessions_staff ss
+    WHERE m.session_id = p_session_id AND (m.format = 'in_person' OR p.id = ANY(m.selected_linked_parents))
+  UNION ALL
+  SELECT 'staff', ss.staff_id, true FROM public.sessions_staff ss
     JOIN public.staff s ON s.id = ss.staff_id AND s.deleted_at IS NULL
-    WHERE ss.session_id = p_session_id AND NOT ss.planned_absence;
+    WHERE ss.session_id = p_session_id AND NOT ss.planned_absence
+  ) r GROUP BY r.kind, r.id;
 $$;
 
 CREATE FUNCTION private.sync_manual_meeting_invitations(p_session_id uuid, p_updated boolean DEFAULT false)
@@ -130,11 +137,15 @@ BEGIN
   SELECT s.status = 'ACTIVE' AND m.completed_at IS NULL INTO v_active
   FROM public.sessions s JOIN public.manual_meetings m ON m.session_id = s.id
   WHERE s.id = p_session_id AND s.calendar_tombstone_until IS NULL AND s.deleted_at IS NULL;
+  UPDATE public.manual_meetings m SET selected_linked_parents = ARRAY(
+    SELECT p.id FROM unnest(m.selected_linked_parents) p(id)
+    WHERE EXISTS (SELECT 1 FROM public.manual_meeting_recipients(p_session_id) r WHERE r.kind = 'parent' AND r.id = p.id)
+  ) WHERE m.session_id = p_session_id AND cardinality(m.selected_linked_parents) > 0;
   UPDATE public.manual_meeting_invitations i SET revoked_at = now()
   WHERE i.session_id = p_session_id AND i.revoked_at IS NULL
     AND (v_active IS NOT TRUE OR NOT EXISTS (
       SELECT 1 FROM public.manual_meeting_recipients(p_session_id) r
-      WHERE (r.kind, r.id) = (i.recipient_kind, i.recipient_id)
+      WHERE (r.kind, r.id) = (i.recipient_kind, i.recipient_id) AND (NOT i.selected OR r.automatic)
     ));
   GET DIAGNOSTICS v_revoked = ROW_COUNT;
   IF v_revoked > 0 OR v_active IS NOT TRUE OR p_updated THEN
@@ -146,9 +157,10 @@ BEGIN
       delivery_lease_until = NULL, update_notice = true
     WHERE session_id = p_session_id AND revoked_at IS NULL;
   END IF;
-  INSERT INTO public.manual_meeting_invitations(session_id, recipient_kind, recipient_id, update_notice)
-  SELECT p_session_id, r.kind, r.id, p_updated FROM public.manual_meeting_recipients(p_session_id) r
-  ON CONFLICT (session_id, recipient_kind, recipient_id) WHERE revoked_at IS NULL DO NOTHING;
+  INSERT INTO public.manual_meeting_invitations AS i(session_id, recipient_kind, recipient_id, update_notice, selected)
+  SELECT p_session_id, r.kind, r.id, p_updated, r.automatic FROM public.manual_meeting_recipients(p_session_id) r
+  ON CONFLICT (session_id, recipient_kind, recipient_id) WHERE revoked_at IS NULL
+  DO UPDATE SET selected = EXCLUDED.selected WHERE i.selected IS DISTINCT FROM EXCLUDED.selected;
 END;
 $$;
 
@@ -253,8 +265,7 @@ BEGIN
   v_id := public.create_admin_meeting(p_type, p_start_at, p_end_at, p_student_ids, p_parent_ids,
     p_staff_ids, p_subject_id, p_original_session_id, p_receiver_staff_ids);
   IF p_original_session_id IS NULL THEN
-    INSERT INTO public.manual_meetings (session_id, format, include_linked_parents)
-    VALUES (v_id, p_format, p_format = 'in_person' AND p_type IN ('TRIAL_SESSION', 'SUBSIDY_INTERVIEW'));
+    INSERT INTO public.manual_meetings (session_id, format) VALUES (v_id, p_format);
   ELSE
     -- Refresh invitations after reconciling all assignments. Roster-only writes
     -- through other commands reconcile after commit, avoiding child → parent locks.
@@ -318,7 +329,7 @@ BEGIN
     OR v_meeting.completed_at IS NOT NULL OR NOT EXISTS (
       SELECT 1 FROM public.manual_meeting_invitations i
       JOIN public.manual_meeting_recipients(v_session.id) r ON (r.kind, r.id) = (i.recipient_kind, i.recipient_id)
-      WHERE i.id = v_invitation.id AND i.revoked_at IS NULL
+      WHERE i.id = v_invitation.id AND i.revoked_at IS NULL AND i.selected AND r.automatic
     ) THEN RETURN NULL;
   END IF;
 
@@ -436,7 +447,7 @@ BEGIN
       AND EXISTS (
         SELECT 1 FROM public.manual_meeting_invitations i
         JOIN public.manual_meeting_recipients(p_session_id) r ON (r.kind, r.id) = (i.recipient_kind, i.recipient_id)
-        WHERE i.id = invitation_id AND i.revoked_at IS NULL
+        WHERE i.id = invitation_id AND i.revoked_at IS NULL AND i.selected AND r.automatic
       );
     IF NOT FOUND THEN RETURN NULL; END IF;
   END IF;
@@ -451,17 +462,58 @@ $$;
 CREATE FUNCTION public.claim_manual_meeting_invitations(p_session_id uuid, p_retry_id uuid DEFAULT NULL)
 RETURNS SETOF public.manual_meeting_invitations LANGUAGE sql SECURITY INVOKER SET search_path = '' AS $$
   WITH targets AS (
-    SELECT id FROM public.manual_meeting_invitations
-    WHERE session_id = p_session_id AND revoked_at IS NULL
-      AND (((p_retry_id IS NULL OR id = p_retry_id) AND delivery_status = 'pending')
-        OR (id = p_retry_id AND (delivery_status IN ('failed', 'missing_contact') OR EXISTS (
+    SELECT i.id FROM public.manual_meeting_invitations i
+    JOIN public.manual_meeting_recipients(p_session_id) r ON (r.kind, r.id) = (i.recipient_kind, i.recipient_id)
+    WHERE session_id = p_session_id AND revoked_at IS NULL AND i.selected AND r.automatic
+      AND (((p_retry_id IS NULL OR i.id = p_retry_id) AND delivery_status = 'pending')
+        OR (i.id = p_retry_id AND (delivery_status IN ('failed', 'missing_contact') OR EXISTS (
           SELECT 1 FROM public.messages m WHERE m.id = sms_message_id AND m.status IN ('FAILED', 'UNDELIVERED', 'CANCELED')
         )))
-        OR ((p_retry_id IS NULL OR id = p_retry_id) AND delivery_status = 'sending' AND delivery_lease_until <= now()))
-    ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 12
+        OR ((p_retry_id IS NULL OR i.id = p_retry_id) AND delivery_status = 'sending' AND delivery_lease_until <= now()))
+    ORDER BY i.id FOR UPDATE OF i SKIP LOCKED LIMIT 12
   )
   UPDATE public.manual_meeting_invitations i SET delivery_status = 'sending', delivery_lease_until = now() + interval '2 minutes'
   FROM targets WHERE i.id = targets.id RETURNING i.*;
+$$;
+
+CREATE FUNCTION public.select_manual_meeting_invitation(p_session_id uuid, p_invitation_id uuid)
+RETURNS boolean LANGUAGE plpgsql SECURITY INVOKER SET search_path = '' AS $$
+DECLARE v_recipient record;
+BEGIN
+  PERFORM 1 FROM public.sessions WHERE id = p_session_id AND status = 'ACTIVE'
+    AND calendar_tombstone_until IS NULL AND deleted_at IS NULL FOR NO KEY UPDATE;
+  IF NOT FOUND THEN RETURN false; END IF;
+  SELECT r.* INTO v_recipient FROM public.manual_meeting_invitations i
+  JOIN public.manual_meetings m ON m.session_id = i.session_id AND m.completed_at IS NULL
+  JOIN public.manual_meeting_recipients(p_session_id) r ON (r.kind, r.id) = (i.recipient_kind, i.recipient_id)
+  WHERE i.id = p_invitation_id AND i.session_id = p_session_id AND i.revoked_at IS NULL;
+  IF NOT FOUND THEN RETURN false; END IF;
+  IF NOT v_recipient.automatic THEN
+    UPDATE public.manual_meetings SET selected_linked_parents = array_append(selected_linked_parents, v_recipient.id)
+    WHERE session_id = p_session_id;
+  END IF;
+  UPDATE public.manual_meeting_invitations SET selected = true WHERE id = p_invitation_id AND NOT selected;
+  RETURN true;
+END;
+$$;
+
+-- A direct roster write can commit without its browser follow-up. Use active
+-- room rows as durable reconciliation work and always take the Session first.
+CREATE FUNCTION public.reconcile_manual_meeting_rooms() RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE v_session_id uuid;
+BEGIN
+  FOR v_session_id IN
+    SELECT s.id FROM public.sessions s JOIN public.manual_meeting_rooms room ON room.session_id = s.id
+    WHERE room.retired_at IS NULL AND EXISTS (
+      SELECT 1 FROM public.manual_meeting_invitations i WHERE i.session_id = s.id AND i.revoked_at IS NULL AND i.selected
+      AND NOT EXISTS (SELECT 1 FROM public.manual_meeting_recipients(s.id) r
+        WHERE (r.kind, r.id) = (i.recipient_kind, i.recipient_id) AND r.automatic)
+    ) ORDER BY s.id FOR NO KEY UPDATE OF s SKIP LOCKED LIMIT 12
+  LOOP
+    PERFORM private.sync_manual_meeting_invitations(v_session_id);
+  END LOOP;
+END;
 $$;
 
 CREATE FUNCTION public.queue_manual_meeting_text(
@@ -472,11 +524,11 @@ DECLARE
   v_message_id uuid;
 BEGIN
   SELECT * INTO v_invitation FROM public.manual_meeting_invitations
-  WHERE id = p_invitation_id AND delivery_revision = p_revision AND revoked_at IS NULL AND delivery_status = 'sending'
+  WHERE id = p_invitation_id AND delivery_revision = p_revision AND revoked_at IS NULL AND selected AND delivery_status = 'sending'
   FOR UPDATE;
   IF NOT FOUND OR NOT EXISTS (
     SELECT 1 FROM public.manual_meeting_recipients(v_invitation.session_id) r
-    WHERE (r.kind, r.id) = (v_invitation.recipient_kind, v_invitation.recipient_id)
+    WHERE (r.kind, r.id) = (v_invitation.recipient_kind, v_invitation.recipient_id) AND r.automatic
   ) THEN RETURN NULL; END IF;
   IF EXISTS (SELECT 1 FROM public.messages WHERE id = v_invitation.sms_message_id AND status NOT IN ('FAILED', 'UNDELIVERED', 'CANCELED')) THEN
     RETURN v_invitation.sms_message_id;
@@ -487,8 +539,8 @@ BEGIN
     WHERE c.id = p_conversation_id AND NOT c.is_group_chat AND c.status IN ('OPEN', 'SNOOZED')
       AND person.phone_e164 = p_phone AND NOT person.is_opted_out AND person.retired_at IS NULL AND sender.provider = 'TWILIO'
   ) THEN RAISE EXCEPTION 'No deliverable text contact'; END IF;
-  INSERT INTO public.messages (conversation_id, direction, body, to_number_e164, status, scheduled_at)
-  VALUES (p_conversation_id, 'OUTBOUND', p_body, p_phone, 'SCHEDULED', now()) RETURNING id INTO v_message_id;
+  INSERT INTO public.messages (conversation_id, direction, body, to_number_e164, status, scheduled_at, manual_meeting_invitation_id)
+  VALUES (p_conversation_id, 'OUTBOUND', p_body, p_phone, 'SCHEDULED', now(), v_invitation.id) RETURNING id INTO v_message_id;
   UPDATE public.manual_meeting_invitations SET sms_message_id = v_message_id WHERE id = v_invitation.id;
   RETURN v_message_id;
 END;
@@ -506,16 +558,43 @@ CREATE TRIGGER cancel_stale_manual_meeting_text BEFORE UPDATE OF revoked_at, del
 FOR EACH ROW WHEN (OLD.sms_message_id IS NOT NULL AND (OLD.revoked_at, OLD.delivery_revision)
   IS DISTINCT FROM (NEW.revoked_at, NEW.delivery_revision)) EXECUTE FUNCTION private.cancel_stale_manual_meeting_text();
 
+CREATE FUNCTION private.guard_manual_meeting_text_dispatch() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM public.manual_meeting_invitations i
+    JOIN public.sessions s ON s.id = i.session_id AND s.status = 'ACTIVE' AND s.deleted_at IS NULL AND s.calendar_tombstone_until IS NULL
+    JOIN public.manual_meetings m ON m.session_id = s.id AND m.completed_at IS NULL
+    JOIN LATERAL public.manual_meeting_recipients(s.id) r ON (r.kind, r.id) = (i.recipient_kind, i.recipient_id)
+    LEFT JOIN public.students student ON r.kind = 'student' AND student.id = r.id
+    LEFT JOIN public.parents parent ON r.kind = 'parent' AND parent.id = r.id
+    LEFT JOIN public.staff staff ON r.kind = 'staff' AND staff.id = r.id
+    WHERE i.id = OLD.manual_meeting_invitation_id AND i.revoked_at IS NULL AND i.selected AND r.automatic AND i.sms_message_id = OLD.id
+      AND btrim(COALESCE(student.phone, parent.phone, staff.phone_number)) = NEW.to_number_e164
+  ) THEN
+    NEW.status := 'CANCELED';
+    NEW.scheduled_dispatch_at := NULL;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER guard_manual_meeting_text_dispatch BEFORE UPDATE OF status ON public.messages
+FOR EACH ROW WHEN (OLD.manual_meeting_invitation_id IS NOT NULL AND OLD.status = 'SCHEDULED' AND NEW.status = 'SENDING')
+EXECUTE FUNCTION private.guard_manual_meeting_text_dispatch();
+
 REVOKE ALL ON FUNCTION public.manual_meeting_host(uuid, uuid, text, uuid, text, uuid) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.claim_manual_meeting_invitations(uuid, uuid) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.queue_manual_meeting_text(uuid, uuid, uuid, text, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.manual_meeting_host(uuid, uuid, text, uuid, text, uuid) TO service_role;
 GRANT EXECUTE ON FUNCTION public.claim_manual_meeting_invitations(uuid, uuid) TO service_role;
 GRANT EXECUTE ON FUNCTION public.queue_manual_meeting_text(uuid, uuid, uuid, text, text) TO service_role;
+REVOKE ALL ON FUNCTION public.select_manual_meeting_invitation(uuid, uuid), public.reconcile_manual_meeting_rooms() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.select_manual_meeting_invitation(uuid, uuid), public.reconcile_manual_meeting_rooms() TO service_role;
 
 REVOKE ALL ON FUNCTION public.manual_meeting_recipients(uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.manual_meeting_recipients(uuid) TO service_role;
 REVOKE ALL ON FUNCTION private.retire_manual_meeting_room(uuid),
   private.sync_manual_meeting_invitations(uuid, boolean), private.on_manual_meeting_change(),
   private.on_manual_meeting_session_change(), private.revoke_retired_manual_meeting_recipient(),
-  private.finish_manual_meeting_from_log(), private.cancel_stale_manual_meeting_text() FROM PUBLIC, anon, authenticated, service_role;
+  private.finish_manual_meeting_from_log(), private.cancel_stale_manual_meeting_text(),
+  private.guard_manual_meeting_text_dispatch() FROM PUBLIC, anon, authenticated, service_role;

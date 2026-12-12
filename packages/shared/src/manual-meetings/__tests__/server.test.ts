@@ -34,7 +34,8 @@ it('reschedules a failed room retirement while processing other retired rooms', 
   });
 
   expect(await retireManualMeetingRooms(client, { closeRoom })).toEqual({ failed: 1, retired: 1 });
-  expect(operations[0]?.url.searchParams.get('order')).toBe('retry_retirement_at.asc,retired_at.asc');
+  expect(operations[0]?.url.pathname).toBe('/rest/v1/rpc/reconcile_manual_meeting_rooms');
+  expect(operations[1]?.url.searchParams.get('order')).toBe('retry_retirement_at.asc,retired_at.asc');
   expect(operations.find(({ method }) => method === 'PATCH')).toEqual(expect.objectContaining({
     url: expect.objectContaining({ search: expect.stringContaining('id=eq.broken') }),
     body: { retry_retirement_at: expect.any(String) },

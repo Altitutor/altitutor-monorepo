@@ -7770,6 +7770,7 @@ export type Database = {
           recipient_id: string
           recipient_kind: string
           revoked_at: string | null
+          selected: boolean
           session_id: string
           sms_message_id: string | null
           token: string
@@ -7783,6 +7784,7 @@ export type Database = {
           recipient_id: string
           recipient_kind: string
           revoked_at?: string | null
+          selected?: boolean
           session_id: string
           sms_message_id?: string | null
           token?: string
@@ -7796,6 +7798,7 @@ export type Database = {
           recipient_id?: string
           recipient_kind?: string
           revoked_at?: string | null
+          selected?: boolean
           session_id?: string
           sms_message_id?: string | null
           token?: string
@@ -7906,7 +7909,7 @@ export type Database = {
             | null
           confirmed_at: string | null
           format: Database["public"]["Enums"]["manual_meeting_format"]
-          include_linked_parents: boolean
+          selected_linked_parents: string[]
           session_id: string
         }
         Insert: {
@@ -7917,7 +7920,7 @@ export type Database = {
             | null
           confirmed_at?: string | null
           format?: Database["public"]["Enums"]["manual_meeting_format"]
-          include_linked_parents?: boolean
+          selected_linked_parents?: string[]
           session_id: string
         }
         Update: {
@@ -7928,7 +7931,7 @@ export type Database = {
             | null
           confirmed_at?: string | null
           format?: Database["public"]["Enums"]["manual_meeting_format"]
-          include_linked_parents?: boolean
+          selected_linked_parents?: string[]
           session_id?: string
         }
         Relationships: [
@@ -8152,6 +8155,7 @@ export type Database = {
           is_announcement: boolean
           is_historical_import: boolean
           is_reaction: boolean
+          manual_meeting_invitation_id: string | null
           message_sid: string | null
           messaging_service_sid: string | null
           onboarding_journey_id: string | null
@@ -8197,6 +8201,7 @@ export type Database = {
           is_announcement?: boolean
           is_historical_import?: boolean
           is_reaction?: boolean
+          manual_meeting_invitation_id?: string | null
           message_sid?: string | null
           messaging_service_sid?: string | null
           onboarding_journey_id?: string | null
@@ -8242,6 +8247,7 @@ export type Database = {
           is_announcement?: boolean
           is_historical_import?: boolean
           is_reaction?: boolean
+          manual_meeting_invitation_id?: string | null
           message_sid?: string | null
           messaging_service_sid?: string | null
           onboarding_journey_id?: string | null
@@ -49291,6 +49297,7 @@ export type Database = {
           recipient_id: string
           recipient_kind: string
           revoked_at: string | null
+          selected: boolean
           session_id: string
           sms_message_id: string | null
           token: string
@@ -51228,6 +51235,7 @@ export type Database = {
       manual_meeting_recipients: {
         Args: { p_session_id: string }
         Returns: {
+          automatic: boolean
           id: string
           kind: string
         }[]
@@ -51489,6 +51497,7 @@ export type Database = {
         }
         Returns: string
       }
+      reconcile_manual_meeting_rooms: { Args: never; Returns: undefined }
       record_admin_reply_promise: {
         Args: { p_promise: Json }
         Returns: undefined
@@ -52107,6 +52116,10 @@ export type Database = {
           p_staff_id?: string
         }
         Returns: Json
+      }
+      select_manual_meeting_invitation: {
+        Args: { p_invitation_id: string; p_session_id: string }
+        Returns: boolean
       }
       service_complete_student_payment_customer: {
         Args: {

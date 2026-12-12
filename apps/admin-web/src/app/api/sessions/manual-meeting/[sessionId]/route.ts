@@ -10,7 +10,7 @@ import { captureApiError } from '@/lib/sentry/capture-api-error';
 type Context = { params: Promise<{ sessionId: string }> };
 const requestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.enum(['confirm', 'cancel', 'restore', 'sync']) }),
-  z.object({ action: z.literal('send'), invitationId: z.uuid() }),
+  z.object({ action: z.enum(['send', 'select']), invitationId: z.uuid() }),
 ]);
 
 function json(body: unknown, status = 200) {
@@ -53,8 +53,13 @@ export async function POST(request: Request, { params }: Context) {
     const access = await manualMeetingAdminAccess();
     if (access.status !== 200) return json({ error: 'Admin access required.' }, access.status);
     const { action } = parsed.data;
-    if (action === 'send') {
-      await deliverManualMeetingInvitations(access.db, sessionId, access.staffId, parsed.data.invitationId);
+    if (action === 'send' || action === 'select') {
+      const { data: selected, error } = await access.db.rpc('select_manual_meeting_invitation', {
+        p_session_id: sessionId, p_invitation_id: parsed.data.invitationId,
+      });
+      if (error) throw error;
+      if (!selected) return json({ error: 'This invitation is unavailable.' }, 409);
+      if (action === 'send') await deliverManualMeetingInvitations(access.db, sessionId, access.staffId, parsed.data.invitationId);
       return json({ success: true });
     }
 

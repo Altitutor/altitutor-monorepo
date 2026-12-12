@@ -6,6 +6,7 @@ export interface ManualMeetingInvitation {
   recipientId: string;
   recipientKind: 'student' | 'parent' | 'staff';
   name: string;
+  selected: boolean;
   status: 'pending' | 'sending' | 'sent' | 'failed' | 'missing_contact' | 'unconfirmed';
   url: string;
 }
@@ -46,7 +47,7 @@ async function post<T>(url: string, body: object, signal?: AbortSignal) {
   return response.json() as Promise<T>;
 }
 
-type MeetingAction = { action: 'confirm' | 'cancel' | 'restore' | 'sync' } | { action: 'send'; invitationId: string };
+type MeetingAction = { action: 'confirm' | 'cancel' | 'restore' | 'sync' } | { action: 'send' | 'select'; invitationId: string };
 export const updateManualMeeting = (sessionId: string, action: MeetingAction) => post(meetingPath(sessionId), action);
 
 type HostAction = { action: 'start' | 'view' } | { action: 'heartbeat' | 'leave'; roomId: string } | { action: 'admit'; roomId: string; visitId: string };

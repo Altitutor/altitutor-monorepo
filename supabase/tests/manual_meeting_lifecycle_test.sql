@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(48);
+SELECT plan(58);
 
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
@@ -130,6 +130,10 @@ UPDATE text_fixture f SET (invitation_id, revision, original_token) = (
   SELECT id, delivery_revision, token FROM public.manual_meeting_invitations WHERE session_id = f.session_id AND recipient_id = f.parent_id
 );
 SELECT ok((SELECT invitation_id IS NOT NULL FROM text_fixture), 'in-person Trial invitations include the existing linked parent contacts');
+SELECT is((SELECT public.manual_meeting_guest(original_token) FROM text_fixture), NULL::jsonb, 'an optional parent invitation stays inactive until it is selected');
+SELECT is((SELECT count(*) FROM text_fixture f CROSS JOIN LATERAL public.claim_manual_meeting_invitations(f.session_id) i
+  WHERE i.recipient_kind = 'parent'), 0::bigint, 'bulk delivery skips optional parents until staff select them');
+SELECT ok((SELECT public.select_manual_meeting_invitation(session_id, invitation_id) FROM text_fixture), 'staff can select the linked parent without adding an attendee');
 WITH people AS (
   SELECT id FROM public.contacts WHERE phone_e164 = '+61400000563' AND parent_id = (SELECT parent_id FROM text_fixture)
 ), sender AS (
@@ -155,6 +159,29 @@ UPDATE text_fixture f SET restored_token = (
   SELECT token FROM public.manual_meeting_invitations WHERE session_id = f.session_id AND recipient_id = f.parent_id AND revoked_at IS NULL
 );
 SELECT is((SELECT public.manual_meeting_guest(restored_token)->>'status' FROM text_fixture), 'booked', 'the restored linked parent receives a fresh active capability');
+
+SET LOCAL ROLE authenticated;
+SELECT public.save_manual_meeting('TRIAL_SESSION', '2020-01-01 00:00Z', '2020-01-01 01:00Z', 'online',
+  ARRAY['10000000-0000-0000-0000-000000000001']::uuid[], '{}', '{}', '{}', NULL, session_id) FROM text_fixture;
+RESET ROLE;
+SELECT is((SELECT public.manual_meeting_guest(restored_token)->>'format' FROM text_fixture), 'online', 'the selected linked parent keeps the active invitation after conversion online');
+SELECT is((SELECT count(*) FROM public.manual_meeting_invitations i JOIN text_fixture f USING (session_id)
+  WHERE i.recipient_kind = 'parent' AND i.revoked_at IS NULL), 1::bigint, 'conversion online revokes the optional invitations staff did not select');
+SET LOCAL ROLE authenticated;
+SELECT public.save_manual_meeting('TRIAL_SESSION', '2020-01-01 00:00Z', '2020-01-01 01:00Z', 'in_person',
+  ARRAY['10000000-0000-0000-0000-000000000001']::uuid[], '{}', '{}', '{}', NULL, session_id) FROM text_fixture;
+RESET ROLE;
+SELECT ok((SELECT count(*) > 0 FROM text_fixture f CROSS JOIN LATERAL public.manual_meeting_recipients(f.session_id) r
+  WHERE r.kind = 'parent' AND NOT r.automatic), 'conversion in person offers the other linked parents again without selecting them');
+
+UPDATE text_fixture f SET (invitation_id, revision) = (
+  SELECT id, delivery_revision FROM public.manual_meeting_invitations WHERE session_id = f.session_id AND recipient_id = f.parent_id AND revoked_at IS NULL
+);
+SELECT count(*) FROM text_fixture f CROSS JOIN LATERAL public.claim_manual_meeting_invitations(f.session_id, f.invitation_id);
+UPDATE text_fixture SET message_id = public.queue_manual_meeting_text(invitation_id, revision, conversation_id, '+61400000563', 'Fictional meeting link');
+UPDATE public.parents SET phone = '+61400010564' WHERE id = (SELECT parent_id FROM text_fixture);
+UPDATE public.messages SET status = 'SENDING' WHERE id = (SELECT message_id FROM text_fixture);
+SELECT is((SELECT m.status FROM public.messages m JOIN text_fixture f ON f.message_id = m.id), 'CANCELED', 'a profile phone change cancels dispatch to the former phone');
 SET LOCAL ROLE authenticated;
 SELECT public.retire_business_record('parent', parent_id) FROM text_fixture;
 RESET ROLE;
@@ -163,6 +190,36 @@ SET LOCAL ROLE authenticated;
 SELECT public.restore_business_record('parent', parent_id) FROM text_fixture;
 RESET ROLE;
 SELECT is((SELECT public.manual_meeting_guest(restored_token) FROM text_fixture), NULL::jsonb, 'parent restoration does not revive the invite');
+
+-- Prepare the current contact for a separate dispatch-vs-removal seam.
+WITH current_contact AS (
+  INSERT INTO public.contacts(contact_type, phone_e164, parent_id)
+  SELECT 'PARENT', '+61400010564', parent_id FROM text_fixture
+  ON CONFLICT (phone_e164) DO UPDATE SET parent_id = EXCLUDED.parent_id, retired_at = NULL
+  RETURNING id
+), channel AS (
+  INSERT INTO public.conversations(contact_id, owned_number_id)
+  SELECT c.id, original.owned_number_id FROM current_contact c CROSS JOIN text_fixture f
+  JOIN public.conversations original ON original.id = f.conversation_id
+  RETURNING id
+)
+UPDATE text_fixture SET conversation_id = (SELECT id FROM channel);
+SET LOCAL ROLE authenticated;
+SELECT public.save_manual_meeting('TRIAL_SESSION', '2020-01-01 00:00Z', '2020-01-01 01:00Z', 'online',
+  ARRAY['10000000-0000-0000-0000-000000000001']::uuid[], '{}', '{}', '{}', NULL, session_id) FROM text_fixture;
+RESET ROLE;
+UPDATE text_fixture f SET (invitation_id, revision) = (
+  SELECT id, delivery_revision FROM public.manual_meeting_invitations WHERE session_id = f.session_id AND recipient_id = f.parent_id AND revoked_at IS NULL
+);
+SELECT count(*) FROM text_fixture f CROSS JOIN LATERAL public.claim_manual_meeting_invitations(f.session_id, f.invitation_id);
+UPDATE text_fixture SET message_id = public.queue_manual_meeting_text(invitation_id, revision, conversation_id, '+61400010564', 'Fictional meeting link');
+SELECT ok((SELECT message_id IS NOT NULL FROM text_fixture), 'the current recipient has a queued text before direct roster removal');
+INSERT INTO public.manual_meeting_rooms(session_id, expires_at) SELECT session_id, now() + interval '1 hour' FROM text_fixture;
+DELETE FROM public.sessions_students WHERE session_id = (SELECT session_id FROM text_fixture);
+UPDATE public.messages SET status = 'SENDING' WHERE id = (SELECT message_id FROM text_fixture);
+SELECT is((SELECT m.status FROM public.messages m JOIN text_fixture f ON f.message_id = m.id), 'CANCELED', 'a direct roster change cancels dispatch without an application callback');
+SELECT public.reconcile_manual_meeting_rooms();
+SELECT ok((SELECT room.retired_at IS NOT NULL FROM public.manual_meeting_rooms room JOIN text_fixture f USING (session_id)), 'room reconciliation durably retires a room after a direct roster change');
 
 SELECT * FROM finish();
 ROLLBACK;

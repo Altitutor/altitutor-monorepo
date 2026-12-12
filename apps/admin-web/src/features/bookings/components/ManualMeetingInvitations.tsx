@@ -37,9 +37,18 @@ export function ManualMeetingInvitations({ sessionId }: { sessionId: string }) {
                 <p className="text-sm font-medium">{invitation.name}</p>
                 <p className="text-xs text-muted-foreground">{statusLabels[invitation.status]}</p>
               </div>
-              <Button variant="ghost" size="sm" onClick={() => window.open(invitation.url, '_blank', 'noopener,noreferrer')}>Open invitation</Button>
+              {invitation.selected && (
+                <Button variant="ghost" size="sm" onClick={() => window.open(invitation.url, '_blank', 'noopener,noreferrer')}>Open invitation</Button>
+              )}
               <Button variant="ghost" size="sm" onClick={() => void navigator.clipboard.writeText(invitation.url)
-                .then(() => toast({ title: 'Invitation copied' }), () => toast({ title: 'Could not copy invitation', variant: 'destructive' }))}>Copy link</Button>
+                .then(async () => {
+                  try {
+                    await updateManualMeeting(sessionId, { action: 'select', invitationId: invitation.id });
+                    toast({ title: 'Invitation copied' });
+                  } catch {
+                    toast({ title: 'Invitation copied. Could not save the recipient.', variant: 'destructive' });
+                  }
+                }, () => toast({ title: 'Could not copy invitation', variant: 'destructive' }))}>Copy link</Button>
               {['pending', 'failed', 'missing_contact'].includes(invitation.status) && (
                 <Button variant="outline" size="sm" disabled={send.isPending} onClick={() => send.mutate(invitation.id)}>
                   {invitation.status === 'pending' ? 'Send invitation' : 'Retry delivery'}
