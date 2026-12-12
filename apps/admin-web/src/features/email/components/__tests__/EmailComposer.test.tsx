@@ -205,7 +205,7 @@ it("autosaves authored spacing and reopens a blank paragraph without adding a ha
   ).toHaveLength(1);
 });
 
-it("inserts a suggested reply above a single signature separator", async () => {
+it.each([false, true])("inserts a suggested reply without removing manual blank lines (manual: %s)", async (manual) => {
   localStorage.clear();
   global.fetch = jest.fn(async () =>
     ({ ok: false, json: async () => ({}) }) as Response,
@@ -216,7 +216,7 @@ it("inserts a suggested reply above a single signature separator", async () => {
         <EmailComposer
           draft={{ ...draft, bodyText: "", draftMode: "reply" }}
           mailbox={mailbox}
-          signature={"Morgan Example\nFictional Tutoring Desk"}
+          signature="Morgan Example"
           quickReplyThread={{
             target: { kind: "email", id: draft.id },
             revision: "v1",
@@ -228,12 +228,19 @@ it("inserts a suggested reply above a single signature separator", async () => {
       </TooltipProvider>
     </QueryClientProvider>,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Use suggested reply" }));
   const editor = screen.getByRole("textbox", { name: "Email body" });
+  if (manual) await editBodyHtml("<p></p><p></p><p></p><p>Morgan Example</p>");
+  const paragraphs = () =>
+    [...editor.querySelectorAll("p")].map((paragraph) => paragraph.textContent);
+  const original = paragraphs();
+  if (manual) expect(original.filter((line) => line === "")).toHaveLength(3);
+  fireEvent.click(screen.getByRole("button", { name: "Use suggested reply" }));
   await waitFor(() =>
-    expect(
-      [...editor.querySelectorAll("p")].map((paragraph) => paragraph.textContent),
-    ).toEqual(["Friday works.", "", "Morgan Example", "Fictional Tutoring Desk"]),
+    expect(paragraphs()).toEqual(
+      manual
+        ? ["Friday works.", ...original]
+        : ["Friday works.", "", "Morgan Example"],
+    ),
   );
 });
 

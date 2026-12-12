@@ -186,8 +186,11 @@ export function EmailComposer({
     if (!suggestedReply || blocked || editedReply.trim()) return;
     const existingHtml =
       content.bodyHtml ?? textHtml(content.bodyText, blankParagraph);
+    const signatureOnlyHtml = signature
+      ? blankParagraph.repeat(2) + signatureHtml(signature, blankParagraph)
+      : "";
     const afterSuggestion =
-      authored && existingHtml.startsWith(blankParagraph)
+      authored && signature && existingHtml === signatureOnlyHtml
         ? existingHtml.slice(blankParagraph.length)
         : existingHtml;
     setEditedReply(suggestedReply);

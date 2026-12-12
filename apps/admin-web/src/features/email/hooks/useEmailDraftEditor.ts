@@ -16,7 +16,7 @@ import {
 } from "../api/attachments";
 import { emailAttachmentKey, type EmailAttachment } from "../api/attachments";
 import { formatAuthoredMail } from "../authored-spacing";
-import { splitProviderHtml, withoutRecoveredHistory } from "../provider-history";
+import { splitProviderHtml } from "../provider-history";
 import {
   blankMailParagraph,
   hardBreakMailParagraph,
@@ -293,7 +293,10 @@ export function useEmailDraftEditor({
     try {
       localStorage.setItem(
         recoveryKey,
-        JSON.stringify({ ...content, authoredBodyOnly: authored && !preserveRecoveredBody }),
+        JSON.stringify({
+          ...content,
+          authoredBodyOnly: authored && !preserveRecoveredBody,
+        }),
       );
     } catch {
       /* Text remains available in this editor. */
@@ -663,6 +666,11 @@ export function useEmailDraftEditor({
   function patch(values: Partial<Content>) {
     startDraft();
     if (values.subject !== undefined) onSubjectChange?.(values.subject);
+    if (
+      values.bodyHtml !== undefined &&
+      values.bodyHtml !== current.current.bodyHtml
+    )
+      setPreserveRecoveredBody(false);
     setContent((all) => ({ ...all, ...values }));
     setDirty(true);
   }
@@ -775,19 +783,18 @@ export function useEmailDraftEditor({
     if (recovery) {
       const { authoredBodyOnly, ...savedContent } = recovery;
       const recovered = draftBody(savedContent.bodyHtml);
-      let bodyHtml = recovered.main ?? undefined;
       if (!providerHistory && recovered.history) setDraftBody(recovered);
-      if (providerHistory && bodyHtml && !authoredBodyOnly && !recovered.history) {
-        const main = withoutRecoveredHistory(bodyHtml, providerHistory);
-        if (main === null) {
-          // The legacy editor did not keep a boundary. Preserve ambiguous text as saved.
-          setDraftBody({ main: bodyHtml, history: "" });
-          setPreserveRecoveredBody(true);
-        } else {
-          bodyHtml = main;
-        }
+      if (
+        providerHistory &&
+        recovered.main &&
+        !authoredBodyOnly &&
+        !recovered.history
+      ) {
+        // The legacy editor did not keep a boundary. Preserve the entire saved body.
+        setDraftBody(recovered);
+        setPreserveRecoveredBody(true);
       }
-      setContent({ ...savedContent, bodyHtml });
+      setContent({ ...savedContent, bodyHtml: recovered.main ?? undefined });
       setRecovery(null);
       setDirty(true);
     }

@@ -194,7 +194,8 @@ it.each(["marked", "flattened"] as const)(
   "does not repeat %s provider history when recovering an older draft",
   async (representation) => {
     const history =
-      '<blockquote type="cite"><p>Previous message</p></blockquote>';
+      '<blockquote type="cite"><p>We can meet nowhere</p></blockquote>';
+    const flattenedBody = "<p>Updated</p><p>We can meet now here</p>";
     const reply: EmailMessage = {
       ...draft,
       draftMode: "reply",
@@ -207,7 +208,7 @@ it.each(["marked", "flattened"] as const)(
         bodyHtml:
           representation === "marked"
             ? reply.bodyHtml
-            : "<p>Updated</p><p>Previous message</p>",
+            : flattenedBody,
         bodyText: "Original",
         to: "parent@example.test",
         cc: "",
@@ -237,10 +238,25 @@ it.each(["marked", "flattened"] as const)(
     await act(async () => {
       expect(await result.current.save()).toBe(true);
     });
-    expect(savedHtml?.split(history)).toEqual([
-      expect.stringMatching(/line-height:\s*24px/),
-      "",
-    ]);
+    if (representation === "marked") {
+      expect(savedHtml?.split(history)).toEqual([
+        expect.stringMatching(/line-height:\s*24px/),
+        "",
+      ]);
+    } else {
+      expect(savedHtml).toBe(flattenedBody);
+      act(() =>
+        result.current.patch({
+          bodyHtml: flattenedBody + "<p></p><p>New text</p>",
+        }),
+      );
+      await act(async () => {
+        expect(await result.current.save()).toBe(true);
+      });
+      expect(savedHtml).toContain("We can meet now here");
+      expect(savedHtml).toContain("&nbsp;");
+      expect(savedHtml).not.toContain(history);
+    }
   },
 );
 

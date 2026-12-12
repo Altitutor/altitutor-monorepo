@@ -15,28 +15,3 @@ export function splitProviderHtml(html: string) {
   history.append(range.extractContents());
   return { main: template.innerHTML, history: history.innerHTML };
 }
-
-/** Legacy editor recovery can contain the quote with its marker flattened. */
-export function withoutRecoveredHistory(html: string, history: string) {
-  const body = document.createElement("template");
-  const quote = document.createElement("template");
-  body.innerHTML = html;
-  quote.innerHTML = history;
-  const plain = (text: string | null) => text?.replace(/\s/g, "") ?? "";
-  const historyText = plain(quote.content.textContent);
-  if (!historyText) return null;
-
-  let tail = "";
-  for (let node = body.content.lastChild; node; node = node.previousSibling) {
-    tail = plain(node.textContent) + tail;
-    if (!historyText.endsWith(tail)) return null;
-    if (tail === historyText) {
-      const range = document.createRange();
-      range.selectNodeContents(body.content);
-      range.setStartBefore(node);
-      range.deleteContents();
-      return body.innerHTML;
-    }
-  }
-  return null;
-}
