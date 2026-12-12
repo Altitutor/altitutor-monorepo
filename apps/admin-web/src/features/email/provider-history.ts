@@ -13,22 +13,20 @@ export function splitProviderHtml(html: string, editingDraft = false) {
   range.selectNodeContents(template.content);
   range.setStartBefore(marker);
   const history = document.createElement("template");
-  const sharedWrappers: Element[] = [];
+  let wrapperDepth = 0;
   if (editingDraft) {
     for (
       let parent = marker.parentElement;
       parent;
       parent = parent.parentElement
     )
-      sharedWrappers.push(parent);
+      wrapperDepth++;
   }
   history.content.append(range.extractContents());
-  // The provider history keeps the original IDs when a draft rejoins the fragments.
-  for (const wrapper of sharedWrappers) wrapper.removeAttribute("id");
   return {
     main: template.innerHTML,
     history: history.innerHTML,
-    wrapperDepth: sharedWrappers.length,
+    wrapperDepth,
   };
 }
 
@@ -58,9 +56,10 @@ export function joinProviderHtml(
       after === suffix.firstChild &&
       sameWrapper(before, after)
     ) {
-      if (after.id && !before.id) before.id = after.id;
       rejoin(before, after, depth - 1);
-      after.remove();
+      // Outlook can update attributes on a stable wrapper between draft saves.
+      while (before.firstChild) after.append(before.firstChild);
+      before.replaceWith(after);
     }
     while (suffix.firstChild) prefix.append(suffix.firstChild);
   }
@@ -70,8 +69,8 @@ export function joinProviderHtml(
 }
 
 function sameWrapper(before: Element, after: Element) {
-  if (before.tagName !== after.tagName || (before.id && before.id !== after.id))
-    return false;
+  if (before.id) return before.id === after.id;
+  if (before.tagName !== after.tagName) return false;
   const names = before.getAttributeNames().filter((name) => name !== "id");
   return (
     names.length ===

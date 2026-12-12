@@ -2,7 +2,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { useEmailDraftEditor } from "../useEmailDraftEditor";
-import type { EmailMessage, MailboxData } from "../../types";
+import { draftContentSchema, type EmailMessage, type MailboxData } from "../../types";
 
 const draft: EmailMessage = {
   id: "provider-draft",
@@ -369,66 +369,28 @@ it("keeps a wrapper around a nested Outlook quote stable across envelope-only sa
   }
 });
 
-it("keeps local text with the newer provider history after a draft conflict", async () => {
-  const oldHistory = '<blockquote type="cite"><p>Old history</p></blockquote>';
-  const newHistory =
-    '<blockquote type="cite"><p>Updated history</p></blockquote>';
-  const reply: EmailMessage = {
-    ...draft,
-    draftMode: "reply",
-    bodyHtml: `<div id="body-wrapper"><p>Original</p>${oldHistory}</div>`,
-  };
-  const commands: Array<{ bodyHtml: string; expectedChangeKey: string }> = [];
-  global.fetch = jest.fn(async (_url, init) => {
-    const { content } = JSON.parse(String(init?.body)) as {
-      content: (typeof commands)[number];
-    };
-    commands.push(content);
-    return {
-      ok: true,
-      json: async () =>
-        commands.length === 1
-          ? {
-              state: "conflict",
-              message: {
-                ...reply,
-                changeKey: "v2",
-                bodyHtml: `<div id="body-wrapper"><p>Edited in Outlook</p>${newHistory}</div>`,
-              },
-            }
-          : { state: "saved", message: { ...reply, changeKey: "v3" } },
-    } as Response;
-  });
-  const { result } = renderHook(
-    () => useEmailDraftEditor({ draft: reply, mailbox, onClose: () => {} }),
-    { wrapper },
-  );
-  act(() => result.current.patch({ subject: "Keep my subject" }));
-  await act(async () => {
-    expect(await result.current.save()).toBe(false);
-  });
-  act(() => result.current.chooseVersion(true));
-  await act(async () => {
-    expect(await result.current.save()).toBe(true);
-  });
-  expect(commands[1].expectedChangeKey).toBe("v2");
-  expect(commands[1].bodyHtml).toContain("Original");
-  expect(commands[1].bodyHtml).not.toContain("Edited in Outlook");
-  expect(commands[1].bodyHtml).toContain(newHistory);
-  expect(commands[1].bodyHtml.match(/id="body-wrapper"/g)).toHaveLength(1);
-  expect(commands[1].bodyHtml).not.toContain(oldHistory);
-});
-
-it("rejoins a near-limit reply under one shared wrapper after a provider conflict", async () => {
+it.each([
+  {
+    label: "unchanged wrapper without an ID",
+    oldAttrs: 'class="shared-mail-wrapper"',
+    newAttrs: 'class="shared-mail-wrapper"',
+  },
+  {
+    label: "changed class and style on the same ID",
+    oldAttrs: 'id="body-wrapper" class="old-wrapper"',
+    newAttrs: 'id="body-wrapper" class="new-wrapper" style="color: red;"',
+  },
+])("keeps local text and the latest history in a near-limit draft with $label", async ({ oldAttrs, newAttrs }) => {
   const oldHistory = '<blockquote type="cite"><p>Old history</p></blockquote>';
   const newHistory = '<blockquote type="cite"><p>New history</p></blockquote>';
-  const wrapped = (prefix: string, history: string) =>
-    `<div class="shared-mail-wrapper"><p>${prefix}</p>${history}</div>`;
-  const localText = "x".repeat(999_990 - wrapped("", oldHistory).length);
+  const wrapped = (attrs: string, prefix: string, history: string) =>
+    `<div ${attrs}><p>${prefix}</p>${history}</div>`;
+  const textLength = 999_990 - wrapped(newAttrs, "", newHistory).length;
+  const localText = "x".repeat(textLength);
   const reply: EmailMessage = {
     ...draft,
     draftMode: "reply",
-    bodyHtml: wrapped(localText, oldHistory),
+    bodyHtml: wrapped(oldAttrs, localText, oldHistory),
   };
   const commands: Array<{ bodyHtml: string; expectedChangeKey: string }> = [];
   global.fetch = jest.fn(async (_url, init) => {
@@ -445,7 +407,7 @@ it("rejoins a near-limit reply under one shared wrapper after a provider conflic
               message: {
                 ...reply,
                 changeKey: "v2",
-                bodyHtml: wrapped("y".repeat(localText.length), newHistory),
+                bodyHtml: wrapped(newAttrs, "y".repeat(textLength), newHistory),
               },
             }
           : { state: "saved", message: { ...reply, changeKey: "v3" } },
@@ -464,7 +426,8 @@ it("rejoins a near-limit reply under one shared wrapper after a provider conflic
     expect(await result.current.save()).toBe(true);
   });
   expect(commands[1]).toMatchObject({ expectedChangeKey: "v2" });
-  expect(commands[1].bodyHtml).toBe(wrapped(localText, newHistory));
+  expect(draftContentSchema.shape.bodyHtml.safeParse(commands[1].bodyHtml).success).toBe(true);
+  expect(commands[1].bodyHtml).toBe(wrapped(newAttrs, localText, newHistory));
 });
 
 it("preserves editable text and blocks a repeat submission after an uncertain send", async () => {
