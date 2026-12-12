@@ -1,3 +1,4 @@
+import { classUndoToastAction } from '@/features/enrollments/utils/classUndoToast';
 import { EntityActionChip } from '@/shared/components/EntityActionChip';
 import { useRegisterRecordActions } from '@/features/command-palette/RecordActionsContext';
 import { classStudentReferenceActions } from '@/features/classes/utils/classReferenceActions';
@@ -166,18 +167,12 @@ export function ClassStudentsTab({
       toast({
         title: 'Enrolment cancelled',
         description: 'The student was removed from the class before it started.',
-        action: undoId ? {
-          label: 'Undo',
-          onClick: () => {
-            void classesApi.undoClassEnrolmentEnd(undoId).then(async () => {
-              await invalidateClassSurfaces(queryClient, classId);
-              onStudentsUpdated?.();
-              toast({ title: 'Cancellation undone' });
-            }).catch((error: unknown) => {
-              toast({ title: 'Could not undo cancellation', description: getErrorMessage(error), variant: 'destructive' });
-            });
-          },
-        } : undefined,
+        action: undoId ? classUndoToastAction(toast, 'Could not undo cancellation', async () => {
+          await classesApi.undoClassEnrolmentEnd(undoId);
+          await invalidateClassSurfaces(queryClient, classId);
+          onStudentsUpdated?.();
+          toast({ title: 'Cancellation undone' });
+        }) : undefined,
       });
       setCancelEnrolmentStudent(null);
     } catch (err) {
@@ -203,19 +198,13 @@ export function ClassStudentsTab({
         id: toastId,
         title: 'Success',
         description: 'Student enrolled successfully.',
-        action: canUndo ? {
-          label: 'Undo',
-          onClick: () => {
-            void classesApi.undoNewScheduledEnrolment(enrolment.id).then(async () => {
-              await invalidateClassSurfaces(queryClient, params.classId);
-              onStudentsUpdated?.();
-              toast({ title: 'Enrolment undone' });
-              reopenReview?.();
-            }).catch((error: unknown) => {
-              toast({ title: 'Could not undo enrolment', description: getErrorMessage(error), variant: 'destructive' });
-            });
-          },
-        } : undefined,
+        action: canUndo ? classUndoToastAction(toast, 'Could not undo enrolment', async () => {
+          await classesApi.undoNewScheduledEnrolment(enrolment.id);
+          await invalidateClassSurfaces(queryClient, params.classId);
+          onStudentsUpdated?.();
+          toast({ title: 'Enrolment undone' });
+          reopenReview?.();
+        }) : undefined,
       });
       return toastId ? () => dismiss(toastId) : undefined;
     } catch (err) {
@@ -278,19 +267,13 @@ export function ClassStudentsTab({
         id: toastId,
         title: 'Success',
         description: 'Student unenrolled successfully.',
-        action: undoId ? {
-          label: 'Undo',
-          onClick: () => {
-            void classesApi.undoClassEnrolmentEnd(undoId).then(async () => {
-              await invalidateClassSurfaces(queryClient, params.classId);
-              onStudentsUpdated?.();
-              toast({ title: 'Unenrolment undone' });
-              reopenReview?.();
-            }).catch((error: unknown) => {
-              toast({ title: 'Could not undo unenrolment', description: getErrorMessage(error), variant: 'destructive' });
-            });
-          },
-        } : undefined,
+        action: undoId ? classUndoToastAction(toast, 'Could not undo unenrolment', async () => {
+          await classesApi.undoClassEnrolmentEnd(undoId);
+          await invalidateClassSurfaces(queryClient, params.classId);
+          onStudentsUpdated?.();
+          toast({ title: 'Unenrolment undone' });
+          reopenReview?.();
+        }) : undefined,
       });
       return toastId ? () => dismiss(toastId) : undefined;
     } catch (err) {

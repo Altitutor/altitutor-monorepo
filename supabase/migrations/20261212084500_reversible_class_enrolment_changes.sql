@@ -63,15 +63,17 @@ BEGIN
   END IF;
   SELECT * INTO enrolment FROM public.classes_students WHERE id = p_enrolment_id;
   IF NOT FOUND THEN RAISE EXCEPTION 'This enrolment can no longer be undone' USING ERRCODE = '22023'; END IF;
-  PERFORM 1 FROM public.students WHERE id = enrolment.student_id FOR NO KEY UPDATE;
-  PERFORM 1 FROM public.classes WHERE id = enrolment.class_id FOR UPDATE;
+  -- Scheduling locks the class before the assignment trigger locks the student.
+  -- A no-key class lock also lets another enrolment take its foreign-key lock.
+  PERFORM 1 FROM public.classes WHERE id = enrolment.class_id FOR NO KEY UPDATE;
+  PERFORM 1 FROM public.students WHERE id = enrolment.student_id FOR UPDATE;
   SELECT * INTO enrolment FROM public.classes_students WHERE id = p_enrolment_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'This enrolment can no longer be undone' USING ERRCODE = '22023'; END IF;
 
   SELECT coalesce(array_agg(a.id), ARRAY[]::uuid[]) INTO assignments FROM (
     SELECT a.id FROM public.sessions_students a JOIN public.sessions s ON s.id = a.session_id
     WHERE a.student_id = enrolment.student_id AND s.class_id = enrolment.class_id
-    ORDER BY a.id FOR UPDATE OF a, s
+    ORDER BY a.id FOR UPDATE OF a, s NOWAIT
   ) a;
   IF private.class_enrolment_can_undo(enrolment, actor, assignments, clock_timestamp()) IS NOT TRUE THEN
     RAISE EXCEPTION 'This enrolment changed or can no longer be undone' USING ERRCODE = '22023';
@@ -86,6 +88,8 @@ BEGIN
     AND metadata->>'classId' = enrolment.class_id::text
     AND created_at = enrolment.created_at AND resolved_at IS NULL;
   PERFORM set_config('app.sessions_student_assignment_source', coalesce(previous_source, ''), true);
+EXCEPTION WHEN lock_not_available THEN
+  RAISE EXCEPTION 'A class session is being edited. Try Undo again.' USING ERRCODE = '55P03';
 END;
 $$;
 
@@ -103,7 +107,8 @@ CREATE INDEX class_end_undo_actor_created_at ON private.class_end_undo (actor_id
 ALTER TABLE private.class_end_undo ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON private.class_end_undo FROM PUBLIC, anon, authenticated;
 
--- Lock the affected sessions before their assignments so the snapshot is stable.
+-- Session edits can hold the session and wait for the student. Check for
+-- conflicting session or assignment locks before running the enrolment command.
 CREATE FUNCTION private.class_end_undo_schedule(p_enrolment public.classes_students, p_end timestamptz)
 RETURNS jsonb LANGUAGE plpgsql SET search_path = '' AS $$
 DECLARE result jsonb;
@@ -114,7 +119,7 @@ BEGIN
     FROM public.sessions s
     WHERE s.class_id = p_enrolment.class_id AND s.start_at >= greatest(p_enrolment.enrolled_at, p_end)
       AND (p_enrolment.unenrolled_at IS NULL OR s.start_at < p_enrolment.unenrolled_at)
-    ORDER BY s.id FOR UPDATE
+    ORDER BY s.id FOR UPDATE NOWAIT
   ) s;
   RETURN result;
 END;
@@ -137,8 +142,8 @@ BEGIN
   IF NOT (SELECT public.is_adminstaff_active()) OR actor IS NULL THEN
     RAISE EXCEPTION 'Active AdminStaff required' USING ERRCODE = '42501';
   END IF;
-  PERFORM 1 FROM public.students WHERE id = p_student_id FOR NO KEY UPDATE;
-  PERFORM 1 FROM public.classes WHERE id = p_class_id FOR UPDATE;
+  PERFORM 1 FROM public.classes WHERE id = p_class_id FOR NO KEY UPDATE;
+  PERFORM 1 FROM public.students WHERE id = p_student_id FOR UPDATE;
   SELECT * INTO before_end FROM public.classes_students
   WHERE student_id = p_student_id AND class_id = p_class_id AND (unenrolled_at IS NULL OR unenrolled_at > now())
   ORDER BY enrolled_at DESC LIMIT 1 FOR UPDATE;
@@ -150,7 +155,7 @@ BEGIN
     SELECT a.* FROM public.sessions_students a
     WHERE a.student_id = p_student_id
       AND a.session_id IN (SELECT (s->>'id')::uuid FROM jsonb_array_elements(schedules) s)
-    ORDER BY a.id FOR UPDATE
+    ORDER BY a.id FOR UPDATE NOWAIT
   ) a;
   eligible := (before_end.unenrolled_at IS NULL OR p_unenrolled_at < before_end.unenrolled_at)
     AND EXISTS (SELECT 1 FROM public.students WHERE id = p_student_id AND status = 'ACTIVE' AND deleted_at IS NULL)
@@ -177,6 +182,8 @@ BEGIN
     VALUES (before_end.id, actor, before_end, after_end, schedules, assignments) RETURNING id INTO undo_id;
   END IF;
   RETURN jsonb_build_object('adjustments', adjustments, 'undo_id', undo_id);
+EXCEPTION WHEN lock_not_available THEN
+  RAISE EXCEPTION 'A class session is being edited. Try unenrolling again.' USING ERRCODE = '55P03';
 END;
 $$;
 
@@ -195,8 +202,8 @@ BEGIN
   IF NOT (SELECT public.is_adminstaff_active()) OR actor IS NULL THEN
     RAISE EXCEPTION 'Active AdminStaff required' USING ERRCODE = '42501';
   END IF;
-  PERFORM 1 FROM public.students WHERE id = p_student_id FOR NO KEY UPDATE;
-  PERFORM 1 FROM public.classes WHERE id = p_class_id FOR UPDATE;
+  PERFORM 1 FROM public.classes WHERE id = p_class_id FOR NO KEY UPDATE;
+  PERFORM 1 FROM public.students WHERE id = p_student_id FOR UPDATE;
   enrolment_id_to_cancel := public.require_scheduled_class_enrolment(p_student_id, p_class_id);
   SELECT * INTO before_cancel FROM public.classes_students WHERE id = enrolment_id_to_cancel;
   schedules := private.class_end_undo_schedule(before_cancel, before_cancel.enrolled_at);
@@ -204,7 +211,7 @@ BEGIN
   INTO assignments, assignment_ids FROM (
     SELECT a.* FROM public.sessions_students a JOIN public.sessions s ON s.id = a.session_id
     WHERE a.student_id = p_student_id AND s.class_id = p_class_id
-    ORDER BY a.id FOR UPDATE OF a
+    ORDER BY a.id FOR UPDATE OF a NOWAIT
   ) a;
   eligible := before_cancel.enrolled_at > clock_timestamp()
     AND NOT private.class_undo_has_side_effects(assignment_ids, clock_timestamp())
@@ -230,6 +237,8 @@ BEGIN
     VALUES (before_cancel.id, actor, before_cancel, schedules, assignments) RETURNING id INTO undo_id;
   END IF;
   RETURN undo_id;
+EXCEPTION WHEN lock_not_available THEN
+  RAISE EXCEPTION 'A class session is being edited. Try cancelling the enrolment again.' USING ERRCODE = '55P03';
 END;
 $$;
 
@@ -251,10 +260,10 @@ BEGIN
   END IF;
   SELECT * INTO receipt FROM private.class_end_undo WHERE id = p_undo_id AND actor_id = actor;
   IF NOT FOUND THEN RAISE EXCEPTION 'This unenrolment can no longer be undone' USING ERRCODE = '22023'; END IF;
-  PERFORM 1 FROM public.students WHERE id = (receipt.before_end).student_id AND deleted_at IS NULL AND status = 'ACTIVE' FOR NO KEY UPDATE;
-  IF NOT FOUND THEN RAISE EXCEPTION 'The student is no longer active' USING ERRCODE = '22023'; END IF;
-  PERFORM 1 FROM public.classes WHERE id = (receipt.before_end).class_id AND status = 'ACTIVE' AND deleted_at IS NULL FOR UPDATE;
+  PERFORM 1 FROM public.classes WHERE id = (receipt.before_end).class_id AND status = 'ACTIVE' AND deleted_at IS NULL FOR NO KEY UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'The class is no longer available' USING ERRCODE = '22023'; END IF;
+  PERFORM 1 FROM public.students WHERE id = (receipt.before_end).student_id AND deleted_at IS NULL AND status = 'ACTIVE' FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'The student is no longer active' USING ERRCODE = '22023'; END IF;
   SELECT * INTO current_enrolment FROM public.classes_students WHERE id = receipt.enrolment_id FOR UPDATE;
   SELECT * INTO receipt FROM private.class_end_undo WHERE id = p_undo_id AND actor_id = actor FOR UPDATE;
   snapshot := receipt.before_end;
@@ -302,6 +311,8 @@ BEGIN
   INSERT INTO public.sessions_students SELECT * FROM jsonb_populate_recordset(NULL::public.sessions_students, receipt.assignments);
   PERFORM set_config('app.sessions_student_assignment_source', coalesce(previous_source, ''), true);
   DELETE FROM private.class_end_undo WHERE id = p_undo_id;
+EXCEPTION WHEN lock_not_available THEN
+  RAISE EXCEPTION 'A class session is being edited. Try Undo again.' USING ERRCODE = '55P03';
 END;
 $$;
 
