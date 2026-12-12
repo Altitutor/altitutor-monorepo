@@ -580,6 +580,17 @@ export function EmailThreadView({
           .map((message) => {
             const collapsed = collapsedEmails.has(message.id);
             const bodyId = `email-body-${message.id}`;
+            const folderRole =
+              mailbox.data!.folders.find((folder) => folder.id === message.folderId)?.role ??
+              message.folderId;
+            const received =
+              folderRole === "inbox" ||
+              (folderRole !== "sentitems" &&
+                Boolean(
+                  message.receivedAt &&
+                  message.sender &&
+                  message.sender.trim().toLowerCase() !== mailboxAddress,
+                ));
             const content = (
               <article
                 data-email-message-id={message.id}
@@ -700,11 +711,7 @@ export function EmailThreadView({
                       <EmailBody
                         html={message.bodyHtml}
                         text={message.bodyText}
-                        openWebLinksInNewTab={Boolean(
-                          message.receivedAt &&
-                          message.sender &&
-                          message.sender.trim().toLowerCase() !== mailboxAddress,
-                        )}
+                        openWebLinksInNewTab={received}
                       />
                       {message.removed && (
                         <p className="mt-2 text-xs text-muted-foreground">
