@@ -5,9 +5,9 @@ jest.mock('@/shared/lib/supabase/client', () => ({ getSupabaseClient: jest.fn() 
 
 function queryResult(data: unknown) {
   const query = Object.assign(Promise.resolve({ data, error: null }), {
-    select: jest.fn(), in: jest.fn(), order: jest.fn(), limit: jest.fn(), abortSignal: jest.fn(),
+    select: jest.fn(), in: jest.fn(), is: jest.fn(), order: jest.fn(), limit: jest.fn(), abortSignal: jest.fn(),
   });
-  for (const method of [query.select, query.in, query.order, query.limit, query.abortSignal]) {
+  for (const method of [query.select, query.in, query.is, query.order, query.limit, query.abortSignal]) {
     method.mockReturnValue(query);
   }
   return query;

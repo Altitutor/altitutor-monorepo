@@ -1,4 +1,5 @@
 import { useRouter } from 'expo-router';
+import { openBrowserAsync } from 'expo-web-browser';
 import { useState } from 'react';
 import { Alert, Linking, Share } from 'react-native';
 
@@ -84,6 +85,11 @@ export default function SettingsScreen() {
         <TappableRow title="My profile" onPress={withHaptic(() => router.push('/settings/profile'))} />
         <TappableRow title="Notification settings" onPress={withHaptic(() => router.push('/settings/notification-settings'))} />
         <TappableRow title="Tutor logs" onPress={withHaptic(() => router.push('/settings/tutor-logs'))} />
+        <TappableRow title="Privacy policy" onPress={withHaptic(() => {
+          void openBrowserAsync('https://altitutor.com/privacy-policy/').catch(() => {
+            Alert.alert('Could not open privacy policy', 'Visit https://altitutor.com/privacy-policy/ in your browser.');
+          });
+        })} />
         <TappableRow title={addingCalendar ? 'Adding schedule…' : 'Add schedule to calendar'} onPress={addingCalendar ? undefined : withHaptic(() => { void addScheduleToCalendar(); })} />
       </Card>
       {error ? <ErrorBlock message={error} /> : null}

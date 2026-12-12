@@ -10,7 +10,7 @@ import {
 } from "@tanstack/react-query";
 import { getSupabaseClient } from "@/shared/lib/supabase/client";
 import { useToast } from "@altitutor/ui";
-import { messagesKeys } from "../api/queryKeys";
+import { isFailureDetailQuery, messagesKeys } from "../api/queryKeys";
 import type { Tables } from "@altitutor/shared";
 import { useChatStore } from "../state/chatStore";
 import { formatContactName } from "../utils/formatContactName";
@@ -125,8 +125,7 @@ function startSubscription(queryClient: QueryClient, notify: Notify) {
               )
             : conversationIds.length > 0;
         }
-        if (family === "sms-resends")
-          return conversationIds.length > 0 || refreshReads;
+        if (isFailureDetailQuery(query.queryKey, messageIds)) return true;
         return [
           "conversations",
           "conversations-by-contact",
@@ -244,6 +243,7 @@ function startSubscription(queryClient: QueryClient, notify: Notify) {
     if (!row.conversation_id) return;
     changed.add(row.conversation_id);
     if (row.id) changedMessages.add(row.id);
+    if (row.resent_from_message_id) changedMessages.add(row.resent_from_message_id);
     if (isInsert && row.id) inserted.set(row.id, row as Message);
     schedule();
   };

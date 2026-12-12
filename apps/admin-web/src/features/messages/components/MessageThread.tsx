@@ -6,7 +6,7 @@ import { matchesActivityFilters, type ActivityFilters } from "@/features/activit
 import { type ReactNode, useEffect, useRef, useMemo, useState, useLayoutEffect, useId } from 'react';
 import { QuickReplyFollowThrough } from "@/features/quick-replies/components/QuickReplyControls";
 import type { FollowThrough } from "@/features/quick-replies/suggestions";
-import { type ThreadMessage, threadMessageHistoryAt, useMessages, useMessagesForContact, useContactHeader, useAvailableSenders } from '../api/queries';
+import { type ThreadMessage, threadMessageHistoryAt, useMessages, useMessagesForContact, useContactHeader } from '../api/queries';
 import { getSupabaseClient } from '@/shared/lib/supabase/client';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { formatMessageDate, formatMessageStatus, formatDaySeparator, isDifferentDay } from '../utils/formatDate';
@@ -25,19 +25,16 @@ import type { IssueTagInsert, IssueWithTags, IssueUpdate } from '@/features/issu
 import { extractMentions } from '@/shared/utils/extractMentions';
 import { cn } from '@/shared/utils';
 import { getTagEntity, resolveTagLabels } from '@/features/issues/utils/mentionLabels';
-import { useCancelScheduledText, useSendMessage } from '../api/mutations';
+import { useCancelScheduledText } from '../api/mutations';
 import { ImessageMessageActions } from '../imessage/ImessageMessageActions';
 import { AutomationRecoveryDialog } from './AutomationRecoveryDialog';
+import { FailedMessageActions } from './FailedMessageActions';
 import {
-  AMBIGUOUS_SMS_RESEND_CONFIRM,
   UNCONFIRMED_SEND_HINT,
   asAppleService,
   asOwnedNumberProvider,
-  defaultPhoneSmsSender,
-  isResendViaSmsSpent,
   messageBubbleClassName,
   outboundStatusClassName,
-  resendViaSmsAvailability,
 } from '../utils/macBridgePresentation';
 import {
   buildReactionsByTargetGuid,
@@ -112,7 +109,6 @@ interface Props {
   onExitSearch?: () => void;
   hideAddIssueHover?: boolean;
   quickReplyFollowThrough?: FollowThrough[];
-  onResentViaSms?: (smsOwnedNumberId: string) => void;
 }
 
 interface AttachmentProps {
@@ -477,7 +473,6 @@ export function MessageThread({
   onSearchTermChange,
   onExitSearch,
   hideAddIssueHover = false,
-  onResentViaSms,
   quickReplyFollowThrough,
 }: Props) {
   const contactMessages = useMessagesForContact(
@@ -496,32 +491,19 @@ export function MessageThread({
   const [activitySearch, setActivitySearch] = useState("");
   const qc = useQueryClient();
   const channelNonce = useId().replace(/:/g, "");
-  const { data: availableSenders = [] } = useAvailableSenders();
-  const sendMessage = useSendMessage();
   const cancelScheduledText = useCancelScheduledText();
-  const smsSender = defaultPhoneSmsSender(availableSenders);
   const isGroupThread = Boolean(conversationId) && !contactId;
   const [activeEnquiryMessage, setActiveEnquiryMessage] = useState<string>();
   const [recoveryMessageId, setRecoveryMessageId] = useState<string | null>(null);
-  const threadItems = data?.pages.flatMap((page) => page.items) ?? [];
-  const resendSourceIds = threadItems
-    .filter(
-      (message) =>
-        message.status === "FAILED" || message.status === "AMBIGUOUS",
-    )
-    .map((message) => message.id);
-  const resendSourceKey = [...resendSourceIds].sort().join(",");
-  const { data: linkedSmsResends = [] } = useQuery({
-    queryKey: ["messages", "sms-resends", contactId, resendSourceKey],
-    enabled: Boolean(contactId) && resendSourceIds.length > 0,
-    queryFn: async () => {
-      const supabase = getSupabaseClient();
-      const { data: rows, error } = await supabase
-        .from("messages")
-        .select("resent_from_message_id, status")
-        .in("resent_from_message_id", resendSourceIds);
+  const { data: retainedMessage } = useQuery({
+    queryKey: messagesKeys.retainedMessage(targetMessageId),
+    enabled: Boolean(targetMessageId),
+    queryFn: async ({ signal }) => {
+      const { data, error } = await getSupabaseClient().from('messages')
+        .select('id, body, status, hidden_from_thread_at, message_attachments(*)')
+        .eq('id', targetMessageId!).not('hidden_from_thread_at', 'is', null).abortSignal(signal).maybeSingle();
       if (error) throw error;
-      return rows ?? [];
+      return data;
     },
   });
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -975,25 +957,18 @@ export function MessageThread({
     }
   };
 
-  const handleResendViaSms = async (
-    messageId: string,
-    body: string,
-    requireConfirm: boolean,
-  ) => {
-    if (!contactId || !smsSender) return;
-    if (requireConfirm && !window.confirm(AMBIGUOUS_SMS_RESEND_CONFIRM)) return;
-    await sendMessage.mutateAsync({
-      contactId,
-      body,
-      selectedSenderId: smsSender.id,
-      resentFromMessageId: messageId,
-    });
-    onResentViaSms?.(smsSender.id);
-    void qc.invalidateQueries({ queryKey: ["messages", "sms-resends"] });
-  };
-
   return (
     <div className="flex flex-col flex-1 min-h-0 h-full">
+      {retainedMessage && (
+        <aside aria-label="Retained message" className="space-y-2 border-b bg-muted/40 p-3 text-sm">
+          <p className="font-medium">Message removed from the thread</p>
+          <p className="whitespace-pre-wrap break-words">{retainedMessage.body}</p>
+          {retainedMessage.message_attachments.map((attachment) => (
+            <MessageAttachment key={attachment.id} attachment={attachment} direction="OUTBOUND" />
+          ))}
+          <p className="text-xs text-muted-foreground">{formatMessageStatus(retainedMessage.status)} · Removed {formatMessageDate(retainedMessage.hidden_from_thread_at ?? '')}</p>
+        </aside>
+      )}
       {activityMessageType && (
         <ActivityFeedToolbar
           kind="messages"
@@ -1080,6 +1055,8 @@ export function MessageThread({
                 .trim() || "";
             const isMacBridge =
               asOwnedNumberProvider(m.sender?.provider) === "IMESSAGE";
+            const canReviewSmsFallback = m.status === "AMBIGUOUS" && isMacBridge && !isGroupThread
+              && !m.resent_from_message_id && !m.staff_retry_provider && !m.is_announcement;
             const isSystemAuthor =
               direction === "OUTBOUND" &&
               Boolean(m.sender) &&
@@ -1161,13 +1138,9 @@ export function MessageThread({
                           className="text-[9px] px-1.5 py-0 max-w-full break-all"
                         >
                           From:{" "}
-                          {m.sender.sender_type === "ALPHANUMERIC"
-                            ? m.sender.alphanumeric_sender_id ||
-                              m.sender.label ||
-                              "Unknown"
-                            : m.sender.phone_e164 ||
-                              m.sender.label ||
-                              "Unknown"}
+                          {m.staff_retry_sender_address || (m.sender.sender_type === "ALPHANUMERIC"
+                            ? m.sender.alphanumeric_sender_id || m.sender.label || "Unknown"
+                            : m.sender.phone_e164 || m.sender.label || "Unknown")}
                         </Badge>
                       </div>
                     )}
@@ -1291,60 +1264,19 @@ export function MessageThread({
                         )}
                         {direction === "OUTBOUND" && m.status && m.status !== "SCHEDULED" && (
                           <span
-                            className={outboundStatusClassName(
-                              m.status,
-                              asOwnedNumberProvider(m.sender?.provider) ===
-                                "IMESSAGE",
-                            )}
+                            className={outboundStatusClassName(m.status, isMacBridge)}
                             title={
                               m.status === "AMBIGUOUS"
-                                ? UNCONFIRMED_SEND_HINT
+                                ? (canReviewSmsFallback ? UNCONFIRMED_SEND_HINT : "The provider did not confirm this send. Reconcile delivery before retrying.")
                                 : undefined
                             }
                           >
                             • {formatMessageStatus(m.status)}
                           </span>
                         )}
-                        {(() => {
-                          const resend = resendViaSmsAvailability({
-                            direction,
-                            status: m.status,
-                            body: cleanedBody,
-                            provider: asOwnedNumberProvider(m.sender?.provider),
-                            isGroup: isGroupThread,
-                            spent: isResendViaSmsSpent(m.id, linkedSmsResends),
-                          });
-                          if (resend === "hidden") return null;
-                          if (resend === "spent") {
-                            return (
-                              <span className="text-[10px] text-muted-foreground">
-                                Resent via SMS
-                              </span>
-                            );
-                          }
-                          const disabled =
-                            resend === "unavailable" ||
-                            !smsSender ||
-                            sendMessage.isPending;
-                          return (
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              className="h-6 px-1.5 text-[10px]"
-                              disabled={disabled}
-                              onClick={() =>
-                                void handleResendViaSms(
-                                  m.id,
-                                  cleanedBody,
-                                  resend === "confirm",
-                                )
-                              }
-                            >
-                              Resend via SMS
-                            </Button>
-                          );
-                        })()}
+                        {direction === "OUTBOUND" && !m.is_reaction && (
+                          m.status === "FAILED" || m.status === "UNDELIVERED" || canReviewSmsFallback
+                        ) && <FailedMessageActions key={m.id} messageId={m.id} />}
                         {direction === 'OUTBOUND' && m.error_code === 21211 && !m.created_by_staff_id &&
                           (m.status === 'FAILED' || m.status === 'UNDELIVERED') && (
                           <Button type="button" variant="ghost" size="sm" className="h-6 px-1.5 text-[10px]"

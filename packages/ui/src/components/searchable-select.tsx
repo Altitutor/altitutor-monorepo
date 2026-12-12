@@ -34,15 +34,13 @@ export function clearOptionMatchesSearch(clearLabel: string, search: string): bo
   return clearLabel.toLowerCase().includes(query);
 }
 
-export interface SearchableSelectProps<T> {
+interface SearchableSelectCommonProps<T> {
   /** Items to display in the list (ignored when groups is provided) */
   items: T[];
   /** Grouped items - when provided, renders multiple CommandGroups with headings */
   groups?: SearchableSelectGroup<T>[];
   /** Currently selected item (null for none) */
   value: T | null;
-  /** Called when selection changes */
-  onValueChange: (value: T | null) => void;
   /** Get display label for an item */
   getItemLabel: (item: T) => string;
   /** Get unique id for an item (for comparison) */
@@ -103,6 +101,12 @@ export interface SearchableSelectProps<T> {
   forceLight?: boolean;
 }
 
+export type SearchableSelectProps<T> = SearchableSelectCommonProps<T> & (
+  | { awaitSelection?: false; onValueChange: (value: T | null) => void }
+  /** Disable selection while saving and close only on success. */
+  | { awaitSelection: true; onValueChange: (value: T | null) => Promise<boolean> }
+);
+
 /**
  * A searchable dropdown/combobox using the Command (cmdk) pattern.
  * Matches the UI of the tutor-web "Add to sets" dropdown.
@@ -116,6 +120,7 @@ export function SearchableSelect<T>({
   groups,
   value,
   onValueChange,
+  awaitSelection = false,
   getItemLabel,
   getItemId,
   getItemValue,
@@ -239,13 +244,19 @@ export function SearchableSelect<T>({
 
   const handleSelect = React.useCallback(async (item: T | null) => {
     if (selecting || collectionPicker?.busy || (item && getItemDisabled?.(item))) return;
-    if (collectionPicker?.select) {
+    if (collectionPicker?.select || awaitSelection) {
       setSelecting(true);
-      try { if (!await collectionPicker.select(item ? getItemId(item) : null)) return; }
-      finally { setSelecting(false); }
+      try {
+        const saved = collectionPicker?.select
+          ? await collectionPicker.select(item ? getItemId(item) : null)
+          : await onValueChange(item);
+        if (!saved) return;
+      } finally {
+        setSelecting(false);
+      }
     } else onValueChange(item);
     setOpen(false); setSearch(""); onSearchChangeRef.current?.("");
-  }, [onValueChange, setOpen, collectionPicker, getItemId, getItemDisabled, selecting]);
+  }, [awaitSelection, onValueChange, setOpen, collectionPicker, getItemId, getItemDisabled, selecting]);
   const shortcutField = collectionPicker?.field ?? triggerRef.current?.closest('[data-shortcut-field]')?.getAttribute('data-shortcut-field');
   const numericShortcuts = keyboardEnabled && Boolean(shortcutField) && !selecting && !collectionPicker?.busy;
   const flatItems = groups?.flatMap(group => group.items) ?? items;
