@@ -7814,6 +7814,7 @@ export type Database = {
           expires_at: string
           id: string
           retired_at: string | null
+          retry_retirement_at: string
           session_id: string
           url: string | null
         }
@@ -7822,6 +7823,7 @@ export type Database = {
           expires_at: string
           id?: string
           retired_at?: string | null
+          retry_retirement_at?: string
           session_id: string
           url?: string | null
         }
@@ -7830,6 +7832,7 @@ export type Database = {
           expires_at?: string
           id?: string
           retired_at?: string | null
+          retry_retirement_at?: string
           session_id?: string
           url?: string | null
         }

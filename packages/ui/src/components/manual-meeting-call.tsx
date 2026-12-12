@@ -22,14 +22,18 @@ export function ManualMeetingCall({ ticket, onPresenceChange, onLeave }: {
     if (!node) return;
     let disposed = false;
     let frame: DailyCall | undefined;
-    const joined = () => listeners.current.onPresenceChange?.(true);
+    const joined = () => { if (!disposed) listeners.current.onPresenceChange?.(true); };
     const left = () => {
-      listeners.current.onPresenceChange?.(false);
-      listeners.current.onLeave();
+      if (!disposed) {
+        listeners.current.onPresenceChange?.(false);
+        listeners.current.onLeave();
+      }
     };
     const failed = () => {
-      listeners.current.onPresenceChange?.(false);
-      if (!disposed) setError(true);
+      if (!disposed) {
+        listeners.current.onPresenceChange?.(false);
+        setError(true);
+      }
     };
     void (async () => {
       const { default: Daily } = await import('@daily-co/daily-js');
@@ -51,7 +55,7 @@ export function ManualMeetingCall({ ticket, onPresenceChange, onLeave }: {
   }, [ticket]);
 
   return (
-    <section aria-label="Private online meeting" className="space-y-3">
+    <section aria-label="Private online meeting" data-sentry-block className="space-y-3">
       {error && <p role="alert">Could not connect to the room. Leave the call and try again.</p>}
       <div ref={container} className="h-[min(56vh,32rem)] min-h-64 overflow-hidden rounded-lg bg-muted" />
       <Button type="button" variant="outline" onClick={onLeave}>Leave call</Button>

@@ -47,12 +47,13 @@ CREATE TABLE public.manual_meeting_rooms (
   url text,
   created_at timestamptz NOT NULL DEFAULT now(),
   expires_at timestamptz NOT NULL,
-  retired_at timestamptz
+  retired_at timestamptz,
+  retry_retirement_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX manual_meeting_current_room
   ON public.manual_meeting_rooms(session_id) WHERE retired_at IS NULL;
 CREATE INDEX manual_meeting_retired_rooms
-  ON public.manual_meeting_rooms(retired_at) WHERE retired_at IS NOT NULL;
+  ON public.manual_meeting_rooms(retry_retirement_at, retired_at) WHERE retired_at IS NOT NULL;
 
 CREATE TABLE public.manual_meeting_hosts (
   room_id uuid NOT NULL REFERENCES public.manual_meeting_rooms(id) ON DELETE CASCADE,
@@ -74,9 +75,23 @@ GRANT ALL ON public.manual_meetings, public.manual_meeting_invitations, public.m
 CREATE POLICY admin_manual_meeting_access ON public.manual_meetings TO authenticated
   USING ((SELECT public.is_adminstaff_active())) WITH CHECK ((SELECT public.is_adminstaff_active()));
 
+-- Rescheduling and roster triggers serialize on the Session without conflicting
+-- with foreign key/retention key-share locks held by roster and log writes.
+DO $$
+DECLARE v_definition text := pg_get_functiondef(
+  'public.create_admin_meeting(public.session_type,timestamptz,timestamptz,uuid[],uuid[],uuid[],uuid,uuid,uuid[])'::regprocedure
+);
+BEGIN
+  IF strpos(v_definition, 'FOR UPDATE;') = 0 THEN
+    RAISE EXCEPTION 'Expected existing manual meeting Session lock';
+  END IF;
+  EXECUTE replace(v_definition, 'FOR UPDATE;', 'FOR NO KEY UPDATE;');
+END;
+$$;
+
 CREATE FUNCTION private.retire_manual_meeting_room(p_session_id uuid) RETURNS void
 LANGUAGE sql SET search_path = '' AS $$
-  UPDATE public.manual_meeting_rooms SET retired_at = now()
+  UPDATE public.manual_meeting_rooms SET retired_at = now(), retry_retirement_at = now()
   WHERE session_id = p_session_id AND retired_at IS NULL;
   DELETE FROM public.manual_meeting_visits WHERE session_id = p_session_id;
 $$;
@@ -103,7 +118,7 @@ DECLARE
 BEGIN
   SELECT s.status = 'ACTIVE' AND m.completed_at IS NULL INTO v_active
   FROM public.sessions s JOIN public.manual_meetings m ON m.session_id = s.id
-  WHERE s.id = p_session_id AND s.calendar_tombstone_until IS NULL;
+  WHERE s.id = p_session_id AND s.calendar_tombstone_until IS NULL AND s.deleted_at IS NULL;
   UPDATE public.manual_meeting_invitations i SET revoked_at = now()
   WHERE i.session_id = p_session_id AND i.revoked_at IS NULL
     AND (v_active IS NOT TRUE OR NOT EXISTS (
@@ -162,9 +177,9 @@ BEGIN
 END;
 $$;
 CREATE TRIGGER sync_manual_meeting_session
-AFTER UPDATE OF start_at, end_at, status, calendar_tombstone_until ON public.sessions
-FOR EACH ROW WHEN ((OLD.start_at, OLD.end_at, OLD.status, OLD.calendar_tombstone_until)
-  IS DISTINCT FROM (NEW.start_at, NEW.end_at, NEW.status, NEW.calendar_tombstone_until))
+AFTER UPDATE OF start_at, end_at, status, calendar_tombstone_until, deleted_at ON public.sessions
+FOR EACH ROW WHEN ((OLD.start_at, OLD.end_at, OLD.status, OLD.calendar_tombstone_until, OLD.deleted_at)
+  IS DISTINCT FROM (NEW.start_at, NEW.end_at, NEW.status, NEW.calendar_tombstone_until, NEW.deleted_at))
 EXECUTE FUNCTION private.on_manual_meeting_session_change();
 CREATE TRIGGER retire_manual_meeting_on_delete
 BEFORE DELETE ON public.sessions FOR EACH ROW EXECUTE FUNCTION private.on_manual_meeting_session_change();
@@ -174,7 +189,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 DECLARE v_id uuid := COALESCE(NEW.session_id, OLD.session_id);
 BEGIN
   IF EXISTS (SELECT 1 FROM public.manual_meetings WHERE session_id = v_id) THEN
-    PERFORM 1 FROM public.sessions WHERE id = v_id FOR UPDATE;
+    PERFORM 1 FROM public.sessions WHERE id = v_id FOR NO KEY UPDATE;
     PERFORM private.sync_manual_meeting_invitations(v_id);
   END IF;
   IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
@@ -193,8 +208,9 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 DECLARE v_status public.sessions.status%TYPE;
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM public.manual_meetings WHERE session_id = NEW.session_id) THEN RETURN NEW; END IF;
-  SELECT status INTO v_status FROM public.sessions WHERE id = NEW.session_id FOR UPDATE;
-  IF v_status <> 'ACTIVE' THEN RAISE EXCEPTION 'Cannot log an inactive or cancelled session'; END IF;
+  SELECT status INTO v_status FROM public.sessions WHERE id = NEW.session_id
+    AND deleted_at IS NULL AND calendar_tombstone_until IS NULL FOR NO KEY UPDATE;
+  IF v_status IS DISTINCT FROM 'ACTIVE' THEN RAISE EXCEPTION 'Cannot log an inactive or cancelled session'; END IF;
   UPDATE public.manual_meetings SET completed_at = now() WHERE session_id = NEW.session_id AND completed_at IS NULL;
   RETURN NEW;
 END;
@@ -218,7 +234,7 @@ BEGIN
     SELECT m.format INTO v_format FROM public.sessions s
     JOIN public.manual_meetings m ON m.session_id = s.id
     WHERE s.id = p_original_session_id AND s.status = 'ACTIVE' AND s.calendar_tombstone_until IS NULL
-      AND m.completed_at IS NULL FOR UPDATE OF s;
+      AND s.deleted_at IS NULL AND m.completed_at IS NULL FOR NO KEY UPDATE OF s;
     IF NOT FOUND THEN RAISE EXCEPTION 'Meeting is unavailable for editing'; END IF;
   END IF;
   v_id := public.create_admin_meeting(p_type, p_start_at, p_end_at, p_student_ids, p_parent_ids,
@@ -241,7 +257,8 @@ BEGIN
   IF NOT (SELECT public.is_adminstaff_active()) THEN
     RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'Active AdminStaff access required';
   END IF;
-  SELECT status INTO v_status FROM public.sessions WHERE id = p_session_id AND calendar_tombstone_until IS NULL FOR UPDATE;
+  SELECT status INTO v_status FROM public.sessions WHERE id = p_session_id
+    AND calendar_tombstone_until IS NULL AND deleted_at IS NULL FOR NO KEY UPDATE;
   SELECT * INTO v_meeting FROM public.manual_meetings WHERE session_id = p_session_id;
   IF NOT FOUND OR v_status IS NULL THEN RETURN NULL; END IF;
   IF v_meeting.completed_at IS NOT NULL THEN RETURN 'complete'; END IF;
@@ -274,9 +291,9 @@ DECLARE
 BEGIN
   SELECT * INTO v_invitation FROM public.manual_meeting_invitations WHERE token = p_token AND revoked_at IS NULL;
   IF NOT FOUND THEN RETURN NULL; END IF;
-  SELECT * INTO v_session FROM public.sessions WHERE id = v_invitation.session_id FOR UPDATE;
+  SELECT * INTO v_session FROM public.sessions WHERE id = v_invitation.session_id FOR NO KEY UPDATE;
   SELECT * INTO v_meeting FROM public.manual_meetings WHERE session_id = v_session.id;
-  IF NOT FOUND OR v_session.status <> 'ACTIVE' OR v_session.calendar_tombstone_until IS NOT NULL
+  IF NOT FOUND OR v_session.status <> 'ACTIVE' OR v_session.calendar_tombstone_until IS NOT NULL OR v_session.deleted_at IS NOT NULL
     OR v_meeting.completed_at IS NOT NULL OR NOT EXISTS (
       SELECT 1 FROM public.manual_meeting_invitations WHERE id = v_invitation.id AND revoked_at IS NULL
     ) THEN RETURN NULL;
@@ -346,19 +363,20 @@ DECLARE
   v_room public.manual_meeting_rooms%ROWTYPE;
   v_reserved boolean := false;
   v_present boolean;
+  v_duration interval;
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM public.staff WHERE id = p_staff_id AND status = 'ACTIVE' AND role = 'ADMINSTAFF') THEN
     RETURN NULL;
   END IF;
-  PERFORM 1 FROM public.sessions s JOIN public.manual_meetings m ON m.session_id = s.id
+  SELECT s.end_at - s.start_at INTO v_duration FROM public.sessions s JOIN public.manual_meetings m ON m.session_id = s.id
   WHERE s.id = p_session_id AND s.status = 'ACTIVE' AND s.calendar_tombstone_until IS NULL
-    AND m.format = 'online' AND m.completed_at IS NULL FOR UPDATE OF s;
+    AND s.deleted_at IS NULL AND m.format = 'online' AND m.completed_at IS NULL FOR NO KEY UPDATE OF s;
   IF NOT FOUND THEN RETURN NULL; END IF;
   SELECT * INTO v_room FROM public.manual_meeting_rooms WHERE session_id = p_session_id AND retired_at IS NULL;
 
   IF p_action = 'start' THEN
     IF v_room.expires_at <= now() OR (v_room.url IS NULL AND v_room.created_at < now() - interval '30 seconds') THEN
-      UPDATE public.manual_meeting_rooms SET retired_at = now() WHERE id = v_room.id;
+      UPDATE public.manual_meeting_rooms SET retired_at = now(), retry_retirement_at = now() WHERE id = v_room.id;
       UPDATE public.manual_meeting_visits SET admitted_at = NULL WHERE session_id = p_session_id;
       v_room := NULL;
     END IF;
@@ -366,7 +384,9 @@ BEGIN
       IF EXISTS (SELECT 1 FROM public.manual_meeting_rooms WHERE session_id = p_session_id AND retired_at IS NOT NULL AND expires_at > now()) THEN
         RETURN jsonb_build_object('retiring', true);
       END IF;
-      INSERT INTO public.manual_meeting_rooms (session_id, expires_at) VALUES (p_session_id, now() + interval '4 hours')
+      INSERT INTO public.manual_meeting_rooms (session_id, expires_at) VALUES (
+        p_session_id, now() + least(interval '4 hours', greatest(interval '30 minutes', v_duration + interval '20 minutes'))
+      )
       RETURNING * INTO v_room;
       v_reserved := true;
     END IF;
@@ -419,3 +439,8 @@ REVOKE ALL ON FUNCTION public.manual_meeting_host(uuid, uuid, text, uuid, text, 
 REVOKE ALL ON FUNCTION public.claim_manual_meeting_invitations(uuid, uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.manual_meeting_host(uuid, uuid, text, uuid, text, uuid) TO service_role;
 GRANT EXECUTE ON FUNCTION public.claim_manual_meeting_invitations(uuid, uuid) TO service_role;
+
+REVOKE ALL ON FUNCTION private.retire_manual_meeting_room(uuid), private.manual_meeting_recipients(uuid),
+  private.sync_manual_meeting_invitations(uuid, boolean), private.on_manual_meeting_change(),
+  private.on_manual_meeting_session_change(), private.on_manual_meeting_participants_change(),
+  private.finish_manual_meeting_from_log() FROM PUBLIC, anon, authenticated, service_role;

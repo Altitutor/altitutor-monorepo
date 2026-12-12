@@ -36,7 +36,7 @@ export function ManualMeetingInvitations({ sessionId }: { sessionId: string }) {
                 <p className="text-sm font-medium">{invitation.name}</p>
                 <p className="text-xs text-muted-foreground">{statusLabels[invitation.status]}</p>
               </div>
-              <Button variant="ghost" size="sm" asChild><a href={invitation.url} target="_blank" rel="noreferrer">Open invitation</a></Button>
+              <Button variant="ghost" size="sm" onClick={() => window.open(invitation.url, '_blank', 'noopener,noreferrer')}>Open invitation</Button>
               <Button variant="ghost" size="sm" onClick={() => void navigator.clipboard.writeText(invitation.url)
                 .then(() => toast({ title: 'Invitation copied' }), () => toast({ title: 'Could not copy invitation', variant: 'destructive' }))}>Copy link</Button>
               {invitation.status !== 'sent' && invitation.status !== 'sending' && (

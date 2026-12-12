@@ -90,7 +90,7 @@ export function GuestMeetingBooking({ token }: { token: string }) {
           <h1 className="text-2xl font-semibold tracking-tight">{formatSessionType(details.type)}</h1>
         </div>
         <dl className="space-y-2 text-sm">
-          <div><dt className="font-medium">When</dt><dd className="text-muted-foreground">{sessionDate}, {sessionTime} ({details.timezone.replaceAll('_', ' ')})</dd></div>
+          <div><dt className="font-medium">When</dt><dd className="text-muted-foreground">{sessionDate}, {sessionTime}</dd></div>
           <div><dt className="font-medium">Where</dt><dd className="text-muted-foreground">{online ? 'Online' : VENUE_ADDRESS}</dd></div>
         </dl>
         {booked && <Button variant="outline" onClick={() => setDismissed(false)}>Confirm booking</Button>}
@@ -115,7 +115,7 @@ export function GuestMeetingBooking({ token }: { token: string }) {
         {(action.isError || booking.isError) && <p role="alert" className="text-sm text-destructive">{action.error?.message ?? 'Could not refresh the meeting.'}</p>}
       </section>
       <Dialog open={booked && !dismissed} onOpenChange={(open) => setDismissed(!open)}>
-        <DialogContent>
+        <DialogContent mobilePresentation="bottom-sheet" hideCloseButton>
           <DialogHeader>
             <DialogTitle>Confirm booking</DialogTitle>
             <DialogDescription>Confirm this meeting for {sessionDate} at {sessionTime}.</DialogDescription>

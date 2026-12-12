@@ -43,6 +43,7 @@ export function ManualMeetingPanel({ sessionId, details, onChanged }: {
       </div>
       {active && <ManualMeetingInvitations sessionId={sessionId} />}
       {active && format === 'online' && (hostOpen ? <ManualMeetingHost sessionId={sessionId} /> : <Button variant="outline" onClick={() => setHostOpen(true)}>Open host controls</Button>)}
+      {details.roomCleanupPending && <p role="status" className="text-sm text-muted-foreground">Invitations are closed. The meeting provider is still closing the online room.</p>}
       {update.isError && !cancelOpen && <p role="alert" className="text-sm text-destructive">{update.error.message}</p>}
       <AlertDialog open={cancelOpen} onOpenChange={setCancelOpen}>
         <AlertDialogContent>

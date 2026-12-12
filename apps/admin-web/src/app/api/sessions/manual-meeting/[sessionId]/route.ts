@@ -23,16 +23,20 @@ export async function GET(_request: Request, { params }: Context) {
     const access = await manualMeetingAdminAccess();
     if (access.status !== 200) return json({ error: 'Admin access required.' }, access.status);
     const { data, error } = await access.client.from('manual_meetings')
-      .select('format,confirmation,confirmed_at,cancelled_at,completed_at,sessions!inner(status,calendar_tombstone_until)')
+      .select('format,confirmation,confirmed_at,cancelled_at,completed_at,sessions!inner(status,calendar_tombstone_until,deleted_at)')
       .eq('session_id', sessionId).maybeSingle();
     if (error) throw error;
-    if (!data) return json(null);
+    if (!data || data.sessions.deleted_at) return json(null);
     const status: ManualMeetingStatus = data.completed_at ? 'complete'
       : data.sessions.status !== 'ACTIVE' || data.sessions.calendar_tombstone_until ? 'cancelled'
       : data.confirmed_at ? 'confirmed' : 'booked';
+    const active = status === 'booked' || status === 'confirmed';
+    const cleanup = active ? null : await access.db.from('manual_meeting_rooms').select('id', { head: true, count: 'exact' })
+      .eq('session_id', sessionId).not('retired_at', 'is', null);
     return json({
       format: data.format, status, confirmation: data.confirmation, restorable: Boolean(data.cancelled_at),
-      invitations: status === 'booked' || status === 'confirmed' ? await manualMeetingInvitations(access.db, sessionId) : [],
+      invitations: active ? await manualMeetingInvitations(access.db, sessionId) : [],
+      roomCleanupPending: Boolean(cleanup?.count || cleanup?.error),
     });
   } catch {
     captureApiError(new Error('Could not read manual meeting'), '/api/sessions/manual-meeting/[sessionId]');
@@ -70,11 +74,20 @@ export async function POST(request: Request, { params }: Context) {
     const { data: status, error } = await access.client.rpc('change_manual_meeting', { p_session_id: sessionId, p_action: action });
     if (error) throw error;
     if (!status) return json({ error: 'This meeting is unavailable for that action.' }, 409);
-    if (action === 'restore' || action === 'cancel') after(async () => {
+    if (action === 'cancel' && status === 'cancelled') {
+      const key = process.env.DAILY_API_KEY;
+      if (key) {
+        try {
+          const cleanup = await retireManualMeetingRooms(access.db, createManualMeetingProvider(key), sessionId);
+          if (cleanup.failed) return json({ status, roomCleanupPending: true });
+        } catch {
+          return json({ status, roomCleanupPending: true });
+        }
+      }
+    }
+    if (action === 'restore' && status !== 'complete') after(async () => {
       try {
-        if (action === 'restore' && status !== 'complete') await deliverManualMeetingInvitations(access.db, sessionId, access.staffId);
-        const key = process.env.DAILY_API_KEY;
-        if (key) await retireManualMeetingRooms(access.db, createManualMeetingProvider(key), sessionId);
+        await deliverManualMeetingInvitations(access.db, sessionId, access.staffId);
       } catch {
         captureApiError(new Error('Manual meeting effects could not be completed'), '/api/sessions/manual-meeting/[sessionId]');
       }

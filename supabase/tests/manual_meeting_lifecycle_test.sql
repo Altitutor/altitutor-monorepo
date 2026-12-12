@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(34);
+SELECT plan(38);
 
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
@@ -89,6 +89,27 @@ SELECT public.create_tutor_log(session_id, '00000000-0000-0000-0000-000000000001
 SELECT ok((SELECT completed_at IS NOT NULL AND confirmation IS NULL FROM public.manual_meetings WHERE session_id = (SELECT session_id FROM meeting_fixture)), 'a saved log completes without inventing confirmation');
 SELECT is((SELECT public.manual_meeting_guest(restored_token) FROM meeting_fixture), NULL::jsonb, 'saving attendance closes an unconfirmed booking');
 SELECT is((SELECT public.manual_meeting_guest(restored_token, 'confirm') FROM meeting_fixture), NULL::jsonb, 'completion prohibits subsequent confirmation');
+
+SET LOCAL ROLE authenticated;
+CREATE TEMP TABLE retirement_fixture AS
+SELECT public.save_manual_meeting(
+  'ADMIN_MEETING', '2020-01-01 00:00Z', '2020-01-01 01:00Z', 'online',
+  '{}', ARRAY['60000000-0000-0000-0000-000000000001']::uuid[], '{}', '{}'
+) AS session_id;
+RESET ROLE;
+ALTER TABLE retirement_fixture ADD COLUMN token text;
+UPDATE retirement_fixture f SET token = (SELECT i.token FROM public.manual_meeting_invitations i WHERE i.session_id = f.session_id);
+SELECT public.manual_meeting_host(session_id, '00000000-0000-0000-0000-000000000001', 'start') FROM retirement_fixture;
+SET LOCAL ROLE authenticated;
+SELECT public.retire_business_record('session', session_id) FROM retirement_fixture;
+RESET ROLE;
+SELECT is((SELECT public.manual_meeting_guest(token, 'confirm') FROM retirement_fixture), NULL::jsonb, 'retained Sessions cannot be confirmed');
+SELECT is((SELECT public.manual_meeting_host(session_id, '00000000-0000-0000-0000-000000000001', 'start') FROM retirement_fixture), NULL::jsonb, 'retained Sessions cannot issue new media credentials');
+SELECT ok((SELECT retired_at IS NOT NULL FROM public.manual_meeting_rooms WHERE session_id = (SELECT session_id FROM retirement_fixture)), 'retention schedules the existing private room for deletion');
+SET LOCAL ROLE authenticated;
+SELECT public.restore_business_record('session', session_id) FROM retirement_fixture;
+RESET ROLE;
+SELECT is((SELECT public.manual_meeting_guest(token) FROM retirement_fixture), NULL::jsonb, 'business record restoration does not revive a retired invitation');
 
 SELECT * FROM finish();
 ROLLBACK;

@@ -1,4 +1,5 @@
 import 'server-only';
+import { createHash } from 'node:crypto';
 import { buildBookingChangedEmail, buildBookingConfirmationEmail } from '@altitutor/email';
 import { bookingNotificationDateTime, type Database, type Tables } from '@altitutor/shared';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -33,6 +34,8 @@ export async function manualMeetingInvitations(db: Client, sessionId: string) {
   if (error) throw new Error('Could not read meeting invitations.');
   return Promise.all(data.map(async (invitation) => ({
     id: invitation.id,
+    recipientId: invitation.recipient_id,
+    recipientKind: recipientKind(invitation),
     name: (await loadRecipient(db, invitation)).name,
     status: invitation.delivery_status === 'sending' && invitation.delivery_lease_until && Date.parse(invitation.delivery_lease_until) < Date.now()
       ? 'pending' : invitation.delivery_status,
@@ -50,10 +53,10 @@ export async function deliverManualMeetingInvitations(db: Client, sessionId: str
     if (error) throw new Error('Could not claim meeting invitations for delivery.');
     count = data.length;
     if (!count) return;
-    const meeting = await db.from('manual_meetings').select('format,cancelled_at,completed_at,sessions!inner(start_at,end_at,status)')
+    const meeting = await db.from('manual_meetings').select('format,cancelled_at,completed_at,sessions!inner(start_at,end_at,status,deleted_at)')
       .eq('session_id', sessionId).maybeSingle();
     if (meeting.error) throw new Error('Could not load meeting for delivery.');
-    if (!meeting.data || meeting.data.cancelled_at || meeting.data.completed_at || meeting.data.sessions.status !== 'ACTIVE') return;
+    if (!meeting.data || meeting.data.cancelled_at || meeting.data.completed_at || meeting.data.sessions.deleted_at || meeting.data.sessions.status !== 'ACTIVE') return;
     const { start_at, end_at } = meeting.data.sessions;
     if (!start_at) throw new Error('Could not load meeting time for delivery.');
     const { sessionDate, sessionTime } = bookingNotificationDateTime(start_at, end_at, venue.venue_timezone);
@@ -73,9 +76,10 @@ export async function deliverManualMeetingInvitations(db: Client, sessionId: str
           const email = invitation.update_notice
             ? buildBookingChangedEmail(template)
             : buildBookingConfirmationEmail({ ...template, studentName: recipient.name });
+          const payloadHash = createHash('sha256').update(JSON.stringify([recipient.email, email])).digest('hex');
           await sendOperationalEmail({
             email, to: recipient.email, actorStaffId: staffId,
-            idempotencyKey: `manual-meeting/${invitation.delivery_revision}`,
+            idempotencyKey: `manual-meeting/${invitation.delivery_revision}/${payloadHash}`,
             links: [{ type: 'session', id: sessionId }, { type: recipient.kind, id: invitation.recipient_id }],
           });
           status = 'sent';

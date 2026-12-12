@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { MessageThread } from '@/features/messages/components/MessageThread';
 import { Composer } from '@/features/messages/components/Composer';
 import { Button, SearchableSelect } from '@altitutor/ui';
@@ -18,15 +18,24 @@ export interface BookingNotifyMessageScreenProps {
   successMessage: string;
   recipients: NotifyRecipient[];
   defaultDraft?: string;
+  draftForRecipient?: (recipient: NotifyRecipient) => string;
 }
 
 export function BookingNotifyMessageScreen({
   successMessage,
   recipients,
   defaultDraft = '',
+  draftForRecipient,
 }: BookingNotifyMessageScreenProps) {
-  const [selectedRecipient, setSelectedRecipient] = useState<NotifyRecipient | null>(null);
-  const [composerDraft, setComposerDraft] = useState<string>(defaultDraft);
+  const [selectedRecipientKey, setSelectedRecipientKey] = useState<string | null>(null);
+  const [draftOverride, setDraftOverride] = useState<{ recipientKey: string; source: string; value: string }>();
+  const keyFor = (recipient: NotifyRecipient) => `${recipient.type}-${recipient.id}`;
+  const selectedRecipient = recipients.find((recipient) => keyFor(recipient) === selectedRecipientKey) ?? recipients[0];
+  const recipientKey = selectedRecipient ? keyFor(selectedRecipient) : '';
+  const sourceDraft = (selectedRecipient && draftForRecipient?.(selectedRecipient)) ?? defaultDraft;
+  const composerDraft = draftOverride?.recipientKey === recipientKey && draftOverride.source === sourceDraft
+    ? draftOverride.value : sourceDraft;
+  const setComposerDraft = (value: string) => setDraftOverride({ recipientKey, source: sourceDraft, value });
 
   const contactRelatedId =
     selectedRecipient?.type === 'parent' ? selectedRecipient.id : selectedRecipient?.id;
@@ -36,18 +45,6 @@ export function BookingNotifyMessageScreen({
     contactType,
     !!selectedRecipient
   );
-
-  useEffect(() => {
-    if (recipients.length > 0 && !selectedRecipient) {
-      setSelectedRecipient(recipients[0]);
-    }
-  }, [recipients, selectedRecipient]);
-
-  useEffect(() => {
-    if (defaultDraft && selectedRecipient) {
-      setComposerDraft(defaultDraft);
-    }
-  }, [defaultDraft, selectedRecipient]);
 
   return (
     <div className="flex flex-col flex-1 min-h-0">
@@ -59,15 +56,18 @@ export function BookingNotifyMessageScreen({
 
       {/* Message Section */}
       {selectedRecipient && recipients.length > 0 ? (
-        <div className="flex-1 flex flex-col min-h-0 border rounded-md overflow-hidden">
+        <div className="flex-1 flex flex-col min-h-0 border rounded-md overflow-hidden" data-sentry-block={draftForRecipient ? true : undefined}>
           <div className="px-3 py-2 border-b flex items-center justify-between flex-shrink-0 bg-background">
             <div className="flex items-center gap-2">
               <span className="font-medium text-sm">Message</span>
               <SearchableSelect<NotifyRecipient>
                 items={recipients}
                 value={selectedRecipient}
-                onValueChange={setSelectedRecipient}
-                getItemId={(opt) => `${opt.type}-${opt.id}`}
+                onValueChange={(recipient) => {
+                  setSelectedRecipientKey(recipient ? keyFor(recipient) : null);
+                  setDraftOverride(undefined);
+                }}
+                getItemId={keyFor}
                 getItemLabel={(opt) => opt.label}
                 getItemValue={(opt) => `${opt.label} ${opt.value ?? ''}`}
                 placeholder="Select recipient"

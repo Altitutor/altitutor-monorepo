@@ -334,7 +334,7 @@ function SessionDetailView({ id }: { id: string }) {
   );
   const meetingMode = session.type !== "CLASS";
   const adminMeetingMode = session.type === "ADMIN_MEETING";
-  const historicalMeetingComplete = helpers.hasTutorLog && (adminMeetingMode || session.type === 'CHECK_IN' || session.type === 'STAFF_INTERVIEW');
+  const historicalMeetingComplete = helpers.hasTutorLog && isManualMeetingType(session.type);
   const meetingClosed = managedMeeting?.status === 'cancelled' || managedMeeting?.status === 'complete';
   const meetingLoading = isManualMeetingType(session.type) && meeting.isPending;
   const allowAddParticipants = !helpers.hasTutorLog && !meetingClosed;
@@ -843,6 +843,7 @@ function SessionDetailView({ id }: { id: string }) {
               }
 
               await sessionData.refresh();
+              if (managedMeeting) refreshMeetingInvitations();
               setUndoTarget(null);
               toast({
                 title: "Absence undone",

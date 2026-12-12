@@ -17,7 +17,8 @@ export function ManualMeetingHost({ sessionId }: { sessionId: string }) {
   });
   const start = useMutation({
     mutationFn: () => manualMeetingHost(sessionId, { action: 'start' }),
-    onSuccess: (result) => {
+    onSuccess: async (result) => {
+      await queryClient.cancelQueries({ queryKey, exact: true });
       queryClient.setQueryData(queryKey, result);
       setJoined(false);
       setTicket(result.ticket);
@@ -34,7 +35,7 @@ export function ManualMeetingHost({ sessionId }: { sessionId: string }) {
       .catch(() => undefined);
   };
   const roomId = host.data?.roomId;
-  const active = ticket && (!host.data || roomId === ticket.roomId) && !host.isError;
+  const active = ticket && (!host.data || roomId === ticket.roomId);
   const error = start.error ?? admit.error ?? host.error;
 
   return (
@@ -51,7 +52,7 @@ export function ManualMeetingHost({ sessionId }: { sessionId: string }) {
             <li key={visit.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
               <span>Visit <span className="font-mono">{visit.id.slice(0, 8)}</span></span>
               {visit.admitted ? <span>Admitted</span> : <Button variant="outline" size="sm"
-                disabled={!roomId || !joined || !host.data?.present || admit.isPending}
+                disabled={!roomId || !joined || host.isError || !host.data?.present || admit.isPending}
                 onClick={() => roomId && admit.mutate({ roomId, visitId: visit.id })}>Admit visit</Button>}
             </li>
           ))}

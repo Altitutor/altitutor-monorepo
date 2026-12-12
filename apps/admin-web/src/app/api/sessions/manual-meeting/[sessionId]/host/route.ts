@@ -39,7 +39,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ ses
 
     const provider = createManualMeetingProvider(process.env.DAILY_API_KEY);
     await retireManualMeetingRooms(access.db, provider, sessionId);
-    let room = (await command('start'))?.room;
+    const started = await command('start');
+    if (started?.retiring) return json({ error: 'The previous room is still closing. Please try again shortly.' }, 409);
+    let room = started?.room;
     if (!room) return json({ error: 'The meeting room is unavailable. Please try again.' }, 409);
     if (room.reserved) {
       const name = manualMeetingRoomName(room.id);

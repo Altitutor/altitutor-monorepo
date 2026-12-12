@@ -3,6 +3,8 @@ import type { ManualMeetingCallTicket, ManualMeetingFormat, ManualMeetingStatus 
 
 export interface ManualMeetingInvitation {
   id: string;
+  recipientId: string;
+  recipientKind: 'student' | 'parent' | 'staff';
   name: string;
   status: 'pending' | 'sending' | 'sent' | 'failed' | 'missing_contact';
   url: string;
@@ -13,6 +15,7 @@ export interface ManualMeetingDetails {
   status: ManualMeetingStatus;
   confirmation: 'admin' | 'guest_link' | null;
   restorable: boolean;
+  roomCleanupPending: boolean;
   invitations: ManualMeetingInvitation[];
 }
 
@@ -28,7 +31,7 @@ export function useManualMeetingDetails(sessionId: string, enabled = true) {
       return response.json() as Promise<ManualMeetingDetails | null>;
     },
     retry: false,
-    refetchInterval: (query) => query.state.data?.status === 'booked' || query.state.data?.status === 'confirmed' ? 5_000 : false,
+    refetchInterval: (query) => query.state.data?.status === 'booked' || query.state.data?.status === 'confirmed' || query.state.data?.roomCleanupPending ? 5_000 : false,
   });
 }
 

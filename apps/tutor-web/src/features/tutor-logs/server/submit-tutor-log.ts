@@ -1,5 +1,5 @@
 import { captureApiError } from '@/lib/sentry/capture-api-error';
-import { after, NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { createManualMeetingProvider, retireManualMeetingRooms } from '@altitutor/shared/manual-meetings/server';
 import { createClient } from '@supabase/supabase-js';
 import type { TutorLogFormData } from '@/features/tutor-logs/types';
@@ -255,13 +255,14 @@ export async function submitTutorLog(request: NextRequest, userClient: SupabaseC
     }
 
     const dailyKey = process.env.DAILY_API_KEY;
-    if (dailyKey && !teaching) after(async () => {
+    if (dailyKey && !teaching) {
       try {
-        await retireManualMeetingRooms(supabase, createManualMeetingProvider(dailyKey), body.sessionId);
+        const cleanup = await retireManualMeetingRooms(supabase, createManualMeetingProvider(dailyKey), body.sessionId);
+        if (cleanup.failed) captureApiError(new Error('Meeting room retirement will retry after logging'), '/api/tutor-logs');
       } catch {
         captureApiError(new Error('Meeting room retirement failed after logging'), '/api/tutor-logs');
       }
-    });
+    }
 
     try {
       const progress = await fetchPayTierProgressForStaff(
