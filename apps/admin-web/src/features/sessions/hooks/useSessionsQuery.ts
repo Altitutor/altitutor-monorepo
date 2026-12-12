@@ -193,12 +193,13 @@ export function useDeleteSession() {
   });
 }
 
-export function useAddStudentToSession() {
+export function useAddStudentToSession(withUndo = false) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ sessionId, studentId }: { sessionId: string; studentId: string }) =>
-      sessionsApi.addStudentToSession(sessionId, studentId),
+    mutationFn: async ({ sessionId, studentId }: { sessionId: string; studentId: string }) =>
+      withUndo ? sessionsApi.changeStudentSessionMembership(sessionId, studentId, true)
+        : sessionsApi.addStudentToSession(sessionId, studentId),
     onSuccess: (_, { sessionId }) => {
       // Invalidate session details to refetch with new student
       queryClient.invalidateQueries({ queryKey: sessionsKeys.detail(sessionId) });
@@ -211,12 +212,13 @@ export function useAddStudentToSession() {
   });
 }
 
-export function useRemoveStudentFromSession() {
+export function useRemoveStudentFromSession(withUndo = false) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ sessionId, studentId }: { sessionId: string; studentId: string }) =>
-      sessionsApi.removeStudentFromSession(sessionId, studentId),
+    mutationFn: async ({ sessionId, studentId }: { sessionId: string; studentId: string }) =>
+      withUndo ? sessionsApi.changeStudentSessionMembership(sessionId, studentId, false)
+        : sessionsApi.removeStudentFromSession(sessionId, studentId),
     onSuccess: (_, { sessionId }) => {
       // Invalidate session details to refetch without the student
       queryClient.invalidateQueries({ queryKey: sessionsKeys.detail(sessionId) });

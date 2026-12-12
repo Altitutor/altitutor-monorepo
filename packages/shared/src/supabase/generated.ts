@@ -48924,6 +48924,10 @@ export type Database = {
         }
         Returns: string[]
       }
+      change_student_session_membership: {
+        Args: { p_add: boolean; p_session_id: string; p_student_id: string }
+        Returns: string
+      }
       check_registration_login_email: {
         Args: { p_email: string; p_student_id: string }
         Returns: boolean
@@ -52935,6 +52939,10 @@ export type Database = {
         Returns: Json
       }
       undo_student_discontinuation: {
+        Args: { p_undo_id: string }
+        Returns: undefined
+      }
+      undo_student_session_membership: {
         Args: { p_undo_id: string }
         Returns: undefined
       }
