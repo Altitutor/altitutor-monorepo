@@ -1,10 +1,12 @@
 'use client';
 
 import { Badge, Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea } from '@altitutor/ui';
+import { ArrowRight } from 'lucide-react';
 import { EntityActionChip } from '@/shared/components/EntityActionChip';
 import { formatCurrency } from '@/shared/utils/pricing';
 import { formatDateTime } from '@/shared/utils';
 import { SessionSelect } from '../SessionSelect';
+import { SessionsCard } from '../SessionsCard';
 import type { OriginalAbsenceBillingTreatment, RescheduleSession, StudentSession } from '../../types/absence';
 import { useAbsenceReplacementOptions, type AbsenceFinancialEvidence } from '../../hooks/useIndependentAbsenceData';
 
@@ -48,14 +50,10 @@ export function AbsenceDecisionCard({
   const invoice = evidence?.invoice;
 
   return (
-    <article className="grid min-w-0 gap-4 rounded-lg border bg-card p-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:gap-6" aria-label={title}>
-      <div className="min-w-0 space-y-3 border-b pb-4 sm:border-b-0 sm:border-r sm:pb-0 sm:pr-4">
-        <div className="space-y-1.5">
-          <EntityActionChip entityType="session" entityId={session.id} label={title} />
-          <p className="text-xs text-muted-foreground">
-            {session.start_at ? formatDateTime(session.start_at) : 'Unscheduled'}{session.plannedAbsence ? ' · Planned absence' : ''}
-          </p>
-        </div>
+    <article className="grid min-w-0 items-start gap-3 border-t py-4 sm:grid-cols-[minmax(0,2fr)_auto_minmax(0,3fr)] sm:gap-4" aria-label={title}>
+      <div className="min-w-0 space-y-2">
+        <SessionsCard session={session} title={title} classData={session.class ?? undefined} subject={session.subject ?? undefined} />
+        {session.plannedAbsence && <p className="text-xs text-muted-foreground">Planned absence</p>}
         {invoice ? (
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
             <EntityActionChip entityType="invoice" entityId={invoice.id} label={invoice.stripe_invoice_number || 'Invoice'} />
@@ -64,9 +62,10 @@ export function AbsenceDecisionCard({
           </div>
         ) : evidence && <Badge variant="secondary">No active invoice</Badge>}
       </div>
+      <ArrowRight aria-hidden="true" className="size-5 rotate-90 text-muted-foreground sm:mt-3 sm:rotate-0" />
       <div className="min-w-0 space-y-3">
-        <fieldset className="flex flex-wrap gap-3 text-sm">
-          <legend className="mb-1.5 font-medium">Replacement session</legend>
+        <fieldset className="grid gap-2 text-sm">
+          <legend className="sr-only">Replacement session</legend>
           <label className="inline-flex items-center gap-2">
             <input type="radio" name={`replacement-${session.id}`} className="accent-primary" checked={value.replacement === 'none'}
               onChange={() => onChange({ replacement: 'none', target: null, treatment: recommended, reason: '' })} />
@@ -75,7 +74,7 @@ export function AbsenceDecisionCard({
           <label className="inline-flex items-center gap-2">
             <input type="radio" name={`replacement-${session.id}`} className="accent-primary" checked={value.replacement === 'book'}
               onChange={() => onChange({ replacement: 'book', target: null, treatment: '', reason: '' })} />
-            Book a replacement
+            Book replacement
           </label>
         </fieldset>
         {value.replacement === 'book' && (
