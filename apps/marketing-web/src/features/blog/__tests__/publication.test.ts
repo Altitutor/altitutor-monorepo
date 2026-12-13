@@ -2,6 +2,10 @@ jest.mock("@/content/blog/authoring-example.mdx", () => ({
   __esModule: true,
   default: () => null,
 }));
+jest.mock("@/content/blog/sace-results-and-atar.mdx", () => ({
+  __esModule: true,
+  default: () => null,
+}));
 import { getArticle, getArticles } from "../articles";
 import sitemap from "@/app/sitemap";
 

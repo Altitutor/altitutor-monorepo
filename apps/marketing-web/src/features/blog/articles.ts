@@ -1,4 +1,5 @@
 import Example from "@/content/blog/authoring-example.mdx";
+import SaceResults from "@/content/blog/sace-results-and-atar.mdx";
 import { defineArticles, publishedArticles, type Article } from "./catalogue";
 
 // Explicit trusted imports keep authoring reviewable. Drafts never have public routes.
@@ -14,6 +15,19 @@ const catalogue = defineArticles([
     authorType: "Organization",
     status: "draft",
     content: Example,
+  },
+  {
+    slug: "sace-results-and-atar",
+    title: "How to check your SACE results and ATAR",
+    description:
+      "Check your 2026 SACE results and ATAR, understand your scaled scores and selection rank, and find SATAC’s official aggregate to ATAR conversion table.",
+    category: "guide",
+    conversionTarget: "contact-us",
+    author: "Altitutor",
+    authorType: "Organization",
+    status: "published",
+    publishedAt: "2026-12-13",
+    content: SaceResults,
   },
 ] satisfies Article[]);
 
