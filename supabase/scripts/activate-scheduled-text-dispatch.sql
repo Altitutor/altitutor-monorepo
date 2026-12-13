@@ -23,7 +23,10 @@ SELECT cron.schedule(
   'dispatch-scheduled-admin-texts',
   '* * * * *',
   'SELECT private.dispatch_scheduled_admin_texts()'
-);
+) AS dispatcher_job_id
+\gset
+-- Rescheduling a named pg_cron job preserves its previous active state.
+SELECT cron.alter_job(:'dispatcher_job_id'::bigint, active := true);
 \endif
 
 COMMIT;
