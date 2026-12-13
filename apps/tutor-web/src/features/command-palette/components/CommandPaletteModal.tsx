@@ -20,11 +20,16 @@ interface CommandPaletteModalProps {
   onClose: () => void;
 }
 
+function focusNavigatorSearch(content: HTMLElement) {
+  content.querySelector<HTMLInputElement>('[role="combobox"]')?.focus({ preventScroll: true });
+}
+
 export function CommandPaletteModal({ isOpen, onClose }: CommandPaletteModalProps) {
   const isDesktop = useMediaQuery('(min-width: 768px)');
   const dragStartYRef = useRef<number | null>(null);
   const dragOffsetRef = useRef(0);
   const returnFocusRef = useRef<HTMLElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
   const [dragOffset, setDragOffset] = useState(0);
   const [selectedClassId, setSelectedClassId] = useState<string | null>(null);
   const [isClassModalOpen, setIsClassModalOpen] = useState(false);
@@ -38,6 +43,15 @@ export function CommandPaletteModal({ isOpen, onClose }: CommandPaletteModalProp
         : document.getElementById('tutor-quick-navigator-trigger');
     }
   }, [isOpen]);
+
+  useLayoutEffect(() => {
+    const content = contentRef.current;
+    if (!isOpen || !content) return;
+    const focused = document.activeElement;
+    if (!content.contains(focused) || !focused?.getClientRects().length) {
+      focusNavigatorSearch(content);
+    }
+  }, [isOpen, isDesktop]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -95,6 +109,7 @@ export function CommandPaletteModal({ isOpen, onClose }: CommandPaletteModalProp
     <>
       <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
         <DialogContent
+          ref={contentRef}
           mobilePresentation="bottom-sheet"
           hideCloseButton
           primaryShortcut={false}
@@ -109,7 +124,7 @@ export function CommandPaletteModal({ isOpen, onClose }: CommandPaletteModalProp
           onOpenAutoFocus={(event) => {
             event.preventDefault();
             if (event.target instanceof HTMLElement) {
-              event.target.querySelector<HTMLInputElement>('[role="combobox"]')?.focus({ preventScroll: true });
+              focusNavigatorSearch(event.target);
             }
           }}
           onCloseAutoFocus={(event) => {

@@ -94,6 +94,14 @@ base('Quick Navigator keeps ranked topic selection and traps focus after a resiz
     await expect(done).toBeFocused();
     await done.press('Shift+Tab');
     await expect(search).toBeFocused();
+    expect(await page.evaluate(() => matchMedia('(pointer: fine)').matches)).toBe(true);
+    await search.press('Tab');
+    await expect(done).toBeFocused();
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await expect(done).toBeHidden();
+    await expect(search).toBeFocused();
+    await search.press('Tab');
+    await expect(search).toBeFocused();
     await search.press('Escape');
     await expect(navigator).toBeHidden();
     await expect(trigger).toBeFocused();

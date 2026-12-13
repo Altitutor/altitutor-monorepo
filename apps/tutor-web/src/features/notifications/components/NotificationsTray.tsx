@@ -1,8 +1,10 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { NotificationTray } from '@altitutor/ui';
 import { NotificationItem } from './NotificationItem'
+import { notificationsKeys } from '../api/queryKeys'
 import {
   useNotifications,
   useUnreadCount,
@@ -61,9 +63,12 @@ function buildOptimisticNotification(optimistic: OptimisticGeneration): Notifica
 export function NotificationsTray() {
   const [isOpen, setIsOpen] = useState(false)
   const [optimistic, setOptimistic] = useState<OptimisticGeneration | null>(null)
-  const { data: notifications = [], isLoading } = useNotifications()
-  const { data: unreadCount = 0 } = useUnreadCount()
-  const markReadMutation = useMarkNotificationRead()
+  const attemptedHandoff = useRef<OptimisticGeneration | null>(null)
+  const queryClient = useQueryClient()
+  const readRunningGenerationId = optimistic?.readAt && !optimistic.error ? optimistic.runId ?? undefined : undefined
+  const { data: notifications = [], isLoading } = useNotifications(Boolean(readRunningGenerationId))
+  const { data: unreadCount = 0 } = useUnreadCount(readRunningGenerationId)
+  const { mutate: markNotificationRead } = useMarkNotificationRead()
   const markAllReadMutation = useMarkNotificationsRead()
   const dismissMutation = useDismissNotifications()
   const dismissRunMutation = useDismissUcatGenerationRun()
@@ -113,31 +118,52 @@ export function NotificationsTray() {
     }
   }, [])
 
-  useEffect(() => {
-    if (!optimistic) return
-    if (optimistic.error) return
-    const matching = notifications.find((notification) => {
+  const matching = useMemo(() => {
+    // A read notice needs its run ID before it can hand its acknowledgement to a persisted row.
+    if (!optimistic || optimistic.error || (optimistic.readAt && !optimistic.runId)) return
+    return notifications.find((notification) => {
       if (!isUcatGenerationNotificationType(notification.notification_type)) return false
       const metadata = parseUcatGenerationNotificationMetadata(notification.metadata)
       if (optimistic.runId) return metadata?.generationRunId === optimistic.runId
       return notification.notification_type === 'ucat.ai_generation.running'
     })
-    if (matching) setOptimistic(null)
   }, [notifications, optimistic])
+
+  useEffect(() => {
+    if (!optimistic || !matching) return
+
+    const finishHandoff = () => {
+      if (readRunningGenerationId) {
+        // Avoid briefly showing the unfiltered count cached before the handoff.
+        queryClient.removeQueries({ queryKey: notificationsKeys.unreadCount(), exact: true, type: 'inactive' })
+      }
+      setOptimistic((current) => current === optimistic ? null : current)
+    }
+
+    if (readRunningGenerationId && matching.id && matching.notification_type === 'ucat.ai_generation.running' && !matching.read_at) {
+      if (attemptedHandoff.current === optimistic) return
+      attemptedHandoff.current = optimistic
+      markNotificationRead({ notificationId: matching.id, runningGenerationId: readRunningGenerationId }, {
+        onError: finishHandoff,
+      })
+      return
+    }
+
+    finishHandoff()
+  }, [markNotificationRead, matching, optimistic, queryClient, readRunningGenerationId])
 
   const displayNotifications = useMemo(() => {
     if (!optimistic) return notifications
-    const optimisticNotification = buildOptimisticNotification(optimistic)
-    const withoutMatching = optimistic.runId
-      ? notifications.filter((notification) => {
-        const metadata = parseUcatGenerationNotificationMetadata(notification.metadata)
-        return metadata?.generationRunId !== optimistic.runId
-      })
-      : notifications
-    return [optimisticNotification, ...withoutMatching]
-  }, [notifications, optimistic])
+    if (!matching) return [buildOptimisticNotification(optimistic), ...notifications]
+    if (!readRunningGenerationId || matching.notification_type !== 'ucat.ai_generation.running' || matching.read_at) {
+      return notifications
+    }
+    return notifications.map((notification) =>
+      notification === matching ? { ...notification, read_at: optimistic.readAt } : notification
+    )
+  }, [matching, notifications, optimistic, readRunningGenerationId])
 
-  const effectiveUnreadCount = unreadCount + (optimistic && !optimistic.error && !optimistic.readAt ? 1 : 0)
+  const effectiveUnreadCount = unreadCount + (optimistic && !matching && !optimistic.error && !optimistic.readAt ? 1 : 0)
 
   const markLocalGenerationRead = () => {
     const readAt = new Date().toISOString()
@@ -164,7 +190,7 @@ export function NotificationsTray() {
   const handleMarkRead = (notification: Notification) => {
     if (notification.read_at || !notification.id) return
     if (notification.id.startsWith('optimistic-ucat-generation:')) markLocalGenerationRead()
-    else markReadMutation.mutate(notification.id)
+    else markNotificationRead({ notificationId: notification.id })
   }
 
   return (

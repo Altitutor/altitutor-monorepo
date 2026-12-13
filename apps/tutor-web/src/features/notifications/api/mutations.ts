@@ -11,8 +11,8 @@ export function useMarkNotificationRead() {
   const { toast } = useToast();
 
   return useMutation({
-    mutationFn: async (notificationId: string) =>
-      notificationsApi.markNotificationRead(notificationId),
+    mutationFn: async ({ notificationId, runningGenerationId }: { notificationId: string; runningGenerationId?: string }) =>
+      notificationsApi.markNotificationRead(notificationId, runningGenerationId),
     onError: () => toast({ title: 'Could not mark notification as read', description: 'Please try again.', variant: 'destructive' }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: notificationsKeys.notifications() });

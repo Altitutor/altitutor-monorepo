@@ -82,7 +82,11 @@ test('desktop notification actions preserve layout, focus and the destination', 
 test.describe('narrow touch', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 
-  test('marks a local generation notice read in one tap without writing an inbox row', async ({ page }) => {
+  test('carries a local read into the persisted running notice while leaving completion unread', async ({ page, baseURL }) => {
+    const database = ownedPdfDatabase('TUTOR', baseURL);
+    const notificationId = randomUUID();
+    const otherNotificationId = randomUUID();
+    const runId = randomUUID();
     await signInForResource(page, '/classes', 'john.doe@altitutor.test');
     const inboxWrites: string[] = [];
     page.on('request', (request) => {
@@ -104,15 +108,67 @@ test.describe('narrow touch', () => {
     await expect(row).toBeVisible();
     await expect(row.getByRole('button', { name: 'Mark as read' })).toHaveCount(0);
 
-    await page.evaluate(() => window.dispatchEvent(
-      new CustomEvent('ucat-generation-started', { detail: { runId: 'fictional-run' } }),
-    ));
+    await page.evaluate((fictionalRunId) => window.dispatchEvent(
+      new CustomEvent('ucat-generation-started', { detail: { runId: fictionalRunId } }),
+    ), runId);
     await expect(bell).toHaveAccessibleName('Notifications');
     await expect(row.getByRole('button', { name: 'Mark as read' })).toHaveCount(0);
-    await row.getByRole('button', { name: 'Dismiss' }).tap();
-    await expect(tray.getByText('No notifications')).toBeVisible();
-    await expect(page).toHaveURL((url) => url.pathname === '/classes');
     expect(inboxWrites).toEqual([]);
+
+    const endpoint = `/api/notifications/${notificationId}`;
+    let releaseHandoff: () => void = () => {};
+    const handoffGate = new Promise<void>((resolve) => { releaseHandoff = resolve; });
+    await page.route(`**${endpoint}`, async (route) => {
+      await handoffGate;
+      await route.continue();
+    });
+    try {
+      const staffInbox = { staff_id: '00000000-0000-0000-0000-000000000010', app_scope: 'staff_web' as const };
+      await database.from('notifications').insert([{
+        ...staffInbox,
+        id: notificationId,
+        notification_type: 'ucat.ai_generation.running',
+        metadata: { generationRunId: runId, status: 'running', progressMessage: 'Fictional persisted progress' },
+        title: 'AI generation in progress',
+      }, {
+        ...staffInbox,
+        id: otherNotificationId,
+        notification_type: 'test.notice',
+        metadata: {},
+        title: 'Unrelated fictional notice',
+      }]).throwOnError();
+      await expect(row.getByText('Fictional persisted progress')).toBeVisible();
+      await expect.poll(() => inboxWrites.map((url) => new URL(url).pathname)).toEqual([endpoint]);
+      await expect(bell).toHaveAccessibleName('Notifications (1 unread)');
+      await expect(row.getByRole('button', { name: 'Mark as read' })).toHaveCount(0);
+      const unrelated = tray.locator('[data-notification-row]').filter({ hasText: 'Unrelated fictional notice' });
+      await expect(unrelated.getByRole('button', { name: 'Mark as read' })).toBeVisible();
+      releaseHandoff();
+      await expect.poll(async () => {
+        const { data } = await database.from('notifications').select('read_at').eq('id', notificationId).single().throwOnError();
+        return data.read_at;
+      }).toBeTruthy();
+      // The producer replaces the running notice with completion on the same row.
+      await database.from('notifications').update({
+        notification_type: 'ucat.ai_generation.completed',
+        metadata: { generationRunId: runId, status: 'completed', stemCount: 3 },
+        title: 'AI questions ready for review',
+        read_at: null,
+      }).eq('id', notificationId).throwOnError();
+      await unrelated.getByRole('button', { name: 'Mark as read' }).tap();
+      await expect(bell).toHaveAccessibleName('Notifications (1 unread)');
+      const completion = tray.locator('[data-notification-row]').filter({ hasText: 'AI questions ready for review' });
+      await expect(completion.getByRole('button', { name: 'Mark as read' })).toBeVisible();
+
+      const delayedRead = await page.request.patch(endpoint, { data: { runningGenerationId: runId } });
+      expect(delayedRead.ok()).toBe(true);
+      const { data } = await database.from('notifications').select('read_at').eq('id', notificationId).single().throwOnError();
+      expect(data.read_at).toBeNull();
+      await expect(page).toHaveURL((url) => url.pathname === '/classes');
+    } finally {
+      releaseHandoff();
+      await database.from('notifications').delete().in('id', [notificationId, otherNotificationId]).throwOnError();
+    }
   });
 
   test('inline actions work on the first tap and retry a failed dismissal', async ({ page, inbox }) => {
