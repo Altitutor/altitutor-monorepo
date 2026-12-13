@@ -54,9 +54,10 @@ async function reviseForm(api: APIRequestContext, id: string, expectedRevision: 
 
 test('Files creates one Form, preserves published snapshots and opens historical read-only Responses', async ({ page }) => {
   await signIn(page);
+  const origin = new URL(page.url()).origin;
   const title = `Office feedback ${randomUUID().slice(0, 8)}`;
   await page.goto('/settings/forms', { waitUntil: 'domcontentloaded' });
-  await expect(page).toHaveURL(/\/files\?kind=form$/, { timeout: 25_000 });
+  await expect(page).toHaveURL(new URL('/files?kind=form', origin).href, { timeout: 25_000 });
   const id = await createForm(page, title);
   await chooseSection(page, 'Form editor', 'Responses');
   await expect(page.getByText('Publish this form to start collecting responses.')).toBeVisible();
@@ -93,7 +94,7 @@ test('Files creates one Form, preserves published snapshots and opens historical
   expect((await retry.json()).version.id).toBe((await first.json()).version.id);
 
   await page.goto(`/files/form-responses/${id}`, { waitUntil: 'domcontentloaded' });
-  await expect(page).toHaveURL(new RegExp(`/files/forms/${id}/responses$`));
+  await expect(page).toHaveURL(new URL(`/files/forms/${id}/responses`, origin).href);
   await expect(page.getByRole('navigation', { name: 'Breadcrumb' })).toContainText(title);
   await expect(page.getByText('No form responses on this page.')).toBeVisible();
   const peopleResponse = await page.request.get('/api/forms/respondents?type=student');

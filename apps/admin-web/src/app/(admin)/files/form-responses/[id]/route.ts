@@ -1,5 +1,6 @@
 import { workspaceFormResponsesHref } from '@/features/files-workspace/constants';
 
-export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  return Response.redirect(new URL(workspaceFormResponsesHref((await params).id), request.url), 307);
+export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const location = workspaceFormResponsesHref((await params).id);
+  return new Response(null, { status: 307, headers: { Location: location } });
 }

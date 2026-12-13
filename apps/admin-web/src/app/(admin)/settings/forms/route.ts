@@ -1,5 +1,5 @@
 import { filesFormsHref } from '@/features/files-workspace/constants';
 
-export function GET(request: Request) {
-  return Response.redirect(new URL(filesFormsHref, request.url), 307);
+export function GET() {
+  return new Response(null, { status: 307, headers: { Location: filesFormsHref } });
 }
