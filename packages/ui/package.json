@@ -32,6 +32,10 @@
     "./hooks/use-interview-round-list": {
       "types": "./dist/hooks/use-interview-round-list.d.ts",
       "default": "./dist/hooks/use-interview-round-list.js"
+    },
+    "./lib/phone": {
+      "types": "./dist/lib/phone.d.ts",
+      "default": "./dist/lib/phone.js"
     }
   },
   "sideEffects": [

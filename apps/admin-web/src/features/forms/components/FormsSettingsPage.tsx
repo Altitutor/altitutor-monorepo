@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import { workspaceFormResponsesHref } from '@/features/files-workspace/constants';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -417,7 +419,12 @@ export function FormsSettingsPage() {
       {
         key: 'responses',
         label: 'Responses',
-        render: (form) => <span className="tabular-nums">{form.response_count ?? 0}</span>,
+        render: (form) => form.latest_published_version_id ? (
+          <Link href={workspaceFormResponsesHref(form.id)}
+            onClick={(event) => event.stopPropagation()}
+            aria-label={`Open ${form.name} responses in Files`}
+            className="tabular-nums underline-offset-2 hover:underline">{form.response_count ?? 0}</Link>
+        ) : <span className="tabular-nums">{form.response_count ?? 0}</span>,
         sortValue: (form) => form.response_count ?? 0,
       },
       {

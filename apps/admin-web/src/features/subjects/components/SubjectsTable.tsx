@@ -47,7 +47,8 @@ interface SubjectsTableProps {
 
 export function SubjectsTable({ onRefresh: _onRefresh, onViewSubject: _onViewSubject }: SubjectsTableProps) {
   useAdminUrlSync();
-  const [layout, setLayout] = useAdminPageViewParam(['cards', 'table'] as const, 'cards', 'layout');
+  const [legacyLayout] = useAdminPageViewParam(['cards', 'table'] as const, 'cards', 'layout');
+  const [layout, setLayout] = useAdminPageViewParam(['cards', 'table'] as const, legacyLayout);
   const layoutView = {
     value: layout,
     options: [
@@ -59,11 +60,16 @@ export function SubjectsTable({ onRefresh: _onRefresh, onViewSubject: _onViewSub
     },
   };
   const { data: currentStaff } = useCurrentStaff();
-  const { data: quickFilters = [] } = useQuickFilters('subjects');
-
   const defaultFilters = useMemo(() => ({}), []);
   const defaultSort = useMemo(() => ({ field: 'name', direction: 'asc' as const }), []);
   const defaultVisibleColumns = useMemo(() => ['curriculum', 'year_level', 'name', 'code', 'color'], []);
+  const { data: quickFilters = [] } = useQuickFilters('subjects', {
+    name: 'All subjects',
+    settings: {
+      layout: 'cards', filters: defaultFilters, sortBy: defaultSort.field,
+      sortDirection: defaultSort.direction, groupBy: null, visibleColumns: defaultVisibleColumns,
+    },
+  });
 
   const {
     state,
@@ -369,7 +375,7 @@ export function SubjectsTable({ onRefresh: _onRefresh, onViewSubject: _onViewSub
               : 'No subjects found'}
           </p>
         ) : (
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,14rem),1fr))] gap-3">
             {subjects.map((subject) => {
               const subjectColorHex = getSubjectColorHex(subject);
               const { style, textColorClass } = getSubjectColorStyle(subject);
@@ -378,7 +384,7 @@ export function SubjectsTable({ onRefresh: _onRefresh, onViewSubject: _onViewSub
                 <button
                   key={subject.id}
                   type="button"
-                  className="rounded-lg border bg-card p-4 text-left hover:bg-muted/40"
+                  className="w-full max-w-[19rem] rounded-lg border bg-card p-4 text-left hover:bg-muted/40"
                   data-shortcut-list-item={!isSelectMode ? true : undefined}
                   data-record-type={!isSelectMode ? "subject" : undefined}
                   data-record-id={!isSelectMode ? subject.id : undefined}

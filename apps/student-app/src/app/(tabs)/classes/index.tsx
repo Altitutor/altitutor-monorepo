@@ -1,95 +1,146 @@
-import { Stack, useRouter } from 'expo-router';
-import { useMemo, useState } from 'react';
-import { Text, View } from 'react-native';
+import { INTERVIEWS_CALENDAR_ID, MEETINGS_CALENDAR_ID, ScheduleCalendar, sessionCalendarId, useCalendarFilters, type CalendarJump } from '@altitutor/native-calendar';
+import {
+  shiftCalendarDay, calendarMinutes, calendarDateRange, calendarViewOptions, parseCalendarDate,
+  calendarWeekStart, type CalendarItem, type CalendarMode,
+} from '@altitutor/native-calendar/model';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { View } from 'react-native';
 
-import { FilterPills } from '@/components/filter-pills';
+import { ChoiceMenu } from '@/components/choice-menu';
 import { HeaderActions } from '@/components/header-actions';
-import { ErrorBlock, LoadingBlock } from '@/components/student-ui';
-import { DayBoard, SessionList, WeekStrip, type CalendarItem } from '@/features/classes/class-calendar';
-import { addAdelaideDays, sessionIsCancelled, type CalendarSpan } from '@/features/classes/calendar-model';
-import { adelaideDateKey } from '@/features/dashboard/timetable';
+import { ErrorBlock } from '@/components/student-ui';
+import { sessionIsCancelled } from '@/features/classes/calendar-model';
+import { useSchedulingTimezones } from '@/hooks/use-scheduling-timezones';
+import { useCalendarInterviews } from '@/features/sessions/interview-calendar';
 import { sessionDisplayTitle } from '@/features/sessions/session-display';
-import { useCalendarSessions, useStudentClasses } from '@/hooks/use-student-data';
+import { useCalendarSessions, useSessionDetail } from '@/hooks/use-student-data';
 import { useTheme } from '@/hooks/use-theme';
 
-type CalendarMode = CalendarSpan | 'list';
-
-const modes: { id: CalendarMode; label: string }[] = [
-  { id: 1, label: '1 day' },
-  { id: 3, label: '3 days' },
-  { id: 7, label: '7 days' },
-  { id: 'list', label: 'List' },
-];
+const DEFAULT_MINUTE = 9 * 60;
 
 export default function ClassesScreen() {
   const router = useRouter();
   const theme = useTheme();
-  const classes = useStudentClasses();
+  const clocks = useSchedulingTimezones();
+  const { timezone } = clocks;
+  const { date, sessionId, notificationKey, cancelled } = useLocalSearchParams<{ date?: string; sessionId?: string; notificationKey?: string; cancelled?: string }>();
+  const { hidden, reveal } = useCalendarFilters();
   const [mode, setMode] = useState<CalendarMode>(1);
-  const [anchor, setAnchor] = useState(() => new Date());
-  const [hiddenClassIds, setHiddenClassIds] = useState<string[]>([]);
-  const anchorKey = adelaideDateKey(anchor);
-  const range = useMemo(() => {
-    const day = new Date(`${anchorKey}T12:00:00+10:30`);
-    return {
-      from: addAdelaideDays(day, -21).toISOString(),
-      to: addAdelaideDays(day, 35).toISOString(),
-    };
-  }, [anchorKey]);
+  const [anchor, setAnchor] = useState(() => parseCalendarDate(date, timezone) ?? new Date());
+  const [agendaWindow, setAgendaWindow] = useState({ earlier: 0, later: 0 });
+  const [jump, setJump] = useState<CalendarJump>({ key: 0, minute: DEFAULT_MINUTE });
+  const [sessionToOpen, setSessionToOpen] = useState<{ id: string; cancelledAt?: string } | null>(null);
+  const lastLink = useRef<string | null>(null);
+  const linkedSession = useSessionDetail(sessionId ?? '');
+  const weekStart = calendarWeekStart(anchor, timezone).toISOString();
+  const earlierDays = mode === 'list' ? agendaWindow.earlier : 0;
+  const laterDays = mode === 'list' ? agendaWindow.later : 0;
+  const range = useMemo(() => calendarDateRange(
+    shiftCalendarDay(new Date(weekStart), -21 - earlierDays, timezone),
+    63 + earlierDays + laterDays,
+    timezone,
+  ), [earlierDays, laterDays, timezone, weekStart]);
   const sessions = useCalendarSessions(range.from, range.to);
-  const items = useMemo<CalendarItem[]>(() => (sessions.data ?? []).flatMap((session) => {
-    if (!session.session_id || !session.start_at) return [];
-    if (session.class_id && hiddenClassIds.includes(session.class_id)) return [];
-    return [{
-      id: session.session_id,
-      title: sessionDisplayTitle(session),
-      start: session.start_at,
-      end: session.end_at,
-      color: session.subject_color,
-      cancelled: sessionIsCancelled(session),
-      classId: session.class_id,
-    }];
-  }), [sessions.data, hiddenClassIds]);
-  const pills = useMemo(() => (classes.data ?? []).flatMap((row) => row.class_id ? [{
-    id: row.class_id,
-    label: sessionDisplayTitle(row),
-    color: row.subject_color,
-  }] : []), [classes.data]);
-  const selectedClassIds = pills.map((pill) => pill.id).filter((id) => !hiddenClassIds.includes(id));
+  const interviews = useCalendarInterviews(range.from, range.to);
+  const items = useMemo<CalendarItem[]>(() => {
+    const sessionItems = (sessions.data ?? []).flatMap((session): CalendarItem[] => {
+      if (!session.session_id || !session.start_at) return [];
+      const calendarId = sessionCalendarId(session);
+      if (hidden.has(calendarId)) return [];
+      const meeting = calendarId === MEETINGS_CALENDAR_ID;
+      return [{
+        id: session.session_id,
+        title: sessionDisplayTitle(session),
+        start: session.start_at,
+        end: session.end_at,
+        color: meeting ? theme.success : session.subject_color,
+        cancelled: sessionIsCancelled(session),
+        cancelledLabel: 'Absent',
+        kind: meeting ? 'meeting' : 'session',
+      }];
+    });
+    return hidden.has(INTERVIEWS_CALENDAR_ID) ? sessionItems : [...sessionItems, ...interviews.items];
+  }, [hidden, interviews.items, sessions.data, theme.success]);
 
-  function toggleClass(classId: string) {
-    setHiddenClassIds((current) => current.includes(classId) ? current.filter((id) => id !== classId) : [...current, classId]);
+  const moveTo = useCallback((day: Date, minute: number) => {
+    setAnchor(day);
+    setAgendaWindow({ earlier: 0, later: 0 });
+    setJump((current) => ({ key: current.key + 1, minute }));
+  }, []);
+  const shift = useCallback((days: number) => setAnchor((current) => shiftCalendarDay(current, days, timezone)), [timezone]);
+  const showToday = () => {
+    const now = new Date();
+    moveTo(now, calendarMinutes(now, timezone));
+  };
+
+  useEffect(() => {
+    if (!date && !sessionId) return;
+    if (clocks.query.isPending || (sessionId && linkedSession.isPending)) return;
+    const key = JSON.stringify([notificationKey, date, sessionId]);
+    if (lastLink.current === key) return;
+    lastLink.current = key;
+
+    const start = parseCalendarDate(linkedSession.data?.start_at ?? undefined, timezone);
+    const day = start ?? parseCalendarDate(date, timezone);
+    if (day) moveTo(day, start ? calendarMinutes(start, timezone) : DEFAULT_MINUTE);
+    if (linkedSession.data) reveal(sessionCalendarId(linkedSession.data));
+    if (sessionId) setSessionToOpen({ id: sessionId, cancelledAt: cancelled === 'true' ? date : undefined });
+  }, [cancelled, clocks.query.isPending, date, linkedSession.data, linkedSession.isPending, moveTo, notificationKey, reveal, sessionId, timezone]);
+
+  const openSession = useCallback((id: string, cancelledAt?: string) => {
+    router.push({ pathname: '/session/[sessionId]', params: { sessionId: id, cancelledAt } });
+  }, [router]);
+
+  useFocusEffect(useCallback(() => {
+    if (!sessionToOpen) return;
+    const frame = requestAnimationFrame(() => {
+      setSessionToOpen(null);
+      openSession(sessionToOpen.id, sessionToOpen.cancelledAt);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [openSession, sessionToOpen]));
+
+  function openEvent(item: CalendarItem) {
+    if (item.kind === 'interview') {
+      router.push({ pathname: '/interview/[interviewId]', params: { interviewId: item.id } });
+    } else {
+      openSession(item.id);
+    }
   }
 
+  const loading = sessions.isPending && !sessions.data;
+  const error = sessions.error ?? interviews.error;
   return (
     <View style={{ flex: 1, backgroundColor: theme.background }}>
-      <Stack.Screen options={{ title: 'Classes', headerLargeTitleEnabled: false }} />
-      <HeaderActions viewMenu={modes.map((item) => ({
+      <HeaderActions viewMenu={calendarViewOptions.map((item) => ({
         label: item.label,
         selected: item.id === mode,
-        onPress: () => setMode(item.id),
+        onPress: () => {
+          if (item.id === mode) return;
+          if (item.id === 'list') showToday();
+          setMode(item.id);
+        },
       }))} />
-      {classes.isPending || sessions.isPending ? <LoadingBlock label="Loading classes..." /> : null}
-      {classes.isError ? <ErrorBlock message={classes.error.message} /> : null}
-      {sessions.isError ? <ErrorBlock message={sessions.error.message} /> : null}
-      {pills.length ? (
-        <View style={{ paddingHorizontal: 16, paddingTop: 8 }}>
-          <FilterPills choices={pills} selected={selectedClassIds} onSelect={toggleClass} />
-        </View>
-      ) : null}
-      {classes.data?.length === 0 ? <Text selectable style={{ color: theme.textSecondary, padding: 20 }}>You are not enrolled in a class yet.</Text> : null}
-      {mode === 'list' ? null : <WeekStrip anchor={anchor} onSelect={setAnchor} />}
-      {mode === 'list'
-        ? <SessionList items={items} onOpen={(id) => router.push({ pathname: '/session/[sessionId]', params: { sessionId: id } })} />
-        : (
-          <DayBoard
-            anchor={anchor}
-            span={mode}
-            items={items}
-            onOpen={(id) => router.push({ pathname: '/session/[sessionId]', params: { sessionId: id } })}
-            onShift={(days) => setAnchor((current) => addAdelaideDays(current, days))}
-          />
-        )}
+      {error ? <ErrorBlock message={error.message} /> : null}
+      <ScheduleCalendar
+        theme={theme}
+        clocks={clocks}
+        anchor={anchor}
+        mode={mode}
+        items={items}
+        jump={jump}
+        loading={loading}
+        loadingRange={sessions.isFetching}
+        choiceMenu={ChoiceMenu}
+        onOpen={openEvent}
+        onShift={shift}
+        onSelectDay={setAnchor}
+        onLoadEarlier={() => setAgendaWindow((window) => ({ ...window, earlier: window.earlier + 28 }))}
+        onLoadLater={() => setAgendaWindow((window) => ({ ...window, later: window.later + 28 }))}
+        onToday={showToday}
+        onFilters={() => router.push({ pathname: '/(tabs)/classes/calendar-filters', params: { interviews: String(interviews.hasInterviews) } })}
+      />
     </View>
   );
 }

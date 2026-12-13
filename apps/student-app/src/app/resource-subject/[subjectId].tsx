@@ -27,6 +27,7 @@ export default function TopicsScreen() {
         {topics.isError ? <ErrorBlock message={topics.error.message} /> : null}
         {topics.data?.length === 0 ? <EmptyBlock>No topics published yet.</EmptyBlock> : null}
         <TopicTree
+          plain
           tree={tree}
           fileCounts={fileCounts}
           onOpen={(topic) => router.push({

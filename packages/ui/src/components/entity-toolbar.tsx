@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import type { DataTableFilterDefinition } from "@altitutor/shared";
+import type { DataTableFilterDefinition, DisplaySettings } from "@altitutor/shared";
 import type {
   EntityListPillColumn,
   EntityListStatusColumn,
@@ -27,6 +27,9 @@ type StoredDateRange = {
 export function EntityToolbar<TItem>({
   viewTarget,
   committedViewHref,
+  seedScope,
+  includeSavedView,
+  defaultViewSettings,
   statusColumn,
   rightPills,
   columnDefs = [],
@@ -52,6 +55,9 @@ export function EntityToolbar<TItem>({
 }: {
   viewTarget?: string;
   committedViewHref?: string;
+  seedScope?: string;
+  includeSavedView?: (view: QuickFilter) => boolean;
+  defaultViewSettings?: DisplaySettings;
   statusColumn?: EntityListStatusColumn<TItem, unknown>;
   rightPills: EntityListPillColumn<TItem, unknown>[];
   columnDefs?: Column[];
@@ -156,6 +162,9 @@ export function EntityToolbar<TItem>({
     }));
   return (
     <DataTableToolbar
+      seedScope={seedScope}
+      includeSavedView={includeSavedView}
+      defaultViewSettings={defaultViewSettings}
       viewTarget={viewTarget}
       filterStateAdapter={{ read: toToolbarFilters, write: toStoredFilters }}
       state={{

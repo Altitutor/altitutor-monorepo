@@ -33,10 +33,11 @@ import { ActivityFeed } from "@/features/activity/components/ActivityFeed";
 import { activityApi } from "@/features/activity/api";
 import { communicationActivityAt } from "@/features/activity/lib/entityCommunication";
 import { emailConversationPerson, useEmailConversationContact } from "../api/useEmailConversationContact";
+import { useQuickReplies, type QuickReplyThread } from "@/features/quick-replies/hooks";
+import { QuickReplyAction, QuickReplyFollowThrough, UseQuickReply, acceptQuickReplyOnTab } from "@/features/quick-replies/components/QuickReplyControls";
 import { useConversationMeetingActions } from "@/features/messages/hooks/useConversationMeetingActions";
 import { useEmailCommand, useEmailThread, useMailbox } from "../api/client";
 import {
-  draftResponseSchema,
   type EmailMessage,
   type EmailThread,
 } from "../types";
@@ -45,10 +46,13 @@ import { EmailComposer, type EmailDraftCloseOutcome, type RegisterDraftClose } f
 import { EmailIconButton } from "./EmailIconButton";
 import { EmailBody } from "./EmailBodyEditor";
 import { EmailActions } from "./EmailActions";
+import { findAdjacentMailboxThread } from "../api/client";
+import { withPaneCloseGate } from "@/shared/components/pane-workspace/pane-routing";
 import { useAccessoryPanelActions } from "@/shared/contexts/AccessoryPanelContext";
 import { useAccessoryTitle } from "@/shared/hooks/useAccessoryTitle";
 import { AdminDialogShell } from "@/shared/components/dialog-shell";
 import { isEditableDraft } from "./drafts";
+import { useEmailDraftSession } from "../hooks/useEmailDraftEditor";
 import { EmailParticipant } from "./EmailParticipant";
 import { EmailAttachments } from "./EmailAttachments";
 import { EmailPendingMessage } from "./EmailPendingMessage";
@@ -111,12 +115,14 @@ export function EmailThreadView({
   threadId,
   registerInlineClose,
   onBack,
+  prepareDelete,
   headerTarget,
   folderItem,
 }: {
   threadId: string;
   registerInlineClose?: (gate: ((next?: () => void) => void) | null) => void;
   onBack?: () => void;
+  prepareDelete?: () => Promise<() => void> | (() => void);
   headerTarget?: HTMLElement | null;
   folderItem?: BreadcrumbItem;
 }) {
@@ -135,7 +141,8 @@ export function EmailThreadView({
     creating ? "" : threadId,
     scope?.active ?? true,
   );
-  const mailbox = useMailbox();
+  const originFolder = searchParams.get("folder") ?? undefined;
+  const mailbox = useMailbox({ folder: originFolder });
   const command = useEmailCommand();
   const person = useEmailConversationContact(thread.data);
   const meetings = useConversationMeetingActions(person.data);
@@ -185,12 +192,8 @@ export function EmailThreadView({
   const [collapsedEmails, setCollapsedEmails] = useState<Set<string>>(() => new Set());
   const [showActivity, setShowActivity] = useState(false);
   const [showMessages, setShowMessages] = useState(true);
-  const [draft, setDraft] = useState<EmailMessage | null>(null);
-  const [signature, setSignature] = useState<string>();
-  const [draftReady, setDraftReady] = useState<
-    Promise<{ message?: EmailMessage }> | undefined
-  >();
-  const [preparedDraftId, setPreparedDraftId] = useState<string>();
+  const draftSession = useEmailDraftSession(command);
+  const draft = draftSession.editor?.draft ?? null;
   const [dismissedDrafts, setDismissedDrafts] = useState<string[]>([]);
   const [focusDraftId, setFocusDraftId] = useState<string>();
   const draftCards = useRef(new Map<string, HTMLDivElement>());
@@ -198,6 +201,7 @@ export function EmailThreadView({
     message: EmailMessage;
     original: EmailMessage;
     mode: "reply" | "replyAll";
+    suggestion?: string;
   } | null>(null);
   const [draftSubject, setDraftSubject] = useState("");
   const [hoveredCard, setHoveredCard] = useState<string>();
@@ -273,6 +277,21 @@ export function EmailThreadView({
     messages.filter((message) => !message.draft).at(-1) ?? messages.at(-1);
   const replyTarget = messages.findLast((message) => !message.draft && !message.removed);
   const canReply = Boolean(replyTarget && !draft);
+  const mailboxAddress = mailbox.data?.mailboxAddress.toLowerCase();
+  const suggestionTarget = mailboxAddress
+    ? messages.findLast((message) => !message.draft && !message.removed && Boolean(message.receivedAt) &&
+        message.sender.trim().toLowerCase() !== mailboxAddress)
+    : undefined;
+  const quickReplyThread: QuickReplyThread | null = !creating && scope?.active !== false && replyTarget && suggestionTarget
+    ? {
+        target: { kind: "email", id: threadId },
+        revision: `${replyTarget.id}:${suggestionTarget.id}`,
+        unread: messages.some((message) => !message.draft && !message.removed && message.read === false &&
+          message.sender.trim().toLowerCase() !== mailboxAddress),
+      }
+    : null;
+  const quickSuggestions = useQuickReplies(quickReplyThread);
+  const suggestedReply = quickSuggestions.reply ?? quickSuggestions.followThrough.find((item) => item.reply)?.reply;
   function toggleEmail(id: string) {
     setCollapsedEmails((current) => {
       const next = new Set(current);
@@ -291,7 +310,7 @@ export function EmailThreadView({
   useEffect(() => {
     if (!creating || !mailbox.data || started.current) return;
     started.current = true;
-    setDraft({
+    draftSession.open({
       id: `local:${threadId}`,
       threadId: "",
       subject: "",
@@ -303,27 +322,20 @@ export function EmailThreadView({
       draft: true,
       draftMode: "new",
       removed: false,
+    }, {
+      signature: mailbox.data.signature,
+      command: { action: "draft", mode: "new" },
+      onPrepared: (message) => {
+        if (scope) panel?.navigateTab(scope.tab.key, {
+          kind: "email", id: message.threadId, title: subjectRef.current,
+        });
+      },
     });
-    setSignature(mailbox.data.signature);
-    const ready = command
-      .mutateAsync({ action: "draft", mode: "new" })
-      .then((value) => {
-        const result = draftResponseSchema.parse(value);
-        setPreparedDraftId(result.message?.id);
-        if (result.message && scope)
-          panel?.navigateTab(scope.tab.key, {
-            kind: "email",
-            id: result.message.threadId,
-            title: subjectRef.current,
-          });
-        return result;
-      });
-    setDraftReady(ready);
     // One provider draft per compose tab, including Strict Mode effect replay.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [creating, mailbox.data]);
   useEffect(() => {
-    if (scope && !scope.active) return;
+    if ((scope && !scope.active) || !mailboxAddress) return;
     const ids = messages
       .filter(
         (message) =>
@@ -339,11 +351,12 @@ export function EmailThreadView({
     }
     // Opening each provider message marks it once; explicit unread remains shared.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [thread.data, scope?.active]);
+  }, [thread.data, scope?.active, mailboxAddress]);
   function start(
     mode: "reply" | "replyAll" | "forward",
     original = replyTarget,
     forceNew = false,
+    suggestion?: string,
   ) {
     if (closing.current || !original || original.draft || original.removed || !mailbox.data || draft) return;
     if (!forceNew && mode !== "forward") {
@@ -360,11 +373,10 @@ export function EmailThreadView({
           !pendingSend(message.id),
       );
       if (existing) {
-        setReuse({ message: existing, original, mode });
+        setReuse({ message: existing, original, mode, suggestion });
         return;
       }
     }
-    setPreparedDraftId(undefined);
     const ownAddress = mailbox.data.mailboxAddress.toLowerCase();
     const recipients =
       mode === "forward"
@@ -384,7 +396,7 @@ export function EmailThreadView({
       mode === "forward"
         ? `\n\nForwarded message from ${original.sender}:\n${original.bodyText}`
         : "";
-    setDraft({
+    draftSession.open({
       ...original,
       id: `local:${crypto.randomUUID()}`,
       subject: `${mode === "forward" ? "Fwd" : "Re"}: ${original.subject.replace(/^(?:re|fwd):\s*/i, "")}`,
@@ -397,22 +409,12 @@ export function EmailThreadView({
       cc: [],
       bcc: [],
       hasAttachments: false,
+    }, {
+      signature: mailbox.data.signature,
+      acceptedReply: suggestion,
+      command: { action: "draft", messageId: original.id, mode,
+        ...(mode === "forward" ? { to: [] } : {}) },
     });
-    setSignature(mailbox.data.signature);
-    setDraftReady(
-      command
-        .mutateAsync({
-          action: "draft",
-          messageId: original.id,
-          mode,
-          ...(mode === "forward" ? { to: [] } : {}),
-        })
-        .then((value) => {
-          const result = draftResponseSchema.parse(value);
-          setPreparedDraftId(result.message?.id);
-          return result;
-        }),
-    );
   }
 
   function resumeDraft(message: EmailMessage) {
@@ -423,10 +425,7 @@ export function EmailThreadView({
       return;
     }
     setFocusDraftId(undefined);
-    setPreparedDraftId(undefined);
-    setDraftReady(undefined);
-    setSignature(undefined);
-    setDraft(message);
+    draftSession.open(message);
   }
   useEffect(() => {
     const query = scope?.tab.query ?? "";
@@ -533,15 +532,18 @@ export function EmailThreadView({
     },
   ]);
   const folders = mailbox.data?.folders ?? [];
-  const originFolder = searchParams.get("folder") ?? undefined;
   const folder = originFolder ?? latest?.folderId ?? undefined;
-  const openFolder = (id?: string) => router.push(id === undefined
-    ? "/email"
-    : `/email?${new URLSearchParams({ folder: id })}`);
+  const openFolder = (id?: string, returningToList = false) => {
+    const params = new URLSearchParams();
+    if (id !== undefined) params.set("folder", id);
+    // Returning from a thread restores the session list instead of applying a fresh page default.
+    if (returningToList) params.set("restoreView", "1");
+    router.push(params.size ? `/email?${params}` : "/email");
+  };
   const breadcrumbs = (
     <Breadcrumb
       items={[
-        { label: "Email", onClick: onBack ?? (() => openFolder(originFolder)) },
+        { label: "Email", onClick: onBack ?? (() => openFolder(originFolder, true)) },
         folderItem ?? {
           label: mailFolderLabel(folders, folder),
           control: <MailFolders folders={folders} selected={folder} onSelect={openFolder} />,
@@ -578,6 +580,26 @@ export function EmailThreadView({
           .map((message) => {
             const collapsed = collapsedEmails.has(message.id);
             const bodyId = `email-body-${message.id}`;
+            const folderRole =
+              mailbox.data!.folders.find((folder) => folder.id === message.folderId)
+                ?.role ?? message.folderId;
+            const sender = message.sender.trim().toLowerCase();
+            const addressedToMailbox = message.to.some(
+              (address) => address.trim().toLowerCase() === mailboxAddress,
+            );
+            const sentFromMailbox =
+              folderRole === "sentitems" ||
+              Boolean(message.draftMode) ||
+              data?.sends.some(
+                (send) => send.message_id === message.id && send.state === "sent",
+              );
+            const received =
+              !sentFromMailbox &&
+              (folderRole === "inbox" ||
+                (!sender && addressedToMailbox) ||
+                Boolean(
+                  message.receivedAt && sender && sender !== mailboxAddress,
+                ));
             const content = (
               <article
                 data-email-message-id={message.id}
@@ -695,7 +717,11 @@ export function EmailThreadView({
                 >
                   <div className="min-h-0 overflow-hidden">
                     <div className="pt-4">
-                      <EmailBody html={message.bodyHtml} text={message.bodyText} />
+                      <EmailBody
+                        html={message.bodyHtml}
+                        text={message.bodyText}
+                        openWebLinksInNewTab={received}
+                      />
                       {message.removed && (
                         <p className="mt-2 text-xs text-muted-foreground">
                           Saved correspondence history
@@ -709,20 +735,26 @@ export function EmailThreadView({
                 </div>
               </article>
             );
-            return { id: message.id, at: message.sentAt ?? message.receivedAt ?? "", content };
+            const followThrough = quickSuggestions.followThrough.filter(({ sourceId }) => sourceId === message.id);
+            return {
+              id: message.id,
+              at: message.sentAt ?? message.receivedAt ?? "",
+              content: followThrough.length ? (
+                <>{content}<div className="mx-4 mb-4">{followThrough.map((item) => (
+                  <QuickReplyFollowThrough key={item.id} followThrough={item} />
+                ))}</div></>
+              ) : content,
+            };
           })
       : [];
   entries.push(...activity.entries);
   entries.sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));
   const sends = data?.sends ?? [];
   function closeDraft(outcome: EmailDraftCloseOutcome) {
-    const closedId = preparedDraftId ?? draft?.id;
-    if (closedId && (outcome === "removed" || !composeDialogTitle(draft?.draftMode))) {
-      setDismissedDrafts((all) => [...all, closedId]);
+    const closed = draftSession.finish(outcome);
+    if (closed && (outcome === "removed" || !composeDialogTitle(closed.mode))) {
+      setDismissedDrafts((all) => [...all, closed.id]);
     }
-    setDraft(null);
-    setDraftReady(undefined);
-    setPreparedDraftId(undefined);
     setDraftSubject("");
     if (creating) scope?.close();
     else void thread.refetch();
@@ -770,6 +802,20 @@ export function EmailThreadView({
               mailbox={mailbox.data}
               hovered={toolbarHovered && !hoveredCard}
               captureWhenIdle
+              prepareDelete={prepareDelete ?? (async () => {
+                const next = await findAdjacentMailboxThread({ folder }, threadId);
+                return () => withPaneCloseGate(() => {
+                  if (next) {
+                    const query = folder ? new URLSearchParams({ folder }).toString() : "";
+                    if (scope) scope.navigate({ kind: "email", id: next.id, title: next.subject, query });
+                    else router.replace(`/email/${encodeURIComponent(next.id)}${query ? `?${query}` : ""}`);
+                  } else if (closeConversation) {
+                    closeConversation();
+                  } else {
+                    openFolder(folder);
+                  }
+                });
+              })}
               onReply={canReply ? () => start("reply") : undefined}
               onReplyAll={canReply ? () => start("replyAll") : undefined}
               onForward={canReply ? () => start("forward") : undefined}
@@ -808,6 +854,11 @@ export function EmailThreadView({
         {entries.map((entry) => (
           <div key={entry.id}>{entry.content}</div>
         ))}
+        {showMessages && !messageSearch.trim() && quickSuggestions.followThrough
+          .filter(({ sourceId }) => !entries.some(({ id }) => id === sourceId))
+          .map((item) => (
+            <div key={item.id} className="mx-4 mb-4"><QuickReplyFollowThrough followThrough={item} earlier /></div>
+          ))}
         {activity.loading && (
           <p className="p-3 text-xs text-muted-foreground">Loading Activity…</p>
         )}
@@ -820,8 +871,7 @@ export function EmailThreadView({
           {liveDrafts
             .filter(
               (message) =>
-                message.id !== draft?.id &&
-                (!draft || message.id !== preparedDraftId),
+                !draftSession.owns(message.id),
             )
             .map((message) => {
               const pending = pendingSend(message.id);
@@ -913,14 +963,33 @@ export function EmailThreadView({
               )}
             </div>
           ))}
+        {!draft && showMessages && suggestionTarget && (suggestedReply || quickSuggestions.action) && (
+          <div className="mx-4 mb-4 space-y-2 rounded-md border p-3">
+            {quickSuggestions.action && (
+              <QuickReplyAction action={quickSuggestions.action} onInsert={suggestedReply
+                ? () => start("reply", suggestionTarget, false, suggestedReply) : undefined} />
+            )}
+            {suggestedReply && (
+              <div className="grid gap-1">
+                <div role="textbox" aria-label="Suggested email reply" aria-readonly="true" tabIndex={0}
+                  className="whitespace-pre-wrap rounded-md px-1 text-sm text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  onKeyDown={(event) => acceptQuickReplyOnTab(event, suggestedReply,
+                    () => start("reply", suggestionTarget, false, suggestedReply))}>
+                  {suggestedReply}
+                </div>
+                <UseQuickReply onInsert={() => start("reply", suggestionTarget, false, suggestedReply)} />
+              </div>
+            )}
+          </div>
+        )}
         {draft ? (
           <EmailComposer
             key={draft.id}
             registerForClose={registerDraftClose}
-            draft={draft}
+            {...draftSession.editor!}
             mailbox={mailbox.data}
-            signature={signature}
-            draftReady={draftReady}
+            quickReplyThread={draft.replyToMessageId === suggestionTarget?.id && draft.draftMode !== "forward" ? quickReplyThread : null}
+            quickSuggestions={quickSuggestions}
             dialogTitle={composeDialogTitle(draft.draftMode)}
             onSubjectChange={setDraftSubject}
             onClose={closeDraft}
@@ -946,7 +1015,7 @@ export function EmailThreadView({
               onClick={() => {
                 const request = reuse;
                 setReuse(null);
-                if (request) start(request.mode, request.original, true);
+                if (request) start(request.mode, request.original, true, request.suggestion);
               }}
             >
               Create another draft

@@ -123,6 +123,7 @@ export const absencesApi = {
           id,
           session_id,
           planned_absence,
+          updated_at,
           session:sessions!inner(
             *,
             class:classes(
@@ -151,6 +152,7 @@ export const absencesApi = {
 
       type RowWithSession = {
         id: string;
+        updated_at: string | null;
         session: {
           class?: { subject?: Tables<'subjects'> | null } | null;
         } | null;
@@ -171,6 +173,7 @@ export const absencesApi = {
             class: cls || null,
             subject: (cls?.subject as Tables<'subjects'> | undefined) || null,
             sessionsStudentsId: row.id,
+            assignmentUpdatedAt: row.updated_at,
           } as StudentSession;
         })
         .filter((session) => {

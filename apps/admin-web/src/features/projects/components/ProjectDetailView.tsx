@@ -1,4 +1,5 @@
 "use client";
+import { InlineEntityProperties } from "@/shared/components/EntityPropertiesLayout";
 import { RetainedDeletionMessage } from "@/shared/components/RetainedDeletionMessage";
 
 import { adminPageHeaderClass } from "@/shared/components/adminPageHeaderStyle";
@@ -248,7 +249,6 @@ export function ProjectDetailView({
               {
                 <>
                   <EditorControls editor={editor} />
-                  <div ref={setSidebarToggleTarget} className="empty:hidden" />
                   <ActionsMenu
                     type="project"
                     entityId={projectId}
@@ -269,6 +269,7 @@ export function ProjectDetailView({
                       onSaveAsTemplateClick: () => setIsSaveDialogOpen(true),
                     }}
                   />
+                  <div ref={setSidebarToggleTarget} className="empty:hidden" />
                 </>
               }
             </div>
@@ -312,7 +313,9 @@ export function ProjectDetailView({
                                 onEnter={handleTitleEnter}
                                 titleRef={titleFieldRef}
                               />
-                              <ProjectPropertyPills form={form} enabled={enabled} knownMembers={project.members} />
+                              <InlineEntityProperties>
+                                <ProjectPropertyPills form={form} enabled={enabled} knownMembers={project.members} />
+                              </InlineEntityProperties>
                               <ProjectDescriptionField
                                 form={form}
                                 descriptionRef={descriptionFieldRef}

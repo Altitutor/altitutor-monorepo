@@ -1,7 +1,6 @@
-import type { Database, ResourceFile, SharedLessonDocument } from '@altitutor/shared';
-import { displayResourceFilename, formatResourceTypeLabel, mapTopicFile } from '@altitutor/shared';
+import type { Database, ResourceFile, SharedLessonDocument, StudentNotificationRow } from '@altitutor/shared';
+import { mapTopicFile } from '@altitutor/shared';
 
-import { startOfAdelaideDay } from '@/features/dashboard/timetable';
 import { studentWebUrl } from '@/lib/student-web';
 import { supabase } from '@/lib/supabase';
 export { readPaymentMethod, type PaymentMethod } from '@/lib/payment-method';
@@ -24,23 +23,7 @@ export type StudentSessionDetail = Database['public']['Views']['vstudent_operati
 export type ResourceSubject = Database['public']['Views']['vstudent_online_subjects']['Row'];
 export type ResourceTopic = Database['public']['Views']['vstudent_topics']['Row'];
 
-export type RecentResource = {
-  id: string;
-  topicId: string;
-  title: string;
-  detail: string | null;
-};
-
-const RECENT_RESOURCE_LIMIT = 4;
-
-export type StudentNotification = {
-  id: string;
-  title: string | null;
-  body: string | null;
-  created_at: string | null;
-  read_at: string | null;
-  action_url: string | null;
-};
+export type StudentNotification = StudentNotificationRow & { id: string };
 
 export type NotificationPatch = {
   notificationIds?: string[];
@@ -51,22 +34,6 @@ export type NotificationPatch = {
 
 function throwIfError(error: { message: string } | null) {
   if (error) throw new Error(error.message);
-}
-
-function toRecentResource(row: {
-  id: string | null;
-  filename: string | null;
-  topic_id: string | null;
-  type: string | null;
-  code: string | null;
-}): RecentResource | null {
-  if (!row.id || !row.topic_id || !row.filename) return null;
-  return {
-    id: row.id,
-    topicId: row.topic_id,
-    title: displayResourceFilename(row.filename),
-    detail: row.type ? formatResourceTypeLabel(row.type) : row.code,
-  };
 }
 
 function tutorLogFileIds(raw: Database['public']['Views']['vstudent_tutor_log']['Row']['files']): string[] {
@@ -80,35 +47,19 @@ function tutorLogFileIds(raw: Database['public']['Views']['vstudent_tutor_log'][
   return ids;
 }
 
-async function recentResourcesFromTutorLogs(): Promise<RecentResource[]> {
-  const { data, error } = await supabase
-    .from('vstudent_tutor_log')
-    .select('files, tutor_log_updated_at')
-    .not('files', 'is', null)
-    .order('tutor_log_updated_at', { ascending: false })
-    .limit(12);
-  throwIfError(error);
-  const ids: string[] = [];
-  for (const log of data ?? []) {
-    for (const id of tutorLogFileIds(log.files)) {
-      if (ids.includes(id)) continue;
-      ids.push(id);
-      if (ids.length >= RECENT_RESOURCE_LIMIT) break;
-    }
-    if (ids.length >= RECENT_RESOURCE_LIMIT) break;
+async function fetchCalendarPages<T>(request: (from: number, to: number) => PromiseLike<{
+  data: T[] | null;
+  error: { message: string } | null;
+}>): Promise<T[]> {
+  const pageSize = 200;
+  const rows: T[] = [];
+  for (let start = 0; ; start += pageSize) {
+    const { data, error } = await request(start, start + pageSize - 1);
+    throwIfError(error);
+    if (!data) return rows;
+    rows.push(...data);
+    if (data.length < pageSize) return rows;
   }
-  if (ids.length === 0) return [];
-  const files = await supabase
-    .from('vstudent_topics_files')
-    .select('id, filename, topic_id, type, code')
-    .in('id', ids);
-  throwIfError(files.error);
-  const byId = new Map((files.data ?? []).map((row) => [row.id, row]));
-  return ids.flatMap((id) => {
-    const row = byId.get(id);
-    const resource = row ? toRecentResource(row) : null;
-    return resource ? [resource] : [];
-  });
 }
 
 async function lessonDocumentRequest<T>(path: string): Promise<T> {
@@ -172,15 +123,19 @@ export const studentApi = {
     return { hasLog: Boolean(log.data), files, documents, topics };
   },
 
-  async listCalendarSessions(fromIso: string, toIso: string): Promise<StudentSession[]> {
+  async listCalendarSessions(fromIso: string, toIso: string, signal: AbortSignal): Promise<StudentSession[]> {
     const [base, attendance] = await Promise.all([
-      supabase.from('vstudent_operational_session_base').select('*').gte('start_at', fromIso).lt('start_at', toIso).order('start_at', { ascending: true }),
-      supabase.from('vstudent_operational_sessions').select('session_id, tutor_log_marked_absent').gte('start_at', fromIso).lt('start_at', toIso),
+      fetchCalendarPages((from, to) => supabase.from('vstudent_operational_session_base')
+        .select('*').lt('start_at', toIso)
+        .or(`start_at.gte.${fromIso},end_at.gt.${fromIso}`)
+        .order('start_at').order('session_id').range(from, to).abortSignal(signal)),
+      fetchCalendarPages((from, to) => supabase.from('vstudent_operational_sessions')
+        .select('session_id, tutor_log_marked_absent').lt('start_at', toIso)
+        .or(`start_at.gte.${fromIso},end_at.gt.${fromIso}`)
+        .order('start_at').order('session_id').range(from, to).abortSignal(signal)),
     ]);
-    throwIfError(base.error);
-    throwIfError(attendance.error);
-    const absent = new Map((attendance.data ?? []).flatMap((row) => row.session_id ? [[row.session_id, row.tutor_log_marked_absent] as const] : []));
-    return (base.data ?? []).map((session) => ({
+    const absent = new Map(attendance.flatMap((row) => row.session_id ? [[row.session_id, row.tutor_log_marked_absent] as const] : []));
+    return base.map((session) => ({
       ...session,
       tutor_log_marked_absent: session.session_id ? absent.get(session.session_id) ?? null : null,
     }));
@@ -222,32 +177,6 @@ export const studentApi = {
       .limit(60);
     throwIfError(error);
     return data ?? [];
-  },
-
-  async listDashboardSessions(): Promise<StudentSession[]> {
-    const { data, error } = await supabase
-      .from('vstudent_operational_session_base')
-      .select('*')
-      .gte('start_at', startOfAdelaideDay().toISOString())
-      .order('start_at', { ascending: true })
-      .limit(40);
-    throwIfError(error);
-    return data ?? [];
-  },
-
-  async listRecentResources(): Promise<RecentResource[]> {
-    const { data, error } = await supabase
-      .from('vstudent_topics_files')
-      .select('id, filename, topic_id, type, code')
-      .order('created_at', { ascending: false })
-      .limit(RECENT_RESOURCE_LIMIT);
-    throwIfError(error);
-    const files = (data ?? []).flatMap((row) => {
-      const resource = toRecentResource(row);
-      return resource ? [resource] : [];
-    });
-    if (files.length > 0) return files;
-    return recentResourcesFromTutorLogs();
   },
 
   async listClasses(): Promise<StudentClass[]> {
@@ -397,7 +326,7 @@ export const studentApi = {
     const now = new Date().toISOString();
     const { data, error } = await supabase
       .from('vstudent_notifications')
-      .select('id, title, body, created_at, read_at, action_url')
+      .select('id, title, body, created_at, read_at, action_url, notification_type, metadata')
       .is('dismissed_at', null)
       .is('resolved_at', null)
       .or(`expires_at.is.null,expires_at.gt.${now}`)
@@ -411,6 +340,8 @@ export const studentApi = {
       created_at: row.created_at,
       read_at: row.read_at,
       action_url: row.action_url,
+      notification_type: row.notification_type,
+      metadata: row.metadata,
     }] : []));
   },
 

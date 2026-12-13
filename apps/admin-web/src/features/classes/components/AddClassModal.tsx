@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { AlertTriangle, Loader2, Plus, Trash2 } from 'lucide-react';
 import {
@@ -16,7 +16,9 @@ import {
   shiftStartKeepingDuration,
   useToast,
 } from '@altitutor/ui';
-import type { Tables } from '@altitutor/shared';
+import { schedulingDateKey, type Tables } from '@altitutor/shared';
+import { useCalendarTimezone } from '@/features/scheduling/hooks/useCalendarTimezone';
+import { useVenueTimezone } from '@/features/scheduling/hooks/useVenueTimezone';
 import { SubjectSelectPopover } from '@/features/subjects/components/SubjectSelectPopover';
 import { AdminDialogShell } from '@/shared/components';
 import { cn, getErrorMessage, showEntityCreatedToast } from '@/shared/utils';
@@ -29,7 +31,6 @@ import type {
   ScheduledOfferingType,
 } from '../types/schedule';
 import {
-  adelaideCalendarDate,
   buildClassScheduleProposal,
   resolveScheduleEffectiveFrom,
   validateClassScheduleRows,
@@ -71,13 +72,6 @@ interface AddClassModalProps {
   onClassAdded: () => void;
 }
 
-function dateInputValue(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
 function newScheduleRow(): ClassScheduleRow {
   return {
     id: crypto.randomUUID(),
@@ -93,7 +87,9 @@ export function AddClassModal({ isOpen, onClose, onClassAdded }: AddClassModalPr
   const { toast } = useToast();
   const previewMutation = usePreviewClassSchedule();
   const applyMutation = useApplyClassSchedule();
-  const defaultEndDate = useMemo(() => `${new Date().getFullYear()}-12-31`, []);
+  const { data: venueTimezone, isError: venueTimezoneError } = useVenueTimezone(isOpen);
+  const { data: calendarTimezone } = useCalendarTimezone(isOpen);
+  const venueToday = venueTimezone ? schedulingDateKey(new Date(), venueTimezone) : '';
   const [step, setStep] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [classId, setClassId] = useState('');
@@ -101,8 +97,10 @@ export function AddClassModal({ isOpen, onClose, onClassAdded }: AddClassModalPr
   const [offeringType, setOfferingType] = useState<ScheduledOfferingType>('CLASS');
   const [selectedSubject, setSelectedSubject] = useState<Tables<'subjects'> | null>(null);
   const [billingType, setBillingType] = useState<ClassBillingType>('CLASS');
-  const [startDate, setStartDate] = useState('');
-  const [endDate, setEndDate] = useState(defaultEndDate);
+  const [chosenStartDate, setStartDate] = useState<string | null>(null);
+  const [chosenEndDate, setEndDate] = useState<string | null>(null);
+  const startDate = chosenStartDate ?? venueToday;
+  const endDate = chosenEndDate ?? (venueToday ? `${venueToday.slice(0, 4)}-12-31` : '');
   const [frequencyWeeks, setFrequencyWeeks] = useState<1 | 2>(1);
   const [rows, setRows] = useState<ClassScheduleRow[]>([]);
   const [proposal, setProposal] = useState<ClassScheduleProposal | null>(null);
@@ -116,8 +114,8 @@ export function AddClassModal({ isOpen, onClose, onClassAdded }: AddClassModalPr
     setOfferingType('CLASS');
     setSelectedSubject(null);
     setBillingType('CLASS');
-    setStartDate(dateInputValue(new Date()));
-    setEndDate(defaultEndDate);
+    setStartDate(null);
+    setEndDate(null);
     setFrequencyWeeks(1);
     setRows([newScheduleRow()]);
     setProposal(null);
@@ -129,7 +127,6 @@ export function AddClassModal({ isOpen, onClose, onClassAdded }: AddClassModalPr
       reset();
     }
     // Reset is intentionally scoped to dialog openings.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
 
   const updateRow = (id: string, patch: Partial<ClassScheduleRow>) => {
@@ -141,7 +138,7 @@ export function AddClassModal({ isOpen, onClose, onClassAdded }: AddClassModalPr
     if (offeringType === 'CLASS' && !selectedSubject) return 'A subject is required for a Class.';
     if (!startDate || !endDate) return 'Offering start and end dates are required.';
     if (endDate < startDate) return 'Offering end date must be on or after its start date.';
-    if (endDate < adelaideCalendarDate()) return 'Offering end date must be today or later. Sessions are only created from today.';
+    if (endDate < venueToday) return 'Offering end date must be today or later. Sessions are only created from today.';
     return null;
   };
 
@@ -157,6 +154,7 @@ export function AddClassModal({ isOpen, onClose, onClassAdded }: AddClassModalPr
       return;
     }
 
+    if (!venueTimezone) return;
     const rowsError = validateClassScheduleRows(rows);
     if (rowsError) {
       setError(rowsError);
@@ -171,7 +169,8 @@ export function AddClassModal({ isOpen, onClose, onClassAdded }: AddClassModalPr
       cohortLabel,
       startDate,
       endDate,
-      effectiveFrom: resolveScheduleEffectiveFrom(startDate),
+      effectiveFrom: resolveScheduleEffectiveFrom(startDate, venueToday),
+      timezone: venueTimezone,
       frequencyWeeks,
       rows,
     });
@@ -242,7 +241,7 @@ export function AddClassModal({ isOpen, onClose, onClassAdded }: AddClassModalPr
           <div className="flex gap-2">
             <Button type="button" variant="outline" onClick={onClose} disabled={isBusy}>Cancel</Button>
             {step < 2 ? (
-              <Button type="button" onClick={handleNext} disabled={isBusy}>
+              <Button type="button" onClick={handleNext} disabled={isBusy || !venueTimezone}>
                 {previewMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                 {step === 1 ? 'Preview sessions' : 'Next'}
               </Button>
@@ -256,6 +255,9 @@ export function AddClassModal({ isOpen, onClose, onClassAdded }: AddClassModalPr
         </div>
       }
     >
+      {!venueTimezone && <p role={venueTimezoneError ? 'alert' : 'status'} className="mb-4 text-sm">
+        {venueTimezoneError ? 'Unable to load the venue timezone. Reopen this form to retry.' : 'Loading venue timezone…'}
+      </p>}
       {error && <div className="mb-4 rounded-md bg-destructive/10 p-3 text-sm text-destructive">{error}</div>}
 
       <div className="space-y-5">
@@ -311,11 +313,13 @@ export function AddClassModal({ isOpen, onClose, onClassAdded }: AddClassModalPr
                 <SmartDatePickerField
                   value={endDate}
                   onChange={(value) => setEndDate(value ?? '')}
-                  minDate={startDate > adelaideCalendarDate() ? startDate : adelaideCalendarDate()}
+                  minDate={startDate > venueToday ? startDate : venueToday || undefined}
                 />
               </PropertyForm>
               <p className="text-sm text-muted-foreground">
-                Sessions use Australia/Adelaide time. They are created from the start date, or from today when the start date is earlier, through the end date.
+                {venueTimezone
+                  ? `The timetable repeats in ${venueTimezone.replaceAll('_', ' ')}. Sessions are generated from today or the offering start date, whichever is later.`
+                  : 'Sessions are generated from today or the offering start date, whichever is later.'}
               </p>
             </div>
           )}
@@ -436,7 +440,12 @@ export function AddClassModal({ isOpen, onClose, onClassAdded }: AddClassModalPr
                 </div>
               )}
 
-              <GeneratedTimetablePreview occurrences={plan.occurrences} />
+              <GeneratedTimetablePreview
+                occurrences={plan.occurrences}
+                timezone={proposal?.timezone ?? venueTimezone}
+                venueTimezone={proposal?.timezone ?? venueTimezone}
+                calendarTimezone={calendarTimezone ?? undefined}
+              />
             </div>
           )}
       </div>

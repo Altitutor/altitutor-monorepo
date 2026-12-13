@@ -7,6 +7,8 @@ import { useInterviewRound } from "../../hooks/use-interviews";
 jest.mock("@altitutor/ui", () => ({
   ...jest.requireActual("@altitutor/ui/components/button"),
   ...jest.requireActual("@altitutor/ui/components/badge"),
+  ...jest.requireActual("@altitutor/ui/components/calendar-event-times"),
+  useCalendarTimezones: () => ({ timezone: "Australia/Adelaide", venueTimezone: "Australia/Adelaide" }),
   ...jest.requireActual("@altitutor/ui/components/alert-dialog"),
   ...jest.requireActual("@altitutor/ui/components/tooltip"),
   InterviewMedia: ({ className }: { className?: string }) => (

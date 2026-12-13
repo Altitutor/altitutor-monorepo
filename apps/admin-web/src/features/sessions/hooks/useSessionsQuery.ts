@@ -21,7 +21,7 @@ export function useSessionsWithDetails(
   options?: { enabled?: boolean }
 ) {
   return useQuery({
-    queryKey: [...sessionsKeys.withDetails(), args?.rangeStart ?? null, args?.rangeEnd ?? null, args?.includeInactive ?? false, args?.search ?? null, args?.studentId ?? null, args?.staffId ?? null, args?.parentId ?? null, args?.classId ?? null, args?.adminShiftId ?? null, args?.types ?? null, args?.orderBy ?? null, args?.ascending ?? null, args?.matchingIds ?? null, args?.loggedOnly ?? false, args?.exhaustPages ?? false],
+    queryKey: [...sessionsKeys.withDetails(), args?.rangeStart ?? null, args?.rangeEnd ?? null, args?.timezone ?? null, args?.includeInactive ?? false, args?.search ?? null, args?.studentId ?? null, args?.staffId ?? null, args?.parentId ?? null, args?.classId ?? null, args?.adminShiftId ?? null, args?.types ?? null, args?.orderBy ?? null, args?.ascending ?? null, args?.matchingIds ?? null, args?.loggedOnly ?? false, args?.exhaustPages ?? false],
     queryFn: () => sessionsApi.getAllSessionsWithDetails(args),
     enabled: options?.enabled ?? true,
     staleTime: 1000 * 60 * 3, // 3 minutes - balance freshness with request volume
@@ -129,8 +129,11 @@ export function useUpdateSession() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ id, data }: { id: string; data: TablesUpdate<'sessions'> }) =>
-      sessionsApi.updateSession(id, data),
+    mutationFn: ({ id, data, sendAutomatedTexts }: {
+      id: string;
+      data: TablesUpdate<'sessions'>;
+      sendAutomatedTexts?: boolean;
+    }) => sessionsApi.updateSession(id, data, sendAutomatedTexts),
     onSuccess: (updatedSession, { id }) => {
       // Update the session in all relevant caches
       queryClient.setQueryData(sessionsKeys.detail(id), (old: { session: Tables<'sessions'> } | undefined) => {
@@ -153,6 +156,7 @@ export function useUpdateSession() {
       // Invalidate related queries
       queryClient.invalidateQueries({ queryKey: sessionsKeys.all });
       void queryClient.invalidateQueries({ queryKey: reconciliationKeys.sessionQueues() });
+      void queryClient.invalidateQueries({ queryKey: ['entity-reference', 'session', id] });
     },
   });
 }
@@ -189,12 +193,13 @@ export function useDeleteSession() {
   });
 }
 
-export function useAddStudentToSession() {
+export function useAddStudentToSession(withUndo = false) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ sessionId, studentId }: { sessionId: string; studentId: string }) =>
-      sessionsApi.addStudentToSession(sessionId, studentId),
+    mutationFn: async ({ sessionId, studentId }: { sessionId: string; studentId: string }) =>
+      withUndo ? sessionsApi.changeStudentSessionMembership(sessionId, studentId, true)
+        : sessionsApi.addStudentToSession(sessionId, studentId),
     onSuccess: (_, { sessionId }) => {
       // Invalidate session details to refetch with new student
       queryClient.invalidateQueries({ queryKey: sessionsKeys.detail(sessionId) });
@@ -207,12 +212,13 @@ export function useAddStudentToSession() {
   });
 }
 
-export function useRemoveStudentFromSession() {
+export function useRemoveStudentFromSession(withUndo = false) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ sessionId, studentId }: { sessionId: string; studentId: string }) =>
-      sessionsApi.removeStudentFromSession(sessionId, studentId),
+    mutationFn: async ({ sessionId, studentId }: { sessionId: string; studentId: string }) =>
+      withUndo ? sessionsApi.changeStudentSessionMembership(sessionId, studentId, false)
+        : sessionsApi.removeStudentFromSession(sessionId, studentId),
     onSuccess: (_, { sessionId }) => {
       // Invalidate session details to refetch without the student
       queryClient.invalidateQueries({ queryKey: sessionsKeys.detail(sessionId) });

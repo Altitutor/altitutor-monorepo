@@ -71,6 +71,11 @@
 }
 
 @layer base {
+  /* The signed-in shell scrolls in its panels. Suppress viewport bounce and pull-to-refresh. */
+  html:has([data-admin-workspace-row]) {
+    overscroll-behavior-y: none;
+  }
+
   * {
     @apply border-border;
   }

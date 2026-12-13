@@ -7,15 +7,8 @@ import { FilePreviewModal } from "@/shared/components/files/FilePreviewModal";
 import { mailRequest } from "../api/client";
 import { EmailIconButton } from "./EmailIconButton";
 
-export const emailAttachmentSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  size: z.number().nonnegative(),
-  contentType: z.string(),
-  type: z.string(),
-});
-export type EmailAttachment = z.infer<typeof emailAttachmentSchema>;
-export const emailAttachmentKey = (id: string) => ["email", "attachments", id];
+import { emailAttachmentSchema, emailAttachmentKey, type EmailAttachment } from "../api/attachments";
+export { emailAttachmentKey, type EmailAttachment } from "../api/attachments";
 export function EmailAttachments({
   id,
   enabled = true,

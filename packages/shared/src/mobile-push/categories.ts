@@ -1,4 +1,4 @@
-export const studentPushCategories = ['sessions', 'payments'] as const;
+export const studentPushCategories = ['session_reminders', 'session_changes', 'sessions', 'classes', 'payments'] as const;
 export const ucatPushCategories = [
   'payments',
   'referrals',
@@ -15,7 +15,10 @@ export type PushCategory = StudentPushCategory | UcatPushCategory | TutorPushCat
 export type PushAppScope = 'student_web' | 'ucat_web' | 'staff_web';
 
 export const pushCategoryLabels: Record<PushCategory, string> = {
-  sessions: 'Sessions',
+  session_reminders: 'Session reminders',
+  session_changes: 'Session changes',
+  sessions: 'Absences',
+  classes: 'Class changes',
   payments: 'Payments',
   referrals: 'Referrals',
   quota_grants: 'Quota grants',

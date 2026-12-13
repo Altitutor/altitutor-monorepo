@@ -1,6 +1,26 @@
 BEGIN;
 
-SELECT plan(8);
+SELECT plan(12);
+
+SELECT ok(
+  NOT has_any_column_privilege('authenticated', 'public.vucat_notifications', 'INSERT'),
+  'authenticated cannot insert through the UCAT notification facade'
+);
+
+SELECT ok(
+  NOT has_any_column_privilege('authenticated', 'public.vucat_notifications', 'UPDATE'),
+  'authenticated cannot update any UCAT notification facade column'
+);
+
+SELECT ok(
+  NOT has_table_privilege('authenticated', 'public.vucat_notifications', 'DELETE'),
+  'authenticated cannot delete through the UCAT notification facade'
+);
+
+SELECT ok(
+  NOT has_any_column_privilege('anon', 'public.vucat_notifications', 'SELECT'),
+  'anonymous users cannot read the UCAT notification facade'
+);
 
 INSERT INTO public.notifications (
   id,
@@ -38,6 +58,15 @@ VALUES
     'staff_web',
     'Tutor notification',
     'Visible only to the tutor.'
+  ),
+  (
+    'fb000000-0000-4000-8000-000000000004',
+    NULL,
+    '10000000-0000-0000-0000-000000000002',
+    'facade_test',
+    'ucat_web',
+    'Second student UCAT notification',
+    'Visible only to the other student in Altitutor UCAT.'
   );
 
 SET LOCAL ROLE authenticated;
@@ -65,12 +94,12 @@ SELECT is(
 
 SELECT is(
   (
-    SELECT count(*)
+    SELECT array_agg(id ORDER BY id)
     FROM public.vucat_notifications
     WHERE notification_type = 'facade_test'
   ),
-  1::bigint,
-  'the UCAT notification facade returns the current student notifications'
+  ARRAY['fb000000-0000-4000-8000-000000000002'::uuid],
+  'the UCAT notification facade returns only UCAT notifications for the current student'
 );
 
 SELECT is(

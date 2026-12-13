@@ -4,7 +4,7 @@ import { useState, useMemo, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { AdminPageActionButton } from '@/shared/components/admin-page-action-button';
 import { usePanelMediaQuery } from '@/shared/hooks/usePanelMediaQuery';
-import { useActiveAdminStaff, useAvailableSenders, useConversationList } from '../api/queries';
+import { CONVERSATION_LIST_LIMIT, useActiveAdminStaff, useAvailableSenders, useConversationList } from '../api/queries';
 import { getSupabaseClient } from '@/shared/lib/supabase/client';
 import { useQueryClient } from '@tanstack/react-query';
 import { formatContactName } from '../utils/formatContactName';
@@ -25,13 +25,11 @@ import { useMessagingListFilters, type MessagingFilterScope } from '../state/mes
 import { useDataTable } from '@/shared/hooks/useDataTable';
 import { useCurrentStaff } from '@/shared/hooks';
 import { useQuickActions } from '@/shared/contexts/QuickActionsContext';
-import { matchesConversationListQuery } from '../utils/conversationListQuery';
+import { matchesConversationListItem } from '../utils/conversationListQuery';
 import { CONVERSATION_LIST_COLUMNS, conversationListDefaults, conversationListViews } from '../utils/conversationListViews';
 import type { Database } from '@altitutor/shared';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
-  AggregatedConversation,
-  ConversationListItem,
   ConversationMessagePreview,
   ConversationSelection,
 } from '../types';
@@ -68,10 +66,12 @@ export function ConversationList({
     defaultFilters: {},
     defaultSort: { field: 'latest', direction: 'desc' },
     defaultVisibleColumns: conversationListDefaults.visibleColumns,
-    filterKeys: ['read', 'reply', 'followUp', 'assignee', 'recipient', 'from'],
+    filterKeys: ['read', 'reply', 'followUp', 'assignee', 'recipient', 'from', 'delivery'],
     skipUrlSync: filterScope !== 'page',
   });
-  const { data } = useConversationList(selectedOwnedNumberId);
+  const failed = state.filters.delivery?.includes('failed');
+  const from = (state.filters.from ?? []).filter((id): id is string => typeof id === 'string');
+  const { data, isPending, isError } = useConversationList(selectedOwnedNumberId, { failed: failed ? { senderIds: from } : undefined });
   const qc = useQueryClient();
   useMessageSubscription();
   const [isNewConversationDialogOpen, setIsNewConversationDialogOpen] = useState(false);
@@ -96,55 +96,12 @@ export function ConversationList({
       },
     );
   };
-  // Check if aggregated conversation is unread (has unreadCount > 0)
-  const isUnread = (aggregated: AggregatedConversation) => {
-    return aggregated.unreadCount > 0;
-  };
-  
-  // Unreplied means the latest real message is inbound. Tapbacks do not count.
-  const isUnreplied = (item: { latestMessage: { countsAsUnreplied: boolean } | null }) => {
-    return item.latestMessage?.countsAsUnreplied === true;
-  };
-
-  // Check if any conversation for this contact needs follow up (outbound with ? and no inbound after)
-  const isToFollowUp = (aggregated: AggregatedConversation) => {
-    return aggregated.conversations.some((c) => c.needs_follow_up);
-  };
-
-  const filteredItems = useMemo(() => {
-    const items: ConversationListItem[] = data || [];
-    return items.filter((conversation) => {
-      if (selectedOwnedNumberId) {
-        const matchesNumber = conversation.kind === 'group'
-          ? conversation.ownedNumberId === selectedOwnedNumberId
-          : conversation.conversations.some((item) => item.owned_number_id === selectedOwnedNumberId);
-        if (!matchesNumber) return false;
-      }
-      if (conversation.kind === 'group') {
-        return matchesConversationListQuery({
-          names: [conversation.groupName ?? 'Group chat', ...conversation.participantNames],
-          phones: [],
-          unread: conversation.unreadCount > 0,
-          unreplied: isUnreplied(conversation),
-          followUp: false,
-          assignedStaffId: conversation.assignedStaffId,
-          recipientType: null,
-          ownedNumberIds: [conversation.ownedNumberId],
-        }, { search: state.search, filters: state.filters, staffId: currentStaff?.id ?? null });
-      }
-      return matchesConversationListQuery({
-        names: [formatContactName({ contacts: conversation.contact })],
-        phones: [conversation.contact?.phone_e164 ?? ''],
-        unread: isUnread(conversation),
-        unreplied: isUnreplied(conversation),
-        followUp: isToFollowUp(conversation),
-        assignedStaffId: conversation.assignedStaffId,
-        assignedStaffIds: [...new Set([conversation.assignedStaffId, ...conversation.conversations.map(item => item.assigned_staff_id)].filter((id): id is string => Boolean(id)))],
-        recipientType: conversation.contact?.contact_type ?? null,
-        ownedNumberIds: conversation.conversations.map((item) => item.owned_number_id),
-      }, { search: state.search, filters: state.filters, staffId: currentStaff?.id ?? null });
-    });
-  }, [data, selectedOwnedNumberId, state.search, state.filters, currentStaff?.id]);
+  const filteredItems = useMemo(
+    () => (data ?? []).filter((item) => matchesConversationListItem(item, {
+      search: state.search, filters: state.filters, staffId: currentStaff?.id ?? null,
+    }, selectedOwnedNumberId)).slice(0, CONVERSATION_LIST_LIMIT),
+    [data, selectedOwnedNumberId, state.search, state.filters, currentStaff?.id],
+  );
 
   const handleNewConversation = async (conversationId: string, destinationAddress?: string, senderId?: string) => {
     // Get contactId from conversation
@@ -215,6 +172,7 @@ export function ConversationList({
               label: sender.label || sender.phone_e164 || sender.alphanumeric_sender_id || 'Number',
               value: sender.id,
             })) },
+            { key: 'delivery', label: 'Delivery', options: [{ label: 'Failed', value: 'failed' }] },
           ]}
           columnDefinitions={CONVERSATION_LIST_COLUMNS.map((key) => ({
             key,
@@ -227,9 +185,11 @@ export function ConversationList({
       </div>
       
       <div className="flex-1 overflow-y-auto divide-y dark:divide-brand-dark-border">
-        {filteredItems.length === 0 ? (
+        {isError ? (
+          <div role="alert" className="p-3 text-sm text-destructive">Unable to load conversations.</div>
+        ) : isPending || filteredItems.length === 0 ? (
           <div className="p-3 text-sm text-muted-foreground">
-            {state.search ? 'No conversations found.' : 'No conversations yet.'}
+            {isPending ? 'Loading conversations…' : failed ? 'No failed conversations match.' : state.search ? 'No conversations found.' : 'No conversations yet.'}
           </div>
         ) : (
           filteredItems.map((aggregated) => {
@@ -299,7 +259,7 @@ export function ConversationList({
 
             const title = formatContactName({ contacts: aggregated.contact });
             const isActive = activeSelection?.kind === 'contact' && aggregated.contactId === activeSelection.contactId;
-            const isUnreadConv = isUnread(aggregated);
+            const isUnreadConv = aggregated.unreadCount > 0;
 
             const latestConversation = [...aggregated.conversations].sort((a, b) => (b.last_message_at ?? '').localeCompare(a.last_message_at ?? ''))[0];
             return (

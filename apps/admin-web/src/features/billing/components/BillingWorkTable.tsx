@@ -1,4 +1,5 @@
 'use client';
+import { RecordNavigationMenuItem } from '@/shared/components/RecordNavigationMenuItem';
 import { EntityActionChip as EntityChip } from '@/shared/components/EntityActionChip';
 
 
@@ -129,9 +130,9 @@ export function BillingWorkTable({ mode }: { mode: 'charges' | 'adjustments' }) 
               <TableCell><DropdownMenu><DropdownMenuTrigger asChild><Button variant="outline" size="icon" data-shortcut-menu aria-keyshortcuts="M" aria-label="Billing actions"><MoreVertical className="h-4 w-4" /></Button></DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
                   {row.charge?.reason === 'uninvoiced' && <DropdownMenuItem disabled={invoice.isPending} onSelect={() => invoice.mutate(row.id)}>Invoice session</DropdownMenuItem>}
-                  {voidId && <><DropdownMenuItem onSelect={() => navigation.openInvoice(voidId)}>Open voided invoice</DropdownMenuItem><DropdownMenuItem onSelect={() => setDeleteInvoiceId(voidId)}>Delete voided invoice…</DropdownMenuItem></>}
-                  <DropdownMenuItem onSelect={() => navigation.openStudent(row.studentId)}>Open student</DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => navigation.openSession(row.sessionId)}>Open session</DropdownMenuItem>
+                  {voidId && <><RecordNavigationMenuItem type="invoice" id={voidId} onOpen={() => navigation.openInvoice(voidId)}>Open voided invoice</RecordNavigationMenuItem><DropdownMenuItem onSelect={() => setDeleteInvoiceId(voidId)}>Delete voided invoice…</DropdownMenuItem></>}
+                  <RecordNavigationMenuItem type="student" id={row.studentId} onOpen={() => navigation.openStudent(row.studentId)}>Open student</RecordNavigationMenuItem>
+                  <RecordNavigationMenuItem type="session" id={row.sessionId} onOpen={() => navigation.openSession(row.sessionId)}>Open session</RecordNavigationMenuItem>
                 </DropdownMenuContent></DropdownMenu></TableCell>
             </TableRow>;
           })}

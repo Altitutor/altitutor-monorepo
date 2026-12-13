@@ -1,8 +1,13 @@
 import React from "react";
 import { render, screen } from "@testing-library/react";
 import BookingSuccessPage from "@/app/booking-success/page";
+import { BookingTimeSummary } from "../BookingTimeSummary";
 
 Object.assign(globalThis, { React });
+
+jest.mock("@/features/bookings/hooks/useBookingVenueTimezone", () => ({
+  useBookingVenueTimezone: () => ({ data: "Australia/Adelaide" }),
+}));
 
 jest.mock('@altitutor/ui', () => ({
   ...jest.requireActual('@altitutor/ui/components/button'),
@@ -79,4 +84,26 @@ describe("shared booking confirmation", () => {
       ),
     ).not.toBeInTheDocument();
   });
+});
+
+it("shows both dates in guest review when the venue and device clocks fall on different days", () => {
+  const resolvedOptions = Intl.DateTimeFormat.prototype.resolvedOptions;
+  const deviceZone = jest.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions")
+    .mockImplementation(function (this: Intl.DateTimeFormat) {
+      return { ...resolvedOptions.call(this), timeZone: "Europe/London" };
+    });
+
+  try {
+    const { container } = render(
+      <BookingTimeSummary
+        startAt="2026-12-07T14:00:00Z"
+        endAt="2026-12-07T14:30:00Z"
+        showDeviceTime
+      />,
+    );
+    expect(container).toHaveTextContent(/Tuesday,? 8 December.*Australia\/Adelaide/);
+    expect(container).toHaveTextContent(/Your time Monday,? 7 December.*Europe\/London/);
+  } finally {
+    deviceZone.mockRestore();
+  }
 });

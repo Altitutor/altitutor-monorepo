@@ -1,5 +1,8 @@
+import { AppState } from 'react-native';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { requireOptionalNativeModule } from 'expo';
+import { channel } from 'expo-updates';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -18,8 +21,14 @@ const sheet = {
   headerLargeTitleEnabled: false,
 };
 
-export default function RootLayout() {
+function RootLayout() {
   const [queryClient] = useState(() => new QueryClient());
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void queryClient.invalidateQueries({ queryKey: ['scheduling-timezones'] });
+    });
+    return () => subscription.remove();
+  }, [queryClient]);
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
@@ -36,9 +45,20 @@ export default function RootLayout() {
   );
 }
 
+function withReleaseObservation() {
+  if (channel !== 'production' || !requireOptionalNativeModule('ExpoObserve')) return RootLayout;
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- Expo Go cannot evaluate the native module.
+  const { ObserveRoot } = require('expo-observe') as typeof import('expo-observe');
+  return ObserveRoot.wrap(RootLayout);
+}
+
+export default withReleaseObservation();
+
 function AppNavigation() {
   const { resolvedScheme } = useThemePreference();
   const theme = useTheme();
+  const segments: readonly string[] = useSegments();
+  const settingsExpanded = segments[0] === 'settings' && segments.length > 1;
   const { session } = useAuth();
   useReturnToLogin();
   useNotificationNavigation(Boolean(session));
@@ -61,16 +81,19 @@ function AppNavigation() {
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="flashcards/study" options={{ headerShown: true, title: 'Study', headerLargeTitleEnabled: false, headerStyle: { backgroundColor: theme.background }, contentStyle: { backgroundColor: theme.background } }} />
         <Stack.Screen name="flashcards/manage/index" options={{ headerShown: true, title: 'Manage flashcards', headerLargeTitleEnabled: false }} />
-        <Stack.Screen name="flashcards/manage/[flashcardId]" options={{ headerShown: true, title: 'Review card', headerLargeTitleEnabled: false }} />
+        <Stack.Screen name="flashcards/manage/[flashcardId]" options={{ ...sheet, title: 'Review card', sheetInitialDetentIndex: 1 }} />
+        <Stack.Screen name="flashcards/settings" options={{ ...sheet, title: 'Flashcard settings', sheetAllowedDetents: [1] }} />
         <Stack.Screen name="free-study-info" options={{ ...sheet, title: 'Free study' }} />
         <Stack.Screen name="resource-subject/[subjectId]" options={{ headerShown: true, title: 'Topics', headerLargeTitleEnabled: false }} />
         <Stack.Screen
           name="session/[sessionId]"
           options={{ presentation: 'formSheet', sheetAllowedDetents: [0.5, 0.9], sheetInitialDetentIndex: 0, sheetGrabberVisible: true, headerShown: true, title: 'Session' }}
         />
+        <Stack.Screen name="interview/[interviewId]" options={{ ...sheet, title: 'Interview' }} />
+        <Stack.Screen name="session-absence/[sessionId]" options={{ ...sheet, title: 'Log an absence', sheetAllowedDetents: [0.65, 1] }} />
         <Stack.Screen name="billing-management" options={{ presentation: 'formSheet', title: 'Manage billing' }} />
         <Stack.Screen name="invoice-viewer" options={{ presentation: 'formSheet', title: 'Invoice' }} />
-        <Stack.Screen name="settings" options={{ headerShown: false, presentation: 'formSheet', sheetAllowedDetents: [0.5, 1], sheetGrabberVisible: true }} />
+        <Stack.Screen name="settings" options={{ headerShown: false, presentation: 'formSheet', sheetAllowedDetents: settingsExpanded ? [1] : [0.5, 1], sheetGrabberVisible: true }} />
         <Stack.Screen name="notifications" options={{ ...sheet, title: 'Notifications' }} />
         <Stack.Screen name="resource-topic/[topicId]" options={{ headerShown: true, title: 'Topic', headerLargeTitleEnabled: false }} />
         <Stack.Screen name="flashcard-topic/[topicId]" options={{ headerShown: true, title: 'Topic flashcards', headerLargeTitleEnabled: false }} />

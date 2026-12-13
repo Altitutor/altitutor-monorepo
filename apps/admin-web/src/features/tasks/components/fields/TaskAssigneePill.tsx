@@ -8,6 +8,7 @@ import {
   FormField,
   FormItem,
   SearchableSelect,
+  SearchableSelectFieldTrigger,
 } from '@altitutor/ui';
 import { Button } from '@altitutor/ui';
 import { User, Check } from 'lucide-react';
@@ -22,6 +23,7 @@ interface TaskAssigneePillProps {
   selectedAssignee: Tables<'staff'> | null;
   onAssigneeChange: (staff: Tables<'staff'> | null) => void;
   enabled?: boolean;
+  pill?: boolean;
 }
 
 export function TaskAssigneePill({
@@ -29,6 +31,7 @@ export function TaskAssigneePill({
   selectedAssignee: initialAssignee,
   onAssigneeChange,
   enabled = true,
+  pill = true,
 }: TaskAssigneePillProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [open, setOpen] = useState(false);
@@ -102,7 +105,13 @@ export function TaskAssigneePill({
             emptyMessage={
               searchQuery ? 'No staff match your search' : 'No staff found'
             }
-            trigger={trigger}
+            fullWidth={!pill}
+            trigger={pill ? trigger : (
+              <SearchableSelectFieldTrigger>
+                <User className="size-4 text-muted-foreground" />
+                <span className="truncate">{selectedAssignee ? `${selectedAssignee.first_name} ${selectedAssignee.last_name}` : 'Unassigned'}</span>
+              </SearchableSelectFieldTrigger>
+            )}
             allowClear
             loading={isSearchingStaff}
             contentWidth="400px"

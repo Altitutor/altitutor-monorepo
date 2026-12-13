@@ -7,11 +7,13 @@ import Stripe from 'npm:stripe@16.6.0';
 import type { ReconciliationRequest, ReconciliationResponse, ReconciliationMode, StrategyResult } from './shared/types.ts';
 import { json } from './shared/utils.ts';
 import { reconcileMissingInvoices } from './strategies/missing-invoices.ts';
+import { reconcileInvoiceReservations } from './strategies/invoice-reservations.ts';
 import { reconcileIncompleteInvoices } from './strategies/incomplete-invoices.ts';
 import { reconcileStatusDrift } from './strategies/status-drift.ts';
 import { reconcileAmountsMismatch } from './strategies/amounts-mismatch.ts';
 import { reconcileRefundDrift } from './strategies/refund-drift.ts';
 import { reconcileChargeIdBackfill } from './strategies/charge-id-backfill.ts';
+import { reconcileDashboardInvoices, reconcileMappedDashboardInvoiceReviews } from './strategies/dashboard-invoices.ts';
 
 /**
  * Unified reconciliation coordinator
@@ -126,6 +128,26 @@ serveWithSentry('billing-reconcile', async (req: Request, sentry) => {
     }
     
     // Determine which strategies to run
+
+    if (body.mode === 'dashboard-invoices') {
+      const now = Math.floor(Date.now() / 1000);
+      const createdThrough = body.created_through ?? now;
+      const createdFrom = body.created_from ?? (createdThrough - 7 * 86400);
+      if (
+        !Number.isSafeInteger(createdThrough) || !Number.isSafeInteger(createdFrom) ||
+        createdFrom < 0 || createdFrom >= createdThrough || createdThrough > now ||
+        createdThrough - createdFrom > 366 * 86400 ||
+        (body.starting_after != null && !/^in_[a-zA-Z0-9_]+$/.test(body.starting_after))
+      ) {
+        return json({ error: 'A valid invoice window of up to 366 days is required' }, 400);
+      }
+      return json(await reconcileDashboardInvoices(stripe, supabase, {
+        createdFrom,
+        createdThrough,
+        startingAfter: body.starting_after,
+        dryRun: body.dry_run !== false,
+      }));
+    }
     const mode: ReconciliationMode = body.mode || 'all';
     const daysBack = body.days_back || 7;
     const onlyMissingItems = body.only_missing_items !== false; // Default true
@@ -156,6 +178,14 @@ serveWithSentry('billing-reconcile', async (req: Request, sentry) => {
       strategies.push(result);
     }
     
+    if (mode === 'all') {
+      strategies.push(await reconcileMappedDashboardInvoiceReviews(stripe, supabase));
+    }
+
+    if (mode === 'all' || mode === 'invoice-reservations') {
+      strategies.push(await reconcileInvoiceReservations(stripe, supabase));
+    }
+
     if (mode === 'all' || mode === 'status-drift') {
       console.log('[reconcile] Running status-drift strategy...');
       const result = await reconcileStatusDrift(stripe, supabase, daysBack, fixStatusDrift);

@@ -133,6 +133,7 @@ describe("persisted invoice lifecycle synchronization", () => {
       invoice_pdf: "https://invoice.stripe.test/in_session_123.pdf",
       finalized_at: "2026-09-08T11:30:11.000Z",
       paid_at: "2026-09-08T11:30:11.000Z",
+      stripe_due_at: null,
     });
   });
 });

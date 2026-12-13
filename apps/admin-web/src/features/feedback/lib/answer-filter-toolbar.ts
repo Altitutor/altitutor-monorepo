@@ -24,19 +24,21 @@ export function buildAnswerFilterToolbar(
         values: field?.kind === "text" ? [filter.text] : filter.values,
       };
     }),
-    onChange: (conditions) =>
-      onChange(
-        conditions.map((condition) => {
-          const field = questions.find(
-            (question) => question.key === condition.fieldKey,
-          );
-          return {
-            questionKey: condition.fieldKey,
-            operator: condition.operator,
-            text: field?.kind === "text" ? (condition.values[0] ?? "") : "",
-            values: field?.kind === "text" ? [] : condition.values,
-          };
-        }),
-      ),
+    onChange: (conditions) => onChange(answerFiltersFromConditions(questions, conditions)),
   };
+}
+
+export function answerFiltersFromConditions(
+  questions: AnswerFilterQuestion[],
+  conditions: ToolbarConditionFilters["value"],
+): AnswerFilter[] {
+  return conditions.map((condition) => {
+    const field = questions.find((question) => question.key === condition.fieldKey);
+    return {
+      questionKey: condition.fieldKey,
+      operator: condition.operator,
+      text: field?.kind === "text" ? (condition.values[0] ?? "") : "",
+      values: field?.kind === "text" ? [] : condition.values,
+    };
+  });
 }

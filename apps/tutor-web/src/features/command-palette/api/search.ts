@@ -1,26 +1,27 @@
-import { normalizeSlug, searchTutorEntities, type TutorSearchEntity } from '@altitutor/shared';
-import { getTutorResourceSubjectHref } from '@/features/resources/lib/helpers';
+import {
+  getTutorSearchPathTopics,
+  getTutorSearchTopicPath,
+  searchTutorEntities,
+} from '@altitutor/shared';
 import { getSupabaseClient } from '@/shared/lib/supabase/client';
-import type { TutorCommandPaletteEntityResult } from '../types';
-
-function entityHref(entity: TutorSearchEntity): string {
-  if (entity.type === 'subject') return getTutorResourceSubjectHref(entity.data);
-  if (entity.type === 'class') return '/classes';
-
-  const { subject } = entity.data;
-  const slug = normalizeSlug(subject.short_name || subject.name || '');
-  const topicCode = entity.type === 'topic' ? entity.data.code : entity.data.topic.code;
-  const topicHref = `/resources/${encodeURIComponent(slug)}/${encodeURIComponent(topicCode ?? '')}`;
-
-  if (entity.type === 'file') return `${topicHref}/${encodeURIComponent(entity.data.code.toLowerCase())}`;
-  if (entity.type === 'flashcards') return `${topicHref}/flashcards`;
-  return topicHref;
-}
+import { toPaletteResult } from '../model';
+import type { ResourceScope, TutorCommandPaletteEntityResult } from '../types';
 
 export async function searchCommandPaletteEntities(
   search: string,
   types?: readonly string[],
 ): Promise<TutorCommandPaletteEntityResult[]> {
-  const entities = await searchTutorEntities(getSupabaseClient(), search, types);
-  return entities.map((entity) => ({ ...entity, href: entityHref(entity) }));
+  const supabase = getSupabaseClient();
+  const entities = await searchTutorEntities(supabase, search, types);
+  const topics = await getTutorSearchPathTopics(supabase, entities);
+
+  return entities.map((entity) => {
+    if (entity.type === 'class' || entity.type === 'subject') return toPaletteResult(entity, []);
+    const { subject } = entity.data;
+    const parents: ResourceScope[] = [
+      { type: 'subject', subject },
+      ...getTutorSearchTopicPath(entity, topics).map((topic) => ({ type: 'topic' as const, subject, topic })),
+    ];
+    return toPaletteResult(entity, parents);
+  });
 }

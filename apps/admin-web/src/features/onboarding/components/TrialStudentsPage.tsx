@@ -10,7 +10,7 @@ import { AdminPageActions } from "@/shared/components/AdminPageActions";
 import { DataTableToolbar } from "@altitutor/ui";
 import { useAdminPageViewParam } from "@/shared/hooks/useAdminPageViewParam";
 import { useDataTable } from "@/shared/hooks/useDataTable";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useStudentViews, STUDENT_FILTER_KEYS, STUDENT_VIEW_DEFAULTS } from "@/features/students/hooks/useStudentViews";
 import { clickableCardInteractiveCn, cn } from "@/shared/utils";
 import {
@@ -50,7 +50,9 @@ export function TrialStudentsPage() {
   const filter = (state.filters.queue?.at(-1) ?? 'open') as (typeof QUEUE_FILTERS)[number][0];
   const { data: journeys = [], isLoading, error } = useOnboardingJourneys();
   const { data: settings } = useOnboardingSettings();
-  const [selected, setSelected] = useState<string>();
+  const requestedJourney = useSearchParams().get("journey");
+  const [selection, setSelected] = useState<string | null>();
+  const selected = selection === undefined ? requestedJourney : selection;
   const [create, setCreate] = useState(false);
   const deadlines = useMemo(
     () => ({
@@ -246,7 +248,7 @@ export function TrialStudentsPage() {
           key={current.id}
           journey={current}
           deadlines={deadlines}
-          onClose={() => setSelected(undefined)}
+          onClose={() => setSelected(null)}
         />
       )}{" "}
       {create && (

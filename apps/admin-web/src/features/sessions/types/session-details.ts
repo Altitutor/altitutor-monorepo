@@ -22,6 +22,7 @@ export type SessionDetailsClass = Pick<
  */
 export interface SessionDetailsSession extends SessionTimeInput {
   id: string;
+  status?: Tables<'sessions'>['status'];
   class_id?: string | null;
   /** When set, session is part of a recurring admin shift (same absence rules as class-linked sessions). */
   admin_shift_id?: string | null;

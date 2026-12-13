@@ -300,17 +300,17 @@ export function PaletteBrowser({
       action: nested ? undefined : (openInNewPane) => openEntity(entity, openInNewPane),
     };
   };
+  const currentEntity = current?.mode === "entities" ? current.entity : undefined;
   if (
-    current?.mode === "entities" &&
-    current.entity &&
-    matches(`Open ${current.entity.type} ${current.entity.title}`, query)
+    (currentEntity?.type === "subject" || currentEntity?.type === "topic") &&
+    matches(`Open ${currentEntity.type} ${currentEntity.title}`, query)
   )
     items.unshift({
       id: "open-current",
-      title: `Open ${current.entity.type === "subject" ? "subject" : "topic"}`,
-      target: current.entity,
+      title: `Open ${currentEntity.type}`,
+      target: { ...currentEntity, type: currentEntity.type },
       icon: ExternalLink,
-      action: (openInNewPane) => openEntity(current.entity!, openInNewPane),
+      action: (openInNewPane) => openEntity(currentEntity, openInNewPane),
     });
   if (!pendingQuery) {
     const entities = queries.flatMap((result) =>

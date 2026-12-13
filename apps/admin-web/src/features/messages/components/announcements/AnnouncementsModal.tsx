@@ -19,6 +19,7 @@ import { getSupabaseClient } from "@/shared/lib/supabase/client";
 import { SessionSelect } from "@/features/sessions/components/SessionSelect";
 import { useAvailableSenders } from "../../api/queries";
 import {
+  announcementDeliveryLabel,
   personKey,
   personName,
   prepareBulkRecipients,
@@ -34,6 +35,7 @@ import {
   getStudentsByYearLevel,
 } from "../../api/bulk";
 import { MessageTemplatesPicker } from "../MessageTemplatesPicker";
+import { FailedMessageActions } from "../FailedMessageActions";
 
 const EMPTY_IDS: string[] = [];
 interface Props {
@@ -108,6 +110,8 @@ function BulkMessageWizard({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
+  const announcement = useRef<{ id: string; senderId: string } | null>(null);
+  const [rejectedRecipient, setRejectedRecipient] = useState<BulkRecipient | null>(null);
   const [week, setWeek] = useState(() =>
     startOfWeek(new Date(), { weekStartsOn: 1 }),
   );
@@ -352,10 +356,12 @@ function BulkMessageWizard({
         );
       setResults(rows.map((row) => ({ ...row, status: "PENDING" })));
       setStep("results");
-      await queueBulkMessages(rows, effectiveSender, staff.id, (result) =>
+      const batch = { id: crypto.randomUUID(), senderId: effectiveSender };
+      announcement.current = batch;
+      await queueBulkMessages(rows, batch.senderId, staff.id, (result) =>
         setResults((current) =>
           current.map((row) => (row.key === result.key ? result : row)),
-        ),
+        ), { announcementId: batch.id },
       );
     } catch (cause) {
       setError(
@@ -378,6 +384,28 @@ function BulkMessageWizard({
       setBusy(false);
     }
   };
+
+  async function retryRejectedRecipient() {
+    const batch = announcement.current;
+    const recipient = rejectedRecipient;
+    if (!batch || !recipient || !staff || inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      await queueBulkMessages([recipient], batch.senderId, staff.id, (result) => {
+        setResults((current) => current.map((row) => row.key === result.key ? result : row));
+      }, { announcementId: batch.id, revalidateRecipient: true });
+      setRejectedRecipient(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to queue this recipient.');
+      setRejectedRecipient(null);
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }
+
   const ids = results.flatMap((row) => (row.messageId ? [row.messageId] : []));
   const delivery = useQuery({
     queryKey: ["bulk-message-delivery", ids],
@@ -391,7 +419,7 @@ function BulkMessageWizard({
           "FAILED",
           "UNDELIVERED",
           "AMBIGUOUS",
-          "CANCELLED",
+          "CANCELED",
         ].includes(row.status ?? ""),
       )
         ? false
@@ -402,14 +430,10 @@ function BulkMessageWizard({
           ? 30_000
           : 5000,
     queryFn: async () => {
-      const rows: Array<
-        Pick<Tables<"messages">, "id" | "status" | "error_message">
-      > = [];
+      const rows: Array<{ root_id: string; id: string; status: string; error_message: string | null }> = [];
       for (let index = 0; index < ids.length; index += 100) {
         const { data, error } = await db
-          .from("messages")
-          .select("id,status,error_message")
-          .in("id", ids.slice(index, index + 100));
+          .rpc('get_announcement_recipient_attempts', { p_message_ids: ids.slice(index, index + 100) });
         if (error) throw error;
         rows.push(...data);
       }
@@ -417,10 +441,11 @@ function BulkMessageWizard({
     },
   });
   const displayed = results.map((row) => {
-    const live = delivery.data?.find((item) => item.id === row.messageId);
+    const live = delivery.data?.find((item) => item.root_id === row.messageId);
     return live
       ? {
           ...row,
+          messageId: live.id,
           status: live.status ?? row.status,
           error: live.error_message ?? undefined,
         }
@@ -725,17 +750,8 @@ function BulkMessageWizard({
               Queued means waiting for dispatch. A transport timeout does not
               mean delivery failed. Keep this view open to check progress.
             </p>
-            {delivery.isError && (
-              <p role="alert">
-                Delivery status unavailable. Messages have not been retried.{" "}
-                <Button
-                  variant="outline"
-                  onClick={() => void delivery.refetch()}
-                >
-                  Refresh status
-                </Button>
-              </p>
-            )}
+            {delivery.isError && <p role="alert">Could not refresh delivery status. Showing the last known results.</p>}
+            {ids.length > 0 && <Button variant="outline" size="sm" disabled={delivery.isFetching} onClick={() => void delivery.refetch()}>Refresh status</Button>}
             {displayed.map((row) => (
               <div key={row.key} className="space-y-2 rounded-lg border p-3">
                 <div className="flex items-center justify-between gap-3">
@@ -744,25 +760,44 @@ function BulkMessageWizard({
                     entityId={row.id}
                     label={row.name}
                   />
-                  <span className="text-xs font-medium">{row.status}</span>
+                  <span className="text-xs font-medium">{announcementDeliveryLabel(row.status)}</span>
                 </div>
                 {row.error && (
                   <p className="break-words text-xs text-destructive">
                     {row.error}
                   </p>
                 )}
-                {row.messageId && (
-                  <EntityActionChip
-                    entityType="message"
-                    entityId={row.messageId}
-                    label="Open message"
-                  />
-                )}
+                <div className="flex items-center gap-2">
+                  {row.messageId && <EntityActionChip entityType="message" entityId={row.messageId} label="Open message" />}
+                  {!busy && announcementDeliveryLabel(row.status) === 'Failed' && (
+                    row.messageId ? (
+                      <FailedMessageActions key={row.messageId} messageId={row.messageId} onRetried={(messageId, statusUnknown) => {
+                        setResults((current) => current.map((result) => result.key === row.key ? {
+                          ...result, messageId, status: 'QUEUED', error: statusUnknown ? 'Refresh delivery status for this retry.' : undefined,
+                        } : result));
+                      }} />
+                    ) : <Button type="button" variant="outline" size="sm" onClick={() => setRejectedRecipient(row)}>Retry</Button>
+                  )}
+                </div>
               </div>
             ))}
           </div>
         )}
       </div>
+      <AdminDialogShell
+        open={rejectedRecipient !== null}
+        onClose={() => { if (!busy) setRejectedRecipient(null); }}
+        title="Retry failed recipient?"
+        subtitle={rejectedRecipient ? `Queue the reviewed message for ${rejectedRecipient.name} at ${rejectedRecipient.phone} using the original sender.` : undefined}
+        footer={(
+          <>
+            <Button variant="outline" disabled={busy} onClick={() => setRejectedRecipient(null)}>Cancel</Button>
+            <Button disabled={busy} onClick={() => void retryRejectedRecipient()}>Queue retry</Button>
+          </>
+        )}
+      >
+        {error && <p role="alert" className="p-4 text-sm text-destructive">{error}</p>}
+      </AdminDialogShell>
     </AdminDialogShell>
   );
 }

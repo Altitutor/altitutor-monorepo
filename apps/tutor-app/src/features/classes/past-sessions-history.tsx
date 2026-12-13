@@ -205,7 +205,7 @@ export function PastSessionsHistory() {
                 `${sessionDate(row.startAt)} · ${sessionTime(row.startAt, row.endAt)}`,
                 describePeople(row.staff), describePeople(row.students),
               ].filter(Boolean).join('\n')}
-              onPress={() => router.push({ pathname: '/session/[sessionId]', params: { sessionId: row.id } })} />
+              onPress={() => router.push({ pathname: '/session/[sessionId]', params: { sessionId: row.id, source: 'tutor-logs' } })} />
           ))}
         </Card>
       ) : null}

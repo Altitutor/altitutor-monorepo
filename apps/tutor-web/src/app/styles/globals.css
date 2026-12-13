@@ -72,6 +72,10 @@
 }
 
 @layer base {
+  html:has([data-tutor-workspace]) {
+    overscroll-behavior-y: none;
+  }
+
   * {
     @apply border-border;
   }

@@ -30,17 +30,9 @@ interface BookMeetingMenuProps {
   onAction?: () => void;
 }
 
-export function BookMeetingMenu({
-  contact,
-  expanded = false,
-  variant = 'button',
-  onAction,
-}: BookMeetingMenuProps) {
-  const options = getBookMeetingOptions(contact);
+export function useBookConversationMeeting(contact: BookMeetingContact, onAction?: () => void) {
   const { openBookingModal, openCheckInModal } = useQuickActions();
   const phone = contact?.phone_e164 ?? null;
-
-  if (options.length === 0) return null;
 
   const personName = (person?: { first_name?: string | null; last_name?: string | null } | null) => ({
     first_name: person?.first_name ?? null,
@@ -89,6 +81,19 @@ export function BookMeetingMenu({
         return;
     }
   };
+
+  return run;
+}
+
+export function BookMeetingMenu({
+  contact,
+  expanded = false,
+  variant = 'button',
+  onAction,
+}: BookMeetingMenuProps) {
+  const options = getBookMeetingOptions(contact);
+  const run = useBookConversationMeeting(contact, onAction);
+  if (options.length === 0) return null;
 
   const items = options.map((option) =>
     option.requiresPhoneOwner ? (

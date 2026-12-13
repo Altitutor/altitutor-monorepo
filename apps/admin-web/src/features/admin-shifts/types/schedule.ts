@@ -5,6 +5,7 @@ export interface StoredAdminShiftSchedule {
   endTime: string;
   status: 'ACTIVE' | 'INACTIVE';
   effectiveFrom: string;
+  timezone: string;
   effectiveTo: string;
 }
 
@@ -17,7 +18,7 @@ export interface AdminShiftScheduleProposal {
   start_date: string;
   end_date: string;
   effective_from: string;
-  timezone: 'Australia/Adelaide';
+  timezone: string;
 }
 
 export interface AdminShiftSchedulePlan {

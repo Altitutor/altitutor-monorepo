@@ -1,5 +1,6 @@
 "use client";
 
+import { CalendarEventTimes, type CalendarTimezones } from "./calendar-event-times";
 import { ClipboardList } from "lucide-react";
 import {
   Tooltip,
@@ -34,10 +35,12 @@ export function InterviewRoundCalendarCard({
   name,
   onClick,
   tooltipRange,
+  timezones,
 }: {
   name: string;
   onClick: () => void;
   tooltipRange?: InterviewCalendarRange;
+  timezones?: CalendarTimezones;
 }) {
   const card = (
     <button
@@ -52,7 +55,7 @@ export function InterviewRoundCalendarCard({
       <span className="min-w-0">
         <span className="block truncate text-xs font-semibold">{name}</span>
         <span className="block truncate text-xs text-muted-foreground">
-          Interview
+          {tooltipRange && timezones ? <CalendarEventTimes start={tooltipRange.start} end={tooltipRange.end} timezones={timezones} /> : "Interview"}
         </span>
       </span>
     </button>
@@ -65,9 +68,9 @@ export function InterviewRoundCalendarCard({
         <TooltipTrigger asChild>{card}</TooltipTrigger>
         <TooltipContent>
           <p className="font-medium">{name}</p>
-          <p className="text-xs text-muted-foreground">
-            {formatInterviewCalendarRange(tooltipRange)}
-          </p>
+          <div className="text-xs text-muted-foreground">
+            {timezones ? <CalendarEventTimes start={tooltipRange.start} end={tooltipRange.end} timezones={timezones} showDate /> : formatInterviewCalendarRange(tooltipRange)}
+          </div>
         </TooltipContent>
       </Tooltip>
     </TooltipProvider>

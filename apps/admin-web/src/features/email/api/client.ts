@@ -146,6 +146,35 @@ async function fetchMailbox(params: MailboxParams) {
   );
   return mailboxSchema.parse(await mailRequest(`?${query}`));
 }
+export async function countMailboxThreads(params: Omit<MailboxParams, "offset">) {
+  const ids = new Set<string>();
+  for (let offset = 0; ; offset += mailboxPageSize) {
+    const page = await fetchMailbox({ ...params, offset });
+    if (!page.configured) return undefined;
+    for (const row of page.threads) ids.add(row.id);
+    if (!page.hasMore) return ids.size;
+  }
+}
+
+export async function findAdjacentMailboxThread(params: Omit<MailboxParams, "offset">, threadId: string) {
+  let previous: MailboxData["threads"][number] | undefined;
+  let found = false;
+  for (let offset = 0; ; offset += mailboxPageSize) {
+    const page = await fetchMailbox({ ...params, offset });
+    if (!page.configured) return undefined;
+    for (const row of page.threads) {
+      if (row.id === threadId) {
+        found = true;
+        continue;
+      }
+      if (row.draft) continue;
+      if (found) return row;
+      previous = row;
+    }
+    if (!page.hasMore) return found ? previous : undefined;
+  }
+}
+
 export function useMailbox(params: MailboxParams = {}, enabled = true) {
   return useQuery({
     queryKey: ["email", "mailbox", params],
@@ -279,6 +308,7 @@ export function useSyncMailbox() {
       const changes = z.object({ imported: z.number(), removed: z.number().optional() }).safeParse(result);
       const changed = changes.success && changes.data.imported + (changes.data.removed ?? 0) > 0;
       void client.invalidateQueries({ queryKey: unreadMailCountKey });
+      if (!background || changed) void client.invalidateQueries({ queryKey: ["email", "saved-view-count"] });
       void client.invalidateQueries({
         queryKey: ["email", "mailbox"],
         predicate: (query) => {

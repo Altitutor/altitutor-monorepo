@@ -1,9 +1,11 @@
+import type { StudentParentDraft } from '../utils/studentParentDrafts';
 import {
   buildPersonFieldOrFilters,
   type Tables,
   type TablesInsert,
   type TablesUpdate,
   type Database,
+  type Json,
   type ClassWithExpandedSubject,
 } from '@altitutor/shared';
 import { getSupabaseClient } from '@/shared/lib/supabase/client';
@@ -869,6 +871,15 @@ export const studentsApi = {
   /**
    * Create a new student
    */
+  createStudentIntake: async (data: TablesInsert<'students'>, parents: StudentParentDraft[], subjectIds: string[]): Promise<{id: string}> => {
+    const supabase = getSupabaseClient() as SupabaseClient<Database>;
+    const {data: id, error} = await supabase.rpc('create_admin_student_intake', {
+      p_student: data as Json, p_parents: parents as unknown as Json, p_subject_ids: subjectIds,
+    });
+    if (error) throw error;
+    return {id};
+  },
+
   createStudent: async (data: TablesInsert<'students'>): Promise<Tables<'students'>> => {
     // Ensure id exists if the table requires it
     const payload: TablesInsert<'students'> = {
@@ -1022,6 +1033,19 @@ export const studentsApi = {
       console.error('Error removing subject from student:', error);
       throw error;
     }
+  },
+
+  setStudentSubject: async (studentId: string, subjectId: string, linked: boolean) => {
+    const { data, error } = await getSupabaseClient().rpc('set_student_subject', {
+      p_student_id: studentId, p_subject_id: subjectId, p_linked: linked,
+    });
+    if (error) throw error;
+    return data;
+  },
+
+  undoStudentSubject: async (undoId: string) => {
+    const { error } = await getSupabaseClient().rpc('undo_student_subject', { p_undo_id: undoId });
+    if (error) throw error;
   },
 
   /**
@@ -1421,7 +1445,7 @@ export const studentsApi = {
   /**
    * Discontinue a student
    */
-  discontinueStudent: async (studentId: string, staffId: string): Promise<{ success: boolean; error?: string; sessions?: Array<{ id: string; type: string; start_at: string; subject_id: string | null }> }> => {
+  discontinueStudent: async (studentId: string, staffId: string): Promise<{ success: boolean; error?: string; undoId?: string; sessions?: Array<{ id: string; type: string; start_at: string; subject_id: string | null }> }> => {
     try {
       const supabase = (getSupabaseClient() as SupabaseClient<Database>);
       const { data, error } = await supabase.rpc('discontinue_student', {
@@ -1435,7 +1459,7 @@ export const studentsApi = {
         throw new Error('No data returned from discontinue_student');
       }
       
-      const result = data as { success: boolean; error?: string; sessions?: Array<{ id: string; type: string; start_at: string; subject_id: string | null }> };
+      const result = data as { success: boolean; error?: string; undo_id?: string; sessions?: Array<{ id: string; type: string; start_at: string; subject_id: string | null }> };
       
       if (!result.success) {
         return {
@@ -1445,11 +1469,16 @@ export const studentsApi = {
         };
       }
       
-      return { success: true };
+      return { success: true, undoId: result.undo_id };
     } catch (error) {
       console.error('Error discontinuing student:', error);
       throw error;
     }
+  },
+
+  undoDiscontinuation: async (undoId: string): Promise<void> => {
+    const { error } = await getSupabaseClient().rpc('undo_student_discontinuation', { p_undo_id: undoId });
+    if (error) throw new Error(error.message);
   },
 
   /**

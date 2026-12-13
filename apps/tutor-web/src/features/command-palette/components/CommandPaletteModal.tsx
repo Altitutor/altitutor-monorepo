@@ -5,6 +5,7 @@ import {
   Dialog,
   DialogContent,
   DialogPortal,
+  DialogTitle,
   lockOverlayPageScroll,
   overlayPinStyle,
   useMediaQuery,
@@ -99,6 +100,7 @@ export function CommandPaletteModal({ isOpen, onClose }: CommandPaletteModalProp
       <div
         role="dialog"
         aria-modal="true"
+        aria-hidden={!isOpen || isDesktop}
         aria-label="Command palette"
         className={cn(
           'fixed inset-0 z-[101] flex flex-col overflow-hidden border-0 bg-card pt-[env(safe-area-inset-top)] shadow-2xl ring-1 ring-black/10 transition-transform duration-300 ease-out overscroll-none dark:bg-brand-dark-card dark:ring-white/10 md:hidden',
@@ -115,7 +117,7 @@ export function CommandPaletteModal({ isOpen, onClose }: CommandPaletteModalProp
         onTouchCancel={handleTouchEnd}
       >
         <CommandPalette
-          isOpen={isOpen}
+          isOpen={isOpen && !isDesktop}
           onClose={onClose}
           onEntitySelected={handleEntitySelected}
         />
@@ -129,8 +131,11 @@ export function CommandPaletteModal({ isOpen, onClose }: CommandPaletteModalProp
                 tutorDialogContentClass,
                 'z-[101] flex w-full max-w-[calc(100vw-2rem)] flex-col gap-0 overflow-hidden p-0 md:max-w-4xl md:h-[min(800px,calc(100dvh-2rem))] md:min-h-[min(800px,calc(100dvh-2rem))] md:max-h-[min(800px,calc(100dvh-2rem))] [&>button]:hidden',
               )}
+              aria-describedby={undefined}
               onOpenAutoFocus={(event) => event.preventDefault()}
+              onEscapeKeyDown={(event) => event.preventDefault()}
             >
+              <DialogTitle className="sr-only">Command palette</DialogTitle>
               <CommandPalette
                 isOpen={isOpen}
                 onClose={onClose}

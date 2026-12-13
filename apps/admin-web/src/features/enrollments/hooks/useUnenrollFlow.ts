@@ -21,7 +21,8 @@ interface UseUnenrollFlowProps {
     unenrolledAt: Date;
     reason: JSONContent;
     staffId: string;
-  }) => Promise<void>;
+  }, reopenReview?: () => void) => Promise<void | (() => void)>;
+  reopenReview?: () => void;
   currentStaffId: string;
   onClose: () => void;
 }
@@ -33,9 +34,11 @@ export function useUnenrollFlow({
   unenrollmentDate,
   reason,
   onUnenroll,
+  reopenReview,
   currentStaffId,
   onClose: _onClose,
 }: UseUnenrollFlowProps) {
+  const [onConfirmationSending, setOnConfirmationSending] = useState<() => void>();
   const [isUnenrolling, setIsUnenrolling] = useState(false);
   const [unenrollmentSuccess, setUnenrollmentSuccess] = useState(false);
   const queryClient = useQueryClient();
@@ -51,13 +54,14 @@ export function useUnenrollFlow({
     if (isTiptapContentEmpty(reason)) return;
     setIsUnenrolling(true);
     try {
-      await onUnenroll({
+      const dismissUndo = await onUnenroll({
         studentId: student.id,
         classId: classData.id,
         unenrolledAt: getMidnightAdelaide(new Date(unenrollmentDate)),
         reason: reason as JSONContent,
         staffId: currentStaffId,
-      });
+      }, reopenReview);
+      setOnConfirmationSending(() => dismissUndo ?? undefined);
       
       await Promise.all([
         invalidateStudentClassSurfaces(queryClient, student.id),
@@ -71,11 +75,12 @@ export function useUnenrollFlow({
     } finally {
       setIsUnenrolling(false);
     }
-  }, [student, classData, unenrollmentDate, reason, onUnenroll, currentStaffId, queryClient]);
+  }, [student, classData, unenrollmentDate, reason, onUnenroll, reopenReview, currentStaffId, queryClient]);
 
   return {
     isUnenrolling,
     handleConfirm,
+    onConfirmationSending,
     unenrollmentSuccess,
   };
 }

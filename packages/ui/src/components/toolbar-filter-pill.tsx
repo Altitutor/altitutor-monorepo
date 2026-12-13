@@ -30,6 +30,7 @@ export type ToolbarConditionField = {
   options?: Array<{ value: string; label: string }>;
 };
 export type ToolbarConditionFilters = {
+  label?: string;
   fields: ToolbarConditionField[];
   value: ToolbarFilterCondition[];
   onChange: (conditions: ToolbarFilterCondition[]) => void;

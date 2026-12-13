@@ -1,0 +1,121 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { affectedMobileApps, verifyDeployment, verifyReleaseEnvironment } from './mobile-release-plan.mjs';
+import { matchingTeachingRun } from './mobile-teaching.mjs';
+import { assignTeachingPilot } from './teaching-release-build.mjs';
+
+const sha = 'a'.repeat(40);
+const repository = 'Altitutor/altitutor-monorepo';
+const run = {
+  id: 123, run_attempt: 1, event: 'push', status: 'completed', conclusion: 'success',
+  path: '.github/workflows/supabase-deploy.yml', head_branch: 'main', head_sha: sha,
+  repository: { full_name: repository }, head_repository: { full_name: repository },
+};
+const success = (name) => ({ name, status: 'completed', conclusion: 'success' });
+
+test('mobile path selection includes shared calendar consumers and independently selects Teaching', () => {
+  assert.deepEqual(affectedMobileApps(['packages/native-calendar/src/calendar.ts', 'apps/admin-web/src/page.tsx']), [
+    'student-app', 'tutor-app',
+  ]);
+  assert.deepEqual(affectedMobileApps(['apps/teaching-ipad/Sources/App.swift']), ['teaching-ipad']);
+  assert.deepEqual(affectedMobileApps(['apps/tutor-web/src/app/api/teaching/release/route.ts']), ['teaching-ipad']);
+  assert.deepEqual(affectedMobileApps(['docs/agents/mobile-release.md']), []);
+  assert.deepEqual(affectedMobileApps(null), ['student-app', 'tutor-app', 'ucat-app', 'teaching-ipad']);
+});
+
+test('production delivery requires the successful exact-SHA deployment and smoke check', () => {
+  const jobs = [success('deploy'), success('Smoke production web apps')];
+  assert.equal(verifyDeployment({ run, jobs, repository, branchHead: sha }).profile, 'production');
+  assert.equal(verifyDeployment({
+    run, jobs: [...jobs, success('Deploy tutor-web to Vercel production')],
+    repository, branchHead: sha, requireTutorWeb: true,
+  }).profile, 'production');
+  assert.throws(() => verifyDeployment({ run, jobs: [success('deploy')], repository, branchHead: sha }), /smoke/i);
+  assert.throws(() => verifyDeployment({ run, jobs, repository, branchHead: 'b'.repeat(40) }), /current/i);
+  assert.throws(() => verifyDeployment({
+    run: { ...run, head_repository: { full_name: 'other/fork' } }, jobs, repository, branchHead: sha,
+  }), /trusted/i);
+});
+
+test('preview uses the completed development deployment without a production smoke job', () => {
+  const preview = { ...run, head_branch: 'develop' };
+  assert.equal(verifyDeployment({ run: preview, jobs: [success('deploy')], repository, branchHead: sha }).profile, 'preview');
+  assert.throws(() => verifyDeployment({ run: preview, jobs: [], repository, branchHead: sha }), /deployment/i);
+});
+
+test('a Teaching retry reuses the existing protected upload for the exact environment and SHA', () => {
+  const teaching = { ...run, path: '.github/workflows/teaching-release.yml', event: 'workflow_dispatch',
+    display_title: `Teaching production ${sha} upload=true` };
+  const release = { branch: 'main', source: sha, backend: 'production' };
+  assert.equal(matchingTeachingRun([
+    { ...teaching, head_branch: 'develop' },
+    { ...teaching, display_title: `Teaching production ${sha} upload=false` },
+    teaching,
+  ], release), teaching);
+});
+
+test('assigns exactly one processed Teaching build to the existing pilot group and verifies it', async () => {
+  const build = '00000000-0000-4000-9000-000000000001';
+  let assigned = false;
+  const mutations = [];
+  const call = async (path, options) => {
+    if (path.startsWith('/v1/apps/')) return { data: [{ id: 'pilot', attributes: { name: 'Altitutor iPad Pilot' } }] };
+    if (path.startsWith('/v1/builds/')) return { data: assigned ? [{ id: 'pilot' }] : [] };
+    mutations.push({ path, options });
+    assigned = true;
+    return null;
+  };
+  assert.equal(await assignTeachingPilot(call, build), 'assigned');
+  assert.equal(await assignTeachingPilot(call, build), 'assigned');
+  assert.deepEqual(mutations, [{ path: '/v1/betaGroups/pilot/relationships/builds',
+    options: { method: 'POST', body: { data: [{ type: 'builds', id: build }] } } }]);
+});
+
+test('preview and store promotion cannot use an implicitly created GitHub environment', () => {
+  const reader = ({ branch = 'main', bypass = false } = {}) => (path) => path.includes('deployment-branch-policies')
+    ? { total_count: 1, branch_policies: [{ name: branch, type: 'branch' }] }
+    : { deployment_branch_policy: { custom_branch_policies: true }, can_admins_bypass: bypass,
+      protection_rules: [{ type: 'required_reviewers', reviewers: [{}] }] };
+  assert.doesNotThrow(() => verifyReleaseEnvironment('mobile-preview', false, reader()));
+  assert.throws(() => verifyReleaseEnvironment('mobile-preview', false, reader({ branch: 'develop' })), /main branch/);
+  assert.throws(() => verifyReleaseEnvironment('mobile-store-promotion', true, reader({ bypass: true })), /approval protection/);
+});
+
+test('Tutor keeps legacy production submissions and the separate release-testing profile', () => {
+  const { submit } = JSON.parse(readFileSync(new URL('../apps/tutor-app/eas.json', import.meta.url)));
+  assert.deepEqual(submit.production.android, { track: 'production', releaseStatus: 'completed' });
+  assert.equal(submit.production.ios.ascAppId, '6834382269');
+  assert.equal(submit['release-testing'].android.track, 'internal');
+});
+
+test('an exact Admin-only deployment cannot dispatch production Teaching signing', (context) => {
+  const directory = mkdtempSync(join(tmpdir(), 'mobile-teaching-plan-'));
+  context.after(() => rmSync(directory, { recursive: true, force: true }));
+  const dispatch = join(directory, 'dispatched');
+  writeFileSync(join(directory, 'gh'), `#!/usr/bin/env node
+const args = process.argv.slice(2);
+const route = args[1];
+const jobs = ${JSON.stringify([success('deploy'), success('Smoke production web apps'), success('Deploy admin-web to Vercel production')])};
+if (args.includes('POST')) {
+  require('node:fs').writeFileSync(process.env.TEST_DISPATCH_MARKER, 'posted');
+  process.exit(42);
+}
+if (route.includes('/attempts/')) console.log(JSON.stringify({ jobs, total_count: jobs.length }));
+else if (route.includes('/branches/')) console.log(JSON.stringify({ commit: { sha: '${sha}' } }));
+else if (route.includes('/workflows/')) console.log(JSON.stringify({ workflow_runs: [] }));
+else console.log(JSON.stringify(${JSON.stringify(run)}));
+`, { mode: 0o700 });
+  assert.throws(() => execFileSync(process.execPath, ['scripts/mobile-teaching.mjs'], {
+    env: { ...process.env, PATH: `${directory}:${process.env.PATH}`, TEST_DISPATCH_MARKER: dispatch,
+      GITHUB_REF: 'refs/heads/main', GITHUB_REPOSITORY: repository, MOBILE_DEPLOYMENT_ID: '123', MOBILE_SOURCE: sha },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }), (error) => {
+    assert.match(String(error.stderr), /Tutor Web.*exact release commit/iu);
+    return true;
+  });
+  assert.throws(() => readFileSync(dispatch), { code: 'ENOENT' });
+});

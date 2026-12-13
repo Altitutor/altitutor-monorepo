@@ -1,14 +1,44 @@
 {
-  "cli": { "version": ">= 16.0.0", "appVersionSource": "remote" },
+  "cli": {
+    "version": ">= 16.0.0",
+    "appVersionSource": "remote"
+  },
   "build": {
-    "preview": { "distribution": "internal", "environment": "preview" },
-    "preview-simulator": { "extends": "preview", "ios": { "simulator": true } },
-    "production": { "environment": "production", "autoIncrement": true }
+    "preview": {
+      "distribution": "internal",
+      "environment": "preview",
+      "channel": "preview"
+    },
+    "preview-simulator": {
+      "extends": "preview",
+      "ios": {
+        "simulator": true
+      }
+    },
+    "production": {
+      "environment": "production",
+      "autoIncrement": true,
+      "channel": "production"
+    }
   },
   "submit": {
     "production": {
-      "android": { "track": "production", "releaseStatus": "completed" },
-      "ios": { "ascAppId": "6834382269" }
+      "android": {
+        "track": "production",
+        "releaseStatus": "completed"
+      },
+      "ios": {
+        "ascAppId": "6834382269"
+      }
+    },
+    "release-testing": {
+      "android": {
+        "track": "internal",
+        "releaseStatus": "completed"
+      },
+      "ios": {
+        "ascAppId": "6834382269"
+      }
     }
   }
 }

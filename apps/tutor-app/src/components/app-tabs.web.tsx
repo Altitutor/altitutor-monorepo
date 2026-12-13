@@ -12,8 +12,8 @@ export default function AppTabs() {
       tabBarStyle: { backgroundColor: theme.backgroundElement },
     }}>
       <Tabs.Screen name="(home)" options={{ title: 'Home', tabBarAccessibilityLabel: 'Home' }} />
-      <Tabs.Screen name="classes" options={{ title: 'Classes', tabBarAccessibilityLabel: 'Classes' }} />
-      <Tabs.Screen name="documentation" options={{ title: 'Documentation', tabBarAccessibilityLabel: 'Documentation' }} />
+      <Tabs.Screen name="classes" options={{ title: 'Calendar', tabBarAccessibilityLabel: 'Calendar' }} />
+      <Tabs.Screen name="documentation" options={{ title: 'Docs', tabBarAccessibilityLabel: 'Docs' }} />
       <Tabs.Screen name="resources" options={{ title: 'Resources', tabBarAccessibilityLabel: 'Resources' }} />
       <Tabs.Screen name="search" options={{ title: 'Search', tabBarAccessibilityLabel: 'Search' }} />
     </Tabs>

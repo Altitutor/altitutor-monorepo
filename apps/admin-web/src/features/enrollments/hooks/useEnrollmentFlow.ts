@@ -12,7 +12,8 @@ interface UseEnrollmentFlowProps {
     classId: string;
     enrolledAt: Date;
     staffId: string;
-  }) => Promise<void>;
+  }, reopenReview?: () => void) => Promise<void | (() => void)>;
+  reopenReview?: () => void;
   currentStaffId: string;
   student?: Tables<'students'>;
   classData?: Tables<'classes'>;
@@ -27,6 +28,7 @@ export function useEnrollmentFlow({
   context,
   classSubject: _classSubject,
   onEnroll,
+  reopenReview,
   currentStaffId,
   student,
   classData,
@@ -35,6 +37,7 @@ export function useEnrollmentFlow({
   enrollmentDate,
   onClose: _onClose,
 }: UseEnrollmentFlowProps) {
+  const [onConfirmationSending, setOnConfirmationSending] = useState<() => void>();
   const [isEnrolling, setIsEnrolling] = useState(false);
   const [enrollmentSuccess, setEnrollmentSuccess] = useState(false);
 
@@ -53,12 +56,13 @@ export function useEnrollmentFlow({
     
     setIsEnrolling(true);
     try {
-      await onEnroll({
+      const dismissUndo = await onEnroll({
         studentId: finalStudentId,
         classId: finalClassId,
         enrolledAt: getMidnightAdelaide(new Date(enrollmentDate)),
         staffId: currentStaffId,
-      });
+      }, reopenReview);
+      setOnConfirmationSending(() => dismissUndo ?? undefined);
       setEnrollmentSuccess(true);
     } catch (error) {
       console.error('Error enrolling student:', error);
@@ -74,12 +78,14 @@ export function useEnrollmentFlow({
     selectedClassId,
     enrollmentDate,
     onEnroll,
+    reopenReview,
     currentStaffId,
   ]);
 
   return {
     isEnrolling,
     handleConfirm,
+    onConfirmationSending,
     enrollmentSuccess,
   };
 }

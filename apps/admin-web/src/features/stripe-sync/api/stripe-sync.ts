@@ -211,15 +211,16 @@ export const stripeSyncApi = {
   /**
    * Sync a student to a Stripe customer
    */
-  syncStudentToStripe: async (studentId: string, stripeCustomerId: string): Promise<{
+  syncStudentToStripe: async (studentId: string, stripeCustomerId: string, historical: boolean): Promise<{
     success: boolean;
     syncedPaymentMethods: string[];
+    historical?: boolean;
     errors?: string[];
   }> => {
     const response = await fetch('/api/stripe/sync', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ studentId, stripeCustomerId }),
+      body: JSON.stringify({ studentId, stripeCustomerId, historical }),
     });
 
     if (!response.ok) {

@@ -1,6 +1,7 @@
 'use client';
 
 import { CalendarDetailsTooltip, type CalendarStudent, type CalendarStaff } from '@/shared/components/CalendarDetailsTooltip';
+import { RecordNavigationMenuItem } from "@/shared/components/RecordNavigationMenuItem";
 import { openEntityReference } from '@/shared/utils/entityReference';
 import { StudentCount } from '@/shared/components/StudentCount';
 import React, { useState, useEffect } from 'react';
@@ -239,7 +240,7 @@ export function ClassCard({
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" onClick={event => event.stopPropagation()}>
-                  <DropdownMenuItem onSelect={() => openEntityReference('class', classData.id)}>Open class</DropdownMenuItem>
+                  <RecordNavigationMenuItem type="class" id={classData.id} onOpen={() => openEntityReference('class', classData.id)}>Open class</RecordNavigationMenuItem>
                   {onChangeClass && (
                     <DropdownMenuItem onClick={(e) => {
                       e.stopPropagation();

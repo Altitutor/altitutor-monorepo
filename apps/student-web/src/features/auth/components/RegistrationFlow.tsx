@@ -198,6 +198,7 @@ export function RegistrationFlow({
     resolver: zodResolver(skipPassword ? existingLoginRegistrationSchema : registrationSchema),
     mode: "onChange",
     defaultValues: {
+      login_email: initialData.student.email,
       student: {
         first_name: initialData.student.first_name,
         last_name: initialData.student.last_name,
@@ -263,7 +264,7 @@ export function RegistrationFlow({
     // Existing logins retain their credentials and do not need a password step.
 
     if (currentStep === 0) {
-      fieldsToValidate.push("student");
+      fieldsToValidate.push("student", "login_email");
     } else if (currentStep === 1) {
       fieldsToValidate.push("parents");
     } else if (currentStep === 2) {
@@ -282,6 +283,23 @@ export function RegistrationFlow({
       fieldsToValidate as Array<keyof RegistrationFormValues>,
     );
 
+    if (isValid && currentStep === 0 && !skipPassword) {
+      setIsSubmitting(true);
+      try {
+        const response = await fetch('/api/register/check-details', {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({token, login_email: form.getValues('login_email')}),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.available) {
+          form.setError('login_email', {message: result.error || 'Use a different login email. You can keep the family contact email above.'});
+          return;
+        }
+      } catch {
+        form.setError('login_email', {message: 'Unable to check your login email. Please try again.'});
+        return;
+      } finally { setIsSubmitting(false); }
+    }
     if (isValid) {
       captureRegistrationEvent("student_registration_step_completed", {
         step: registrationStepAt(currentStep),
@@ -335,6 +353,7 @@ export function RegistrationFlow({
 
       const requestBody = {
         token,
+        login_email: formData.login_email,
         student: {
           ...formData.student,
           availability_monday: formData.availability.monday,
@@ -362,6 +381,11 @@ export function RegistrationFlow({
 
       const data = await response.json();
 
+      if (!response.ok && data.code === 'login_email_unavailable') {
+        form.setError('login_email', {message: data.error});
+        onStepChange(0);
+        return;
+      }
       if (!response.ok) {
         captureRegistrationEvent("student_registration_completion_failed", {
           http_status: response.status,
@@ -415,7 +439,7 @@ export function RegistrationFlow({
       // Sign in the newly created account.
       try {
         const { error: signInError } = await supabase.auth.signInWithPassword({
-          email: formData.student.email,
+          email: formData.login_email || formData.student.email,
           password: formData.password!,
         });
 
@@ -581,6 +605,7 @@ export function RegistrationFlow({
               <RegistrationStep1StudentDetails
                 form={form}
                 initialSubjects={initialData.subjects}
+                hasExistingLogin={skipPassword}
               />
             )}
             {currentStep === 1 && (

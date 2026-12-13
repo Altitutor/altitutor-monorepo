@@ -10,13 +10,15 @@ import {
   Beaker,
   FileText,
   File,
+  Database,
+  Table2,
   FolderKanban,
   Newspaper,
   ClipboardList,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
-export const paletteEntities = {
+const taggedPaletteEntities = {
   email: { label: "Email", icon: Mail },
   student: { label: "Students", icon: GraduationCap },
   parent: { label: "Parents", icon: UserRound },
@@ -32,10 +34,18 @@ export const paletteEntities = {
   topic: { label: "Topics", icon: Newspaper },
 } satisfies Record<string, { label: string; icon: LucideIcon }>;
 
+export const paletteEntities = {
+  ...taggedPaletteEntities,
+  file: { label: "Teaching files", icon: File },
+  "workspace-file": { label: "Files", icon: File },
+  workbook: { label: "Spreadsheets", icon: Table2 },
+  database: { label: "Databases", icon: Database },
+} satisfies Record<string, { label: string; icon: LucideIcon }>;
+
 export type PaletteEntityType = keyof typeof paletteEntities;
 export const recordEntities = {
   message: { label: "Messages", icon: MessageSquare },
-  ...paletteEntities,
+  ...taggedPaletteEntities,
   invoice: { label: "Invoices", icon: FileText },
   adminShift: { label: "Admin shifts", icon: Calendar },
   tutorLog: { label: "Tutor logs", icon: ClipboardList },

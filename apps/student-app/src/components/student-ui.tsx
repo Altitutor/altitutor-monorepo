@@ -9,7 +9,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { HeaderActions } from '@/components/header-actions';
 import { useTheme } from '@/hooks/use-theme';
@@ -35,29 +35,34 @@ export function StudentScreen({
   headerSearch?: { placeholder: string; onChangeText: (text: string) => void };
 }>) {
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   return (
     <>
+      <Stack.Screen options={{
+        title,
+        ...(largeTitle ? {} : { headerLargeTitleEnabled: false, headerTransparent: false }),
+        ...(headerSearch && process.env.EXPO_OS === 'ios' ? {
+          headerSearchBarOptions: {
+            placeholder: headerSearch.placeholder,
+            hideWhenScrolling: false,
+            onChangeText: (event) => headerSearch.onChangeText(event.nativeEvent.text),
+          },
+        } : {}),
+      }} />
       {showHeaderActions ? <HeaderActions /> : null}
-      <SafeAreaView style={[styles.safe, { backgroundColor: theme.background }]} edges={['left', 'right']}>
-        <Stack.Screen options={{
-          title,
-          ...(largeTitle ? {} : { headerLargeTitleEnabled: false }),
-          ...(headerSearch && process.env.EXPO_OS === 'ios' ? {
-            headerSearchBarOptions: {
-              placeholder: headerSearch.placeholder,
-              hideWhenScrolling: false,
-              onChangeText: (event) => headerSearch.onChangeText(event.nativeEvent.text),
-            },
-          } : {}),
-        }} />
-        <ScrollView
-          contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={[styles.content, { paddingBottom: contentPaddingBottom }]}
-          refreshControl={onRefresh ? <RefreshControl refreshing={Boolean(refreshing)} onRefresh={onRefresh} /> : undefined}>
-          {subtitle ? <Text style={[styles.subtitle, { color: theme.textSecondary }]}>{subtitle}</Text> : null}
-          {children}
-        </ScrollView>
-      </SafeAreaView>
+      <ScrollView
+        style={[styles.safe, { backgroundColor: theme.background }]}
+        contentInsetAdjustmentBehavior="automatic"
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={[styles.content, {
+          paddingBottom: contentPaddingBottom,
+          marginLeft: insets.left,
+          marginRight: insets.right,
+        }]}
+        refreshControl={onRefresh ? <RefreshControl refreshing={Boolean(refreshing)} onRefresh={onRefresh} /> : undefined}>
+        {subtitle ? <Text style={[styles.subtitle, { color: theme.textSecondary }]}>{subtitle}</Text> : null}
+        {children}
+      </ScrollView>
     </>
   );
 }

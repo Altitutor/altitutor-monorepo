@@ -1,6 +1,6 @@
 {
   "installCommand": "cd ../.. && pnpm install --frozen-lockfile",
-  "buildCommand": "cd ../.. && pnpm turbo run build --filter=tutor-web",
+  "buildCommand": "cd ../.. && pnpm exec turbo run build --filter=tutor-web^... && pnpm --filter=tutor-web run build",
   "devCommand": "cd ../.. && pnpm turbo run dev --filter=tutor-web",
   "git": {
     "deploymentEnabled": false

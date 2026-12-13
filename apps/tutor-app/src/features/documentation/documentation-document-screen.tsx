@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { useMemo } from 'react';
 import { View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { EmptyBlock, ErrorBlock, LoadingBlock, TutorScreen } from '@/components/tutor-ui';
 import { documentHtml } from '@/features/documentation/document-content';
@@ -10,8 +11,9 @@ import { getDocumentationDocument, signDocumentationImages } from '@/features/do
 import { useTheme } from '@/hooks/use-theme';
 
 export default function DocumentationDocumentScreen() {
-  const { documentId } = useLocalSearchParams<{ documentId: string }>();
+  const { documentId, title: titleParam } = useLocalSearchParams<{ documentId: string; title?: string }>();
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const document = useQuery({
     queryKey: ['tutor-documentation', documentId],
     queryFn: () => getDocumentationDocument(documentId),
@@ -23,7 +25,7 @@ export default function DocumentationDocumentScreen() {
     enabled: content != null,
     staleTime: 45 * 60_000,
   });
-  const title = document.data?.title || 'Document';
+  const title = document.data?.title || titleParam || 'Document';
   const html = useMemo(() => documentHtml(content, {
     background: theme.background,
     text: theme.text,
@@ -39,7 +41,7 @@ export default function DocumentationDocumentScreen() {
       ) : document.isError ? (
         <TutorScreen title={title} largeTitle={false}><ErrorBlock message={document.error.message} /></TutorScreen>
       ) : document.data ? (
-        <View style={{ flex: 1, backgroundColor: theme.background }}>
+        <View style={{ flex: 1, minHeight: 0, paddingLeft: insets.left, paddingRight: insets.right, backgroundColor: theme.background }}>
           <DocumentReader html={html} background={theme.background} />
         </View>
       ) : (

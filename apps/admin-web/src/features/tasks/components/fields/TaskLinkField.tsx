@@ -10,7 +10,7 @@ import {
   SearchableSelect,
   SearchableSelectFieldTrigger,
 } from '@altitutor/ui';
-import { ArrowUpRight, Check, FolderKanban, Link2 } from 'lucide-react';
+import { ArrowRight, Check, FolderKanban, Link2 } from 'lucide-react';
 import { UseFormReturn } from 'react-hook-form';
 import { cn } from '@/shared/utils';
 import { useIssues } from '@/features/issues/api/queries';
@@ -114,73 +114,76 @@ export function TaskLinkField({
       name="issueId"
       render={() => (
         <FormItem data-work-item-property="link">
-          <FormControl>
-            <SearchableSelect<LinkItem>
-              items={[]}
-              groups={groups}
-              value={activeLink}
-              onValueChange={onLinkChange}
-              getItemId={(item) => `${item.type}-${item.id}`}
-              getItemLabel={(item) => item.name || `Untitled ${item.type}`}
-              fullWidth
-              placeholder="Issue or project"
-              searchPlaceholder="Search issues and projects..."
-              emptyMessage="No results found"
-              trigger={
-                <SearchableSelectFieldTrigger className={pill ? "h-8 w-auto rounded-full px-3 text-xs" : undefined}>
-                  {activeLink?.type === 'project' ? (
-                    <FolderKanban className="h-4 w-4 text-muted-foreground flex-shrink-0" />
-                  ) : (
-                    <Link2 className="h-4 w-4 text-muted-foreground flex-shrink-0" />
-                  )}
-                  <span className={cn('truncate text-left', !activeLink && 'text-muted-foreground')}>
-                    {activeLink?.name || 'Issue or project'}
-                  </span>
-                </SearchableSelectFieldTrigger>
-              }
-              allowClear
-              clearLabel="No link"
-              contentWidth="400px"
-              align="start"
-              onSearchChange={setSearchQuery}
-              open={isPopoverOpen}
-              onOpenChange={setIsPopoverOpen}
-              renderItem={(item, isSelected) => (
-                <>
-                  <Check
-                    className={
-                      isSelected ? 'h-4 w-4 flex-shrink-0 opacity-100' : 'h-4 w-4 flex-shrink-0 opacity-0'
-                    }
-                  />
-                  {item.type === 'issue' ? (
-                    <Link2 className="h-4 w-4 text-muted-foreground flex-shrink-0" />
-                  ) : (
-                    <FolderKanban className="h-4 w-4 text-muted-foreground flex-shrink-0" />
-                  )}
-                  <span className={cn('truncate', isSelected && 'font-medium')}>
-                    {item.name || `Untitled ${item.type}`}
-                  </span>
-                </>
-              )}
-            />
-          </FormControl>
-          {activeLink && (activeLink.type === 'issue' ? onOpenIssue : onOpenProject) && (
-            <Button
-              type="button"
-              variant="link"
-              className="mt-1.5 h-auto p-0 text-xs text-primary hover:underline"
-              onClick={() => {
-                if (activeLink.type === 'issue') {
-                  onOpenIssue?.(activeLink.id);
-                } else {
-                  onOpenProject?.(activeLink.id);
+          <div className="flex min-w-0 items-center gap-1.5">
+            <FormControl>
+              <SearchableSelect<LinkItem>
+                items={[]}
+                groups={groups}
+                value={activeLink}
+                onValueChange={onLinkChange}
+                getItemId={(item) => `${item.type}-${item.id}`}
+                getItemLabel={(item) => item.name || `Untitled ${item.type}`}
+                fullWidth={!pill}
+                placeholder="Issue or project"
+                searchPlaceholder="Search issues and projects..."
+                emptyMessage="No results found"
+                trigger={
+                  <SearchableSelectFieldTrigger className={cn("min-w-0 flex-1", pill && "h-8 w-auto flex-none rounded-full px-3 text-xs")}>
+                    {activeLink?.type === 'project' ? (
+                      <FolderKanban className="h-4 w-4 text-muted-foreground flex-shrink-0" />
+                    ) : (
+                      <Link2 className="h-4 w-4 text-muted-foreground flex-shrink-0" />
+                    )}
+                    <span className={cn('truncate text-left', !activeLink && 'text-muted-foreground')}>
+                      {activeLink?.name || 'Issue or project'}
+                    </span>
+                  </SearchableSelectFieldTrigger>
                 }
-              }}
-            >
-              {activeLink.type === 'issue' ? 'Go to issue' : 'Go to project'}
-              <ArrowUpRight className="ml-1 h-3 w-3" />
-            </Button>
-          )}
+                allowClear
+                clearLabel="No link"
+                contentWidth="400px"
+                align="start"
+                onSearchChange={setSearchQuery}
+                open={isPopoverOpen}
+                onOpenChange={setIsPopoverOpen}
+                renderItem={(item, isSelected) => (
+                  <>
+                    <Check
+                      className={
+                        isSelected ? 'h-4 w-4 flex-shrink-0 opacity-100' : 'h-4 w-4 flex-shrink-0 opacity-0'
+                      }
+                    />
+                    {item.type === 'issue' ? (
+                      <Link2 className="h-4 w-4 text-muted-foreground flex-shrink-0" />
+                    ) : (
+                      <FolderKanban className="h-4 w-4 text-muted-foreground flex-shrink-0" />
+                    )}
+                    <span className={cn('truncate', isSelected && 'font-medium')}>
+                      {item.name || `Untitled ${item.type}`}
+                    </span>
+                  </>
+                )}
+              />
+            </FormControl>
+            {activeLink && (activeLink.type === 'issue' ? onOpenIssue : onOpenProject) && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="size-8 shrink-0 rounded-full"
+                aria-label={activeLink.type === 'issue' ? 'Go to issue' : 'Go to project'}
+                onClick={() => {
+                  if (activeLink.type === 'issue') {
+                    onOpenIssue?.(activeLink.id);
+                  } else {
+                    onOpenProject?.(activeLink.id);
+                  }
+                }}
+              >
+                <ArrowRight className="size-4" />
+              </Button>
+            )}
+          </div>
           <FormMessage />
         </FormItem>
       )}

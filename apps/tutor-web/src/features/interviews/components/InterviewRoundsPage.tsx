@@ -2,6 +2,7 @@
 import { TutorEntityToolbar } from "@/features/quick-filters/components/TutorEntityToolbar";
 import {
   interviewRoundDurationMinutes,
+  schedulingDateKey,
   tutorDefaultDisplaySettings,
 } from "@altitutor/shared";
 
@@ -10,12 +11,11 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type ReactNode,
 } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { addDays, format, isSameDay, startOfWeek } from "date-fns";
+import { addDays, parseISO, startOfWeek } from "date-fns";
 import {
   Badge,
   Button,
@@ -29,6 +29,10 @@ import {
   PopoverContent,
   PopoverTrigger,
   TablePagination,
+  CalendarEventTimes,
+  TimedCalendar,
+  useCalendarTimezones,
+  type CalendarTimezones,
 } from "@altitutor/ui";
 import type {
   DataTableColumnDefinition,
@@ -54,7 +58,6 @@ import {
   tutorDataTableProps,
   tutorToolbarProps,
 } from "@/shared/lib/tutor-visual";
-import { cn } from "@/shared/utils";
 import {
   useInterviewCatalog,
   useInterviewListCatalog,
@@ -92,10 +95,6 @@ const sortOptions: DataTableSortOption[] = [
   { key: "name", label: "Name" },
 ];
 
-const slotHeight = 72;
-const dayStartHour = 8;
-const dayEndHour = 20;
-
 function rosterFilterOptions(people: { id: string; name: string }[]) {
   return [...new Map(people.map((person) => [person.id, person])).values()]
     .sort((left, right) => left.name.localeCompare(right.name))
@@ -109,10 +108,16 @@ function statusLabel(round: TutorInterviewRoundSummary) {
   return "Waiting room";
 }
 
-function whenLabel(round: TutorInterviewRoundSummary) {
-  const value = round.scheduledAt ?? round.startedAt;
-  if (value) return format(new Date(value), "EEE d MMM h:mmaaa");
-  return "Not scheduled";
+function roundEnd(round: TutorInterviewRoundSummary, start: string) {
+  const duration = interviewRoundDurationMinutes(
+    round.readingTimeSeconds, round.questionTimeSeconds, round.stationCount, round.rotationAllowanceSeconds ?? 0,
+  );
+  return new Date(Date.parse(start) + Math.max(1, duration) * 60_000).toISOString();
+}
+
+function whenLabel(round: TutorInterviewRoundSummary, timezones: CalendarTimezones) {
+  const start = round.scheduledAt ?? round.startedAt;
+  return start ? <CalendarEventTimes start={start} end={roundEnd(round, start)} timezones={timezones} showDate /> : "Not scheduled";
 }
 
 function RoundActions({
@@ -167,57 +172,11 @@ function RoundActions({
   );
 }
 
-function layoutColumns(items: { id: string; start: number; end: number }[]) {
-  const groups: { id: string; start: number; end: number }[][] = [];
-  const seen = new Set<string>();
-  for (const item of items) {
-    if (seen.has(item.id)) continue;
-    const group = [item];
-    seen.add(item.id);
-    let grew = true;
-    while (grew) {
-      grew = false;
-      for (const other of items) {
-        if (seen.has(other.id)) continue;
-        const overlaps = group.some(
-          (member) => member.start < other.end && member.end > other.start,
-        );
-        if (overlaps) {
-          group.push(other);
-          seen.add(other.id);
-          grew = true;
-        }
-      }
-    }
-    groups.push(group);
-  }
-  const placements = new Map<string, { column: number; columnCount: number }>();
-  for (const group of groups) {
-    const sorted = [...group].sort((a, b) => a.start - b.start);
-    const columnEnds: number[] = [];
-    const columnById = new Map<string, number>();
-    for (const item of sorted) {
-      const open = columnEnds.findIndex((end) => item.start >= end);
-      const column = open === -1 ? columnEnds.length : open;
-      columnEnds[column] = item.end;
-      columnById.set(item.id, column);
-    }
-    const columnCount = Math.max(columnEnds.length, 1);
-    for (const item of group) {
-      placements.set(item.id, {
-        column: columnById.get(item.id) ?? 0,
-        columnCount,
-      });
-    }
-  }
-  return placements;
-}
-
 function RoundDetailsTooltip({
   round,
   interviewName,
   className,
-  style,
+  timezones,
   children,
   compact = false,
   onEdit,
@@ -229,7 +188,7 @@ function RoundDetailsTooltip({
   onEdit: (round: TutorInterviewRoundSummary) => void;
   onPrint: (round: TutorInterviewRoundSummary) => void;
   className?: string;
-  style?: CSSProperties;
+  timezones: CalendarTimezones;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -249,20 +208,11 @@ function RoundDetailsTooltip({
       setOpen(false);
     }, 200);
   };
-  const start = round.scheduledAt ? new Date(round.scheduledAt) : null;
-  const duration = interviewRoundDurationMinutes(
-    round.readingTimeSeconds,
-    round.questionTimeSeconds,
-    round.stationCount,
-    round.rotationAllowanceSeconds ?? 0,
-  );
-  const end = start ? new Date(start.getTime() + duration * 60_000) : null;
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverAnchor asChild>
         <div
           className={className}
-          style={style}
           onMouseEnter={() => {
             if (compact) return;
             triggerHovered.current = true;
@@ -320,12 +270,8 @@ function RoundDetailsTooltip({
                 {round.mode === "exam" ? "Exam" : "Feedback"}
               </Badge>
             </div>
-            <p className="text-xs text-muted-foreground">
-              {start && end
-                ? `${format(start, "EEE d MMM · h:mm a")}–${format(end, "h:mm a")} · ${duration} min estimate`
-                : "Not scheduled"}
-              {round.recordingEnabled ? " · Recording on" : ""}
-            </p>
+            {whenLabel(round, timezones)}
+            {round.recordingEnabled ? <p className="text-xs text-muted-foreground">Recording on</p> : null}
           </div>
           <section className="space-y-1">
             <h4 className="text-xs font-medium">Students</h4>
@@ -379,17 +325,14 @@ function RoundsCalendar({
   onPrint: (round: TutorInterviewRoundSummary) => void;
   onDelete: (round: TutorInterviewRoundSummary) => void;
 }) {
-  const [anchor, setAnchor] = useState(new Date());
+  const timezones = useCalendarTimezones();
+  const [selection, setAnchor] = useState<Date | null>(null);
+  const anchor = selection ?? parseISO(schedulingDateKey(new Date(), timezones.timezone));
   const weekStart = dayCount === 7 ? startOfWeek(anchor, { weekStartsOn: 1 }) : anchor;
-  const days = Array.from({ length: dayCount }, (_, index) =>
-    addDays(weekStart, index),
-  );
-  const hours = Array.from(
-    { length: dayEndHour - dayStartHour },
-    (_, index) => dayStartHour + index,
-  );
-  const now = new Date();
-  const scheduled = rounds.filter((round) => round.scheduledAt);
+  const days = Array.from({ length: dayCount }, (_, index) => addDays(weekStart, index));
+  const events = rounds.flatMap((round) => round.scheduledAt ? [{
+    id: round.id, startAt: round.scheduledAt, endAt: roundEnd(round, round.scheduledAt), value: round,
+  }] : []);
   const unscheduled = rounds.filter((round) => !round.scheduledAt);
 
   return (
@@ -406,7 +349,7 @@ function RoundsCalendar({
         <Button
           variant="outline"
           className={tutorBtnOutline}
-          onClick={() => setAnchor(new Date())}
+          onClick={() => setAnchor(null)}
         >
           Today
         </Button>
@@ -419,147 +362,31 @@ function RoundsCalendar({
           <ChevronRight className="h-4 w-4" />
         </Button>
       </div>
-      <div className="overflow-auto rounded-xl border">
-        <div
-          className="grid bg-background"
-          style={{
-            gridTemplateColumns: `88px repeat(${days.length}, minmax(140px, 1fr))`,
-            minWidth: 88 + days.length * 140,
-          }}
-        >
-          <div className="sticky top-0 z-20 border-b border-r bg-background p-2 text-center text-xs font-medium">
-            Time
-          </div>
-          {days.map((day) => (
-            <div
-              key={day.toISOString()}
-              className={cn(
-                "sticky top-0 z-20 border-b border-r bg-background p-2 text-center text-sm font-medium",
-                isSameDay(day, now) &&
-                  "bg-blue-50 text-blue-700 dark:bg-blue-900/20 dark:text-blue-300",
-              )}
+      <div className="overflow-hidden rounded-xl border">
+        <TimedCalendar
+          dates={days}
+          timezone={timezones.timezone}
+          events={events}
+          renderEvent={(round, size) => (
+            <RoundDetailsTooltip
+              round={round}
+              interviewName={interviewName(round.interviewId)}
+              timezones={timezones}
+              compact={size.height < 49}
+              onEdit={onEdit}
+              onPrint={onPrint}
+              className="h-full overflow-hidden rounded-lg border bg-card px-1.5 shadow-sm"
             >
-              {format(day, "EEE d MMM")}
-            </div>
-          ))}
-          {hours.map((hour, hourIndex) => (
-            <div key={hour} className="contents">
-              <div
-                className="sticky left-0 z-10 flex items-center justify-center border-b border-r bg-muted/30 text-sm font-medium"
-                style={{ height: slotHeight }}
-              >
-                {format(new Date(2000, 0, 1, hour, 0), "h a")}
+              <div className="flex items-start justify-between gap-1">
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-medium">{round.name}</p>
+                  {round.scheduledAt && <CalendarEventTimes start={round.scheduledAt} end={roundEnd(round, round.scheduledAt)} timezones={timezones} />}
+                </div>
+                <RoundActions round={round} onEdit={onEdit} onPrint={onPrint} onDelete={onDelete} />
               </div>
-              {days.map((day) => {
-                const dayRounds = scheduled.filter(
-                  (round) =>
-                    round.scheduledAt &&
-                    isSameDay(new Date(round.scheduledAt), day),
-                );
-                const placements = layoutColumns(
-                  dayRounds.flatMap((round) => {
-                    if (!round.scheduledAt) return [];
-                    const start = new Date(round.scheduledAt);
-                    const startMinutes =
-                      start.getHours() * 60 + start.getMinutes();
-                    const duration = interviewRoundDurationMinutes(
-                      round.readingTimeSeconds,
-                      round.questionTimeSeconds,
-                      round.stationCount,
-                      round.rotationAllowanceSeconds ?? 0,
-                    );
-                    return [
-                      {
-                        id: round.id,
-                        start: startMinutes,
-                        end: startMinutes + duration,
-                      },
-                    ];
-                  }),
-                );
-                return (
-                  <div
-                    key={`${day.toISOString()}-${hour}`}
-                    className={cn(
-                      "relative border-b border-r",
-                      isSameDay(day, now)
-                        ? "bg-blue-50/30 dark:bg-blue-900/10"
-                        : "bg-background",
-                    )}
-                    style={{ height: slotHeight }}
-                  >
-                    {hourIndex === 0
-                      ? dayRounds.map((round) => {
-                          if (!round.scheduledAt) return null;
-                          const start = new Date(round.scheduledAt);
-                          const startMinutes =
-                            start.getHours() * 60 + start.getMinutes();
-                          const duration = interviewRoundDurationMinutes(
-                            round.readingTimeSeconds,
-                            round.questionTimeSeconds,
-                            round.stationCount,
-                            round.rotationAllowanceSeconds ?? 0,
-                          );
-                          const place = placements.get(round.id);
-                          const column = place?.column ?? 0;
-                          const columnCount = place?.columnCount ?? 1;
-                          const width = 100 / columnCount;
-                          const top =
-                            ((startMinutes - dayStartHour * 60) / 60) *
-                            slotHeight;
-                          const height = Math.max(
-                            4,
-                            (duration / 60) * slotHeight,
-                          );
-                          return (
-                            <RoundDetailsTooltip
-                              key={round.id}
-                              round={round}
-                              interviewName={interviewName(round.interviewId)}
-                              compact={height < 48}
-                              onEdit={onEdit}
-                              onPrint={onPrint}
-                              className={cn(
-                                "absolute z-10 overflow-hidden rounded-lg border bg-card shadow-sm",
-                                height >= 48 && "p-2",
-                              )}
-                              style={{
-                                top,
-                                height,
-                                left: `calc(${column * width}% + 4px)`,
-                                width: `calc(${width}% - 8px)`,
-                              }}
-                            >
-                              <div className="flex items-start justify-between gap-1">
-                                <div className="min-w-0">
-                                  <p className="truncate text-sm font-medium">
-                                    {round.name}
-                                  </p>
-                                  <p className="truncate text-xs text-muted-foreground">
-                                    {format(start, "h:mm a")} ·{" "}
-                                    {interviewName(round.interviewId)}
-                                  </p>
-                                  <Badge variant="secondary" className="mt-1">
-                                    {statusLabel(round)}
-                                  </Badge>
-                                </div>
-                                <RoundActions
-                                  round={round}
-                                  onEdit={onEdit}
-                                  onPrint={onPrint}
-                                  onDelete={onDelete}
-                                />
-                              </div>
-                            </RoundDetailsTooltip>
-                          );
-                        })
-                      : null}
-                  </div>
-                );
-              })}
-            </div>
-          ))}
-        </div>
+            </RoundDetailsTooltip>
+          )}
+        />
       </div>
       {unscheduled.length > 0 ? (
         <section className="space-y-2">
@@ -588,6 +415,8 @@ function RoundsCalendar({
 }
 
 export function InterviewRoundsPage() {
+  const timezones = useCalendarTimezones();
+  const { timezone } = timezones;
   const router = useRouter();
   const searchParams = useSearchParams();
   const listCatalogQuery = useInterviewListCatalog();
@@ -687,7 +516,7 @@ export function InterviewRoundsPage() {
         round.scheduledAt ?? round.startedAt ?? round.createdAt,
       );
       const date = Number.isFinite(when.getTime())
-        ? format(when, "yyyy-MM-dd")
+        ? schedulingDateKey(when, timezone)
         : "";
       const from = table.state.filters.from?.[0];
       const to = table.state.filters.to?.[0];
@@ -706,7 +535,7 @@ export function InterviewRoundsPage() {
       when: (round) => round.scheduledAt ?? round.startedAt ?? round.createdAt,
       name: (round) => round.name,
     });
-  }, [catalog?.interviews, catalog?.actorId, roundsQuery.data, table.state]);
+  }, [catalog?.interviews, catalog?.actorId, roundsQuery.data, table.state, timezone]);
 
   const paged = pageRows(rounds, table.state.page, table.state.pageSize);
   const visible = new Set(table.state.visibleColumns);
@@ -837,7 +666,7 @@ export function InterviewRoundsPage() {
                       id: "when",
                       header: "When",
                       cell: ({ row }: { row: { original: TutorInterviewRoundSummary } }) =>
-                        whenLabel(row.original),
+                        whenLabel(row.original, timezones),
                     },
                   ]
                 : []),

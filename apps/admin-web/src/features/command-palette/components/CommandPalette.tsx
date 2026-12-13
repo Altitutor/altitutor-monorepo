@@ -39,7 +39,7 @@ export const navItems = [
   { title: "Projects", href: "/projects", icon: FolderKanban },
   { title: "Messages", href: "/messages", icon: MessageCircle },
   { title: "Admin Shifts", href: "/admin-shifts", icon: Calendar },
-  { title: "Documents", href: "/documents", icon: FileText },
+  { title: "Files", href: "/files", icon: FileText },
   ...settingsSections.flatMap((section) => section.items),
 ];
 const allPages = [

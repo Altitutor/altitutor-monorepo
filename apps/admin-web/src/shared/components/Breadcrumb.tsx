@@ -44,9 +44,10 @@ interface BreadcrumbProps {
   items: BreadcrumbItem[];
   className?: string;
   primary?: boolean;
+  trailing?: ReactNode;
 }
 
-export function Breadcrumb({ items, className, primary }: BreadcrumbProps) {
+export function Breadcrumb({ items, className, primary, trailing }: BreadcrumbProps) {
   if (items.length === 0) {
     return null;
   }
@@ -88,6 +89,7 @@ export function Breadcrumb({ items, className, primary }: BreadcrumbProps) {
           </div>
         );
       })}
+      {trailing}
     </nav>
   );
 }

@@ -1,10 +1,10 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { addDays, startOfWeek } from "date-fns";
+import { addDays, parseISO, startOfWeek } from "date-fns";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { Button, TimedCalendar } from "@altitutor/ui";
-import type { Database } from "@altitutor/shared";
+import { Button, TimedCalendar, useCalendarTimezones } from "@altitutor/ui";
+import { schedulingDateKey, type Database } from "@altitutor/shared";
 import {
   useSessions,
   useTutorSessionDetailsBatch,
@@ -30,11 +30,14 @@ export function SessionsCalendarView({
 }: {
   onOpenSession?: (id: string) => void;
 }) {
-  const [anchor, setAnchor] = useState(() => new Date());
+  const timezones = useCalendarTimezones();
+  const [anchor, setAnchor] = useState<Date | null>(null);
+  const todayKey = schedulingDateKey(new Date(), timezones.timezone);
+  const calendarAnchor = useMemo(() => anchor ?? parseISO(todayKey), [anchor, todayKey]);
   const [roundId, setRoundId] = useState<string | null>(null);
   const weekStart = useMemo(
-    () => startOfWeek(anchor, { weekStartsOn: 1 }),
-    [anchor],
+    () => startOfWeek(calendarAnchor, { weekStartsOn: 1 }),
+    [calendarAnchor],
   );
   const dates = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
   const { data: sessions = [] } = useSessions();
@@ -75,17 +78,17 @@ export function SessionsCalendarView({
         <Button
           variant="outline"
           aria-label="Previous week"
-          onClick={() => setAnchor(addDays(anchor, -7))}
+          onClick={() => setAnchor(addDays(calendarAnchor, -7))}
         >
           <ChevronLeft className="h-4 w-4" />
         </Button>
-        <Button variant="outline" onClick={() => setAnchor(new Date())}>
+        <Button variant="outline" onClick={() => setAnchor(null)}>
           Today
         </Button>
         <Button
           variant="outline"
           aria-label="Next week"
-          onClick={() => setAnchor(addDays(anchor, 7))}
+          onClick={() => setAnchor(addDays(calendarAnchor, 7))}
         >
           <ChevronRight className="h-4 w-4" />
         </Button>
@@ -106,12 +109,14 @@ export function SessionsCalendarView({
       )}
       <TimedCalendar<Entry>
         dates={dates}
+        timezone={timezones.timezone}
         events={events}
         renderEvent={(entry, size) => {
           if (entry.kind === "round")
             return (
               <InterviewRoundCalendarCard
                 name={entry.round.name}
+                timezones={timezones}
                 tooltipRange={{
                   start: entry.round.scheduledAt,
                   end: entry.round.endAt,
@@ -130,6 +135,7 @@ export function SessionsCalendarView({
                 year_level: student.year_level ?? undefined,
               }))}
               onClick={() => onOpenSession?.(session.session_id)}
+              timezones={timezones}
               isCalendarView
               cardHeight={size.height}
               cardWidth={size.width}

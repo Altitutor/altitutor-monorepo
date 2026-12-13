@@ -132,6 +132,7 @@ class OwnedDatabaseTests(unittest.TestCase):
         # Simulate HTTP consumers while retaining their real lease checks.
         for relative_path, event, root_parent in [
             ('supabase/scripts/test-student-registration.py', 'student-registration', 2),
+            ('supabase/scripts/test-shift-booking-concurrency.py', 'booking-concurrency', 2),
             ('scripts/test-imessage-inbound.py', 'imessage-inbound', 1),
             ('supabase/scripts/test-interview-station-upgrade.py', 'interview-station-upgrade', 2),
             ('supabase/scripts/test-interview-concurrency.py', 'interview-concurrency', 2),

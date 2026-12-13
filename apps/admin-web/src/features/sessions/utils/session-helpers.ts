@@ -79,31 +79,37 @@ function getValidDate(value: Date | string | null | undefined): Date | null {
 }
 
 /** Compact session navigation date, e.g. "4 Aug". */
-export function formatSessionNavigationDate(value: Date | string | null | undefined): string {
+export function formatSessionNavigationDate(value: Date | string | null | undefined, timeZone?: string): string {
   const date = getValidDate(value);
-  return date ? `${date.getDate()} ${SHORT_MONTH_NAMES[date.getMonth()]}` : '';
+  if (!date) return '';
+  if (timeZone) return new Intl.DateTimeFormat('en-AU', { timeZone, day: 'numeric', month: 'short' }).format(date);
+  return `${date.getDate()} ${SHORT_MONTH_NAMES[date.getMonth()]}`;
 }
 
 /** Full session information date, e.g. "Wednesday 9 Sep 2026". */
-export function formatSessionLongDate(value: Date | string | null | undefined): string {
+export function formatSessionLongDate(value: Date | string | null | undefined, timeZone?: string): string {
   const date = getValidDate(value);
   if (!date) return '';
+  if (timeZone) return new Intl.DateTimeFormat('en-AU', { timeZone, dateStyle: 'full' }).format(date);
   const weekday = date.toLocaleDateString('en-US', { weekday: 'long' });
   return `${weekday} ${date.getDate()} ${SHORT_MONTH_NAMES[date.getMonth()]} ${date.getFullYear()}`;
 }
 
 /** Searchable session selector label containing both date and time. */
-export function getSessionNavigationLabel(session: SessionShortNameInput): string {
+export function getSessionNavigationLabel(session: SessionShortNameInput, timeZone?: string): string {
   const date = getValidDate(session.start_at);
-  const dateLabel = formatSessionNavigationDate(date);
+  const dateLabel = formatSessionNavigationDate(date, timeZone);
   if (!date) return getShortSessionName(session);
 
-  const startTime = formatTime(
+  const zonedTime = (value: Date) => new Intl.DateTimeFormat('en-AU', {
+    timeZone, hour: 'numeric', minute: '2-digit',
+  }).format(value);
+  const startTime = timeZone ? zonedTime(date) : formatTime(
     `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
   );
   const end = getValidDate(session.end_at);
   const endTime = end
-    ? formatTime(
+    ? timeZone ? zonedTime(end) : formatTime(
         `${String(end.getHours()).padStart(2, '0')}:${String(end.getMinutes()).padStart(2, '0')}`
       )
     : '';

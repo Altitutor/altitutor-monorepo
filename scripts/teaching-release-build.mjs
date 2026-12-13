@@ -4,6 +4,7 @@ import { access, appendFile, copyFile, mkdir, mkdtemp, readFile, readdir, rm, wr
 import { homedir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
+import { githubJson, repositoryName } from './mobile-release-plan.mjs';
 
 const team = 'V2A5FZKMZ7';
 const bundle = 'com.altitutor.teaching';
@@ -27,14 +28,86 @@ function appleToken(env) {
   return `${unsigned}.${sign('sha256', Buffer.from(unsigned), { key: createPrivateKey(env.TEACHING_ASC_PRIVATE_KEY), dsaEncoding: 'ieee-p1363' }).toString('base64url')}`;
 }
 
-async function apple(path, env) {
+async function apple(path, env, { method = 'GET', body } = {}) {
   const url = new URL(path, 'https://api.appstoreconnect.apple.com');
   if (url.origin !== 'https://api.appstoreconnect.apple.com') throw new Error('Invalid Apple pagination origin');
   const response = await fetch(url, {
-    headers: { Authorization: `Bearer ${appleToken(env)}` }, redirect: 'error', signal: AbortSignal.timeout(15000),
+    method, headers: { Authorization: `Bearer ${appleToken(env)}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined, redirect: 'error', signal: AbortSignal.timeout(15000),
   });
-  if (!response.ok) throw new Error(`App Store Connect read failed (HTTP ${response.status})`);
-  return response.json();
+  if (!response.ok) throw new Error(`App Store Connect ${method} failed (HTTP ${response.status})`);
+  return response.status === 204 ? null : response.json();
+}
+
+export async function assignTeachingPilot(call, buildID) {
+  if (!/^[0-9a-f-]{36}$/iu.test(buildID ?? '')) throw new Error('Teaching Pilot requires the exact processed Apple build ID');
+  const list = await call(`/v1/apps/${appID}/betaGroups?limit=200`);
+  if (!Array.isArray(list.data) || list.links?.next) throw new Error('Teaching Pilot group inventory is incomplete');
+  const groups = list.data.filter((group) => group.attributes?.name === 'Altitutor iPad Pilot');
+  if (groups.length !== 1) throw new Error('Expected the existing Altitutor iPad Pilot TestFlight group');
+  const group = groups[0];
+  const path = `/v1/betaGroups/${group.id}/relationships/builds`;
+  const assigned = async () => {
+    const result = await call(`/v1/builds/${buildID}/betaGroups?limit=200`);
+    if (!Array.isArray(result.data) || result.links?.next) throw new Error('Teaching Pilot assignment evidence is incomplete');
+    return result.data.some((entry) => entry.id === group.id);
+  };
+  if (!await assigned()) {
+    await call(path, { method: 'POST', body: { data: [{ type: 'builds', id: buildID }] } });
+    if (!await assigned()) throw new Error('Teaching Pilot assignment has not been confirmed');
+  }
+  return 'assigned';
+}
+
+async function reconcileAppleBuild(plan, env, receipt, record) {
+  const deadline = Date.now() + 20 * 60_000;
+  while (Date.now() < deadline) {
+    const response = await apple(`/v1/builds?filter[app]=${appID}&filter[version]=${receipt.buildNumber}&limit=20`, env);
+    const builds = response.data?.filter((entry) => entry.attributes?.version === receipt.buildNumber);
+    if (!Array.isArray(builds) || builds.length > 1 || response.links?.next) throw new Error('Apple build identity is ambiguous');
+    const build = builds[0];
+    receipt.appleBuildID = build?.id ?? null;
+    receipt.processingState = build?.attributes?.processingState ?? 'not-yet-visible';
+    if (build) receipt.uploadState = 'accepted';
+    await record();
+    if (receipt.processingState === 'VALID') break;
+    if (['FAILED', 'INVALID'].includes(receipt.processingState)) throw new Error('Apple processing rejected the build; inspect App Store Connect');
+    await setTimeout(30_000);
+  }
+  if (receipt.processingState !== 'VALID') throw new Error('Apple processing is unresolved; inspect the exact recorded build before another upload');
+  if (plan.backend === 'qa') {
+    receipt.pilotState = await assignTeachingPilot((path, options) => apple(path, env, options), receipt.appleBuildID);
+    await record();
+  }
+}
+
+async function previousReceipt(plan, env) {
+  if (plan.runAttempt === 1) return null;
+  if (!/^\d+$/u.test(plan.runID ?? '') || !env.GH_TOKEN) throw new Error('Prior Teaching attempt cannot be authenticated');
+  const path = `repos/${repositoryName}/actions/runs/${plan.runID}/artifacts?per_page=100`;
+  const { artifacts, total_count: count } = githubJson(path);
+  if (artifacts?.length !== count) throw new Error('Incomplete prior Teaching attempt inventory');
+  const artifact = artifacts.find((entry) => entry.name === `teaching-receipt-${plan.runNumber}-${plan.runAttempt - 1}-${plan.backend}`);
+  if (!artifact || artifact.expired || !Number.isSafeInteger(artifact.id) || artifact.size_in_bytes > 65536 || !artifact.digest) {
+    throw new Error('Prior Teaching upload evidence is missing; reconcile the original attempt before retrying');
+  }
+  const directory = await mkdtemp(join(env.RUNNER_TEMP, 'teaching-receipt-'));
+  try {
+    const bytes = execFileSync('gh', ['api', `repos/${repositoryName}/actions/artifacts/${artifact.id}/zip`], {
+      timeout: 30_000, maxBuffer: 65536, stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    if (artifact.digest !== `sha256:${createHash('sha256').update(bytes).digest('hex')}`) throw new Error('Prior Teaching receipt digest differs');
+    const archive = join(directory, 'receipt.zip');
+    await writeFile(archive, bytes, { mode: 0o600 });
+    const receipt = JSON.parse(run('unzip', ['-p', archive, 'release.json'], { maxBuffer: 65536 }));
+    if (receipt.sourceSHA !== plan.sourceSHA || receipt.backend !== plan.backend || receipt.runID !== plan.runID ||
+        receipt.runNumber !== plan.runNumber || receipt.runAttempt !== plan.runAttempt - 1 ||
+        !/^[0-9]{1,4}(\.[0-9]{1,2}){0,2}$/u.test(receipt.buildNumber ?? '')) throw new Error('Prior Teaching receipt does not match this release');
+    if (!['not-attempted', 'attempting', 'ambiguous', 'accepted'].includes(receipt.uploadState)) throw new Error('Prior Teaching upload state is unknown');
+    return receipt.uploadState === 'not-attempted' ? null : receipt;
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 }
 
 async function existingBuilds(env) {
@@ -94,12 +167,22 @@ export async function runRelease(plan, checkBuild) {
   if (toolchain !== 'Xcode 26.5\nBuild version 17F42') throw new Error('Expected pinned Xcode 26.5 / 17F42');
   const app = await apple(`/v1/apps/${appID}`, env);
   if (app.data?.attributes?.bundleId !== bundle) throw new Error('App Store Connect app does not match Teaching');
+  const output = join(env.RUNNER_TEMP, 'teaching-release-artifacts');
+  await mkdir(output, { recursive: true, mode: 0o700 });
+  const priorReceipt = plan.upload ? await previousReceipt(plan, env) : null;
+  if (priorReceipt) {
+    const receipt = { ...priorReceipt, runAttempt: plan.runAttempt, recoveredFromAttempt: priorReceipt.runAttempt };
+    const record = () => writeFile(join(output, 'release.json'), JSON.stringify(receipt, null, 2) + '\n', { mode: 0o600 });
+    await record();
+    await reconcileAppleBuild(plan, env, receipt, record);
+    if (env.GITHUB_STEP_SUMMARY) await appendFile(env.GITHUB_STEP_SUMMARY,
+      `Reconciled Teaching build ${receipt.buildNumber}: Apple processing ${receipt.processingState}; QA pilot ${receipt.pilotState ?? 'not requested'}.\n`);
+    return;
+  }
   const prior = await existingBuilds(env);
   checkBuild({ buildNumber: plan.buildNumber, existing: prior.map((build) => build.attributes.version) });
 
   const temporary = await mkdtemp(join(env.RUNNER_TEMP, 'teaching-signing-'));
-  const output = join(env.RUNNER_TEMP, 'teaching-release-artifacts');
-  await mkdir(output, { recursive: true, mode: 0o700 });
   const keychain = join(temporary, 'signing.keychain-db');
   const profileFile = join(temporary, 'distribution.mobileprovision');
   const profilePlist = join(temporary, 'profile.plist');
@@ -184,20 +267,9 @@ export async function runRelease(plan, checkBuild) {
         throw new Error('Apple upload failed or is ambiguous; inspect the exact build before another attempt');
       }
       receipt.uploadState = 'accepted'; await record();
-      const deadline = Date.now() + 20 * 60_000;
-      while (Date.now() < deadline) {
-        const response = await apple(`/v1/builds?filter[app]=${appID}&filter[version]=${plan.buildNumber}&limit=20`, env);
-        const build = response.data?.find((entry) => entry.attributes?.version === plan.buildNumber);
-        receipt.appleBuildID = build?.id ?? null;
-        receipt.processingState = build?.attributes?.processingState ?? 'not-yet-visible';
-        await record();
-        if (receipt.processingState === 'VALID') break;
-        if (['FAILED', 'INVALID'].includes(receipt.processingState)) throw new Error('Apple processing rejected the build; inspect App Store Connect');
-        await setTimeout(30_000);
-      }
-      if (receipt.processingState !== 'VALID') throw new Error('Upload accepted; Apple processing is still pending. Inspect the recorded build before retrying');
+      await reconcileAppleBuild(plan, env, receipt, record);
     }
-    if (env.GITHUB_STEP_SUMMARY) await appendFile(env.GITHUB_STEP_SUMMARY, `## Teaching release\n\nSource: ${plan.sourceSHA}\n\nBackend: ${plan.apiURL}\n\nVersion: ${receipt.marketingVersion} (${plan.buildNumber})\n\nUpload: ${receipt.uploadState}; Apple processing: ${receipt.processingState ?? 'not requested'}.\n\nIPA SHA-256: ${receipt.ipaSHA256}\n\nTester availability, App Review, unlisted approval and release are separate steps.\n`);
+    if (env.GITHUB_STEP_SUMMARY) await appendFile(env.GITHUB_STEP_SUMMARY, `## Teaching release\n\nSource: ${plan.sourceSHA}\n\nBackend: ${plan.apiURL}\n\nVersion: ${receipt.marketingVersion} (${plan.buildNumber})\n\nUpload: ${receipt.uploadState}; Apple processing: ${receipt.processingState ?? 'not requested'}; QA pilot: ${receipt.pilotState ?? 'not requested'}.\n\nIPA SHA-256: ${receipt.ipaSHA256}\n\nTester installation, App Review, unlisted approval and release are separate steps.\n`);
   } finally {
     // The workflow also invokes cleanup in an always() step after cancellation.
     let recordFailed = false;

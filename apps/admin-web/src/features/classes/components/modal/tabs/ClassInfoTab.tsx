@@ -3,11 +3,13 @@
 import { useEffect, useState } from 'react';
 import { format } from 'date-fns';
 import { AlertTriangle, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
-import type { Tables } from '@altitutor/shared';
+import { DEFAULT_VENUE_TIMEZONE, schedulingDateKey, type Tables } from '@altitutor/shared';
 import { Badge, Button, ClassStatusBadge, DurationPicker, Input, Label, SearchableSelect, SmartDatePickerField, TimePicker, addMinutesToTime, durationMinutesBetween, shiftStartKeepingDuration } from '@altitutor/ui';
 import { getSubjectColorStyle } from '@/shared/utils';
 import { formatCurrency } from '@/shared/utils/pricing';
 import { formatTime, getDayOfWeek } from '@/shared/utils/datetime';
+import { useCalendarTimezone } from '@/features/scheduling/hooks/useCalendarTimezone';
+import { useVenueTimezone } from '@/features/scheduling/hooks/useVenueTimezone';
 import { useBillingPricing, useSubjectPricingOverrides } from '@/features/billing';
 import { useApplyClassSchedule, useClassScheduleTimeline, usePreviewClassSchedule } from '../../../hooks/useClassesQuery';
 import type { ClassBillingType, ClassSchedulePlan, ClassScheduleProposal, ClassScheduleRow, ScheduledOfferingType, StoredClassSchedule } from '../../../types/schedule';
@@ -44,10 +46,6 @@ interface ClassInfoTabProps {
   onEdit: () => void;
   onCancelEdit: () => void;
   onSaved: () => void;
-}
-
-function todayInAdelaide(): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Adelaide', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 }
 
 interface ScheduleConfigurationCardProps {
@@ -120,6 +118,10 @@ function ScheduleConfigurationCard({
 }
 
 export function ClassInfoTab({ classData, subject, subjects, isEditing, isLoading, onEdit, onCancelEdit, onSaved }: ClassInfoTabProps) {
+  const { data: venueTimezone } = useVenueTimezone(isEditing);
+  const { data: calendarTimezone } = useCalendarTimezone(isEditing);
+  const scheduleTimezone = classData.schedule_timezone ?? DEFAULT_VENUE_TIMEZONE;
+  const today = schedulingDateKey(new Date(), scheduleTimezone);
   const { data: scheduleTimeline, isLoading: isScheduleLoading } = useClassScheduleTimeline(classData.id);
   const { data: billingPricing = [], isLoading: isBillingPricingLoading } = useBillingPricing();
   const { data: pricingOverrides = [], isLoading: isPricingOverridesLoading } = useSubjectPricingOverrides();
@@ -133,7 +135,7 @@ export function ClassInfoTab({ classData, subject, subjects, isEditing, isLoadin
   const [rows, setRows] = useState<ClassScheduleRow[]>([]);
   const [frequencyWeeks, setFrequencyWeeks] = useState<1 | 2>(1);
   const [classStatus, setClassStatus] = useState<'ACTIVE' | 'INACTIVE'>('ACTIVE');
-  const [effectiveFrom, setEffectiveFrom] = useState(todayInAdelaide());
+  const [effectiveFrom, setEffectiveFrom] = useState(today);
   const [endDate, setEndDate] = useState(classData.session_end_date);
   const [proposal, setProposal] = useState<ClassScheduleProposal | null>(null);
   const [plan, setPlan] = useState<ClassSchedulePlan | null>(null);
@@ -150,7 +152,6 @@ export function ClassInfoTab({ classData, subject, subjects, isEditing, isLoadin
     }, () => crypto.randomUUID()));
     setFrequencyWeeks(storedSchedule?.frequencyWeeks ?? 1);
     setClassStatus(classData.status === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE');
-    const today = todayInAdelaide();
     setEffectiveFrom(
       storedSchedule?.effectiveFrom && storedSchedule.effectiveFrom >= today
         ? storedSchedule.effectiveFrom
@@ -160,7 +161,7 @@ export function ClassInfoTab({ classData, subject, subjects, isEditing, isLoadin
     );
     setEndDate(classData.session_end_date);
     setProposal(null); setPlan(null); setError(null);
-  }, [classData, isEditing, isScheduleLoading, scheduleTimeline, storedSchedule]);
+  }, [classData, isEditing, isScheduleLoading, scheduleTimeline, storedSchedule, today]);
 
   const markChanged = () => { setProposal(null); setPlan(null); setError(null); };
   const updateRow = (id: string, patch: Partial<ClassScheduleRow>) => {
@@ -173,13 +174,13 @@ export function ClassInfoTab({ classData, subject, subjects, isEditing, isLoadin
     const validationError = validateClassScheduleRows(rows);
     if (validationError) return setError(validationError);
     if (!endDate || endDate < classData.session_start_date) return setError('The Class end date must be on or after its start date.');
-    if (effectiveFrom < todayInAdelaide() || effectiveFrom > endDate) return setError('The effective date must be today or later and inside the Class dates.');
+    if (effectiveFrom < today || effectiveFrom > endDate) return setError('The effective date must be today or later and inside the Class dates.');
     const nextProposal = buildClassScheduleProposal({
       classId: classData.id, sessionType,
       subjectId: sessionType === 'CLASS' ? subjectId : null,
       cohortLabel: level, startDate: classData.session_start_date, endDate,
       billingType: sessionType === 'CLASS' ? billingType : null,
-      effectiveFrom, anchorDate: storedSchedule?.anchorDate ?? classData.session_start_date, frequencyWeeks, rows, status: classStatus,
+      effectiveFrom, timezone: scheduleTimezone, anchorDate: storedSchedule?.anchorDate ?? classData.session_start_date, frequencyWeeks, rows, status: classStatus,
     });
     setError(null);
     try {
@@ -200,7 +201,6 @@ export function ClassInfoTab({ classData, subject, subjects, isEditing, isLoadin
     }
   };
   const busy = isLoading || isScheduleLoading || previewMutation.isPending || applyMutation.isPending;
-  const today = todayInAdelaide();
   const { current: currentSchedule, upcoming: upcomingSchedules } = partitionClassScheduleTimeline(
     scheduleTimeline,
     today
@@ -244,7 +244,7 @@ export function ClassInfoTab({ classData, subject, subjects, isEditing, isLoadin
             <SmartDatePickerField value={endDate} minDate={effectiveFrom || classData.session_start_date} onChange={(value) => { setEndDate(value ?? ''); markChanged(); }} />
 
             <Label>Changes effective from:</Label>
-            <SmartDatePickerField value={effectiveFrom} minDate={todayInAdelaide()} onChange={(value) => { setEffectiveFrom(value ?? ''); markChanged(); }} />
+            <SmartDatePickerField value={effectiveFrom} minDate={today} onChange={(value) => { setEffectiveFrom(value ?? ''); markChanged(); }} />
 
             <Label>Repeat:</Label>
             <SearchableSelect<(typeof FREQUENCIES)[number]> items={FREQUENCIES} value={FREQUENCIES.find((item) => item.value === frequencyWeeks) ?? null} onValueChange={(item) => { setFrequencyWeeks(item?.value ?? 1); markChanged(); }} getItemId={(item) => String(item.value)} getItemLabel={(item) => item.label} disabled={busy} />
@@ -265,7 +265,12 @@ export function ClassInfoTab({ classData, subject, subjects, isEditing, isLoadin
           <div className="grid grid-cols-3 gap-3"><div className="rounded-md border p-3"><strong className="block text-2xl">{plan.counts.create}</strong><span className="text-sm text-muted-foreground">create</span></div><div className="rounded-md border p-3"><strong className="block text-2xl">{plan.counts.cancel}</strong><span className="text-sm text-muted-foreground">remove</span></div><div className="rounded-md border p-3"><strong className="block text-2xl">{plan.counts.protected}</strong><span className="text-sm text-muted-foreground">protected</span></div></div>
           {plan.counts.protected > 0 && <div className="flex gap-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"><AlertTriangle className="h-4 w-4 shrink-0" />Exceptional or enriched Sessions will remain unchanged.</div>}
           {plan.conflicts.length > 0 && <div className="rounded-md border border-amber-300 p-3 text-sm"><div className="font-medium">Warnings</div>{plan.conflicts.map((conflict) => <p key={conflict.message}>{conflict.message}</p>)}</div>}
-          <GeneratedTimetablePreview occurrences={plan.occurrences} />
+          <GeneratedTimetablePreview
+            occurrences={plan.occurrences}
+            timezone={scheduleTimezone}
+            venueTimezone={venueTimezone}
+            calendarTimezone={calendarTimezone ?? undefined}
+          />
           {plan.removals.length > 0 && <div className="max-h-64 divide-y overflow-y-auto rounded-md border">{plan.removals.map((removal) => <div key={removal.session_id} className="flex justify-between p-3 text-sm"><span>{new Date(removal.start_at).toLocaleString('en-AU', { timeZone: 'Australia/Adelaide' })}</span><span>{removal.action.toLowerCase()}</span></div>)}</div>}
           <Button type="button" variant="outline" disabled={busy} onClick={() => { setPlan(null); setProposal(null); }}>Back to editing</Button>
         </div>}

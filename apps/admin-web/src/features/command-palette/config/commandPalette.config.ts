@@ -35,7 +35,6 @@ import {
   Beaker,
   Newspaper,
   Settings,
-  Clock,
   Ban,
   Link2,
   Zap,
@@ -98,13 +97,6 @@ export const commands: CommandPaletteCommand[] = QUICK_ACTIONS.map((action) => (
  */
 export const additionalPages: CommandPalettePage[] = [
   // Settings pages
-  {
-    id: 'settings-opening-hours',
-    title: 'Opening Hours',
-    href: '/settings/opening-hours',
-    icon: Clock,
-    keywords: ['opening', 'hours', 'schedule'],
-  },
   {
     id: 'settings-blockouts',
     title: 'Blockout Dates',

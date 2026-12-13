@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import { format, parseISO, differenceInMinutes } from 'date-fns';
@@ -11,6 +11,9 @@ import { formatSubjectDisplay, getSubjectColorStyle, formatSessionType, cn } fro
 import { VENUE_ADDRESS, CONTACT_PHONE, CONTACT_EMAIL } from '@/shared/constants';
 import { downloadCalendarEvent } from '@/shared/utils/calendar';
 import type { Tables } from '@altitutor/shared';
+import { wallTimeOf } from '@altitutor/shared/scheduling-instants';
+import { BookingTimeSummary } from '@/features/bookings/components/BookingTimeSummary';
+import { useBookingVenueTimezone } from '@/features/bookings/hooks/useBookingVenueTimezone';
 import { studentBtnOutline, studentBtnPrimary } from '@/shared/lib/student-visual';
 import { ChangeSessionDialog } from '@/features/bookings/components/ChangeSessionDialog';
 import { CancelBookingDialog } from '@/features/bookings/components/CancelBookingDialog';
@@ -57,6 +60,7 @@ export default function BookingSuccessPage() {
   const [changeOpen, setChangeOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
   const { data: minAdvanceDays = 1 } = useMinAdvanceBookingDays();
+  const { data: venueTimezone, isPending: isVenuePending } = useBookingVenueTimezone();
 
   useEffect(() => {
     const sessionId = searchParams.get('sessionId');
@@ -107,15 +111,6 @@ export default function BookingSuccessPage() {
     }
   }, [searchParams]);
 
-  // Move useMemo before early returns to follow Rules of Hooks
-  const sessionDate = useMemo(() => {
-    if (!bookingData) return null;
-    const sessionStart = parseISO(bookingData.start_at);
-    const date = new Date(sessionStart);
-    date.setHours(0, 0, 0, 0);
-    return date;
-  }, [bookingData]);
-
   const students = bookingData?.students ?? (bookingData ? [{
     first_name: bookingData.student_first_name,
     last_name: bookingData.student_last_name,
@@ -124,18 +119,20 @@ export default function BookingSuccessPage() {
   const isCancelled = bookingData?.status === 'INACTIVE';
   const canManage =
     !!bookingData &&
+    !!venueTimezone &&
     !isCancelled &&
     !bookingData.is_terminal &&
     isPublicBookingType(bookingData.session_type) &&
-    !isWithinMinAdvanceThreshold(bookingData.start_at, minAdvanceDays);
+    !isWithinMinAdvanceThreshold(bookingData.start_at, minAdvanceDays, undefined, venueTimezone);
   const thresholdBlocksManage =
     !!bookingData &&
+    !!venueTimezone &&
     !isCancelled &&
     !bookingData.is_terminal &&
     isPublicBookingType(bookingData.session_type) &&
-    isWithinMinAdvanceThreshold(bookingData.start_at, minAdvanceDays);
+    isWithinMinAdvanceThreshold(bookingData.start_at, minAdvanceDays, undefined, venueTimezone);
 
-  if (isLoading) {
+  if (isLoading || (bookingData && isVenuePending)) {
     return (
       <div className="container max-w-6xl py-8">
         <div className="flex items-center justify-center py-12">
@@ -147,12 +144,12 @@ export default function BookingSuccessPage() {
     );
   }
 
-  if (!bookingData || !sessionDate) {
+  if (!bookingData || !venueTimezone) {
     return (
       <div className="container max-w-6xl py-8">
         <div className="flex items-center justify-center py-12">
           <div className="text-center">
-            <p className="text-muted-foreground">{loadError || 'Unable to load booking details.'}</p>
+            <p className="text-muted-foreground">{loadError || (bookingData ? 'Unable to load the venue timezone.' : 'Unable to load booking details.')}</p>
             <p className="text-sm text-muted-foreground mt-2">
               If you just completed a booking, please check your email for confirmation.
             </p>
@@ -164,6 +161,11 @@ export default function BookingSuccessPage() {
 
   const sessionStart = parseISO(bookingData.start_at);
   const sessionEnd = parseISO(bookingData.end_at);
+  const venueStart = wallTimeOf(bookingData.start_at, venueTimezone);
+  const venueEnd = wallTimeOf(bookingData.end_at, venueTimezone);
+  const sessionDate = parseISO(venueStart.date);
+  const [sessionStartHour, sessionStartMinute] = venueStart.time.split(':').map(Number);
+  const sessionEndHour = venueEnd.date === venueStart.date ? Number(venueEnd.time.slice(0, 2)) : 23;
   const isCompleted = bookingData.is_terminal && !isCancelled;
 
   const durationMinutes = differenceInMinutes(sessionEnd, sessionStart);
@@ -174,8 +176,6 @@ export default function BookingSuccessPage() {
     : `${durationMinutes} minutes`;
 
   // Calculate time range: 2 hours before and 2 hours after session
-  const sessionStartHour = sessionStart.getHours();
-  const sessionEndHour = sessionEnd.getHours();
   
   // Calculate start time (2 hours before session start)
   const minHour = Math.max(0, sessionStartHour - 2);
@@ -190,12 +190,7 @@ export default function BookingSuccessPage() {
   }
   
   const slotHeight = 75; // px per hour
-  const minutesFromStart = (date: Date) => {
-    const hours = date.getHours() - minHour;
-    const minutes = date.getMinutes();
-    return hours * 60 + minutes;
-  };
-  const top = Math.max(0, (minutesFromStart(sessionStart) / 60) * slotHeight);
+  const top = ((sessionStartHour - minHour) * 60 + sessionStartMinute) / 60 * slotHeight;
   const height = Math.max(45, (durationMinutes / 60) * slotHeight);
 
   const sessionTypeLabel = bookingData.session_type
@@ -339,16 +334,11 @@ export default function BookingSuccessPage() {
                     </>
                   )}
                   
-                  <div className="text-sm font-medium text-muted-foreground">Date:</div>
+                  <div className="text-sm font-medium text-muted-foreground">When</div>
                   <div className="text-sm">
-                    {format(sessionStart, 'EEEE, dd MMMM yyyy')}
+                    <BookingTimeSummary startAt={bookingData.start_at} endAt={bookingData.end_at} />
                   </div>
-                  
-                  <div className="text-sm font-medium text-muted-foreground">Time:</div>
-                  <div className="text-sm">
-                    {format(sessionStart, 'h:mm a')} - {format(sessionEnd, 'h:mm a')}
-                  </div>
-                  
+
                   <div className="text-sm font-medium text-muted-foreground">Duration:</div>
                   <div className="text-sm">{durationDisplay}</div>
 
@@ -447,7 +437,7 @@ export default function BookingSuccessPage() {
                                 {isCancelled ? ' (Cancelled)' : ''}
                               </div>
                               <div className="text-xs">
-                                {format(sessionStart, 'h:mm a')} - {format(sessionEnd, 'h:mm a')}
+                                {venueStart.time}–{venueEnd.time} ({venueTimezone.replaceAll('_', ' ')})
                               </div>
                             </div>
                           </div>

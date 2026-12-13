@@ -129,8 +129,8 @@ function query(table: string) {
     messages: insertError
       ? []
       : [
-          { id: "message-alice", status: "QUEUED", error_message: null },
-          { id: "message-bob", status: "QUEUED", error_message: null },
+          { id: "message-alice", root_id: "message-alice", status: "QUEUED", error_message: null },
+          { id: "message-bob", root_id: "message-bob", status: "QUEUED", error_message: null },
         ],
   };
   const chain = {
@@ -180,7 +180,7 @@ function query(table: string) {
   return chain;
 }
 jest.mock("@/shared/lib/supabase/client", () => ({
-  getSupabaseClient: () => ({ from: query, functions: { invoke: dispatch } }),
+  getSupabaseClient: () => ({ from: query, rpc: () => query("messages"), functions: { invoke: dispatch } }),
 }));
 function setup(
   props: Partial<React.ComponentProps<typeof AnnouncementsModal>> = {},
@@ -261,7 +261,7 @@ test("a plain-name broadcast queues once per person without class lookups or cla
     screen.getByRole("button", { name: "Queue 2 messages" }),
   );
   await waitFor(() => expect(insert).toHaveBeenCalledTimes(2));
-  await waitFor(() => expect(screen.getAllByText("QUEUED")).toHaveLength(2));
+  await waitFor(() => expect(screen.getAllByText("Queued")).toHaveLength(2));
   expect(screen.queryByText("Announcements Sent!")).not.toBeInTheDocument();
   expect(dispatch).not.toHaveBeenCalled(); // Durable iMessage commands are trigger-owned.
   const dialog = screen.getByRole("dialog", { name: "Bulk message" });
@@ -282,9 +282,9 @@ test("lost insert acknowledgements remain unconfirmed and are never retried auto
     screen.getByRole("button", { name: "Queue 2 messages" }),
   );
   await waitFor(() =>
-    expect(screen.getAllByText("UNCONFIRMED")).toHaveLength(2),
+    expect(screen.getAllByText("Unconfirmed")).toHaveLength(2),
   );
-  expect(screen.queryByText("FAILED")).not.toBeInTheDocument();
+  expect(screen.queryByText("Failed")).not.toBeInTheDocument();
   expect(insert).toHaveBeenCalledTimes(2);
   expect(insert.mock.calls[0][0].id).toMatch(/^[0-9a-f-]{36}$/);
   view.unmount();
@@ -365,12 +365,12 @@ test("delivery progress observes a SENT message becoming UNDELIVERED", async () 
     await user.click(screen.getByRole("button", { name: "Review" }));
     await screen.findByRole("button", { name: "Queue 2 messages" });
     await user.click(screen.getByRole("button", { name: "Queue 2 messages" }));
-    await waitFor(() => expect(screen.getAllByText("SENT")).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByText("Sent")).toHaveLength(2));
     await act(async () => {
       jest.advanceTimersByTime(30_000);
     });
     await waitFor(() =>
-      expect(screen.getAllByText("UNDELIVERED")).toHaveLength(2),
+      expect(screen.getAllByText("Failed")).toHaveLength(2),
     );
   } finally {
     view.unmount();

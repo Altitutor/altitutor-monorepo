@@ -513,6 +513,163 @@ export type Database = {
         }
         Relationships: []
       }
+      admin_quick_reply_follow_through: {
+        Row: {
+          closed_at: string | null
+          kind: string
+          promised_at: string | null
+          promised_class: string | null
+          promised_day: string | null
+          recipient_hash: string | null
+          scope_hash: string
+          sender_id: string | null
+          session_id: string
+          source_at: string
+          source_id: string
+          student_id: string
+        }
+        Insert: {
+          closed_at?: string | null
+          kind: string
+          promised_at?: string | null
+          promised_class?: string | null
+          promised_day?: string | null
+          recipient_hash?: string | null
+          scope_hash: string
+          sender_id?: string | null
+          session_id: string
+          source_at: string
+          source_id: string
+          student_id: string
+        }
+        Update: {
+          closed_at?: string | null
+          kind?: string
+          promised_at?: string | null
+          promised_class?: string | null
+          promised_day?: string | null
+          recipient_hash?: string | null
+          scope_hash?: string
+          sender_id?: string | null
+          session_id?: string
+          source_at?: string
+          source_id?: string
+          student_id?: string
+        }
+        Relationships: []
+      }
+      admin_quick_reply_generations: {
+        Row: {
+          finished_at: string | null
+          id: string
+          input_hash: string
+          outcome: Json | null
+          scope_hash: string
+          started_at: string
+        }
+        Insert: {
+          finished_at?: string | null
+          id?: string
+          input_hash: string
+          outcome?: Json | null
+          scope_hash: string
+          started_at?: string
+        }
+        Update: {
+          finished_at?: string | null
+          id?: string
+          input_hash?: string
+          outcome?: Json | null
+          scope_hash?: string
+          started_at?: string
+        }
+        Relationships: []
+      }
+      admin_quick_reply_settings: {
+        Row: {
+          default_model: string
+          default_model_profile_id: string | null
+          enabled: boolean
+          id: boolean
+          mail_enabled: boolean
+          mail_model: string | null
+          mail_model_profile_id: string | null
+          messages_enabled: boolean
+          messages_model: string | null
+          messages_model_profile_id: string | null
+          revision: string
+        }
+        Insert: {
+          default_model?: string
+          default_model_profile_id?: string | null
+          enabled?: boolean
+          id?: boolean
+          mail_enabled?: boolean
+          mail_model?: string | null
+          mail_model_profile_id?: string | null
+          messages_enabled?: boolean
+          messages_model?: string | null
+          messages_model_profile_id?: string | null
+          revision?: string
+        }
+        Update: {
+          default_model?: string
+          default_model_profile_id?: string | null
+          enabled?: boolean
+          id?: boolean
+          mail_enabled?: boolean
+          mail_model?: string | null
+          mail_model_profile_id?: string | null
+          messages_enabled?: boolean
+          messages_model?: string | null
+          messages_model_profile_id?: string | null
+          revision?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "admin_quick_reply_settings_default_model_profile_id_fkey"
+            columns: ["default_model_profile_id"]
+            isOneToOne: false
+            referencedRelation: "ucat_ai_generation_model_profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "admin_quick_reply_settings_default_model_profile_id_fkey"
+            columns: ["default_model_profile_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_ai_generation_model_profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "admin_quick_reply_settings_mail_model_profile_id_fkey"
+            columns: ["mail_model_profile_id"]
+            isOneToOne: false
+            referencedRelation: "ucat_ai_generation_model_profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "admin_quick_reply_settings_mail_model_profile_id_fkey"
+            columns: ["mail_model_profile_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_ai_generation_model_profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "admin_quick_reply_settings_messages_model_profile_id_fkey"
+            columns: ["messages_model_profile_id"]
+            isOneToOne: false
+            referencedRelation: "ucat_ai_generation_model_profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "admin_quick_reply_settings_messages_model_profile_id_fkey"
+            columns: ["messages_model_profile_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_ai_generation_model_profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       admin_shift_schedule_revisions: {
         Row: {
           admin_shift_id: string
@@ -526,6 +683,7 @@ export type Database = {
           start_time: string
           status: string
           superseded_at: string | null
+          timezone: string
         }
         Insert: {
           admin_shift_id: string
@@ -539,6 +697,7 @@ export type Database = {
           start_time: string
           status: string
           superseded_at?: string | null
+          timezone?: string
         }
         Update: {
           admin_shift_id?: string
@@ -552,6 +711,7 @@ export type Database = {
           start_time?: string
           status?: string
           superseded_at?: string | null
+          timezone?: string
         }
         Relationships: [
           {
@@ -800,8 +960,22 @@ export type Database = {
             foreignKeyName: "answer_option_files_file_id_fkey"
             columns: ["file_id"]
             isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "answer_option_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
             referencedRelation: "vmarketing_staff_profiles"
             referencedColumns: ["profile_image_file_id"]
+          },
+          {
+            foreignKeyName: "answer_option_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_published_workspace_files"
+            referencedColumns: ["id"]
           },
           {
             foreignKeyName: "answer_option_files_file_id_fkey"
@@ -4278,8 +4452,22 @@ export type Database = {
             foreignKeyName: "flashcards_image_file_id_fkey"
             columns: ["image_file_id"]
             isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "flashcards_image_file_id_fkey"
+            columns: ["image_file_id"]
+            isOneToOne: false
             referencedRelation: "vmarketing_staff_profiles"
             referencedColumns: ["profile_image_file_id"]
+          },
+          {
+            foreignKeyName: "flashcards_image_file_id_fkey"
+            columns: ["image_file_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_published_workspace_files"
+            referencedColumns: ["id"]
           },
           {
             foreignKeyName: "flashcards_image_file_id_fkey"
@@ -5144,6 +5332,7 @@ export type Database = {
         Row: {
           attempts: number
           available_at: string
+          claim_generation: number
           claimed_at: string | null
           claimed_by: string | null
           command_type: string
@@ -5152,6 +5341,7 @@ export type Database = {
           created_at: string
           destructive: boolean
           error: string | null
+          execution_started_at: string | null
           id: string
           idempotency_key: string
           max_attempts: number
@@ -5166,6 +5356,7 @@ export type Database = {
         Insert: {
           attempts?: number
           available_at?: string
+          claim_generation?: number
           claimed_at?: string | null
           claimed_by?: string | null
           command_type: string
@@ -5174,6 +5365,7 @@ export type Database = {
           created_at?: string
           destructive?: boolean
           error?: string | null
+          execution_started_at?: string | null
           id?: string
           idempotency_key: string
           max_attempts?: number
@@ -5188,6 +5380,7 @@ export type Database = {
         Update: {
           attempts?: number
           available_at?: string
+          claim_generation?: number
           claimed_at?: string | null
           claimed_by?: string | null
           command_type?: string
@@ -5196,6 +5389,7 @@ export type Database = {
           created_at?: string
           destructive?: boolean
           error?: string | null
+          execution_started_at?: string | null
           id?: string
           idempotency_key?: string
           max_attempts?: number
@@ -6985,6 +7179,108 @@ export type Database = {
           },
         ]
       }
+      invoice_session_reservations: {
+        Row: {
+          created_at: string
+          operation_id: string
+          origin: Database["public"]["Enums"]["invoice_billing_source"]
+          sessions_students_id: string
+          stripe_invoice_id: string | null
+        }
+        Insert: {
+          created_at?: string
+          operation_id: string
+          origin: Database["public"]["Enums"]["invoice_billing_source"]
+          sessions_students_id: string
+          stripe_invoice_id?: string | null
+        }
+        Update: {
+          created_at?: string
+          operation_id?: string
+          origin?: Database["public"]["Enums"]["invoice_billing_source"]
+          sessions_students_id?: string
+          stripe_invoice_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "invoice_session_reservations_sessions_students_id_fkey"
+            columns: ["sessions_students_id"]
+            isOneToOne: true
+            referencedRelation: "sessions_students"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "invoice_session_reservations_sessions_students_id_fkey"
+            columns: ["sessions_students_id"]
+            isOneToOne: true
+            referencedRelation: "vadmin_reconciliation_uninvoiced_sessions"
+            referencedColumns: ["sessions_students_id"]
+          },
+          {
+            foreignKeyName: "invoice_session_reservations_sessions_students_id_fkey"
+            columns: ["sessions_students_id"]
+            isOneToOne: true
+            referencedRelation: "vadmin_reconciliation_void_invoice_sessions"
+            referencedColumns: ["sessions_students_id"]
+          },
+          {
+            foreignKeyName: "invoice_session_reservations_sessions_students_id_fkey"
+            columns: ["sessions_students_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_operational_session_base"
+            referencedColumns: ["session_student_id"]
+          },
+          {
+            foreignKeyName: "invoice_session_reservations_sessions_students_id_fkey"
+            columns: ["sessions_students_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_operational_session_detail"
+            referencedColumns: ["session_student_id"]
+          },
+          {
+            foreignKeyName: "invoice_session_reservations_sessions_students_id_fkey"
+            columns: ["sessions_students_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_operational_sessions"
+            referencedColumns: ["session_student_id"]
+          },
+          {
+            foreignKeyName: "invoice_session_reservations_sessions_students_id_fkey"
+            columns: ["sessions_students_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_session_base"
+            referencedColumns: ["session_student_id"]
+          },
+          {
+            foreignKeyName: "invoice_session_reservations_sessions_students_id_fkey"
+            columns: ["sessions_students_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_session_detail"
+            referencedColumns: ["session_student_id"]
+          },
+          {
+            foreignKeyName: "invoice_session_reservations_sessions_students_id_fkey"
+            columns: ["sessions_students_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_sessions"
+            referencedColumns: ["session_student_id"]
+          },
+          {
+            foreignKeyName: "invoice_session_reservations_sessions_students_id_fkey"
+            columns: ["sessions_students_id"]
+            isOneToOne: true
+            referencedRelation: "vtutor_operational_sessions_students"
+            referencedColumns: ["sessions_students_id"]
+          },
+          {
+            foreignKeyName: "invoice_session_reservations_sessions_students_id_fkey"
+            columns: ["sessions_students_id"]
+            isOneToOne: true
+            referencedRelation: "vtutor_sessions_students"
+            referencedColumns: ["sessions_students_id"]
+          },
+        ]
+      }
       invoices: {
         Row: {
           amount_due_cents: number
@@ -7021,6 +7317,7 @@ export type Database = {
           refunded_via_cn_at: string | null
           status: string
           stripe_charge_id: string | null
+          stripe_due_at: string | null
           stripe_invoice_id: string
           stripe_invoice_number: string | null
           stripe_payment_intent_id: string | null
@@ -7066,6 +7363,7 @@ export type Database = {
           refunded_via_cn_at?: string | null
           status?: string
           stripe_charge_id?: string | null
+          stripe_due_at?: string | null
           stripe_invoice_id: string
           stripe_invoice_number?: string | null
           stripe_payment_intent_id?: string | null
@@ -7111,6 +7409,7 @@ export type Database = {
           refunded_via_cn_at?: string | null
           status?: string
           stripe_charge_id?: string | null
+          stripe_due_at?: string | null
           stripe_invoice_id?: string
           stripe_invoice_number?: string | null
           stripe_payment_intent_id?: string | null
@@ -7284,6 +7583,130 @@ export type Database = {
           },
         ]
       }
+      manual_invoice_operations: {
+        Row: {
+          actor_staff_id: string
+          cancelled_at: string | null
+          created_at: string
+          id: string
+          invoice_id: string | null
+          post_issue_finished_at: string | null
+          request: Json
+          stripe_customer_id: string
+          stripe_invoice_id: string | null
+          student_id: string
+        }
+        Insert: {
+          actor_staff_id: string
+          cancelled_at?: string | null
+          created_at?: string
+          id: string
+          invoice_id?: string | null
+          post_issue_finished_at?: string | null
+          request: Json
+          stripe_customer_id: string
+          stripe_invoice_id?: string | null
+          student_id: string
+        }
+        Update: {
+          actor_staff_id?: string
+          cancelled_at?: string | null
+          created_at?: string
+          id?: string
+          invoice_id?: string | null
+          post_issue_finished_at?: string | null
+          request?: Json
+          stripe_customer_id?: string
+          stripe_invoice_id?: string | null
+          student_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "manual_invoice_operations_actor_staff_id_fkey"
+            columns: ["actor_staff_id"]
+            isOneToOne: false
+            referencedRelation: "staff"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "manual_invoice_operations_actor_staff_id_fkey"
+            columns: ["actor_staff_id"]
+            isOneToOne: false
+            referencedRelation: "vmarketing_staff_profiles"
+            referencedColumns: ["staff_id"]
+          },
+          {
+            foreignKeyName: "manual_invoice_operations_actor_staff_id_fkey"
+            columns: ["actor_staff_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_pay_tier_profile"
+            referencedColumns: ["staff_id"]
+          },
+          {
+            foreignKeyName: "manual_invoice_operations_actor_staff_id_fkey"
+            columns: ["actor_staff_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_profile"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "manual_invoice_operations_invoice_id_fkey"
+            columns: ["invoice_id"]
+            isOneToOne: true
+            referencedRelation: "invoices"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "manual_invoice_operations_invoice_id_fkey"
+            columns: ["invoice_id"]
+            isOneToOne: true
+            referencedRelation: "vadmin_reconciliation_void_invoice_sessions"
+            referencedColumns: ["void_invoice_id"]
+          },
+          {
+            foreignKeyName: "manual_invoice_operations_invoice_id_fkey"
+            columns: ["invoice_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_invoices"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "manual_invoice_operations_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "students"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "manual_invoice_operations_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "vadmin_reconciliation_students_without_payment_method"
+            referencedColumns: ["student_id"]
+          },
+          {
+            foreignKeyName: "manual_invoice_operations_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_profile"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "manual_invoice_operations_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_students"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "manual_invoice_operations_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_student_progress_summary"
+            referencedColumns: ["student_id"]
+          },
+        ]
+      }
       message_attachments: {
         Row: {
           created_at: string | null
@@ -7397,6 +7820,7 @@ export type Database = {
       messages: {
         Row: {
           account_sid: string | null
+          announcement_batch_id: string | null
           apple_service: string | null
           associated_message_guid: string | null
           body: string
@@ -7408,6 +7832,9 @@ export type Database = {
           error_code: number | null
           error_message: string | null
           from_number_e164: string | null
+          hidden_from_thread_at: string | null
+          hidden_from_thread_by: string | null
+          hidden_from_thread_historical_route_id: string | null
           id: string
           imessage_guid: string | null
           imessage_temp_guid: string | null
@@ -7427,13 +7854,18 @@ export type Database = {
           scheduled_at: string | null
           scheduled_dispatch_at: string | null
           sent_at: string | null
+          staff_retry_provider: string | null
+          staff_retry_sender_address: string | null
+          staff_sms_claimed_at: string | null
           status: string
           status_updated_at: string | null
           to_number_e164: string
+          twilio_reported_sender_address: string | null
           updated_at: string | null
         }
         Insert: {
           account_sid?: string | null
+          announcement_batch_id?: string | null
           apple_service?: string | null
           associated_message_guid?: string | null
           body: string
@@ -7445,6 +7877,9 @@ export type Database = {
           error_code?: number | null
           error_message?: string | null
           from_number_e164?: string | null
+          hidden_from_thread_at?: string | null
+          hidden_from_thread_by?: string | null
+          hidden_from_thread_historical_route_id?: string | null
           id?: string
           imessage_guid?: string | null
           imessage_temp_guid?: string | null
@@ -7464,13 +7899,18 @@ export type Database = {
           scheduled_at?: string | null
           scheduled_dispatch_at?: string | null
           sent_at?: string | null
+          staff_retry_provider?: string | null
+          staff_retry_sender_address?: string | null
+          staff_sms_claimed_at?: string | null
           status: string
           status_updated_at?: string | null
           to_number_e164: string
+          twilio_reported_sender_address?: string | null
           updated_at?: string | null
         }
         Update: {
           account_sid?: string | null
+          announcement_batch_id?: string | null
           apple_service?: string | null
           associated_message_guid?: string | null
           body?: string
@@ -7482,6 +7922,9 @@ export type Database = {
           error_code?: number | null
           error_message?: string | null
           from_number_e164?: string | null
+          hidden_from_thread_at?: string | null
+          hidden_from_thread_by?: string | null
+          hidden_from_thread_historical_route_id?: string | null
           id?: string
           imessage_guid?: string | null
           imessage_temp_guid?: string | null
@@ -7501,9 +7944,13 @@ export type Database = {
           scheduled_at?: string | null
           scheduled_dispatch_at?: string | null
           sent_at?: string | null
+          staff_retry_provider?: string | null
+          staff_retry_sender_address?: string | null
+          staff_sms_claimed_at?: string | null
           status?: string
           status_updated_at?: string | null
           to_number_e164?: string
+          twilio_reported_sender_address?: string | null
           updated_at?: string | null
         }
         Relationships: [
@@ -7545,6 +7992,34 @@ export type Database = {
           {
             foreignKeyName: "messages_created_by_staff_id_fkey"
             columns: ["created_by_staff_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_profile"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "messages_hidden_from_thread_by_fkey"
+            columns: ["hidden_from_thread_by"]
+            isOneToOne: false
+            referencedRelation: "staff"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "messages_hidden_from_thread_by_fkey"
+            columns: ["hidden_from_thread_by"]
+            isOneToOne: false
+            referencedRelation: "vmarketing_staff_profiles"
+            referencedColumns: ["staff_id"]
+          },
+          {
+            foreignKeyName: "messages_hidden_from_thread_by_fkey"
+            columns: ["hidden_from_thread_by"]
+            isOneToOne: false
+            referencedRelation: "vtutor_pay_tier_profile"
+            referencedColumns: ["staff_id"]
+          },
+          {
+            foreignKeyName: "messages_hidden_from_thread_by_fkey"
+            columns: ["hidden_from_thread_by"]
             isOneToOne: false
             referencedRelation: "vtutor_profile"
             referencedColumns: ["id"]
@@ -7855,6 +8330,7 @@ export type Database = {
           app_scope: string
           category: string
           enabled: boolean
+          reminder_minutes: number | null
           staff_id: string | null
           student_id: string | null
           updated_at: string
@@ -7863,6 +8339,7 @@ export type Database = {
           app_scope: string
           category: string
           enabled: boolean
+          reminder_minutes?: number | null
           staff_id?: string | null
           student_id?: string | null
           updated_at?: string
@@ -7871,6 +8348,7 @@ export type Database = {
           app_scope?: string
           category?: string
           enabled?: boolean
+          reminder_minutes?: number | null
           staff_id?: string | null
           student_id?: string | null
           updated_at?: string
@@ -8096,7 +8574,7 @@ export type Database = {
         Row: {
           admin_revision: number
           created_at: string
-          created_by: string
+          created_by: string | null
           id: string
           is_alert: boolean
           note: Json
@@ -8107,7 +8585,7 @@ export type Database = {
         Insert: {
           admin_revision?: number
           created_at?: string
-          created_by: string
+          created_by?: string | null
           id?: string
           is_alert?: boolean
           note?: Json
@@ -8118,7 +8596,7 @@ export type Database = {
         Update: {
           admin_revision?: number
           created_at?: string
-          created_by?: string
+          created_by?: string | null
           id?: string
           is_alert?: boolean
           note?: Json
@@ -9028,36 +9506,6 @@ export type Database = {
         }
         Relationships: []
       }
-      opening_hours: {
-        Row: {
-          created_at: string | null
-          day_of_week: number
-          end_time: string
-          id: string
-          is_active: boolean | null
-          start_time: string
-          updated_at: string | null
-        }
-        Insert: {
-          created_at?: string | null
-          day_of_week: number
-          end_time: string
-          id?: string
-          is_active?: boolean | null
-          start_time: string
-          updated_at?: string | null
-        }
-        Update: {
-          created_at?: string | null
-          day_of_week?: number
-          end_time?: string
-          id?: string
-          is_active?: boolean | null
-          start_time?: string
-          updated_at?: string | null
-        }
-        Relationships: []
-      }
       owned_numbers: {
         Row: {
           alphanumeric_sender_id: string | null
@@ -9383,8 +9831,22 @@ export type Database = {
             foreignKeyName: "print_jobs_file_id_fkey"
             columns: ["file_id"]
             isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "print_jobs_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
             referencedRelation: "vmarketing_staff_profiles"
             referencedColumns: ["profile_image_file_id"]
+          },
+          {
+            foreignKeyName: "print_jobs_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_published_workspace_files"
+            referencedColumns: ["id"]
           },
           {
             foreignKeyName: "print_jobs_file_id_fkey"
@@ -10729,8 +11191,22 @@ export type Database = {
             foreignKeyName: "question_stems_files_file_id_fkey"
             columns: ["file_id"]
             isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "question_stems_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
             referencedRelation: "vmarketing_staff_profiles"
             referencedColumns: ["profile_image_file_id"]
+          },
+          {
+            foreignKeyName: "question_stems_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_published_workspace_files"
+            referencedColumns: ["id"]
           },
           {
             foreignKeyName: "question_stems_files_file_id_fkey"
@@ -11197,8 +11673,22 @@ export type Database = {
             foreignKeyName: "questions_files_file_id_fkey"
             columns: ["file_id"]
             isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "questions_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
             referencedRelation: "vmarketing_staff_profiles"
             referencedColumns: ["profile_image_file_id"]
+          },
+          {
+            foreignKeyName: "questions_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_published_workspace_files"
+            referencedColumns: ["id"]
           },
           {
             foreignKeyName: "questions_files_file_id_fkey"
@@ -11400,8 +11890,27 @@ export type Database = {
           },
         ]
       }
+      scheduling_settings: {
+        Row: {
+          singleton: boolean
+          updated_at: string
+          venue_timezone: string
+        }
+        Insert: {
+          singleton?: boolean
+          updated_at?: string
+          venue_timezone: string
+        }
+        Update: {
+          singleton?: boolean
+          updated_at?: string
+          venue_timezone?: string
+        }
+        Relationships: []
+      }
       session_billing_adjustments: {
         Row: {
+          additional_dependency_id: string | null
           amount_cents: number | null
           attempt_count: number
           completed_at: string | null
@@ -11427,6 +11936,7 @@ export type Database = {
           updated_at: string
         }
         Insert: {
+          additional_dependency_id?: string | null
           amount_cents?: number | null
           attempt_count?: number
           completed_at?: string | null
@@ -11452,6 +11962,7 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          additional_dependency_id?: string | null
           amount_cents?: number | null
           attempt_count?: number
           completed_at?: string | null
@@ -11477,6 +11988,20 @@ export type Database = {
           updated_at?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "session_billing_adjustments_additional_dependency_id_fkey"
+            columns: ["additional_dependency_id"]
+            isOneToOne: false
+            referencedRelation: "session_billing_adjustments"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "session_billing_adjustments_additional_dependency_id_fkey"
+            columns: ["additional_dependency_id"]
+            isOneToOne: false
+            referencedRelation: "vadmin_reconciliation_session_billing_adjustments"
+            referencedColumns: ["adjustment_id"]
+          },
           {
             foreignKeyName: "session_billing_adjustments_created_by_fkey"
             columns: ["created_by"]
@@ -12127,8 +12652,22 @@ export type Database = {
             foreignKeyName: "sessions_files_file_id_fkey"
             columns: ["file_id"]
             isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sessions_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
             referencedRelation: "vmarketing_staff_profiles"
             referencedColumns: ["profile_image_file_id"]
+          },
+          {
+            foreignKeyName: "sessions_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_published_workspace_files"
+            referencedColumns: ["id"]
           },
           {
             foreignKeyName: "sessions_files_file_id_fkey"
@@ -12610,6 +13149,7 @@ export type Database = {
       }
       sessions_students: {
         Row: {
+          absence_billing_treatment: string | null
           created_at: string
           created_by: string | null
           credited_at: string | null
@@ -12629,6 +13169,7 @@ export type Database = {
           was_trial: boolean
         }
         Insert: {
+          absence_billing_treatment?: string | null
           created_at?: string
           created_by?: string | null
           credited_at?: string | null
@@ -12648,6 +13189,7 @@ export type Database = {
           was_trial?: boolean
         }
         Update: {
+          absence_billing_treatment?: string | null
           created_at?: string
           created_by?: string | null
           credited_at?: string | null
@@ -13200,8 +13742,22 @@ export type Database = {
             foreignKeyName: "staff_profile_image_file_id_fkey"
             columns: ["profile_image_file_id"]
             isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "staff_profile_image_file_id_fkey"
+            columns: ["profile_image_file_id"]
+            isOneToOne: false
             referencedRelation: "vmarketing_staff_profiles"
             referencedColumns: ["profile_image_file_id"]
+          },
+          {
+            foreignKeyName: "staff_profile_image_file_id_fkey"
+            columns: ["profile_image_file_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_published_workspace_files"
+            referencedColumns: ["id"]
           },
           {
             foreignKeyName: "staff_profile_image_file_id_fkey"
@@ -13297,8 +13853,22 @@ export type Database = {
             foreignKeyName: "staff_files_file_id_fkey"
             columns: ["file_id"]
             isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "staff_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
             referencedRelation: "vmarketing_staff_profiles"
             referencedColumns: ["profile_image_file_id"]
+          },
+          {
+            foreignKeyName: "staff_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_published_workspace_files"
+            referencedColumns: ["id"]
           },
           {
             foreignKeyName: "staff_files_file_id_fkey"
@@ -13751,8 +14321,30 @@ export type Database = {
           },
         ]
       }
+      stripe_dashboard_invoice_ownership: {
+        Row: {
+          observed_at: string
+          review_reason: string | null
+          stripe_customer_id: string
+          stripe_invoice_id: string
+        }
+        Insert: {
+          observed_at?: string
+          review_reason?: string | null
+          stripe_customer_id: string
+          stripe_invoice_id: string
+        }
+        Update: {
+          observed_at?: string
+          review_reason?: string | null
+          stripe_customer_id?: string
+          stripe_invoice_id?: string
+        }
+        Relationships: []
+      }
       stripe_webhook_events: {
         Row: {
+          business_completed_at: string | null
           created_at: string
           error_message: string | null
           event_data: Json
@@ -13763,6 +14355,7 @@ export type Database = {
           stripe_event_id: string
         }
         Insert: {
+          business_completed_at?: string | null
           created_at?: string
           error_message?: string | null
           event_data: Json
@@ -13773,6 +14366,7 @@ export type Database = {
           stripe_event_id: string
         }
         Update: {
+          business_completed_at?: string | null
           created_at?: string
           error_message?: string | null
           event_data?: Json
@@ -14329,8 +14923,22 @@ export type Database = {
             foreignKeyName: "student_files_file_id_fkey"
             columns: ["file_id"]
             isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "student_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
             referencedRelation: "vmarketing_staff_profiles"
             referencedColumns: ["profile_image_file_id"]
+          },
+          {
+            foreignKeyName: "student_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_published_workspace_files"
+            referencedColumns: ["id"]
           },
           {
             foreignKeyName: "student_files_file_id_fkey"
@@ -14924,6 +15532,66 @@ export type Database = {
             foreignKeyName: "student_online_product_relationships_student_id_fkey"
             columns: ["student_id"]
             isOneToOne: false
+            referencedRelation: "vtutor_ucat_student_progress_summary"
+            referencedColumns: ["student_id"]
+          },
+        ]
+      }
+      student_payment_customer_setups: {
+        Row: {
+          created_at: string
+          email: string | null
+          id: string
+          name: string
+          student_id: string
+        }
+        Insert: {
+          created_at?: string
+          email?: string | null
+          id?: string
+          name: string
+          student_id: string
+        }
+        Update: {
+          created_at?: string
+          email?: string | null
+          id?: string
+          name?: string
+          student_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "student_payment_customer_setups_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: true
+            referencedRelation: "students"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "student_payment_customer_setups_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: true
+            referencedRelation: "vadmin_reconciliation_students_without_payment_method"
+            referencedColumns: ["student_id"]
+          },
+          {
+            foreignKeyName: "student_payment_customer_setups_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_profile"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "student_payment_customer_setups_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: true
+            referencedRelation: "vtutor_students"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "student_payment_customer_setups_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: true
             referencedRelation: "vtutor_ucat_student_progress_summary"
             referencedColumns: ["student_id"]
           },
@@ -17094,6 +17762,7 @@ export type Database = {
           onboarding_progress: Json
           phone: string | null
           registered_at: string | null
+          registration_contact_details: Json
           registration_public_token: string | null
           school: string | null
           status: string | null
@@ -17137,6 +17806,7 @@ export type Database = {
           onboarding_progress?: Json
           phone?: string | null
           registered_at?: string | null
+          registration_contact_details?: Json
           registration_public_token?: string | null
           school?: string | null
           status?: string | null
@@ -17180,6 +17850,7 @@ export type Database = {
           onboarding_progress?: Json
           phone?: string | null
           registered_at?: string | null
+          registration_contact_details?: Json
           registration_public_token?: string | null
           school?: string | null
           status?: string | null
@@ -17724,6 +18395,7 @@ export type Database = {
           level: string | null
           long_name: string | null
           name: string
+          prerequisite_subject_id: string | null
           short_name: string | null
           show_on_marketing_profiles: boolean
           updated_at: string | null
@@ -17740,6 +18412,7 @@ export type Database = {
           level?: string | null
           long_name?: string | null
           name: string
+          prerequisite_subject_id?: string | null
           short_name?: string | null
           show_on_marketing_profiles?: boolean
           updated_at?: string | null
@@ -17756,12 +18429,56 @@ export type Database = {
           level?: string | null
           long_name?: string | null
           name?: string
+          prerequisite_subject_id?: string | null
           short_name?: string | null
           show_on_marketing_profiles?: boolean
           updated_at?: string | null
           year_level?: number | null
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "subjects_prerequisite_subject_id_fkey"
+            columns: ["prerequisite_subject_id"]
+            isOneToOne: false
+            referencedRelation: "subjects"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "subjects_prerequisite_subject_id_fkey"
+            columns: ["prerequisite_subject_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_in_person_subjects"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "subjects_prerequisite_subject_id_fkey"
+            columns: ["prerequisite_subject_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_online_subjects"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "subjects_prerequisite_subject_id_fkey"
+            columns: ["prerequisite_subject_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_subjects"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "subjects_prerequisite_subject_id_fkey"
+            columns: ["prerequisite_subject_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_subscription_subjects"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "subjects_prerequisite_subject_id_fkey"
+            columns: ["prerequisite_subject_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_subjects"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       subjects_files: {
         Row: {
@@ -17828,8 +18545,22 @@ export type Database = {
             foreignKeyName: "subjects_files_file_id_fkey"
             columns: ["file_id"]
             isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "subjects_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
             referencedRelation: "vmarketing_staff_profiles"
             referencedColumns: ["profile_image_file_id"]
+          },
+          {
+            foreignKeyName: "subjects_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_published_workspace_files"
+            referencedColumns: ["id"]
           },
           {
             foreignKeyName: "subjects_files_file_id_fkey"
@@ -18283,8 +19014,22 @@ export type Database = {
             foreignKeyName: "teaching_documents_file_id_fkey"
             columns: ["file_id"]
             isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "teaching_documents_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
             referencedRelation: "vmarketing_staff_profiles"
             referencedColumns: ["profile_image_file_id"]
+          },
+          {
+            foreignKeyName: "teaching_documents_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_published_workspace_files"
+            referencedColumns: ["id"]
           },
           {
             foreignKeyName: "teaching_documents_file_id_fkey"
@@ -19072,8 +19817,22 @@ export type Database = {
             foreignKeyName: "topics_files_file_id_fkey"
             columns: ["file_id"]
             isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "topics_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
             referencedRelation: "vmarketing_staff_profiles"
             referencedColumns: ["profile_image_file_id"]
+          },
+          {
+            foreignKeyName: "topics_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_published_workspace_files"
+            referencedColumns: ["id"]
           },
           {
             foreignKeyName: "topics_files_file_id_fkey"
@@ -23262,8 +24021,22 @@ export type Database = {
             foreignKeyName: "ucat_learning_module_blocks_file_id_fkey"
             columns: ["file_id"]
             isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_learning_module_blocks_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
             referencedRelation: "vmarketing_staff_profiles"
             referencedColumns: ["profile_image_file_id"]
+          },
+          {
+            foreignKeyName: "ucat_learning_module_blocks_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_published_workspace_files"
+            referencedColumns: ["id"]
           },
           {
             foreignKeyName: "ucat_learning_module_blocks_file_id_fkey"
@@ -28476,6 +29249,7 @@ export type Database = {
           auth_user_id: string
           created_at: string
           preferences: Json
+          scheduling_timezone: string | null
           updated_at: string
         }
         Insert: {
@@ -28483,6 +29257,7 @@ export type Database = {
           auth_user_id: string
           created_at?: string
           preferences?: Json
+          scheduling_timezone?: string | null
           updated_at?: string
         }
         Update: {
@@ -28490,9 +29265,506 @@ export type Database = {
           auth_user_id?: string
           created_at?: string
           preferences?: Json
+          scheduling_timezone?: string | null
           updated_at?: string
         }
         Relationships: []
+      }
+      workspace_databases: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          deleted_at: string | null
+          folder_id: string | null
+          id: string
+          name: string
+          revision: number
+          schema_revision: number
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          deleted_at?: string | null
+          folder_id?: string | null
+          id: string
+          name: string
+          revision?: number
+          schema_revision?: number
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          deleted_at?: string | null
+          folder_id?: string | null
+          id?: string
+          name?: string
+          revision?: number
+          schema_revision?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "workspace_databases_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "staff"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_databases_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "vmarketing_staff_profiles"
+            referencedColumns: ["staff_id"]
+          },
+          {
+            foreignKeyName: "workspace_databases_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "vtutor_pay_tier_profile"
+            referencedColumns: ["staff_id"]
+          },
+          {
+            foreignKeyName: "workspace_databases_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "vtutor_profile"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_databases_folder_id_fkey"
+            columns: ["folder_id"]
+            isOneToOne: false
+            referencedRelation: "notes_folders"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_databases_folder_id_fkey"
+            columns: ["folder_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_documentation_folders"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      workspace_file_topics: {
+        Row: {
+          file_id: string
+          topic_id: string
+        }
+        Insert: {
+          file_id: string
+          topic_id: string
+        }
+        Update: {
+          file_id?: string
+          topic_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "workspace_file_topics_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_file_topics_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_file_topics_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vmarketing_staff_profiles"
+            referencedColumns: ["profile_image_file_id"]
+          },
+          {
+            foreignKeyName: "workspace_file_topics_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_published_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_file_topics_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_subject_images"
+            referencedColumns: ["file_id"]
+          },
+          {
+            foreignKeyName: "workspace_file_topics_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_file_topics_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_subject_images"
+            referencedColumns: ["file_id"]
+          },
+          {
+            foreignKeyName: "workspace_file_topics_topic_id_fkey"
+            columns: ["topic_id"]
+            isOneToOne: false
+            referencedRelation: "topics"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_file_topics_topic_id_fkey"
+            columns: ["topic_id"]
+            isOneToOne: false
+            referencedRelation: "vstaff_flashcard_topics"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_file_topics_topic_id_fkey"
+            columns: ["topic_id"]
+            isOneToOne: false
+            referencedRelation: "vstaff_flashcard_topics"
+            referencedColumns: ["topic_id"]
+          },
+          {
+            foreignKeyName: "workspace_file_topics_topic_id_fkey"
+            columns: ["topic_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_flashcard_topics"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_file_topics_topic_id_fkey"
+            columns: ["topic_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_flashcard_topics"
+            referencedColumns: ["topic_id"]
+          },
+          {
+            foreignKeyName: "workspace_file_topics_topic_id_fkey"
+            columns: ["topic_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_topics"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_file_topics_topic_id_fkey"
+            columns: ["topic_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_topics"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      workspace_files: {
+        Row: {
+          file_id: string
+          folder_id: string | null
+          managed_upload: boolean
+          move_revision: number
+          ready_at: string | null
+          student_published: boolean
+        }
+        Insert: {
+          file_id: string
+          folder_id?: string | null
+          managed_upload?: boolean
+          move_revision?: number
+          ready_at?: string | null
+          student_published?: boolean
+        }
+        Update: {
+          file_id?: string
+          folder_id?: string | null
+          managed_upload?: boolean
+          move_revision?: number
+          ready_at?: string | null
+          student_published?: boolean
+        }
+        Relationships: [
+          {
+            foreignKeyName: "workspace_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: true
+            referencedRelation: "files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: true
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: true
+            referencedRelation: "vmarketing_staff_profiles"
+            referencedColumns: ["profile_image_file_id"]
+          },
+          {
+            foreignKeyName: "workspace_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_published_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_subject_images"
+            referencedColumns: ["file_id"]
+          },
+          {
+            foreignKeyName: "workspace_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: true
+            referencedRelation: "vtutor_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: true
+            referencedRelation: "vtutor_subject_images"
+            referencedColumns: ["file_id"]
+          },
+          {
+            foreignKeyName: "workspace_files_folder_id_fkey"
+            columns: ["folder_id"]
+            isOneToOne: false
+            referencedRelation: "notes_folders"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_files_folder_id_fkey"
+            columns: ["folder_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_documentation_folders"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      workspace_form_response_trash: {
+        Row: {
+          deleted_at: string
+          deleted_by: string
+          form_id: string
+        }
+        Insert: {
+          deleted_at?: string
+          deleted_by: string
+          form_id: string
+        }
+        Update: {
+          deleted_at?: string
+          deleted_by?: string
+          form_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "workspace_form_response_trash_deleted_by_fkey"
+            columns: ["deleted_by"]
+            isOneToOne: false
+            referencedRelation: "staff"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_form_response_trash_deleted_by_fkey"
+            columns: ["deleted_by"]
+            isOneToOne: false
+            referencedRelation: "vmarketing_staff_profiles"
+            referencedColumns: ["staff_id"]
+          },
+          {
+            foreignKeyName: "workspace_form_response_trash_deleted_by_fkey"
+            columns: ["deleted_by"]
+            isOneToOne: false
+            referencedRelation: "vtutor_pay_tier_profile"
+            referencedColumns: ["staff_id"]
+          },
+          {
+            foreignKeyName: "workspace_form_response_trash_deleted_by_fkey"
+            columns: ["deleted_by"]
+            isOneToOne: false
+            referencedRelation: "vtutor_profile"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_form_response_trash_form_id_fkey"
+            columns: ["form_id"]
+            isOneToOne: true
+            referencedRelation: "forms"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      workspace_skill_revisions: {
+        Row: {
+          approved_at: string
+          approved_by: string
+          content: Json
+          description: string
+          document_id: string
+          document_revision: number
+          id: string
+          revoked_at: string | null
+          title: string
+        }
+        Insert: {
+          approved_at?: string
+          approved_by: string
+          content: Json
+          description: string
+          document_id: string
+          document_revision: number
+          id: string
+          revoked_at?: string | null
+          title: string
+        }
+        Update: {
+          approved_at?: string
+          approved_by?: string
+          content?: Json
+          description?: string
+          document_id?: string
+          document_revision?: number
+          id?: string
+          revoked_at?: string | null
+          title?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "workspace_skill_revisions_approved_by_fkey"
+            columns: ["approved_by"]
+            isOneToOne: false
+            referencedRelation: "staff"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_skill_revisions_approved_by_fkey"
+            columns: ["approved_by"]
+            isOneToOne: false
+            referencedRelation: "vmarketing_staff_profiles"
+            referencedColumns: ["staff_id"]
+          },
+          {
+            foreignKeyName: "workspace_skill_revisions_approved_by_fkey"
+            columns: ["approved_by"]
+            isOneToOne: false
+            referencedRelation: "vtutor_pay_tier_profile"
+            referencedColumns: ["staff_id"]
+          },
+          {
+            foreignKeyName: "workspace_skill_revisions_approved_by_fkey"
+            columns: ["approved_by"]
+            isOneToOne: false
+            referencedRelation: "vtutor_profile"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_skill_revisions_document_id_fkey"
+            columns: ["document_id"]
+            isOneToOne: false
+            referencedRelation: "notes_documents"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_skill_revisions_document_id_fkey"
+            columns: ["document_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_documentation_documents"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      workspace_workbooks: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          deleted_at: string | null
+          folder_id: string | null
+          id: string
+          revision: number
+          structure_revision: number
+          title: string
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          deleted_at?: string | null
+          folder_id?: string | null
+          id: string
+          revision?: number
+          structure_revision?: number
+          title: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          deleted_at?: string | null
+          folder_id?: string | null
+          id?: string
+          revision?: number
+          structure_revision?: number
+          title?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "workspace_workbooks_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "staff"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_workbooks_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "vmarketing_staff_profiles"
+            referencedColumns: ["staff_id"]
+          },
+          {
+            foreignKeyName: "workspace_workbooks_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "vtutor_pay_tier_profile"
+            referencedColumns: ["staff_id"]
+          },
+          {
+            foreignKeyName: "workspace_workbooks_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "vtutor_profile"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_workbooks_folder_id_fkey"
+            columns: ["folder_id"]
+            isOneToOne: false
+            referencedRelation: "notes_folders"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_workbooks_folder_id_fkey"
+            columns: ["folder_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_documentation_folders"
+            referencedColumns: ["id"]
+          },
+        ]
       }
     }
     Views: {
@@ -28616,6 +29888,87 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "vtutor_profile"
             referencedColumns: ["id"]
+          },
+        ]
+      }
+      vadmin_manual_invoice_review: {
+        Row: {
+          created_at: string | null
+          id: string | null
+          invoice_id: string | null
+          stripe_invoice_id: string | null
+          student_id: string | null
+        }
+        Insert: {
+          created_at?: string | null
+          id?: string | null
+          invoice_id?: string | null
+          stripe_invoice_id?: string | null
+          student_id?: string | null
+        }
+        Update: {
+          created_at?: string | null
+          id?: string | null
+          invoice_id?: string | null
+          stripe_invoice_id?: string | null
+          student_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "manual_invoice_operations_invoice_id_fkey"
+            columns: ["invoice_id"]
+            isOneToOne: true
+            referencedRelation: "invoices"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "manual_invoice_operations_invoice_id_fkey"
+            columns: ["invoice_id"]
+            isOneToOne: true
+            referencedRelation: "vadmin_reconciliation_void_invoice_sessions"
+            referencedColumns: ["void_invoice_id"]
+          },
+          {
+            foreignKeyName: "manual_invoice_operations_invoice_id_fkey"
+            columns: ["invoice_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_invoices"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "manual_invoice_operations_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "students"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "manual_invoice_operations_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "vadmin_reconciliation_students_without_payment_method"
+            referencedColumns: ["student_id"]
+          },
+          {
+            foreignKeyName: "manual_invoice_operations_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_profile"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "manual_invoice_operations_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_students"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "manual_invoice_operations_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_student_progress_summary"
+            referencedColumns: ["student_id"]
           },
         ]
       }
@@ -29647,6 +31000,68 @@ export type Database = {
           },
         ]
       }
+      vadmin_workspace_files: {
+        Row: {
+          bucket: string | null
+          created_at: string | null
+          deleted_at: string | null
+          external_url: string | null
+          filename: string | null
+          folder_id: string | null
+          id: string | null
+          managed_upload: boolean | null
+          mimetype: string | null
+          size_bytes: number | null
+          storage_path: string | null
+          storage_provider: string | null
+          student_published: boolean | null
+          teaching_resource: boolean | null
+          updated_at: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "workspace_files_folder_id_fkey"
+            columns: ["folder_id"]
+            isOneToOne: false
+            referencedRelation: "notes_folders"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_files_folder_id_fkey"
+            columns: ["folder_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_documentation_folders"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      vadmin_workspace_items: {
+        Row: {
+          can_trash: boolean | null
+          created_at: string | null
+          deleted_at: string | null
+          folder_id: string | null
+          has_stored_asset: boolean | null
+          id: string | null
+          is_agent_skill: boolean | null
+          kind: string | null
+          mimetype: string | null
+          name: string | null
+          search_vector: unknown
+          size_bytes: number | null
+          topic_ids: string[] | null
+          topic_labels: Json | null
+          updated_at: string | null
+        }
+        Relationships: []
+      }
+      vinternal_stripe_invoice_owners: {
+        Row: {
+          stripe_customer_id: string | null
+          student_id: string | null
+        }
+        Relationships: []
+      }
       vinternal_student_billing_customers: {
         Row: {
           is_primary: boolean | null
@@ -29783,6 +31198,18 @@ export type Database = {
           staff_id: string | null
           subjects: Json | null
           updated_at: string | null
+        }
+        Relationships: []
+      }
+      vscheduling_venue_timezone: {
+        Row: {
+          venue_timezone: string | null
+        }
+        Insert: {
+          venue_timezone?: string | null
+        }
+        Update: {
+          venue_timezone?: string | null
         }
         Relationships: []
       }
@@ -29933,8 +31360,22 @@ export type Database = {
             foreignKeyName: "flashcards_image_file_id_fkey"
             columns: ["image_file_id"]
             isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "flashcards_image_file_id_fkey"
+            columns: ["image_file_id"]
+            isOneToOne: false
             referencedRelation: "vmarketing_staff_profiles"
             referencedColumns: ["profile_image_file_id"]
+          },
+          {
+            foreignKeyName: "flashcards_image_file_id_fkey"
+            columns: ["image_file_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_published_workspace_files"
+            referencedColumns: ["id"]
           },
           {
             foreignKeyName: "flashcards_image_file_id_fkey"
@@ -30417,8 +31858,22 @@ export type Database = {
             foreignKeyName: "flashcards_image_file_id_fkey"
             columns: ["image_file_id"]
             isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "flashcards_image_file_id_fkey"
+            columns: ["image_file_id"]
+            isOneToOne: false
             referencedRelation: "vmarketing_staff_profiles"
             referencedColumns: ["profile_image_file_id"]
+          },
+          {
+            foreignKeyName: "flashcards_image_file_id_fkey"
+            columns: ["image_file_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_published_workspace_files"
+            referencedColumns: ["id"]
           },
           {
             foreignKeyName: "flashcards_image_file_id_fkey"
@@ -30832,10 +32287,12 @@ export type Database = {
           paid_at: string | null
           receipt_url: string | null
           status: string | null
+          stripe_due_on: string | null
           stripe_invoice_id: string | null
           stripe_invoice_number: string | null
           student_id: string | null
           student_subscription_id: string | null
+          total_cents: number | null
           total_charges_cents: number | null
           total_subsidies_cents: number | null
         }
@@ -31628,6 +33085,32 @@ export type Database = {
         }
         Relationships: []
       }
+      vstudent_published_workspace_files: {
+        Row: {
+          filename: string | null
+          id: string | null
+          mimetype: string | null
+          size_bytes: number | null
+          storage_path: string | null
+          updated_at: string | null
+        }
+        Relationships: []
+      }
+      vstudent_scheduling_timezone_preferences: {
+        Row: {
+          app_key: string | null
+          scheduling_timezone: string | null
+        }
+        Insert: {
+          app_key?: string | null
+          scheduling_timezone?: string | null
+        }
+        Update: {
+          app_key?: string | null
+          scheduling_timezone?: string | null
+        }
+        Relationships: []
+      }
       vstudent_session_base: {
         Row: {
           class_id: string | null
@@ -31949,8 +33432,22 @@ export type Database = {
             foreignKeyName: "sessions_files_file_id_fkey"
             columns: ["file_id"]
             isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sessions_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
             referencedRelation: "vmarketing_staff_profiles"
             referencedColumns: ["profile_image_file_id"]
+          },
+          {
+            foreignKeyName: "sessions_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_published_workspace_files"
+            referencedColumns: ["id"]
           },
           {
             foreignKeyName: "sessions_files_file_id_fkey"
@@ -32734,8 +34231,22 @@ export type Database = {
             foreignKeyName: "topics_files_file_id_fkey"
             columns: ["file_id"]
             isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "topics_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
             referencedRelation: "vmarketing_staff_profiles"
             referencedColumns: ["profile_image_file_id"]
+          },
+          {
+            foreignKeyName: "topics_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_published_workspace_files"
+            referencedColumns: ["id"]
           },
           {
             foreignKeyName: "topics_files_file_id_fkey"
@@ -33612,8 +35123,22 @@ export type Database = {
             foreignKeyName: "ucat_learning_module_blocks_file_id_fkey"
             columns: ["file_id"]
             isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_learning_module_blocks_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
             referencedRelation: "vmarketing_staff_profiles"
             referencedColumns: ["profile_image_file_id"]
+          },
+          {
+            foreignKeyName: "ucat_learning_module_blocks_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_published_workspace_files"
+            referencedColumns: ["id"]
           },
           {
             foreignKeyName: "ucat_learning_module_blocks_file_id_fkey"
@@ -39320,8 +40845,22 @@ export type Database = {
             foreignKeyName: "print_jobs_file_id_fkey"
             columns: ["file_id"]
             isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "print_jobs_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
             referencedRelation: "vmarketing_staff_profiles"
             referencedColumns: ["profile_image_file_id"]
+          },
+          {
+            foreignKeyName: "print_jobs_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_published_workspace_files"
+            referencedColumns: ["id"]
           },
           {
             foreignKeyName: "print_jobs_file_id_fkey"
@@ -39411,8 +40950,22 @@ export type Database = {
             foreignKeyName: "staff_profile_image_file_id_fkey"
             columns: ["profile_image_file_id"]
             isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "staff_profile_image_file_id_fkey"
+            columns: ["profile_image_file_id"]
+            isOneToOne: false
             referencedRelation: "vmarketing_staff_profiles"
             referencedColumns: ["profile_image_file_id"]
+          },
+          {
+            foreignKeyName: "staff_profile_image_file_id_fkey"
+            columns: ["profile_image_file_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_published_workspace_files"
+            referencedColumns: ["id"]
           },
           {
             foreignKeyName: "staff_profile_image_file_id_fkey"
@@ -39464,6 +41017,18 @@ export type Database = {
           target_entity?: string | null
           updated_at?: string | null
           user_id?: string | null
+        }
+        Relationships: []
+      }
+      vtutor_scheduling_timezone_preferences: {
+        Row: {
+          scheduling_timezone: string | null
+        }
+        Insert: {
+          scheduling_timezone?: string | null
+        }
+        Update: {
+          scheduling_timezone?: string | null
         }
         Relationships: []
       }
@@ -39661,8 +41226,22 @@ export type Database = {
             foreignKeyName: "sessions_files_file_id_fkey"
             columns: ["file_id"]
             isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sessions_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
             referencedRelation: "vmarketing_staff_profiles"
             referencedColumns: ["profile_image_file_id"]
+          },
+          {
+            foreignKeyName: "sessions_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_published_workspace_files"
+            referencedColumns: ["id"]
           },
           {
             foreignKeyName: "sessions_files_file_id_fkey"
@@ -40771,8 +42350,22 @@ export type Database = {
             foreignKeyName: "teaching_documents_file_id_fkey"
             columns: ["file_id"]
             isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "teaching_documents_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
             referencedRelation: "vmarketing_staff_profiles"
             referencedColumns: ["profile_image_file_id"]
+          },
+          {
+            foreignKeyName: "teaching_documents_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_published_workspace_files"
+            referencedColumns: ["id"]
           },
           {
             foreignKeyName: "teaching_documents_file_id_fkey"
@@ -41258,8 +42851,22 @@ export type Database = {
             foreignKeyName: "topics_files_file_id_fkey"
             columns: ["file_id"]
             isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "topics_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
             referencedRelation: "vmarketing_staff_profiles"
             referencedColumns: ["profile_image_file_id"]
+          },
+          {
+            foreignKeyName: "topics_files_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_published_workspace_files"
+            referencedColumns: ["id"]
           },
           {
             foreignKeyName: "topics_files_file_id_fkey"
@@ -42857,8 +44464,22 @@ export type Database = {
             foreignKeyName: "ucat_learning_module_blocks_file_id_fkey"
             columns: ["file_id"]
             isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_learning_module_blocks_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
             referencedRelation: "vmarketing_staff_profiles"
             referencedColumns: ["profile_image_file_id"]
+          },
+          {
+            foreignKeyName: "ucat_learning_module_blocks_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_published_workspace_files"
+            referencedColumns: ["id"]
           },
           {
             foreignKeyName: "ucat_learning_module_blocks_file_id_fkey"
@@ -47158,6 +48779,10 @@ export type Database = {
         Returns: Json
       }
       apply_scheduled_student_discontinuations: { Args: never; Returns: number }
+      apply_subject_rollover: {
+        Args: { p_choices: Json; p_source_year: number }
+        Returns: number
+      }
       apply_ucat_email_event_to_ledger: {
         Args: {
           p_event_type: string
@@ -47189,6 +48814,34 @@ export type Database = {
       batch_update_ucat_study_plan_tasks: {
         Args: { p_student_id: string; p_updates: Json }
         Returns: number
+      }
+      begin_manual_invoice: {
+        Args: {
+          p_actor_staff_id: string
+          p_id: string
+          p_request: Json
+          p_sessions: string[]
+          p_stripe_customer_id: string
+          p_student_id: string
+        }
+        Returns: {
+          actor_staff_id: string
+          cancelled_at: string | null
+          created_at: string
+          id: string
+          invoice_id: string | null
+          post_issue_finished_at: string | null
+          request: Json
+          stripe_customer_id: string
+          stripe_invoice_id: string | null
+          student_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "manual_invoice_operations"
+          isOneToOne: true
+          isSetofReturn: false
+        }
       }
       build_fuzzy_like: { Args: { p_text: string }; Returns: string }
       calculate_session_price: {
@@ -47248,8 +48901,20 @@ export type Database = {
       }
       can_tutor_create_file: { Args: { file_path: string }; Returns: boolean }
       can_tutor_read_file: { Args: { file_path: string }; Returns: boolean }
+      can_undo_new_class_enrolment: {
+        Args: { p_enrolment_id: string }
+        Returns: boolean
+      }
       cancel_scheduled_class_enrolment: {
         Args: { p_class_id: string; p_staff_id: string; p_student_id: string }
+        Returns: undefined
+      }
+      cancel_scheduled_class_enrolment_with_undo: {
+        Args: { p_class_id: string; p_student_id: string }
+        Returns: string
+      }
+      cancel_unpublished_manual_invoice: {
+        Args: { p_stripe_invoice_id: string }
         Returns: undefined
       }
       canonical_ucat_catalog_rich_text: {
@@ -47266,6 +48931,14 @@ export type Database = {
           p_student_id: string
         }
         Returns: string[]
+      }
+      change_student_session_membership: {
+        Args: { p_add: boolean; p_session_id: string; p_student_id: string }
+        Returns: string
+      }
+      check_registration_login_email: {
+        Args: { p_email: string; p_student_id: string }
+        Returns: boolean
       }
       claim_automation_execution: {
         Args: { p_execution_id: string }
@@ -47338,6 +49011,7 @@ export type Database = {
       claim_session_billing_adjustments: {
         Args: { p_limit?: number }
         Returns: {
+          additional_dependency_id: string | null
           amount_cents: number | null
           attempt_count: number
           completed_at: string | null
@@ -47372,6 +49046,7 @@ export type Database = {
       claim_session_billing_adjustments_by_ids: {
         Args: { p_adjustment_ids: string[]; p_limit?: number }
         Returns: {
+          additional_dependency_id: string | null
           amount_cents: number | null
           attempt_count: number
           completed_at: string | null
@@ -47402,6 +49077,10 @@ export type Database = {
           isOneToOne: false
           isSetofReturn: true
         }
+      }
+      claim_staff_sms_retry: {
+        Args: { p_message_id: string }
+        Returns: boolean
       }
       claim_teaching_document_expiry: {
         Args: { p_limit?: number }
@@ -47574,6 +49253,7 @@ export type Database = {
         Returns: {
           attempts: number
           available_at: string
+          claim_generation: number
           claimed_at: string | null
           claimed_by: string | null
           command_type: string
@@ -47582,6 +49262,7 @@ export type Database = {
           created_at: string
           destructive: boolean
           error: string | null
+          execution_started_at: string | null
           id: string
           idempotency_key: string
           max_attempts: number
@@ -47599,6 +49280,10 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      complete_manual_invoice: {
+        Args: { p_id: string; p_invoice: Json; p_lines: Json }
+        Returns: string
       }
       complete_print_job: {
         Args: {
@@ -47739,6 +49424,10 @@ export type Database = {
         }
         Returns: string
       }
+      create_admin_student_intake: {
+        Args: { p_parents?: Json; p_student: Json; p_subject_ids?: string[] }
+        Returns: string
+      }
       create_admin_trial_booking: {
         Args: {
           p_created_by: string
@@ -47842,6 +49531,10 @@ export type Database = {
         }
         Returns: undefined
       }
+      create_workspace_workbook: {
+        Args: { p_folder_id?: string; p_id: string; p_title: string }
+        Returns: Json
+      }
       credit_note_lifecycle_event_payload: {
         Args: {
           adjustment_reason_category: string
@@ -47881,14 +49574,24 @@ export type Database = {
           name: string
         }[]
       }
-      derive_session_absence_billing_treatment: {
-        Args: {
-          p_is_credited: boolean
-          p_is_rescheduled: boolean
-          p_planned_absence: boolean
-        }
-        Returns: string
-      }
+      derive_session_absence_billing_treatment:
+        | {
+            Args: {
+              p_is_credited: boolean
+              p_is_rescheduled: boolean
+              p_planned_absence: boolean
+            }
+            Returns: string
+          }
+        | {
+            Args: {
+              p_explicit_treatment: string
+              p_is_credited: boolean
+              p_is_rescheduled: boolean
+              p_planned_absence: boolean
+            }
+            Returns: string
+          }
       discard_ucat_exam_attempt: {
         Args: {
           p_attempt_id: string
@@ -47926,6 +49629,48 @@ export type Database = {
           p_role?: string
         }
         Returns: Json
+      }
+      edit_session_without_automated_texts: {
+        Args: {
+          p_class_id?: string
+          p_end_at: string
+          p_session_id: string
+          p_start_at: string
+          p_subject_id?: string
+          p_type: Database["public"]["Enums"]["session_type"]
+        }
+        Returns: {
+          admin_shift_id: string | null
+          billing_type: Database["public"]["Enums"]["billing_type"] | null
+          booking_public_token: string | null
+          calendar_tombstone_until: string | null
+          class_id: string | null
+          created_at: string | null
+          deleted_at: string | null
+          deleted_by: string | null
+          end_at: string | null
+          id: string
+          is_schedule_exception: boolean
+          long_name: string | null
+          original_end_at: string | null
+          original_start_at: string | null
+          room: string | null
+          schedule_origin: string
+          schedule_revision_id: string | null
+          schedule_slot_id: string | null
+          short_name: string | null
+          start_at: string | null
+          status: string
+          subject_id: string | null
+          type: Database["public"]["Enums"]["session_type"]
+          updated_at: string | null
+        }
+        SetofOptions: {
+          from: "*"
+          to: "sessions"
+          isOneToOne: true
+          isSetofReturn: false
+        }
       }
       email_apply_sync_page: {
         Args: {
@@ -48151,6 +49896,15 @@ export type Database = {
         }
         Returns: string[]
       }
+      end_student_class_enrolment_with_undo: {
+        Args: {
+          p_class_id: string
+          p_reason?: Json
+          p_student_id: string
+          p_unenrolled_at: string
+        }
+        Returns: Json
+      }
       enqueue_automation_execution: {
         Args: {
           p_activity_event_id: string
@@ -48180,6 +49934,7 @@ export type Database = {
         Returns: {
           attempts: number
           available_at: string
+          claim_generation: number
           claimed_at: string | null
           claimed_by: string | null
           command_type: string
@@ -48188,6 +49943,7 @@ export type Database = {
           created_at: string
           destructive: boolean
           error: string | null
+          execution_started_at: string | null
           id: string
           idempotency_key: string
           max_attempts: number
@@ -48264,6 +50020,7 @@ export type Database = {
         Returns: {
           attempts: number
           available_at: string
+          claim_generation: number
           claimed_at: string | null
           claimed_by: string | null
           command_type: string
@@ -48272,6 +50029,7 @@ export type Database = {
           created_at: string
           destructive: boolean
           error: string | null
+          execution_started_at: string | null
           id: string
           idempotency_key: string
           max_attempts: number
@@ -48321,6 +50079,10 @@ export type Database = {
       }
       finish_teaching_document_expiry: {
         Args: { p_artifact_id: string }
+        Returns: undefined
+      }
+      finish_workspace_file: {
+        Args: { p_id: string; p_staff_id: string }
         Returns: undefined
       }
       flashcard_optimizer_candidates: {
@@ -48408,6 +50170,15 @@ export type Database = {
         Returns: string
       }
       generate_public_journey_token: { Args: never; Returns: string }
+      get_announcement_recipient_attempts: {
+        Args: { p_message_ids: string[] }
+        Returns: {
+          error_message: string
+          id: string
+          root_id: string
+          status: string
+        }[]
+      }
       get_available_reschedule_sessions: {
         Args: {
           p_date_range_days?: number
@@ -48449,6 +50220,35 @@ export type Database = {
         }[]
       }
       get_billing_cron_secret: { Args: never; Returns: string }
+      get_booking_available_slots: {
+        Args: {
+          p_bypass_date_restrictions?: boolean
+          p_duration_minutes?: number
+          p_end_date: string
+          p_original_session_id?: string
+          p_reservation_id?: string
+          p_session_type: Database["public"]["Enums"]["session_type"]
+          p_start_date: string
+          p_subject_id?: string
+        }
+        Returns: {
+          available_staff_ids: string[]
+          end_at: string
+          is_available: boolean
+          start_at: string
+        }[]
+      }
+      get_booking_available_staff: {
+        Args: {
+          p_end_at: string
+          p_original_session_id?: string
+          p_reservation_id?: string
+          p_session_type: Database["public"]["Enums"]["session_type"]
+          p_start_at: string
+          p_subject_id?: string
+        }
+        Returns: string[]
+      }
       get_chargeable_sessions_students_ids: {
         Args: { p_sessions_students_ids: string[] }
         Returns: string[]
@@ -48461,6 +50261,34 @@ export type Database = {
         Args: { table_name: string }
         Returns: string[]
       }
+      get_failed_inbox_conversations: {
+        Args: { p_failed_sender_ids?: string[]; p_owned_number_id?: string }
+        Returns: {
+          assigned_staff_id: string | null
+          contact_id: string | null
+          created_at: string | null
+          created_by_staff_id: string | null
+          group_chat_id: string | null
+          group_chat_name: string | null
+          id: string
+          is_group_chat: boolean
+          is_pinned: boolean
+          last_message_at: string | null
+          last_message_direction: string | null
+          last_message_id: string | null
+          needs_follow_up: boolean
+          owned_number_id: string
+          scheduled_message_at: string | null
+          status: string
+          updated_at: string | null
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "conversations"
+          isOneToOne: false
+          isSetofReturn: true
+        }
+      }
       get_form_model_options: {
         Args: { p_source: string }
         Returns: {
@@ -48472,6 +50300,19 @@ export type Database = {
         Args: { p_sessions_students_ids: string[] }
         Returns: string[]
       }
+      get_manual_invoice_sessions: {
+        Args: { p_student_id: string }
+        Returns: {
+          billing_type: Database["public"]["Enums"]["billing_type"]
+          session_end_at: string
+          session_name: string
+          session_start_at: string
+          sessions_students_id: string
+          student_id: string
+          subject_id: string
+        }[]
+      }
+      get_mapped_dashboard_invoice_reviews: { Args: never; Returns: string[] }
       get_mobile_push_dispatch_secret: { Args: never; Returns: string }
       get_my_billing_subsidies: {
         Args: never
@@ -48520,6 +50361,7 @@ export type Database = {
           level: string | null
           long_name: string | null
           name: string
+          prerequisite_subject_id: string | null
           short_name: string | null
           show_on_marketing_profiles: boolean
           updated_at: string | null
@@ -48633,6 +50475,7 @@ export type Database = {
           level: string | null
           long_name: string | null
           name: string
+          prerequisite_subject_id: string | null
           short_name: string | null
           show_on_marketing_profiles: boolean
           updated_at: string | null
@@ -48765,6 +50608,10 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      hide_staff_failed_message: {
+        Args: { p_message_id: string }
+        Returns: string
       }
       imessage_connector_wake_topic: { Args: never; Returns: string }
       imessage_is_destructive: {
@@ -48964,6 +50811,7 @@ export type Database = {
         Args: { p_session_id: string }
         Returns: boolean
       }
+      is_scheduling_timezone: { Args: { p_timezone: string }; Returns: boolean }
       is_student: { Args: never; Returns: boolean }
       is_student_peer_visible: {
         Args: { p_account_class: string; p_student_id: string }
@@ -48997,6 +50845,14 @@ export type Database = {
           p_entity_type: string
         }
         Returns: string
+      }
+      link_student_historical_stripe_customer: {
+        Args: {
+          p_actor_staff_id: string
+          p_customer_id: string
+          p_student_id: string
+        }
+        Returns: boolean
       }
       list_ucat_study_plan_maintenance_anomalies: {
         Args: { p_limit?: number }
@@ -49060,6 +50916,15 @@ export type Database = {
         Args: { p_scope: string; p_type: string }
         Returns: string
       }
+      move_workspace_file: {
+        Args: {
+          p_expected_folder_id?: string
+          p_expected_move_revision?: number
+          p_folder_id?: string
+          p_id: string
+        }
+        Returns: number
+      }
       normalize_ucat_catalog_text: { Args: { value: string }; Returns: string }
       notify_overdue_invoices: { Args: never; Returns: number }
       onboarding_emails_for_journey: {
@@ -49103,6 +50968,10 @@ export type Database = {
       }
       onboarding_journeys_scoped: {
         Args: { p_journey_ids: string[] }
+        Returns: Json
+      }
+      patch_workspace_workbook: {
+        Args: { p_change: Json; p_id: string; p_request_id: string }
         Returns: Json
       }
       precreate_admin_shift_sessions: {
@@ -49151,8 +51020,16 @@ export type Database = {
       }
       preview_class_deletion: { Args: { p_class_id: string }; Returns: Json }
       preview_class_schedule: { Args: { p_proposal: Json }; Returns: Json }
+      preview_staff_message_retry: {
+        Args: { p_message_id: string }
+        Returns: Json
+      }
       preview_student_merge: {
         Args: { p_retained: string; p_source: string }
+        Returns: Json
+      }
+      preview_subject_rollover: {
+        Args: { p_source_year: number }
         Returns: Json
       }
       propose_admin_agent_write: {
@@ -49171,6 +51048,17 @@ export type Database = {
         }
         Returns: string
       }
+      publish_workspace_skill: {
+        Args: {
+          p_description: string
+          p_document_id: string
+          p_expected_revision: number
+          p_expected_skill_id?: string
+          p_id: string
+          p_staff_id: string
+        }
+        Returns: undefined
+      }
       purge_expired_admin_shift_session_tombstones: {
         Args: never
         Returns: number
@@ -49184,6 +51072,26 @@ export type Database = {
         }
         Returns: string
       }
+      queue_rejected_announcement_recipient: {
+        Args: {
+          p_batch_id: string
+          p_body: string
+          p_contact_id: string
+          p_destination: string
+          p_message_id: string
+          p_sender_id: string
+        }
+        Returns: string
+      }
+      queue_staff_message_retry: {
+        Args: {
+          p_confirm_duplicate_risk?: boolean
+          p_destination: string
+          p_message_id: string
+          p_sender_id: string
+        }
+        Returns: Json
+      }
       queue_ucat_student_transactional_email: {
         Args: {
           p_event_key: string
@@ -49194,6 +51102,7 @@ export type Database = {
         Returns: string
       }
       re_enroll_student: { Args: { p_student_id: string }; Returns: Json }
+      read_workspace_workbook: { Args: { p_id: string }; Returns: Json }
       rebuild_ucat_duplicate_stem_pairs: { Args: never; Returns: number }
       recalculate_topic_code_and_descendants: {
         Args: { p_topic_id: string }
@@ -49232,6 +51141,10 @@ export type Database = {
         }
         Returns: string
       }
+      record_admin_reply_promise: {
+        Args: { p_promise: Json }
+        Returns: undefined
+      }
       record_automation_message_skip:
         | {
             Args: { p_action_id: string; p_execution_id: string }
@@ -49268,6 +51181,18 @@ export type Database = {
           p_subject_type: string
         }
         Returns: string
+      }
+      record_staff_sms_retry_status: {
+        Args: {
+          p_error_code?: number
+          p_error_message?: string
+          p_from?: string
+          p_message_id: string
+          p_messaging_service_sid?: string
+          p_sid: string
+          p_status: string
+        }
+        Returns: boolean
       }
       record_student_billing_customer: {
         Args: { p_customer_id: string; p_student_id: string }
@@ -49356,6 +51281,14 @@ export type Database = {
         Args: { p_student_id: string }
         Returns: undefined
       }
+      renew_imessage_command_claim: {
+        Args: {
+          p_claim_generation: number
+          p_command_id: string
+          p_connector_id: string
+        }
+        Returns: Json
+      }
       replace_scheduled_class_enrolment: {
         Args: {
           p_enrolled_at: string
@@ -49403,6 +51336,17 @@ export type Database = {
         }
         Returns: string
       }
+      report_imessage_command: {
+        Args: {
+          p_claim_generation?: number
+          p_command_id: string
+          p_connector_id: string
+          p_error?: string
+          p_result?: Json
+          p_status: string
+        }
+        Returns: Json
+      }
       require_scheduled_class_enrolment: {
         Args: { p_class_id: string; p_student_id: string }
         Returns: string
@@ -49436,6 +51380,49 @@ export type Database = {
         }
         Returns: string
       }
+      reserve_admin_quick_reply: {
+        Args: { p_input_hash: string; p_scope_hash: string }
+        Returns: Json
+      }
+      reserve_booking_slot: {
+        Args: {
+          p_end_at: string
+          p_original_session_id?: string
+          p_reservation_id?: string
+          p_reserved_by?: string
+          p_session_type: Database["public"]["Enums"]["session_type"]
+          p_staff_id?: string
+          p_start_at: string
+          p_subject_id?: string
+        }
+        Returns: {
+          created_at: string | null
+          end_at: string
+          expires_at: string
+          id: string
+          reserved_by: string | null
+          session_type: Database["public"]["Enums"]["session_type"]
+          staff_id: string | null
+          start_at: string
+          subject_id: string | null
+        }
+        SetofOptions: {
+          from: "*"
+          to: "slot_reservations"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      reserve_invoice_sessions: {
+        Args: {
+          p_adjustment_id?: string
+          p_operation_id: string
+          p_origin: Database["public"]["Enums"]["invoice_billing_source"]
+          p_sessions: string[]
+          p_student_id: string
+        }
+        Returns: boolean
+      }
       reserve_ucat_checkout: {
         Args: {
           p_referral?: boolean
@@ -49456,6 +51443,17 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      reserve_workspace_file: {
+        Args: {
+          p_folder_id?: string
+          p_id: string
+          p_mime: string
+          p_name: string
+          p_size: number
+          p_staff_id: string
+        }
+        Returns: undefined
       }
       resolve_merged_student_id: {
         Args: { p_student_id: string }
@@ -49498,6 +51496,10 @@ export type Database = {
         Args: { p_staff_id: string; p_student_id: string }
         Returns: undefined
       }
+      revoke_workspace_skill: {
+        Args: { p_document_id: string; p_id: string }
+        Returns: undefined
+      }
       rollover_due_ucat_study_plan_tasks: {
         Args: { p_limit?: number }
         Returns: {
@@ -49528,6 +51530,15 @@ export type Database = {
         }
         Returns: number
       }
+      save_student_absence_decisions: {
+        Args: {
+          logged_by_staff_id: string
+          operations: Json
+          reason_category: string
+          reason_note?: string
+        }
+        Returns: Json
+      }
       save_student_subsidy: {
         Args: {
           p_billing_type?: Database["public"]["Enums"]["billing_type"]
@@ -49541,6 +51552,7 @@ export type Database = {
         }
         Returns: string
       }
+      scheduling_venue_timezone: { Args: never; Returns: string }
       search_classes_admin: {
         Args: {
           p_ascending?: boolean
@@ -49733,9 +51745,27 @@ export type Database = {
         }
         Returns: Json
       }
+      service_complete_student_payment_customer: {
+        Args: {
+          p_reservation_id: string
+          p_stripe_customer_id: string
+          p_student_id: string
+        }
+        Returns: string
+      }
       service_is_public_link_revoked: {
         Args: { p_purpose: string; p_token: string }
         Returns: boolean
+      }
+      service_prepare_student_payment_customer: {
+        Args: { p_email: string; p_name: string; p_student_id: string }
+        Returns: {
+          customer_email: string
+          customer_name: string
+          reservation_id: string
+          reserved_at: string
+          stripe_customer_id: string
+        }[]
       }
       service_ucat_apply_verified_assessment_repair: {
         Args: {
@@ -49778,6 +51808,10 @@ export type Database = {
         Args: { p_sessions_students_id: string }
         Returns: boolean
       }
+      set_student_subject: {
+        Args: { p_linked: boolean; p_student_id: string; p_subject_id: string }
+        Returns: string
+      }
       set_ucat_communication_preferences: {
         Args: {
           p_auth_user_id: string
@@ -49792,6 +51826,22 @@ export type Database = {
           p_wording_version: string
         }
         Returns: undefined
+      }
+      set_workspace_file_student_publication: {
+        Args: { p_expected: boolean; p_id: string; p_published: boolean }
+        Returns: undefined
+      }
+      set_workspace_file_trash: {
+        Args: { p_id: string; p_trash: boolean }
+        Returns: undefined
+      }
+      settle_expired_unbound_invoice_claims: {
+        Args: { p_manual_operation_id?: string }
+        Returns: number
+      }
+      settle_runner_invoice_reservations: {
+        Args: { p_cancelled: boolean; p_stripe_invoice_id: string }
+        Returns: number
       }
       staff_full_name_lower: {
         Args: { p_first_name: string; p_last_name: string }
@@ -49922,6 +51972,10 @@ export type Database = {
       sync_invoice_domain_event_sessions: {
         Args: { p_domain_event_id?: string; p_invoice_id: string }
         Returns: undefined
+      }
+      sync_stripe_dashboard_invoice: {
+        Args: { p_customer_id: string; p_invoice: Json; p_lines: Json }
+        Returns: string
       }
       sync_ucat_practice_attempt_snapshot: {
         Args: {
@@ -50864,6 +52918,10 @@ export type Database = {
         Args: { p_stem_id: string }
         Returns: Json
       }
+      undo_class_enrolment_end: {
+        Args: { p_undo_id: string }
+        Returns: undefined
+      }
       undo_flashcard_answer: {
         Args: {
           p_answer_log_id: string
@@ -50881,6 +52939,10 @@ export type Database = {
         }
         Returns: Json
       }
+      undo_new_scheduled_class_enrolment: {
+        Args: { p_enrolment_id: string }
+        Returns: undefined
+      }
       undo_staff_absences: {
         Args: { logged_by_staff_id: string; operations: Json }
         Returns: Json
@@ -50897,6 +52959,15 @@ export type Database = {
         }
         Returns: Json
       }
+      undo_student_discontinuation: {
+        Args: { p_undo_id: string }
+        Returns: undefined
+      }
+      undo_student_session_membership: {
+        Args: { p_undo_id: string }
+        Returns: undefined
+      }
+      undo_student_subject: { Args: { p_undo_id: string }; Returns: undefined }
       update_tutor_log: {
         Args: {
           p_logged_for_staff_id: string
@@ -50953,6 +53024,38 @@ export type Database = {
         }[]
       }
       validate_phone_e164: { Args: { phone: string }; Returns: boolean }
+      workspace_database_change: {
+        Args: { p_id: string; p_operation: Json; p_request_id: string }
+        Returns: Json
+      }
+      workspace_database_create: {
+        Args: {
+          p_folder_id?: string
+          p_id: string
+          p_name: string
+          p_request_id?: string
+        }
+        Returns: Json
+      }
+      workspace_database_read: {
+        Args: {
+          p_config?: Json
+          p_id: string
+          p_offset?: number
+          p_record_id?: string
+          p_search?: string
+          p_trash?: boolean
+          p_view_id?: string
+        }
+        Returns: Json
+      }
+      workspace_form_response_columns: {
+        Args: { p_form_id: string }
+        Returns: {
+          id: string
+          label: string
+        }[]
+      }
       yield_student_subsidies_to_window: {
         Args: {
           p_billing_type: Database["public"]["Enums"]["billing_type"]
@@ -50974,7 +53077,11 @@ export type Database = {
         | "one_per_authenticated_respondent"
         | "unlimited"
       form_workflow_key: "student_unenrolment" | "student_discontinuation"
-      invoice_billing_source: "session_runner" | "subscription"
+      invoice_billing_source:
+        | "session_runner"
+        | "subscription"
+        | "stripe_dashboard"
+        | "admin_manual"
       resource_answers: "BLANK" | "ANSWERS"
       resource_type:
         | "NOTES"
@@ -51194,7 +53301,12 @@ export const Constants = {
         "unlimited",
       ],
       form_workflow_key: ["student_unenrolment", "student_discontinuation"],
-      invoice_billing_source: ["session_runner", "subscription"],
+      invoice_billing_source: [
+        "session_runner",
+        "subscription",
+        "stripe_dashboard",
+        "admin_manual",
+      ],
       resource_answers: ["BLANK", "ANSWERS"],
       resource_type: [
         "NOTES",

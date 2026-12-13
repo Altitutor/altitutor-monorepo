@@ -113,6 +113,19 @@ serveWithSentry("mobile-push-dispatch", async (request, sentry) => {
       }
     }
 
+    const scheduleIds = [...new Set(eligible
+      .filter((delivery) => delivery.app_scope === "student_web" && delivery.category !== "payments")
+      .map((delivery) => delivery.notification_id))];
+    if (scheduleIds.length > 0) {
+      const { data, error } = await supabase.from("notifications")
+        .select("id,title,body,metadata").eq("app_scope", "student_web").in("id", scheduleIds);
+      if (error) throw error;
+      const byId = new Map((data ?? []).map((item) => [item.id, item]));
+      for (const delivery of eligible) {
+        if (delivery.app_scope === "student_web") delivery.content = byId.get(delivery.notification_id);
+      }
+    }
+
     const sends = await Promise.allSettled(batchPushDeliveries(eligible).map(async (batch) => {
       let response: unknown;
       try {

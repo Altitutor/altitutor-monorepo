@@ -5,6 +5,8 @@ export type PushRecipient = {
   category: string;
   expo_push_token: string;
   notification_id: string;
+  notification_type?: string;
+  content?: { title: string; body: string | null; metadata: unknown };
 };
 
 export function batchPushDeliveries<T extends PushRecipient>(deliveries: T[]): T[][] {
@@ -30,10 +32,26 @@ const ucatCopy: Record<string, { title: string; body: string }> = {
 
 function contentFor(delivery: PushRecipient) {
   switch (delivery.app_scope) {
-    case "student_web":
-      return delivery.category === "sessions"
-        ? { title: "Session update", body: "A session update is available.", data: { destination: "classes" } }
-        : { title: "Payment needs attention", body: "Open Altitutor to view an update.", data: { destination: "billing" } };
+    case "student_web": {
+      if (delivery.category === "payments") {
+        return { title: "Payment needs attention", body: "Open Altitutor to view an update.", data: { destination: "billing" } };
+      }
+      const metadata = delivery.content?.metadata;
+      const isAbsence = delivery.category === "sessions";
+      const context = metadata && typeof metadata === "object" && !Array.isArray(metadata)
+        ? metadata as Record<string, unknown> : {};
+      return {
+        title: isAbsence ? "Session update" : delivery.content?.title ?? "Session update",
+        body: isAbsence ? "A session update is available." : delivery.content?.body ?? "A schedule update is available.",
+        data: {
+          destination: "classes",
+          ...(delivery.notification_type ? { type: delivery.notification_type } : {}),
+          ...(typeof context.sessionId === "string" ? { sessionId: context.sessionId } : {}),
+          ...(context.cancelled === true ? { cancelled: true } : {}),
+          ...(typeof context.startAt === "string" ? { startAt: context.startAt } : {}),
+        },
+      };
+    }
     case "ucat_web":
       return { ...ucatCopy[delivery.category], data: { destination: "inbox" } };
     case "staff_web":

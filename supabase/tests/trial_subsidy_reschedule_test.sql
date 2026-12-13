@@ -1,8 +1,9 @@
 BEGIN;
 SELECT plan(8);
+SELECT set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
--- Synthetic existing booking and enrolment; explicit existing tutor minimizes
--- unrelated slot allocation while retaining the real eligibility/RPC path.
+-- Exercise the trusted HTTP writer with real shift capacity. These eligibility
+-- checks must not rely on an anonymous caller or overbook one staff interval.
 UPDATE public.students SET status = 'TRIAL'
 WHERE id = '10000000-0000-0000-0000-000000000001';
 INSERT INTO public.sessions (id, type, start_at, end_at, status, subject_id)
@@ -17,14 +18,22 @@ FROM public.sessions WHERE id IN (
 'fa213000-0000-4000-8000-000000000002',
 'fa213000-0000-4000-8000-000000000003'
 );
+INSERT INTO public.sessions (id,type,start_at,end_at,status)
+SELECT id,'ADMIN_SHIFT',now()+make_interval(days=>day)-interval '1 hour',
+  now()+make_interval(days=>day)+interval '2 hours','ACTIVE'
+FROM (VALUES ('fa213000-0000-4000-8000-000000000011'::uuid,60),
+             ('fa213000-0000-4000-8000-000000000012'::uuid,61)) shift(id,day);
+INSERT INTO public.sessions_staff(session_id,staff_id,type)
+SELECT id,'00000000-0000-0000-0000-000000000010','MAIN_TUTOR'
+FROM public.sessions WHERE id IN ('fa213000-0000-4000-8000-000000000011','fa213000-0000-4000-8000-000000000012');
 CREATE FUNCTION pg_temp.move_booking(p_id uuid, p_type public.session_type)
 RETURNS uuid LANGUAGE sql AS $$
   SELECT public.reschedule_session(
     p_original_session_id => p_id,
     p_student_id => '10000000-0000-0000-0000-000000000001',
     p_session_type => p_type,
-    p_start_at => now() + interval '60 days',
-    p_end_at => now() + interval '60 days 1 hour',
+    p_start_at => now() + make_interval(days=>CASE WHEN p_type='TRIAL_SESSION' THEN 61 ELSE 60 END),
+    p_end_at => now() + make_interval(days=>CASE WHEN p_type='TRIAL_SESSION' THEN 61 ELSE 60 END) + interval '1 hour',
     p_staff_id => '00000000-0000-0000-0000-000000000010',
     p_bypass_date_restrictions => false
   );

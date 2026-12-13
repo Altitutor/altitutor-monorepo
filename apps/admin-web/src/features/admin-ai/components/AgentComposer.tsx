@@ -13,6 +13,7 @@ export function AgentComposer({
   onSubmit,
   onStop,
   busy,
+  hasQueuedMessages,
   modelPicker,
 }: {
   document: JSONContent | null;
@@ -20,6 +21,7 @@ export function AgentComposer({
   onSubmit: (document: JSONContent) => void;
   onStop: () => void;
   busy: boolean;
+  hasQueuedMessages: boolean;
   modelPicker?: { models: AgentModelOption[]; value: string; onChange: (id: string) => void; reasoning: AgentReasoningEffort | null; onReasoningChange: (effort: AgentReasoningEffort | null) => void };
 }) {
   const [modelSearch, setModelSearch] = useState('');
@@ -34,10 +36,11 @@ export function AgentComposer({
   const text = parsed.success ? readComposer(parsed.data).text : '';
   const selectedModel = modelPicker?.models.find(({ id }) => id === modelPicker.value);
   const canSend = Boolean(text) && text.length <= 4000;
+  const sendLabel = busy || hasQueuedMessages ? 'Queue message' : 'Send';
   return (
     <form className="rounded-2xl border bg-background p-2 shadow-sm focus-within:ring-1 focus-within:ring-ring" onSubmit={(event) => {
       event.preventDefault();
-      if (document && canSend && !busy) onSubmit(document);
+      if (document && canSend) onSubmit(document);
     }} onKeyDown={(event) => {
       if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
         event.preventDefault();
@@ -48,7 +51,6 @@ export function AgentComposer({
         <AdminRichTextEditor
           content={document}
           onChange={onChange}
-          editable={!busy}
           placeholder="Ask anything. Type @ or drop a record to reference it."
           minHeight="2.75rem"
           autoHeight
@@ -57,7 +59,7 @@ export function AgentComposer({
         />
       </div>
       <div className="flex items-center justify-between gap-2 px-1 pb-0.5">
-        <div className="min-w-0 flex-1" inert={busy}>
+        <div className="min-w-0 flex-1">
           <RichTextEditorBottomToolbar editor={editor} variant="plain" />
         </div>
         {document && (!parsed.success || text.length > 4000) && <p role="status" className="mr-auto text-xs text-destructive">Shorten this message to send it.</p>}
@@ -98,11 +100,11 @@ export function AgentComposer({
             </PopoverContent>
           </Popover>
         )}
-        {busy ? (
+        {busy && (
           <Button size="icon" variant="outline" type="button" onClick={onStop} aria-label="Stop"><Square className="size-3 fill-current" /></Button>
-        ) : (
-          <Button size="icon" type="submit" disabled={!canSend} aria-label="Send" title="Send (⌘/Ctrl + Enter)"><ArrowUp className="size-4" /></Button>
         )}
+        <Button size="icon" type="submit" disabled={!canSend} aria-label={sendLabel}
+          title={`${sendLabel} (⌘/Ctrl + Enter)`}><ArrowUp className="size-4" /></Button>
       </div>
     </form>
   );

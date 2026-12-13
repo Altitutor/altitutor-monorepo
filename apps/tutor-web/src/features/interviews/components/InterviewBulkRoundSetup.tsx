@@ -1,11 +1,10 @@
 "use client";
 
-import { isInterviewReadyForScheduling } from "@altitutor/shared";
+import { interviewRoundDurationMinutes, isInterviewReadyForScheduling, schedulingDateKey, schedulingRangeLabel } from "@altitutor/shared";
 
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { format, addDays, parseISO } from "date-fns";
-import { interviewRoundDurationMinutes } from "@altitutor/shared";
 import type {
   InterviewAssignment,
   InterviewCatalog,
@@ -24,7 +23,9 @@ import {
   EntityChip,
   Input,
   SmartDatePickerField,
-  TimePicker,
+  CalendarEventTimes,
+  ScheduleClockFields,
+  useScheduleClock,
 } from "@altitutor/ui";
 import { Plus, GripVertical } from "lucide-react";
 import { sessionsApi } from "@/features/sessions/api/sessions";
@@ -82,11 +83,8 @@ function BulkRoundEditor({
   );
   const interview = interviews.find((item) => item.id === interviewId);
   const [start] = useState(() => defaults?.scheduledAt ? new Date(defaults.scheduledAt) : nextInterviewRoundSchedule());
-  const [date, setDate] = useState<string | null>(format(start, "yyyy-MM-dd"));
-  const [time, setTime] = useState(format(start, "HH:mm"));
-  const [sessionDate, setSessionDate] = useState<string | null>(
-    format(start, "yyyy-MM-dd"),
-  );
+  const clock = useScheduleClock(start.toISOString());
+  const [sessionDate, setSessionDate] = useState<string | null>(null);
   const [name, setName] = useState(interview?.name ?? "Interview");
   const [delivery, setDelivery] =
     useState<InterviewRoundSetup["delivery"]>(defaults?.delivery ?? "in_person");
@@ -124,16 +122,15 @@ function BulkRoundEditor({
       )
     : 0;
   const locked = command.isPending || submission.pending;
-  const rangeDate =
-    sessionDate && !Number.isNaN(Date.parse(sessionDate))
-      ? parseISO(sessionDate)
-      : start;
+  const { timezone, venueTimezone } = clock.timezones;
+  const selectedSessionDate = sessionDate ?? schedulingDateKey(start, timezone);
+  const rangeDate = parseISO(selectedSessionDate);
   const from = format(addDays(rangeDate, -30), "yyyy-MM-dd");
   const to = format(addDays(rangeDate, 30), "yyyy-MM-dd");
   const sessions = useQuery({
-    queryKey: ["interviews", "session-options", catalog.actorId, from, to],
-    queryFn: () => sessionsApi.getSessionsInDateRange(from, to),
-    enabled: step === 1,
+    queryKey: ["interviews", "session-options", catalog.actorId, from, to, timezone],
+    queryFn: () => sessionsApi.getSessionsInDateRange(from, to, timezone),
+    enabled: step === 1 && clock.timezones.ready,
   });
   const sessionOptions = (sessions.data ?? []).filter(
     (session) =>
@@ -202,8 +199,7 @@ function BulkRoundEditor({
   let planError: string | null = null;
   try {
     if (!interview) throw new Error("Choose an interview.");
-    const scheduledAt =
-      date && time ? new Date(`${date}T${time}:00`).toISOString() : null;
+    const scheduledAt = clock.instant;
     planned = planInterviewRounds({
       interview,
       studentIds,
@@ -238,8 +234,7 @@ function BulkRoundEditor({
     !!interview &&
     capacity > 0 &&
     !!name.trim() &&
-    !!date &&
-    !!time &&
+    !!clock.instant &&
     Number.isFinite(allowance) &&
     allowance >= 0 &&
     allowance <= 120;
@@ -399,19 +394,8 @@ function BulkRoundEditor({
                     }
                   />
                 </InterviewField>
-                <InterviewField label="First round date">
-                  <SmartDatePickerField
-                    value={date}
-                    onChange={(value) => {
-                      setDate(value);
-                      setSessionId(null);
-                    }}
-                  />
-                </InterviewField>
-                <InterviewField label="First round time">
-                  <TimePicker value={time} onChange={setTime} />
-                </InterviewField>
               </div>
+              <ScheduleClockFields clock={clock} timeLabel="First round time" disabled={locked} />
               <InterviewField label="Feedback and transition allowance per rotation (minutes)">
                 <Input
                   aria-label="Allowance per rotation (minutes)"
@@ -458,7 +442,7 @@ function BulkRoundEditor({
                 <div className="mb-4 max-w-sm">
                   <InterviewField label="Session date">
                     <SmartDatePickerField
-                      value={sessionDate}
+                      value={selectedSessionDate}
                       onChange={(value) => {
                         setSessionDate(value);
                         setSessionId(null);
@@ -471,10 +455,14 @@ function BulkRoundEditor({
                     <InterviewSelect
                       label="Session"
                       value={sessionId}
-                      options={sessionOptions.map((session) => ({
-                        id: session.session_id!,
-                        label: `${session.long_name ?? "Interview session"} · ${session.start_at ? format(parseISO(session.start_at), "d MMM yyyy, h:mm a") : "Unscheduled"}`,
-                      }))}
+                      options={sessionOptions.map((session) => {
+                        const title = session.long_name ?? "Interview session";
+                        if (!session.start_at) return { id: session.session_id!, label: `${title} · Unscheduled` };
+                        const end = session.end_at ?? session.start_at;
+                        const accountTime = schedulingRangeLabel(session.start_at, end, timezone, true);
+                        const venueTime = timezone === venueTimezone ? "" : ` · Venue ${schedulingRangeLabel(session.start_at, end, venueTimezone, true)}`;
+                        return { id: session.session_id!, label: `${title} · ${accountTime}${venueTime}` };
+                      })}
                       onChange={setSessionId}
                     />
                   </div>
@@ -683,17 +671,10 @@ function BulkRoundEditor({
               <div className="space-y-4">
                 {planned.map((round, index) => (
                   <section key={index} className="rounded-lg border p-4">
-                    <h3 className="font-medium">
-                      {round.name} ·{" "}
-                      {format(parseISO(round.scheduledAt!), "d MMM, h:mm a")} –{" "}
-                      {format(
-                        new Date(
-                          Date.parse(round.scheduledAt!) +
-                            durationMinutes * 60_000,
-                        ),
-                        "h:mm a",
-                      )}
-                    </h3>
+                    <h3 className="font-medium">{round.name}</h3>
+                    {round.scheduledAt && (
+                      <CalendarEventTimes start={round.scheduledAt} end={new Date(Date.parse(round.scheduledAt) + durationMinutes * 60_000).toISOString()} timezones={clock.timezones} showDate />
+                    )}
                     <div className="my-3 flex flex-wrap gap-2">
                       {round.studentIds.map((id) => (
                         <EntityChip

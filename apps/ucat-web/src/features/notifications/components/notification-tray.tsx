@@ -11,6 +11,7 @@ import {
   useUcatNotifications,
 } from "@/features/notifications/hooks";
 import type { UcatNotification } from "@/features/notifications/types";
+import { UCAT_HEADER_ICON_BUTTON } from "@/lib/ucat-surface-motion";
 
 function relativeTime(value: string | null): string {
   if (!value) return "Recently";
@@ -89,6 +90,7 @@ export function NotificationTray() {
       isMarkingAllRead={markRead.isPending}
       onMarkAllRead={() => markRead.mutate({ markAllRead: true })}
       onRetry={inbox.isError ? () => void inbox.refetch() : undefined}
+      triggerClassName={UCAT_HEADER_ICON_BUTTON}
     >
       {notifications.map((notification) => {
         const isArmed = armedIds.has(notification.id);

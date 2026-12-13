@@ -41,6 +41,11 @@ async function fetchMissingStudentSession(
       id,
       session_id,
       planned_absence,
+      is_credited,
+      is_rescheduled,
+      absence_billing_treatment,
+      rescheduled_sessions_students_id,
+      updated_at,
       session:sessions!inner(
         *,
         class:classes(
@@ -54,13 +59,27 @@ async function fetchMissingStudentSession(
     .eq('session_id', sessionId)
     .maybeSingle();
 
-  if (error || !data?.session) return null;
+  if (error) throw error;
+  if (!data?.session) return null;
+
+  const linked = data.rescheduled_sessions_students_id
+    ? await supabase.from('sessions_students').select('planned_absence,session:sessions!inner(*)')
+      .eq('id', data.rescheduled_sessions_students_id).eq('student_id', studentId).maybeSingle()
+    : null;
+  if (linked?.error) throw linked.error;
 
   const session: StudentSession = {
     ...data.session,
     class: data.session.class || null,
     subject: data.session.class?.subject || null,
     sessionsStudentsId: data.id,
+    assignmentUpdatedAt: data.updated_at,
+    plannedAbsence: data.planned_absence,
+    originalBillingTreatment: data.absence_billing_treatment === 'charge' || data.absence_billing_treatment === 'credit'
+      ? data.absence_billing_treatment : data.is_credited || data.is_rescheduled ? 'credit' : 'charge',
+    replacement: linked?.data?.session ?? null,
+    replacementAssignmentId: data.rescheduled_sessions_students_id,
+    replacementPlannedAbsence: linked?.data?.planned_absence,
   };
   return session;
 }

@@ -8,7 +8,6 @@ function deleted(kind: string, title = "Deleted entities"): ListSettingsLink {
 }
 
 const scheduling: ListSettingsLink[] = [
-  { title: "Opening hours", href: "/settings/opening-hours" },
   { title: "Blockout dates", href: "/settings/blockouts" },
   { title: "Booking settings", href: "/settings/booking" },
 ];

@@ -41,6 +41,7 @@ type Refresh = {
 type Scope = {
   tables: Map<string, SharedChannel>;
   refreshes: Map<Query, Refresh>;
+  broadcastObservers: number;
   isCurrent: () => boolean;
   dispose: () => void;
 };
@@ -56,7 +57,7 @@ function scopeFor(supabase: ReturnType<typeof useSupabaseClient>, queryClient: Q
   if (!scope) {
     const entries = actors;
     const created: Scope = {
-      tables: new Map(), refreshes: new Map(),
+      tables: new Map(), refreshes: new Map(), broadcastObservers: 0,
       isCurrent: () => (useAuthStore.getState().user?.id ?? null) === actorId,
       dispose: () => { if (entries.get(actorId) === created) entries.delete(actorId); },
     };
@@ -97,7 +98,7 @@ function subscribe(
     if (!shared.listeners.size) {
       tables.delete(table);
       void supabase.removeChannel(shared.channel);
-      if (!tables.size) scope.dispose();
+      if (!tables.size && !scope.broadcastObservers) scope.dispose();
     }
   };
 }
@@ -246,4 +247,79 @@ export function useSupabaseRealtimeInvalidation({
     supabase,
     table,
   ]);
+}
+
+type BroadcastRoom = {
+  listeners: Set<() => void>;
+  channel?: RealtimeChannel;
+  leaving?: boolean;
+};
+
+type BrowserClient = ReturnType<typeof useSupabaseClient>;
+const broadcastRooms = new WeakMap<BrowserClient, Map<string, BroadcastRoom>>();
+
+function subscribeToWorkspaceChanges(client: BrowserClient, topic: string, listener: () => void) {
+  let rooms = broadcastRooms.get(client);
+  if (!rooms) {
+    rooms = new Map();
+    broadcastRooms.set(client, rooms);
+  }
+
+  const currentRooms = rooms;
+  const room: BroadcastRoom = currentRooms.get(topic) ?? { listeners: new Set() };
+  currentRooms.set(topic, room);
+  room.listeners.add(listener);
+
+  const connect = () => {
+    if (room.channel || room.leaving || !room.listeners.size) return;
+    const refresh = () => room.listeners.forEach((notify) => notify());
+    room.channel = client.channel(topic, { config: { private: true } })
+      .on('broadcast', { event: 'changed' }, refresh)
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') refresh();
+      });
+  };
+  connect();
+
+  return () => {
+    room.listeners.delete(listener);
+    // A pane can release and reobserve the same topic during one render.
+    queueMicrotask(() => {
+      const channel = room.channel;
+      if (room.listeners.size || !channel || room.leaving) return;
+      room.leaving = true;
+      void client.removeChannel(channel).catch(() => undefined).finally(() => {
+        channel.teardown();
+        delete room.channel;
+        delete room.leaving;
+        if (room.listeners.size) connect();
+        else currentRooms.delete(topic);
+      });
+    });
+  };
+}
+
+export function useSupabasePrivateWorkspaceInvalidation(topic: string, queryKey: QueryKey, enabled = true) {
+  const client = useQueryClient();
+  const supabase = useSupabaseClient();
+  const actorId = useAuthStore((state) => state.user?.id ?? null);
+  const keyHash = JSON.stringify(queryKey);
+  const stableKey = useMemo(() => JSON.parse(keyHash) as QueryKey, [keyHash]);
+
+  useEffect(() => {
+    if (!actorId || !enabled) return;
+    const scope = scopeFor(supabase, client, actorId);
+    const owner = { active: true };
+    scope.broadcastObservers += 1;
+    const unsubscribe = subscribeToWorkspaceChanges(supabase, topic, () => {
+      if (scope.isCurrent()) invalidate(scope, client, stableKey, owner, 0);
+    });
+
+    return () => {
+      release(scope, owner);
+      scope.broadcastObservers -= 1;
+      unsubscribe();
+      if (!scope.tables.size && !scope.broadcastObservers) scope.dispose();
+    };
+  }, [actorId, client, enabled, stableKey, supabase, topic]);
 }

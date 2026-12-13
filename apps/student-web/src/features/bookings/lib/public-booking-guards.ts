@@ -2,7 +2,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { instrumentSupabaseClient } from '@/lib/sentry/instrument-supabase-client';
 import type { Database } from '@altitutor/shared';
 
-export { getAdelaideDateString, isWithinMinAdvanceThreshold } from './public-booking-threshold';
+export { isWithinMinAdvanceThreshold } from './public-booking-threshold';
 
 export const PUBLIC_BOOKING_SESSION_TYPES = ['TRIAL_SESSION', 'SUBSIDY_INTERVIEW'] as const;
 
@@ -65,6 +65,18 @@ export async function getMinAdvanceBookingDays(
 
   const parsed = data?.setting_value ? parseInt(data.setting_value, 10) : NaN;
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : 1;
+}
+
+export async function getPublicBookingVenueTimezone(
+  supabase: SupabaseClient<Database>,
+): Promise<string> {
+  const { data, error } = await supabase
+    .from('vscheduling_venue_timezone')
+    .select('venue_timezone')
+    .single();
+
+  if (error || !data.venue_timezone) throw new Error('Unable to load the venue timezone.');
+  return data.venue_timezone;
 }
 
 export async function loadPublicBookingSession(
@@ -160,28 +172,4 @@ export function getBookingConfirmationUrl(publicToken: string): string {
   return `${baseUrl.replace(/\/$/, '')}/b/${publicToken}`;
 }
 
-export function formatSessionDateTime(startAt: string, endAt: string): {
-  sessionDate: string;
-  sessionTime: string;
-} {
-  const start = new Date(startAt);
-  const end = new Date(endAt);
-  const sessionDate = start.toLocaleDateString('en-AU', {
-    weekday: 'long',
-    day: '2-digit',
-    month: 'long',
-    year: 'numeric',
-    timeZone: 'Australia/Adelaide',
-  });
-  const startTime = start.toLocaleTimeString('en-AU', {
-    hour: 'numeric',
-    minute: '2-digit',
-    timeZone: 'Australia/Adelaide',
-  });
-  const endTime = end.toLocaleTimeString('en-AU', {
-    hour: 'numeric',
-    minute: '2-digit',
-    timeZone: 'Australia/Adelaide',
-  });
-  return { sessionDate, sessionTime: `${startTime} - ${endTime}` };
-}
+export { bookingNotificationDateTime as formatSessionDateTime } from '@altitutor/shared';

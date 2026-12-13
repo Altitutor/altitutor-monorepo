@@ -60,6 +60,7 @@ export function IssuesList({
   const { data: savedViews = [] } = useQuickFilters("issues");
   const {
     committedViewHref,
+    defaultViewSettings,
     visiblePillKeys,
     setVisiblePillKeys,
     applyQuickFilter,
@@ -351,6 +352,7 @@ export function IssuesList({
         ]}
         viewTarget="issues"
         committedViewHref={committedViewHref}
+        defaultViewSettings={{ ...defaultViewSettings, layout: "board" }}
         quickFilters={savedViews}
         onApplyQuickFilter={(view) => applyQuickFilter(view, currentStaff?.id)}
         layout={layout}

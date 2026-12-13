@@ -28,7 +28,7 @@ import {
 } from './FormResponseDialog';
 import { DeleteFormResponseConfirmDialog } from './DeleteFormResponseConfirmDialog';
 
-import { buildAnswerFilterToolbar } from '../lib/answer-filter-toolbar';
+import { answerFiltersFromConditions, buildAnswerFilterToolbar } from '../lib/answer-filter-toolbar';
 import { buildAnswerFilterQuestions, matchesAnswerFilters, type AnswerFilter } from '../lib/answer-filters';
 
 const INITIAL_STATE: DataTableState = {
@@ -57,10 +57,22 @@ function dateInRange(value: string, from?: string, to?: string) {
   return true;
 }
 
+function matchesResponseMetadata(row: FormResponseDetail, filters: DataTableState['filters']) {
+  if (filters.form?.length && !filters.form.includes(row.forms?.id ?? '')) return false;
+  if (filters.respondent_type?.length && !filters.respondent_type.includes(row.respondent_type)) return false;
+  if (filters.respondent?.length && !filters.respondent.includes(personKey(row, 'respondent'))) return false;
+  if (filters.subject?.length && !filters.subject.includes(personKey(row, 'subject'))) return false;
+  const from = String(filters.submitted_from?.[0] ?? '');
+  const to = String(filters.submitted_to?.[0] ?? '');
+  if ((from || to) && !dateInRange(row.submitted_at, from || undefined, to || undefined)) return false;
+  return true;
+}
+
 export function FormResponsesPage() {
   const {data:savedViews=[]}=useQuickFilters('form_responses');
   const [answerFilters, setAnswerFilters] = useState<AnswerFilter[]>([]);
   const [rows, setRows] = useState<FormResponseDetail[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [state, setState] = useState<DataTableState>(INITIAL_STATE);
   const [selectedResponse, setSelectedResponse] = useState<FormResponseDetail | null>(null);
   const [responseToDelete, setResponseToDelete] = useState<FormResponseDetail | null>(null);
@@ -72,6 +84,7 @@ export function FormResponsesPage() {
         const json = await res.json();
         if (!res.ok) throw new Error(json.error ?? 'Failed to load responses');
         setRows(json.responses ?? []);
+        setLoaded(true);
       })
       .catch((err) => setError(err.message));
   }, []);
@@ -157,14 +170,7 @@ export function FormResponsesPage() {
         ].join(' ').toLowerCase();
         if (!haystack.includes(q)) return false;
       }
-      if (filters.form?.length && !filters.form.includes(row.forms?.id ?? '')) return false;
-      if (filters.respondent_type?.length && !filters.respondent_type.includes(row.respondent_type)) return false;
-      if (filters.respondent?.length && !filters.respondent.includes(personKey(row, 'respondent'))) return false;
-      if (filters.subject?.length && !filters.subject.includes(personKey(row, 'subject'))) return false;
-      const from = String(filters.submitted_from?.[0] ?? '');
-      const to = String(filters.submitted_to?.[0] ?? '');
-      if ((from || to) && !dateInRange(row.submitted_at, from || undefined, to || undefined)) return false;
-      return true;
+      return matchesResponseMetadata(row, filters);
     });
 
     next = next.sort((a, b) => {
@@ -188,6 +194,10 @@ export function FormResponsesPage() {
       ) : null}
       <DataTableToolbar
         state={state}
+        countViewMatches={(settings) => loaded ? rows.filter((row) =>
+          matchesResponseMetadata(row, settings.filters) &&
+          matchesAnswerFilters(row, answerFiltersFromConditions(answerQuestions, settings.conditions ?? [])),
+        ).length : null}
         conditionFilters={buildAnswerFilterToolbar(answerQuestions, answerFilters, (filters) => { setAnswerFilters(filters); setState((current) => ({ ...current, page: 1 })); })}
         onSearchChange={(search) => setState((current) => ({ ...current, search, page: 1 }))}
         onFiltersChange={(filters) => setState((current) => ({ ...current, filters, page: 1 }))}

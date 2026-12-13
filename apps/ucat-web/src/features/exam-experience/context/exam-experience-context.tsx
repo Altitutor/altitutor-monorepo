@@ -19,7 +19,7 @@ import {
   AlertDialogTitle,
 } from "@altitutor/ui";
 import { Button } from "@/components/ui/button";
-import { discardExamAttempt } from "@/features/exam-attempts/api/exam-attempts-api";
+import { useConfirmedExamAttemptDiscard } from "@/features/exam-attempts/hooks/use-confirmed-exam-attempt-discard";
 import { useActiveExamAttempt } from "@/features/exam-attempts/context/active-exam-attempt-context";
 import { useExamAttemptExitSync } from "@/features/exam-attempts/context/exam-attempt-exit-sync-context";
 import { isQuestionEngineTutorialPath } from "@/features/onboarding/lib/question-engine-tutorial";
@@ -60,13 +60,21 @@ function fallbackExitHref(
 export function ExamExperienceProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { active, clearLocal } = useActiveExamAttempt();
+  const { active } = useActiveExamAttempt();
   const { flushBeforeExit } = useExamAttemptExitSync();
   const [titleOverride, setTitleOverride] = useState<string | null>(null);
   const [practice, setPractice] = useState<PracticeToolbarState | null>(null);
   const [leaveDialog, setLeaveDialog] = useState<LeaveDialog>(null);
   const [saving, setSaving] = useState(false);
-  const [discarding, setDiscarding] = useState(false);
+  const [discardTarget, setDiscardTarget] =
+    useState<ReturnType<typeof useActiveExamAttempt>["active"]>(null);
+  const discard = useConfirmedExamAttemptDiscard({
+    target: leaveDialog === "discard" ? discardTarget : null,
+    onConfirmed: () => {
+      router.push(discardTarget?.exitHref ?? fallbackExitHref(discardTarget));
+      setLeaveDialog(null);
+    },
+  });
   const [error, setError] = useState<string | null>(null);
   const title =
     titleOverride ??
@@ -93,24 +101,6 @@ export function ExamExperienceProvider({ children }: { children: ReactNode }) {
     }
     setLeaveDialog(null);
     router.push(exitHref);
-  };
-
-  const handleDiscard = async () => {
-    if (!active || discarding) return;
-    setDiscarding(true);
-    setError(null);
-    try {
-      await discardExamAttempt({
-        kind: active.kind,
-        attemptId: active.attemptId,
-      });
-      clearLocal();
-      setLeaveDialog(null);
-      router.push(exitHref);
-    } catch {
-      setError("We couldn't discard this attempt. Please try again.");
-      setDiscarding(false);
-    }
   };
 
   const value = useMemo<ExamExperienceContextValue>(
@@ -161,6 +151,7 @@ export function ExamExperienceProvider({ children }: { children: ReactNode }) {
                 disabled={saving}
                 onClick={() => {
                   setError(null);
+                  setDiscardTarget(active);
                   setLeaveDialog("discard");
                 }}
               >
@@ -184,31 +175,35 @@ export function ExamExperienceProvider({ children }: { children: ReactNode }) {
       <AlertDialog
         open={leaveDialog === "discard"}
         onOpenChange={(open) => {
-          if (!open && !discarding) setLeaveDialog("options");
+          if (!open && !discard.pending) setLeaveDialog("options");
         }}
       >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Discard this attempt?</AlertDialogTitle>
             <AlertDialogDescription>
-              {error ??
+              {discard.error ??
                 "Your current attempt and saved progress will be discarded. This cannot be undone."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="gap-2 sm:space-x-0">
             <Button
               variant="outline"
-              disabled={discarding}
+              disabled={discard.pending}
               onClick={() => setLeaveDialog("options")}
             >
               Cancel
             </Button>
             <Button
               variant="destructive"
-              disabled={discarding}
-              onClick={() => void handleDiscard()}
+              disabled={discard.pending}
+              onClick={() => void discard.confirm()}
             >
-              {discarding ? "Discarding…" : "Discard attempt"}
+              {discard.pending
+                ? "Discarding…"
+                : discard.error
+                  ? "Retry"
+                  : "Discard attempt"}
             </Button>
           </AlertDialogFooter>
         </AlertDialogContent>

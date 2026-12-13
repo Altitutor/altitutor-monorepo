@@ -143,16 +143,6 @@ export function EmptyBlock({ children }: { children: ReactNode }) {
   );
 }
 
-export function FullScreenLoading({ label }: { label: string }) {
-  const theme = useTheme();
-  return (
-    <View style={[styles.fullScreen, { backgroundColor: theme.background }]}>
-      <ActivityIndicator size="large" color={theme.primary} />
-      <Text style={[styles.subtitle, { color: theme.textSecondary }]}>{label}</Text>
-    </View>
-  );
-}
-
 export function formatDateTime(value: string | null) {
   if (!value) return 'Time to be confirmed';
   return new Intl.DateTimeFormat('en-AU', {

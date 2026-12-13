@@ -24,6 +24,8 @@ import { useDialogHotkeys } from '@/shared/hooks';
 
 export function EnrollStudentModal({
   isOpen,
+  reviewDraft,
+  onRestoreReview,
   onClose,
   context,
   classData,
@@ -39,12 +41,12 @@ export function EnrollStudentModal({
   onEnroll,
   currentStaffId,
 }: EnrollStudentModalProps) {
-  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
-  const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
-  const [selectedClassId, setSelectedClassId] = useState<string | null>(null);
-  const [selectedClassData, setSelectedClassData] = useState<ClassWithExpandedSubject | undefined>(undefined);
-  const [selectedStudentData, setSelectedStudentData] = useState<Tables<'students'> | undefined>(undefined);
-  const [enrollmentDate, setEnrollmentDate] = useState<string>('');
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(reviewDraft ? 3 : 1);
+  const [selectedStudentId, setSelectedStudentId] = useState<string | null>(reviewDraft?.student?.id ?? null);
+  const [selectedClassId, setSelectedClassId] = useState<string | null>(reviewDraft?.classData?.id ?? null);
+  const [selectedClassData, setSelectedClassData] = useState<ClassWithExpandedSubject | undefined>(reviewDraft?.classData);
+  const [selectedStudentData, setSelectedStudentData] = useState<Tables<'students'> | undefined>(reviewDraft?.student);
+  const [enrollmentDate, setEnrollmentDate] = useState(reviewDraft?.date ?? '');
   
   // Warning state for greyed out student selection
   const [warningState, setWarningState] = useState<EnrollmentWarningState>({
@@ -174,10 +176,15 @@ export function EnrollStudentModal({
   });
 
   // Flow management
-  const { isEnrolling, handleConfirm, enrollmentSuccess } = useEnrollmentFlow({
+  const { isEnrolling, handleConfirm, enrollmentSuccess, onConfirmationSending } = useEnrollmentFlow({
     isOpen,
     context,
     classSubject,
+    reopenReview: onRestoreReview ? () => onRestoreReview({
+      date: enrollmentDate,
+      student: selectedStudent,
+      classData: selectedClass,
+    }) : undefined,
     onEnroll,
     currentStaffId,
     student,
@@ -211,14 +218,15 @@ export function EnrollStudentModal({
   useEffect(() => {
     if (!isOpen) return;
     
-    setStep(1);
-    setSelectedStudentId(null);
-    setSelectedClassId(null);
-    setSelectedClassData(undefined);
-    setEnrollmentDate('');
+    setStep(reviewDraft ? 3 : 1);
+    setSelectedStudentId(reviewDraft?.student?.id ?? null);
+    setSelectedClassId(reviewDraft?.classData?.id ?? null);
+    setSelectedStudentData(reviewDraft?.student);
+    setSelectedClassData(reviewDraft?.classData);
+    setEnrollmentDate(reviewDraft?.date ?? '');
     resetFilters(defaultSubjectFilters);
     setWarningState({ showEnrolledWarning: false, warningStudent: null });
-  }, [isOpen, resetFilters, defaultSubjectFilters, subjectId]);
+  }, [isOpen, resetFilters, defaultSubjectFilters, subjectId, reviewDraft]);
 
   const handleNext = useCallback(() => {
     if (step === 1 && (selectedStudentId || selectedClassId)) {
@@ -344,6 +352,7 @@ export function EnrollStudentModal({
             selectedStudent={selectedStudent}
             selectedClass={selectedClass}
             enrollmentDate={enrollmentDate}
+            onConfirmationSending={onConfirmationSending}
           />
         ) : (
           <div className="h-full overflow-y-auto">

@@ -1,6 +1,7 @@
 'use client';
 
 import { SubjectCard, useResourceSubjects } from '@/features/resources';
+import { PublishedWorkspaceFiles } from '@/features/resources/components/published-workspace-files';
 import { getUcatSessionsUrl, isUcatSubject } from '@/features/resources/lib/ucat-resources';
 import { StudentPageContainer } from '@/shared/components/layouts';
 
@@ -49,6 +50,7 @@ export default function ResourcesPage() {
           })}
         </div>
       )}
+      <PublishedWorkspaceFiles />
     </StudentPageContainer>
   );
 }

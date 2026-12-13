@@ -421,6 +421,7 @@ export function TasksList({
 
   const {
     committedViewHref,
+    defaultViewSettings,
     visiblePillKeys,
     setVisiblePillKeys,
     applyQuickFilter,
@@ -463,12 +464,10 @@ export function TasksList({
   const currentStaffId = currentStaff?.id;
 
   const { data: quickFilters = [] } = useQuickFilters("tasks", undefined, !isLinkedTaskList);
-  const availableViews = isLinkedTaskList
-    ? quickFilters.filter((view) => {
-        const filters = getViewSettings(view.config)?.filters ?? view.config;
-        return !filters.unlinked?.includes("none");
-      })
-    : quickFilters;
+  const includeLinkedView = (view: QuickFilter) => {
+    const filters = getViewSettings(view.config)?.filters ?? view.config;
+    return !filters.unlinked?.includes("none");
+  };
   const { data: issues = [] } = useIssues();
   const { data: projects = [] } = useProjects();
 
@@ -758,13 +757,21 @@ export function TasksList({
                 item: TaskWithAssignee,
                 _onChange: (value: unknown) => void,
                 collapsed?: boolean,
-              ) => (
+              ) => isExistingTask(item) ? (
                 <TaskLinkEntityPill
                   issue={item.issue ?? null}
                   project={item.project ?? null}
+                  issues={issues}
+                  projects={projects}
+                  onChange={(link) => {
+                    updateTask.mutate({ id: item.id, updates: {
+                      issue_id: link?.type === "issue" ? link.id : null,
+                      project_id: link?.type === "project" ? link.id : null,
+                    } });
+                  }}
                   collapsed={collapsed}
                 />
-              ),
+              ) : null,
             } as EntityListPillColumn<TaskWithAssignee, unknown>,
           ]
         : []),
@@ -967,6 +974,7 @@ export function TasksList({
       handleDueDateChange,
       handleEstimateChange,
       handlePriorityChange,
+      updateTask,
     ],
   );
 
@@ -1109,6 +1117,9 @@ export function TasksList({
         ]}
         viewTarget="tasks"
         committedViewHref={committedViewHref}
+        defaultViewSettings={{ ...defaultViewSettings, layout: "board" }}
+        seedScope={isLinkedTaskList ? "linked" : undefined}
+        includeSavedView={isLinkedTaskList ? includeLinkedView : undefined}
         layout={layout}
         board={{
           columnDefs,
@@ -1153,7 +1164,7 @@ export function TasksList({
         searchValue={search}
         onSearchChange={hideToolbar ? undefined : setSearch}
         searchPlaceholder="Search tasks..."
-        quickFilters={hideToolbar ? [] : availableViews}
+        quickFilters={hideToolbar ? [] : quickFilters}
         onApplyQuickFilter={hideToolbar ? undefined : handleApplyQuickFilter}
         getGroupOrder={getGroupOrder}
         getGroupLabel={(columnKey, valueKey) => {

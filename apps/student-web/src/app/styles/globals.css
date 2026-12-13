@@ -98,6 +98,10 @@
 }
 
 @layer base {
+  html:has([data-student-workspace]) {
+    overscroll-behavior-y: none;
+  }
+
   * {
     @apply border-border;
   }

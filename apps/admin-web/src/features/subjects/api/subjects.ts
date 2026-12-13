@@ -16,7 +16,7 @@ export const subjectsApi = {
   getAllSubjects: async (): Promise<Tables<'subjects'>[]> => {
     const { data, error } = await (getSupabaseClient() as SupabaseClient<Database>)
       .from('subjects')
-      .select('id, name, curriculum, year_level, discipline, color, level, short_name, long_name');
+      .select('id, name, curriculum, year_level, discipline, color, level, short_name, long_name, deleted_at');
     if (error) throw error;
     return (data ?? []) as Tables<'subjects'>[];
   },

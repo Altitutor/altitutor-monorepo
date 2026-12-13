@@ -1,5 +1,9 @@
 'use client';
 
+import { CalendarEventTimes, useCalendarTimezones } from '@altitutor/ui';
+import { formatSessionTimeRangeForDisplay } from '@altitutor/shared';
+import { formatTime } from '@/shared/utils/datetime';
+
 import Link from 'next/link';
 import { useSharedLessonDocuments } from '../hooks/useSharedLessonDocuments';
 import {
@@ -14,10 +18,8 @@ import {
   SessionInfoGrid,
 } from '@altitutor/ui';
 import type { Tables } from '@altitutor/shared';
-import { getSessionTitle, formatSessionDate, type FlattenedSessionDetail } from '../utils/session-helpers';
-import { formatSessionTimeRangeForDisplay } from '@altitutor/shared';
+import { getSessionTitle, type FlattenedSessionDetail } from '../utils/session-helpers';
 import { formatSubjectDisplay, getSubjectColorStyle } from '@/shared/utils';
-import { formatTime } from '@/shared/utils/datetime';
 import { useCurrentStudentId } from '@/shared/hooks';
 import { useSessionWithDetails } from '../hooks/useSessionWithDetails';
 import { useSessionTutorLogResources } from '../hooks/useSessionTutorLogResources';
@@ -134,6 +136,7 @@ function StaffCard({ staff }: {
 }
 
 export function SessionModal({ isOpen, sessionId, onClose }: SessionModalProps) {
+  const timezones = useCalendarTimezones(isOpen);
   const { data: currentStudentId } = useCurrentStudentId();
   const { data, isLoading } = useSessionWithDetails(sessionId, isOpen && !!sessionId);
   const sessionRowForLog = data ? (data as unknown as FlattenedSessionDetail) : null;
@@ -226,8 +229,8 @@ export function SessionModal({ isOpen, sessionId, onClose }: SessionModalProps) 
             <div>
               <h3 className="mb-4 text-2xl font-semibold">Session Information</h3>
               <SessionInfoGrid
-                day={session.start_at ? formatSessionDate(session.start_at) : '—'}
-                time={formatSessionTimeRangeForDisplay(session, formatTime)}
+                day={session.start_at ? new Intl.DateTimeFormat("en-AU", { dateStyle: "full", timeZone: timezones.timezone }).format(new Date(session.start_at)) : "—"}
+                time={session.start_at && session.end_at ? <CalendarEventTimes start={session.start_at} end={session.end_at} timezones={timezones} /> : formatSessionTimeRangeForDisplay(session, formatTime)}
                 subjectNode={
                   subject ? (() => {
                     const { style, textColorClass } = getSubjectColorStyle(subject);

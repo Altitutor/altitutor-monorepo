@@ -57,32 +57,36 @@ export function useBeginExamRoute({
   const router = useRouter();
   const { setLocal } = useActiveExamAttempt();
 
-  return useCallback(async () => {
-    const exam = await getQuestionEngineExam(
-      kind === "set"
-        ? { mode: "set", setId: resourceId }
-        : { mode: "mock", mockId: resourceId },
-    );
-    const firstMockQuestionSetId =
-      kind === "mock" ? exam.questions[0]?.questionSetId : undefined;
-    const { attempt } = await beginExamAttempt({
-      kind,
-      resourceId,
-      wasTimed: isTimedExam(exam),
-      engineSnapshot: INITIAL_ENGINE_SNAPSHOT,
-      segmentTimeLimitSeconds: null,
-      questionSetIdForMockSet: firstMockQuestionSetId,
-      studyPlanTaskId,
-      examMeta: {
-        sourceType: exam.sourceType,
-        sourceId: exam.sourceId,
-        practice: false,
-        label: title,
-        exitHref,
-      },
-      examTiming: toStoredExamTiming(exam),
-    });
-    setLocal(attempt);
-    router.push("/exam");
-  }, [exitHref, kind, resourceId, router, setLocal, studyPlanTaskId, title]);
+  return useCallback(
+    async (canNavigate: () => boolean = () => true) => {
+      const exam = await getQuestionEngineExam(
+        kind === "set"
+          ? { mode: "set", setId: resourceId }
+          : { mode: "mock", mockId: resourceId },
+      );
+      if (!canNavigate()) return;
+      const firstMockQuestionSetId =
+        kind === "mock" ? exam.questions[0]?.questionSetId : undefined;
+      const { attempt } = await beginExamAttempt({
+        kind,
+        resourceId,
+        wasTimed: isTimedExam(exam),
+        engineSnapshot: INITIAL_ENGINE_SNAPSHOT,
+        segmentTimeLimitSeconds: null,
+        questionSetIdForMockSet: firstMockQuestionSetId,
+        studyPlanTaskId,
+        examMeta: {
+          sourceType: exam.sourceType,
+          sourceId: exam.sourceId,
+          practice: false,
+          label: title,
+          exitHref,
+        },
+        examTiming: toStoredExamTiming(exam),
+      });
+      setLocal(attempt);
+      if (canNavigate()) router.push("/exam");
+    },
+    [exitHref, kind, resourceId, router, setLocal, studyPlanTaskId, title],
+  );
 }

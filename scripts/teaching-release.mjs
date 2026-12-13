@@ -1,5 +1,6 @@
 import { pathToFileURL } from 'node:url';
 import { appendFile, writeFile } from 'node:fs/promises';
+import { readDeployment } from './mobile-release-plan.mjs';
 
 const repository = 'Altitutor/altitutor-monorepo';
 const environmentName = 'teaching-release';
@@ -27,7 +28,12 @@ async function verify() {
     github(`environments/${environmentName}`),
     github(`environments/${environmentName}/deployment-branch-policies?per_page=100`),
   ]);
-  const deployment = deploy.workflow_runs?.[0];
+  const selectedRun = env.TEACHING_DEPLOYMENT_RUN_ID;
+  const verifiedGate = selectedRun ? readDeployment(repository, selectedRun) : null;
+  if (verifiedGate && (verifiedGate.source !== env.TEACHING_SOURCE_SHA || verifiedGate.branch !== env.GITHUB_REF_NAME)) {
+    throw new Error('Teaching source or backend differs from the verified upstream deployment');
+  }
+  const deployment = selectedRun ? await github(`actions/runs/${selectedRun}`) : deploy.workflow_runs?.[0];
   if (!deployment?.id || deployment.head_sha !== env.TEACHING_SOURCE_SHA || deployment.conclusion !== 'success') throw new Error('Deployment must succeed for the pinned source');
   const jobs = await github(`actions/runs/${deployment.id}/jobs?per_page=100`);
   if (jobs.total_count > 100) throw new Error('CI evidence exceeds the bounded job inventory');
@@ -43,7 +49,7 @@ async function verify() {
     backend: env.TEACHING_BACKEND, branchSHA: branch.commit?.sha,
     runNumber: Number(env.GITHUB_RUN_NUMBER), runAttempt: Number(env.GITHUB_RUN_ATTEMPT),
     upload: env.TEACHING_UPLOAD === 'true', ciJobs: jobs.jobs,
-    deployment: { sha: deploy.workflow_runs?.[0]?.head_sha, status: deploy.workflow_runs?.[0]?.conclusion },
+    deployment: { sha: deployment.head_sha, status: deployment.conclusion },
     api: { ...api, authStatus: auth.status },
     environment: {
       reviewers: reviewers.map((reviewer) => ({ type: reviewer.type, id: reviewer.reviewer?.id })),
@@ -53,9 +59,9 @@ async function verify() {
     },
   };
   if (!['true', 'false'].includes(env.TEACHING_UPLOAD)) throw new Error('Upload must be explicitly true or false');
-  const result = { ...plan(input), runID: env.GITHUB_RUN_ID, runNumber: input.runNumber, runAttempt: input.runAttempt,
+  const result = { ...plan(input, Boolean(verifiedGate)), runID: env.GITHUB_RUN_ID, runNumber: input.runNumber, runAttempt: input.runAttempt,
     workflowSHA: env.GITHUB_SHA, verifiedAt: new Date().toISOString(),
-    deploymentRun: deploy.workflow_runs[0].html_url };
+    deploymentRun: deployment.html_url };
   if (env.TEACHING_PLAN_PATH) await writeFile(env.TEACHING_PLAN_PATH, JSON.stringify(result, null, 2) + '\n', { mode: 0o600 });
   if (env.GITHUB_OUTPUT) await appendFile(env.GITHUB_OUTPUT, `source_sha=${result.sourceSHA}\nbuild_number=${result.buildNumber}\n`);
   console.log(JSON.stringify(result, null, 2));
@@ -75,7 +81,7 @@ function credentials(env) {
   }
 }
 
-function plan(input) {
+function plan(input, verifiedGate = false) {
   if (!/^[a-f0-9]{40}$/.test(input.sourceSHA ?? '')) throw new Error('Pinned source must be a full lowercase commit SHA');
   if (!['refs/heads/main', 'refs/heads/develop'].includes(input.workflowRef)) throw new Error('Trusted dispatch branch must be main or develop');
   if (input.sourceSHA !== input.branchSHA) throw new Error('Current release branch does not match the pinned source');
@@ -83,8 +89,8 @@ function plan(input) {
   if (!Object.hasOwn(branches, input.backend) || input.workflowRef !== branches[input.backend]) throw new Error('Backend must match its trusted dispatch branch');
   const requiredCI = ['Lint', 'Type Check', 'Test', 'UCAT Contracts', 'Build'];
   if (input.backend === 'production') requiredCI.push('Web Browser and Database');
-  if (!Array.isArray(input.ciJobs) || !requiredCI.every((name) => input.ciJobs.some((job) =>
-    job.name === `Verify release commit / ${name}` && job.conclusion === 'success'))) throw new Error('CI verification inside the exact deployment must pass');
+  if (!verifiedGate && (!Array.isArray(input.ciJobs) || !requiredCI.every((name) => input.ciJobs.some((job) =>
+    job.name === `Verify release commit / ${name}` && job.conclusion === 'success')))) throw new Error('CI verification inside the exact deployment must pass');
   if (input.deployment?.sha !== input.sourceSHA || input.deployment?.status !== 'success') throw new Error('Deployment must succeed for the pinned source');
   if (input.api?.sha !== input.sourceSHA || input.api?.contract !== 1 || input.api?.ready !== true || input.api?.authStatus !== 401) throw new Error('Tutor API identity or authentication boundary does not match');
   if (!Number.isInteger(input.runNumber) || input.runNumber < 1 || input.runNumber > 8999 ||

@@ -1,8 +1,9 @@
 'use client';
 
+import { validateOptionalPhoneE164 } from '@altitutor/ui/lib/phone';
 import { EmailInput } from '@/shared/components/EmailInput';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button } from "@altitutor/ui";
 import { Input } from "@altitutor/ui";
@@ -30,25 +31,24 @@ interface AddStudentModalProps {
   isOpen: boolean;
   onClose: () => void;
   onStudentAdded: (person?: { id: string }) => void;
+  bookingIntake?: boolean;
   initialPhone?: string | null;
   initialEmail?: string | null;
   initialParentPhone?: string | null;
 }
+
+const phoneSchema = z.string().nullish().transform((value, ctx) => {
+  const result = validateOptionalPhoneE164(value ?? undefined);
+  if (result.error) { ctx.addIssue({code: 'custom', message: result.error}); return z.NEVER; }
+  return result.phone;
+});
 
 // Schema for form validation
 const formSchema = z.object({
   firstName: z.string().min(1, 'First name is required'),
   lastName: z.string().optional().or(z.literal('')),
   studentEmail: z.string().email('Invalid email address').optional().or(z.literal('')),
-  studentPhone: z
-    .union([
-      z.string().regex(/^\+?[0-9]{10,14}$/, 'Invalid phone number format'),
-      z.literal(''),
-      z.null()
-    ])
-    .transform((val) => val === '' ? null : val)
-    .optional()
-    .nullable(),
+  studentPhone: phoneSchema,
   birthday: z
     .union([
       z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Invalid date'),
@@ -83,35 +83,18 @@ const formSchema = z.object({
     first_name: z.string().optional().or(z.literal('')),
     last_name: z.string().optional().or(z.literal('')),
     email: z.string().email('Invalid email address').optional().or(z.literal('')),
-    phone: z
-      .union([
-        z.string(),
-        z.literal(''),
-        z.null()
-      ])
-      .transform((val) => val === '' ? null : val)
-      .optional()
-      .nullable(),
-  }).superRefine((parent, ctx) => {
-    if (parent.existing_id) return;
-    const phone = parent.phone;
-    if (phone && !/^\+?[0-9]{10,14}$/.test(phone)) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'Invalid phone number format',
-        path: ['phone'],
-      });
-    }
+    phone: phoneSchema,
   })).optional().default([]),
 });
 
 type FormData = z.infer<typeof formSchema>;
 
-export function AddStudentModal({ isOpen, onClose, onStudentAdded, initialPhone, initialEmail, initialParentPhone }: AddStudentModalProps) {
+export function AddStudentModal({ isOpen, onClose, onStudentAdded, initialPhone, initialEmail, initialParentPhone, bookingIntake = false }: AddStudentModalProps) {
   const { toast } = useToast();
   const router = useRouter();
   const queryClient = useQueryClient();
   const createStudentMutation = useCreateStudent();
+  const intakeId = useRef<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [selectedSubjects, setSelectedSubjects] = useState<Tables<'subjects'>[]>([]);
@@ -163,8 +146,9 @@ export function AddStudentModal({ isOpen, onClose, onStudentAdded, initialPhone,
     setErrorMessage(null);
     
     try {
+      if (bookingIntake && !intakeId.current) intakeId.current = crypto.randomUUID();
       const studentData: TablesInsert<'students'> = {
-        id: crypto.randomUUID(),
+        id: intakeId.current ?? crypto.randomUUID(),
         first_name: formData.firstName,
         last_name: formData.lastName?.trim() || '',
         email: formData.studentEmail || null,
@@ -190,10 +174,19 @@ export function AddStudentModal({ isOpen, onClose, onStudentAdded, initialPhone,
         user_id: null,
       };
 
-      const createdStudent = await createStudentMutation.mutateAsync(studentData);
+      const createdStudent = bookingIntake
+        ? await studentsApi.createStudentIntake(studentData, (formData.parents ?? []).map(parent => ({
+          existing_id: parent.existing_id, first_name: parent.first_name || '', last_name: parent.last_name || '',
+          email: parent.email || '', phone: parent.phone ?? null,
+        })), selectedSubjects.map(subject => subject.id))
+        : await createStudentMutation.mutateAsync(studentData);
+      if (bookingIntake) {
+        queryClient.invalidateQueries({queryKey: ['students']});
+        queryClient.invalidateQueries({queryKey: ['students', 'all-parents']});
+      }
       
       // Assign selected subjects to the student
-      if (selectedSubjects.length > 0 && createdStudent) {
+      if (!bookingIntake && selectedSubjects.length > 0 && createdStudent) {
         try {
           await Promise.all(
             selectedSubjects.map(subject => 
@@ -211,7 +204,7 @@ export function AddStudentModal({ isOpen, onClose, onStudentAdded, initialPhone,
       }
 
       // Link existing parents and create any new ones
-      if (formData.parents && formData.parents.length > 0 && createdStudent) {
+      if (!bookingIntake && formData.parents && formData.parents.length > 0 && createdStudent) {
         try {
           const { existingIds, newParents } = splitStudentParentDrafts(
             formData.parents.map((parent) => ({
@@ -255,6 +248,7 @@ export function AddStudentModal({ isOpen, onClose, onStudentAdded, initialPhone,
       
       // Reset form and close modal
       reset();
+      intakeId.current = null;
       setSelectedSubjects([]);
       onStudentAdded(createdStudent ?? undefined);
       onClose();
@@ -281,6 +275,7 @@ export function AddStudentModal({ isOpen, onClose, onStudentAdded, initialPhone,
   const handleCloseModal = () => {
     if (!isSubmitting) {
       reset();
+      intakeId.current = null;
       setErrorMessage(null);
       setSelectedSubjects([]);
       onClose();
@@ -552,6 +547,7 @@ export function AddStudentModal({ isOpen, onClose, onStudentAdded, initialPhone,
           </div>
 
           <StudentParentsEditor
+            errors={parents.map((_, index) => ({email: errors.parents?.[index]?.email?.message, phone: errors.parents?.[index]?.phone?.message}))}
             value={parents.map((parent) => ({
               existing_id: parent.existing_id,
               first_name: parent.first_name || '',

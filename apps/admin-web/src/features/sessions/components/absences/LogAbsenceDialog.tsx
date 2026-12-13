@@ -1,28 +1,47 @@
 'use client';
 
-import { useState, useEffect, useMemo, useRef } from 'react';
-import { Button, Label, Textarea } from '@altitutor/ui';
-import { useStudentFutureSessions, useLogAbsences } from '../../hooks';
-import { useMissingStudentSession, useInitialStudentForAbsence } from '../../hooks/useAbsenceInitialData';
-import { AbsenceSessionSelector } from './AbsenceSessionSelector';
-import { AbsenceBulkActionSelector } from './AbsenceBulkActionSelector';
-import { AbsenceMessageScreen } from './AbsenceMessageScreen';
-import { StudentCard } from '@/shared/components/StudentCard';
-import type {
-  AbsenceDecision,
-  AbsenceOperation,
-  AbsenceAction,
-  AbsenceBillingStatus,
-  RescheduleSession,
-  StudentSession,
-} from '../../types/absence';
-import { Search, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
-import { AdminDialogShell } from '@/shared/components';
-import { Input } from '@altitutor/ui';
-import { useStudentsSearchForAbsence } from '@/features/students/hooks';
+import { useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+  Button, SearchableSelect, Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+} from '@altitutor/ui';
 import type { Tables } from '@altitutor/shared';
+import { AdminDialogShell } from '@/shared/components/dialog-shell';
+import { useDialogHotkeys } from '@/shared/hooks/useDialogHotkeys';
+import { cn, formatDateTime } from '@/shared/utils';
+import { useStudentsSearchForAbsence } from '@/features/students/hooks';
+import { useSessionsWithDetails } from '../../hooks/useSessionsQuery';
+import { useLogAbsences, useStudentFutureSessions } from '../../hooks/useAbsences';
+import { useInitialStudentForAbsence, useMissingStudentSession } from '../../hooks/useAbsenceInitialData';
+import { useAbsenceFinancialEvidence } from '../../hooks/useIndependentAbsenceData';
+import type {
+  AbsenceBillingStatus, AbsenceDecision, AbsenceReasonCategory, IndependentAbsenceOperation,
+  OriginalAbsenceBillingTreatment, RescheduleSession, StudentSession,
+} from '../../types/absence';
+import { AbsenceInvoiceEffect } from '../AbsenceInvoiceEffect';
+import { SessionSelect } from '../SessionSelect';
+import { AbsenceDecisionCard, absenceSessionLabel, draftForSession, type AbsenceDraft } from './AbsenceDecisionCard';
+import { AbsenceMessageScreen } from './AbsenceMessageScreen';
+import { AbsenceReview, describeAbsenceInvoice, findAbsenceAttendance, PreviousReplacementEffect } from './AbsenceReview';
 
-type WizardStep = 'select-student' | 'select-sessions' | 'process-sessions' | 'message' | 'error';
+type Step = 'sessions' | 'decisions' | 'review' | 'message';
+type Notice = 'unspecified' | 'extended' | 'late' | 'declined';
+const allSteps: Step[] = ['sessions', 'decisions', 'review', 'message'];
+const sessionSteps: Step[] = ['decisions', 'review', 'message'];
+const labels: Record<Step, string> = {
+  sessions: 'Select student and sessions',
+  decisions: 'Set absence decisions',
+  review: 'Review calendar and billing',
+  message: 'Absence saved',
+};
+
+function recommendedTreatment(notice: Notice): OriginalAbsenceBillingTreatment | '' {
+  if (notice === 'late') return 'charge';
+  if (notice === 'extended' || notice === 'declined') return 'credit';
+  return '';
+}
 
 interface LogAbsenceDialogProps {
   isOpen: boolean;
@@ -33,591 +52,391 @@ interface LogAbsenceDialogProps {
   allowPastSessions?: boolean;
 }
 
-export function LogAbsenceDialog({
-  isOpen,
-  onClose,
-  staffId,
-  initialStudentId,
-  initialSessionId,
-  allowPastSessions = false,
-}: LogAbsenceDialogProps) {
-  // Start at select-sessions if we have an initial student, otherwise start at select-student
-  const [step, setStep] = useState<WizardStep>(initialStudentId ? 'select-sessions' : 'select-student');
-  const [selectedStudent, setSelectedStudent] = useState<Tables<'students'> | null>(null);
-  const [selectedSessionIds, setSelectedSessionIds] = useState<Set<string>>(new Set());
-  const [decisions, setDecisions] = useState<AbsenceDecision[]>([]);
-  const [, setCurrentSessionIndex] = useState(0);
-  const [rescheduledSessionsMap, setRescheduledSessionsMap] = useState<Map<string, RescheduleSession>>(new Map());
-  const [processedSessionsForMessage, setProcessedSessionsForMessage] = useState<StudentSession[]>([]);
-  const [errorMessage, setErrorMessage] = useState<string>('');
-  const [hasInitialized, setHasInitialized] = useState(false);
-  const [reasonNote, setReasonNote] = useState('');
-  const [billingWarning, setBillingWarning] = useState<string | undefined>();
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const submissionInProgress = useRef(false);
-  const [billingStatus, setBillingStatus] = useState<AbsenceBillingStatus | undefined>();
+export function LogAbsenceDialog({ isOpen, ...props }: LogAbsenceDialogProps) {
+  return isOpen ? <ActiveAbsenceDialog key={`${props.initialStudentId}:${props.initialSessionId}`} {...props} /> : null;
+}
 
-  // Student search and pagination
-  const [searchQuery, setSearchQuery] = useState('');
-  const [page, setPage] = useState(0);
-  const pageSize = 20;
+function ActiveAbsenceDialog({
+  onClose, staffId, initialStudentId, initialSessionId, allowPastSessions = false,
+}: Omit<LogAbsenceDialogProps, 'isOpen'>) {
+  const [step, setStep] = useState<Step>(initialSessionId ? 'decisions' : 'sessions');
+  const [studentOverride, setStudentOverride] = useState<Tables<'students'> | null>();
+  const [search, setSearch] = useState('');
+  const [studentPickerOpen, setStudentPickerOpen] = useState(false);
+  const [sessionPickerOpen, setSessionPickerOpen] = useState(false);
+  const [selectedIds, setSelectedIds] = useState(new Set(initialSessionId ? [initialSessionId] : []));
+  const [draft, setDraft] = useState<Record<string, AbsenceDraft>>({});
+  const [notice, setNotice] = useState<Notice>('unspecified');
+  const [error, setError] = useState('');
+  const [undoOpen, setUndoOpen] = useState(false);
+  const [saved, setSaved] = useState<{
+    sessions: StudentSession[];
+    decisions: AbsenceDecision[];
+    replacements: Map<string, RescheduleSession>;
+    status?: AbsenceBillingStatus;
+    warning?: string;
+    cleared?: boolean;
+    attendedSessionIds: ReadonlySet<string>;
+  }>();
+  const submission = useRef(false);
+  const [submitting, setSubmitting] = useState(false);
+  const mutation = useLogAbsences();
+  const initialStudent = useInitialStudentForAbsence(initialStudentId ?? undefined, !!initialStudentId);
+  const student = studentOverride === undefined ? initialStudent.data : studentOverride;
+  const studentId = student?.id ?? (studentOverride === undefined ? initialStudentId : null) ?? '';
+  const students = useStudentsSearchForAbsence({ search, pageSize: 20 });
+  const future = useStudentFutureSessions(studentId || null, null, allowPastSessions);
+  const missing = useMissingStudentSession(
+    studentId || undefined, initialSessionId ?? undefined, future.data, !!initialSessionId,
+  );
+  const sessions = [...(future.data ?? []), ...(missing.data ? [missing.data] : [])];
+  const chosen = sessions.filter(({ id }) => selectedIds.has(id));
+  const choices = Object.fromEntries(chosen.map((session) => [session.id, draft[session.id] ?? draftForSession(session)]));
+  const allTargets = chosen.flatMap((session) => choices[session.id].target?.id ?? []);
+  const evidence = useAbsenceFinancialEvidence(chosen.flatMap((session) =>
+    session.replacementAssignmentId ? [session.sessionsStudentsId, session.replacementAssignmentId] : [session.sessionsStudentsId],
+  ));
+  const attendance = useSessionsWithDetails({
+    studentId,
+    includeInactive: true,
+    matchingIds: [...new Set(chosen.flatMap((session) =>
+      session.replacement ? [session.id, session.replacement.id] : [session.id],
+    ))],
+  }, { enabled: !!studentId && chosen.length > 0 && (step === 'review' || undoOpen) });
+  const reviewReady = evidence.isSuccess && attendance.isSuccess;
+  const recommendation = recommendedTreatment(notice);
+  const steps = initialSessionId ? sessionSteps : allSteps;
+  const stepIndex = steps.indexOf(step);
+  const affectedSessions = saved?.sessions ?? chosen;
+  const editing = affectedSessions.length === 1 && affectedSessions[0].plannedAbsence;
+  const title = editing ? 'Manage absence' : 'Log absence';
+  const invalidTargets = new Set(allTargets).size !== allTargets.length;
+  const isPending = submitting || mutation.isPending;
 
-  const { data: studentResults, isLoading: loadingStudents } = useStudentsSearchForAbsence({
-    search: searchQuery,
-    page,
-    pageSize,
+  const policyOverride = (decision: AbsenceDraft) =>
+    decision.replacement === 'none' && !!recommendation && !!decision.treatment && decision.treatment !== recommendation;
+  const needsReason = (session: StudentSession, decision: AbsenceDraft) =>
+    policyOverride(decision) || (!!decision.treatment && !!session.plannedAbsence && decision.treatment !== session.originalBillingTreatment);
+  const complete = chosen.length > 0 && chosen.length === selectedIds.size && !invalidTargets
+    && chosen.every((session) => {
+      const value = choices[session.id];
+      return value.treatment && (value.replacement === 'none' || value.target) &&
+        (!needsReason(session, value) || value.reason.trim());
+    });
+  const canAdvance = step === 'sessions' ? !!studentId && chosen.length > 0 :
+    complete && (step !== 'review' || reviewReady);
+
+  function update(sessionId: string, value: AbsenceDraft) {
+    setDraft((current) => ({ ...current, [sessionId]: value }));
+  }
+
+  function applyPolicy() {
+    if (!recommendation) return;
+    setDraft((current) => ({
+      ...current,
+      ...Object.fromEntries(chosen.map((session) => [session.id, {
+        replacement: 'none', target: null, treatment: recommendation, reason: '',
+      } satisfies AbsenceDraft])),
+    }));
+  }
+
+  function toggleSession(id: string) {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function changeStudent(next: Tables<'students'> | null) {
+    if (next?.id !== studentId) {
+      setSelectedIds(new Set());
+      setDraft({});
+      setNotice('unspecified');
+    }
+    setStudentOverride(next);
+  }
+
+  async function submit(clear = false) {
+    if (submission.current || !studentId || (clear ? !reviewReady : !canAdvance)) return;
+    const operations: IndependentAbsenceOperation[] = [];
+    for (const session of chosen) {
+      const decision = choices[session.id];
+      const base = {
+        student_id: studentId,
+        original_sessions_students_id: session.sessionsStudentsId,
+        expected_updated_at: session.assignmentUpdatedAt,
+      };
+      if (clear) operations.push({ ...base, mode: 'clear' });
+      else if (decision.treatment) operations.push({
+        ...base,
+        mode: session.plannedAbsence ? 'edit' : 'log',
+        target_session_id: decision.target?.id ?? null,
+        billing_treatment: decision.treatment,
+        reason_note: decision.reason.trim() || undefined,
+        policy_override: policyOverride(decision),
+      });
+    }
+    if (!operations.length) return;
+    const category: AbsenceReasonCategory = notice === 'extended'
+      ? 'extended_absence' : notice === 'late' || editing ? 'admin_discretion' : 'approved_absence';
+    setError('');
+    submission.current = true;
+    setSubmitting(true);
+    try {
+      const response = await mutation.mutateAsync({ operations, staffId, reason: { category } });
+      if (!response.success) {
+        setError(response.error ?? 'The absence could not be saved.');
+        return;
+      }
+      setUndoOpen(false);
+      setSaved({
+        cleared: clear,
+        attendedSessionIds: new Set(Object.entries(attendance.data?.sessionStudents ?? {}).filter(([, attendees]) =>
+          attendees.some(({ id, actual_attended }) => id === studentId && actual_attended),
+        ).map(([id]) => id)),
+        sessions: chosen,
+        decisions: chosen.map((session) => ({
+          sessionId: session.id,
+          sessionsStudentsId: session.sessionsStudentsId,
+          action: choices[session.id].target ? 'reschedule' : choices[session.id].treatment === 'credit' ? 'credit' : null,
+          targetSessionId: choices[session.id].target?.id,
+          originalBillingTreatment: choices[session.id].treatment || undefined,
+        })),
+        replacements: new Map(chosen.flatMap((session) => {
+          const target = choices[session.id].target;
+          return target ? [[target.id, target] as const] : [];
+        })),
+        status: response.billing?.status,
+        warning: response.warning,
+      });
+      setStep('message');
+    } catch {
+      setError('The absence could not be saved. Try again.');
+    } finally {
+      submission.current = false;
+      setSubmitting(false);
+    }
+  }
+
+  function advance() {
+    if (!canAdvance || isPending) return;
+    if (step === 'review') void submit();
+    else {
+      setSessionPickerOpen(false);
+      setStudentPickerOpen(false);
+      setStep(steps[stepIndex + 1]);
+    }
+  }
+  useDialogHotkeys({
+    isOpen: step !== 'message' && !undoOpen,
+    onPrimaryAction: advance,
+    isActionDisabled: !canAdvance || isPending || studentPickerOpen || sessionPickerOpen,
   });
 
-  // Reset page when search query changes
-  useEffect(() => {
-    setPage(0);
-  }, [searchQuery]);
-
-  // Get student's sessions - fetch all future sessions (no limit)
-  const { data: futureSessions, isLoading: loadingSessions } = useStudentFutureSessions(
-    selectedStudent?.id || initialStudentId || null,
-    null, // null = fetch all future sessions with no limit
-    allowPastSessions,
-    4, // weeks back when allowing past sessions
-  );
-
-  const { data: missingSessionData } = useMissingStudentSession(
-    initialStudentId ?? undefined,
-    initialSessionId ?? undefined,
-    futureSessions ?? undefined,
-    isOpen,
-  );
-  const missingSession = missingSessionData ?? null;
-
-  // Combine futureSessions with missingSession
-  const allSessions = useMemo(() => {
-    if (!futureSessions) return missingSession ? [missingSession] : [];
-    if (!missingSession) return futureSessions;
-    // Check if missingSession is already in futureSessions
-    if (futureSessions.some((s) => s.id === missingSession.id)) {
-      return futureSessions;
-    }
-    return [...futureSessions, missingSession];
-  }, [futureSessions, missingSession]);
-
-  // Log absences mutation
-  const logAbsencesMutation = useLogAbsences();
-
-  const { data: initialStudentData } = useInitialStudentForAbsence(
-    initialStudentId ?? undefined,
-    isOpen && !!initialStudentId && !selectedStudent && !hasInitialized,
-  );
-
-  useEffect(() => {
-    if (initialStudentData && !hasInitialized) {
-      setSelectedStudent(initialStudentData);
-      if (initialSessionId) {
-        setSelectedSessionIds(new Set([initialSessionId]));
-      }
-      setHasInitialized(true);
-    }
-  }, [initialStudentData, initialSessionId, hasInitialized]);
-
-  // Auto-advance to select-sessions when student is loaded and we have initial values
-  // This handles the case where dialog opens without initialStudentId but user selects a student
-  useEffect(() => {
-    if (isOpen && selectedStudent && !initialStudentId && step === 'select-student') {
-      // User manually selected a student, but don't auto-advance - they need to click Next
-      // This effect is kept for consistency but won't auto-advance
-    }
-  }, [isOpen, selectedStudent, initialStudentId, step]);
-
-  // Auto-advance to process-sessions when session is selected and both initial values are provided
-  useEffect(() => {
-    if (
-      isOpen &&
-      selectedStudent &&
-      initialSessionId &&
-      selectedSessionIds.has(initialSessionId) &&
-      step === 'select-sessions' &&
-      hasInitialized
-    ) {
-      // Auto-advance to process step since we have everything pre-filled
-      setStep('process-sessions');
-    }
-  }, [isOpen, selectedStudent, initialSessionId, selectedSessionIds, step, hasInitialized]);
-
-  // Reset state when dialog closes
-  useEffect(() => {
-    if (!isOpen) {
-      setStep('select-student');
-      setSelectedStudent(null);
-      setSelectedSessionIds(new Set());
-      setDecisions([]);
-      setCurrentSessionIndex(0);
-      setRescheduledSessionsMap(new Map());
-      setProcessedSessionsForMessage([]);
-      setSearchQuery('');
-      setPage(0);
-      setErrorMessage('');
-      setHasInitialized(false);
-      setReasonNote('');
-      setBillingWarning(undefined);
-      setBillingStatus(undefined);
-    }
-  }, [isOpen]);
-
-  // When dialog opens with initialStudentId, start at select-sessions step
-  useEffect(() => {
-    if (isOpen && initialStudentId && step === 'select-student') {
-      setStep('select-sessions');
-    }
-  }, [isOpen, initialStudentId, step]);
-
-  const selectedSessionsArray = useMemo(() => {
-    if (!allSessions || allSessions.length === 0) {
-      return [];
-    }
-    return allSessions.filter((s) => selectedSessionIds.has(s.id));
-  }, [allSessions, selectedSessionIds]);
-
-  const handleStudentSelect = (student: Tables<'students'>) => {
-    setSelectedStudent(student);
-    // Don't auto-advance - user must click Next button
-  };
-
-  const handleToggleSession = (sessionId: string) => {
-    const newSet = new Set(selectedSessionIds);
-    if (newSet.has(sessionId)) {
-      newSet.delete(sessionId);
-    } else {
-      newSet.add(sessionId);
-    }
-    setSelectedSessionIds(newSet);
-  };
-
-  const handleProceedToProcess = () => {
-    if (selectedSessionIds.size === 0) {
-      alert('Please select at least one session');
-      return;
-    }
-    setStep('process-sessions');
-  };
-
-  const handleBulkDecisionsChange = (
-    bulkDecisions: Array<{
-      sessionId: string;
-      action: AbsenceAction;
-      targetSessionId?: string;
-      targetSession?: RescheduleSession;
-    }>,
-  ) => {
-    if (!selectedStudent || submissionInProgress.current) return;
-
-    const newRescheduledMap = new Map<string, RescheduleSession>();
-
-    const newDecisions: AbsenceDecision[] = bulkDecisions.map((bulkDecision) => {
-      const session = selectedSessionsArray.find((s) => s.id === bulkDecision.sessionId);
-      if (!session) {
-        throw new Error(`Session ${bulkDecision.sessionId} not found`);
-      }
-
-      if (bulkDecision.action === 'reschedule' && bulkDecision.targetSession && bulkDecision.targetSessionId) {
-        newRescheduledMap.set(bulkDecision.targetSessionId, bulkDecision.targetSession);
-      }
-
-      return {
-        sessionId: session.id,
-        sessionsStudentsId: session.sessionsStudentsId,
-        action: bulkDecision.action,
-        targetSessionId: bulkDecision.targetSessionId,
-      };
-    });
-
-    setRescheduledSessionsMap(newRescheduledMap);
-    setDecisions(newDecisions);
-  };
-
-  const handleConfirmAndSubmit = () => {
-    if (!selectedStudent) return;
-
-    // Check if all decisions are complete
-    const allComplete = decisions.every((d) => {
-      if (!d.action) return false;
-      if (d.action === 'reschedule' && !d.targetSessionId) return false;
-      return true;
-    });
-
-    if (!allComplete || decisions.length === 0) return;
-
-    // Submit the decisions
-    handleFinalConfirm(decisions);
-  };
-
-  const handleFinalConfirm = async (decisionsToSubmit: AbsenceDecision[]) => {
-    if (!selectedStudent || submissionInProgress.current) return;
-    submissionInProgress.current = true;
-    setIsSubmitting(true);
-
-    // Snapshot sessions before mutation - query invalidation removes processed sessions from API
-    const sessionsSnapshot = [...selectedSessionsArray];
-
-    // Convert decisions to operations
-    const operations: AbsenceOperation[] = decisionsToSubmit.map((decision) => ({
-      student_id: selectedStudent.id,
-      original_sessions_students_id: decision.sessionsStudentsId,
-      action: decision.action!,
-      target_session_id: decision.targetSessionId,
-    }));
-
-    try {
-      // Submit to API
-      const result = await logAbsencesMutation.mutateAsync({
-        operations,
-        staffId,
-        reason: {
-          category: 'approved_absence',
-          note: reasonNote.trim() || undefined,
-        },
-      });
-
-      if (result.success) {
-        setBillingWarning(result.warning);
-        setBillingStatus(result.billing?.status);
-        setProcessedSessionsForMessage(sessionsSnapshot);
-        setStep('message');
-      } else {
-        setErrorMessage(result.error || 'Unknown error occurred');
-        setStep('error');
-      }
-    } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : 'An unexpected error occurred');
-      setStep('error');
-    } finally {
-      submissionInProgress.current = false;
-      setIsSubmitting(false);
-    }
-  };
-
-  const renderStepContent = () => {
-    switch (step) {
-      case 'select-student':
-        return (
-          <div className="flex flex-col h-full">
-            <div className="relative mb-4">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                type="text"
-                placeholder="Search students by name..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="pl-10"
-              />
-            </div>
-
-            {loadingStudents ? (
-              <div className="py-8 text-center text-muted-foreground">Loading students...</div>
-            ) : studentResults && studentResults.students && studentResults.students.length > 0 ? (
-              <div className="flex-1 overflow-y-auto space-y-2 min-h-0">
-                {studentResults.students.map((student) => (
-                  <StudentCard
-                    key={student.id}
-                    student={student}
-                    subjects={[]}
-                    showSubjects={false}
-                    showActions={false}
-                    isSelecting={true}
-                    isSelected={selectedStudent?.id === student.id}
-                    onClick={() => handleStudentSelect(student)}
-                  />
-                ))}
-                {/* Pagination controls */}
-                {studentResults && studentResults.total > pageSize && (
-                  <div className="flex items-center justify-between pt-4 border-t mt-4">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setPage((p) => Math.max(0, p - 1))}
-                      disabled={page === 0}
-                    >
-                      Previous
-                    </Button>
-                    <span className="text-sm text-muted-foreground">
-                      Page {page + 1} of {Math.ceil(studentResults.total / pageSize)}
-                    </span>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setPage((p) => p + 1)}
-                      disabled={(page + 1) * pageSize >= studentResults.total}
-                    >
-                      Next
-                    </Button>
-                  </div>
-                )}
-              </div>
-            ) : searchQuery.trim() ? (
-              <div className="py-8 text-center text-muted-foreground">No students found</div>
-            ) : (
-              <div className="py-8 text-center text-muted-foreground">Loading students...</div>
-            )}
-          </div>
-        );
-
-      case 'select-sessions':
-        // Use selectedStudent if available, otherwise fall back to initialStudentData
-        const displayStudent = selectedStudent || initialStudentData;
-        return (
-          <div className="flex flex-col h-full">
-            {/* Sticky Header */}
-            {displayStudent && (
-              <div className="sticky top-0 bg-background z-10 pb-4 border-b mb-4">
-                <StudentCard student={displayStudent} subjects={[]} showSubjects={false} showActions={false} />
-                <div className="flex items-center justify-between mt-4">
-                  <h4 className="font-semibold">Select Sessions to Log Absence</h4>
-                  <div className="text-sm text-muted-foreground">{selectedSessionIds.size} selected</div>
-                </div>
-              </div>
-            )}
-
-            {/* Scrollable Content */}
-            <div className="flex-1 overflow-y-auto space-y-4">
-              <AbsenceSessionSelector
-                sessions={allSessions || []}
-                selectedSessionIds={selectedSessionIds}
-                onToggleSession={handleToggleSession}
-                isLoading={loadingSessions && !missingSession}
-              />
-            </div>
-          </div>
-        );
-
-      case 'process-sessions':
-        return (
-          <div className="flex flex-col h-full">
-            {/* Sticky Header */}
-            {selectedStudent && (
-              <div className="sticky top-0 bg-background z-10 pb-4 border-b mb-4">
-                <StudentCard student={selectedStudent} subjects={[]} showSubjects={false} showActions={false} />
-                <div className="text-sm text-muted-foreground mt-2">
-                  Select action for {selectedSessionsArray.length} session
-                  {selectedSessionsArray.length !== 1 ? 's' : ''}
-                </div>
-                <div className="space-y-2 mt-4">
-                  <Label htmlFor="absence-note">Internal note (optional)</Label>
-                  <Textarea
-                    id="absence-note"
-                    value={reasonNote}
-                    onChange={(event) => setReasonNote(event.target.value)}
-                    placeholder="Add context for the audit history"
-                  />
-                </div>
-              </div>
-            )}
-
-            {/* Scrollable Content */}
-            <div className="flex-1 overflow-y-auto">
-              <AbsenceBulkActionSelector
-                sessions={selectedSessionsArray}
-                studentId={selectedStudent!.id}
-                onDecisionsChange={handleBulkDecisionsChange}
-                onBack={() => {
-                  setDecisions([]);
-                  setRescheduledSessionsMap(new Map());
-                  setStep('select-sessions');
-                }}
-                onConfirm={() => {
-                  // Decisions are already updated via onDecisionsChange
-                  // This will trigger handleBulkDecisionsChange which submits
-                }}
-                canProceed={decisions.every((d) => {
-                  if (!d.action) return false;
-                  if (d.action === 'reschedule' && !d.targetSessionId) return false;
-                  return true;
-                })}
-                excludeSessionIds={decisions
-                  .filter((d) => d.action === 'reschedule' && d.targetSessionId)
-                  .map((d) => d.targetSessionId!)} // Exclude already selected reschedule targets
-              />
-            </div>
-          </div>
-        );
-
-      case 'message':
-        return (
-          <AbsenceMessageScreen
-            selectedStudent={selectedStudent}
-            decisions={decisions}
-            selectedSessionsArray={processedSessionsForMessage}
-            rescheduledSessionsMap={rescheduledSessionsMap}
-            billingWarning={billingWarning}
-            billingStatus={billingStatus}
-          />
-        );
-
-      case 'error':
-        return (
-          <div className="py-12 text-center space-y-4">
-            <div className="h-16 w-16 rounded-full bg-red-100 dark:bg-red-900/20 mx-auto flex items-center justify-center">
-              <svg
-                className="h-8 w-8 text-red-600 dark:text-red-400"
-                fill="none"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth="2"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-              >
-                <path d="M6 18L18 6M6 6l12 12"></path>
-              </svg>
-            </div>
-            <div className="text-lg font-semibold">Error Logging Absences</div>
-            <div className="text-sm text-muted-foreground max-w-md mx-auto">{errorMessage}</div>
-          </div>
-        );
-
-      default:
-        return null;
-    }
-  };
-
-  const getStepTitle = () => {
-    switch (step) {
-      case 'select-student':
-        return 'Select Student';
-      case 'select-sessions':
-        return 'Select Sessions';
-      case 'process-sessions':
-        return 'Process Absences';
-      case 'message':
-        return 'Send Message';
-      default:
-        return 'Log Absence';
-    }
-  };
-
-  const getStepDescription = () => {
-    switch (step) {
-      case 'select-student':
-        return 'Search and select the student to log absences for';
-      case 'select-sessions':
-        return 'Select which future sessions the student will be absent from';
-      case 'process-sessions':
-        return 'Choose whether to reschedule or credit each session';
-      case 'message':
-        return 'Notify the student/parent about the processed absences';
-      default:
-        return '';
-    }
-  };
-
-  const renderFooter = () => {
-    switch (step) {
-      case 'select-student':
-        return (
-          <div className="flex w-full justify-between">
-            <div />
-            <Button
-              onClick={() => {
-                if (selectedStudent) {
-                  setStep('select-sessions');
-                }
-              }}
-              disabled={!selectedStudent}
-            >
-              Next
-              <ChevronRight className="h-4 w-4 ml-2" />
-            </Button>
-          </div>
-        );
-      case 'select-sessions':
-        return (
-          <div className="flex w-full justify-between">
-            <Button
-              variant="outline"
-              onClick={() => {
-                setDecisions([]);
-                setRescheduledSessionsMap(new Map());
-                setCurrentSessionIndex(0);
-                setStep('select-student');
-              }}
-            >
-              <ChevronLeft className="h-4 w-4 mr-2" />
-              Previous
-            </Button>
-            <Button onClick={handleProceedToProcess} disabled={selectedSessionIds.size === 0}>
-              Next
-              <ChevronRight className="h-4 w-4 ml-2" />
-            </Button>
-          </div>
-        );
-      case 'process-sessions':
-        return (
-          <div className="flex w-full justify-between">
-            <Button
-              variant="outline"
-              disabled={isSubmitting}
-              onClick={() => {
-                setDecisions([]);
-                setRescheduledSessionsMap(new Map());
-                setStep('select-sessions');
-              }}
-            >
-              <ChevronLeft className="h-4 w-4 mr-2" />
-              Previous
-            </Button>
-            <Button
-              onClick={handleConfirmAndSubmit}
-              disabled={
-                isSubmitting || !decisions.every((d) => {
-                  if (!d.action) return false;
-                  if (d.action === 'reschedule' && !d.targetSessionId) return false;
-                  return true;
-                }) || decisions.length === 0
-              }
-            >
-              {isSubmitting ? 'Processing absences...' : 'Confirm All Actions'}
-              {isSubmitting ? <Loader2 className="h-4 w-4 ml-2 animate-spin" aria-hidden="true" /> : <ChevronRight className="h-4 w-4 ml-2" />}
-            </Button>
-          </div>
-        );
-      case 'message':
-        return (
-          <div className="flex w-full justify-end">
-            <Button onClick={onClose}>Done</Button>
-          </div>
-        );
-      case 'error':
-        return (
-          <div className="flex w-full justify-between">
-            <Button variant="outline" onClick={() => setStep('process-sessions')}>
-              <ChevronLeft className="h-4 w-4 mr-2" />
-              Go Back
-            </Button>
-            <Button onClick={onClose}>Close</Button>
-          </div>
-        );
-      default:
-        return null;
-    }
-  };
-
   return (
-    <AdminDialogShell
-      fillHeight
-      closeDisabled={isSubmitting}
-      open={isOpen}
-      onClose={() => { if (!submissionInProgress.current) onClose(); }}
-      title={getStepTitle()}
-      subtitle={getStepDescription()}
-      contentClassName="md:max-w-4xl"
-      bodyClassName="min-h-0"
-      footer={renderFooter()}
-    >
-      {isSubmitting && (
-        <div role="status" className="mb-4 flex items-center gap-2 rounded-md border bg-muted/50 p-3 text-sm">
-          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-          Saving absences and applying billing changes. This may take a few seconds.
-        </div>
-      )}
-      <fieldset disabled={isSubmitting} aria-busy={isSubmitting} className="contents">
-        {renderStepContent()}
-      </fieldset>
-    </AdminDialogShell>
+    <>
+      <AdminDialogShell
+        open
+        onClose={onClose}
+        closeDisabled={isPending}
+        title={title}
+        subtitle={`Step ${stepIndex + 1} of ${steps.length}: ${saved?.cleared ? 'Absence cleared' : labels[step]}`}
+        fillHeight
+        contentClassName="md:max-w-4xl"
+        bodyClassName="min-h-0 space-y-5"
+        headerExtra={
+          <div className="flex items-center gap-2 px-6 pb-4" aria-hidden>
+            {steps.map((item, index) => (
+              <div key={item} className={cn('h-2 flex-1 rounded-full', index < stepIndex ? 'bg-primary' : index === stepIndex ? 'bg-primary/50' : 'bg-muted')} />
+            ))}
+          </div>
+        }
+        footer={step === 'message' ? <Button onClick={onClose}>Done</Button> : (
+          <div className="flex w-full flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {stepIndex > 0 && <Button variant="outline" disabled={isPending} onClick={() => setStep(steps[stepIndex - 1])}><ChevronLeft className="mr-2 size-4" />Back</Button>}
+              {editing && step === 'decisions' && <Button variant="ghost" disabled={isPending} onClick={() => setUndoOpen(true)}>Undo log absence</Button>}
+            </div>
+            <Button disabled={!canAdvance || isPending} onClick={advance}>
+              {isPending ? 'Saving…' : step === 'review'
+                ? editing ? 'Save changes' : chosen.length === 1 ? 'Save absence' : `Save ${chosen.length} absences`
+                : <>Next<ChevronRight className="ml-2 size-4" /></>}
+            </Button>
+          </div>
+        )}
+      >
+        {error && <p role="alert" className="rounded-md border border-destructive/30 p-3 text-sm text-destructive">{error}</p>}
+        {step === 'sessions' && (
+          <section className="space-y-5" aria-label="Select student and sessions">
+            <div className="space-y-1.5">
+              <p className="text-sm font-medium">Student</p>
+              <SearchableSelect
+                items={students.data?.students ?? []}
+                value={student ?? null}
+                getItemId={(item) => item.id}
+                getItemLabel={(item) => `${item.first_name} ${item.last_name}`.trim()}
+                onValueChange={changeStudent}
+                onSearchChange={setSearch}
+                open={studentPickerOpen}
+                onOpenChange={setStudentPickerOpen}
+                ariaLabel="Student"
+                emptyMessage={students.isFetching ? 'Searching…' : 'No students found'}
+                placeholder="Select a student"
+                allowClear
+                clearLabel="Clear student"
+                fullWidth
+              />
+              {students.isError && <p role="alert" className="text-sm text-destructive">Students could not be loaded.</p>}
+            </div>
+            <div className="space-y-1.5">
+              <p className="text-sm font-medium">Missed sessions</p>
+              <SessionSelect
+                items={sessions}
+                value={null}
+                onValueChange={() => {}}
+                getItemId={(session) => session.id}
+                getItemLabel={absenceSessionLabel}
+                selectedIds={selectedIds}
+                onToggle={(session) => toggleSession(session.id)}
+                ariaLabel="Select missed sessions"
+                placeholder="Select missed sessions"
+                triggerClassName="w-full"
+                disabled={!studentId}
+                loading={!!studentId && future.isLoading}
+                open={sessionPickerOpen}
+                onOpenChange={setSessionPickerOpen}
+                footer={<Button variant="outline" size="sm" onClick={() => setSessionPickerOpen(false)}>Done</Button>}
+              />
+              {future.isError && <p role="alert" className="text-sm text-destructive">Sessions could not be loaded.</p>}
+            </div>
+            {chosen.length > 0 && (
+              <ul className="divide-y rounded-md border text-sm" aria-label="Selected sessions">
+                {chosen.map((session) => (
+                  <li className="flex items-center justify-between gap-2 px-3 py-2" key={session.id}>
+                    <span>{absenceSessionLabel(session)}{session.start_at && ` · ${formatDateTime(session.start_at)}`}</span>
+                    <Button size="sm" variant="ghost" onClick={() => toggleSession(session.id)}>Remove</Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+        {step === 'decisions' && (
+          <>
+            {!!initialSessionId && !chosen.length && (
+              <p role="status" className="text-sm text-muted-foreground">
+                {future.isLoading || missing.isLoading ? 'Loading the original session…' : 'The original session could not be loaded.'}
+              </p>
+            )}
+            {chosen.length > 0 && (
+              <div className="space-y-1.5">
+                <label htmlFor="absence-notice" className="text-sm font-medium">Notice and policy</label>
+                <Select value={notice} onValueChange={(value: Notice) => {
+                  setNotice(value);
+                  if (chosen.length !== 1) return;
+                  const session = chosen[0];
+                  const decision = choices[session.id];
+                  if (decision.replacement === 'none' && !decision.treatment) {
+                    update(session.id, { ...decision, treatment: recommendedTreatment(value) });
+                  }
+                }}>
+                  <SelectTrigger id="absence-notice"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="unspecified">Select a notice outcome</SelectItem>
+                    <SelectItem value="extended">Extended absence · replacement impractical</SelectItem>
+                    <SelectItem value="late">Late notice · no accepted exception</SelectItem>
+                    <SelectItem value="declined">Eligible notice · replacement declined after reattempt</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+            {recommendation && !editing && chosen.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/30 p-3 text-sm">
+                <span>Suggested policy outcome · No replacement, {recommendation === 'charge' ? 'keep' : 'waive'} original charge</span>
+                <Button size="sm" variant="outline" onClick={applyPolicy}>Apply to {chosen.length} {chosen.length === 1 ? 'session' : 'sessions'}</Button>
+              </div>
+            )}
+            {chosen.map((session) => (
+              <AbsenceDecisionCard key={session.sessionsStudentsId} session={session} studentId={studentId}
+                value={choices[session.id]} recommended={recommendation}
+                usedTargets={new Set(chosen.flatMap((row) => row.id === session.id ? [] : choices[row.id].target?.id ?? []))}
+                requiresReason={needsReason(session, choices[session.id])}
+                evidence={evidence.data?.[session.sessionsStudentsId]}
+                onChange={(value) => update(session.id, value)} />
+            ))}
+          </>
+        )}
+        {step === 'review' && (
+          evidence.isError || attendance.isError ? <p role="alert" className="text-sm text-destructive">Attendance or invoice details could not be loaded. <Button variant="link" onClick={() => void Promise.all([evidence.refetch(), attendance.refetch()])}>Try again</Button></p> :
+          evidence.data && attendance.data ? <AbsenceReview sessions={chosen} studentId={studentId} studentName={student ? `${student.first_name} ${student.last_name}`.trim() : 'Student'}
+            decisions={choices} evidence={evidence.data} attendance={attendance.data.sessionStudents} /> :
+          <p role="status" className="text-sm text-muted-foreground">Loading attendance and invoice effects…</p>
+        )}
+        {step === 'message' && saved && (
+          <>
+            <section className="space-y-2" aria-label="Recorded invoice effects">
+              <h3 className="font-semibold">Recorded invoice effects</h3>
+              {saved.sessions.map((session) => {
+                const targetId = saved.decisions.find(({ sessionId }) => sessionId === session.id)?.targetSessionId;
+                const target = !saved.cleared && targetId ? saved.replacements.get(targetId) : undefined;
+                return <div key={session.id} className="space-y-1 rounded-md border p-3 text-sm">
+                  <p>{absenceSessionLabel(session)}</p>
+                  <AbsenceInvoiceEffect assignmentId={session.sessionsStudentsId} cleared={saved.cleared}
+                    attended={saved.attendedSessionIds.has(session.id)} />
+                  {target && <div className="space-y-1 border-t pt-2">
+                    <p>Replacement · {absenceSessionLabel(target)}</p>
+                    {target.type === 'HOMEWORK_HELP' ? <p className="text-xs text-muted-foreground">Free Homework Help</p> :
+                      <RecordedReplacementEffect originalAssignmentId={session.sessionsStudentsId} />}
+                  </div>}
+                  {session.replacement && session.replacementAssignmentId && (saved.cleared || session.replacement.id !== targetId) && (
+                    <div className="space-y-1 border-t pt-2">
+                      <p>Previous replacement · {absenceSessionLabel(session.replacement)}</p>
+                      <AbsenceInvoiceEffect assignmentId={session.replacementAssignmentId} previousReplacement
+                        attended={saved.attendedSessionIds.has(session.replacement.id)} />
+                    </div>
+                  )}
+                </div>;
+              })}
+            </section>
+            {!saved.cleared && <AbsenceMessageScreen selectedStudent={student ?? null} decisions={saved.decisions} selectedSessionsArray={saved.sessions}
+              rescheduledSessionsMap={saved.replacements} billingWarning={saved.warning} billingStatus={saved.status} />}
+          </>
+        )}
+      </AdminDialogShell>
+      <AlertDialog open={undoOpen} onOpenChange={setUndoOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Undo log absence?</AlertDialogTitle>
+            <AlertDialogDescription>The original session will return to scheduled attendance and normal billing. Any replacement and required billing changes will be handled after confirmation.</AlertDialogDescription>
+          </AlertDialogHeader>
+          {undoOpen && chosen.map((session) => {
+            if (!evidence.data || !attendance.data) return <p key={session.id} className="text-sm text-muted-foreground">
+              {evidence.isError || attendance.isError ? 'Attendance or invoice details could not be loaded.' : 'Loading attendance and invoice effects…'}
+            </p>;
+            const attendee = findAbsenceAttendance(attendance.data.sessionStudents, session.id, studentId);
+            return <div key={session.id} className="space-y-2 text-sm">
+              <p>{describeAbsenceInvoice('charge', evidence.data[session.sessionsStudentsId],
+                !!session.billing_type && !attendee?.was_trial && !attendee?.actual_was_trial,
+                attendee?.actual_attended === true)}</p>
+              <PreviousReplacementEffect session={session} evidence={evidence.data} attendance={attendance.data.sessionStudents} studentId={studentId} />
+            </div>;
+          })}
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction disabled={!reviewReady} onClick={() => void submit(true)}>Undo log absence</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   );
+}
+
+function RecordedReplacementEffect({ originalAssignmentId }: { originalAssignmentId: string }) {
+  const query = useAbsenceFinancialEvidence([originalAssignmentId]);
+  const replacementId = query.data?.[originalAssignmentId]?.replacementAssignmentId;
+  if (query.isError) return <span className="text-xs text-muted-foreground">Replacement invoice effect unavailable</span>;
+  if (!replacementId) return <span className="text-xs text-muted-foreground">Loading replacement invoice effect…</span>;
+  return <AbsenceInvoiceEffect assignmentId={replacementId} attended={false} replacement />;
 }

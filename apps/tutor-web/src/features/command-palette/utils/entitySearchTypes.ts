@@ -19,36 +19,22 @@ export function getEntitySearchTypes(
   allFilterTypes: FilterType[],
   search = '',
 ): (keyof typeof entityTypes)[] {
-  let types: (keyof typeof entityTypes)[];
+  if (selectedFilters.length >= allFilterTypes.length) return ALL_ENTITY_SEARCH_TYPES;
 
-  if (selectedFilters.length >= allFilterTypes.length) {
-    types = ALL_ENTITY_SEARCH_TYPES;
-  } else {
-    const selectedEntityTypes = selectedFilters
-      .map((filter) => FILTER_TO_ENTITY_TYPE[filter])
-      .filter((type): type is keyof typeof entityTypes => type !== undefined);
-
-    const allEntityFilterCount = allFilterTypes.filter((filter) => FILTER_TO_ENTITY_TYPE[filter]).length;
-    types =
-      selectedEntityTypes.length >= allEntityFilterCount ? ALL_ENTITY_SEARCH_TYPES : selectedEntityTypes;
-  }
-
-  if (parseSubjectQualifiedSearch(search).mode === 'qualified') {
-    types = [...new Set([...types, 'topics', 'files', 'flashcards'])];
-  }
-
-  return types;
+  return getEffectiveEntityFilters(selectedFilters, search).flatMap((filter) => {
+    const type = FILTER_TO_ENTITY_TYPE[filter];
+    return type ? [type] : [];
+  });
 }
 
 export function getEffectiveEntityFilters(
   selectedFilters: FilterType[],
   search: string,
 ): FilterType[] {
-  if (parseSubjectQualifiedSearch(search).mode !== 'qualified') {
-    return selectedFilters;
+  if (parseSubjectQualifiedSearch(search).mode === 'qualified') {
+    return [...new Set<FilterType>([...selectedFilters, 'topic', 'file', 'flashcards'])];
   }
-
-  return [...new Set([...selectedFilters, 'topic', 'file', 'flashcards'])] as FilterType[];
+  return selectedFilters.includes('file') ? [...selectedFilters, 'topic'] : selectedFilters;
 }
 
 export function shouldRunEntitySearch(

@@ -31,3 +31,9 @@ export function sessionTypeLabel(sessionType: string | null | undefined): string
   if (sessionType === 'HOMEWORK_HELP') return 'Homework help';
   return sessionType ?? 'Session';
 }
+
+export function formatSessionDate(value: string, timezone: string): string {
+  return new Intl.DateTimeFormat('en-AU', {
+    timeZone: timezone, weekday: 'short', day: 'numeric', month: 'short', year: 'numeric',
+  }).format(new Date(value));
+}

@@ -605,7 +605,7 @@ export default function StudentClientLayout({
     <OnboardingProvider>
       <OnboardingAutoStart />
       <MobileMenu isOpen={isMobileMenuOpen} onClose={closeMobileMenu} primaryItems={primaryItems} />
-      <div className={cn(
+      <div data-student-workspace className={cn(
         'flex h-[calc(100dvh-var(--navbar-height))] min-h-0 overflow-hidden bg-background md:gap-3 md:p-3 [--student-content-inset:0px]',
         collapsed ? 'md:[--student-content-inset:96px]' : 'md:[--student-content-inset:274px]',
       )}>

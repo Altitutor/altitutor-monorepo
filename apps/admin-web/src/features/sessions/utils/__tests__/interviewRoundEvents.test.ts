@@ -99,6 +99,11 @@ describe("interview round session filtering", () => {
     ).toHaveLength(0);
     expect(filterInterviewRoundEvents([round], {}, "missing")).toHaveLength(0);
   });
+  test("date boundaries filter interview rounds in the Sessions table", () => {
+    expect(filterInterviewRoundEvents([round], { to: ["2026-11-04"] })).toEqual([]);
+    expect(filterInterviewRoundEvents([round], { from: ["2026-11-06"] })).toEqual([]);
+    expect(filterInterviewRoundEvents([round], { from: ["2026-11-05"], to: ["2026-11-05"] })).toEqual([round]);
+  });
   test("round links stay in the admin portal", () => {
     expect(
       interviewRoundRoomUrl({ id: "round", phase: "waiting", startedAt: null }),

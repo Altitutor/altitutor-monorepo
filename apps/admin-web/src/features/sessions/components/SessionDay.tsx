@@ -20,11 +20,13 @@ export type SessionDayItem = {
 export function SessionDay({
   items,
   timezone,
+  venueTimezone,
   view = "chips",
   emptyMessage = "No sessions on this day",
 }: {
   items: readonly SessionDayItem[];
   timezone: string;
+  venueTimezone?: string;
   view?: "cards" | "chips";
   emptyMessage?: string;
 }) {
@@ -36,6 +38,9 @@ export function SessionDay({
     hour: "numeric",
     minute: "2-digit",
   });
+  const venueFormatter = venueTimezone && venueTimezone !== timezone
+    ? new Intl.DateTimeFormat("en-AU", { timeZone: venueTimezone, weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })
+    : null;
   const groups = new Map<string, SessionDayItem[]>();
   const chronological = items
     .map(item => ({ item, timestamp: item.startsAt?.includes("T") ? Date.parse(item.startsAt) : NaN }))
@@ -54,6 +59,8 @@ export function SessionDay({
           <ul className={cn(view === "cards" ? "space-y-1" : "flex flex-wrap gap-1")}>
             {group.map((item) => {
               const selected = Boolean(item.selected);
+              const venue = venueFormatter && item.startsAt && Number.isFinite(Date.parse(item.startsAt))
+                ? `Venue ${venueFormatter.format(new Date(item.startsAt))}` : null;
               const pillClassName = cn(
                 "inline-flex min-w-0 items-center gap-1 rounded-full border px-2.5 py-1 text-left text-xs",
                 selected && "border-foreground/30 bg-muted",
@@ -84,6 +91,7 @@ export function SessionDay({
                     isSelected={selected}
                     compact
                   />
+                  {venue ? <span className="block px-2 pb-1 text-xs text-muted-foreground">{venue}</span> : null}
                   {selected ? <Check className="absolute right-1 top-1 size-3" aria-hidden /> : null}
                 </div>
               ) : item.select ? (
@@ -94,7 +102,7 @@ export function SessionDay({
                   onClick={item.select}
                   className={cn(pillClassName, "hover:bg-muted disabled:opacity-50")}
                 >
-                  <span className="min-w-0 break-words">{item.label}</span>
+                  <span className="min-w-0 break-words">{item.label}{venue ? <span className="block text-muted-foreground">{venue}</span> : null}</span>
                   {selected ? <Check className="size-3 shrink-0" aria-hidden /> : null}
                 </button>
               ) : (

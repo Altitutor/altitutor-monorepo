@@ -148,6 +148,20 @@ describe("bridge connector contract", () => {
     expect(heartbeat.metrics.lastForwardedAt).toBe(1784274300000);
     expect(heartbeat.metrics).not.toHaveProperty("serverInfo");
   });
+
+  it("keeps a healthy provider heartbeat degraded while completion reporting is down", () => {
+    const heartbeat = normalizeHeartbeatStatus({
+      ...fixture.heartbeatRequest.status,
+      reportingHealthy: false,
+      persistenceHealthy: true,
+      pendingCompletionCount: 2,
+      oldestPendingCompletionAgeMs: 1500,
+      currentClaimAgeMs: 0,
+    });
+    expect(heartbeat.status).toBe("degraded");
+    expect(heartbeat.metrics.pendingCompletionCount).toBe(2);
+    expect(heartbeat.metrics.bluebubblesConnected).toBe(true);
+  });
 });
 
 describe("connector realtime session helpers", () => {

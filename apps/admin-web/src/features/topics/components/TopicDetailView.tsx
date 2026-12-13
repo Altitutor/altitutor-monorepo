@@ -45,6 +45,7 @@ import {
 import { useSubjects } from "@/features/subjects/hooks/useSubjectsQuery";
 import { TopicNode } from "@/features/topics/components/TopicsHierarchy";
 import { DraggableTopicsList } from "@/features/topics/components/DraggableTopicsList";
+import { WorkspaceTopicFiles } from "@/features/files-workspace/components/WorkspaceTopicFiles";
 import { TopicFilesList } from "@/features/topics/components/TopicFilesList";
 import { DraggableFilesList } from "@/features/topics/components/DraggableFilesList";
 import { AddTopicModal } from "@/features/topics/components/AddTopicModal";
@@ -550,7 +551,7 @@ export function TopicDetailView({
               <Separator className="my-4" />
 
               {/* Files Section */}
-              <div>
+              <div id="topic-files">
                 <div className="flex items-center justify-between mb-3">
                   <h3 className="text-lg font-semibold">Files</h3>
                   <Button
@@ -578,6 +579,7 @@ export function TopicDetailView({
                     }}
                   />
                 )}
+                <WorkspaceTopicFiles topicId={id} subjectId={topic.subject_id} />
               </div>
 
               <Separator className="my-4" />

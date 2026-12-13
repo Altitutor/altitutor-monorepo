@@ -1,10 +1,10 @@
 "use client";
 
-import type { ReactNode } from "react";
-import { DataTableToolbar } from "@altitutor/ui";
+import { DataTableToolbar, type ToolbarFilterEditor } from "@altitutor/ui";
 import {
   getViewSettings,
   type DataTableFilterDefinition,
+  type DisplaySettings,
   type QuickFilter,
 } from "@altitutor/shared";
 import {
@@ -66,6 +66,7 @@ export function ActivityFeedToolbar({
   timeBasis,
   onSortChange,
   displayContent,
+  countViewMatches,
   direction,
   className,
 }: {
@@ -77,7 +78,8 @@ export function ActivityFeedToolbar({
   kind?: "events" | "communication" | "messages";
   timeBasis?: CommunicationTimeSort;
   onSortChange?: (basis: CommunicationTimeSort, direction: "asc" | "desc") => void;
-  displayContent?: ReactNode;
+  displayContent?: ToolbarFilterEditor;
+  countViewMatches?: (settings: DisplaySettings) => number | null;
   direction: "asc" | "desc";
   className?: string;
 }) {
@@ -99,6 +101,7 @@ export function ActivityFeedToolbar({
       className={className}
       compact={kind !== "events"}
       viewTarget={target}
+      countViewMatches={countViewMatches}
       quickFilters={[...builtInViews, ...savedViews]}
       state={{
         search,

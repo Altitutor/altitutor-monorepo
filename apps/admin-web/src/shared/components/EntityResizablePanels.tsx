@@ -39,7 +39,7 @@ export function EntityResizablePanels({
     >
       {toggleInHeader ? (
         <>
-          {toggleTarget && createPortal(<EntityPropertiesToggle showDocked />, toggleTarget)}
+          {toggleTarget && createPortal(<EntityPropertiesToggle />, toggleTarget)}
           {main}
         </>
       ) : inDialog ? (
