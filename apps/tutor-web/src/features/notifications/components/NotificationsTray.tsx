@@ -59,7 +59,6 @@ function buildOptimisticNotification(optimistic: OptimisticGeneration): Notifica
 
 export function NotificationsTray() {
   const [isOpen, setIsOpen] = useState(false)
-  const [armedIds, setArmedIds] = useState<Set<string>>(new Set())
   const [optimistic, setOptimistic] = useState<OptimisticGeneration | null>(null)
   const { data: notifications = [], isLoading } = useNotifications()
   const { data: unreadCount = 0 } = useUnreadCount()
@@ -138,26 +137,9 @@ export function NotificationsTray() {
 
   const effectiveUnreadCount = unreadCount + (optimistic && !optimistic.error ? 1 : 0)
 
-  const handleOpenChange = (open: boolean) => {
-    setIsOpen(open)
-    if (!open) {
-      setArmedIds(new Set())
-    }
-  }
-
-  const handleArm = (notificationId: string) => {
-    setArmedIds((prev) => new Set(prev).add(notificationId))
-  }
-
-  const handleConfirmDismiss = (notification: Notification) => {
+  const handleDismiss = (notification: Notification) => {
     const notificationId = notification.id
     if (!notificationId) return
-
-    setArmedIds((prev) => {
-      const next = new Set(prev)
-      next.delete(notificationId)
-      return next
-    })
 
     if (notificationId.startsWith('optimistic-ucat-generation:')) {
       setOptimistic(null)
@@ -182,7 +164,7 @@ export function NotificationsTray() {
   return (
     <NotificationTray
       open={isOpen}
-      onOpenChange={handleOpenChange}
+      onOpenChange={setIsOpen}
       unreadCount={effectiveUnreadCount}
       isLoading={isLoading && displayNotifications.length === 0}
       isEmpty={displayNotifications.length === 0}
@@ -205,10 +187,11 @@ export function NotificationsTray() {
           <NotificationItem
             key={notification.id}
             notification={notification}
-            isArmed={armedIds.has(notification.id ?? '')}
             generationProgress={generationProgress}
-            onArm={() => notification.id && handleArm(notification.id)}
-            onConfirmDismiss={() => handleConfirmDismiss(notification)}
+            onDismiss={() => handleDismiss(notification)}
+            onMarkRead={notification.id && !notification.id.startsWith('optimistic-ucat-generation:')
+              ? () => handleOpenNotification(notification)
+              : undefined}
             onOpen={() => {
               handleOpenNotification(notification)
               const metadata = parseUcatGenerationNotificationMetadata(notification.metadata)

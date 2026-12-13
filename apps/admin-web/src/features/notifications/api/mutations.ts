@@ -9,10 +9,12 @@ import { notificationsKeys } from './queryKeys';
  */
 export function useMarkNotificationRead() {
   const queryClient = useQueryClient();
+  const { toast } = useToast();
 
   return useMutation({
     mutationFn: async ({ notificationId, staffId }: { notificationId: string; staffId: string }) =>
       notificationsApi.markNotificationRead(notificationId, staffId),
+    onError: () => toast({ title: 'Could not mark notification as read', description: 'Please try again.', variant: 'destructive' }),
     onSuccess: (_, { staffId }) => {
       if (queryClient.isMutating({ mutationKey: notificationsKeys.dismiss })) return;
       queryClient.invalidateQueries({ queryKey: notificationsKeys.notifications(staffId) });

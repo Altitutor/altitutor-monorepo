@@ -2,15 +2,9 @@
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, ChevronRight, ExternalLink, Loader2, X, type LucideIcon } from 'lucide-react';
-import { Button, Input, SearchFromDropdown } from '@altitutor/ui';
+import { ArrowLeft, ChevronRight, ExternalLink, Loader2, Search, type LucideIcon } from 'lucide-react';
+import { Button, Input } from '@altitutor/ui';
 import { focusCommandPaletteInput, type TutorSubjectSummary } from '@altitutor/shared';
-import { cn } from '@/shared/utils';
-import {
-  tutorBtnIconOutline,
-  tutorToolbarSearchContainerClassName,
-  tutorToolbarSearchInputClassName,
-} from '@/shared/lib/tutor-visual';
 import { getResourceTypeIcon } from '@/features/resources/lib/resource-type-icons';
 import { entityTypes } from '../config/commandPalette.config';
 import { getEffectiveEntityFilters } from '../utils/entitySearchTypes';
@@ -19,7 +13,7 @@ import { useCommandPaletteBrowse } from '../hooks/useCommandPaletteBrowse';
 import { useCommandPaletteSearch } from '../hooks/useCommandPaletteSearch';
 import { useCommandPaletteFiltering } from '../hooks/useCommandPaletteFiltering';
 import { useCommandPalettePages } from '../hooks/useCommandPalettePages';
-import { frameLabel, getEntityScope, resourceCategories, resourceScopeHref, type PaletteFrame } from '../model';
+import { frameLabel, getEntityScope, resourcesRoot, resourceScopeHref, type PaletteFrame } from '../model';
 import type { TutorCommandPaletteEntityResult } from '../types';
 import type { FilterType } from '../utils/filtering';
 import { PaletteItem } from './PaletteItem';
@@ -32,15 +26,7 @@ const ENTITY_TYPE_MAPPING = {
   class: 'classes',
 } satisfies Record<TutorCommandPaletteEntityResult['type'], string>;
 
-const FILTER_OPTIONS = [
-  { value: 'page', label: 'Pages' },
-  { value: 'subject', label: 'Subjects' },
-  { value: 'file', label: 'Files' },
-  { value: 'flashcards', label: 'Flashcards' },
-  { value: 'class', label: 'Classes' },
-] satisfies Array<{ value: FilterType; label: string }>;
-
-const ALL_FILTERS = FILTER_OPTIONS.map<FilterType>((option) => option.value);
+const ALL_FILTERS: FilterType[] = ['page', 'subject', 'file', 'flashcards', 'class'];
 
 interface PaletteRow {
   id: string;
@@ -67,14 +53,13 @@ export function CommandPalette({ isOpen, onClose, onEntitySelected }: CommandPal
   const [frames, setFrames] = useState<PaletteFrame[]>([]);
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState(0);
-  const [filters, setFilters] = useState<FilterType[]>(ALL_FILTERS);
   const current = frames.at(-1);
   const query = search.trim();
   const allPages = useCommandPalettePages();
   const globalSearch = useCommandPaletteSearch({
     search,
     enabled: isOpen && !current,
-    selectedFilters: filters,
+    selectedFilters: ALL_FILTERS,
     allFilterTypes: ALL_FILTERS,
   });
   const browse = useCommandPaletteBrowse(current, search, isOpen);
@@ -83,7 +68,7 @@ export function CommandPalette({ isOpen, onClose, onEntitySelected }: CommandPal
     pages: allPages,
     entityResults: globalSearch.results,
     searchQuery: search,
-    selectedFilters: getEffectiveEntityFilters(filters, search),
+    selectedFilters: getEffectiveEntityFilters(ALL_FILTERS, search),
     entityTypeMapping: ENTITY_TYPE_MAPPING,
     entityTypes,
   });
@@ -93,7 +78,6 @@ export function CommandPalette({ isOpen, onClose, onEntitySelected }: CommandPal
     setFrames([]);
     setSearch('');
     setSelected(0);
-    setFilters(ALL_FILTERS);
     const isMobileSheet = window.matchMedia('(max-width: 767px)').matches;
     focusCommandPaletteInput(inputRef.current, isMobileSheet ? { delaysMs: [350] } : undefined);
   }, [isOpen]);
@@ -115,7 +99,7 @@ export function CommandPalette({ isOpen, onClose, onEntitySelected }: CommandPal
     const scope = getEntityScope(result);
     const config = entityTypes[ENTITY_TYPE_MAPPING[result.type]];
     const { title, subtitle } = getEntityDisplayText(result);
-    const category = result.type === 'topic' || result.type === 'file' ? 'Files' : config.label;
+    const category = result.type === 'class' ? config.label : resourcesRoot.label;
     const subject = result.type === 'subject' ? result.data : result.type === 'class' ? undefined : result.data.subject;
 
     return {
@@ -128,8 +112,7 @@ export function CommandPalette({ isOpen, onClose, onEntitySelected }: CommandPal
       opensScope: Boolean(scope),
       select: () => {
         if (scope) {
-          const root = result.type === 'topic' ? resourceCategories[1] : resourceCategories[0];
-          enter([...(current ? frames : [root]), ...result.parents, scope]);
+          enter([...(current ? frames : [resourcesRoot]), ...result.parents, scope]);
         } else if (result.type === 'class') {
           onClose();
           onEntitySelected?.('class', result.id);
@@ -142,17 +125,17 @@ export function CommandPalette({ isOpen, onClose, onEntitySelected }: CommandPal
 
   const rows: PaletteRow[] = [];
   if (!current) {
-    for (const category of resourceCategories) {
-      if (!category.label.toLowerCase().includes(query.toLowerCase())) continue;
-      rows.push({
-        id: category.label,
-        title: category.label,
-        icon: entityTypes[category.label === 'Subjects' ? 'subjects' : 'files'].icon,
-        opensScope: true,
-        select: () => enter([category]),
-      });
-    }
     for (const item of displayItems) {
+      if (item.type === 'page' && item.id === 'resources') {
+        rows.unshift({
+          id: item.id,
+          title: item.title,
+          icon: item.icon,
+          opensScope: true,
+          select: () => enter([resourcesRoot]),
+        });
+        continue;
+      }
       rows.push(item.type === 'entity' ? entityRow(item.result) : {
         id: `page-${item.id}`,
         title: item.title,
@@ -199,7 +182,6 @@ export function CommandPalette({ isOpen, onClose, onEntitySelected }: CommandPal
       className="flex min-h-0 flex-1 flex-col"
       onKeyDown={(event) => {
         if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
-        // A portalled filter menu owns its own Escape handling.
         if (!event.currentTarget.contains(event.target as Node)) return;
         event.preventDefault();
         event.stopPropagation();
@@ -207,9 +189,14 @@ export function CommandPalette({ isOpen, onClose, onEntitySelected }: CommandPal
         else onClose();
       }}
     >
-      <div className="shrink-0 border-b px-3 py-3">
+      <div className="shrink-0 border-b px-3">
+        <div className="flex justify-end md:hidden [@media(any-pointer:coarse)]:flex">
+          <Button type="button" variant="ghost" className="min-h-11 touch-manipulation" onClick={onClose}>
+            Done
+          </Button>
+        </div>
         {current && (
-          <nav aria-label="Search scope" className="mb-2 flex flex-wrap items-center gap-1 text-xs">
+          <nav aria-label="Search scope" className="flex flex-wrap items-center gap-1 pt-2 text-xs">
             <button type="button" className="rounded px-1.5 py-1 text-muted-foreground hover:bg-muted" onClick={() => enter([])}>
               Search
             </button>
@@ -234,22 +221,8 @@ export function CommandPalette({ isOpen, onClose, onEntitySelected }: CommandPal
               <ArrowLeft className="h-4 w-4" />
             </Button>
           )}
-          <div className={cn('flex min-w-0 flex-1 items-center', tutorToolbarSearchContainerClassName)}>
-            {!current && (
-              <SearchFromDropdown
-                options={FILTER_OPTIONS}
-                value={filters}
-                onValueChange={(values) => {
-                  setFilters(values as FilterType[]);
-                  setSelected(0);
-                }}
-                menuLabel="Search in"
-                allSelectedLabel="All types"
-                partialSelectedSuffix="types"
-                menuContentClassName="z-[110]"
-                modal={false}
-              />
-            )}
+          <label className="flex min-w-0 flex-1 items-center gap-2 px-2">
+            {!current && <Search aria-hidden className="size-5 shrink-0 text-muted-foreground" />}
             <Input
               ref={inputRef}
               type="search"
@@ -272,18 +245,12 @@ export function CommandPalette({ isOpen, onClose, onEntitySelected }: CommandPal
                 resultsRef.current?.scrollTo?.(0, 0);
               }}
               onKeyDown={handleSearchKey}
-              className={cn(
-                'h-full min-w-0 flex-1 border-0 bg-transparent px-2 text-base shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 md:text-sm',
-                tutorToolbarSearchInputClassName,
-              )}
+              className="h-14 min-w-0 flex-1 border-0 bg-transparent px-0 text-base shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 md:text-sm [@media(any-pointer:coarse)]:text-base"
             />
             {activeSearch.isLoading && (
               <Loader2 aria-label="Searching" className="mr-2 h-4 w-4 shrink-0 animate-spin opacity-50" />
             )}
-          </div>
-          <Button type="button" variant="ghost" size="icon" onClick={onClose} className={tutorBtnIconOutline} aria-label="Close search">
-            <X className="h-4 w-4" />
-          </Button>
+          </label>
         </div>
       </div>
 
@@ -320,6 +287,15 @@ export function CommandPalette({ isOpen, onClose, onEntitySelected }: CommandPal
           </Button>
         )}
       </div>
+
+      {current?.type === 'category' && (
+        <div className="shrink-0 border-t p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+          <Button type="button" variant="ghost" className="min-h-11 w-full touch-manipulation justify-start gap-2" onClick={() => open('/resources')}>
+            <ExternalLink aria-hidden className="size-4" />
+            Open Resources
+          </Button>
+        </div>
+      )}
 
       <div className="hidden shrink-0 items-center justify-between border-t border-black/[0.06] px-4 py-2 text-xs text-muted-foreground dark:border-white/10 md:flex">
         <span>Navigate with ↑↓, select with Enter</span>

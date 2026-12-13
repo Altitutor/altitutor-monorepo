@@ -133,6 +133,7 @@ export function Navbar() {
               variant="outline"
               size="icon"
               onClick={toggleCommandPalette}
+              id="tutor-quick-navigator-trigger"
               className={cn(tutorBtnOutline, 'h-9 w-9')}
               aria-label="Open quick navigator"
               title="Quick navigator (Cmd+K / Ctrl+K)"

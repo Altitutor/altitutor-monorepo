@@ -6,13 +6,9 @@ import {
 import { getTutorResourceSubjectHref } from '@/features/resources/lib/helpers';
 import type { PaletteTopic, ResourceScope, TutorCommandPaletteEntityResult } from './types';
 
-export const resourceCategories = [
-  { type: 'category', label: 'Subjects' },
-  { type: 'category', label: 'Files' },
-] as const;
+export const resourcesRoot = { type: 'category', label: 'Resources' } as const;
 
-export type ResourceCategory = (typeof resourceCategories)[number];
-export type PaletteFrame = ResourceCategory | ResourceScope;
+export type PaletteFrame = typeof resourcesRoot | ResourceScope;
 
 export function topicLabel(topic: Omit<PaletteTopic, 'id'>): string {
   return [topic.code, topic.name].filter(Boolean).join(' ') || 'Topic';

@@ -1,4 +1,4 @@
-import { expect } from '@playwright/test';
+import { expect, test as base } from '@playwright/test';
 import { resourcePdfTest, signInForResource, expectResourcePages, captureRuntimeErrors, expectResourcePageZoom } from '../../../scripts/e2e/resource-pdf';
 
 const test = resourcePdfTest('TUTOR');
@@ -32,12 +32,13 @@ subtopicTest('a tutor searches and browses to a resource file', async ({ page, r
   await openPalette.click();
   const search = page.getByRole('combobox', { name: 'Search pages and resources' });
   await search.fill('Functions and Graphs');
-  await expect(page.getByRole('option', { name: /Files.*Functions and Graphs/ })).toBeVisible();
+  await expect(page.getByRole('option', { name: /Resources.*Functions and Graphs 12MATH$/ })).toBeVisible();
+  await expect(page.getByRole('option', { name: /Resources.*Functions and Graphs Flashcards/ })).toBeVisible();
   await search.fill('12MATH 1.1');
-  await expect(page.getByRole('option', { name: /Files.*Linear Functions/ }).first()).toBeVisible();
+  await expect(page.getByRole('option', { name: /Resources.*Linear Functions/ }).first()).toBeVisible();
   await search.fill(resourcePdf.filename);
   const fileResult = page.getByRole('option', { name: new RegExp(resourcePdf.filename) });
-  await expect(fileResult).toContainText('Files');
+  await expect(fileResult).toContainText('Resources');
   await expect(fileResult).toContainText('Mathematical Methods');
   await expect(fileResult).toContainText('Functions and Graphs');
   await expect(fileResult).toContainText('Linear Functions');
@@ -45,7 +46,7 @@ subtopicTest('a tutor searches and browses to a resource file', async ({ page, r
   await expect(search).toBeHidden();
 
   await openPalette.click();
-  await page.getByRole('option', { name: 'Subjects', exact: true }).click();
+  await page.getByRole('option', { name: 'Resources', exact: true }).click();
   const scope = page.getByRole('navigation', { name: 'Search scope' });
   await search.fill('Mathematical Methods');
   await page.getByRole('option', { name: /Mathematical Methods/ }).click();
@@ -62,4 +63,43 @@ subtopicTest('a tutor searches and browses to a resource file', async ({ page, r
   await fileResult.click();
   await expect(page).toHaveURL((url) => url.pathname === resourcePdf.href);
   await expectResourcePages(page.getByLabel(resourcePdf.filename, { exact: true }));
+});
+
+base.describe('Quick Navigator on narrow touch', () => {
+  base.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+  base('places Done above search and Open Resources below subjects', async ({ page }) => {
+    await signInForResource(page, '/classes', 'john.doe@altitutor.test');
+    const trigger = page.getByRole('button', { name: 'Open quick navigator' });
+    await trigger.tap();
+    const navigator = page.getByRole('dialog', { name: 'Quick Navigator' });
+    const search = navigator.getByRole('combobox');
+    const done = navigator.getByRole('button', { name: 'Done', exact: true });
+    await expect(search).toBeFocused();
+    await expect(search).toHaveCSS('border-top-width', '0px');
+    await expect(navigator.getByRole('option', { name: 'Resources', exact: true })).toHaveCount(1);
+    const searchBounds = await search.boundingBox();
+    const doneBounds = await done.boundingBox();
+    expect(doneBounds!.y + doneBounds!.height).toBeLessThanOrEqual(searchBounds!.y);
+
+    await navigator.getByRole('option', { name: 'Resources', exact: true }).tap();
+    const subjects = navigator.getByRole('listbox');
+    await expect(subjects.getByRole('option').first()).toBeVisible();
+    const openResources = navigator.getByRole('button', { name: 'Open Resources', exact: true });
+    await expect(openResources).toBeInViewport();
+    await expect(done).toBeInViewport();
+    const subjectBounds = await subjects.boundingBox();
+    expect((await openResources.boundingBox())!.y).toBeGreaterThan(subjectBounds!.y);
+    const screenshot = base.info().outputPath('touch-quick-navigator.png');
+    await page.screenshot({ path: screenshot, animations: 'disabled' });
+    await base.info().attach('Narrow touch Resources', { path: screenshot, contentType: 'image/png' });
+    await done.tap();
+    await expect(navigator).toBeHidden();
+    await expect(trigger).toBeFocused();
+
+    await trigger.tap();
+    await navigator.getByRole('option', { name: 'Resources', exact: true }).tap();
+    await openResources.tap();
+    await expect(page).toHaveURL((url) => url.pathname === '/resources');
+  });
 });

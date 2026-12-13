@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type TouchEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type TouchEvent } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -25,10 +25,29 @@ export function CommandPaletteModal({ isOpen, onClose }: CommandPaletteModalProp
   const isDesktop = useMediaQuery('(min-width: 768px)');
   const dragStartYRef = useRef<number | null>(null);
   const dragOffsetRef = useRef(0);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
   const [dragOffset, setDragOffset] = useState(0);
   const [selectedClassId, setSelectedClassId] = useState<string | null>(null);
   const [isClassModalOpen, setIsClassModalOpen] = useState(false);
   const viewportRect = useVisualViewportRect(isOpen && !isDesktop);
+
+  function restoreFocus() {
+    if (document.activeElement === document.body) {
+      returnFocusRef.current?.focus({ preventScroll: true });
+    }
+    returnFocusRef.current = null;
+  }
+
+  useLayoutEffect(() => {
+    if (isOpen && !returnFocusRef.current) {
+      const focused = document.activeElement;
+      returnFocusRef.current = focused instanceof HTMLElement && focused !== document.body
+        ? focused
+        : document.getElementById('tutor-quick-navigator-trigger');
+    } else if (!isOpen && !isDesktop) {
+      restoreFocus();
+    }
+  }, [isOpen, isDesktop]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -101,7 +120,7 @@ export function CommandPaletteModal({ isOpen, onClose }: CommandPaletteModalProp
         role="dialog"
         aria-modal="true"
         aria-hidden={!isOpen || isDesktop}
-        aria-label="Command palette"
+        aria-label="Quick Navigator"
         className={cn(
           'fixed inset-0 z-[101] flex flex-col overflow-hidden border-0 bg-card pt-[env(safe-area-inset-top)] shadow-2xl ring-1 ring-black/10 transition-transform duration-300 ease-out overscroll-none dark:bg-brand-dark-card dark:ring-white/10 md:hidden',
           dragStartYRef.current != null && 'transition-none',
@@ -133,9 +152,13 @@ export function CommandPaletteModal({ isOpen, onClose }: CommandPaletteModalProp
               )}
               aria-describedby={undefined}
               onOpenAutoFocus={(event) => event.preventDefault()}
+              onCloseAutoFocus={(event) => {
+                event.preventDefault();
+                restoreFocus();
+              }}
               onEscapeKeyDown={(event) => event.preventDefault()}
             >
-              <DialogTitle className="sr-only">Command palette</DialogTitle>
+              <DialogTitle className="sr-only">Quick Navigator</DialogTitle>
               <CommandPalette
                 isOpen={isOpen}
                 onClose={onClose}
