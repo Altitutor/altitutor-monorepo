@@ -86,7 +86,6 @@ describe('settings navigation', () => {
           { title: 'Policies', href: '/settings/policies' },
           { title: 'Views', href: '/settings/quick-filters' },
           { title: 'Rich Text Templates', href: '/settings/rich-text-templates' },
-          { title: 'Forms', href: '/settings/forms' },
           { title: 'Office print', href: '/settings/office-print' },
         ],
       },

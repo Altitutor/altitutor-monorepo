@@ -2,6 +2,9 @@ import type { FormAccessType, FormBlock, FormSubmissionLimit, FormWorkflowKey } 
 
 export interface AdminFormRow {
   id: string;
+  folder_id: string | null;
+  archived_at: string | null;
+  draft_revision: string;
   name: string;
   purpose: string;
   workflow_key: FormWorkflowKey | null;
@@ -21,19 +24,10 @@ export interface AdminFormVersionRow {
   id: string;
   form_id: string;
   version_number: number;
+  name: string | null;
+  purpose: string | null;
+  draft_revision: string | null;
   blocks: FormBlock[];
   thank_you_message: string;
   published_at: string;
-}
-
-export interface AdminFormTokenRow {
-  id: string;
-  form_id: string;
-  form_version_id: string;
-  access_type: FormAccessType;
-  submission_limit: FormSubmissionLimit;
-  expires_at: string | null;
-  revoked_at: string | null;
-  created_at: string;
-  token?: string;
 }

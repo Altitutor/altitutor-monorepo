@@ -33,17 +33,17 @@ select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000
 select set_config('realtime.topic', 'workspace-form-responses:54701000-0000-4000-8000-000000000001', true);
 
 select is((select name from public.vadmin_workspace_items
-  where kind = 'form-responses' and id = '54701000-0000-4000-8000-000000000001'),
-  'Workspace feedback responses', 'published form responses are discoverable in Files');
+  where kind = 'form' and id = '54701000-0000-4000-8000-000000000001'),
+  'Workspace feedback', 'a published form and its responses share one Files entry');
 select is((select count(*) from public.vadmin_workspace_items
-  where kind = 'form-responses' and id = '54701000-0000-4000-8000-000000000002'),
-  0::bigint, 'an unpublished form is excluded from Files');
+  where kind = 'form' and id = '54701000-0000-4000-8000-000000000002'),
+  1::bigint, 'an unpublished form is discoverable in Files');
 select results_eq(
   $$select kind from public.vadmin_workspace_items where id in (
     '54701000-0000-4000-8000-000000000001', '54701000-0000-4000-8000-000000000031',
     '54701000-0000-4000-8000-000000000032'
   ) and folder_id is null order by kind$$,
-  $$values ('database'::text), ('form-responses'), ('workbook')$$,
+  $$values ('database'::text), ('form'), ('workbook')$$,
   'all three native kinds are visible together at the Files root');
 select results_eq(
   $$select id, label from public.workspace_form_response_columns('54701000-0000-4000-8000-000000000001')$$,
@@ -58,7 +58,7 @@ select set_config('request.jwt.claims', '{"sub":"10000000-0000-0000-0000-0000000
 select is((select count(*) from public.workspace_form_response_columns('54701000-0000-4000-8000-000000000001')),
   0::bigint, 'students cannot read form columns from the RPC');
 select is((select count(*) from public.vadmin_workspace_items
-  where kind = 'form-responses' and id = '54701000-0000-4000-8000-000000000001'),
+  where kind = 'form' and id = '54701000-0000-4000-8000-000000000001'),
   0::bigint, 'students cannot discover the response tables');
 select is((select count(*) from public.vadmin_workspace_items
   where id in ('54701000-0000-4000-8000-000000000031', '54701000-0000-4000-8000-000000000032')),
