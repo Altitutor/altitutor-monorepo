@@ -1,5 +1,6 @@
 import Example from "@/content/blog/authoring-example.mdx";
 import SaceResults from "@/content/blog/sace-results-and-atar.mdx";
+import { saceAtarArchiveArticles } from "./sace-atar-archive";
 import { defineArticles, publishedArticles, type Article } from "./catalogue";
 
 // Explicit trusted imports keep authoring reviewable. Drafts never have public routes.
@@ -29,6 +30,7 @@ const catalogue = defineArticles([
     publishedAt: "2026-12-13",
     content: SaceResults,
   },
+  ...saceAtarArchiveArticles,
 ] satisfies Article[]);
 
 export function getArticles() {
