@@ -448,7 +448,11 @@ it("sets a task property inside the originating preview without opening the task
     const remove = screen.getByRole("option", { name: "Delete task" });
     expect(estimate.querySelector("svg.lucide-gauge")).toBeInTheDocument();
     expect(estimate.compareDocumentPosition(remove) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    await userEvent.click(estimate);
+    await userEvent.click(screen.getByRole("option", { name: "Set due date" }));
+    expect(screen.getByRole("button", { name: "Back to actions" })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Search menu" })).toHaveFocus());
+    await userEvent.click(screen.getByRole("option", { name: "Set estimate" }));
     await userEvent.click(await screen.findByRole("option", { name: "M" }));
     await waitFor(() => expect(patch).toHaveBeenCalledWith(
       "task", "requested-task", { estimate: 3 }, { estimate: 1 }, expect.any(String),

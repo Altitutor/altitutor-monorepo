@@ -333,7 +333,7 @@ export function ToolbarSavedViews({
   return (
     <>
       <div
-        className="flex w-max flex-nowrap items-center gap-2"
+        className="flex w-max flex-nowrap items-center gap-2 pr-1"
         ref={hintRoot}
         aria-label="Views"
       >

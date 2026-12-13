@@ -173,6 +173,7 @@ export function ReferenceActions({
 }) {
   const launch = useRunRecordAction();
   const [property, setProperty] = useState<string | null>(null);
+  const actionsRef = useRef<HTMLElement>(null);
   const workItemKind = isInlineWorkItemKind(type) ? type : null;
   const quickActions = useQuickActions();
   const personType =
@@ -241,22 +242,34 @@ export function ReferenceActions({
     ...action,
     openInNewPane: () => { void messages.openMessages(true); },
   } : action);
+  const closeProperty = () => {
+    setProperty(null);
+    requestAnimationFrame(() => {
+      actionsRef.current?.closest("[data-entity-reference-preview]")
+        ?.querySelector<HTMLInputElement>("[cmdk-input]")?.focus();
+    });
+  };
   return (
     <section
+      ref={actionsRef}
       aria-label="Entity actions"
       className="mt-3 space-y-0.5 border-t pt-2"
       onClick={(event) => event.stopPropagation()}
     >
       {property && workItemKind ? (
         <InlineActionPanel>
-        <div onKeyDown={(event) => {
-          if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setProperty(null); }
-        }}>
-          <Button type="button" variant="ghost" size="sm" onClick={() => setProperty(null)}>
-            <ChevronLeft aria-hidden className="size-4" /> Back to actions
-          </Button>
-          <WorkItemPropertyEditor key={property} kind={workItemKind} id={id} actionId={property} onApplied={onActivate} />
-        </div>
+          <div onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              closeProperty();
+            }
+          }}>
+            <Button type="button" variant="ghost" size="sm" autoFocus onClick={closeProperty}>
+              <ChevronLeft aria-hidden className="size-4" /> Back to actions
+            </Button>
+            <WorkItemPropertyEditor key={property} kind={workItemKind} id={id} actionId={property} onApplied={onActivate} />
+          </div>
         </InlineActionPanel>
       ) : (
         <ReferenceActionList
