@@ -46,6 +46,22 @@ export async function listCalendarSessions({ from, to }: DateRange, original = f
   return dataOrThrow(result) ?? [];
 }
 
+export async function listOverlappingCalendarSessions({ from, to }: DateRange, signal: AbortSignal): Promise<TutorSession[]> {
+  const fromIso = new Date(from).toISOString();
+  const toIso = new Date(to).toISOString();
+  const sessions: TutorSession[] = [];
+
+  for (let offset = 0; ; offset += pageSize) {
+    const result = await supabase.from('vtutor_operational_sessions').select('*')
+      .lt('start_at', toIso).or(`start_at.gte.${fromIso},end_at.gt.${fromIso}`)
+      .not('session_type', 'in', excludedSessionTypes)
+      .order('start_at').order('session_id').range(offset, offset + pageSize - 1).abortSignal(signal);
+    const page = dataOrThrow(result) ?? [];
+    sessions.push(...page);
+    if (page.length < pageSize) return sessions;
+  }
+}
+
 export async function listUnloggedSessions(staffId: string) {
   const now = new Date();
   const unlogged: TutorSession[] = [];

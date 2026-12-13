@@ -347,7 +347,7 @@ serveWithSentry('billing-runner', async (req: Request, sentry) => {
     const sessionIds = sessions.map((s: { id: string }) => s.id);
     const { data: ssRows, error: ssErr } = await supabase
       .from('sessions_students')
-      .select('id, session_id, student_id, planned_absence, is_credited, is_rescheduled')
+      .select('id, session_id, student_id')
       .in('session_id', sessionIds);
     if (ssErr) throw ssErr;
 
@@ -373,12 +373,8 @@ serveWithSentry('billing-runner', async (req: Request, sentry) => {
     // *** NEW: Check which sessions_students_ids are already invoiced (session-level idempotency) ***
     const sessionsStudentsIds = (ssRows || [])
       .filter((row: {
-        planned_absence?: boolean;
-        is_credited?: boolean;
-        is_rescheduled?: boolean;
         id: string;
       }) =>
-        (!row.planned_absence || (!row.is_credited && !row.is_rescheduled)) &&
         chargeableSessionsStudentsIds.has(row.id) &&
         !adjustmentControlledIds.has(row.id)
       )
@@ -391,12 +387,8 @@ serveWithSentry('billing-runner', async (req: Request, sentry) => {
     // Filter out already-invoiced sessions
     const uninvoicedSsRows = (ssRows || []).filter(
       (row: {
-        planned_absence?: boolean;
-        is_credited?: boolean;
-        is_rescheduled?: boolean;
         id: string;
       }) =>
-        (!row.planned_absence || (!row.is_credited && !row.is_rescheduled)) &&
         chargeableSessionsStudentsIds.has(row.id) &&
         !adjustmentControlledIds.has(row.id) &&
         !invoicedSessionsStudentsIds.has(row.id),

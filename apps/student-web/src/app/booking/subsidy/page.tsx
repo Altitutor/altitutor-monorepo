@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Badge, useToast } from '@altitutor/ui';
 import type { FormAnswerPayload, FormBlock } from '@altitutor/shared';
+import { BookingTimeSummary } from '@/features/bookings/components/BookingTimeSummary';
 import { BookingFlow } from '@/features/bookings/components/BookingFlow';
 import { TimeSlotPicker } from '@/features/bookings/components/TimeSlotPicker';
 import { TrialContactForm, type TrialContactFormValues } from '@/features/bookings/components/TrialContactForm';
@@ -388,14 +389,7 @@ export default function BookSubsidyPage() {
               <>
                 <div className="text-sm font-medium text-muted-foreground">When:</div>
                 <div className="text-sm">
-                  {new Date(selectedSlot.startAt).toLocaleString('en-AU', {
-                    weekday: 'long',
-                    day: 'numeric',
-                    month: 'long',
-                    hour: 'numeric',
-                    minute: '2-digit',
-                    timeZone: 'Australia/Adelaide',
-                  })}
+                  <BookingTimeSummary startAt={selectedSlot.startAt} endAt={selectedSlot.endAt} showDeviceTime />
                   {' '}({durationMinutes} minutes)
                 </div>
               </>

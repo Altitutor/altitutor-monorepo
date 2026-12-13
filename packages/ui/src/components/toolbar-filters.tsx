@@ -1,20 +1,22 @@
 "use client";
 
 import * as React from "react";
-import { DATE_FILTER_OPERATORS, dateFilterBounds } from "@altitutor/shared";
+import { DATE_FILTER_OPERATORS, dateFilterBounds, resolveQuickFilterPlaceholders } from "@altitutor/shared";
 import { SmartDatePickerPopover } from "./smart-date-picker";
 import type {
   DataTableFilterDefinition,
   DataTableFilterOption,
 } from "@altitutor/shared";
 import { Command, CommandInput, CommandList, CommandGroup, CommandItem } from "./command";
-import { Plus, Check, ChevronRight } from "lucide-react";
+import { Plus, Check, ChevronLeft, ChevronRight } from "lucide-react";
 import { useRemountPersistentState } from "../hooks/use-remount-persistent-state";
+import { useMediaQuery } from "../hooks/use-media-query";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuTrigger,
   DropdownMenuLabel,
+  DropdownMenuItem,
   DropdownMenuSub,
   DropdownMenuSubTrigger,
   DropdownMenuSubContent,
@@ -36,6 +38,7 @@ import {
 } from "./toolbar-filter-pill";
 
 export type ToolbarFilterEditorContext = {
+  layout?: string;
   filters: Record<string, unknown[]>;
   onChange: (filters: Record<string, unknown[]>) => void;
 };
@@ -54,6 +57,58 @@ export interface ToolbarFiltersProps {
   onSearchChange?: (key: string, value: string) => void;
   persistenceKey: string;
   clearVersion?: number;
+  editingSavedView?: boolean;
+  dateFilterTimezone?: string;
+}
+
+const relativeDateOptions = [
+  { token: "$TODAY$", label: "Today" },
+  { token: "$YESTERDAY$", label: "Yesterday" },
+  { token: "$TOMORROW$", label: "Tomorrow" },
+  { token: "$THIS_WEEK$", label: "This week" },
+  { token: "$MONDAY_THIS_WEEK$", label: "Start of this week" },
+  { token: "$SUNDAY_THIS_WEEK$", label: "End of this week" },
+];
+
+function relativeDateLabel(token: unknown) {
+  const preset = relativeDateOptions.find((option) => option.token === token)?.label;
+  if (preset || typeof token !== "string") return preset;
+  const match = /^\$TODAY([+-])(\d{1,4})\$$/.exec(token);
+  if (!match) return undefined;
+  const count = Number(match[2]);
+  return `${count} ${count === 1 ? "day" : "days"} ${match[1] === "-" ? "before" : "after"} today`;
+}
+
+function getRelativeDateToken(value: unknown) {
+  return value && typeof value === "object" && "token" in value && typeof value.token === "string"
+    ? value.token
+    : undefined;
+}
+
+function RelativeDateEditor({ onChange, selected }: { onChange: (token: string) => void; selected?: unknown }) {
+  const [days, setDays] = React.useState("");
+  const count = Number(days);
+  const valid = Number.isInteger(count) && count > 0 && count <= 3650;
+  return (
+    <div className="space-y-2 p-3" role="group" aria-label="Relative dates">
+      <div className="flex flex-wrap gap-1">
+        {relativeDateOptions.map(({ token, label }) => (
+          <Button key={token} type="button" size="sm" variant="outline"
+            aria-pressed={selected === token} className="h-7 rounded-full text-xs aria-pressed:bg-muted"
+            onClick={() => onChange(token)}>{label}</Button>
+        ))}
+      </div>
+      <div className="flex flex-wrap items-center gap-1">
+        <Input aria-label="Number of days" className="h-7 w-24" type="number" min={1} max={3650} step={1}
+          value={days} onChange={(event) => setDays(event.target.value)}
+          onKeyDown={(event) => { if (event.key !== "Escape") event.stopPropagation(); }} />
+        <Button type="button" size="sm" variant="outline" className="h-7 text-xs"
+          disabled={!valid} onClick={() => onChange(`$TODAY-${count}$`)}>Before today</Button>
+        <Button type="button" size="sm" variant="outline" className="h-7 text-xs"
+          disabled={!valid} onClick={() => onChange(`$TODAY+${count}$`)}>After today</Button>
+      </div>
+    </div>
+  );
 }
 
 function definitionKeys(definition: DataTableFilterDefinition) {
@@ -61,6 +116,7 @@ function definitionKeys(definition: DataTableFilterDefinition) {
     definition.key,
     `${definition.key}__operator`,
     `${definition.key}__anchor`,
+    `${definition.key}__relative`,
     definition.minKey,
     definition.maxKey,
     definition.fromKey,
@@ -118,23 +174,40 @@ function FilterValueEditor({
     definition.fromKey &&
     definition.toKey
   ) {
+    const relativeKey = `${definition.key}__relative`;
+    const applyDates = (from: string | null, to: string | null) => {
+      const next = { ...filters };
+      delete next[`${definition.key}__operator`];
+      delete next[`${definition.key}__anchor`];
+      delete next[relativeKey];
+      if (from) next[definition.fromKey!] = [from];
+      else delete next[definition.fromKey!];
+      if (to) next[definition.toKey!] = [to];
+      else delete next[definition.toKey!];
+      onChange(next);
+    };
     return (
-      <DateRangeFilter
-        fromValue={String(filters[definition.fromKey]?.[0] ?? "")}
-        toValue={String(filters[definition.toKey]?.[0] ?? "")}
-        onFromChange={(value) => setValue(definition.fromKey!, value)}
-        onToChange={(value) => setValue(definition.toKey!, value)}
-        onRangeChange={(from, to) => {
-          const next = { ...filters };
-          delete next[`${definition.key}__operator`];
-          delete next[`${definition.key}__anchor`];
-          if (from) next[definition.fromKey!] = [from];
-          else delete next[definition.fromKey!];
-          if (to) next[definition.toKey!] = [to];
-          else delete next[definition.toKey!];
-          onChange(next);
-        }}
-      />
+      <>
+        {!props.editingSavedView && (
+          <DateRangeFilter
+            fromValue={String(filters[definition.fromKey]?.[0] ?? "")}
+            toValue={String(filters[definition.toKey]?.[0] ?? "")}
+            onFromChange={(value) => applyDates(value, String(filters[definition.toKey!]?.[0] ?? ""))}
+            onToChange={(value) => applyDates(String(filters[definition.fromKey!]?.[0] ?? ""), value)}
+            onRangeChange={applyDates}
+          />
+        )}
+        <RelativeDateEditor
+          selected={getRelativeDateToken(filters[relativeKey]?.[0])}
+          onChange={(token) => {
+            const next = { ...filters };
+            const operator = String(filters[`${definition.key}__operator`]?.[0] ?? "between");
+            delete next[`${definition.key}__anchor`];
+            next[relativeKey] = [{ token, fromKey: definition.fromKey, toKey: definition.toKey, operator }];
+            onChange(resolveQuickFilterPlaceholders(next, undefined, props.dateFilterTimezone));
+          }}
+        />
+      </>
     );
   }
   if (
@@ -239,6 +312,7 @@ function DateFilterSegments({
   const anchor = String(
     filters[`${definition.key}__anchor`]?.[0] ?? from ?? to,
   );
+  const relativeLabel = relativeDateLabel(getRelativeDateToken(filters[`${definition.key}__relative`]?.[0]));
   const parts =
     operator === "between"
       ? [
@@ -255,6 +329,7 @@ function DateFilterSegments({
           onChange={(isoValue) => {
             const value = isoValue?.split("T")[0] ?? null;
             const next = { ...filters };
+            delete next[`${definition.key}__relative`];
             if (operator === "between") {
               if (value) next[part.key] = [value];
               else delete next[part.key];
@@ -275,7 +350,7 @@ function DateFilterSegments({
             className={filterSegmentClass}
             aria-label={`Change ${part.label} for ${definition.label}`}
           >
-            {part.value || "Select date…"}
+            {relativeLabel && part.key === fromKey ? relativeLabel : part.value || "Select date…"}
           </button>
         </SmartDatePickerPopover>
       ))}
@@ -287,6 +362,7 @@ function changeDateOperator(
   definition: DataTableFilterDefinition,
   filters: Record<string, unknown[]>,
   operator: string,
+  timezone?: string,
 ) {
   const next = { ...filters };
   const anchor = String(
@@ -296,6 +372,12 @@ function changeDateOperator(
       "",
   );
   next[`${definition.key}__operator`] = [operator];
+  const relativeKey = `${definition.key}__relative`;
+  const token = getRelativeDateToken(filters[relativeKey]?.[0]);
+  if (token) {
+    next[relativeKey] = [{ token, fromKey: definition.fromKey, toKey: definition.toKey, operator }];
+    return resolveQuickFilterPlaceholders(next, undefined, timezone);
+  }
   if (operator === "between") {
     delete next[`${definition.key}__anchor`];
     if (anchor) {
@@ -419,6 +501,12 @@ export function ToolbarAddFilter(props: ToolbarFiltersProps) {
   >(`${props.persistenceKey}:active-field`, null);
   const listRef = React.useRef<HTMLDivElement>(null);
   const searchRef = React.useRef<HTMLInputElement>(null);
+  const backRef = React.useRef<HTMLButtonElement>(null);
+  const narrow = useMediaQuery("(max-width: 639px)");
+  const mobileDefinition = narrow ? props.definitions.find((item) => item.key === activeField) : undefined;
+  const mobileField = narrow ? props.conditions?.fields.find((item) => `question:${item.key}` === activeField) : undefined;
+  const viewingMobileEditor = Boolean(mobileDefinition || mobileField);
+  React.useEffect(() => { if (viewingMobileEditor) backRef.current?.focus(); }, [viewingMobileEditor]);
   const matches = (label: string) =>
     label.toLowerCase().includes(query.trim().toLowerCase());
   const optionResults = query.trim() ? props.definitions
@@ -458,12 +546,28 @@ export function ToolbarAddFilter(props: ToolbarFiltersProps) {
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="start"
-        className="w-[min(320px,90vw)] p-0"
+        className="w-[min(320px,90vw)] max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto p-0"
+        collisionPadding={8}
         onFocusCapture={(event) => {
           if (event.target === event.currentTarget) searchRef.current?.focus();
         }}
       >
-        <Command shouldFilter={false} loop label="Search filters" onKeyDown={event => {
+        {viewingMobileEditor ? (
+          <>
+            <Button ref={backRef} variant="ghost" size="sm" type="button" className="m-1"
+              onClick={() => setActiveField(null)}>
+              <ChevronLeft aria-hidden className="size-4" /> Back to filters
+            </Button>
+            {mobileDefinition && <FilterValueEditor {...props} definition={mobileDefinition} />}
+            {mobileField && props.conditions && (mobileField.type === "text" ? (
+              <TextConditionEditor field={mobileField} conditions={props.conditions} onDone={() => setOpen(false)} />
+            ) : (
+              <ChoiceConditionEditor field={mobileField}
+                condition={props.conditions.value.find((condition) => condition.fieldKey === mobileField.key)}
+                conditions={props.conditions} />
+            ))}
+          </>
+        ) : <Command shouldFilter={false} loop label="Search filters" onKeyDown={event => {
           if (optionResults.length && event.key !== "Escape") event.stopPropagation();
         }}>
           <CommandInput
@@ -506,7 +610,12 @@ export function ToolbarAddFilter(props: ToolbarFiltersProps) {
               })}
             </CommandGroup></CommandList>}
 
-            {definitions.map((definition) => (
+            {definitions.map((definition) => narrow ? (
+              <DropdownMenuItem key={definition.key} onSelect={(event) => {
+                event.preventDefault();
+                setActiveField(definition.key);
+              }}>{definition.label}<ChevronRight aria-hidden className="ml-auto size-4" /></DropdownMenuItem>
+            ) : (
               <DropdownMenuSub
                 key={definition.key}
                 open={activeField === definition.key}
@@ -534,10 +643,15 @@ export function ToolbarAddFilter(props: ToolbarFiltersProps) {
             ))}
             {fields.length ? (
               <DropdownMenuLabel className="text-xs text-muted-foreground">
-                Question answers
+                {props.conditions?.label ?? "Question answers"}
               </DropdownMenuLabel>
             ) : null}
-            {fields.map((field) => (
+            {fields.map((field) => narrow ? (
+              <DropdownMenuItem key={field.key} onSelect={(event) => {
+                event.preventDefault();
+                setActiveField(`question:${field.key}`);
+              }}>{field.label}<ChevronRight aria-hidden className="ml-auto size-4" /></DropdownMenuItem>
+            ) : (
               <DropdownMenuSub
                 key={field.key}
                 open={activeField === `question:${field.key}`}
@@ -581,7 +695,7 @@ export function ToolbarAddFilter(props: ToolbarFiltersProps) {
               </p>
             ) : null}
           </div>
-        </Command>
+        </Command>}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -618,6 +732,7 @@ export function ToolbarFilterPills(
       definition.type === "date-range" &&
       !!definition.fromKey &&
       !!definition.toKey;
+    const useRelativeDateEditor = isDateRange && props.editingSavedView;
     const operators = isDateRange
       ? DATE_FILTER_OPERATORS
       : definition.choiceOperators
@@ -666,19 +781,22 @@ export function ToolbarFilterPills(
         onOperatorChange={(value) =>
           props.onChange(
             isDateRange
-              ? changeDateOperator(definition, props.filters, value)
+              ? changeDateOperator(definition, props.filters, value, props.dateFilterTimezone)
               : { ...props.filters, [`${definition.key}__operator`]: [value] },
           )
         }
         value={
-          isDateRange ? (
+          useRelativeDateEditor ? (
+            relativeDateLabel(getRelativeDateToken(props.filters[`${definition.key}__relative`]?.[0])) ||
+            filterSummary(definition, props.filters) || "Select a relative date…"
+          ) : isDateRange ? (
             <DateFilterSegments {...props} definition={definition} />
           ) : (
             filterSummary(definition, props.filters) || "Select values…"
           )
         }
         valueEditor={
-          isDateRange ? undefined : (
+          isDateRange && !useRelativeDateEditor ? undefined : (
             <FilterValueEditor {...props} definition={definition} />
           )
         }

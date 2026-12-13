@@ -28,6 +28,7 @@ export function buildAbsenceDetails(
   sessions: StudentSession[],
   rescheduledSessionsMap: Map<string, RescheduleSession>,
   billingStatus?: AbsenceBillingStatus,
+  studentName?: string,
 ): string {
   const lines: string[] = [];
   for (const decision of decisions) {
@@ -52,7 +53,15 @@ export function buildAbsenceDetails(
       actionText = '';
     }
 
-    lines.push(`- ${sessionDateTime} ${subjectShort}: ${actionText}`);
+    if (decision.originalBillingTreatment) {
+      const intent = decision.originalBillingTreatment === 'charge'
+        ? 'the original session charge is retained'
+        : 'the original session charge was marked for waiver';
+      actionText = decision.action === 'reschedule' ? `${actionText}. ${intent}` : intent;
+    }
+
+    const who = studentName ? ` (${studentName})` : '';
+    lines.push(`- ${sessionDateTime} ${subjectShort}${who}: ${actionText}`);
   }
   return lines.join('\n');
 }
@@ -153,6 +162,7 @@ export function AbsenceMessageScreen({
       selectedSessionsArray,
       rescheduledSessionsMap,
       billingStatus,
+      [selectedStudent.first_name, selectedStudent.last_name].filter(Boolean).join(" "),
     );
 
     let cancelled = false;
@@ -221,7 +231,7 @@ export function AbsenceMessageScreen({
         </div>
       )}
 
-      {selectedStudent && currentStaff && <WorkflowEmail student={selectedStudent} parents={parents} subject="Absence confirmation" sessionIds={selectedSessionsArray.map((session) => session.id)} buildBody={(recipientName) => getAbsenceNotificationMessageForClient({ recipientName, senderName: getSenderNameFromStaff(currentStaff), absenceDetails: buildAbsenceDetails(decisions, selectedSessionsArray, rescheduledSessionsMap, billingStatus) })} />}
+      {selectedStudent && currentStaff && <WorkflowEmail student={selectedStudent} parents={parents} subject="Absence confirmation" sessionIds={selectedSessionsArray.map((session) => session.id)} buildBody={(recipientName) => getAbsenceNotificationMessageForClient({ recipientName, senderName: getSenderNameFromStaff(currentStaff), absenceDetails: buildAbsenceDetails(decisions, selectedSessionsArray, rescheduledSessionsMap, billingStatus, [selectedStudent.first_name, selectedStudent.last_name].filter(Boolean).join(" ")) })} />}
       {/* Message Section */}
       {selectedRecipient && recipientOptions.length > 0 ? (
         <div className="flex-1 flex flex-col min-h-0 border rounded-md overflow-hidden">

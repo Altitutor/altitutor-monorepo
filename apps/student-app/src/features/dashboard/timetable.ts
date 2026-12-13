@@ -1,12 +1,13 @@
 const TIME_ZONE = 'Australia/Adelaide';
+const dateKey = new Intl.DateTimeFormat('en-CA', {
+  timeZone: TIME_ZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
 
 export function adelaideDateKey(value: Date): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: TIME_ZONE,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(value);
+  return dateKey.format(value);
 }
 
 export function startOfAdelaideDay(now = new Date()): Date {

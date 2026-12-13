@@ -54,7 +54,7 @@ export interface UseStripeSyncDataReturn {
   
   // Actions
   handleSearch: () => Promise<void>;
-  handleSync: (customerId: string) => Promise<void>;
+  handleSync: (customerId: string, historical?: boolean) => Promise<void>;
   handleUnlink: () => Promise<void>;
   handleSyncToStripe: () => Promise<void>;
   isSyncing: boolean;

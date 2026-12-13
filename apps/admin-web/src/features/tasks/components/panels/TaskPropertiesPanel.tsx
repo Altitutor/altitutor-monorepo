@@ -51,13 +51,14 @@ export function TaskPropertiesPanel({
         <EntitySidebarCard value="properties" title="Properties">
           <div className="space-y-4">
             <PropertyRow label="Status">
-              <TaskStatusPill form={form} taskStatus={taskStatus} />
+              <TaskStatusPill pill={false} form={form} taskStatus={taskStatus} />
             </PropertyRow>
             <PropertyRow label="Priority">
-              <TaskPriorityPill form={form} />
+              <TaskPriorityPill pill={false} form={form} />
             </PropertyRow>
             <PropertyRow label="Assignee">
               <TaskAssigneePill
+                pill={false}
                 form={form}
                 selectedAssignee={selectedAssignee}
                 onAssigneeChange={onAssigneeChange}
@@ -65,7 +66,7 @@ export function TaskPropertiesPanel({
               />
             </PropertyRow>
             <PropertyRow label="Link">
-              <TaskLinkField pill
+              <TaskLinkField
                 form={form}
                 selectedIssue={selectedIssue}
                 selectedProject={selectedProject}
@@ -75,10 +76,10 @@ export function TaskPropertiesPanel({
               />
             </PropertyRow>
             <PropertyRow label="Estimate">
-              <TaskEstimatePill form={form} />
+              <TaskEstimatePill pill={false} form={form} />
             </PropertyRow>
             <PropertyRow label="Due date">
-              <TaskDueDatePill form={form} />
+              <TaskDueDatePill pill={false} form={form} />
             </PropertyRow>
           </div>
         </EntitySidebarCard>

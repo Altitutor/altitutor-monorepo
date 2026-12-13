@@ -31,12 +31,15 @@ describe('settings navigation', () => {
       },
       {
         title: 'Student records',
-        items: [{ title: 'Duplicate students', href: '/settings/duplicate-students' }],
+        items: [
+          { title: 'End of year rollover', href: '/settings/year-rollover' },
+          { title: 'Duplicate students', href: '/settings/duplicate-students' },
+        ],
       },
       {
         title: 'Scheduling',
         items: [
-          { title: 'Opening Hours', href: '/settings/opening-hours' },
+          { title: 'Venue timezone', href: '/settings/scheduling' },
           { title: 'Blockout Dates', href: '/settings/blockouts' },
           { title: 'Booking Settings', href: '/settings/booking' },
         ],
@@ -83,7 +86,6 @@ describe('settings navigation', () => {
           { title: 'Policies', href: '/settings/policies' },
           { title: 'Views', href: '/settings/quick-filters' },
           { title: 'Rich Text Templates', href: '/settings/rich-text-templates' },
-          { title: 'Forms', href: '/settings/forms' },
           { title: 'Office print', href: '/settings/office-print' },
         ],
       },
@@ -104,7 +106,7 @@ describe('settings navigation', () => {
     ).toEqual(['Financial', 'UCAT', 'System']);
     expect(visibleTitles('billing')).toEqual(['Billing Settings', 'UCAT billing', 'Policies']);
     expect(visibleTitles('printer')).toEqual(['Office print']);
-    expect(visibleTitles('OPENING')).toEqual(['Opening Hours']);
+    expect(visibleTitles('OPENING')).toEqual([]);
     expect(filterSettingsSections(settingsSections, '   ')).toBe(settingsSections);
     expect(filterSettingsSections(settingsSections, 'zzzz-no-match')).toEqual([]);
   });

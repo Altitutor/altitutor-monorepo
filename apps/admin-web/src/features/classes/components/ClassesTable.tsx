@@ -581,7 +581,7 @@ export function ClassesTable({
                         )}
                         {state.visibleColumns.includes("students") && (
                           <TableCell>
-                            <div className="flex flex-col gap-1">
+                            <div className="flex flex-col items-start gap-1">
                               {getClassStudents(cls).length === 0 ? (
                                 <span className="text-muted-foreground text-sm">
                                   No students
@@ -608,10 +608,7 @@ export function ClassesTable({
                         )}
                         {state.visibleColumns.includes("staff") && (
                           <TableCell>
-                            <div className="flex flex-col gap-1">
-                              <span className="text-xs text-muted-foreground tabular-nums">
-                                {getClassStaff(cls).length} staff
-                              </span>
+                            <div className="flex flex-col items-start gap-1">
                               {getClassStaff(cls).map((staff, staffIndex) => (
                                   <EntityActionChip
                                     key={`${cls.id}-${staff.id}-${staffIndex}`}

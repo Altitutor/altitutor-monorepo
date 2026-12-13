@@ -16,6 +16,7 @@ export type ReferenceDetails = {
   logged?: boolean;
   actionState?: {
     deleted?: boolean;
+    personEmail?: string | null;
     emailMessageId?: string;
     emailActionAvailable?: boolean;
     accountLabel?: string;

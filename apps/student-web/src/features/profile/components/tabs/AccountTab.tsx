@@ -1,5 +1,7 @@
 'use client';
 
+import { CalendarTimezoneSettings } from '@altitutor/ui';
+
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -77,6 +79,8 @@ export function AccountTab({ profile: _profile }: AccountTabProps) {
   return (
     <div className="space-y-6">
       <h3 className="mb-4 text-2xl font-semibold">Account</h3>
+
+      <CalendarTimezoneSettings />
       
       <div className="space-y-4">
         <p className="text-sm text-muted-foreground">

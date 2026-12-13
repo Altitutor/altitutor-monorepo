@@ -1,4 +1,5 @@
 "use client";
+import { InlineEntityProperties } from "@/shared/components/EntityPropertiesLayout";
 import { useEntityNavigation } from "@/shared/contexts/EntityNavigation";
 
 import { useRef, useCallback, memo } from "react";
@@ -55,11 +56,13 @@ export const IssuePropertiesPanel = memo(function IssuePropertiesPanel({
     >
       <IssueTitleField form={form} onEnter={handleTitleEnter} titleRef={titleFieldRef} />
       {(
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <IssueStatusField form={form} pill />
-          <IssuePriorityField form={form} pill />
-          <IssueDueDateField form={form} pill />
-        </div>
+        <InlineEntityProperties>
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <IssueStatusField form={form} pill />
+            <IssuePriorityField form={form} pill />
+            <IssueDueDateField form={form} pill />
+          </div>
+        </InlineEntityProperties>
       )}
       <IssueDescriptionField
         form={form}

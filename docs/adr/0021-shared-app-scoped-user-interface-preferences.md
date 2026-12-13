@@ -10,7 +10,7 @@ Presentation choices such as UCAT toolbar layout, Study suggestions visibility, 
 
 ## Decision
 
-Store non-domain user interface preferences in one user-owned, app-scoped preference store. Each Product app exposes a typed preference interface and validates its own fields; the shared store must not absorb authorization, billing, learning progress, communication consent, timezone, Study plan configuration, or other domain state. UCAT web initially owns toolbar layout and visibility, Study suggestions visibility, Lag mode, and theme preferences.
+Store non-domain user interface preferences in one user-owned, app-scoped preference store. Each Product app exposes a typed preference interface and validates its own fields; the shared store must not absorb authorization, billing, learning progress, communication consent, domain timezones, Study plan configuration, or other domain state. A portal Calendar timezone is presentation-only and belongs here as described in ADR 0072. UCAT web initially owns toolbar layout and visibility, Study suggestions visibility, Lag mode, and theme preferences.
 
 Student access follows the established role facade: students read through a student view and write only through validated server routes. The base store is not exposed for direct Student or Tutor access. Database changes are developed and verified locally and deployed through CI/CD.
 

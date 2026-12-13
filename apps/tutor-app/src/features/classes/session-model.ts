@@ -1,75 +1,20 @@
-import { BUSINESS_TIMEZONE, hasSessionStarted } from '@altitutor/shared';
+import { calendarDateKey, calendarDateRange, calendarTimeRange } from '@altitutor/native-calendar/model';
+import { DEFAULT_VENUE_TIMEZONE, hasSessionStarted } from '@altitutor/shared';
 import { staffMaySubmitTutorLog } from '@altitutor/shared/pay-tiers';
 
 const INTERVIEW_TYPES = new Set(['STAFF_INTERVIEW', 'SUBSIDY_INTERVIEW']);
 
-const calendarDay = new Intl.DateTimeFormat('en-AU', {
-  timeZone: BUSINESS_TIMEZONE,
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-});
-const wallClock = new Intl.DateTimeFormat('en-AU', {
-  timeZone: BUSINESS_TIMEZONE,
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-  hourCycle: 'h23',
-  hour: '2-digit',
-  minute: '2-digit',
-});
-const dateLabel = new Intl.DateTimeFormat('en-AU', {
-  timeZone: BUSINESS_TIMEZONE,
-  weekday: 'short',
-  day: 'numeric',
-  month: 'short',
-});
-const timeLabel = new Intl.DateTimeFormat('en-AU', {
-  timeZone: BUSINESS_TIMEZONE,
-  hour: 'numeric',
-  minute: '2-digit',
-});
+export const adelaideDateKey = calendarDateKey;
+export const adelaideDayRange = calendarDateRange;
 
-function dayParts(date: Date) {
-  const parts = calendarDay.formatToParts(date);
-  const part = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((item) => item.type === type)?.value);
-  return { year: part('year'), month: part('month'), day: part('day') };
+export function sessionDate(value: string | Date, timezone = DEFAULT_VENUE_TIMEZONE) {
+  return new Intl.DateTimeFormat('en-AU', {
+    timeZone: timezone, weekday: 'short', day: 'numeric', month: 'short',
+  }).format(new Date(value));
 }
 
-export function adelaideDateKey(date: Date) {
-  const { year, month, day } = dayParts(date);
-  return new Date(Date.UTC(year, month - 1, day)).toISOString().slice(0, 10);
-}
-
-export function addAdelaideDays(date: Date, days: number) {
-  const { year, month, day } = dayParts(date);
-  return new Date(Date.UTC(year, month - 1, day + days, 2));
-}
-
-function startOfAdelaideDay(date: Date) {
-  const { year, month, day } = dayParts(date);
-  const midnight = Date.UTC(year, month - 1, day);
-  const probe = midnight - 12 * 60 * 60 * 1000;
-  const parts = wallClock.formatToParts(new Date(probe));
-  const part = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((item) => item.type === type)?.value);
-  const wall = Date.UTC(part('year'), part('month') - 1, part('day'), part('hour'), part('minute'));
-  return new Date(midnight - (wall - probe));
-}
-
-export function adelaideDayRange(date: Date, days = 1) {
-  return {
-    from: startOfAdelaideDay(date).toISOString(),
-    to: startOfAdelaideDay(addAdelaideDays(date, days)).toISOString(),
-  };
-}
-
-export function sessionDate(value: string | Date) {
-  return dateLabel.format(new Date(value));
-}
-
-export function sessionTime(start: string | null, end?: string | null) {
-  if (!start) return 'Time to be confirmed';
-  return [timeLabel.format(new Date(start)), end ? timeLabel.format(new Date(end)) : null].filter(Boolean).join(' – ');
+export function sessionTime(start: string | null, end?: string | null, timezone = DEFAULT_VENUE_TIMEZONE) {
+  return start ? calendarTimeRange({ start, end: end ?? null }, timezone) : 'Time to be confirmed';
 }
 
 export function sessionTypeLabel(type: string | null | undefined) {
@@ -160,59 +105,4 @@ export function plainNote(content: unknown): string {
   if (typeof entry.text === 'string') return entry.text;
   if (!Array.isArray(entry.content)) return '';
   return entry.content.map(plainNote).filter(Boolean).join(entry.type === 'paragraph' ? '' : '\n');
-}
-
-export type CalendarSpan = 1 | 3 | 7;
-
-export function adelaideMinutes(date: Date) {
-  const parts = wallClock.formatToParts(date);
-  const part = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((item) => item.type === type)?.value);
-  return part('hour') * 60 + part('minute');
-}
-
-export function adelaideWeekday(date: Date): number {
-  const [year, month, day] = adelaideDateKey(date).split('-').map(Number);
-  return new Date(Date.UTC(year, month - 1, day)).getUTCDay();
-}
-
-export function startOfAdelaideWeek(date: Date): Date {
-  const weekday = adelaideWeekday(date);
-  const mondayOffset = weekday === 0 ? -6 : 1 - weekday;
-  return addAdelaideDays(date, mondayOffset);
-}
-
-export function adelaideWeek(date: Date): Date[] {
-  const monday = startOfAdelaideWeek(date);
-  return Array.from({ length: 7 }, (_, index) => addAdelaideDays(monday, index));
-}
-
-export function visibleCalendarDays(anchor: Date, span: CalendarSpan): Date[] {
-  if (span === 7) return adelaideWeek(anchor);
-  return Array.from({ length: span }, (_, index) => addAdelaideDays(anchor, index));
-}
-
-export type DayLayoutEvent = { id: string; startMin: number; endMin: number };
-
-export function layoutDayEvents(events: DayLayoutEvent[]): { id: string; column: number; columns: number }[] {
-  const sorted = [...events].sort((left, right) => left.startMin - right.startMin || left.endMin - right.endMin);
-  const placed: { id: string; column: number; endMin: number; cluster: number }[] = [];
-  let cluster = 0;
-  let clusterEnd = -1;
-  for (const event of sorted) {
-    if (event.startMin >= clusterEnd) {
-      cluster += 1;
-      clusterEnd = event.endMin;
-    } else {
-      clusterEnd = Math.max(clusterEnd, event.endMin);
-    }
-    const used = placed.filter((item) => item.cluster === cluster && item.endMin > event.startMin).map((item) => item.column);
-    let column = 0;
-    while (used.includes(column)) column += 1;
-    placed.push({ id: event.id, column, endMin: event.endMin, cluster });
-  }
-  return placed.map((item) => ({
-    id: item.id,
-    column: item.column,
-    columns: Math.max(...placed.filter((peer) => peer.cluster === item.cluster).map((peer) => peer.column)) + 1,
-  }));
 }

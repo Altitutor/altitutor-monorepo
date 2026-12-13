@@ -47,3 +47,8 @@ it("stacks successive trials beside a long shift and keeps session selection", (
   fireEvent.click(blocks[2].querySelector("[class]")!);
   expect(onOpenSession).toHaveBeenCalledWith("trial-2");
 });
+
+jest.mock('@altitutor/ui', () => ({
+  ...jest.requireActual('@altitutor/ui'),
+  useCalendarTimezones: () => ({ timezone: 'Australia/Adelaide', venueTimezone: 'Australia/Adelaide' }),
+}));

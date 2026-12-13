@@ -4,6 +4,8 @@ import { NextResponse } from 'next/server';
 import { createClient as createUserClient } from '@/shared/lib/supabase/server-ssr';
 import { supabaseAdmin } from '@/shared/lib/supabase/server/admin';
 import {
+  canUseFormCollectionLink,
+  formCollectionIdentity,
   normalizeFormAnswers,
   validateFormAnswers,
   type FormAnswerPayload,
@@ -31,13 +33,13 @@ async function resolveToken(token: string) {
     .from('form_tokens')
     .select(`
       *,
-      forms ( id, name, purpose, status ),
-      form_versions ( id, version_number, blocks, thank_you_message )
+      forms ( id, name, purpose, status, collection_min_version ),
+      form_versions ( id, version_number, blocks, thank_you_message, name, purpose )
     `)
     .eq('token_hash', hashToken(token))
     .is('revoked_at', null)
     .maybeSingle();
-  if (error || !data) return null;
+  if (error || !data || !canUseFormCollectionLink(data.forms, data.form_versions)) return null;
   if (data.expires_at && new Date(data.expires_at).getTime() < Date.now()) return null;
   return data;
 }
@@ -68,9 +70,7 @@ export async function GET(_request: Request, props: { params: Promise<{ token: s
   const blocks = await resolveFormBlocks(supabaseAdmin!, asFormBlocks(tokenRow.form_versions.blocks));
   return NextResponse.json({
     form: {
-      id: tokenRow.forms.id,
-      name: tokenRow.forms.name,
-      purpose: tokenRow.forms.purpose,
+      ...formCollectionIdentity(tokenRow.forms, tokenRow.form_versions),
       versionId: tokenRow.form_versions.id,
       versionNumber: tokenRow.form_versions.version_number,
       blocks,
@@ -132,6 +132,9 @@ export async function POST(request: Request, props: { params: Promise<{ token: s
     .select('*')
     .single();
 
+  if (responseError?.code === 'PT409') {
+    return NextResponse.json({ error: 'This form is no longer accepting responses.' }, { status: 409 });
+  }
   if (responseError) return captureApiErrorResponse(responseError, "/api/forms/token/[token]", NextResponse.json({ error: responseError.message }, { status: 500 }));
 
   const normalized = normalizeFormAnswers(blocks, answers).map((answer) => ({

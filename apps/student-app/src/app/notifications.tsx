@@ -1,20 +1,17 @@
-import { Stack, useRouter } from 'expo-router';
-import { openBrowserAsync } from 'expo-web-browser';
+import { Stack } from 'expo-router';
 import { useRef } from 'react';
 import { Pressable, Text } from 'react-native';
 import Animated, { FadeOut, LinearTransition } from 'react-native-reanimated';
 
 import { EmptyBlock, ErrorBlock, LoadingBlock, StudentScreen } from '@/components/student-ui';
 import { NotificationRow } from '@/features/notifications/notification-row';
-import { openWebProfile } from '@/features/settings/open-web-profile';
+import { openNotificationDestination } from '@/features/notifications/open-destination';
 import { useNotifications, useUpdateNotifications } from '@/hooks/use-student-data';
 import { useTheme } from '@/hooks/use-theme';
 import { withHaptic } from '@/lib/haptics';
 import type { StudentNotification } from '@/lib/student-api';
-import { studentWebUrl } from '@/lib/student-web';
 
 export default function NotificationsScreen() {
-  const router = useRouter();
   const theme = useTheme();
   const notifications = useNotifications();
   const update = useUpdateNotifications();
@@ -23,20 +20,11 @@ export default function NotificationsScreen() {
 
   function openNotification(notification: StudentNotification) {
     if (!notification.read_at) update.mutate({ notificationIds: [notification.id] });
-    const action = notification.action_url;
-    if (!action) return;
-    if (action === '/settings/profile') {
-      void openWebProfile();
-      return;
-    }
-    if (action.startsWith('http://') || action.startsWith('https://')) {
-      void openBrowserAsync(action);
-      return;
-    }
-    if (action.startsWith('/') && !action.startsWith('//')) {
-      router.back();
-      void openBrowserAsync(studentWebUrl(action));
-    }
+    void openNotificationDestination({
+      actionUrl: notification.action_url,
+      type: notification.notification_type,
+      metadata: notification.metadata,
+    }, notification.id);
   }
 
   return (

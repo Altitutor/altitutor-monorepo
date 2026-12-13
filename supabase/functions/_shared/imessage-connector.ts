@@ -83,13 +83,36 @@ export function normalizeHeartbeatStatus(value: unknown): NormalizedHeartbeat {
     "lastReconciledAt",
   );
 
+  const reportingHealthy = value.reportingHealthy === undefined
+    ? true
+    : requiredBoolean(value, "reportingHealthy");
+  const persistenceHealthy = value.persistenceHealthy === undefined
+    ? true
+    : requiredBoolean(value, "persistenceHealthy");
+  const wakeConnected = value.wakeConnected === undefined
+    ? undefined
+    : requiredBoolean(value, "wakeConnected");
+  const pendingCompletionCount = optionalCount(
+    value.pendingCompletionCount,
+    "status.pendingCompletionCount",
+  );
+  const oldestPendingCompletionAgeMs = optionalCount(
+    value.oldestPendingCompletionAgeMs,
+    "status.oldestPendingCompletionAgeMs",
+  );
+  const currentClaimAgeMs = optionalCount(
+    value.currentClaimAgeMs,
+    "status.currentClaimAgeMs",
+  );
   const capabilities = [
     ...(bluebubblesConnected ? ["bluebubbles"] : []),
     ...(privateApiConnected ? ["private-api"] : []),
     ...(webhookRegistered ? ["webhook"] : []),
   ];
+  const providerHealthy = bluebubblesConnected && privateApiConnected &&
+    webhookRegistered;
   return {
-    status: bluebubblesConnected && privateApiConnected && webhookRegistered
+    status: providerHealthy && reportingHealthy && persistenceHealthy
       ? "healthy"
       : "degraded",
     capabilities,
@@ -103,8 +126,23 @@ export function normalizeHeartbeatStatus(value: unknown): NormalizedHeartbeat {
       outboxDead: dead,
       ...(lastForwardedAt === null ? {} : { lastForwardedAt }),
       ...(lastReconciledAt === null ? {} : { lastReconciledAt }),
+      reportingHealthy,
+      persistenceHealthy,
+      ...(wakeConnected === undefined ? {} : { wakeConnected }),
+      ...(pendingCompletionCount === undefined
+        ? {}
+        : { pendingCompletionCount }),
+      ...(oldestPendingCompletionAgeMs === undefined
+        ? {}
+        : { oldestPendingCompletionAgeMs }),
+      ...(currentClaimAgeMs === undefined ? {} : { currentClaimAgeMs }),
     },
   };
+}
+
+function optionalCount(value: unknown, name: string): number | undefined {
+  if (value === undefined) return undefined;
+  return nonNegativeInteger(value, name);
 }
 
 function requiredBoolean(value: Record<string, unknown>, key: string): boolean {

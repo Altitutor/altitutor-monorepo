@@ -1,6 +1,7 @@
 "use client";
 
-import { Copy, ExternalLink, PanelsTopLeft } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight, Copy, ExternalLink, PanelsTopLeft } from "lucide-react";
 import { openReferenceInPane } from "@/shared/components/pane-workspace/pane-routing";
 import { toast } from "sonner";
 import type { ActionsMenuProps } from "@/shared/components/ActionsMenu";
@@ -11,6 +12,8 @@ import {
 import { useRunRecordAction } from "@/features/command-palette/RecordActionsContext";
 import { useQuickActions } from "@/shared/contexts/QuickActionsContext";
 import { useOpenPersonMessages } from "@/features/messages/hooks/useOpenPersonMessages";
+import { Button, InlineActionPanel, useSearchableAction } from "@altitutor/ui";
+import { isInlineWorkItemKind, WorkItemPropertyEditor } from "@/features/work-item-editing/WorkItemPropertyEditor";
 import { workItemPropertyActions } from "@/features/work-item-editing/propertyActions";
 import { openEntityReference } from "@/shared/utils/entityReference";
 import type { ReferenceDetails } from "../types";
@@ -134,6 +137,27 @@ function actionProps(
 }
 
 /** Uses the record menu catalogue; execution stays with the record's existing handlers. */
+function PropertyActionButton({ action, open }: {
+  action: ReturnType<typeof workItemPropertyActions>[number];
+  open: () => void;
+}) {
+  const ref = useRef<HTMLButtonElement>(null);
+  const content = useMemo(() => (
+    <>
+      <action.icon aria-hidden className="mr-2 size-4 shrink-0" />
+      {action.title}
+      <ChevronRight aria-hidden className="ml-auto size-4" />
+    </>
+  ), [action]);
+  useSearchableAction(ref, false, false, { content });
+  return (
+    <Button ref={ref} type="button" variant="ghost" size="sm"
+      className="h-auto w-full justify-start py-1.5" onClick={open}>
+      {content}
+    </Button>
+  );
+}
+
 export function ReferenceActions({
   type,
   id,
@@ -148,6 +172,9 @@ export function ReferenceActions({
   onActivate?: () => void;
 }) {
   const launch = useRunRecordAction();
+  const [property, setProperty] = useState<string | null>(null);
+  const actionsRef = useRef<HTMLElement>(null);
+  const workItemKind = isInlineWorkItemKind(type) ? type : null;
   const quickActions = useQuickActions();
   const personType =
     type === "student" || type === "parent" || type === "staff" ? type : null;
@@ -175,11 +202,14 @@ export function ReferenceActions({
     } else launch?.(normalizedType, id, actionId);
   };
   const props = details ? actionProps(type, details, run) : null;
+  if (props?.type === "session") props.onEditDetails = () => quickActions.openEditSession(id);
+  const emailRecipient = personType ? details?.actionState?.personEmail?.trim() : undefined;
   const open: RecordMenuAction = {
     id: "open",
     title: `Open ${type === "note" ? "document" : type === "adminShift" ? "admin shift" : type === "tutorLog" ? "tutor log" : type.replaceAll("-", " ")}`,
     icon: ExternalLink,
     action: () => openEntityReference(type, id),
+    openInNewPane: () => { openReferenceInPane(type, id, details?.href); },
   };
   const actions = [
     open,
@@ -198,22 +228,58 @@ export function ReferenceActions({
               }
             : undefined,
           messageDisabled: messages.isOpening,
+          email: emailRecipient ? () => quickActions.openPersonEmail(emailRecipient) : undefined,
           addTask: !["task", "project", "issue"].includes(type)
             ? () => quickActions.openCreateTaskDialog(reference)
             : undefined,
           addIssue: !["task", "project", "issue"].includes(type)
             ? () => quickActions.openCreateIssueDialog(reference)
             : undefined,
-        }).concat(workItemPropertyActions(type, run))
+        }).concat(workItemKind ? [] : workItemPropertyActions(type, run))
       : [{ id: "copy-id", title: "Copy ID", icon: Copy, action: copy }]),
   ];
+  const withPaneNavigation = actions.map((action) => action.id === "message" ? {
+    ...action,
+    openInNewPane: () => { void messages.openMessages(true); },
+  } : action);
+  const closeProperty = () => {
+    setProperty(null);
+    requestAnimationFrame(() => {
+      actionsRef.current?.closest("[data-entity-reference-preview]")
+        ?.querySelector<HTMLInputElement>("[cmdk-input]")?.focus();
+    });
+  };
   return (
     <section
+      ref={actionsRef}
       aria-label="Entity actions"
       className="mt-3 space-y-0.5 border-t pt-2"
       onClick={(event) => event.stopPropagation()}
     >
-      <ReferenceActionList actions={actions} onActivate={onActivate} />
+      {property && workItemKind ? (
+        <InlineActionPanel>
+          <div onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              closeProperty();
+            }
+          }}>
+            <Button type="button" variant="ghost" size="sm" autoFocus onClick={closeProperty}>
+              <ChevronLeft aria-hidden className="size-4" /> Back to actions
+            </Button>
+            <WorkItemPropertyEditor key={property} kind={workItemKind} id={id} actionId={property} onApplied={onActivate} />
+          </div>
+        </InlineActionPanel>
+      ) : (
+        <ReferenceActionList
+          actions={withPaneNavigation}
+          onActivate={onActivate}
+          beforeDestructive={workItemKind && details && !details.actionState?.deleted && workItemPropertyActions(type, run).map((action) => (
+            <PropertyActionButton key={action.id} action={action} open={() => setProperty(action.id)} />
+          ))}
+        />
+      )}
       {details && (type === "message" || (type === "email" && details.actionState?.emailActionAvailable !== false)) && (
         <CorrespondenceReferenceActions
           type={type}

@@ -2,7 +2,7 @@ import type { ResourceTopicNode } from '@altitutor/shared';
 import { Image } from 'expo-image';
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import Animated, { FadeIn, FadeOut, LinearTransition, useAnimatedStyle, useReducedMotion, withSpring } from 'react-native-reanimated';
+import Animated, { Easing, FadeIn, FadeOut, LinearTransition, ReduceMotion, useAnimatedStyle, withTiming } from 'react-native-reanimated';
 
 import { useTheme } from '@/hooks/use-theme';
 import { haptic } from '@/lib/haptics';
@@ -10,11 +10,13 @@ import { haptic } from '@/lib/haptics';
 export function TopicTree({
   tree,
   currentId,
+  plain = false,
   fileCounts,
   onOpen,
 }: {
   tree: ResourceTopicNode[];
   currentId?: string;
+  plain?: boolean;
   fileCounts?: Map<string, number>;
   onOpen: (topic: ResourceTopicNode) => void;
 }) {
@@ -51,7 +53,7 @@ export function TopicTree({
   function renderTopic(topic: ResourceTopicNode, depth: number) {
     const open = expanded.has(topic.id);
     return (
-      <View key={topic.id}>
+      <Animated.View key={topic.id} layout={folderLayout}>
         <TopicRow
           topic={topic}
           depth={depth}
@@ -62,18 +64,18 @@ export function TopicTree({
           onOpen={() => onOpen(topic)}
         />
         {open && topic.children.length ? (
-          <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(120)} layout={LinearTransition.springify().damping(20)}>
+          <Animated.View entering={folderEnter} exiting={folderExit}>
             {topic.children.map((child) => renderTopic(child, depth + 1))}
           </Animated.View>
         ) : null}
-      </View>
+      </Animated.View>
     );
   }
 
   if (!tree.length) return null;
 
   return (
-    <View style={[styles.tree, { backgroundColor: theme.backgroundElement }]}>
+    <View style={plain ? undefined : [styles.tree, { backgroundColor: theme.backgroundElement }]}>
       {tree.map((topic) => renderTopic(topic, 0))}
     </View>
   );
@@ -97,22 +99,21 @@ function TopicRow({
   onOpen: () => void;
 }) {
   const theme = useTheme();
-  const reducedMotion = useReducedMotion();
   const chevron = useAnimatedStyle(() => ({
-    transform: [{ rotate: reducedMotion ? (open ? '90deg' : '0deg') : withSpring(open ? '90deg' : '0deg', { damping: 18, stiffness: 220 }) }],
-  }), [open, reducedMotion]);
+    transform: [{ rotate: withTiming(open ? '90deg' : '0deg', { duration: 160, easing: easeOut, reduceMotion: ReduceMotion.System }) }],
+  }), [open]);
 
   return (
     <View style={[styles.topicRow, { paddingLeft: 8 + depth * 18, borderBottomColor: theme.border, backgroundColor: current ? theme.backgroundSelected : 'transparent' }]}>
       {topic.children.length ? (
-        <Pressable accessibilityLabel={open ? 'Collapse topic' : 'Expand topic'} onPressIn={() => haptic()} onPress={onToggle} style={styles.disclosure}>
+        <Pressable accessibilityRole="button" accessibilityLabel={open ? 'Collapse topic' : 'Expand topic'} accessibilityState={{ expanded: open }} onPressIn={() => haptic()} onPress={onToggle} style={styles.disclosure}>
           <Animated.View style={chevron}>
             <Image source="sf:chevron.right" tintColor={theme.textSecondary} style={{ width: 12, height: 16 }} />
           </Animated.View>
         </Pressable>
       ) : <View style={styles.disclosure} />}
       <Pressable accessibilityRole="button" onPressIn={() => haptic()} onPress={onOpen} style={styles.topicContent}>
-        <Text style={[styles.topicTitle, { color: theme.text }]}>{`${topic.code} ${topic.name}`}</Text>
+        <Text style={[styles.topicTitle, { color: theme.text }]}>{topic.code ? <Text style={{ color: theme.accent, fontWeight: '600' }}>{topic.code}{' '}</Text> : null}{topic.name}</Text>
         {fileCount ? (
           <Text style={[styles.countText, { color: theme.textSecondary, fontVariant: ['tabular-nums'] }]}>{fileCount}</Text>
         ) : null}
@@ -120,6 +121,11 @@ function TopicRow({
     </View>
   );
 }
+
+const easeOut = Easing.bezier(0.23, 1, 0.32, 1);
+const folderLayout = LinearTransition.duration(180).easing(easeOut).reduceMotion(ReduceMotion.System);
+const folderEnter = FadeIn.duration(160).reduceMotion(ReduceMotion.System);
+const folderExit = FadeOut.duration(100).reduceMotion(ReduceMotion.System);
 
 const styles = StyleSheet.create({
   tree: { borderRadius: 16, borderCurve: 'continuous', overflow: 'hidden' },

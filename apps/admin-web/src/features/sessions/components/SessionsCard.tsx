@@ -1,12 +1,15 @@
 'use client';
 
+import { Button, CalendarEventTimes, Popover, PopoverContent, PopoverTrigger, type CalendarTimezones } from '@altitutor/ui';
+
 import { EntityActionChip } from '@/shared/components/EntityActionChip';
 import { openEntityReference } from '@/shared/utils/entityReference';
 
 import { CalendarDetailsTooltip, type CalendarStudent, type CalendarStaff } from '@/shared/components/CalendarDetailsTooltip';
 import React, { useState, useEffect } from 'react';
 import { format } from 'date-fns';
-import { Users } from 'lucide-react';
+import { MoreHorizontal, Users } from 'lucide-react';
+import { EntityReferencePreview } from '@/features/entity-references/components/EntityReferenceHovers';
 import { entityReferenceDragProps, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@altitutor/ui';
 import type { Tables } from '@altitutor/shared';
 import { formatTime, formatDate } from '@/shared/utils/datetime';
@@ -21,6 +24,29 @@ function getInitials(firstName: string, lastName: string): string {
   return `${first}${last}`.toUpperCase();
 }
 
+
+function CalendarSessionActions({ id, title }: { id: string; title: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button variant="ghost" size="icon" type="button" aria-label="Session actions"
+          className="size-7 shrink-0 rounded-full opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 [@media(hover:none)]:opacity-100"
+          onFocus={(event) => event.stopPropagation()}
+          onClick={(event) => event.stopPropagation()}>
+          <MoreHorizontal className="size-4" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" collisionPadding={8}
+        className="max-h-[min(70dvh,28rem)] w-72 max-w-[calc(100dvw-16px)] overflow-y-auto p-1"
+        onFocus={(event) => event.stopPropagation()}
+        onClick={(event) => event.stopPropagation()}>
+        <EntityReferencePreview type="session" id={id} fallbackTitle={title}
+          actionsOnly onActivate={() => setOpen(false)} />
+      </PopoverContent>
+    </Popover>
+  );
+}
 
 interface SessionsCardProps {
   hasTutorLog?: boolean;
@@ -41,6 +67,7 @@ interface SessionsCardProps {
   isSelecting?: boolean;
   isSelected?: boolean;
   compact?: boolean; // Compact mode for calendar views
+  timezones?: CalendarTimezones;
   isCalendarView?: boolean; // If true, subtitle shows only room (no date/time)
   // Smart sizing props
   cardHeight?: number; // Height in pixels
@@ -64,6 +91,7 @@ export function SessionsCard({
   isSelecting = false,
   isSelected = false,
   compact: forceCompact = false,
+  timezones,
   isCalendarView = false,
   cardHeight,
   cardWidth,
@@ -132,13 +160,13 @@ export function SessionsCard({
   const iconStrokeColor = getIconStrokeColor(subjectColorHex);
 
   return (
-    <CalendarDetailsTooltip referenceDrag={referenceDrag} subject={details?.subject ?? subject} sessionType={session.type} openEntity={persistedSession ? {href:`/sessions/${session.id}`,label:"Open session"} : undefined} enabled={isCalendarView} title={title ?? (session.long_name?.trim() || session.short_name?.trim() || subjectDisplay)} subtitle={<><span>{sessionDate ? format(sessionDate,'EEE d MMM') : ''}</span><span>{timeRange}</span></>} status={session.status} students={studentRoster} staff={staffRoster ?? staff} hasTutorLog={hasTutorLog} attendance>
+    <CalendarDetailsTooltip referenceDrag={referenceDrag} subject={details?.subject ?? subject} sessionType={session.type} openEntity={persistedSession ? {href:`/sessions/${session.id}`,label:"Open session"} : undefined} enabled={isCalendarView} title={title ?? (session.long_name?.trim() || session.short_name?.trim() || subjectDisplay)} subtitle={timezones && session.start_at && session.end_at ? <CalendarEventTimes start={session.start_at} end={session.end_at} timezones={timezones} showDate /> : <><span>{sessionDate ? format(sessionDate,'EEE d MMM') : ''}</span><span>{timeRange}</span></>} status={session.status} students={studentRoster} staff={staffRoster ?? staff} hasTutorLog={hasTutorLog} attendance>
     <div
       ref={cardRef}
       {...(!isCalendarView && referenceDrag && entityReferenceDragProps(referenceDrag))}
       className={cn(
         'group relative border rounded-lg transition-all h-full w-full overflow-hidden bg-card',
-        shouldUseCompact ? 'p-1.5' : 'p-3',
+        isCalendarView && timezones ? 'px-1.5 py-0.5' : shouldUseCompact ? 'p-1.5' : 'p-3',
         defaultBorderClass,
         isSelecting
           ? isSelected
@@ -194,26 +222,36 @@ export function SessionsCard({
                     </Tooltip>
                   </TooltipProvider>
                 )}
-                {actions ?? (!isSelecting && /^[0-9a-f-]{36}$/i.test(session.id) && <EntityActionChip iconOnly entityType="session" entityId={session.id} label={session.short_name || session.long_name || 'Session'} onClick={() => openEntityReference('session', session.id)} />)}
+                {actions}
+                {!isSelecting && persistedSession && isCalendarView && (
+                  <CalendarSessionActions id={session.id} title={session.short_name || session.long_name || subjectDisplay} />
+                )}
+                {!isSelecting && persistedSession && !isCalendarView && !actions && (
+                  <EntityActionChip iconOnly entityType="session" entityId={session.id} label={session.short_name || session.long_name || 'Session'} onClick={() => openEntityReference('session', session.id)} />
+                )}
                 {!shouldUseCompact && classData?.level && (
                   <span className="text-xs text-muted-foreground">• {classData.level}</span>
                 )}
               </div>
-              <p className="mt-1 truncate text-xs text-muted-foreground">
-                {staffRoster && <span className="mr-2 tabular-nums">{staffRoster.length} staff</span>}
-                {isCalendarView ? (
-                  classData?.room ? `Room: ${classData.room}` : ''
-                ) : (
-                  <>
-                    {timeRange && (
-                      <>
-                        {dateDisplay ? `${dateDisplay} ` : ''}{timeRange}
-                        {classData?.room && ` • Room: ${classData.room}`}
-                      </>
-                    )}
-                  </>
-                )}
-              </p>
+              {isCalendarView && timezones && session.start_at && session.end_at ? (
+                <CalendarEventTimes start={session.start_at} end={session.end_at} timezones={timezones} />
+              ) : (
+                <p className="mt-1 truncate text-xs text-muted-foreground">
+                  {staffRoster && <span className="mr-2 tabular-nums">{staffRoster.length} staff</span>}
+                  {isCalendarView ? (
+                    classData?.room ? `Room: ${classData.room}` : ''
+                  ) : (
+                    <>
+                      {timeRange && (
+                        <>
+                          {dateDisplay ? `${dateDisplay} ` : ''}{timeRange}
+                          {classData?.room && ` • Room: ${classData.room}`}
+                        </>
+                      )}
+                    </>
+                  )}
+                </p>
+              )}
             </div>
           </div>
           

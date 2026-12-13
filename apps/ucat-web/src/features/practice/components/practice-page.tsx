@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useMutation } from "@tanstack/react-query";
 import { motion } from "motion/react";
 import { UcatPageHeader } from "@/features/layout";
+import { AppPageSkeleton } from "@/features/layout/components/app-page-skeleton";
 import { usePracticeFilters } from "@/features/practice/hooks/use-practice-filters";
 import {
   STEM_FILTERS_STEP_COPY,
@@ -18,11 +19,8 @@ import {
 } from "@/features/practice/api/create-practice-session";
 import { PracticeReducedStartDialog } from "@/features/practice/components/practice-reduced-start-dialog";
 import { evaluatePracticeQuotaPreflight } from "@/features/practice/lib/practice-quota-preflight";
-import {
-  clearPracticeSession,
-  type PracticeReviewTiming,
-} from "@/features/practice/lib/session-storage";
-import { discardExamAttempt } from "@/features/exam-attempts/api/exam-attempts-api";
+import { type PracticeReviewTiming } from "@/features/practice/lib/session-storage";
+import { useConfirmedExamAttemptDiscard } from "@/features/exam-attempts/hooks/use-confirmed-exam-attempt-discard";
 import { ExamAttemptConflictDialog } from "@/features/exam-attempts/components/exam-attempt-conflict-dialog";
 import type { ActiveExamAttempt } from "@/lib/ucat/exam-attempt/types";
 import { useActiveExamAttempt } from "@/features/exam-attempts/context/active-exam-attempt-context";
@@ -37,12 +35,8 @@ import { resolvePracticeTimingScope } from "@/features/practice/model/practice-t
 export function PracticePage() {
   const router = useRouter();
   const { containerVariants, itemVariants } = useUcatStaggerMotion();
-  const {
-    active: activeExamAttempt,
-    isLoading: activeAttemptLoading,
-    refresh: refreshActiveAttempt,
-    clearLocal: clearActiveAttempt,
-  } = useActiveExamAttempt();
+  const { active: activeExamAttempt, isLoading: activeAttemptLoading } =
+    useActiveExamAttempt();
   const { data: quota } = useQuotaUsage();
   const { openQuotaLimit } = useQuotaLimitDialog();
   const filters = usePracticeFilters({
@@ -53,12 +47,12 @@ export function PracticePage() {
     useState<PracticeReviewTiming>("atEnd");
   const [conflictActive, setConflictActive] =
     useState<ActiveExamAttempt | null>(null);
-  const [isDiscardingConflict, setIsDiscardingConflict] = useState(false);
   const pendingStartRef = useRef<PracticeSessionStartInput | null>(null);
   const [reducedStart, setReducedStart] = useState<{
     input: PracticeSessionStartInput;
     requestedCount: number;
     remainingCount: number;
+    canNavigate: () => boolean;
   } | null>(null);
   const [wizardHeader, setWizardHeader] = useState<{
     title: string;
@@ -140,9 +134,14 @@ export function PracticePage() {
   );
 
   const startMutation = useMutation({
-    mutationFn: createAndPersistPracticeSession,
-    onSuccess: () => {
-      router.push("/exam");
+    mutationFn: ({
+      input,
+    }: {
+      input: PracticeSessionStartInput;
+      canNavigate: () => boolean;
+    }) => createAndPersistPracticeSession(input),
+    onSuccess: (_data, { canNavigate }) => {
+      if (canNavigate()) router.push("/exam");
     },
     onError: (error) => {
       if (error instanceof QuotaExceededError) {
@@ -154,12 +153,15 @@ export function PracticePage() {
   });
 
   const startWithQuotaPreflight = useCallback(
-    (input: PracticeSessionStartInput) => {
+    async (
+      input: PracticeSessionStartInput,
+      canNavigate: () => boolean = () => true,
+    ) => {
       const preflight = evaluatePracticeQuotaPreflight(quota, input);
 
       switch (preflight.status) {
         case "ok":
-          startMutation.mutate(input);
+          await startMutation.mutateAsync({ input, canNavigate });
           return;
         case "atLimit":
           openQuotaLimit(
@@ -180,6 +182,7 @@ export function PracticePage() {
             input: { ...input, payload: preflight.payload },
             requestedCount: preflight.requestedCount,
             remainingCount: preflight.remainingCount,
+            canNavigate,
           });
           return;
         default: {
@@ -207,28 +210,36 @@ export function PracticePage() {
       return;
     }
 
-    startWithQuotaPreflight(startInput);
+    void startWithQuotaPreflight(startInput).catch(() => undefined);
   }
 
-  async function handleDiscardConflictAndStart() {
-    if (!conflictActive || !pendingStartRef.current) return;
-    setIsDiscardingConflict(true);
-    try {
-      await discardExamAttempt({
-        kind: conflictActive.kind,
-        attemptId: conflictActive.attemptId,
-      });
-      if (conflictActive.kind === "practice") {
-        clearPracticeSession();
-      }
-      clearActiveAttempt();
-      await refreshActiveAttempt();
-      setConflictActive(null);
-      startWithQuotaPreflight(pendingStartRef.current);
+  const discard = useConfirmedExamAttemptDiscard({
+    target: conflictActive,
+    onConfirmed: async (canNavigate) => {
+      const input = pendingStartRef.current;
+      if (!input) return;
+      await startWithQuotaPreflight(input, canNavigate);
       pendingStartRef.current = null;
-    } finally {
-      setIsDiscardingConflict(false);
-    }
+      setConflictActive(null);
+    },
+  });
+
+  if (filters.loadFailed) {
+    return (
+      <div className="space-y-6">
+        <UcatPageHeader title="Practice" />
+        <p role="alert" className="text-sm text-muted-foreground">
+          We couldn’t load the practice filters.
+        </p>
+        <Button type="button" onClick={filters.retryFilters}>
+          Try again
+        </Button>
+      </div>
+    );
+  }
+
+  if (filters.isLoading) {
+    return <AppPageSkeleton variant="detail" />;
   }
 
   const actionButton = (
@@ -306,9 +317,11 @@ export function PracticePage() {
         open={conflictActive != null}
         active={conflictActive}
         pendingLabel="new practice session"
-        isDiscarding={isDiscardingConflict}
-        onDiscardAndContinue={() => void handleDiscardConflictAndStart()}
+        isDiscarding={discard.pending}
+        error={discard.error}
+        onDiscardAndContinue={() => void discard.confirm()}
         onCancel={() => {
+          if (discard.pending) return;
           setConflictActive(null);
           pendingStartRef.current = null;
         }}
@@ -321,7 +334,10 @@ export function PracticePage() {
         onCancel={() => setReducedStart(null)}
         onConfirm={() => {
           if (!reducedStart) return;
-          startMutation.mutate(reducedStart.input);
+          startMutation.mutate({
+            input: reducedStart.input,
+            canNavigate: reducedStart.canNavigate,
+          });
           setReducedStart(null);
         }}
       />

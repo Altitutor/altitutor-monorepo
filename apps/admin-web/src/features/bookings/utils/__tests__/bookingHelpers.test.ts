@@ -44,6 +44,7 @@ describe('formatStudentDisplay', () => {
       invite_token: null,
       registration_public_token: null,
       legacy_registration_token: null,
+      registration_contact_details: {},
       onboarding_progress: {},
       timezone: 'Australia/Adelaide',
       ucat_onboarding_completed_at: null,
@@ -92,6 +93,7 @@ describe('formatStudentDisplay', () => {
       invite_token: null,
       registration_public_token: null,
       legacy_registration_token: null,
+      registration_contact_details: {},
       onboarding_progress: {},
       timezone: 'Australia/Adelaide',
       ucat_onboarding_completed_at: null,
@@ -114,6 +116,7 @@ describe('formatSubjectDisplay', () => {
   it('should return long_name when set', () => {
     const subject: Tables<'subjects'> = {
     deleted_at: null, deleted_by: null,
+      prerequisite_subject_id: null,
       show_on_marketing_profiles: true,
       id: 'subject-1',
       name: 'Mathematics',
@@ -134,6 +137,7 @@ describe('formatSubjectDisplay', () => {
   it('should return empty string when long_name is null', () => {
     const subject: Tables<'subjects'> = {
     deleted_at: null, deleted_by: null,
+      prerequisite_subject_id: null,
       show_on_marketing_profiles: true,
       id: 'subject-1',
       name: 'English',

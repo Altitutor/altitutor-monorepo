@@ -1,2 +1,13 @@
+import { ManualInvoiceReview } from '@/features/billing/components/ManualInvoiceReview';
 import { InvoicesTable } from '@/features/billing/components/InvoicesTable';
-export default function Page() { return <InvoicesTable />; }
+import { ManualInvoiceDialog } from '@/features/billing/components/ManualInvoiceDialog';
+
+export default function Page() {
+  return (
+    <>
+      <ManualInvoiceDialog />
+      <ManualInvoiceReview />
+      <InvoicesTable />
+    </>
+  );
+}

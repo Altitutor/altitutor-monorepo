@@ -16,8 +16,6 @@ interface UseSessionModalsReturn {
   selectedStudentForAbsence: string | null;
   isLogStaffAbsenceDialogOpen: boolean;
   selectedStaffForAbsence: string | null;
-  isAddStudentToSessionModalOpen: boolean;
-  isAddStaffToSessionModalOpen: boolean;
   isRemoveFromSessionDialogOpen: boolean;
   removeFromSessionTarget: { entityType: 'student' | 'staff' | 'parent'; entityId: string; entityName: string } | null;
 
@@ -38,10 +36,6 @@ interface UseSessionModalsReturn {
   closeLogStudentAbsenceDialog: () => void;
   openLogStaffAbsenceDialog: (staffId: string) => void;
   closeLogStaffAbsenceDialog: () => void;
-  openAddStudentToSessionModal: () => void;
-  closeAddStudentToSessionModal: () => void;
-  openAddStaffToSessionModal: () => void;
-  closeAddStaffToSessionModal: () => void;
   openRemoveFromSessionDialog: (target: { entityType: 'student' | 'staff' | 'parent'; entityId: string; entityName: string }) => void;
   closeRemoveFromSessionDialog: () => void;
   reset: () => void;
@@ -65,8 +59,6 @@ export function useSessionModals(): UseSessionModalsReturn {
   const [selectedStudentForAbsence, setSelectedStudentForAbsence] = useState<string | null>(null);
   const [isLogStaffAbsenceDialogOpen, setIsLogStaffAbsenceDialogOpen] = useState(false);
   const [selectedStaffForAbsence, setSelectedStaffForAbsence] = useState<string | null>(null);
-  const [isAddStudentToSessionModalOpen, setIsAddStudentToSessionModalOpen] = useState(false);
-  const [isAddStaffToSessionModalOpen, setIsAddStaffToSessionModalOpen] = useState(false);
   const [isRemoveFromSessionDialogOpen, setIsRemoveFromSessionDialogOpen] = useState(false);
   const [removeFromSessionTarget, setRemoveFromSessionTarget] = useState<{ entityType: 'student' | 'staff' | 'parent'; entityId: string; entityName: string } | null>(null);
 
@@ -146,22 +138,6 @@ export function useSessionModals(): UseSessionModalsReturn {
     setSelectedStaffForAbsence(null);
   }, []);
 
-  const openAddStudentToSessionModal = useCallback(() => {
-    setIsAddStudentToSessionModalOpen(true);
-  }, []);
-
-  const closeAddStudentToSessionModal = useCallback(() => {
-    setIsAddStudentToSessionModalOpen(false);
-  }, []);
-
-  const openAddStaffToSessionModal = useCallback(() => {
-    setIsAddStaffToSessionModalOpen(true);
-  }, []);
-
-  const closeAddStaffToSessionModal = useCallback(() => {
-    setIsAddStaffToSessionModalOpen(false);
-  }, []);
-
   const openRemoveFromSessionDialog = useCallback((target: { entityType: 'student' | 'staff' | 'parent'; entityId: string; entityName: string }) => {
     setRemoveFromSessionTarget(target);
     setIsRemoveFromSessionDialogOpen(true);
@@ -187,8 +163,6 @@ export function useSessionModals(): UseSessionModalsReturn {
     setSelectedStudentForAbsence(null);
     setIsLogStaffAbsenceDialogOpen(false);
     setSelectedStaffForAbsence(null);
-    setIsAddStudentToSessionModalOpen(false);
-    setIsAddStaffToSessionModalOpen(false);
     setIsRemoveFromSessionDialogOpen(false);
     setRemoveFromSessionTarget(null);
   }, []);
@@ -208,8 +182,6 @@ export function useSessionModals(): UseSessionModalsReturn {
     selectedStudentForAbsence,
     isLogStaffAbsenceDialogOpen,
     selectedStaffForAbsence,
-    isAddStudentToSessionModalOpen,
-    isAddStaffToSessionModalOpen,
     isRemoveFromSessionDialogOpen,
     removeFromSessionTarget,
     openStudentModal,
@@ -228,10 +200,6 @@ export function useSessionModals(): UseSessionModalsReturn {
     closeLogStudentAbsenceDialog,
     openLogStaffAbsenceDialog,
     closeLogStaffAbsenceDialog,
-    openAddStudentToSessionModal,
-    closeAddStudentToSessionModal,
-    openAddStaffToSessionModal,
-    closeAddStaffToSessionModal,
     openRemoveFromSessionDialog,
     closeRemoveFromSessionDialog,
     reset,

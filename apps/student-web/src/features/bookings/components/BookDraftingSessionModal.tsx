@@ -8,7 +8,7 @@ import {
   DialogTitle,
   DialogDescription,
 } from '@altitutor/ui';
-import { Button, SearchableSelect, useToast } from '@altitutor/ui';
+import { Button, CalendarEventTimes, SearchableSelect, useCalendarTimezones, useToast } from '@altitutor/ui';
 import { Loader2, Check } from 'lucide-react';
 import { SkeletonFormFields } from '@altitutor/ui';
 import { TimeSlotPicker } from './TimeSlotPicker';
@@ -19,7 +19,7 @@ import { useMyReservations } from '../hooks/useReservations';
 import { useStudentSessions } from '@/shared/hooks';
 import { pricingApi } from '../api/pricing';
 import { useQuery } from '@tanstack/react-query';
-import { format } from 'date-fns';
+import { schedulingDateKey } from '@altitutor/shared';
 import type { Tables } from '@altitutor/shared';
 import { cn, getErrorMessage } from '@/shared/utils';
 import {
@@ -47,6 +47,7 @@ export function BookDraftingSessionModal({
   originalSubjectId = null,
 }: BookDraftingSessionModalProps) {
   const { toast } = useToast();
+  const timezones = useCalendarTimezones(isOpen);
   const { data: subjects, isLoading: subjectsLoading } = useStudentSubjects();
   const { data: reservations } = useMyReservations();
   const createBooking = useCreateBooking();
@@ -209,17 +210,8 @@ export function BookDraftingSessionModal({
     { id: 'confirm', title: 'Confirm Booking' },
   ];
 
-  // Get sessions for the selected day (for calendar display)
-  const sessionDate = selectedSlot ? new Date(selectedSlot.startAt) : new Date();
-  const dayStart = new Date(sessionDate);
-  dayStart.setHours(0, 0, 0, 0);
-  const dayEnd = new Date(sessionDate);
-  dayEnd.setHours(23, 59, 59, 999);
-
-  const { data: daySessions } = useStudentSessions(
-    format(dayStart, 'yyyy-MM-dd'),
-    format(dayEnd, 'yyyy-MM-dd')
-  );
+  const sessionDate = schedulingDateKey(selectedSlot ? new Date(selectedSlot.startAt) : new Date(), timezones.timezone);
+  const { data: daySessions } = useStudentSessions(sessionDate, sessionDate, timezones.timezone);
 
   // Get pricing for the selected session
   const { data: sessionPrice } = useQuery({
@@ -273,11 +265,7 @@ export function BookDraftingSessionModal({
                 )}
                 <div className="text-muted-foreground font-medium">Date & Time:</div>
                 <div>
-                  {selectedSlot && new Date(selectedSlot.startAt).toLocaleString('en-AU', {
-                    dateStyle: 'long',
-                    timeStyle: 'short',
-                    timeZone: 'Australia/Adelaide',
-                  })}
+                  {selectedSlot && <CalendarEventTimes start={selectedSlot.startAt} end={selectedSlot.endAt} timezones={timezones} showDate />}
                 </div>
                 <div className="text-muted-foreground font-medium">Duration:</div>
                 <div>{durationMinutes} minutes</div>
@@ -298,6 +286,7 @@ export function BookDraftingSessionModal({
                   subject: subject || null,
                   staff: bookedSession?.staff || [],
                 }}
+                timezones={timezones}
                 existingSessions={(daySessions || []).filter(s => s.session_id !== createdSessionId)}
               />
             </div>
@@ -399,11 +388,7 @@ export function BookDraftingSessionModal({
                       
                       <div className="text-sm font-medium text-muted-foreground">Date & Time:</div>
                       <div className="text-sm">
-                        {new Date(selectedSlot.startAt).toLocaleString('en-AU', {
-                          dateStyle: 'long',
-                          timeStyle: 'short',
-                          timeZone: 'Australia/Adelaide',
-                        })}
+                        <CalendarEventTimes start={selectedSlot.startAt} end={selectedSlot.endAt} timezones={timezones} showDate />
                       </div>
                       
                       <div className="text-sm font-medium text-muted-foreground">Duration:</div>
@@ -434,6 +419,7 @@ export function BookDraftingSessionModal({
                       subject: subjects?.find((s) => s.id === selectedSubjectId) || null,
                       staff: [], // Will be populated after booking
                     }}
+                    timezones={timezones}
                     existingSessions={daySessions || []}
                   />
                 </div>

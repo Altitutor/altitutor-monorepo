@@ -11,6 +11,8 @@ const note = (id: string, read = false): StudentNotification => ({
   created_at: '2026-01-01T00:00:00.000Z',
   read_at: read ? '2026-01-02T00:00:00.000Z' : null,
   action_url: null,
+  notification_type: null,
+  metadata: null,
 });
 
 test('a full swipe clears and a short swipe does not', () => {

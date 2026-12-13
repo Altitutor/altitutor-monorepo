@@ -1,3 +1,6 @@
+import type { ConversationListItem } from "../types";
+import { formatContactName } from "./formatContactName";
+
 export type ConversationListQueryFields = {
   names: string[];
   phones: string[];
@@ -58,4 +61,38 @@ export function matchesConversationListQuery(
   if (!matchesAny(selected(filters, "recipient"), (value) => fields.recipientType === value)) return false;
   if (!matchesAny(selected(filters, "from"), (value) => fields.ownedNumberIds.includes(value))) return false;
   return true;
+}
+
+export function matchesConversationListItem(
+  item: ConversationListItem,
+  query: ConversationListQuery,
+  selectedOwnedNumberId?: string | null,
+) {
+  const ownedNumberIds = item.kind === "group"
+    ? [item.ownedNumberId]
+    : item.conversations.map((conversation) => conversation.owned_number_id);
+  if (selectedOwnedNumberId && !ownedNumberIds.includes(selectedOwnedNumberId)) return false;
+
+  const common = {
+    unread: item.unreadCount > 0,
+    unreplied: item.latestMessage?.countsAsUnreplied === true,
+    assignedStaffId: item.assignedStaffId,
+    ownedNumberIds,
+  };
+  return item.kind === "group"
+    ? matchesConversationListQuery({
+        ...common,
+        names: [item.groupName ?? "Group chat", ...item.participantNames],
+        phones: [],
+        followUp: false,
+        recipientType: null,
+      }, query)
+    : matchesConversationListQuery({
+        ...common,
+        names: [formatContactName({ contacts: item.contact })],
+        phones: [item.contact?.phone_e164 ?? ""],
+        followUp: item.conversations.some((conversation) => conversation.needs_follow_up),
+        assignedStaffIds: [...new Set([item.assignedStaffId, ...item.conversations.map((conversation) => conversation.assigned_staff_id)].filter((id): id is string => Boolean(id)))],
+        recipientType: item.contact?.contact_type ?? null,
+      }, query);
 }

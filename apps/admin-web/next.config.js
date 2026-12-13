@@ -1,5 +1,8 @@
 const { withSentryConfig } = require("@sentry/nextjs/config");
 
+const deploymentEnvironment =
+  process.env.VERCEL_TARGET_ENV || process.env.VERCEL_ENV || "local";
+
 const isSentrySourceMapUploadConfigured = Boolean(
   process.env.SENTRY_AUTH_TOKEN &&
     process.env.SENTRY_ORG &&
@@ -9,8 +12,11 @@ const isSentrySourceMapUploadConfigured = Boolean(
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   env: {
-    NEXT_PUBLIC_SENTRY_DEPLOYMENT_ENVIRONMENT:
-      process.env.VERCEL_TARGET_ENV || process.env.VERCEL_ENV || "local",
+    NEXT_PUBLIC_SENTRY_DEPLOYMENT_ENVIRONMENT: deploymentEnvironment,
+    // DEV-61: remove this production default once the capture distinguishes the auth transition.
+    NEXT_PUBLIC_ADMIN_AUTH_DIAGNOSTICS:
+      process.env.NEXT_PUBLIC_ADMIN_AUTH_DIAGNOSTICS ??
+      (deploymentEnvironment === "production" ? "true" : "false"),
   },
   typescript: {
     ignoreBuildErrors:

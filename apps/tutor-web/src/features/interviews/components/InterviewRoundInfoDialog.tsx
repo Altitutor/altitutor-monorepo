@@ -1,9 +1,10 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { format } from "date-fns";
 import {
   Button,
+  CalendarEventTimes,
+  useCalendarTimezones,
   Sheet,
   SheetContent,
   SheetDescription,
@@ -38,6 +39,7 @@ export function InterviewRoundInfoDialog({
   waitingLabel?: string;
 }) {
   const router = useRouter();
+  const timezones = useCalendarTimezones(Boolean(round));
   const titleName = interviewName || round?.interviewName;
   return (
     <Sheet
@@ -65,7 +67,7 @@ export function InterviewRoundInfoDialog({
                 {round.mode === "exam" ? "Exam" : "Feedback"}
                 {round.recordingEnabled ? " · Recording on" : ""}
               </p>
-              <p>{format(new Date(round.scheduledAt), "EEE d MMM · h:mm a")}</p>
+              <CalendarEventTimes start={round.scheduledAt} end={round.endAt} timezones={timezones} showDate />
               <People title="Students" people={round.students} />
               <People title="Tutors" people={round.tutors} />
             </div>

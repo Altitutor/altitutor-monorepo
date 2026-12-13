@@ -35,6 +35,10 @@ export function PriorityEntityPill({
         onValueChange={(item) => onChange(item ? item.value : 0)}
         getItemLabel={(o) => o.label}
         getItemId={(o) => String(o.value)}
+        renderItem={(option) => {
+          const OptionIcon = getPriorityIcon(option.value);
+          return <><OptionIcon className={cn("size-4", getPriorityIconColor(option.value))} /><span>{option.label}</span></>;
+        }}
         trigger={
           <Button
             type="button"

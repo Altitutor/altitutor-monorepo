@@ -513,18 +513,20 @@ it("shows view hints only while their bare-number shortcut can run", async () =>
       </main>
     </AdminShortcuts>,
   );
-  expect(screen.getByLabelText("1")).toBeInTheDocument();
+  const view = screen.getByRole("button", { name: "All sessions" });
+  const hint = () => view.querySelector("kbd");
+  expect(hint()).toHaveTextContent("1");
   fireEvent.keyDown(window, { key: "g" });
-  expect(screen.queryByLabelText("1")).not.toBeInTheDocument();
+  expect(hint()).not.toBeInTheDocument();
   fireEvent.keyDown(window, { key: "1" });
   expect(apply).not.toHaveBeenCalled();
-  expect(screen.getByLabelText("1")).toBeInTheDocument();
+  expect(hint()).toHaveTextContent("1");
   fireEvent.keyDown(window, { key: "Alt", altKey: true });
-  expect(screen.queryByLabelText("1")).not.toBeInTheDocument();
+  expect(hint()).not.toBeInTheDocument();
   fireEvent.keyUp(window, { key: "Alt", altKey: false });
-  expect(screen.getByLabelText("1")).toBeInTheDocument();
+  expect(hint()).toHaveTextContent("1");
   fireEvent.focusIn(screen.getByLabelText("Typing"));
-  expect(screen.queryByLabelText("1")).not.toBeInTheDocument();
+  expect(hint()).not.toBeInTheDocument();
   fireEvent.focusOut(screen.getByLabelText("Typing"), {relatedTarget: null});
   fireEvent.keyDown(document.body, { key: "1" });
   await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
@@ -639,4 +641,50 @@ it('opens contextual menus and custom filters from the focused right pane', () =
   screen.getByRole('button',{name:'Right filter'}).focus();
   fireEvent.keyDown(document.activeElement!,{key:'f'});
   expect(filter).toHaveBeenCalledTimes(1);
+});
+
+it("releases plain text and contenteditable focus on Escape", () => {
+  render(<AdminShortcuts>
+    <input aria-label="Text editor" />
+    <div role="textbox" aria-label="Rich text editor" contentEditable tabIndex={0} />
+  </AdminShortcuts>);
+  for (const name of ["Text editor", "Rich text editor"]) {
+    const editor = screen.getByRole("textbox", { name });
+    editor.focus();
+    expect(editor).toHaveFocus();
+    fireEvent.keyDown(editor, { key: "Escape" });
+    expect(editor).not.toHaveFocus();
+  }
+});
+
+
+it("lets an active dialog handle Escape before the global text shortcut", () => {
+  const dialogKeyDown = jest.fn();
+  render(<AdminShortcuts>
+    <div role="dialog" aria-label="Editor dialog" onKeyDown={dialogKeyDown}>
+      <input aria-label="Dialog text" />
+    </div>
+  </AdminShortcuts>);
+  const field = screen.getByRole("textbox", { name: "Dialog text" });
+  field.focus();
+  fireEvent.keyDown(field, { key: "Escape" });
+  expect(dialogKeyDown).toHaveBeenCalledTimes(1);
+  expect(field).toHaveFocus();
+});
+
+it("lets an inline editor consume Escape before the global blur fallback", () => {
+  const cancel = jest.fn();
+  render(<AdminShortcuts>
+    <input aria-label="Inline editor" onKeyDown={(event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        cancel();
+      }
+    }} />
+  </AdminShortcuts>);
+  const field = screen.getByRole("textbox", { name: "Inline editor" });
+  field.focus();
+  fireEvent.keyDown(field, { key: "Escape" });
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect(field).toHaveFocus();
 });

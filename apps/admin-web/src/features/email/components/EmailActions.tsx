@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Mail,
   MailOpen,
@@ -66,6 +66,7 @@ export function EmailActions({
   onSearchToggle,
   moreMenuItems,
   enquiryEligible = false,
+  prepareDelete,
 }: {
   ids: string[];
   messageId?: string;
@@ -86,6 +87,7 @@ export function EmailActions({
   onSearchToggle?: () => void;
   moreMenuItems?: React.ReactNode;
   enquiryEligible?: boolean;
+  prepareDelete?: () => Promise<() => void> | (() => void);
 }) {
   const quickActions = useQuickActions();
   const taskMessageId = messageId ?? ids[0];
@@ -105,6 +107,7 @@ export function EmailActions({
     onReply,
     onReplyAll,
     onForward,
+    prepareDelete,
     busy: command.isPending,
   });
   current.current = {
@@ -116,9 +119,36 @@ export function EmailActions({
     onReply,
     onReplyAll,
     onForward,
+    prepareDelete,
     busy: command.isPending,
   };
-  const mutate = command.mutate;
+  const { mutate, mutateAsync } = command;
+  const preparingDelete = useRef(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const deleteMessages = useCallback(async (
+    messageIds: string[],
+    prepare?: () => Promise<() => void> | (() => void),
+  ) => {
+    if (preparingDelete.current) return;
+    preparingDelete.current = true;
+    setDeleteError(null);
+    try {
+      let afterDelete: (() => void) | undefined;
+      try {
+        afterDelete = await prepare?.();
+      } catch {
+        setDeleteError("Could not load the next email. Try deleting again.");
+        return;
+      }
+      const result = await mutateAsync({ action: "move", ids: messageIds, folderId: "deleteditems" });
+      if (result && typeof result === "object" && "state" in result && result.state === "partial") return;
+      afterDelete?.();
+    } catch {
+      // The mutation renders its error and restores the list.
+    } finally {
+      preparingDelete.current = false;
+    }
+  }, [mutateAsync]);
   useRegisterRecordActions('email', messageId, messageLabel, [
     ...(onReply ? [{ id: 'reply', title: 'Reply to email', icon: Reply, action: onReply, disabled: command.isPending }] : []),
     ...(onReplyAll ? [{ id: 'reply-all', title: 'Reply all', icon: ReplyAll, action: onReplyAll, disabled: command.isPending }] : []),
@@ -128,7 +158,7 @@ export function EmailActions({
     { id: 'archive', title: 'Archive email', icon: Archive, disabled: command.isPending || !ids.length, action: () => command.mutate({ action: 'move', ids, folderId: 'archive' }) },
     { id: 'move-folder', title: 'Move to folder', icon: FolderInput, disabled: command.isPending || !ids.length, action: () => setMoveOpen(true) },
     { id: 'assign', title: 'Assign email', icon: UserRound, disabled: command.isPending, action: () => setAssignOpen(true) },
-    { id: 'delete-email', title: 'Delete email', icon: Trash2, destructive: true, disabled: command.isPending || !ids.length, action: () => command.mutate({ action: 'move', ids, folderId: 'deleteditems' }) },
+    { id: 'delete-email', title: 'Delete email', icon: Trash2, destructive: true, disabled: command.isPending || !ids.length, action: () => { void deleteMessages(ids, prepareDelete); } },
   ], { active: level === 'message', runOnly: true });
 
   useEffect(() => {
@@ -204,11 +234,11 @@ export function EmailActions({
       if (action === "u")
         mutate({ action: "read", ids: state.ids, read: !state.read });
       if (action === "backspace")
-        mutate({ action: "move", ids: state.ids, folderId: "deleteditems" });
+        void deleteMessages(state.ids, state.prepareDelete);
     };
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
-  }, [mutate, scope?.active, level, messageLabel, quickActions]);
+  }, [deleteMessages, mutate, scope?.active, level, messageLabel, quickActions]);
   const name = (person: MailboxData["staff"][number]) =>
     [person.first_name, person.last_name].filter(Boolean).join(" ");
   const selected =
@@ -339,7 +369,7 @@ export function EmailActions({
                   ))}
                 </DropdownMenuSubContent>
               </DropdownMenuSub>
-              <DropdownMenuItem disabled={!ids.length || command.isPending} className="text-destructive" onSelect={() => command.mutate({ action: "move", ids, folderId: "deleteditems" })}>
+              <DropdownMenuItem disabled={!ids.length || command.isPending} className="text-destructive" onSelect={() => { void deleteMessages(ids, prepareDelete); }}>
                 <Trash2 className="size-4 shrink-0" />Delete
               </DropdownMenuItem>
             </DropdownMenuContent>
@@ -355,9 +385,9 @@ export function EmailActions({
         ) : (
           assigneeControl
         ))}
-      {command.error && (
+      {(command.error || deleteError) && (
         <span role="alert" className="max-w-40 text-xs text-destructive">
-          {command.error.message}
+          {command.error?.message ?? deleteError}
         </span>
       )}
     </div>

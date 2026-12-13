@@ -4,19 +4,27 @@ import { useState } from 'react';
 import { Button, SkeletonPaymentMethodCard } from '@altitutor/ui';
 import { CreditCard, Plus } from 'lucide-react';
 import { usePaymentMethods } from '../hooks/usePaymentMethods';
+import { useRefreshAddedPaymentMethod } from '../hooks/useRefreshAddedPaymentMethod';
+import { useAuthStore } from '@/shared/lib/supabase/auth';
 import { AddPaymentMethodModal } from './AddPaymentMethodModal';
 import { PaymentMethodsList } from './PaymentMethodsList';
 import { useProfile } from '@/shared/hooks';
 import { studentBtnPrimary } from '@/shared/lib/student-visual';
 
 export function PaymentMethodCard() {
-  const { data: billing, isLoading } = usePaymentMethods();
+  const { user } = useAuthStore();
+  return <StudentPaymentMethods key={user?.id} />;
+}
+
+function StudentPaymentMethods() {
+  const { data: billing, isLoading, refetch } = usePaymentMethods();
   const { data: profile } = useProfile();
   const [isModalOpen, setIsModalOpen] = useState(false);
 
   // Get student ID from billing view (primary) or profile view (fallback)
   // Both views return the student_id, so we should always have it once data loads
-  const studentId = billing?.student_id || profile?.id;
+  const studentId = billing?.student_id || profile?.id || '';
+  const { refreshAddedPaymentMethod, isWaitingForCard } = useRefreshAddedPaymentMethod(refetch, studentId);
 
   if (isLoading) {
     return <SkeletonPaymentMethodCard />;
@@ -29,6 +37,11 @@ export function PaymentMethodCard() {
 
   return (
     <div className="space-y-4">
+      {isWaitingForCard && (
+        <p role="status" className="text-sm text-muted-foreground">
+          Waiting for your new card to appear…
+        </p>
+      )}
       {hasPaymentMethods ? (
         <PaymentMethodsList 
           paymentMethods={paymentMethods} 
@@ -62,7 +75,8 @@ export function PaymentMethodCard() {
       <AddPaymentMethodModal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
-        studentId={studentId || ''}
+        onAdded={(stripePaymentMethodId) => void refreshAddedPaymentMethod(stripePaymentMethodId)}
+        studentId={studentId}
       />
     </div>
   );

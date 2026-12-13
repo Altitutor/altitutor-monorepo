@@ -1,8 +1,10 @@
 import {
   choiceFilterMatches,
   interviewRoundDurationMinutes,
+  schedulingDateKey,
   type Json,
 } from "@altitutor/shared";
+import { format } from "date-fns";
 export { interviewRoundDurationMinutes } from "@altitutor/shared";
 
 export type InterviewRoundCalendarEvent = {
@@ -115,9 +117,17 @@ export function filterInterviewRoundEvents(
     classId?: string;
     adminShiftId?: string;
   },
+  timezone?: string,
 ) {
   if (scope?.parentId || scope?.classId || scope?.adminShiftId) return [];
+  const from = filters.from?.[0];
+  const to = filters.to?.[0];
   return rounds.filter((round) => {
+    if (from || to) {
+      const scheduledAt = new Date(round.scheduledAt);
+      const day = timezone ? schedulingDateKey(scheduledAt, timezone) : format(scheduledAt, "yyyy-MM-dd");
+      if ((from && day < from) || (to && day > to)) return false;
+    }
     if (
       !choiceFilterMatches(
         filters.type ?? [],

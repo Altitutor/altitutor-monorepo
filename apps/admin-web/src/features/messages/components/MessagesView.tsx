@@ -1,4 +1,5 @@
 'use client';
+import { useQuickReplies, type QuickReplyThread } from "@/features/quick-replies/hooks";
 import { Mail, MailOpen, UserRound } from 'lucide-react';
 import { useRegisterRecordActions } from '@/features/command-palette/RecordActionsContext';
 import { useAccessoryTitle } from '@/shared/hooks/useAccessoryTitle';
@@ -61,7 +62,7 @@ export function MessagesView() {
   const [filterTarget, setFilterTarget] = useState<HTMLDivElement | null>(null);
   const [composeTarget, setComposeTarget] = useState<HTMLDivElement | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
-  const { ownedNumberFilter: selectedOwnedNumberId, setOwnedNumberFilter: setSelectedOwnedNumberId } =
+  const { ownedNumberFilter: selectedOwnedNumberId } =
     useMessagingListFilters(tabScope ? `tab:${tabScope.tab.key}` : "page");
   const nextRouter = useNextRouter();
   const draftKey = getMessagingDraftKey(
@@ -70,7 +71,6 @@ export function MessagesView() {
       : { kind: "contact", contactId: activeContactId },
   );
 
-  const [composerSenderId, setComposerSenderId] = useState<string | null>(null);
   const { data: conversationsByContact } = useConversationList(
     selectedOwnedNumberId,
   );
@@ -80,10 +80,6 @@ export function MessagesView() {
   const markConversationRead = useMarkConversationRead();
   const assignConversation = useAssignConversations();
   const { data: adminStaff = [] } = useActiveAdminStaff();
-
-  useEffect(() => {
-    setComposerSenderId(null);
-  }, [activeContactId]);
 
   // Convert conversationId to contactId if provided (backward compatibility)
   useEffect(() => {
@@ -190,6 +186,23 @@ export function MessagesView() {
     },
   });
   const activeGroup = listedGroup ?? groupDetails;
+  const linkedEntity = linkedConversationEntity(activeContact);
+  const latestForSuggestion = activeGroupId ? listedGroup?.latestMessage : activeAggregated?.latestMessage;
+  const quickReplyThread: QuickReplyThread | null = latestForSuggestion && (activeGroupId || activeContactId)
+    ? {
+        target: {
+          kind: activeGroupId ? "conversation" : "contact",
+          id: (activeGroupId ?? activeContactId)!,
+          senderId: selectedOwnedNumberId ?? undefined,
+        },
+        revision: latestForSuggestion.id,
+        unread: ((activeGroupId ? listedGroup : activeAggregated)?.unreadCount ?? 0) > 0,
+      }
+    : null;
+  const quickSuggestions = useQuickReplies(
+    (linkedEntity && activeContactId && !targetMessageId) || tabScope?.active === false
+      ? null : quickReplyThread,
+  );
   const conversationTitle = activeGroup
     ? activeGroup.groupName || "Group chat"
     : activeContact
@@ -236,7 +249,7 @@ export function MessagesView() {
       const { data: message, error } = await db.from('messages').select('conversation_id').eq('id', targetMessageId!).maybeSingle();
       if (error) throw error;
       if (!message) return null;
-      const latest = await db.from('messages').select('id').eq('conversation_id', message.conversation_id).order('created_at', { ascending: false, nullsFirst: false }).limit(1).maybeSingle();
+      const latest = await db.from('messages').select('id').eq('conversation_id', message.conversation_id).is('hidden_from_thread_at', null).order('created_at', { ascending: false, nullsFirst: false }).limit(1).maybeSingle();
       if (latest.error) throw latest.error;
       return { conversationId: message.conversation_id, lastMessageId: latest.data?.id };
     },
@@ -277,8 +290,6 @@ export function MessagesView() {
     }
     router.push(params.size ? `/messages?${params}` : "/messages");
   };
-
-  const linkedEntity = linkedConversationEntity(activeContact);
 
   const handleTitleClick = () => {
     if (!linkedEntity) return;
@@ -419,6 +430,8 @@ export function MessagesView() {
                     : undefined
                 }
                 hideHistoryToolbar
+                quickReplies={tabScope?.active !== false}
+                quickReplyUnread={isActiveUnread}
                 renderHeader={(filter) => showConversation && filterTarget
                   ? createPortal(filter, filterTarget)
                   : null
@@ -431,6 +444,7 @@ export function MessagesView() {
             ) : activeContactId || activeGroup ? (
               <>
                 <MessageThread
+                  quickReplyFollowThrough={quickSuggestions.followThrough}
                   activityMessageType={tabScope ? (activeGroup ? "group" : linkedEntity?.type ?? "other") : undefined}
                   referenceFocus={searchParams.get("focus")}
                   targetMessageId={targetMessageId}
@@ -445,10 +459,6 @@ export function MessagesView() {
                   searchTerm={searchTerm}
                   onSearchTermChange={setSearchTerm}
                   onExitSearch={() => setIsSearching(false)}
-                  onResentViaSms={(smsOwnedNumberId) => {
-                    setSelectedOwnedNumberId(null);
-                    setComposerSenderId(smsOwnedNumberId);
-                  }}
                 />
                 <PersistedComposer
                   contactId={activeContactId}
@@ -465,8 +475,9 @@ export function MessagesView() {
                       ? composeIntent.senderId
                       : undefined)
                   }
-                  preferredSenderId={composerSenderId}
                   onTyping={isSearching ? () => setIsSearching(false) : undefined}
+                  quickReplyThread={quickReplyThread}
+                  quickSuggestions={quickSuggestions}
                   draftKey={draftKey}
                 />
               </>

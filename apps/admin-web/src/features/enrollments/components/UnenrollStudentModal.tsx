@@ -17,6 +17,8 @@ import { useDialogHotkeys } from '@/shared/hooks';
 
 export function UnenrollStudentModal({
   isOpen,
+  reviewDraft,
+  onRestoreReview,
   onClose,
   student,
   studentSubjects = [],
@@ -26,18 +28,19 @@ export function UnenrollStudentModal({
   onUnenroll,
   currentStaffId,
 }: UnenrollStudentModalProps) {
-  const [step, setStep] = useState<1 | 2 | 3>(1);
-  const [unenrollmentDate, setUnenrollmentDate] = useState<string>('');
-  const [reason, setReason] = useState<JSONContent | undefined>(undefined);
+  const [step, setStep] = useState<1 | 2 | 3>(reviewDraft ? 2 : 1);
+  const [unenrollmentDate, setUnenrollmentDate] = useState(reviewDraft?.date ?? '');
+  const [reason, setReason] = useState<JSONContent | undefined>(reviewDraft?.reason);
 
   // Flow management
-  const { isUnenrolling, handleConfirm, unenrollmentSuccess } = useUnenrollFlow({
+  const { isUnenrolling, handleConfirm, unenrollmentSuccess, onConfirmationSending } = useUnenrollFlow({
     isOpen,
     student,
     classData,
     unenrollmentDate,
     reason,
     onUnenroll,
+    reopenReview: onRestoreReview && reason ? () => onRestoreReview({ date: unenrollmentDate, reason }) : undefined,
     currentStaffId,
     onClose,
   });
@@ -52,11 +55,11 @@ export function UnenrollStudentModal({
   // Reset state when modal opens/closes
   useEffect(() => {
     if (isOpen) {
-      setStep(1);
-      setUnenrollmentDate('');
-      setReason(undefined);
+      setStep(reviewDraft ? 2 : 1);
+      setUnenrollmentDate(reviewDraft?.date ?? '');
+      setReason(reviewDraft?.reason);
     }
-  }, [isOpen]);
+  }, [isOpen, reviewDraft]);
 
   const handleNext = useCallback(() => {
     if (step === 1 && unenrollmentDate && unenrollmentDate.trim() !== '') {
@@ -173,6 +176,7 @@ export function UnenrollStudentModal({
           classData={classData}
           classSubject={classSubject}
           unenrollmentDate={unenrollmentDate}
+          onConfirmationSending={onConfirmationSending}
         />
       ) : (
         <div className="h-full overflow-y-auto">

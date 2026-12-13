@@ -25,6 +25,8 @@ jest.mock('../SessionNotes', () => ({
 }));
 
 jest.mock('@altitutor/ui', () => ({
+  ...jest.requireActual('@altitutor/ui/components/calendar-event-times'),
+  useCalendarTimezones: () => ({ timezone: 'Australia/Adelaide', venueTimezone: 'Australia/Adelaide' }),
   Sheet: ({ children, open }: { children: React.ReactNode; open?: boolean }) =>
     open ? <div>{children}</div> : null,
   SheetContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,

@@ -15,53 +15,52 @@ import {
   ResponsiveResizablePanels,
 } from "@altitutor/ui";
 import { PanelRight, X } from "lucide-react";
+import { cn } from "@/shared/utils";
+import { AdminActionTooltip } from "./AdminActionTooltip";
 import styles from "./entity-properties-layout.module.css";
 
 type PropertiesState = {
   narrow: boolean;
+  collapsible: boolean;
+  open: boolean;
   id: string;
+  setOpen: (open: boolean) => void;
   setAnimate: (animate: boolean) => void;
-  focusSidebar: () => void;
 };
 const PropertiesContext = createContext<PropertiesState | null>(null);
 
 /** The same control is placed in each record's own header, including accessory records. */
-export function EntityPropertiesToggle({ showDocked = false }: { showDocked?: boolean } = {}) {
+export function InlineEntityProperties({ children }: { children: ReactNode }) {
   const state = useContext(PropertiesContext);
-  if (!state || (!state.narrow && !showDocked)) return null;
-  if (!state.narrow) {
-    return (
-      <Button
-        type="button"
-        variant="outline"
-        size="icon"
-        className="h-9 w-9 shrink-0"
-        aria-label="Right sidebar"
-        aria-controls={state.id}
-        data-entity-properties-toggle
-        title="Focus right sidebar"
-        onClick={state.focusSidebar}
-      >
-        <PanelRight className="h-4 w-4" />
-      </Button>
-    );
-  }
-  return (
-    <DialogPrimitive.Trigger asChild>
-      <Button
-        type="button"
-        variant="outline"
-        size="icon"
-        className="h-9 w-9 shrink-0"
-        aria-label="Right sidebar"
-        aria-controls={state.id}
-        data-entity-properties-toggle
-        onClick={(event) => state.setAnimate(event.detail > 0)}
-      >
-        <PanelRight className="h-4 w-4" />
-      </Button>
-    </DialogPrimitive.Trigger>
+  return state?.narrow === false ? null : children;
+}
+
+export function EntityPropertiesToggle({ className, showTooltip = false }: {
+  className?: string;
+  showTooltip?: boolean;
+} = {}) {
+  const state = useContext(PropertiesContext);
+  if (!state || (!state.narrow && !state.collapsible)) return null;
+  const button = (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      className={cn("h-9 w-9 shrink-0 text-muted-foreground aria-expanded:bg-muted", className)}
+      aria-label="Right sidebar"
+      aria-controls={state.id}
+      aria-expanded={state.open}
+      data-entity-properties-toggle
+      onClick={(event) => {
+        state.setAnimate(event.detail > 0);
+        if (!state.narrow) state.setOpen(!state.open);
+      }}
+    >
+      <PanelRight className="h-4 w-4" />
+    </Button>
   );
+  const trigger = state.narrow ? <DialogPrimitive.Trigger asChild>{button}</DialogPrimitive.Trigger> : button;
+  return showTooltip ? <AdminActionTooltip label="Right sidebar">{trigger}</AdminActionTooltip> : trigger;
 }
 
 /** Properties follow the record's available width, rather than the browser width. */
@@ -74,6 +73,8 @@ export function EntityPropertiesLayout({
   primaryMinSize = 480,
   secondaryMinSize = 280,
   editing = false,
+  collapsedByDefault = false,
+  header,
 }: {
   id: string;
   sidebar: ReactNode;
@@ -83,6 +84,8 @@ export function EntityPropertiesLayout({
   primaryMinSize?: number;
   secondaryMinSize?: number;
   editing?: boolean;
+  collapsedByDefault?: boolean;
+  header?: ReactNode;
 }) {
   const [sidebarHost, setSidebarHost] = useState<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
@@ -100,7 +103,7 @@ export function EntityPropertiesLayout({
     const update = (width: number) => {
       const next = width < narrowAt;
       setNarrow(next);
-      if (next !== previous) setOpen(false);
+      if (next !== previous && !collapsedByDefault) setOpen(false);
       previous = next;
     };
     update(root.getBoundingClientRect().width);
@@ -109,13 +112,14 @@ export function EntityPropertiesLayout({
     );
     observer.observe(root);
     return () => observer.disconnect();
-  }, [root, narrowAt]);
+  }, [root, narrowAt, collapsedByDefault]);
   const sidebarRef = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     if (!editing) return;
-    if (narrow) setOpen(true);
+    if (narrow || collapsedByDefault) setOpen(true);
     else sidebarRef.current?.focus();
-  }, [editing, narrow]);
+  }, [editing, narrow, collapsedByDefault]);
+  const showWideSidebar = !narrow && (!collapsedByDefault || open);
   const properties = (
     <aside
       id={id}
@@ -130,18 +134,19 @@ export function EntityPropertiesLayout({
     />
   );
   return (
-    <PropertiesContext.Provider value={{ narrow, id, setAnimate, focusSidebar: () => sidebarRef.current?.focus() }}>
+    <PropertiesContext.Provider value={{ narrow, collapsible: collapsedByDefault, open, id, setOpen, setAnimate }}>
       <DialogPrimitive.Root
         open={narrow && open}
         onOpenChange={setOpen}
         modal={false}
       >
+        {header}
         <div
           ref={setRoot}
           className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden"
           data-entity-properties-layout
         >
-          {!narrow && resizable ? (
+          {showWideSidebar && resizable ? (
             <ResponsiveResizablePanels
               id={id}
               primary={children}
@@ -158,7 +163,12 @@ export function EntityPropertiesLayout({
               >
                 {children}
               </div>
-              {!narrow && (
+              {!narrow && collapsedByDefault && (
+                <div className={styles.wideSidebar} data-open={open} data-motion={animate} aria-hidden={!open} inert={!open}>
+                  <div className="h-full w-96 border-l bg-background">{properties}</div>
+                </div>
+              )}
+              {showWideSidebar && !collapsedByDefault && (
                 <div className="h-full w-96 shrink-0 border-l bg-background">
                   {properties}
                 </div>

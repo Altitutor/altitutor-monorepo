@@ -30,7 +30,20 @@ export type StudentWithEnrollmentInfo = Tables<'students'> & {
   existingClassSubject?: Tables<'subjects'>;
 };
 
+export interface EnrollmentReviewDraft {
+  student?: Tables<'students'>;
+  classData?: ClassWithExpandedSubject;
+  date: string;
+}
+
+export interface UnenrollmentReviewDraft {
+  date: string;
+  reason: import('@tiptap/core').JSONContent;
+}
+
 export interface EnrollStudentModalProps {
+  reviewDraft?: EnrollmentReviewDraft;
+  onRestoreReview?: (draft: EnrollmentReviewDraft) => void;
   isOpen: boolean;
   onClose: () => void;
   context: EnrollmentContext;
@@ -57,7 +70,7 @@ export interface EnrollStudentModalProps {
     classId: string;
     enrolledAt: Date;
     staffId: string;
-  }) => Promise<void>;
+  }, reopenReview?: () => void) => Promise<void | (() => void)>;
   
   currentStaffId: string;
 }
@@ -97,6 +110,8 @@ export interface ChangeClassModalProps {
 
 // Unenroll Student Modal Types
 export interface UnenrollStudentModalProps {
+  reviewDraft?: UnenrollmentReviewDraft;
+  onRestoreReview?: (draft: UnenrollmentReviewDraft) => void;
   isOpen: boolean;
   onClose: () => void;
   
@@ -114,7 +129,7 @@ export interface UnenrollStudentModalProps {
     unenrolledAt: Date;
     reason: import('@tiptap/core').JSONContent;
     staffId: string;
-  }) => Promise<void>;
+  }, reopenReview?: () => void) => Promise<void | (() => void)>;
   
   currentStaffId: string;
 }

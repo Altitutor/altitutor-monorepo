@@ -4,7 +4,8 @@ import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { addDays, format } from 'date-fns';
 import { ArrowRight } from 'lucide-react';
-import { Button } from '@altitutor/ui';
+import { schedulingDateKey } from "@altitutor/shared";
+import { Button, useCalendarTimezones } from '@altitutor/ui';
 import type { StudentSessionWithStaff } from '@/shared/api/sessions';
 import { SessionModal } from '@/features/sessions/components/SessionModal';
 import { StudentTodaySessionsCalendarView } from '@/features/sessions/components/StudentTodaySessionsCalendarView';
@@ -28,13 +29,15 @@ export interface StudentDashboardHomeProps {
 export function StudentDashboardHome({ firstName }: StudentDashboardHomeProps) {
   const [dashboardSessionId, setDashboardSessionId] = useState<string | null>(null);
   const today = useMemo(() => new Date(), []);
-  const todayStr = format(today, 'yyyy-MM-dd');
+  const { timezone } = useCalendarTimezones();
+  const todayStr = schedulingDateKey(today, timezone);
   const rangeStart = format(addDays(today, -SESSION_PAST_DAYS), 'yyyy-MM-dd');
   const rangeEnd = format(addDays(today, SESSION_RANGE_DAYS), 'yyyy-MM-dd');
 
   const { data: sessions, isLoading: sessionsLoading, isError: sessionsError } = useStudentSessions(
     rangeStart,
     rangeEnd,
+    timezone,
   );
 
   const todaySessions = useMemo((): StudentSessionWithStaff[] => {
@@ -65,7 +68,7 @@ export function StudentDashboardHome({ firstName }: StudentDashboardHomeProps) {
   }, [sessions]);
 
   const displayName = firstName?.trim() || 'Student';
-  const dateLabel = format(today, 'd MMMM yyyy');
+  const dateLabel = new Intl.DateTimeFormat('en-AU', { timeZone: timezone, day: 'numeric', month: 'long', year: 'numeric' }).format(today);
 
   const openSession = (sessionId: string) => {
     setDashboardSessionId(sessionId);

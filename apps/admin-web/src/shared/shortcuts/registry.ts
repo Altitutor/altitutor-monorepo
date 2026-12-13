@@ -53,7 +53,7 @@ export const toastHotkey = ["altKey", "shiftKey", "KeyT"];
 
 export const pageShortcuts = [
   ["t", "/tasks", "Tasks"], ["i", "/issues", "Issues"],
-  ["p", "/projects", "Projects"], ["d", "/documents", "Documents"],
+  ["p", "/projects", "Projects"], ["d", "/files", "Files"],
   ["m", "/messages", "Messages"], ["e", "/email", "Email"],
   ["h", "/dashboard", "Home"], ["s", "/students", "Students"],
   ["a", "/parents", "Parents"], ["w", "/staff", "Staff"],

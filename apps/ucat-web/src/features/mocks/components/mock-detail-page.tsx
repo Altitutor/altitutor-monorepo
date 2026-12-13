@@ -398,6 +398,7 @@ export function MockDetailPage({
         active={launchPreflight.conflictActive}
         pendingLabel="this mock exam"
         isDiscarding={launchPreflight.isDiscarding}
+        error={launchPreflight.discardError}
         onDiscardAndContinue={() =>
           void launchPreflight.discardConflictAndLaunch()
         }

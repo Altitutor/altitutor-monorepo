@@ -177,6 +177,8 @@ async function planCreditNote(
   );
   const stripeLineByInvoiceItemId = new Map<string, string>();
   for (const line of stripeLines.data) {
+    // Manual invoices store the Stripe line id, while runner invoices store the invoice item id.
+    stripeLineByInvoiceItemId.set(line.id, line.id);
     const lineRecord = line as unknown as {
       invoice_item?: string | { id?: string } | null;
       parent?: {

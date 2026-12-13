@@ -1,4 +1,7 @@
 "use client";
+
+import { sessionsApi } from "@/features/sessions/api/sessions";
+import { useCalendarTimezones } from "@altitutor/ui";
 import { requestPane } from "@/shared/components/pane-workspace/pane-routing";
 import { PrimaryEntityBreadcrumb } from "@/shared/components/PrimaryEntityBreadcrumb";
 import { insetAdminPageHeaderClass } from "@/shared/components/adminPageHeaderStyle";
@@ -18,9 +21,8 @@ import {
   Button,
   useToast,
 } from "@altitutor/ui";
-import type { Tables, TablesUpdate } from "@altitutor/shared";
+import type { Tables } from "@altitutor/shared";
 import { defaultCheckInSessionsStaffType } from "@altitutor/shared/pay-tiers";
-import { formatSessionTimeRangeForDisplay } from "@altitutor/shared";
 import { ArrowLeft, ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 import { FormResponseCommands } from "@/features/forms/components/FormResponseCommands";
 import { SessionSelect } from "@/features/sessions/components/SessionSelect";
@@ -28,7 +30,6 @@ import { ActionsMenu } from "@/shared/components/ActionsMenu";
 import { useSessionActions } from "@/features/sessions/hooks/useSessionActions";
 import { LogSessionModal, EditTutorLogDialog } from "@/features/tutor-logs";
 import { useCurrentStaff } from "@/shared/hooks";
-import { formatTime } from "@/shared/utils/datetime";
 import {
   formatSessionLongDate,
   formatSessionNavigationDate,
@@ -41,14 +42,12 @@ import { useChatStore } from "@/features/messages/state/chatStore";
 import { ensureConversationForRelated } from "@/features/messages/api/queries";
 import { SegmentedTabPanel, SegmentedTabPanelContent } from "@altitutor/ui";
 import { SessionActivityTab } from "@/features/activity/components/tabs/SessionActivityTab";
-import { AddStudentToSessionModal } from "@/features/sessions/components/AddStudentToSessionModal";
-import { AddStaffToSessionModal } from "@/features/sessions/components/AddStaffToSessionModal";
 import { LogAbsenceDialog } from "@/features/sessions/components/absences/LogAbsenceDialog";
 import { LogStaffAbsenceDialog } from "@/features/sessions/components/absences/LogStaffAbsenceDialog";
 import {
   SessionDetailsTab,
-  type SessionEditFormData,
 } from "@/features/sessions/components/SessionDetailsTab";
+import { sessionEditUpdate, type SessionEditFormData } from "@/features/sessions/components/SessionEditForm";
 import { SendBookingConfirmationDialog } from "@/features/sessions/components/SendBookingConfirmationDialog";
 import {
   useSessionData,
@@ -72,6 +71,7 @@ import {
   processSessionStaff,
 } from "@/features/sessions/utils";
 import { AdminLoadingSkeleton } from "@/shared/components";
+import { useQuickActions } from "@/shared/contexts/QuickActionsContext";
 import { useEntityNavigation } from "@/shared/contexts/EntityNavigation";
 
 import { SessionFiles } from "@/features/sessions/components/SessionFiles";
@@ -107,10 +107,12 @@ export default function SessionDetailPage(
 }
 
 function SessionDetailView({ id }: { id: string }) {
+  const { timezone, venueTimezone } = useCalendarTimezones();
   const router = useRouter();
   const openWindow = useChatStore((s) => s.openWindow);
   const { data: currentStaff } = useCurrentStaff();
   const entityModals = useEntityNavigation();
+  const { openEditSession } = useQuickActions();
 
   // Business logic hooks
   const sessionData = useSessionData({
@@ -131,7 +133,7 @@ function SessionDetailView({ id }: { id: string }) {
     },
     { enabled: !!(classId || adminShiftId) },
   );
-  const removeStudentMutation = useRemoveStudentFromSession();
+  const removeStudentMutation = useRemoveStudentFromSession(true);
   const removeStaffMutation = useRemoveStaffFromSession();
   const removeParentMutation = useRemoveParentFromSession();
   const undoAbsenceMutation = useUndoAbsences();
@@ -143,27 +145,16 @@ function SessionDetailView({ id }: { id: string }) {
     useState<SessionEditFormData | null>(null);
   const modals = useSessionModals();
   const { toast } = useToast();
-  const addStudentMutation = useAddStudentToSession();
+  const addStudentMutation = useAddStudentToSession(true);
   const addStaffMutation = useAssignStaffToSession();
   const addParentMutation = useAddParentToSession();
-  const [isAddingParticipant, setIsAddingParticipant] = useState(false);
+  const [addingParticipant, setAddingParticipant] =
+    useState<"Student" | "Staff" | "Parent" | null>(null);
 
   const handleSessionUpdate = async (data: SessionEditFormData) => {
     if (!id) return;
     try {
-      const startAtLocal = `${data.date}T${data.startTime}`;
-      const endAtLocal = `${data.date}T${data.endTime}`;
-      const update: TablesUpdate<"sessions"> = {
-        type: data.type as TablesUpdate<"sessions">["type"],
-        start_at: new Date(startAtLocal).toISOString(),
-        end_at: new Date(endAtLocal).toISOString(),
-        subject_id:
-          data.type === "CLASS" || data.type === "DRAFTING"
-            ? (data.subjectId ?? null)
-            : null,
-        class_id: data.type === "CLASS" ? (data.classId ?? null) : null,
-      };
-      await updateSessionMutation.mutateAsync({ id: id, data: update });
+      await updateSessionMutation.mutateAsync({ id, data: sessionEditUpdate(data) });
       await sessionData.refresh();
       setIsEditing(false);
       setPendingSaveData(null);
@@ -343,30 +334,35 @@ function SessionDetailView({ id }: { id: string }) {
   const parentsData = sessionsParents.flatMap((row) =>
     row.parent ? [{ parent: row.parent, sessionsParentsId: row.id }] : [],
   );
-  const existingStudentIds = sessionsStudents
-    .map((row) => row.student_id)
-    .filter((id): id is string => !!id);
-  const existingStaffIds = sessionsStaff
-    .map((row) => row.staff_id)
-    .filter((id): id is string => !!id);
-  const sessionTime = formatSessionTimeRangeForDisplay(session, formatTime);
-  const sessionDay = session.start_at
-    ? new Date(session.start_at).toLocaleDateString("en-AU", {
-        weekday: "long",
-      })
-    : "Unknown day";
+  // Class candidates exclude all assignment IDs, including rows whose person did not join.
+  const existingStudentIds = meetingMode
+    ? studentsData.map(({ student }) => student.id)
+    : sessionsStudents.map((row) => row.student_id).filter((id): id is string => !!id);
+  const existingStaffIds = meetingMode
+    ? staffData.map(({ staff }) => staff.id)
+    : sessionsStaff.map((row) => row.staff_id).filter((id): id is string => !!id);
 
+  const undoSessionMembership = (undoId: string) => ({
+    label: "Undo",
+    onClick: () => {
+      void sessionsApi.undoStudentSessionMembership(undoId).then(async () => {
+        await sessionData.refresh();
+        toast({ title: "Session change undone" });
+      }).catch(handleMutationError);
+    },
+  });
   const saveParticipant = async (
     save: () => Promise<unknown>,
-    kind: "Student" | "Staff" | "Parent",
+    kind: NonNullable<typeof addingParticipant>,
     person: { first_name: string | null; last_name: string | null },
   ) => {
-    setIsAddingParticipant(true);
+    setAddingParticipant(kind);
     try {
-      await save();
+      const undoId = await save();
       await sessionData.refresh();
       toast({
         title: `${kind} added`,
+        action: typeof undoId === "string" ? undoSessionMembership(undoId) : undefined,
         description:
           `${person.first_name ?? ""} ${person.last_name ?? ""}`.trim(),
       });
@@ -377,9 +373,9 @@ function SessionDetailView({ id }: { id: string }) {
           error instanceof Error ? error.message : "Please try again.",
         variant: "destructive",
       });
-      throw error;
+      if (!meetingMode) throw error;
     } finally {
-      setIsAddingParticipant(false);
+      setAddingParticipant(null);
     }
   };
   const addStudent = (student: Tables<"students">) =>
@@ -427,7 +423,7 @@ function SessionDetailView({ id }: { id: string }) {
         <FormResponseCommands record={{ type: "session", id: session.id, title: sessionTitle }} />
         <ActionsMenu
           type="session"
-          onEditDetails={() => setIsEditing(true)}
+          onEditDetails={() => openEditSession(id)}
           entityId={session.id}
           copyTagDisplayText={sessionTitle || session.id}
           {...sessionActions}
@@ -468,12 +464,12 @@ function SessionDetailView({ id }: { id: string }) {
                       className="h-10 w-14 flex-col gap-0.5 py-1"
                       onClick={() => handleOpenSession(previousSiblingSession.id)}
                       aria-label={`Previous session in ${siblingScope}`}
-                      title={`Previous session: ${getSessionNavigationLabel(previousSiblingSession)}`}
+                      title={`Previous session: ${getSessionNavigationLabel(previousSiblingSession, timezone)}`}
                     >
                       <ChevronLeft className="h-4 w-4" />
                       <span className="text-[10px] font-normal leading-none text-muted-foreground">
                         {formatSessionNavigationDate(
-                          previousSiblingSession.start_at,
+                          previousSiblingSession.start_at, timezone,
                         )}
                       </span>
                     </Button>
@@ -487,7 +483,9 @@ function SessionDetailView({ id }: { id: string }) {
                           handleOpenSession(selectedSession.id);
                       }}
                       getItemId={(classSession) => classSession.id}
-                      getItemLabel={getSessionNavigationLabel}
+                      getItemLabel={(item) => getSessionNavigationLabel(item, timezone)}
+                      timezone={timezone}
+                      venueTimezone={venueTimezone}
                       emptyMessage={`No ${siblingScope} sessions found.`}
                       loading={siblingSessionsQuery.isLoading}
                       disabled={
@@ -501,7 +499,7 @@ function SessionDetailView({ id }: { id: string }) {
                           aria-label={`Select ${siblingScope} session`}
                         >
                           {session.start_at
-                            ? formatSessionLongDate(session.start_at)
+                            ? formatSessionLongDate(session.start_at, timezone)
                             : "—"}
                         </SearchableSelectFieldTrigger>
                       }
@@ -514,17 +512,18 @@ function SessionDetailView({ id }: { id: string }) {
                       className="h-10 w-14 flex-col gap-0.5 py-1"
                       onClick={() => handleOpenSession(nextSiblingSession.id)}
                       aria-label={`Next session in ${siblingScope}`}
-                      title={`Next session: ${getSessionNavigationLabel(nextSiblingSession)}`}
+                      title={`Next session: ${getSessionNavigationLabel(nextSiblingSession, timezone)}`}
                     >
                       <ChevronRight className="h-4 w-4" />
                       <span className="text-[10px] font-normal leading-none text-muted-foreground">
-                        {formatSessionNavigationDate(nextSiblingSession.start_at)}
+                        {formatSessionNavigationDate(nextSiblingSession.start_at, timezone)}
                       </span>
                     </Button>
                   ) : null}
                 </div>
               ) : null
             }
+            showAbsenceEffects
             studentsData={studentsData}
             staffData={staffData}
             tutorLog={tutorLog}
@@ -580,7 +579,8 @@ function SessionDetailView({ id }: { id: string }) {
             onEdit={() => setIsEditing(true)}
             onCancelEdit={() => setIsEditing(false)}
             onSubmit={handleSessionFormSubmit}
-            isUpdating={updateSessionMutation.isPending || isAddingParticipant}
+            isUpdating={updateSessionMutation.isPending || addingParticipant !== null}
+            addingParticipant={addingParticipant ?? undefined}
             onUndoLogAbsenceStudent={
               allowAbsenceLogging
                 ? (payload) => {
@@ -626,30 +626,12 @@ function SessionDetailView({ id }: { id: string }) {
                   }
                 : undefined
             }
-            onAddStudentToSession={
-              !meetingMode && allowAddParticipants
-                ? modals.openAddStudentToSessionModal
-                : undefined
-            }
-            onAddStaffToSession={
-              !meetingMode && allowAddParticipants
-                ? modals.openAddStaffToSessionModal
-                : undefined
-            }
-            onMeetingAddStudent={
-              meetingMode && !adminMeetingMode && allowAddParticipants
-                ? (student) => addStudent(student).catch(() => undefined)
-                : undefined
-            }
-            onMeetingAddStaff={
-              meetingMode && allowAddParticipants
-                ? (staff) => addStaff(staff).catch(() => undefined)
-                : undefined
-            }
+            existingStudentIds={existingStudentIds}
+            existingStaffIds={existingStaffIds}
+            onAddStudentToSession={allowAddParticipants && !adminMeetingMode ? addStudent : undefined}
+            onAddStaffToSession={allowAddParticipants ? addStaff : undefined}
             onMeetingAddParent={
-              meetingMode && !adminMeetingMode
-                ? (parent) => addParent(parent).catch(() => undefined)
-                : undefined
+              meetingMode && !adminMeetingMode ? addParent : undefined
             }
           />
           {meetingMode && <SessionFiles sessionId={id} />}
@@ -754,8 +736,9 @@ function SessionDetailView({ id }: { id: string }) {
             if (!id || !modals.removeFromSessionTarget) return;
             const target = modals.removeFromSessionTarget;
             try {
+              let undoId: string | void | null = null;
               if (target.entityType === "student") {
-                await removeStudentMutation.mutateAsync({
+                undoId = await removeStudentMutation.mutateAsync({
                   sessionId: id,
                   studentId: target.entityId,
                 });
@@ -775,6 +758,7 @@ function SessionDetailView({ id }: { id: string }) {
               toast({
                 title: `${target.entityType === "student" ? "Student" : target.entityType === "staff" ? "Staff" : "Parent"} removed`,
                 description: `${target.entityName} removed from session.`,
+                action: undoId ? undoSessionMembership(undoId) : undefined,
               });
             } catch (error) {
               handleMutationError(error);
@@ -872,31 +856,6 @@ function SessionDetailView({ id }: { id: string }) {
             }
           }}
         />
-      )}
-
-      {!meetingMode && (
-        <>
-          <AddStudentToSessionModal
-            isOpen={modals.isAddStudentToSessionModalOpen}
-            onClose={modals.closeAddStudentToSessionModal}
-            sessionTitle={sessionTitle}
-            sessionTime={sessionTime}
-            sessionDay={sessionDay}
-            existingStudentIds={existingStudentIds}
-            isPending={isAddingParticipant}
-            onConfirm={addStudent}
-          />
-          <AddStaffToSessionModal
-            isOpen={modals.isAddStaffToSessionModalOpen}
-            onClose={modals.closeAddStaffToSessionModal}
-            sessionTitle={sessionTitle}
-            sessionTime={sessionTime}
-            sessionDay={sessionDay}
-            existingStaffIds={existingStaffIds}
-            isPending={isAddingParticipant}
-            onConfirm={addStaff}
-          />
-        </>
       )}
 
       {currentStaff &&

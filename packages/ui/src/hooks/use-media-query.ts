@@ -44,7 +44,7 @@ export function useMediaQuery(query: string, enabled = true) {
   const media = useMemo(() =>
       !enabled || typeof window === "undefined"
         ? null
-        : window.matchMedia(query),
+        : window.matchMedia?.(query) ?? null,
     [query, enabled],
   );
   const bounds = useMemo(() => ({

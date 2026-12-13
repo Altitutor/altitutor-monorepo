@@ -17,6 +17,7 @@ export function ExamAttemptConflictDialog({
   active,
   pendingLabel,
   isDiscarding,
+  error,
   onDiscardAndContinue,
   onCancel,
 }: {
@@ -24,6 +25,7 @@ export function ExamAttemptConflictDialog({
   active: ActiveExamAttempt | null;
   pendingLabel: string;
   isDiscarding: boolean;
+  error?: string | null;
   onDiscardAndContinue: () => void;
   onCancel: () => void;
 }) {
@@ -33,7 +35,7 @@ export function ExamAttemptConflictDialog({
     <AlertDialog
       open={open}
       onOpenChange={(nextOpen) => {
-        if (!nextOpen) onCancel();
+        if (!nextOpen && !isDiscarding) onCancel();
       }}
     >
       <AlertDialogContent className="z-[70] max-w-lg bg-card text-card-foreground">
@@ -55,6 +57,11 @@ export function ExamAttemptConflictDialog({
               scored or appear in your attempt history.
             </p>
           </AlertDialogDescription>
+          {error ? (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          ) : null}
         </AlertDialogHeader>
         <AlertDialogFooter className="gap-2 sm:space-x-0">
           <Button
@@ -62,6 +69,7 @@ export function ExamAttemptConflictDialog({
             variant="outline"
             className="w-full border-border text-foreground hover:bg-muted hover:text-foreground sm:w-auto"
             onClick={onCancel}
+            disabled={isDiscarding}
           >
             Cancel
           </Button>
@@ -72,11 +80,16 @@ export function ExamAttemptConflictDialog({
             onClick={onDiscardAndContinue}
             disabled={isDiscarding}
           >
-            {isDiscarding ? "Discarding…" : "Discard & start new"}
+            {isDiscarding
+              ? "Discarding…"
+              : error
+                ? "Retry"
+                : "Discard & start new"}
           </Button>
           <Button
             type="button"
             className="w-full sm:w-auto"
+            disabled={isDiscarding}
             onClick={() => {
               window.location.assign(active.resumeHref);
             }}

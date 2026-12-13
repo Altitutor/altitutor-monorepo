@@ -175,12 +175,12 @@ export default function ParentDetailPage(props: { params: Promise<{ id: string }
       {/* Header */}
       <div className={insetAdminPageHeaderClass} data-admin-page-header>
         <PrimaryEntityBreadcrumb label={`${parent.first_name ?? ""} ${parent.last_name ?? ""}`.trim()} />
-        <EntityPropertiesToggle />
         <NoteAlertPills entityType="parent" entityId={parent.id} />
 
         <FormResponseCommands record={{ type: "parent", id: parent.id, title: `${parent.first_name ?? ""} ${parent.last_name ?? ""}`.trim() }} />
         <ActionsMenu
           type="parent"
+          emailRecipient={parent.email}
           students={students.map((student) => ({ id: student.id, name: `${student.first_name ?? ""} ${student.last_name ?? ""}`.trim() }))}
           onEditDetails={editFlow.startEdit}
           entityId={parent.id}
@@ -204,6 +204,7 @@ export default function ParentDetailPage(props: { params: Promise<{ id: string }
             setIsDeleteDialogOpen(true);
           }}
         />
+        <EntityPropertiesToggle />
       </div>
 
       {/* Sections */}

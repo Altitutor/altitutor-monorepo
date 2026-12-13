@@ -9,18 +9,18 @@ export async function POST(request: NextRequest) {
   try {
     // Verify user is authenticated and has admin role
     const supabase = await createClient();
-    const { data: { session }, error: authError } = await supabase.auth.getSession();
+    const { data: { user }, error: authError } = await supabase.auth.getUser();
     
-    if (authError || !session) {
+    if (authError || !user) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
     // Check if user is admin staff
     const { data: staffData, error: staffError } = await supabase
       .from('staff')
-      .select('role, status')
-      .eq('user_id', session.user.id)
-      .single<{ role: string; status: string }>();
+      .select('id, role, status')
+      .eq('user_id', user.id)
+      .single();
 
     if (staffError || !staffData || staffData.role !== 'ADMINSTAFF' || staffData.status !== 'ACTIVE') {
       return NextResponse.json({ error: 'Forbidden: Admin access required' }, { status: 403 });
@@ -46,7 +46,7 @@ export async function POST(request: NextRequest) {
     const stripe = new Stripe(stripeSecretKey, { apiVersion: '2025-12-15.clover' });
 
     const body = await request.json();
-    const { studentId, stripeCustomerId } = body;
+    const { studentId, stripeCustomerId, historical } = body;
 
     if (!studentId || !stripeCustomerId) {
       return NextResponse.json(
@@ -76,6 +76,26 @@ export async function POST(request: NextRequest) {
         { error: 'Stripe customer has been deleted' },
         { status: 400 }
       );
+    }
+
+    if (historical === true) {
+      const { data: linked, error } = await supabaseAdmin.rpc('link_student_historical_stripe_customer', {
+        p_student_id: studentId,
+        p_customer_id: customer.id,
+        p_actor_staff_id: staffData.id,
+      });
+      if (error) throw error;
+      if (!linked) {
+        return NextResponse.json({ error: 'The student needs a primary Stripe customer and the historical customer must be available to link.' }, { status: 409 });
+      }
+      return NextResponse.json({ success: true, historical: true, syncedPaymentMethods: [] });
+    }
+
+    const { data: currentMapping, error: mappingError } = await supabaseAdmin
+      .from('vinternal_student_billing_customers').select('student_id').eq('stripe_customer_id', customer.id).maybeSingle();
+    if (mappingError) throw mappingError;
+    if (currentMapping && currentMapping.student_id !== studentId) {
+      return NextResponse.json({ error: 'This Stripe customer already belongs to another student.' }, { status: 409 });
     }
 
     const paymentMethods = await stripe.paymentMethods.list({

@@ -385,6 +385,7 @@ export function useEntitySearch({
 
   return {
     results: allResults,
+    query: trimmedSearch,
     isLoading,
     hasError,
   };

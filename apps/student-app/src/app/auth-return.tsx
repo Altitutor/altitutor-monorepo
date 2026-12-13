@@ -33,7 +33,7 @@ export default function AuthReturnScreen() {
   }, [url]);
 
   useEffect(() => {
-    if (completed && !loading && session) router.replace('/(tabs)/dashboard');
+    if (completed && !loading && session) router.replace('/(tabs)/classes');
   }, [completed, loading, session, router]);
 
   const failure = error ?? (!url ? 'No sign-in link was received. Please sign in again.' : null);

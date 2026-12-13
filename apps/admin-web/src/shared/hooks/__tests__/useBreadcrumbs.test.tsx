@@ -313,6 +313,7 @@ describe('useBreadcrumbs', () => {
 
     mockSubjectsApi.getSubject.mockResolvedValue({
     deleted_at: null, deleted_by: null,
+      prerequisite_subject_id: null,
       show_on_marketing_profiles: true,
       id: subjectId,
       name: 'Mathematics',
@@ -416,6 +417,7 @@ describe('useBreadcrumbs', () => {
       },
       subject: {
         deleted_at: null, deleted_by: null,
+        prerequisite_subject_id: null,
         show_on_marketing_profiles: true,
         id: 'subject-1',
         name: 'Mathematics',

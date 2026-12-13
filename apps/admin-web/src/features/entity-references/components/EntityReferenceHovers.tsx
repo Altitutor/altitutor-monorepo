@@ -14,7 +14,7 @@ import { useContextualChipHoverActions } from './chipHoverActions';
 import { openEntityReference } from '@/shared/utils/entityReference';
 import type { RecordMenuAction } from '@/shared/components/recordMenuActions';
 
-export function EntityReferencePreview({ type, id, fallbackTitle, embedded = false, onActivate, contextualActions, autoFocusSearch = false }: { type: string; id: string; fallbackTitle?: string; embedded?: boolean; onActivate?: () => void; contextualActions?: RecordMenuAction[]; autoFocusSearch?: boolean }) {
+export function EntityReferencePreview({ type, id, fallbackTitle, embedded = false, actionsOnly = false, onActivate, contextualActions, autoFocusSearch = false }: { type: string; id: string; fallbackTitle?: string; embedded?: boolean; actionsOnly?: boolean; onActivate?: () => void; contextualActions?: RecordMenuAction[]; autoFocusSearch?: boolean }) {
   const query = useQuery<ReferenceDetails>({
     queryKey: ["entity-reference", type, id],
     queryFn: async ({ signal }) => {
@@ -28,8 +28,26 @@ export function EntityReferencePreview({ type, id, fallbackTitle, embedded = fal
     staleTime: 30_000,
     retry: false,
   });
+  const actions = (
+<ActionSearchScope alwaysSearchable autoFocus={autoFocusSearch}>
+          <ReferenceActions
+            type={type}
+            id={id}
+            details={query.data}
+            fallbackTitle={fallbackTitle}
+            onActivate={onActivate}
+          />
+          {contextualActions?.length ? (
+            <ReferenceActionList
+              actions={contextualActions}
+              onActivate={onActivate}
+            />
+          ) : null}
+      </ActionSearchScope>
+  );
+  if (actionsOnly) return actions;
   const label =
-    type === "note"
+    type === "workspace-file" ? "File" : type === "note"
       ? "Document"
       : type === "adminShift" || type === "admin-shift"
         ? "Admin shift"
@@ -41,7 +59,7 @@ export function EntityReferencePreview({ type, id, fallbackTitle, embedded = fal
       data-entity-reference-preview
       role="dialog"
       aria-label={`${label} preview`}
-      className={embedded ? "text-sm" : "max-h-[min(70dvh,var(--entity-preview-height,calc(100dvh-24px)))] overflow-y-auto overscroll-contain w-80 max-w-[calc(100vw-24px)] rounded-xl border bg-popover p-4 text-sm text-popover-foreground shadow-lg"}
+      className={embedded ? "text-sm" : "max-h-[min(70dvh,var(--entity-preview-height,calc(100dvh-24px)))] overflow-y-auto overscroll-contain w-80 max-w-[calc(100vw-24px)] rounded-xl border bg-popover p-4 pb-0 text-sm text-popover-foreground shadow-lg"}
     >
       <div className="mb-3 flex items-start justify-between gap-3">
         <EntityChip entityType={type} entityId={id} label={query.data?.title || fallbackTitle || "Preview"} className="min-w-0 max-w-full font-semibold" onClick={() => {onActivate?.(); openEntityReference(type,id);}} />
@@ -95,21 +113,7 @@ export function EntityReferencePreview({ type, id, fallbackTitle, embedded = fal
         ) : null}
         </>
       )}
-      <div className="-mx-4 mt-3 border-t"><ActionSearchScope alwaysSearchable autoFocus={autoFocusSearch}>
-          <ReferenceActions
-            type={type}
-            id={id}
-            details={query.data}
-            fallbackTitle={fallbackTitle}
-            onActivate={onActivate}
-          />
-          {contextualActions?.length ? (
-            <ReferenceActionList
-              actions={contextualActions}
-              onActivate={onActivate}
-            />
-          ) : null}
-      </ActionSearchScope></div>
+      <div className="-mx-4 mt-3 border-t">{actions}</div>
     </div>
   );
 }

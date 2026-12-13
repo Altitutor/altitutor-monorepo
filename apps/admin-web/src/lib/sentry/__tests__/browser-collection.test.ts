@@ -1,4 +1,5 @@
 import * as Sentry from '@sentry/nextjs';
+import { createNotificationRealtimeDiagnostics } from '@altitutor/shared';
 
 jest.mock('@sentry/nextjs', () => ({
   init: jest.fn(), replayIntegration: jest.fn(() => ({ name: 'Replay' })),
@@ -33,6 +34,25 @@ describe('admin browser collection', () => {
     expect(options?.environment).toBe('sentry-test');
     expect(options?.replaysSessionSampleRate).toBe(0);
     expect(options?.replaysOnErrorSampleRate).toBe(0.1);
+  });
+  it('reports notification subscription failures without inherited telemetry data', () => {
+    const options = initialize({ NEXT_PUBLIC_SENTRY_TEST_OPT_IN: 'true' });
+    const capture = jest.fn();
+    const diagnostics = createNotificationRealtimeDiagnostics('admin-web', capture);
+    diagnostics('00000000-0000-0000-0000-000000000001').onSystem({
+      extension: 'postgres_changes', status: 'error', message: 'private provider message',
+    });
+    const beforeSend = options?.beforeSend as (event: Sentry.ErrorEvent, hint: Sentry.EventHint) => unknown;
+    const sent = beforeSend({
+      ...capture.mock.calls[0][0], release: 'test-release',
+      user: { id: 'private user' }, request: { url: 'https://private.example' },
+      breadcrumbs: [{ message: 'private breadcrumb' }], extra: { data: 'private payload' },
+    }, {});
+    expect(sent).toMatchObject({
+      release: 'test-release',
+      tags: { app: 'admin-web', 'notification.realtime.failure': 'postgres_changes_error', 'notification.realtime.staff_filter': 'uuid' },
+    });
+    expect(JSON.stringify(sent)).not.toMatch(/private|00000000/);
   });
   it('disables even feedback when the E2E/CI kill switch is set', () => {
     const options = initialize({ NEXT_PUBLIC_SENTRY_DISABLED: 'true', NEXT_PUBLIC_SENTRY_TEST_OPT_IN: 'true' });

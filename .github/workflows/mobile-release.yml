@@ -1,0 +1,277 @@
+name: Mobile release
+
+on:
+  workflow_run:
+    workflows: [Supabase Deploy]
+    types: [completed]
+    branches: [develop, main]
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+    inputs:
+      deployment_run_id:
+        description: Exact successful Supabase Deploy run ID
+        type: string
+        required: true
+      operation:
+        description: Delivery recovery or promotion of the exact store build
+        type: choice
+        options: [deliver, promote]
+        default: deliver
+      app:
+        description: Expo app for store promotion
+        type: choice
+        options: [student-app, tutor-app, ucat-app]
+        default: student-app
+      platform:
+        description: Platform for store promotion
+        type: choice
+        options: [ios, android]
+        default: ios
+      build_id:
+        description: Exact EAS build ID to promote
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: mobile-release-${{ inputs.operation == 'promote' && 'store-promotion' || (github.event_name == 'schedule' && 'ota-health' || (github.event.workflow_run.head_branch || 'main')) }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Verify deployment and select mobile apps
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (vars.MOBILE_RELEASE_V2 == 'true' ||
+       (vars.MOBILE_RELEASE_V2 == 'preview' &&
+        (github.event.workflow_run.head_branch == 'develop' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deliver')))) &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    outputs:
+      source: ${{ steps.identity.outputs.source }}
+      profile: ${{ steps.identity.outputs.profile }}
+      deployment: ${{ steps.identity.outputs.deployment }}
+      expo: ${{ steps.select.outputs.expo }}
+      has_expo: ${{ steps.select.outputs.has_expo }}
+      teaching: ${{ steps.select.outputs.teaching }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Authenticate the exact upstream run
+        id: identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MOBILE_DEPLOYMENT_ID: ${{ github.event.workflow_run.id || inputs.deployment_run_id }}
+          MOBILE_RELEASE_MODE: ${{ vars.MOBILE_RELEASE_V2 }}
+        run: node scripts/mobile-release-plan.mjs identity
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.identity.outputs.source }}
+          fetch-depth: 0
+          path: release-source
+          persist-credentials: false
+      - name: Select apps changed since successful mobile delivery
+        id: select
+        if: steps.identity.outputs.deployment != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MOBILE_DEPLOYMENT_ID: ${{ steps.identity.outputs.deployment }}
+          MOBILE_SOURCE_DIR: release-source
+        run: node scripts/mobile-release-plan.mjs select
+
+  expo:
+    name: Deliver ${{ matrix.app }} ${{ matrix.platform }} ${{ needs.plan.outputs.profile }}
+    needs: plan
+    if: inputs.operation != 'promote' && needs.plan.outputs.has_expo == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    environment: ${{ github.event_name == 'schedule' && matrix.platform == 'android' && 'mobile-play-rollout' || (needs.plan.outputs.profile == 'production' && 'production' || 'mobile-preview') }}
+    concurrency:
+      group: mobile-store-${{ matrix.app }}-${{ matrix.platform }}${{ github.event_name == 'schedule' && '-health' || '' }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.expo) }}
+    env:
+      MOBILE_APP: ${{ matrix.app }}
+      MOBILE_PLATFORM: ${{ matrix.platform }}
+      MOBILE_SOURCE: ${{ needs.plan.outputs.source }}
+      MOBILE_DEPLOYMENT_ID: ${{ needs.plan.outputs.deployment }}
+      MOBILE_SOURCE_DIR: release-source
+      EXPO_PUBLIC_TUTOR_EAS_PROJECT_ID: ${{ vars.EXPO_PUBLIC_TUTOR_EAS_PROJECT_ID }}
+      EXPO_PUBLIC_SENTRY_DEPLOYMENT_ENVIRONMENT: ${{ needs.plan.outputs.profile }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.source }}
+          fetch-depth: 0
+          path: release-source
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: release-source/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: release-source/.nvmrc
+          cache: pnpm
+          cache-dependency-path: release-source/pnpm-lock.yaml
+      - name: Install locked app dependencies
+        working-directory: release-source
+        run: pnpm install --frozen-lockfile
+      - name: Build dependencies for app export
+        working-directory: release-source
+        run: pnpm turbo run build --filter=@altitutor/shared
+      - uses: expo/expo-github-action@v8
+        with:
+          eas-version: 24.9.0
+          token: ${{ secrets.EXPO_TOKEN }}
+      - name: Deliver or reconcile the exact Expo release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MOBILE_RECEIPT: ${{ runner.temp }}/mobile-release.json
+          MOBILE_ASC_KEY_ID: ${{ matrix.platform == 'ios' && secrets[format('MOBILE_{0}_ASC_KEY_ID', matrix.key)] || '' }}
+          MOBILE_ASC_ISSUER_ID: ${{ matrix.platform == 'ios' && secrets[format('MOBILE_{0}_ASC_ISSUER_ID', matrix.key)] || '' }}
+          MOBILE_ASC_PRIVATE_KEY: ${{ matrix.platform == 'ios' && secrets[format('MOBILE_{0}_ASC_PRIVATE_KEY', matrix.key)] || '' }}
+          MOBILE_PLAY_SERVICE_ACCOUNT: ${{ matrix.platform == 'android' && secrets[format('MOBILE_{0}_PLAY_SERVICE_ACCOUNT', matrix.key)] || '' }}
+          MOBILE_TESTFLIGHT_GROUP: ${{ vars[format('MOBILE_{0}_TESTFLIGHT_GROUP', matrix.key)] }}
+        run: node scripts/mobile-release-run.mjs "${{ github.event_name == 'schedule' && 'resume-rollout' || 'deliver' }}"
+      - uses: actions/upload-artifact@v4
+        if: steps.release.outputs.play_observation != ''
+        with:
+          name: ${{ steps.release.outputs.play_observation }}
+          path: ${{ runner.temp }}/mobile-release-play.json
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mobile-${{ matrix.app }}-${{ matrix.platform }}-${{ needs.plan.outputs.source }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mobile-release*.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  teaching:
+    name: Deliver Teaching iPad through protected signing
+    needs: plan
+    if: github.event_name != 'schedule' && inputs.operation != 'promote' && needs.plan.outputs.teaching == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Start or reconcile the exact owner-reviewed Teaching run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MOBILE_SOURCE: ${{ needs.plan.outputs.source }}
+          MOBILE_DEPLOYMENT_ID: ${{ needs.plan.outputs.deployment }}
+        run: node scripts/mobile-teaching.mjs
+
+  receipt:
+    name: Delivered ${{ needs.plan.outputs.profile }} mobile release
+    needs: [plan, expo, teaching]
+    if: >-
+      !cancelled() && inputs.operation != 'promote' && github.event_name != 'schedule' && needs.plan.result == 'success' &&
+      (needs.expo.result == 'success' || (needs.expo.result == 'skipped' && needs.plan.outputs.has_expo != 'true')) &&
+      (needs.teaching.result == 'success' || (needs.teaching.result == 'skipped' && needs.plan.outputs.teaching != 'true'))
+    runs-on: ubuntu-latest
+    steps:
+      - name: Mobile source ${{ needs.plan.outputs.profile }} ${{ needs.plan.outputs.source }}
+        env:
+          MOBILE_SOURCE: ${{ needs.plan.outputs.source }}
+        run: printf 'Verified mobile release source %s\n' "$MOBILE_SOURCE" >> "$GITHUB_STEP_SUMMARY"
+
+  promotion-preflight:
+    name: Verify exact store promotion request
+    needs: plan
+    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'promote' && needs.plan.outputs.profile == 'production'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.source }}
+          path: release-source
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Check the protected environment and exact native build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          MOBILE_APP: ${{ inputs.app }}
+          MOBILE_PLATFORM: ${{ inputs.platform }}
+          MOBILE_BUILD_ID: ${{ inputs.build_id }}
+          MOBILE_SOURCE: ${{ needs.plan.outputs.source }}
+          MOBILE_DEPLOYMENT_ID: ${{ needs.plan.outputs.deployment }}
+          MOBILE_SOURCE_DIR: release-source
+          EXPO_PUBLIC_TUTOR_EAS_PROJECT_ID: ${{ vars.EXPO_PUBLIC_TUTOR_EAS_PROJECT_ID }}
+        run: node scripts/mobile-release-run.mjs check-promotion
+
+  promote:
+    name: Promote ${{ inputs.app }} ${{ inputs.platform }} EAS build ${{ inputs.build_id }}
+    needs: [plan, promotion-preflight]
+    runs-on: ubuntu-latest
+    environment: mobile-store-promotion
+    concurrency:
+      group: mobile-store-${{ inputs.app }}-${{ inputs.platform }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.source }}
+          path: release-source
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Recheck the approved candidate and promote it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          MOBILE_APP: ${{ inputs.app }}
+          MOBILE_PLATFORM: ${{ inputs.platform }}
+          MOBILE_BUILD_ID: ${{ inputs.build_id }}
+          MOBILE_SOURCE: ${{ needs.plan.outputs.source }}
+          MOBILE_DEPLOYMENT_ID: ${{ needs.plan.outputs.deployment }}
+          MOBILE_SOURCE_DIR: release-source
+          MOBILE_RECEIPT: ${{ runner.temp }}/mobile-promotion.json
+          EXPO_PUBLIC_TUTOR_EAS_PROJECT_ID: ${{ vars.EXPO_PUBLIC_TUTOR_EAS_PROJECT_ID }}
+          MOBILE_ASC_KEY_ID: ${{ inputs.platform == 'ios' && secrets[format('MOBILE_{0}_ASC_KEY_ID', startsWith(inputs.app, 'student') && 'STUDENT' || (startsWith(inputs.app, 'tutor') && 'TUTOR' || 'UCAT'))] || '' }}
+          MOBILE_ASC_ISSUER_ID: ${{ inputs.platform == 'ios' && secrets[format('MOBILE_{0}_ASC_ISSUER_ID', startsWith(inputs.app, 'student') && 'STUDENT' || (startsWith(inputs.app, 'tutor') && 'TUTOR' || 'UCAT'))] || '' }}
+          MOBILE_ASC_PRIVATE_KEY: ${{ inputs.platform == 'ios' && secrets[format('MOBILE_{0}_ASC_PRIVATE_KEY', startsWith(inputs.app, 'student') && 'STUDENT' || (startsWith(inputs.app, 'tutor') && 'TUTOR' || 'UCAT'))] || '' }}
+          MOBILE_PLAY_SERVICE_ACCOUNT: ${{ inputs.platform == 'android' && secrets[format('MOBILE_{0}_PLAY_SERVICE_ACCOUNT', startsWith(inputs.app, 'student') && 'STUDENT' || (startsWith(inputs.app, 'tutor') && 'TUTOR' || 'UCAT'))] || '' }}
+          MOBILE_TESTFLIGHT_GROUP: ${{ vars[format('MOBILE_{0}_TESTFLIGHT_GROUP', startsWith(inputs.app, 'student') && 'STUDENT' || (startsWith(inputs.app, 'tutor') && 'TUTOR' || 'UCAT'))] }}
+        run: node scripts/mobile-release-run.mjs promote
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mobile-promotion-${{ inputs.app }}-${{ inputs.platform }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mobile-promotion.json
+          if-no-files-found: ignore
+          retention-days: 90

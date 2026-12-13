@@ -2,11 +2,11 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { SettingsNavMenu } from './SettingsNavMenu';
 
-let pathname = '/settings/opening-hours';
+let pathname = '/settings/scheduling';
 jest.mock('next/navigation', () => ({ usePathname: () => pathname }));
 
 beforeEach(() => {
-  pathname = '/settings/opening-hours';
+  pathname = '/settings/scheduling';
 });
 
 describe('SettingsNavMenu', () => {
@@ -21,9 +21,9 @@ describe('SettingsNavMenu', () => {
   it('lists settings pages under their headings and marks the current page', () => {
     render(<SettingsNavMenu />);
     expect(screen.getByRole('button', { name: 'Scheduling' })).toBeInTheDocument();
-    const openingHours = screen.getByRole('link', { name: 'Opening Hours' });
-    expect(openingHours).toHaveAttribute('href', '/settings/opening-hours');
-    expect(openingHours).toHaveAttribute('aria-current', 'page');
+    const venueTimezone = screen.getByRole('link', { name: 'Venue timezone' });
+    expect(venueTimezone).toHaveAttribute('href', '/settings/scheduling');
+    expect(venueTimezone).toHaveAttribute('aria-current', 'page');
     expect(screen.getByRole('link', { name: 'Pay tiers' })).toHaveAttribute('href', '/settings/pay-tiers');
     expect(screen.getByRole('link', { name: 'Blockout Dates' })).not.toHaveAttribute('aria-current');
   });
@@ -33,7 +33,7 @@ describe('SettingsNavMenu', () => {
     render(<SettingsNavMenu />);
     await user.type(screen.getByRole('searchbox', { name: 'Search settings' }), 'printer');
     expect(screen.getByRole('link', { name: 'Office print' })).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Opening Hours' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Venue timezone' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Scheduling' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'System' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Back to app' })).toBeInTheDocument();
@@ -43,9 +43,9 @@ describe('SettingsNavMenu', () => {
     const user = userEvent.setup();
     const { rerender } = render(<SettingsNavMenu />);
     await user.type(screen.getByRole('searchbox', { name: 'Search settings' }), 'printer');
-    expect(screen.queryByRole('link', { name: 'Opening Hours' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Venue timezone' })).not.toBeInTheDocument();
     rerender(<SettingsNavMenu collapsed />);
-    expect(screen.getByRole('link', { name: 'Opening Hours' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Venue timezone' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Office print' })).toBeInTheDocument();
     rerender(<SettingsNavMenu />);
     expect(screen.getByRole('searchbox', { name: 'Search settings' })).toHaveValue('');
@@ -55,6 +55,6 @@ describe('SettingsNavMenu', () => {
     render(<SettingsNavMenu collapsed />);
     expect(screen.queryByRole('searchbox', { name: 'Search settings' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Back to app' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Opening Hours' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Venue timezone' })).toBeInTheDocument();
   });
 });

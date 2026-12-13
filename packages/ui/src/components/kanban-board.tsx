@@ -45,7 +45,7 @@ export interface KanbanColumnDef<TItem, TValue = unknown> {
   label: string;
   getValue: (item: TItem) => TValue;
   options: { value: TValue; label: string; icon?: React.ComponentType<{ className?: string }> }[];
-  onValueChange: (item: TItem, value: TValue) => void;
+  onValueChange: (item: TItem, value: TValue, originalItem: TItem) => void | false;
   filterable?: boolean;
 }
 
@@ -444,6 +444,11 @@ export function KanbanBoard<TItem>(props: KanbanBoardProps<TItem>) {
       return;
     }
 
+    if (activeColumnDef.onValueChange(item, newColumnValue, activeDragItem ?? item) === false) {
+      setDragPreview(null);
+      return;
+    }
+
     setDragPreview((current) =>
       current &&
       current.itemId === itemId &&
@@ -452,7 +457,6 @@ export function KanbanBoard<TItem>(props: KanbanBoardProps<TItem>) {
         : current
     );
 
-    activeColumnDef.onValueChange(item, newColumnValue);
   };
 
   const handleDragCancel = (_event: DragCancelEvent) => {

@@ -32,19 +32,11 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Invalid reservation' }, { status: 400 });
     }
 
-    const { data, error } = await getServerSupabaseAdmin()
-      .from('slot_reservations')
-      .insert({
-        start_at: startAt.toISOString(),
-        end_at: endAt.toISOString(),
-        session_type: body.session_type,
-        subject_id: body.subject_id || null,
-        staff_id: body.staff_id || null,
-        reserved_by: user.id,
-        expires_at: new Date(Date.now() + 10 * 60 * 1000).toISOString(),
-      })
-      .select('*')
-      .single();
+    const { data, error } = await getServerSupabaseAdmin().rpc('reserve_booking_slot', {
+      p_start_at: startAt.toISOString(), p_end_at: endAt.toISOString(), p_session_type: body.session_type,
+      p_subject_id: body.subject_id || undefined, p_staff_id: body.staff_id || undefined,
+      p_reserved_by: user.id,
+    });
 
     if (error?.code === 'P0001' && error.message === 'Restore this Student before starting new activity') {
       return NextResponse.json({ error: 'Sign in again to restore your Student before booking.' }, { status: 409 });

@@ -679,6 +679,10 @@ describe('formatDate', () => {
 });
 
 describe('formatDateTime', () => {
+  it('formats the booking in the configured venue timezone', () => {
+    expect(formatDateTime('2026-12-07T06:00:00Z', 'Australia/Brisbane')).toBe('Mon 7 Dec 4:00pm');
+  });
+
   it('formats the session date and time in Adelaide', () => {
     expect(formatDateTime('2026-08-06T00:15:00Z')).toBe('Thu 6 Aug 9:45am');
   });

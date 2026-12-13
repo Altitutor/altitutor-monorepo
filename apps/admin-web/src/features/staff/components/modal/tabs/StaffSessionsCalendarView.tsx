@@ -1,12 +1,13 @@
 "use client";
 
 import { useMemo, useState } from 'react';
-import { addDays, startOfWeek, endOfWeek, format, isSameDay } from 'date-fns';
+import { addDays, startOfWeek, endOfWeek, format, parseISO } from 'date-fns';
 import { useSessionsWithDetails } from '@/features/sessions/hooks/useSessionsQuery';
 import type { Tables } from '@altitutor/shared';
 import { cn } from '@/shared/utils/index';
-import { adelaideTimeToMinutes } from '@/shared/utils/datetime';
-import { adelaideCalendarEndMinutes, sessionCalendarHours } from '@/features/sessions/utils/calendarHours';
+import { useCalendarTimezones } from '@altitutor/ui';
+import { schedulingDateKey, schedulingMinutes } from '@altitutor/shared';
+import { calendarEndMinutes, sessionCalendarHours } from '@/features/sessions/utils/calendarHours';
 import { layoutCalendarColumns } from '@/features/sessions/utils/calendarLayout';
 import { SessionsCard } from '@/features/sessions/components/SessionsCard';
 import { Button } from "@altitutor/ui";
@@ -22,7 +23,13 @@ export function StaffSessionsCalendarView({
   onOpenSession,
   classId 
 }: StaffSessionsCalendarViewProps) {
-  const [anchor, setAnchor] = useState<Date>(new Date());
+  const timezones = useCalendarTimezones();
+  const { timezone } = timezones;
+  const clockMinutes = (instant: string) => schedulingMinutes(instant, timezone);
+  const endMinutesFor = (start: string, end: string) => calendarEndMinutes(start, end, timezone);
+  const todayKey = schedulingDateKey(new Date(), timezone);
+  const [selectedAnchor, setAnchor] = useState<Date | null>(null);
+  const anchor = useMemo(() => selectedAnchor ?? parseISO(todayKey), [selectedAnchor, todayKey]);
   const weekStart = useMemo(() => startOfWeek(anchor, { weekStartsOn: 1 }), [anchor]);
   const weekEnd = useMemo(() => endOfWeek(anchor, { weekStartsOn: 1 }), [anchor]);
   
@@ -32,43 +39,43 @@ export function StaffSessionsCalendarView({
   const { data } = useSessionsWithDetails({ 
     rangeStart: rangeStartStr, 
     rangeEnd: rangeEndStr,
+    timezone,
     staffId,
     classId,
     includeInactive: false // Only show active sessions in calendar view
   });
 
   // Time grid similar to classes timetable
-  const { firstHour, slots } = sessionCalendarHours(data?.sessions ?? []);
+  const { firstHour, slots } = sessionCalendarHours(data?.sessions ?? [], timezone);
   const slotHeight = 75; // px per hour
 
   const getDaySessions = (d: Date): Tables<'sessions'>[] => {
     const allSessions = (data?.sessions as Tables<'sessions'>[]) || [];
     const sessions = allSessions
-      .filter((s: Tables<'sessions'>) => s.start_at && isSameDay(new Date(s.start_at), d));
+      .filter((s: Tables<'sessions'>) => s.start_at && schedulingDateKey(new Date(s.start_at), timezone) === format(d, 'yyyy-MM-dd'));
     return sessions as Tables<'sessions'>[];
   };
 
   const days = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
 
   // Helpers to compute block positions
-  // Use Adelaide timezone for consistent calculations
   const minutesFromStart = (isoString: string) => {
-    const minutes = adelaideTimeToMinutes(isoString);
+    const minutes = clockMinutes(isoString);
     return minutes - (firstHour * 60);
   };
 
   // Current time indicator
   const now = new Date();
-  const todayDayIndex = days.findIndex(d => isSameDay(d, now));
+  const todayDayIndex = days.findIndex(d => format(d, 'yyyy-MM-dd') === todayKey);
   // For current time indicator, use local time (user's current time)
-  const currentMinutesFromStart = (now.getHours() * 60 + now.getMinutes()) - (firstHour * 60);
+  const currentMinutesFromStart = clockMinutes(now.toISOString()) - (firstHour * 60);
   const showTodayIndicator = todayDayIndex >= 0 && currentMinutesFromStart >= 0 && currentMinutesFromStart < (slots.length * 60);
 
   return (
     <div className="flex flex-col gap-3 h-full">
       <div className="flex gap-2">
         <Button variant="outline" onClick={() => setAnchor(addDays(anchor, -7))}>Previous</Button>
-        <Button variant="outline" onClick={() => setAnchor(new Date())}>Today</Button>
+        <Button variant="outline" onClick={() => setAnchor(null)}>Today</Button>
         <Button variant="outline" onClick={() => setAnchor(addDays(anchor, 7))}>Next</Button>
       </div>
 
@@ -80,7 +87,7 @@ export function StaffSessionsCalendarView({
           {/* Headers */}
           <div className="sticky top-0 z-20 p-2 text-center font-medium bg-background border-b border-r text-xs">Time</div>
           {days.map((d) => {
-            const isToday = isSameDay(d, now);
+            const isToday = format(d, 'yyyy-MM-dd') === todayKey;
             return (
               <div key={d.toISOString()} className={cn(
                 "sticky top-0 z-20 p-2 text-center font-medium bg-background border-b border-r text-sm",
@@ -98,7 +105,7 @@ export function StaffSessionsCalendarView({
                 {format(new Date(2000, 0, 1, hour, 0), 'h a')}
               </div>
               {days.map((d, _dayIdx) => {
-                const isToday = isSameDay(d, now);
+                const isToday = format(d, 'yyyy-MM-dd') === todayKey;
                 return (
                   <div key={`${d.toISOString()}-${hour}`} className={cn(
                     "relative border-b border-r h-[75px]",
@@ -140,13 +147,13 @@ export function StaffSessionsCalendarView({
                             foundNewOverlap = false;
                             regularSessions.forEach((o: Tables<'sessions'>) => {
                               if (processed.has(o.id)) return;
-                              const oStart = adelaideTimeToMinutes(o.start_at ?? '');
-                              const oEnd = adelaideCalendarEndMinutes(o.start_at ?? '', o.end_at ?? '');
+                              const oStart = clockMinutes(o.start_at ?? '');
+                              const oEnd = endMinutesFor(o.start_at ?? '', o.end_at ?? '');
                               
                               // Check if o overlaps with ANY session already in the group
                               const overlapsWithGroup = group.some((groupSession: Tables<'sessions'>) => {
-                                const gStart = adelaideTimeToMinutes(groupSession.start_at ?? '');
-                                const gEnd = adelaideCalendarEndMinutes(groupSession.start_at ?? '', groupSession.end_at ?? '');
+                                const gStart = clockMinutes(groupSession.start_at ?? '');
+                                const gEnd = endMinutesFor(groupSession.start_at ?? '', groupSession.end_at ?? '');
                                 // Events that end exactly when another starts should NOT overlap
                                 // Use strict comparison: gStart < oEnd && gEnd > oStart
                                 return gStart < oEnd && gEnd > oStart;
@@ -176,8 +183,8 @@ export function StaffSessionsCalendarView({
                           const total = group.length;
                           const columnWidth = total > 1 ? 95 / total : 95;
                           group.forEach((s: Tables<'sessions'>, idx: number) => {
-                            const sStartMinutes = adelaideTimeToMinutes(s.start_at ?? '');
-                            const sEndMinutes = adelaideCalendarEndMinutes(s.start_at ?? '', s.end_at ?? '');
+                            const sStartMinutes = clockMinutes(s.start_at ?? '');
+                            const sEndMinutes = endMinutesFor(s.start_at ?? '', s.end_at ?? '');
                             const top = Math.max(0, (minutesFromStart(s.start_at ?? '') / 60) * slotHeight);
                             const height = Math.max(30, ((sEndMinutes - sStartMinutes) / 60) * slotHeight);
                             const left = (idx * columnWidth) + 2.5;
@@ -202,6 +209,7 @@ export function StaffSessionsCalendarView({
                                 onClick={() => onOpenSession && onOpenSession(s.id)}
                               >
                                 <SessionsCard
+                                  timezones={timezones}
                                   hasTutorLog={Boolean(data?.tutorLogs?.[s.id])}
                                   session={s}
                                   classData={cls}
@@ -224,8 +232,8 @@ export function StaffSessionsCalendarView({
                             layoutCalendarColumns(
                               group.map((session) => ({
                                 id: session.id,
-                                startMinutes: adelaideTimeToMinutes(session.start_at ?? ''),
-                                endMinutes: adelaideCalendarEndMinutes(session.start_at ?? '', session.end_at ?? ''),
+                                startMinutes: clockMinutes(session.start_at ?? ''),
+                                endMinutes: endMinutesFor(session.start_at ?? '', session.end_at ?? ''),
                               })),
                             ).map((placement) => [placement.id, placement]),
                           );
@@ -234,8 +242,8 @@ export function StaffSessionsCalendarView({
                             const total = placement?.columnCount ?? 1;
                             const column = placement?.column ?? 0;
                             const columnWidth = total > 1 ? 95 / total : 95;
-                            const sStartMinutes = adelaideTimeToMinutes(s.start_at ?? '');
-                            const sEndMinutes = adelaideCalendarEndMinutes(s.start_at ?? '', s.end_at ?? '');
+                            const sStartMinutes = clockMinutes(s.start_at ?? '');
+                            const sEndMinutes = endMinutesFor(s.start_at ?? '', s.end_at ?? '');
                             const top = Math.max(0, (minutesFromStart(s.start_at ?? '') / 60) * slotHeight);
                             const height = Math.max(30, ((sEndMinutes - sStartMinutes) / 60) * slotHeight);
                             const left = column * columnWidth + 2.5;
@@ -260,6 +268,7 @@ export function StaffSessionsCalendarView({
                                 onClick={() => onOpenSession && onOpenSession(s.id)}
                               >
                                 <SessionsCard
+                                  timezones={timezones}
                                   hasTutorLog={Boolean(data?.tutorLogs?.[s.id])}
                                   session={s}
                                   classData={cls}

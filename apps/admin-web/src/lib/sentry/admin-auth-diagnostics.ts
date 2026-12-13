@@ -57,7 +57,7 @@ function ageBucket(milliseconds: number) {
         : "over-1h";
 }
 
-/** Default-off evidence capture; it never refreshes, retries or authorizes requests. */
+/** Bounded evidence capture that observes requests and session events. */
 export function createAdminAuthDiagnostics(options: {
   url: string;
   anonymousKey: string;

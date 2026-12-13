@@ -28,7 +28,10 @@ export const billingChargesQuery = queryOptions({
   refetchOnMount: 'always',
 });
 
-export async function estimateBillingCharges(rows: BillingCharge[]) {
+type BillingEstimateInput = Pick<BillingCharge,
+  'sessions_students_id' | 'student_id' | 'subject_id' | 'billing_type' | 'session_start_at' | 'session_end_at'>;
+
+export async function estimateBillingCharges(rows: BillingEstimateInput[]) {
   const db = getSupabaseClient();
   const [pricing, pricingOverrides] = await Promise.all([pricingApi.getBillingPricing(), subjectPricingOverridesApi.getAllSubjectOverrides()]);
   const estimates: Record<string, { amountCents: number; currency: string }> = {};

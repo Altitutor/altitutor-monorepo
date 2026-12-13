@@ -1,5 +1,6 @@
 "use client";
 
+import { isInlineWorkItemKind, WorkItemPropertyEditor } from "@/features/work-item-editing/WorkItemPropertyEditor";
 import { useRef, useState } from "react";
 import { getSupabaseClient } from "@/shared/lib/supabase/client";
 import { EntityChipIcon } from "@altitutor/ui";
@@ -53,6 +54,7 @@ interface BaseActionsMenuProps {
 
 interface StudentActionsMenuProps extends BaseActionsMenuProps {
   type: "student";
+  emailRecipient?: string | null;
   onEditDetails: () => void;
   onPasswordResetOrRegistration?: () => void;
   passwordResetLabel?: string;
@@ -72,6 +74,7 @@ interface StudentActionsMenuProps extends BaseActionsMenuProps {
 
 interface StaffActionsMenuProps extends BaseActionsMenuProps {
   type: "staff";
+  emailRecipient?: string | null;
   onEditDetails: () => void;
   onPasswordResetOrRegistration?: () => void;
   passwordResetLabel?: string;
@@ -126,6 +129,7 @@ interface AdminShiftActionsMenuProps extends BaseActionsMenuProps {
 
 interface ParentActionsMenuProps extends BaseActionsMenuProps {
   type: "parent";
+  emailRecipient?: string | null;
   students?: ReadonlyArray<{ id: string; name: string }>;
   onEditDetails?: () => void;
   onDelete?: () => void;
@@ -346,6 +350,7 @@ export function ActionsMenu(props: ActionsMenuProps) {
   ) : null;
 
   const canAddRelatedWork = reference && !["task", "project", "issue"].includes(props.type);
+  const emailRecipient = "emailRecipient" in props ? props.emailRecipient?.trim() : undefined;
   const commonActions = recordMenuActions(props, {
     messageStudents: () => { void openBulkMembers('student'); },
     messageStaff: () => { void openBulkMembers('staff'); },
@@ -361,6 +366,7 @@ export function ActionsMenu(props: ActionsMenuProps) {
         }
       : undefined,
     messageDisabled: messageAction.isOpening,
+    email: emailRecipient ? () => quickActions.openPersonEmail(emailRecipient) : undefined,
     addIssue: canAddRelatedWork
       ? () => quickActions.openCreateIssueDialog(reference)
       : undefined,
@@ -377,12 +383,18 @@ export function ActionsMenu(props: ActionsMenuProps) {
   const allActions = [...commonActions, ...propertyActions];
   const route = props.type === 'class' ? 'classes' : props.type === 'staff' ? 'staff' : props.type === 'adminShift' ? 'admin-shifts' : props.type === 'document' ? 'documents' : `${props.type}s`;
   const isOwnPage = Boolean(props.entityId && pathname?.endsWith(`/${route}/${props.entityId}`));
-  const actions = allActions.filter((action) => !(isOwnPage && action.id === 'open'));
+  const workItemKind = isInlineWorkItemKind(props.type) ? props.type : null;
+  const workItemState = workItemKind && props.propertyActions;
+  const actions = allActions.filter((action) => !(isOwnPage && action.id === 'open') &&
+    !(workItemKind && propertyActions.includes(action)));
+  // A quick-menu Delete can reach the detail page before its editor session is ready.
   useRegisterRecordActions(
     props.type,
     props.entityId,
     props.copyTagDisplayText,
-    allActions,
+    workItemState ? allActions.map((action) => action.id === "delete"
+      ? { ...action, ready: () => workItemState.ready }
+      : action) : allActions,
   );
 
   if (props.type === "invoice") {
@@ -496,10 +508,20 @@ export function ActionsMenu(props: ActionsMenuProps) {
     <DropdownMenuItem
       key={action.id}
       disabled={action.disabled}
-      onSelect={action.id === "message" ? undefined : action.action}
-      onClick={action.id === "message" ? (event) => {
-        void messageAction.openMessages(event.shiftKey);
-      } : undefined}
+      onClick={(event) => {
+        if (action.id === "message") {
+          void messageAction.openMessages(event.shiftKey);
+        } else if (event.shiftKey && action.openInNewPane) {
+          action.openInNewPane();
+        } else {
+          action.action();
+        }
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== "Enter" || !event.shiftKey || (!action.openInNewPane && action.id !== "message")) return;
+        event.preventDefault();
+        event.currentTarget.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: true }));
+      }}
       className={action.destructive ? "!text-destructive focus:!text-destructive focus:bg-destructive/10" : undefined}
     >
       <span className="mr-2 flex size-4 shrink-0 items-center justify-center">
@@ -552,6 +574,17 @@ export function ActionsMenu(props: ActionsMenuProps) {
               {actions
                 .filter((action) => !action.group && !action.destructive)
                 .map(renderAction)}
+              {workItemKind && props.entityId && propertyActions.map((action) => (
+                <DropdownMenuSub key={action.id}>
+                  <DropdownMenuSubTrigger disabled={action.disabled}>
+                    <action.icon className="mr-2 size-4" />{action.title}
+                  </DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent className="w-64 max-w-[calc(100dvw-16px)]" collisionPadding={8}
+                    onFocusOutside={(event) => event.preventDefault()}>
+                    <WorkItemPropertyEditor kind={workItemKind} id={props.entityId!} actionId={action.id} />
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+              ))}
               {"richTextTemplateConfig" in props &&
                 props.richTextTemplateConfig && (
                   <RichTextTemplateMenuItems

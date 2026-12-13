@@ -16,7 +16,7 @@ export function choiceFilterMatches(
 
 /** Metadata describes a filter; it must never become a database column predicate. */
 export function isFilterMetadata(key: string): boolean {
-  return key.endsWith("__operator") || key.endsWith("__anchor");
+  return key.endsWith("__operator") || key.endsWith("__anchor") || key.endsWith("__relative");
 }
 
 /** Fetch a superset for client-side matching; also share cache entries for empty searches. */

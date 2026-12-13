@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Switch, Text, View } from 'react-native';
 
-import { Card, ErrorBlock, Label, LoadingBlock, TutorScreen } from '@/components/tutor-ui';
+import { Card, ErrorBlock, Label, LoadingBlock, SectionTitle, TutorScreen } from '@/components/tutor-ui';
 import {
   devicePushEnabled, disablePushNotifications, enablePushNotifications,
   getPushPreference, pushAvailable, setPushPreference,
@@ -37,24 +37,30 @@ export default function PushSettingsScreen() {
       {settings.isPending ? <LoadingBlock label="Loading notification settings…" /> : null}
       {settings.error ? <ErrorBlock message={settings.error.message} /> : null}
       {settings.data ? (
-        <Card>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-            <View style={{ flex: 1, gap: 4 }}>
-              <Text style={{ color: theme.text, fontSize: 17, fontWeight: '600' }}>Tutor updates</Text>
-              <Label>Allow push alerts for updates in your tutor inbox.</Label>
+        <>
+          <SectionTitle>This device</SectionTitle>
+          <Card>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <View style={{ flex: 1, gap: 4 }}>
+                <Text style={{ color: theme.text, fontSize: 17, fontWeight: '600' }}>Push notifications</Text>
+                <Label>{pushAvailable ? 'Receive alerts on this device.' : 'Device alerts require a configured native Tutor build.'}</Label>
+              </View>
+              <Switch accessibilityLabel="Push alerts on this device" disabled={!pushAvailable || update.isPending}
+                value={settings.data.device} onValueChange={(value) => update.mutate({ field: 'device', value })} />
             </View>
-            <Switch accessibilityLabel="Tutor updates" disabled={update.isPending}
-              value={settings.data.enabled} onValueChange={(value) => update.mutate({ field: 'account', value })} />
-          </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-            <View style={{ flex: 1, gap: 4 }}>
-              <Text style={{ color: theme.text, fontSize: 17, fontWeight: '600' }}>This device</Text>
-              <Label>{pushAvailable ? 'Receive alerts on this device.' : 'Device alerts require a configured native Tutor build.'}</Label>
+          </Card>
+          <SectionTitle>Push categories</SectionTitle>
+          <Card>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <View style={{ flex: 1, gap: 4 }}>
+                <Text style={{ color: theme.text, fontSize: 17, fontWeight: '600' }}>Tutor updates</Text>
+                <Label>Allow push alerts for updates in your tutor inbox.</Label>
+              </View>
+              <Switch accessibilityLabel="Tutor updates" disabled={update.isPending}
+                value={settings.data.enabled} onValueChange={(value) => update.mutate({ field: 'account', value })} />
             </View>
-            <Switch accessibilityLabel="Push alerts on this device" disabled={!pushAvailable || update.isPending}
-              value={settings.data.device} onValueChange={(value) => update.mutate({ field: 'device', value })} />
-          </View>
-        </Card>
+          </Card>
+        </>
       ) : null}
       {update.error ? <ErrorBlock message={update.error.message} /> : null}
     </TutorScreen>

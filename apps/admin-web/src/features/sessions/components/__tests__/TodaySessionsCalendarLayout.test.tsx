@@ -58,3 +58,8 @@ describe('TodaySessionsCalendarView column packing', () => {
     expect(new Set([...morningColumns, leftOf('12MATH')]).size).toBe(4);
   });
 });
+
+jest.mock('@altitutor/ui', () => ({
+  ...jest.requireActual('@altitutor/ui'),
+  useCalendarTimezones: () => ({ timezone: 'Australia/Adelaide', venueTimezone: 'Australia/Adelaide' }),
+}));

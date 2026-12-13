@@ -15,11 +15,12 @@ import {
   DialogHeader,
   DialogTitle,
   Input,
-  SmartDatePickerField,
-  TimePicker,
+  CalendarEventTimes,
+  ScheduleClockFields,
+  useScheduleClock,
 } from "@altitutor/ui";
 import { randomUuid } from "@altitutor/ui/lib/random-uuid";
-import { resolveInterviewStations } from "@altitutor/shared";
+import { interviewRoundDurationMinutes, resolveInterviewStations } from "@altitutor/shared";
 import type {
   InterviewCatalog,
   InterviewRoundSetup as RoundSetup,
@@ -125,17 +126,11 @@ function SetupEditor({
       ? "later"
       : "now",
   );
-  const [date, setDate] = useState<string | null>(() => {
-    if (existingRound && !existingRound.scheduledAt) return null;
-    const value = existingRound?.scheduledAt
-      ? new Date(existingRound.scheduledAt)
-      : defaultSchedule;
-    return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
-  });
-  const [time, setTime] = useState(() =>
-    existingRound?.scheduledAt
-      ? new Date(existingRound.scheduledAt).toTimeString().slice(0, 5)
-      : defaultSchedule.toTimeString().slice(0, 5),
+  const clock = useScheduleClock(existingRound ? existingRound.scheduledAt : defaultSchedule.toISOString());
+  const reviewedStart = schedule === "later" ? clock.instant : existingRound?.scheduledAt;
+  const estimatedMinutes = interviewRoundDurationMinutes(
+    interview.readingTimeSeconds, interview.questionTimeSeconds,
+    interview.stations.length, setup.rotationAllowanceSeconds ?? 0,
   );
   const [validation, setValidation] = useState<string | null>(null);
   const selectedStudents = setup.studentIds.flatMap((id) => {
@@ -146,7 +141,7 @@ function SetupEditor({
   const canSubmit =
     !started &&
     !!setup.name.trim() &&
-    (schedule === "now" || !!date) &&
+    (schedule === "now" || !!clock.instant) &&
     setup.studentIds.length > 0 &&
     Number.isInteger(setup.rotationAllowanceSeconds ?? 0) &&
     (setup.rotationAllowanceSeconds ?? 0) >= 0 &&
@@ -157,10 +152,11 @@ function SetupEditor({
   const create = async () => {
     setValidation(null);
     if (started) return;
-    const scheduledAt =
-      schedule === "later" && date
-        ? new Date(`${date.slice(0, 10)}T${time}:00`).toISOString()
-        : (existingRound?.scheduledAt ?? new Date().toISOString());
+    const scheduledAt = schedule === "later" ? clock.instant : (existingRound?.scheduledAt ?? new Date().toISOString());
+    if (!scheduledAt) {
+      setValidation("Choose a valid date and time.");
+      return;
+    }
     if (
       schedule === "later" &&
       !submitNewRound.pending &&
@@ -333,30 +329,7 @@ function SetupEditor({
                 onChange={(value) => setSchedule(value === "later" ? "later" : "now")}
               />
             </InterviewField>
-            {schedule === "later" && (
-              <div className="space-y-3">
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <InterviewField label="Date">
-                    <SmartDatePickerField
-                      value={date}
-                      onChange={setDate}
-                      valueFormat="date"
-                    />
-                  </InterviewField>
-                  <InterviewField label="Time">
-                    <TimePicker
-                      value={time}
-                      onChange={setTime}
-                      aria-label="Scheduled time"
-                    />
-                  </InterviewField>
-                </div>
-                <p className="text-sm text-muted-foreground">
-                  Time zone: {Intl.DateTimeFormat().resolvedOptions().timeZone}.
-                  A tutor still explicitly starts the round.
-                </p>
-              </div>
-            )}
+            {schedule === "later" && <ScheduleClockFields clock={clock} timeLabel="Scheduled time" disabled={started} />}
           </div>
         )}
         {step === 1 && (
@@ -438,13 +411,9 @@ function SetupEditor({
                   {setup.mode === "exam" ? "Exam" : "Feedback"} · Recording{" "}
                   {setup.recordingEnabled ? "on" : "off"}
                 </p>
-                <p className="text-sm text-muted-foreground">
-                  {schedule === "later"
-                    ? `${date?.slice(0, 10)} at ${time}`
-                    : existingRound?.scheduledAt
-                      ? new Date(existingRound.scheduledAt).toLocaleString()
-                      : "Start now"}
-                </p>
+                {reviewedStart ? (
+                  <CalendarEventTimes start={reviewedStart} end={new Date(Date.parse(reviewedStart) + estimatedMinutes * 60_000).toISOString()} timezones={clock.timezones} showDate />
+                ) : <p className="text-sm text-muted-foreground">Start now</p>}
               </div>
               <div>
                 <p className="text-sm">

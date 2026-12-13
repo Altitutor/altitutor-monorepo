@@ -4,6 +4,7 @@ import {
   FileText,
   CreditCard,
   Calendar,
+  CalendarArrowUp,
   Link2,
   Bot,
   Zap,
@@ -13,7 +14,6 @@ import {
   FileStack,
   GraduationCap,
   TrendingUp,
-  ClipboardList,
   MessageSquare,
   Printer,
   Layers3,
@@ -59,6 +59,12 @@ export const settingsSections = [
     title: "Student records",
     items: [
       {
+        title: "End of year rollover",
+        description: "Review and assign next year’s student subjects",
+        href: "/settings/year-rollover",
+        icon: CalendarArrowUp,
+      },
+      {
         title: "Duplicate students",
         description: "Review possible matches and merge student records",
         href: "/settings/duplicate-students",
@@ -70,9 +76,9 @@ export const settingsSections = [
     title: "Scheduling",
     items: [
       {
-        title: "Opening Hours",
-        description: "Manage business opening hours by day of the week",
-        href: "/settings/opening-hours",
+        title: "Venue timezone",
+        description: "Set the default timezone for new schedules and portal calendars",
+        href: "/settings/scheduling",
         icon: Clock,
       },
       {
@@ -244,12 +250,6 @@ export const settingsSections = [
           "Create and manage templates for issues, projects, tasks, and notes",
         href: "/settings/rich-text-templates",
         icon: FileStack,
-      },
-      {
-        title: "Forms",
-        description: "Create forms and publish respondent links",
-        href: "/settings/forms",
-        icon: ClipboardList,
       },
       {
         title: "Office print",

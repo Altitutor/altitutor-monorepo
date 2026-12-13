@@ -32,19 +32,18 @@ it('replaces a scheduled enrolment through the enrol command and can cancel one 
     p_enrolled_at: '2026-10-01T14:30:00.000Z',
     p_staff_id: 'staff',
   });
-  await classesApi.cancelScheduledEnrolment({ studentId: 'student', classId: 'old', staffId: 'staff' });
-  expect(rpc).toHaveBeenCalledWith('cancel_scheduled_class_enrolment', {
+  await expect(classesApi.cancelScheduledEnrolment({ studentId: 'student', classId: 'old' })).resolves.toBe('enrolment');
+  expect(rpc).toHaveBeenCalledWith('cancel_scheduled_class_enrolment_with_undo', {
     p_student_id: 'student',
     p_class_id: 'old',
-    p_staff_id: 'staff',
   });
 });
 
-it('uses the enrolment command to correct a scheduled end without filtering it out', async () => {
-  const rpc = jest.fn().mockResolvedValue({ data: [], error: null });
+it('returns the Undo receipt when correcting a scheduled end', async () => {
+  const rpc = jest.fn().mockResolvedValue({ data: { adjustments: [], undo_id: 'undo-receipt' }, error: null });
   jest.mocked(getSupabaseClient).mockReturnValue({ rpc } as unknown as ReturnType<typeof getSupabaseClient>);
-  await classesApi.unenrollStudentWithReason({ studentId: 'student', classId: 'old', unenrolledAt: new Date('2026-09-09T14:30:00Z'), reason: {}, staffId: 'staff' });
-  expect(rpc).toHaveBeenCalledWith('end_student_class_enrolment', {
-    p_student_id: 'student', p_class_id: 'old', p_unenrolled_at: '2026-09-09T14:30:00.000Z', p_staff_id: 'staff', p_reason: undefined,
+  await expect(classesApi.unenrollStudentWithReason({ studentId: 'student', classId: 'old', unenrolledAt: new Date('2026-09-09T14:30:00Z'), reason: {}, staffId: 'staff' })).resolves.toBe('undo-receipt');
+  expect(rpc).toHaveBeenCalledWith('end_student_class_enrolment_with_undo', {
+    p_student_id: 'student', p_class_id: 'old', p_unenrolled_at: '2026-09-09T14:30:00.000Z', p_reason: undefined,
   });
 });

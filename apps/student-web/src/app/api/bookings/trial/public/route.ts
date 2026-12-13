@@ -1,3 +1,4 @@
+import { optionalPhoneSchema } from '@/features/auth/validations/phone';
 import { captureApiError } from '@/lib/sentry/capture-api-error';
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSupabaseAdmin } from '@/shared/lib/supabase/server';
@@ -50,6 +51,12 @@ function checkRateLimit(ip: string, email: string): { allowed: boolean; error?: 
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
+    for (const field of ['student_phone', 'parent_phone']) {
+      if (body.skip_parent_details && field === 'parent_phone') continue;
+      const phone = optionalPhoneSchema.safeParse(body[field] || '');
+      if (!phone.success) return NextResponse.json({error: 'Enter a valid phone number', field}, {status: 400});
+      body[field] = phone.data;
+    }
     const ip = request.headers.get('x-forwarded-for')?.split(',')[0] || 
                request.headers.get('x-real-ip') || 
                'unknown';
@@ -159,6 +166,13 @@ export async function POST(request: NextRequest) {
       });
       
       const errorMessage = error.message || '';
+
+      if (error.code === 'P0001' && errorMessage === 'No staff available for this slot') {
+        return NextResponse.json(
+          { error: errorMessage, code: 'SLOT_UNAVAILABLE' },
+          { status: 400 }
+        );
+      }
       
       // Handle STUDENT_EXISTS error (email already exists)
       if (error.code === 'P0001' && errorMessage.includes('STUDENT_EXISTS')) {

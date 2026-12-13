@@ -1,10 +1,15 @@
 /** @jest-environment jsdom */
 import {fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {ToolbarAddFilter} from '../toolbar-filters';
+import {MediaQueryWidthProvider} from '../../hooks/use-media-query';
 import {KeyboardNavigationProvider} from '../keyboard-navigation';
 beforeAll(()=>{
   global.ResizeObserver=class {observe(){} unobserve(){} disconnect(){}};
   Element.prototype.scrollIntoView=jest.fn();
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    value: jest.fn(() => ({matches:false,addEventListener:jest.fn(),removeEventListener:jest.fn()})),
+  });
 });
 it('finds and applies a filter value from the Add filter search', async()=>{
   const change=jest.fn();
@@ -33,4 +38,23 @@ it('chooses the last matching filter value with ArrowUp and Enter from search', 
   fireEvent.keyDown(input,{key:'ArrowUp'});
   fireEvent.keyDown(input,{key:'Enter'});
   await waitFor(()=>expect(change).toHaveBeenCalledWith({status:['inactive']}));
+});
+
+it('opens date filters inside the menu on a narrow saved-view editor', async () => {
+  const onChange = jest.fn();
+  render(
+    <MediaQueryWidthProvider width={360}>
+      <KeyboardNavigationProvider value>
+        <ToolbarAddFilter editingSavedView persistenceKey="mobile-saved-view" filters={{}} onChange={onChange}
+          definitions={[{key:'date',label:'Date',type:'date-range',fromKey:'from',toKey:'to'}]} />
+      </KeyboardNavigationProvider>
+    </MediaQueryWidthProvider>,
+  );
+  fireEvent.keyDown(screen.getByRole('button', {name:'Add filter'}), {key:'ArrowDown'});
+  fireEvent.click(screen.getByRole('menuitem', {name:'Date'}));
+  expect(screen.getByRole('button', {name:'Back to filters'})).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', {name:'Tomorrow'}));
+  expect(onChange).toHaveBeenCalledWith(expect.objectContaining({
+    date__relative: [{token:'$TOMORROW$',fromKey:'from',toKey:'to',operator:'between'}],
+  }));
 });

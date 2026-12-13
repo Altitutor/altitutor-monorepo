@@ -1,4 +1,5 @@
 'use client';
+import { useDiscontinuationToast } from '@/features/students/hooks/useDiscontinuationToast';
 import { EntitySidebarSection } from '@/shared/components/EntitySidebarCard';
 
 
@@ -83,6 +84,7 @@ export default function StudentDetailPage(props: { params: Promise<{ id: string 
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const accountFromDirectory = searchParams.get('account') === 'open';
+  const enrolFromConversation = searchParams.get('enrol') === 'open';
   const sidebarForm = useRef<HTMLDivElement>(null);
   const [sectionDraft, setSectionDraft] = useState<TablesUpdate<"students"> | null>(null);
   const [accountOpen, setAccountOpen] = useState(false);
@@ -90,6 +92,7 @@ export default function StudentDetailPage(props: { params: Promise<{ id: string 
   const queryClient = useQueryClient();
   const { data: currentStaff } = useCurrentStaff();
   const { toast } = useToast();
+  const showDiscontinuationToast = useDiscontinuationToast();
   const { openCheckInModal } = useQuickActions();
   const entityModals = useEntityNavigation();
 
@@ -182,6 +185,14 @@ export default function StudentDetailPage(props: { params: Promise<{ id: string 
   };
 
   // Handle enrollment
+  const closeEnrolment = () => {
+    setIsEnrollModalOpen(false);
+    if (enrolFromConversation) {
+      const updated = new URLSearchParams(searchParams);
+      updated.delete('enrol');
+      router.replace(updated.size ? `${pathname}?${updated}` : pathname, { scroll: false });
+    }
+  };
   const handleEnroll = async (params: {
     studentId: string;
     classId: string;
@@ -191,7 +202,7 @@ export default function StudentDetailPage(props: { params: Promise<{ id: string 
     try {
       await classesApi.enrollStudent(params.classId, params.studentId, params.enrolledAt, params.staffId);
       await invalidateStudentClassSurfaces(queryClient, id);
-      setIsEnrollModalOpen(false);
+      closeEnrolment();
       handleStudentUpdated();
       toast({
         title: 'Success',
@@ -330,17 +341,18 @@ export default function StudentDetailPage(props: { params: Promise<{ id: string 
       {/* Header */}
       <div className={insetAdminPageHeaderClass} data-admin-page-header>
         <PrimaryEntityBreadcrumb label={`${student.first_name ?? ""} ${student.last_name ?? ""}`.trim()} />
-        <EntityPropertiesToggle />
         <NoteAlertPills entityType="student" entityId={student.id} />
 
         {!student.deleted_at && <FormResponseCommands record={{ type: "student", id: student.id, title: `${student.first_name ?? ""} ${student.last_name ?? ""}`.trim() }} />}
         {!student.deleted_at && <ActionsMenu
           type="student"
+          emailRecipient={student.email}
           entityId={student.id}
           copyTagDisplayText={`${student.first_name || ''} ${student.last_name || ''}`.trim()}
           {...studentActions}
         />}
         {student.deleted_at && currentStaff?.role === 'ADMINSTAFF' && <Button onClick={() => void restoreStudent()} disabled={isRestoring}>{isRestoring ? 'Restoring…' : 'Restore Student'}</Button>}
+        <EntityPropertiesToggle />
       </div>
 
       {student.deleted_at && <p role="status" className="my-4 rounded-md border p-4 text-sm">Deleted {new Date(student.deleted_at).toLocaleString()}. History is retained. Restore this Student before editing their details or starting new services. Their existing login can also restore the record; released contact details belong to their current owners.</p>}
@@ -490,8 +502,8 @@ export default function StudentDetailPage(props: { params: Promise<{ id: string 
       {/* Enroll Student Modal */}
       {student && currentStaff && (
         <EnrollStudentModal
-          isOpen={isEnrollModalOpen}
-          onClose={() => setIsEnrollModalOpen(false)}
+          isOpen={isEnrollModalOpen || enrolFromConversation}
+          onClose={closeEnrolment}
           context="student"
           student={student}
           studentSubjects={studentSubjects}
@@ -529,10 +541,7 @@ export default function StudentDetailPage(props: { params: Promise<{ id: string 
               const result = await studentsApi.discontinueStudent(student.id, currentStaff.id);
               if (!result.success) throw new Error(result.error);
               await invalidateStudentDetail(queryClient, student.id);
-              toast({
-                title: 'Success',
-                description: 'Student discontinued successfully.',
-              });
+              showDiscontinuationToast(result.undoId, () => invalidateStudentDetail(queryClient, student.id));
               return true;
             } catch (error) {
               toast({

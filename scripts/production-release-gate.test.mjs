@@ -109,6 +109,17 @@ test("Vercel reuses type checks only after full production verification", async 
   }
 });
 
+test("Vercel caches workspace dependencies through Turbo and builds each Next.js app directly", async () => {
+  for (const app of APPS) {
+    const config = JSON.parse(await readFile(new URL(`../apps/${app}/vercel.json`, import.meta.url), "utf8"));
+    assert.equal(
+      config.buildCommand,
+      `cd ../.. && pnpm exec turbo run build --filter=${app}^... && pnpm --filter=${app} run build`,
+      app,
+    );
+  }
+});
+
 test("every main push runs the migration gate before Vercel production deploys", async () => {
   const workflow = await readFile(workflowPath, "utf8");
   const trigger = workflow.slice(workflow.indexOf("on:"), workflow.indexOf("permissions:"));
@@ -166,7 +177,8 @@ test("production jobs explicitly allow intentional verification and web-build sk
   assert.match(selector, /needs: deploy\n    if: "!cancelled\(\) && github\.ref == 'refs\/heads\/main' && needs\.deploy\.result == 'success'"/u);
   assert.match(builds, /if: >-\n      !cancelled\(\) && github\.ref == 'refs\/heads\/main' &&\n      needs\.deploy\.result == 'success' && needs\.select-production-web\.result == 'success' &&\n      needs\.select-production-web\.outputs\.has_builds == 'true'/u);
   assert.match(smoke, /if: >-\n      !cancelled\(\) && github\.ref == 'refs\/heads\/main' &&\n      needs\.select-production-web\.result == 'success' &&\n      \(needs\.deploy-web\.result == 'success' \|\|\n       \(needs\.deploy-web\.result == 'skipped' && needs\.select-production-web\.outputs\.has_builds == 'false'\)\)/u);
-  assert.ok(workflow.split("\n  update-production-apps:")[1].split("\n  publish-sentry-release:")[0].includes(smokeGate));
+  assert.ok(workflow.split("\n  update-production-apps:")[1].split("\n  publish-sentry-release:")[0]
+    .includes(smokeGate.replace(/"$/u, " && vars.MOBILE_RELEASE_V2 != 'true'\"")));
   assert.ok(workflow.split("\n  publish-sentry-release:")[1].includes(smokeGate));
 });
 

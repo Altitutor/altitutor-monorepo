@@ -2,9 +2,9 @@
 
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { format } from 'date-fns';
 import { ArrowRight } from 'lucide-react';
-import { Button } from '@altitutor/ui';
+import { schedulingDateKey } from "@altitutor/shared";
+import { Button, useCalendarTimezones } from '@altitutor/ui';
 import { TutorDashboardUpdatesCard } from './TutorDashboardUpdatesCard';
 import { TutorTodaySessionsCalendarView } from '@/features/sessions/components/TutorTodaySessionsCalendarView';
 import {
@@ -57,14 +57,15 @@ export function TutorDashboardHome({ firstName, staffId }: TutorDashboardHomePro
   };
 
   const today = useMemo(() => new Date(), []);
-  const todayStr = format(today, 'yyyy-MM-dd');
-  const dateLabel = format(today, 'd MMMM yyyy');
+  const { timezone } = useCalendarTimezones();
+  const todayStr = schedulingDateKey(today, timezone);
+  const dateLabel = new Intl.DateTimeFormat('en-AU', { timeZone: timezone, day: 'numeric', month: 'long', year: 'numeric' }).format(today);
 
   const {
     data: todaySessions = [],
     isLoading: sessionsLoading,
     isError: sessionsError,
-  } = useTutorSessionsInRange(todayStr, todayStr);
+  } = useTutorSessionsInRange(todayStr, todayStr, timezone);
 
   return (
     <>

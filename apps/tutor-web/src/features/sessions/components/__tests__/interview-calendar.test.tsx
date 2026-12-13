@@ -14,6 +14,10 @@ function seedRounds(client: QueryClient, rounds: unknown[]) {
 Object.assign(globalThis, { React });
 const push = jest.fn();
 jest.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
+// Monday in Adelaide starts on Sunday UTC. Keep the fixture in the displayed week.
+const weeklyCalendarNow = new Date("2026-12-13T14:00:00Z");
+const weeklyInterviewStart = "2026-12-13T23:30:00Z";
+
 beforeAll(() => {
   global.ResizeObserver = class {
     observe() {}
@@ -21,8 +25,10 @@ beforeAll(() => {
     disconnect() {}
   };
 });
+afterEach(() => jest.useRealTimers());
 
 it("opens an assigned interview from the weekly calendar into its waiting room", () => {
+  jest.useFakeTimers({ now: weeklyCalendarNow });
   useAuthStore.setState({ user: null, loading: true });
   const client = new QueryClient({
     defaultOptions: { queries: { staleTime: Infinity, retry: false } },
@@ -34,7 +40,7 @@ it("opens an assigned interview from the weekly calendar into its waiting room",
       {
         id: "round-calendar",
         name: "Practice circuit",
-        scheduledAt: new Date(new Date().setHours(10, 0, 0, 0)).toISOString(),
+        scheduledAt: weeklyInterviewStart,
         startedAt: null,
         phase: "waiting",
         delivery: "online",
@@ -64,6 +70,7 @@ it("opens an assigned interview from the weekly calendar into its waiting room",
 });
 
 it("does not show a round merely created by this tutor when they are not assigned to it", () => {
+  jest.useFakeTimers({ now: weeklyCalendarNow });
   useAuthStore.setState({ user: null, loading: true });
   const client = new QueryClient({
     defaultOptions: { queries: { staleTime: Infinity, retry: false } },
@@ -76,7 +83,7 @@ it("does not show a round merely created by this tutor when they are not assigne
         id: "created-round",
         name: "Other tutors circuit",
         createdBy: "current-tutor",
-        scheduledAt: new Date(new Date().setHours(10, 0, 0, 0)).toISOString(),
+        scheduledAt: weeklyInterviewStart,
         startedAt: null,
         phase: "waiting",
         delivery: "online",

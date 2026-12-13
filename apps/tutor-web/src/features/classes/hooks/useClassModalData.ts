@@ -16,6 +16,7 @@ function buildSubjectFromClassDetail(detail: VtutorClassDetailRow): Omit<Tables<
 
   return {
     deleted_at: null, deleted_by: null,
+    prerequisite_subject_id: null,
     id: detail.subject_id,
     name: detail.subject_name ?? '',
     long_name: displayParts.join(' ') || detail.subject_name || '',

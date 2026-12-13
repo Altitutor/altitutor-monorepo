@@ -124,10 +124,13 @@ afterAll(() => {
 });
 const originalFetch = global.fetch;
 async function editBody(text: string) {
+  return editBodyHtml(`<p>${text}</p>`);
+}
+async function editBodyHtml(html: string) {
   const editor = screen.getByRole("textbox", { name: "Email body" });
   await act(async () => {
     editor.blur();
-    editor.innerHTML = `<p>${text}</p>`;
+    editor.innerHTML = html;
     fireEvent.input(editor);
     await jest.advanceTimersByTimeAsync(1);
   });
@@ -136,6 +139,118 @@ async function editBody(text: string) {
   });
   return editor;
 }
+
+it("autosaves authored spacing and reopens a blank paragraph without adding a hard break", async () => {
+  jest.useFakeTimers();
+  localStorage.clear();
+  let savedHtml: string | undefined;
+  global.fetch = jest.fn(async (_input, init) => {
+    if (!init?.body)
+      return { ok: true, json: async () => ({ person: null }) } as Response;
+    const command = JSON.parse(String(init.body)) as {
+      action: string;
+      content?: { bodyHtml: string };
+    };
+    if (command.action === "save") savedHtml = command.content?.bodyHtml;
+    return {
+      ok: true,
+      json: async () => ({
+        state: "saved",
+        message: { ...draft, bodyHtml: savedHtml, changeKey: "version-two" },
+      }),
+    } as Response;
+  });
+  function open(bodyHtml?: string) {
+    return render(
+      <QueryClientProvider client={new QueryClient()}>
+        <TooltipProvider>
+          <EmailComposer
+            draft={{ ...draft, bodyHtml, draftMode: "reply" }}
+            mailbox={mailbox}
+            onClose={() => {}}
+          />
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+  }
+  const composer = open();
+  await editBodyHtml(
+    "<p>First line<br>Second line</p><p></p><p>After the gap</p>",
+  );
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(1100);
+  });
+  const outbound = document.createElement("template");
+  outbound.innerHTML = savedHtml ?? "";
+  const paragraphs = [...outbound.content.querySelectorAll("p")];
+  expect(paragraphs.map((paragraph) => paragraph.style.lineHeight)).toEqual([
+    "24px",
+    "24px",
+    "24px",
+  ]);
+  expect(paragraphs.map((paragraph) => paragraph.innerHTML)).toEqual([
+    "First line<br>Second line",
+    "&nbsp;",
+    "After the gap",
+  ]);
+  composer.unmount();
+
+  open(savedHtml);
+  const reopened = screen.getByRole("textbox", { name: "Email body" });
+  expect(
+    [...reopened.querySelectorAll("p")].map((paragraph) => paragraph.textContent),
+  ).toEqual(["First lineSecond line", "", "After the gap"]);
+  expect(
+    reopened.querySelectorAll("br:not(.ProseMirror-trailingBreak)"),
+  ).toHaveLength(1);
+});
+
+it.each(["untouched", "extra blank", "restored blanks"] as const)(
+  "inserts a suggested reply with the expected spacing for %s",
+  async (mode) => {
+  localStorage.clear();
+  global.fetch = jest.fn(async () =>
+    ({ ok: false, json: async () => ({}) }) as Response,
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <TooltipProvider>
+        <EmailComposer
+          draft={{ ...draft, bodyText: "", draftMode: "reply" }}
+          mailbox={mailbox}
+          signature="Morgan Example"
+          quickReplyThread={{
+            target: { kind: "email", id: draft.id },
+            revision: "v1",
+            unread: false,
+          }}
+          quickSuggestions={{ reply: "Friday works.", action: null, followThrough: [] }}
+          onClose={() => {}}
+        />
+      </TooltipProvider>
+    </QueryClientProvider>,
+  );
+  const editor = screen.getByRole("textbox", { name: "Email body" });
+  if (mode !== "untouched") {
+    await editBodyHtml("<p></p><p></p><p></p><p>Morgan Example</p>");
+  }
+  if (mode === "restored blanks") {
+    await editBodyHtml("<p></p><p></p><p>Morgan Example</p>");
+  }
+  const paragraphs = () =>
+    [...editor.querySelectorAll("p")].map((paragraph) => paragraph.textContent);
+  const original = paragraphs();
+  if (mode === "extra blank") expect(original.filter((line) => line === "")).toHaveLength(3);
+  fireEvent.click(screen.getByRole("button", { name: "Use suggested reply" }));
+  await waitFor(() =>
+    expect(paragraphs()).toEqual(
+      mode !== "untouched"
+        ? ["Friday works.", ...original]
+        : ["Friday works.", "", "Morgan Example"],
+    ),
+  );
+  },
+);
 
 afterEach(() => {
   global.fetch = originalFetch;

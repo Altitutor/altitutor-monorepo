@@ -25,12 +25,13 @@ export const paymentMethodsApi = {
   /**
    * Get all payment methods for current student from vstudent_billing view
    */
-  getPaymentMethods: async (): Promise<BillingData | null> => {
+  getPaymentMethods: async (signal: AbortSignal): Promise<BillingData | null> => {
     const supabase = getSupabaseClient();
 
     const { data, error } = await supabase
       .from('vstudent_billing')
       .select('*')
+      .abortSignal(signal)
       .maybeSingle();
 
     if (error) throw error;

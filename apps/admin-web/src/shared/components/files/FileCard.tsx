@@ -50,6 +50,7 @@ export interface FileCardProps {
   currentSubjectId?: string;
   topicName?: string;
   fileId?: string;
+  renderPreview?: (onClose: () => void) => React.ReactNode;
   onDownload?: () => void;
   onEdit?: (junctionTableId: string) => void;
   onDelete?: (junctionTableId: string) => void;
@@ -79,6 +80,7 @@ export function FileCard({
   currentSubjectId: _currentSubjectId,
   topicName,
   fileId,
+  renderPreview,
   onDownload,
   onEdit,
   onDelete,
@@ -349,7 +351,7 @@ export function FileCard({
       </AdminDialogShell>
 
       {/* File Preview Modal */}
-      <FilePreviewModal
+      {renderPreview ? (isPreviewOpen && renderPreview(() => setIsPreviewOpen(false))) : <FilePreviewModal
         isOpen={isPreviewOpen}
         onClose={() => setIsPreviewOpen(false)}
         fileId={fileId}
@@ -363,7 +365,7 @@ export function FileCard({
           onEdit(id);
           setIsPreviewOpen(false);
         } : undefined}
-      />
+      />}
     </>
   );
 }

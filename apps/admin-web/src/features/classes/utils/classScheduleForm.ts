@@ -4,8 +4,6 @@ import type {
   ClassScheduleRow,
 } from '../types/schedule';
 
-const ADELAIDE_TIME_ZONE = 'Australia/Adelaide';
-
 interface LegacyClassSchedule {
   dayOfWeek: number;
   startTime: string;
@@ -13,20 +11,11 @@ interface LegacyClassSchedule {
   room: string | null;
 }
 
-export function adelaideCalendarDate(now = new Date()): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: ADELAIDE_TIME_ZONE,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(now);
-}
-
 /**
  * New offerings may start in the past, but session generation cannot.
  * Keep the offering start date, and begin the timetable on today when that start is earlier.
  */
-export function resolveScheduleEffectiveFrom(startDate: string, today = adelaideCalendarDate()): string {
+export function resolveScheduleEffectiveFrom(startDate: string, today: string): string {
   return startDate > today ? startDate : today;
 }
 
@@ -89,7 +78,7 @@ export function buildClassScheduleProposal(
     start_date: values.startDate,
     end_date: values.endDate,
     effective_from: values.effectiveFrom ?? values.startDate,
-    timezone: 'Australia/Adelaide',
+    timezone: values.timezone,
     frequency_weeks: values.frequencyWeeks,
     anchor_date: values.anchorDate ?? values.startDate,
     recurring_rows: values.rows.map((row, position) => ({

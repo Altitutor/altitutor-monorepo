@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { absencesApi } from '../api';
+import { invoicesKeys } from '@/features/billing/hooks/useInvoicesQuery';
+import { reconciliationKeys } from '@/features/reconciliation/api/queryKeys';
 import { sessionsKeys } from './useSessionsQuery';
 import type {
   AbsenceOperation,
@@ -74,6 +76,13 @@ export function useLogAbsences() {
             queryKey: ['studentFutureSessions', studentId],
           });
         });
+
+        void queryClient.invalidateQueries({ queryKey: ['absence-financial-evidence'] });
+        void queryClient.invalidateQueries({ queryKey: ['absence'] });
+        void queryClient.invalidateQueries({ queryKey: ['absence-homework-targets'] });
+        void queryClient.invalidateQueries({ queryKey: ['absence-regular-targets'] });
+        void queryClient.invalidateQueries({ queryKey: invoicesKeys.all });
+        void queryClient.invalidateQueries({ queryKey: reconciliationKeys.all });
 
         // Invalidate sessions queries using proper key constants
         queryClient.invalidateQueries({

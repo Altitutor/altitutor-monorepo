@@ -1,9 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { useEffect, useState, useRef, type ComponentRef } from "react";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ToastProvider, RichTextEditor } from "@altitutor/ui";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { QuickActionsProvider } from "@/shared/contexts/QuickActionsContext";
+import { QuickActionsProvider, useQuickActions } from "@/shared/contexts/QuickActionsContext";
 import { RecordActionsProvider } from "@/features/command-palette/RecordActionsContext";
 import { ActionsMenu } from "@/shared/components/ActionsMenu";
 import { EntityActionChip } from "@/shared/components/EntityActionChip";
@@ -12,12 +13,23 @@ import { Minus } from "lucide-react";
 import { EntityReferenceHovers } from "../EntityReferenceHovers";
 import { EntityReferencePreview } from "../EntityReferenceHovers";
 import { ReferenceActions } from "../ReferenceActions";
+import * as workItemApi from "@/features/work-item-editing/api";
+import { ReferenceActionList } from "../ReferenceActionList";
+
 import { RichTextTemplateRecordActions } from '@/features/rich-text-templates/components/RichTextTemplateMenuItems';
 
 beforeAll(() => {
+  Object.defineProperty(globalThis.crypto, "randomUUID", { value: randomUUID, configurable: true });
   global.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
   Element.prototype.scrollIntoView = jest.fn();
+  Range.prototype.getClientRects ??= () => document.body.getClientRects();
+  Range.prototype.getBoundingClientRect ??= () => document.body.getBoundingClientRect();
 });
+jest.mock("@/features/work-item-editing/api", () => ({
+  ...jest.requireActual("@/features/work-item-editing/api"),
+  readWorkItem: jest.fn(),
+  patchWorkItem: jest.fn(),
+}));
 jest.mock("next/navigation", () => ({
   usePathname: () => window.location.pathname,
 }));
@@ -406,57 +418,101 @@ it('preserves keyboard resize focus when a layout change brings a chip under the
   }
 });
 
-it("sets a task property through its existing picker after opening the record", async () => {
+it("sets a task property inside the originating preview without opening the task", async () => {
   window.history.replaceState({}, "", "/tasks");
   const originalFetch = globalThis.fetch;
   globalThis.fetch = jest.fn().mockResolvedValue({
     ok: true,
     json: async () => ({ title: "Follow up", fields: [] }),
   });
+  const read = jest.mocked(workItemApi.readWorkItem)
+    .mockResolvedValue({ record: { estimate: 1 }, user_id: "staff", conflicts: [] });
+  const patch = jest.mocked(workItemApi.patchWorkItem)
+    .mockResolvedValue({ record: { estimate: 3 }, user_id: "staff", conflicts: [] });
   const queryClient = new QueryClient();
-  const openPicker = jest.fn();
   const geometry = jest.spyOn(HTMLElement.prototype, "getClientRects")
     .mockReturnValue([{}] as unknown as DOMRectList);
-
-  function TaskFixture() {
-    const [destination, setDestination] = useState(false);
-    useEffect(() => {
-      const navigate = () => {
-        window.history.replaceState({}, "", "/tasks/requested-task");
-        setDestination(true);
-      };
-      window.addEventListener("mentionClick", navigate);
-      return () => window.removeEventListener("mentionClick", navigate);
-    }, []);
-
-    return (
-      <>
-        <EntityReferencePreview type="task" id="requested-task" />
-        {destination && (
-          <main data-work-item-detail>
-            <ActionsMenu type="task" entityId="requested-task" propertyActions={{ ready: true, editable: true }} />
-            <div data-shortcut-field="e"><button onClick={openPicker}>Estimate picker</button></div>
-          </main>
-        )}
-      </>
-    );
-  }
   try {
     render(
       <QueryClientProvider client={queryClient}>
         <ToastProvider>
           <QuickActionsProvider>
-            <RecordActionsProvider><TaskFixture /></RecordActionsProvider>
+            <RecordActionsProvider>
+              <EntityReferencePreview type="task" id="requested-task" />
+            </RecordActionsProvider>
           </QuickActionsProvider>
         </ToastProvider>
       </QueryClientProvider>,
     );
-    await userEvent.click(await screen.findByRole("option", { name: "Set estimate" }));
-    await waitFor(() => expect(openPicker).toHaveBeenCalledTimes(1));
-    expect(window.location.pathname).toBe("/tasks/requested-task");
+    const estimate = await screen.findByRole("option", { name: "Set estimate" });
+    const remove = screen.getByRole("option", { name: "Delete task" });
+    expect(estimate.querySelector("svg.lucide-gauge")).toBeInTheDocument();
+    expect(estimate.compareDocumentPosition(remove) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await userEvent.click(screen.getByRole("option", { name: "Set due date" }));
+    expect(screen.getByRole("button", { name: "Back to actions" })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Search menu" })).toHaveFocus());
+    await userEvent.click(screen.getByRole("option", { name: "Set estimate" }));
+    await userEvent.click(await screen.findByRole("option", { name: "M" }));
+    await waitFor(() => expect(patch).toHaveBeenCalledWith(
+      "task", "requested-task", { estimate: 3 }, { estimate: 1 }, expect.any(String),
+    ));
+    expect(window.location.pathname).toBe("/tasks");
   } finally {
+    read.mockReset();
+    patch.mockReset();
     geometry.mockRestore();
     globalThis.fetch = originalFetch;
     queryClient.clear();
   }
+});
+
+function OpenedQuickAction() {
+  const { editSessionId, emailRecipient } = useQuickActions();
+  return <output>{editSessionId ?? emailRecipient}</output>;
+}
+
+it.each(["student", "staff", "parent"])("composes email to the %s on the current page", async (type) => {
+  window.history.replaceState({}, "", "/classes/current-class");
+  render(
+    <ToastProvider><QuickActionsProvider>
+      <ReferenceActions type={type} id="person" details={{
+        title: "Example Person",
+        fields: [],
+        actionState: { personEmail: "person@example.test" },
+      }} />
+      <OpenedQuickAction />
+    </QuickActionsProvider></ToastProvider>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: /^Email$/ }));
+  expect(screen.getByText("person@example.test")).toBeVisible();
+  expect(window.location.pathname).toBe("/classes/current-class");
+});
+
+it("edits a session from its reference without navigating", async () => {
+  window.history.replaceState({}, "", "/classes/current-class");
+  render(
+    <ToastProvider><QuickActionsProvider>
+      <ReferenceActions type="session" id="requested-session" details={{
+        title: "Maths session",
+        fields: [],
+      }} />
+      <OpenedQuickAction />
+    </QuickActionsProvider></ToastProvider>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Edit details" }));
+  expect(screen.getByText("requested-session")).toBeVisible();
+  expect(window.location.pathname).toBe("/classes/current-class");
+});
+
+it("keeps grouped actions within the hover surface when choosing a submenu action", async () => {
+  const run = jest.fn();
+  render(<div data-entity-reference-preview>
+    <ReferenceActionList actions={[{ id: "lesson", title: "Book lesson", group: "Book meeting", icon: Minus, action: run }]} />
+  </div>);
+  await userEvent.click(screen.getByRole("button", { name: "Book meeting" }));
+  const item = screen.getByRole("button", { name: "Book lesson" });
+  expect(item.closest("[data-entity-reference-preview]")).not.toBeNull();
+  await userEvent.click(item);
+  expect(run).toHaveBeenCalledTimes(1);
 });

@@ -5,6 +5,7 @@ import { Pressable, Text, useWindowDimensions, View } from 'react-native';
 
 import { EmptyBlock, ErrorBlock, LoadingBlock, StudentScreen } from '@/components/student-ui';
 import { isUcatSubject, openUcatResources } from '@/features/resources/open-ucat';
+import { PublishedWorkspaceFiles } from '@/features/resources/published-workspace-files';
 import { useResourceSubjects, useSubjectCovers } from '@/hooks/use-student-data';
 import { useTheme } from '@/hooks/use-theme';
 import { haptic } from '@/lib/haptics';
@@ -61,6 +62,7 @@ export default function ResourcesScreen() {
           );
         })}
       </View>
+      <PublishedWorkspaceFiles />
     </StudentScreen>
   );
 }

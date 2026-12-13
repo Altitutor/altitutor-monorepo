@@ -19,8 +19,8 @@ beforeAll(() => {
 describe("WeekViewCalendar", () => {
   it("shows the replacement session name when opening the weekly session selector", async () => {
     const weekStart = new Date(2026, 8, 7, 0, 0, 0, 0);
-    const sessionStart = new Date(2026, 8, 8, 16, 15, 0, 0);
-    const sessionEnd = new Date(2026, 8, 8, 17, 45, 0, 0);
+    const sessionStart = new Date("2026-09-08T16:15:00+09:30");
+    const sessionEnd = new Date("2026-09-08T17:45:00+09:30");
 
     renderWithProviders(
       <WeekViewCalendar
@@ -59,8 +59,8 @@ describe("WeekViewCalendar", () => {
 
   it("falls back to subject name when generated session names are missing", async () => {
     const weekStart = new Date(2026, 8, 7, 0, 0, 0, 0);
-    const sessionStart = new Date(2026, 8, 8, 16, 15, 0, 0);
-    const sessionEnd = new Date(2026, 8, 8, 17, 45, 0, 0);
+    const sessionStart = new Date("2026-09-08T16:15:00+09:30");
+    const sessionEnd = new Date("2026-09-08T17:45:00+09:30");
 
     renderWithProviders(
       <WeekViewCalendar
@@ -100,8 +100,8 @@ it("groups narrow session choices by time and lets the user select a session chi
   try {
     const session = (id: string, hour: number) => ({
       id,
-      start_at: new Date(2026, 8, 8, hour).toISOString(),
-      end_at: new Date(2026, 8, 8, hour + 1).toISOString(),
+      start_at: new Date(`2026-09-08T${hour}:00:00+09:30`).toISOString(),
+      end_at: new Date(`2026-09-08T${hour + 1}:00:00+09:30`).toISOString(),
       type: "CLASS" as const,
       class_id: null,
       short_name: id,

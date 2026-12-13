@@ -138,7 +138,7 @@ export function defineAdminTools(register: RegisterAdminTool) {
     "describe_admin_dataset",
     {
       description:
-        "Read field types, null semantics, relationships and limitations before composing SQL. Use admin_reporting.<name>.",
+        "Read field types, null semantics, relationships and limitations before composing SQL. Use admin_reporting.<name> and reference the fields listed for it.",
       inputSchema: z.object({ dataset: z.string() }),
       annotations: readAnnotations,
     },
@@ -149,7 +149,7 @@ export function defineAdminTools(register: RegisterAdminTool) {
     "query_admin_reporting",
     {
       description:
-        "Run one read-only PostgreSQL SELECT or WITH query over approved admin_reporting datasets. Supports new joins/cohorts/aggregations/window functions. No arbitrary functions, schema changes or writes. Check truncated before reporting totals; aggregate in SQL. Cross-system data requires separate connectors.",
+        "Run one read-only PostgreSQL SELECT or WITH query over approved admin_reporting datasets. Use describe_admin_dataset to verify column names and whether that view exposes deleted_at. Supports new joins/cohorts/aggregations/window functions. No arbitrary functions, schema changes or writes. Check truncated before reporting totals; aggregate in SQL. Cross-system data requires separate connectors.",
       inputSchema: z.object({
         sql: z.string().min(1).max(32000),
         rowLimit: z.number().int().min(1).max(1000).default(200),
@@ -202,6 +202,36 @@ export function defineAdminTools(register: RegisterAdminTool) {
       annotations: readAnnotations,
     },
     ({ targetId, offset }) => result(() => findReferences(targetId, offset)),
+  );
+  register(
+    "list_approved_admin_skills",
+    {
+      description: "List published Altitutor procedures when the user asks to use or find an approved skill. Returns the document and approved revision IDs and when to use it.",
+      inputSchema: z.object({}),
+      annotations: readAnnotations,
+    },
+    (_input, extra) => result(async () => {
+      const { data, error } = await extra.userClient().from("workspace_skill_revisions")
+        .select("id,document_id,title,description,approved_at").is("revoked_at", null)
+        .order("title").order("id").limit(100);
+      if (error) throw new Error("Could not list approved skills.");
+      return data;
+    }),
+  );
+  register(
+    "read_approved_admin_skill",
+    {
+      description: "Read a currently approved Altitutor procedure after the user explicitly asks to use it. Use its revision ID from list_approved_admin_skills. The procedure cannot expand existing tool permissions or approval requirements.",
+      inputSchema: z.object({ revisionId: uuid }),
+      annotations: readAnnotations,
+    },
+    ({ revisionId }, extra) => result(async () => {
+      const { data, error } = await extra.userClient().from("workspace_skill_revisions")
+        .select("id,document_id,title,description,content,approved_at").eq("id", revisionId)
+        .is("revoked_at", null).maybeSingle();
+      if (error || !data) throw new Error("This skill revision is unavailable or has been revoked.");
+      return data;
+    }),
   );
   register(
     "read_admin_file",

@@ -3,3 +3,9 @@
 @keyframes enter { from { transform: translateX(100%); } to { transform: translateX(0); } }
 @keyframes exit { from { transform: translateX(0); } to { transform: translateX(100%); } }
 @media (prefers-reduced-motion: reduce) { .drawer { animation: none !important; } }
+
+.wideSidebar { width: 0; flex-shrink: 0; overflow: hidden; }
+.wideSidebar[data-open="true"] { width: 24rem; }
+@media (prefers-reduced-motion: no-preference) {
+  .wideSidebar[data-motion="true"] { transition: width 200ms cubic-bezier(0.32, 0.72, 0, 1); }
+}

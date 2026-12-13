@@ -11,6 +11,7 @@ import { getMailboxAccessToken } from "./connection";
 /** Domain callers retain rendering/eligibility; one registry owns submission. */
 export async function sendOperationalEmail(input: {
   to: string | string[];
+  cc?: readonly string[];
   email: RenderedEmail;
   attachments?: EmailAttachment[];
   idempotencyKey?: string;

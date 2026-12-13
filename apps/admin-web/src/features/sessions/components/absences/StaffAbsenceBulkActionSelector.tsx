@@ -5,7 +5,6 @@ import type { StaffAbsenceAction, StaffSession, ReplacementStaff } from '../../t
 import { ArrowRight, X } from 'lucide-react';
 import { SessionsCard } from '../SessionsCard';
 import { ReplacementStaffDropdown } from './ReplacementStaffDropdown';
-import { StaffCard } from '@/shared/components/StaffCard';
 import type { Tables } from '@altitutor/shared';
 import { useStaffAbsenceDecisions } from '../../hooks/useStaffAbsenceDecisions';
 
@@ -73,24 +72,7 @@ export function StaffAbsenceBulkActionSelector({
 
           {/* Right: Action Selection or Selected Replacement/Log Absence */}
           <div className="flex-1 min-w-0">
-            {decision?.action === 'swap' && selectedReplacementStaff ? (
-              // Show selected replacement staff card with X button
-              <div className="relative">
-                <StaffCard
-                  staff={selectedReplacementStaff}
-                  subjects={selectedReplacementStaff.subjects}
-                  showActions={false}
-                />
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => handleResetAction(session.id)}
-                  className="absolute top-2 right-2 h-6 w-6 p-0"
-                >
-                  <X className="h-4 w-4" />
-                </Button>
-              </div>
-            ) : decision?.action === 'log' ? (
+            {decision?.action === 'log' ? (
               // Show "No staff swap" card with X button
               <div className="relative">
                 <div className="rounded-lg border-2 border-red-500 bg-red-50 dark:bg-red-950/20 p-4 flex items-center justify-center min-h-[100px]">
@@ -132,7 +114,7 @@ export function StaffAbsenceBulkActionSelector({
                 </RadioGroup>
 
                 {/* Replacement Staff Dropdown - Show when swap is selected but no replacement chosen */}
-                {decision?.action === 'swap' && !selectedReplacementStaffId && (
+                {decision?.action === 'swap' && (
                   <div className="pt-2">
                     <ReplacementStaffDropdown
                       sessionId={session.id}
@@ -141,7 +123,7 @@ export function StaffAbsenceBulkActionSelector({
                       onSelect={(replacementStaffId, replacementStaff) => {
                         handleReplacementStaffSelect(session.id, replacementStaffId, replacementStaff);
                       }}
-                      selectedStaffId={selectedReplacementStaffId || undefined}
+                      selectedStaff={selectedReplacementStaff}
                     />
                   </div>
                 )}

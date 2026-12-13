@@ -10,6 +10,8 @@ import type { GetAvailableSlotsParams, AvailableSlot } from '../api/availability
 import { studentBtnOutline, studentBtnPrimary } from '@/shared/lib/student-visual';
 import { cn, navActiveStyles, navHoverStyles, navItemTransitionStyles } from '@/shared/utils';
 import { ContactUsDialog } from './ContactUsDialog';
+import { schedulingDateKey } from '@altitutor/shared';
+import { useBookingVenueTimezone } from '../hooks/useBookingVenueTimezone';
 
 const DATE_JUMP_HIGHLIGHT_MS = 1600;
 
@@ -23,9 +25,20 @@ interface TimeSlotPickerProps {
   selectedSlot?: { startAt: string; endAt: string } | null;
   className?: string;
   allowAnonymous?: boolean; // Skip reservations for anonymous users
+  originalSessionId?: string | null;
+  bookingIdentifier?: string;
+  reservationId?: string;
 }
 
-export function TimeSlotPicker({
+export function TimeSlotPicker(props: TimeSlotPickerProps) {
+  const { data: venueTimezone, isError } = useBookingVenueTimezone();
+  if (!venueTimezone) return isError
+    ? <p role="alert">Unable to load the venue timezone. Refresh to try again.</p>
+    : <SkeletonTimeSlotGrid />;
+  return <VenueTimeSlotPicker key={venueTimezone} {...props} venueTimezone={venueTimezone} />;
+}
+
+function VenueTimeSlotPicker({
   sessionType,
   subjectId,
   durationMinutes = 60,
@@ -34,9 +47,14 @@ export function TimeSlotPicker({
   selectedSlot,
   className,
   allowAnonymous: _allowAnonymous = false,
-}: TimeSlotPickerProps) {
+  originalSessionId,
+  bookingIdentifier,
+  reservationId,
+  venueTimezone,
+}: TimeSlotPickerProps & { venueTimezone: string }) {
   // Minimum booking date matches get_available_slots / booking_settings.min_advance_booking_days
-  const today = new Date();
+  const todayKey = schedulingDateKey(new Date(), venueTimezone);
+  const today = parseISO(todayKey);
   const minBookingDate = addDays(today, minAdvanceDays);
   const minBookingWeekStart = startOfWeek(minBookingDate, { weekStartsOn: 1 });
   
@@ -72,9 +90,12 @@ export function TimeSlotPicker({
     session_type: sessionType,
     subject_id: subjectId,
     duration_minutes: durationMinutes,
+    original_session_id: originalSessionId ?? undefined,
+    booking_identifier: bookingIdentifier,
+    reservation_id: reservationId,
   };
 
-  const { data: slots, isLoading } = useAvailableSlots(params);
+  const { data: slots, isLoading } = useAvailableSlots(params, true, venueTimezone);
 
   // Check for slots in a wider range (next 12 weeks) to determine if any slots exist.
   // The availability client splits this into <=31-day windows to match the API cap.
@@ -84,8 +105,11 @@ export function TimeSlotPicker({
     session_type: sessionType,
     subject_id: subjectId,
     duration_minutes: durationMinutes,
+    original_session_id: originalSessionId ?? undefined,
+    booking_identifier: bookingIdentifier,
+    reservation_id: reservationId,
   };
-  const { data: allSlots } = useAvailableSlots(wideRangeParams);
+  const { data: allSlots } = useAvailableSlots(wideRangeParams, true, venueTimezone);
 
   // Auto-jump to first week with slots
   useEffect(() => {
@@ -102,7 +126,7 @@ export function TimeSlotPicker({
           return parseISO(current.start_at) < parseISO(earliest.start_at) ? current : earliest;
         });
 
-        const earliestSlotDate = parseISO(earliestSlot.start_at);
+        const earliestSlotDate = parseISO(schedulingDateKey(new Date(earliestSlot.start_at), venueTimezone));
         const earliestWeekStart = startOfWeek(earliestSlotDate, { weekStartsOn: 1 });
         
         // Only jump if it's different from current week
@@ -126,23 +150,20 @@ export function TimeSlotPicker({
   // Group slots by date and filter out past slots
   const slotsByDate = useMemo(() => {
     const grouped: Record<string, AvailableSlot[]> = {};
-    const now = new Date();
-    
     slots?.forEach((slot) => {
       const slotDate = parseISO(slot.start_at);
-      // Filter out past slots
-      if (isPast(slotDate) && !isSameDay(slotDate, now)) {
+      if (isPast(slotDate)) {
         return;
       }
       
-      const dateKey = format(slotDate, 'yyyy-MM-dd');
+      const dateKey = schedulingDateKey(slotDate, venueTimezone);
       if (!grouped[dateKey]) {
         grouped[dateKey] = [];
       }
       grouped[dateKey].push(slot);
     });
     return grouped;
-  }, [slots]);
+  }, [slots, venueTimezone]);
 
   // Check if there are any slots ever available
   const hasAnySlots = useMemo(() => {
@@ -156,7 +177,7 @@ export function TimeSlotPicker({
   // Check if current week has any available slots
   const hasSlotsInCurrentWeek = useMemo(() => {
     return weekDays.some((day) => {
-      const isPastDate = isPast(day) && !isSameDay(day, new Date());
+      const isPastDate = format(day, 'yyyy-MM-dd') < todayKey;
       if (isPastDate) return false;
       const dateKey = format(day, 'yyyy-MM-dd');
       const daySlots = slotsByDate[dateKey] || [];
@@ -164,7 +185,7 @@ export function TimeSlotPicker({
         (s) => s.is_available && s.available_staff_ids.length > 0
       );
     });
-  }, [weekDays, slotsByDate]);
+  }, [weekDays, slotsByDate, todayKey]);
 
   const [isContactDialogOpen, setIsContactDialogOpen] = useState(false);
 
@@ -180,7 +201,7 @@ export function TimeSlotPicker({
 
   const formatTime = (isoString: string) => {
     const date = parseISO(isoString);
-    return format(date, 'h:mm a');
+    return date.toLocaleTimeString('en-AU', { timeZone: venueTimezone, hour: 'numeric', minute: '2-digit' });
   };
 
   const isSlotSelected = (slot: AvailableSlot) => {
@@ -215,6 +236,7 @@ export function TimeSlotPicker({
 
   return (
     <div className={cn('space-y-4', className)}>
+      <p className="text-xs text-muted-foreground">Venue time ({venueTimezone.replaceAll('_', ' ')})</p>
       {/* Week Navigation */}
       <div className="flex items-center justify-between">
         <Button
@@ -271,8 +293,8 @@ export function TimeSlotPicker({
           {weekDays.map((day) => {
             const dateKey = format(day, 'yyyy-MM-dd');
             const daySlots = slotsByDate[dateKey] || [];
-            const isToday = isSameDay(day, new Date());
-            const isPastDate = isPast(day) && !isToday;
+            const isToday = dateKey === todayKey;
+            const isPastDate = dateKey < todayKey;
             const isJumpHighlighted = highlightedDateKey === dateKey;
 
             return (

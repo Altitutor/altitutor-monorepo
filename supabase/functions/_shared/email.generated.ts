@@ -422,6 +422,7 @@ function buildInvoiceNotificationEmail(input) {
   const heading = paid ? `Invoice ${input.invoiceNumber} has been paid` : `Invoice ${input.invoiceNumber} is ready`;
   const intro = paid ? "Your Altitutor invoice has been paid." : "Your Altitutor invoice is ready.";
   const ctaLabel = paid ? "View invoice" : "Pay invoice";
+  const installmentDetails = !paid && input.installments ? `This invoice has ${input.installments.count} payments, due every ${input.installments.everyDays} days. Open the invoice to see each amount and due date.` : null;
   const amountLabel = paid ? "Amount paid" : "Amount due";
   const hostedAction = input.hostedInvoiceUrl ? renderEmailButton(input.hostedInvoiceUrl, ctaLabel) : "";
   const pdfAction = input.invoicePdfUrl ? `<p style="margin:18px 0 0;color:#394650;font-size:14px;line-height:1.6"><a class="email-link" href="${escapeEmailHtml(input.invoicePdfUrl)}" style="color:#1a1a1a;font-weight:600">Download invoice PDF</a></p>` : "";
@@ -443,6 +444,7 @@ function buildInvoiceNotificationEmail(input) {
     `Due date: ${dueDate}`,
     ...lineItemsText ? [lineItemsText] : [],
     `${amountLabel}: ${input.amount}`,
+    ...installmentDetails ? ["", installmentDetails] : [],
     ...textActions ? ["", textActions] : []
   ].join("\n");
   return renderEmail({
@@ -459,6 +461,7 @@ function buildInvoiceNotificationEmail(input) {
         ${lineItemRowsHtml}
         <tr><td class="email-muted" style="padding:14px 20px;color:#52606a;font-size:14px">${amountLabel}</td><td class="email-accent" align="right" style="padding:14px 20px;color:#1a1a1a;font-size:18px;font-weight:700">${escapeEmailHtml(input.amount)}</td></tr>
       </table>
+      ${installmentDetails ? `<p class="email-copy" style="${paragraphStyle}">${escapeEmailHtml(installmentDetails)}</p>` : ""}
       ${hostedAction}
       ${pdfAction}
     `
@@ -705,7 +708,7 @@ function diagnosticErrorName(error) {
 async function deliverOperationalMailboxEmail(input) {
   const fetchImpl = input.fetchImpl ?? fetch;
   let phaseHttpStatus = null;
-  assertMailboxRecipients(input.mailbox, { to: input.to });
+  assertMailboxRecipients(input.mailbox, { to: input.to, cc: input.cc });
   if (!["admin@altitutor.com", input.mailbox.address].includes(
     input.email.replyTo.toLowerCase()
   ))
@@ -744,6 +747,7 @@ async function deliverOperationalMailboxEmail(input) {
     p_mailbox_address: input.mailbox.address,
     p_payload: {
       to: input.to,
+      ...input.cc?.length ? { cc: input.cc } : {},
       email,
       ...input.attachments ? { attachments: input.attachments } : {}
     },
@@ -822,6 +826,7 @@ async function deliverOperationalMailboxEmail(input) {
         toRecipients: input.to.map((address) => ({
           emailAddress: { address }
         })),
+        ...input.cc?.length ? { ccRecipients: input.cc.map((address) => ({ emailAddress: { address } })) } : {},
         singleValueExtendedProperties: [
           { id: OPERATIONAL_MAIL_PROPERTY, value: operation.id }
         ],

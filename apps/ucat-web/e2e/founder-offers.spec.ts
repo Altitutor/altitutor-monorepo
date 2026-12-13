@@ -155,6 +155,118 @@ test("outdated checkout setup does not offer a misleading cancellation loop", as
   ).toHaveCount(0);
 });
 
+const checkoutConflict =
+  "Cancel your open checkout before changing your selection.";
+const checkoutPath =
+  "/checkout?tier=unlimited&interval=month&context=subscribe";
+
+test("an Apple checkout conflict points to iOS recovery without cancelling on web @critical", async ({
+  page,
+}) => {
+  await prepareCheckout(page);
+  await page.route("https://*.stripe.com/**", (route) => route.abort());
+  let cancellations = 0;
+  await page.route("**/api/ucat/invitations", (route) => {
+    cancellations++;
+    return route.fulfill({ json: { cancelled: true } });
+  });
+  let appleHoldPending = true;
+  await page.route("**/api/ucat/checkout", (route) =>
+    appleHoldPending
+      ? route.fulfill({
+          status: 409,
+          json: { code: "APPLE_CHECKOUT_PENDING", error: checkoutConflict },
+        })
+      : route.fallback(),
+  );
+
+  await signInSeededStudent(page);
+  await page.goto("/subscribe");
+  await page.goto(checkoutPath);
+
+  const guidance = page
+    .getByRole("alert")
+    .filter({ hasText: "Unfinished Apple checkout" });
+  await expect(
+    page.getByRole("heading", { name: "Checkout recovery" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Your payment details are collected and processed by Stripe."),
+  ).toHaveCount(0);
+  await expect(guidance).toContainText("Altitutor UCAT iOS app");
+  await expect(guidance).toContainText("Settings → Plan");
+  await expect(guidance).toContainText(
+    "If you completed payment, choose Restore purchases first.",
+  );
+  await expect(guidance).toContainText(
+    "A pending purchase or approval can still complete through Apple.",
+  );
+  await expect(guidance).toContainText(
+    "Clear cancelled checkout only if you cancelled with Apple and have no pending approval.",
+  );
+  await expect(
+    page.getByRole("button", { name: "Cancel open checkout and restart" }),
+  ).toHaveCount(0);
+  const weekly = page.getByRole("tab", { name: "Weekly", exact: true });
+  await expect(weekly).toBeDisabled();
+
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(page).toHaveURL((url) => url.pathname === "/subscribe");
+  expect(cancellations).toBe(0);
+
+  await page.goto(checkoutPath);
+  await expect(guidance).toBeVisible();
+  appleHoldPending = false;
+  await page.getByRole("button", { name: "Retry checkout" }).click();
+  await expect(
+    page.getByRole("tab", { name: "Weekly", exact: true }),
+  ).toBeEnabled();
+  await expect(guidance).toHaveCount(0);
+  expect(cancellations).toBe(0);
+});
+
+for (const fixture of [
+  { provider: "Stripe", error: checkoutConflict },
+  { provider: "unknown", error: "Could not prepare checkout." },
+]) {
+  test(`${fixture.provider} conflict keeps the existing retry and cancellation path @critical`, async ({
+    page,
+  }) => {
+    await prepareCheckout(page);
+    await page.route("https://*.stripe.com/**", (route) => route.abort());
+    let cancellationBody: unknown;
+    await page.route("**/api/ucat/invitations", (route) => {
+      cancellationBody = route.request().postDataJSON();
+      return route.fulfill({ json: { cancelled: true } });
+    });
+    await page.route("**/api/ucat/checkout", (route) =>
+      cancellationBody
+        ? route.fallback()
+        : route.fulfill({ status: 409, json: { error: fixture.error } }),
+    );
+
+    await signInSeededStudent(page);
+    await page.goto(checkoutPath);
+    await expect(
+      page.getByRole("alert").filter({ hasText: fixture.error }),
+    ).toBeVisible();
+    await expect(page.getByText("Unfinished Apple checkout")).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Retry checkout" }),
+    ).toBeVisible();
+    await page
+      .getByRole("button", { name: "Cancel open checkout and restart" })
+      .click();
+    await expect(
+      page.getByRole("tab", { name: "Weekly", exact: true }),
+    ).toBeEnabled();
+    expect(cancellationBody).toEqual({
+      action: "cancel_checkout",
+      checkoutSessionId: null,
+    });
+  });
+}
+
 test("checking a plans-page code opens the gift before checkout", async ({
   page,
 }) => {

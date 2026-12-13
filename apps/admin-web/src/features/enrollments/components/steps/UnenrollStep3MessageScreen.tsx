@@ -23,6 +23,7 @@ interface UnenrollStep3MessageScreenProps {
   classData: Tables<'classes'>;
   classSubject?: Tables<'subjects'>;
   unenrollmentDate: string;
+  onConfirmationSending?: () => void;
 }
 
 export function UnenrollStep3MessageScreen({
@@ -30,6 +31,7 @@ export function UnenrollStep3MessageScreen({
   classData,
   classSubject,
   unenrollmentDate,
+  onConfirmationSending,
 }: UnenrollStep3MessageScreenProps) {
   const [selectedRecipient, setSelectedRecipient] = useState<{ type: 'student' | 'parent'; id?: string; label: string; value: string } | null>(null);
   const [contactId, setContactId] = useState<string | null>(null);
@@ -235,8 +237,8 @@ export function UnenrollStep3MessageScreen({
                   draft={composerDraft}
                   onDraftChange={setComposerDraft}
                   onDraftClear={() => setComposerDraft('')}
-                  onBeforeSend={async (_messageBody, _selectedSenderId) => {
-                    // Allow sending through Composer - it handles the message sending
+                  onBeforeSend={async () => {
+                    onConfirmationSending?.();
                     return null;
                   }}
                 />

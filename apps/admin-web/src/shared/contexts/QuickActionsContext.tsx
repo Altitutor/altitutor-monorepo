@@ -26,6 +26,12 @@ export type BookingModalPrefill = {
 };
 
 interface QuickActionsContextType {
+  editSessionId: string | null;
+  openEditSession: (id: string) => void;
+  closeEditSession: () => void;
+  emailRecipient: string | null;
+  openPersonEmail: (recipient: string) => void;
+  closePersonEmail: () => void;
   isTutorLogModalOpen: boolean;
   isLogAbsenceDialogOpen: boolean;
   isLogStaffAbsenceDialogOpen: boolean;
@@ -50,8 +56,9 @@ interface QuickActionsContextType {
   openAnnouncementsModal: (studentIds?: string[], staffIds?: string[]) => void;
   closeAnnouncementsModal: () => void;
   taskReference: EntityReference | null;
+  taskRequiresAssignee: boolean;
   issueReference: EntityReference | null;
-  openCreateTaskDialog: (reference?: EntityReference) => void;
+  openCreateTaskDialog: (reference?: EntityReference, options?: { requireAssignee?: boolean }) => void;
   closeCreateTaskDialog: () => void;
   openCreateIssueDialog: (reference?: EntityReference) => void;
   closeCreateIssueDialog: () => void;
@@ -67,6 +74,11 @@ interface QuickActionsContextType {
 export const QuickActionsContext = createContext<QuickActionsContextType | undefined>(undefined);
 
 export function QuickActionsProvider({ children }: { children: React.ReactNode }) {
+  const [editSessionId, setEditSessionId] = useState<string | null>(null);
+  const [emailRecipient, setEmailRecipient] = useState<string | null>(null);
+  const closeEditSession = useCallback(() => setEditSessionId(null), []);
+  const closePersonEmail = useCallback(() => setEmailRecipient(null), []);
+  const [taskRequiresAssignee, setTaskRequiresAssignee] = useState(false);
   const [taskReference, setTaskReference] = useState<EntityReference | null>(
     null,
   );
@@ -125,7 +137,8 @@ export function QuickActionsProvider({ children }: { children: React.ReactNode }
     setAnnouncementStaffIds([]);
   }, []);
 
-  const openCreateTaskDialog = useCallback((reference?: EntityReference) => {
+  const openCreateTaskDialog = useCallback((reference?: EntityReference, options?: { requireAssignee?: boolean }) => {
+    setTaskRequiresAssignee(Boolean(options?.requireAssignee));
     setTaskReference(reference ?? null);
     setIsCreateTaskDialogOpen(true);
   }, []);
@@ -184,7 +197,14 @@ export function QuickActionsProvider({ children }: { children: React.ReactNode }
   return (
     <QuickActionsContext.Provider
       value={{
+        editSessionId,
+        openEditSession: setEditSessionId,
+        closeEditSession,
+        emailRecipient,
+        openPersonEmail: setEmailRecipient,
+        closePersonEmail,
         taskReference,
+        taskRequiresAssignee,
         issueReference,
         isTutorLogModalOpen,
         isLogAbsenceDialogOpen,

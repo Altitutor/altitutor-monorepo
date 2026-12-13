@@ -5,7 +5,7 @@ import { getAgentWriteProposals } from '@/features/admin-ai/server/write-proposa
 import { agentReasoningOptions, reasoningEffortSchema } from '@/features/admin-ai/reasoning';
 import { AdminChat } from '@/features/admin-ai/components/AdminChat';
 import { getConnectedCodexProviders } from '@/features/admin-ai/server/codex-model';
-import { getAdminAiClient, getChatApiKey, getChatProfiles, getChatProviderKind, getChatSettings, isCodexChatEnabled } from '@/features/admin-ai/server/settings';
+import { getAdminAiClient, getChatApiKey, getChatProfiles, getChatProviderKind, getChatSettings } from '@/features/admin-ai/server/settings';
 import { getChatThread, listChatThreads } from '@/features/admin-ai/server/threads';
 
 export default async function AgentPage({
@@ -24,7 +24,7 @@ export default async function AgentPage({
     listChatThreads(client),
     getChatSettings(client),
     getChatProfiles(client),
-    isCodexChatEnabled() ? getConnectedCodexProviders() : new Set<string>(),
+    getConnectedCodexProviders(),
     parsed.success ? getAgentWriteProposals(client, parsed.data) : [],
   ]);
   if (thread && !existing) notFound();

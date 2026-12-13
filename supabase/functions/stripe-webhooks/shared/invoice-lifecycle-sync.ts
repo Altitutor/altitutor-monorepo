@@ -15,6 +15,7 @@ export type InvoiceLifecycleUpdate = {
   invoice_pdf: string | null;
   finalized_at: string | null;
   paid_at: string | null;
+  stripe_due_at: string | null;
 };
 
 export type InvoiceLifecyclePersistenceResult = {
@@ -77,6 +78,7 @@ export function buildInvoiceLifecycleUpdate(
       invoice.status_transitions.finalized_at,
     ),
     paid_at: stripeTimestampToIso(invoice.status_transitions.paid_at),
+    stripe_due_at: stripeTimestampToIso(invoice.due_date),
   };
 }
 

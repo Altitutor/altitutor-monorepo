@@ -1,5 +1,6 @@
 "use client";
 
+import { InlineEntityProperties } from "@/shared/components/EntityPropertiesLayout";
 import { Separator } from "@altitutor/ui";
 import { UseFormReturn } from "react-hook-form";
 import { useCallback, useRef, useEffect } from "react";
@@ -105,13 +106,15 @@ export function TaskContentPanel({
       >
         <TaskTitleField form={form} onEnter={handleTitleEnter} titleRef={titleFieldRef} />
         {onAssigneeChange && (
-          <TaskPropertyPills
-            form={form}
-            selectedAssignee={selectedAssignee ?? null}
-            onAssigneeChange={onAssigneeChange}
-            taskStatus={taskStatus}
-            enabled={enabled}
-          />
+          <InlineEntityProperties>
+            <TaskPropertyPills
+              form={form}
+              selectedAssignee={selectedAssignee ?? null}
+              onAssigneeChange={onAssigneeChange}
+              taskStatus={taskStatus}
+              enabled={enabled}
+            />
+          </InlineEntityProperties>
         )}
 
         {/* Description */}

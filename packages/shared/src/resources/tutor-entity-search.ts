@@ -99,27 +99,35 @@ async function searchSubjects(supabase: SupabaseClient<Database>, search: string
   return results;
 }
 
-async function searchTopics(supabase: SupabaseClient<Database>, search: string): Promise<TutorTopicRow[]> {
+async function resolveQualifiedSearch(supabase: SupabaseClient<Database>, search: string) {
   const parsed = parseSubjectQualifiedSearch(search);
+  if (parsed.mode !== 'qualified') return null;
 
-  if (parsed.mode === 'qualified') {
-    const { data: subjects, error: subjectError } = await supabase
-      .from('vtutor_subjects')
-      .select('id')
-      .or(buildSubjectNameOrFilter(parsed.subjectQuery));
+  const { data, error } = await supabase
+    .from('vtutor_subjects')
+    .select('id')
+    .or(buildSubjectNameOrFilter(parsed.subjectQuery));
+  if (error) throw error;
 
-    if (subjectError) throw subjectError;
+  const subjectIds = (data ?? [])
+    .map((subject) => subject.id)
+    .filter((id): id is string => Boolean(id));
+  return subjectIds.length > 0 ? { subjectIds, codeQuery: parsed.codeQuery } : null;
+}
 
-    const subjectIds = (subjects ?? [])
-      .map((subject) => subject.id)
-      .filter((id): id is string => Boolean(id));
-    if (subjectIds.length === 0) return [];
+async function searchTopics(
+  supabase: SupabaseClient<Database>,
+  search: string,
+  qualifiedSearch: ReturnType<typeof resolveQualifiedSearch>,
+): Promise<TutorTopicRow[]> {
+  const qualified = await qualifiedSearch;
 
+  if (qualified) {
     const { data, error } = await supabase
       .from('vtutor_topics')
       .select('*')
-      .in('subject_id', subjectIds)
-      .ilike('code', buildCodeContainsPattern(parsed.codeQuery))
+      .in('subject_id', qualified.subjectIds)
+      .ilike('code', buildCodeContainsPattern(qualified.codeQuery))
       .limit(SEARCH_LIMIT);
 
     if (error) throw error;
@@ -190,28 +198,20 @@ async function mapTopicsToFlashcardResults(
   return results;
 }
 
-async function searchFiles(supabase: SupabaseClient<Database>, search: string): Promise<TutorSearchEntity[]> {
-  const parsed = parseSubjectQualifiedSearch(search);
+async function searchFiles(
+  supabase: SupabaseClient<Database>,
+  search: string,
+  qualifiedSearch: ReturnType<typeof resolveQualifiedSearch>,
+): Promise<TutorSearchEntity[]> {
+  const qualified = await qualifiedSearch;
 
   let fileRows: Array<TutorTopicFileRow & { id: string; topic_id: string }>;
 
-  if (parsed.mode === 'qualified') {
-    const { data: subjects, error: subjectError } = await supabase
-      .from('vtutor_subjects')
-      .select('id')
-      .or(buildSubjectNameOrFilter(parsed.subjectQuery));
-
-    if (subjectError) throw subjectError;
-
-    const subjectIds = (subjects ?? [])
-      .map((subject) => subject.id)
-      .filter((id): id is string => Boolean(id));
-    if (subjectIds.length === 0) return [];
-
+  if (qualified) {
     const { data: topics, error: topicsError } = await supabase
       .from('vtutor_topics')
       .select('id')
-      .in('subject_id', subjectIds);
+      .in('subject_id', qualified.subjectIds);
 
     if (topicsError) throw topicsError;
 
@@ -224,7 +224,7 @@ async function searchFiles(supabase: SupabaseClient<Database>, search: string): 
       .from('vtutor_topics_files')
       .select('*')
       .in('topic_id', topicIds)
-      .ilike('code', buildCodeContainsPattern(parsed.codeQuery))
+      .ilike('code', buildCodeContainsPattern(qualified.codeQuery))
       .limit(SEARCH_LIMIT);
 
     if (error) throw error;
@@ -325,14 +325,18 @@ export async function searchTutorEntities(
   if (trimmed.length < 2) return [];
 
   const needsTopics = types.includes('topics') || types.includes('flashcards');
+  const needsFiles = types.includes('files');
+  const qualifiedSearch = needsTopics || needsFiles
+    ? resolveQualifiedSearch(supabase, trimmed)
+    : Promise.resolve(null);
   const searchJobs: Promise<TutorSearchEntity[]>[] = [];
 
   if (types.includes('subjects')) {
     searchJobs.push(searchSubjects(supabase, trimmed));
   }
 
-  if (types.includes('files')) {
-    searchJobs.push(searchFiles(supabase, trimmed));
+  if (needsFiles) {
+    searchJobs.push(searchFiles(supabase, trimmed, qualifiedSearch));
   }
 
   if (types.includes('classes')) {
@@ -341,7 +345,7 @@ export async function searchTutorEntities(
 
   let topicRowsPromise: Promise<TutorTopicRow[]> | null = null;
   if (needsTopics) {
-    topicRowsPromise = searchTopics(supabase, trimmed);
+    topicRowsPromise = searchTopics(supabase, trimmed, qualifiedSearch);
   }
 
   const [parallelResults, topicRows] = await Promise.all([
@@ -361,4 +365,67 @@ export async function searchTutorEntities(
   }
 
   return results;
+}
+
+export type TutorSearchPathTopic = Pick<TutorTopicRow, 'subject_id' | 'parent_id' | 'code' | 'name'>;
+export type TutorSearchTopic = Pick<TutorTopicRow, 'id' | 'code' | 'name'>;
+
+export function getTutorTopicAncestors(
+  topics: ReadonlyMap<string, TutorSearchPathTopic>,
+  subjectId: string,
+  parentId: string | null,
+  excludedTopicId?: string,
+): TutorSearchTopic[] {
+  const parents: TutorSearchTopic[] = [];
+  const visited = new Set(excludedTopicId ? [excludedTopicId] : []);
+  let id = parentId;
+  while (id && !visited.has(id)) {
+    visited.add(id);
+    const topic = topics.get(id);
+    if (topic?.subject_id !== subjectId || !topic.code) break;
+    parents.push({ id, code: topic.code, name: topic.name });
+    id = topic.parent_id;
+  }
+  return parents.reverse();
+}
+
+export function getTutorSearchTopicPath(entity: TutorSearchEntity, topics: ReadonlyMap<string, TutorSearchPathTopic>): TutorSearchTopic[] {
+  if (entity.type === 'class' || entity.type === 'subject') return [];
+  if (entity.type === 'topic') return getTutorTopicAncestors(topics, entity.data.subject.id, entity.data.parent_id, entity.id);
+  const parents = getTutorTopicAncestors(topics, entity.data.subject.id, entity.data.topic.id);
+  // A file still carries its own topic if the path lookup no longer sees it.
+  return parents.length ? parents : [entity.data.topic];
+}
+
+export async function getTutorSearchPathTopics(
+  supabase: SupabaseClient<Database>,
+  entities: TutorSearchEntity[],
+  signal?: AbortSignal,
+): Promise<Map<string, TutorSearchPathTopic>> {
+  const topics = new Map<string, TutorSearchPathTopic>();
+  const requested = new Set<string>();
+  let ids = entities.flatMap((entity) => {
+    if (entity.type === 'topic') {
+      topics.set(entity.id, entity.data);
+      return entity.data.parent_id ? [entity.data.parent_id] : [];
+    }
+    return entity.type === 'file' || entity.type === 'flashcards' ? [entity.data.topic.id] : [];
+  });
+
+  while (ids.length > 0) {
+    const missingIds = [...new Set(ids)].filter((id) => !topics.has(id) && !requested.has(id));
+    if (!missingIds.length) break;
+    for (const id of missingIds) requested.add(id);
+
+    const request = supabase.from('vtutor_topics').select('id, subject_id, parent_id, code, name').in('id', missingIds);
+    const { data, error } = await (signal ? request.abortSignal(signal) : request);
+    if (error) throw error;
+
+    ids = [];
+    for (const topic of data ?? []) {
+      if (topic.id) topics.set(topic.id, topic);
+      if (topic.parent_id) ids.push(topic.parent_id);
+    }
+  }
+  return topics;
 }

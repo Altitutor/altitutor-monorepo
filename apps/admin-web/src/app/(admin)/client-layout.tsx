@@ -3,6 +3,8 @@ import { DialogScope } from "@altitutor/ui";
 import { GoHintsContext, type PaletteModifier } from "@/shared/shortcuts/context";
 import { GoHint } from "@/shared/shortcuts/GoHint";
 
+import { operationalViews } from '@/features/quick-filters/config/operationalViews';
+import { SidebarViewBadges } from '@/features/quick-filters/components/SidebarViewBadges';
 import { AdminToolbarViewsProvider } from '@/features/quick-filters/components/ToolbarViewsService';
 import { AdminShortcuts } from '@/shared/shortcuts/AdminShortcuts';
 import { useUnreadConversationCount } from '@/features/messages/api/queries';
@@ -29,6 +31,8 @@ import { SidebarPreferencesDialog } from '@/features/sidebar/SidebarPreferencesD
 import { defaultSidebarPreferences, orderSidebarEntries, setSidebarVisibility, sidebarChildKey, sidebarEntries, sidebarPreferencesSchema, type SidebarPreferences } from '@/features/sidebar/preferences';
 import { cn, navLinkActiveStyles, navLinkInactiveStyles } from '@/shared/utils/index';
 import { ScrollArea } from '@altitutor/ui';
+import { EditSessionDialog } from "@/features/sessions/components/EditSessionDialog";
+import { PersonEmailDialog } from "@/features/email/components/PersonEmailDialog";
 import { QuickActionsProvider, useQuickActions } from '@/shared/contexts/QuickActionsContext';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useToast } from '@altitutor/ui';
@@ -48,13 +52,14 @@ import { useCurrentStaff } from '@/shared/hooks';
 import { useMobileMenu } from '@/shared/contexts/MobileMenuContext';
 import { Breadcrumb, AdminUrlSyncBoundary, Navbar } from '@/shared/components';
 import { useBreadcrumbs } from '@/shared/hooks/useBreadcrumbs';
+import { PanePageHeaderTarget, type PanePageTitle } from '@/shared/hooks/usePanePageHeader';
 import { adminSidebarWidth, useAdminShell } from '@/shared/contexts/AdminShellContext';
 import { SettingsNavMenu } from '@/features/settings/SettingsNavMenu';
 import { isSettingsRoute } from '@/features/settings/settings-nav';
 import { invalidateCheckInSurfaces } from '@/shared/lib/query-invalidation';
 import { useReconciliationCounts } from '@/features/reconciliation/api/useReconciliationCounts';
 import { ReconciliationCountBadge } from '@/features/reconciliation/components/ReconciliationCountBadge';
-import { reconciliationCountSummary, sidebarReconciliationQueues, type ReconciliationCounts } from '@/features/reconciliation/utils/countSummary';
+import { sidebarReconciliationQueues, type ReconciliationCounts } from '@/features/reconciliation/utils/countSummary';
 import { RedCountBadge } from '@/shared/components/RedCountBadge';
 
 interface SidebarNavProps extends React.HTMLAttributes<HTMLDivElement> {
@@ -195,6 +200,10 @@ function ExpandableNavGroup({
   const goHints = React.useContext(GoHintsContext);
   const Icon = item.icon;
   const queues = sidebarReconciliationQueues[item.href];
+  const legacyRows = queues?.flatMap((queue) => {
+    const view = Object.values(operationalViews).find((entry) => entry.slug === queue);
+    return view ? [{ target: view.entity, name: view.name, count: counts[queue] }] : [];
+  });
 
   if (collapsed) {
     return (
@@ -214,12 +223,12 @@ function ExpandableNavGroup({
               <Icon className="h-6 w-6" />
               <span className="sr-only">{item.title}</span>
               <SidebarSignals href={item.href} label={item.title} collapsed>
-                {queues && <ReconciliationCountBadge queues={queues} counts={counts} className="text-[10px]" />}
+                <SidebarViewBadges href={item.href} label={item.title} compact legacyRows={legacyRows} fallback={queues && <ReconciliationCountBadge queues={queues} counts={counts} className="text-[10px]" />} />
               </SidebarSignals>
             </Link>
           </TooltipTrigger>
           <TooltipContent side="right" sideOffset={10} className="max-w-sm whitespace-pre-line">
-            {queues ? `${item.title}\n${reconciliationCountSummary(queues, counts).tooltip}` : item.title}
+            {item.title}
           </TooltipContent>
         </Tooltip>
       </TooltipProvider>
@@ -243,7 +252,7 @@ function ExpandableNavGroup({
           <Icon className="h-5 w-5 shrink-0" />
           <span className="truncate">{item.title}</span>
           <SidebarSignals href={item.href} label={item.title}>
-            {queues && <ReconciliationCountBadge queues={queues} counts={counts} />}
+            <SidebarViewBadges href={item.href} label={item.title} legacyRows={legacyRows} fallback={queues && <ReconciliationCountBadge queues={queues} counts={counts} />} />
           </SidebarSignals>
         </Link>
         {visibleChildren.length > 0 && <button
@@ -281,7 +290,7 @@ function ExpandableNavGroup({
             >
               <span className="truncate">{child.title}</span>
               <SidebarSignals href={child.href} label={child.title}>
-                {sidebarReconciliationQueues[child.href] && <ReconciliationCountBadge queues={sidebarReconciliationQueues[child.href]} counts={counts} />}
+                <SidebarViewBadges href={child.href} label={child.title} fallback={sidebarReconciliationQueues[child.href] && <ReconciliationCountBadge queues={sidebarReconciliationQueues[child.href]} counts={counts} />} />
               </SidebarSignals>
             </Link>
           ))}
@@ -412,7 +421,7 @@ function AdminNavMenu({
                 </span>
               )}
               <SidebarSignals href={itemHref} label={item.title} collapsed={collapsed}>
-                {count > 0 ? (
+                <SidebarViewBadges href={itemHref} label={item.title} compact={collapsed} fallback={count > 0 ? (
                   <RedCountBadge
                     count={collapsed && count > 99 ? "99+" : count}
                     tooltip={`${count} ${countLabel}`}
@@ -420,7 +429,7 @@ function AdminNavMenu({
                   />
                 ) : sidebarReconciliationQueues[itemHref] ? (
                   <ReconciliationCountBadge queues={sidebarReconciliationQueues[itemHref]} counts={counts} className={collapsed ? "text-[10px]" : undefined} />
-                ) : null}
+                ) : null} />
               </SidebarSignals>
             </Link>
           );
@@ -434,7 +443,7 @@ function AdminNavMenu({
               <Tooltip>
                 <TooltipTrigger asChild>{link}</TooltipTrigger>
                 <TooltipContent side="right" sideOffset={10} className="max-w-sm whitespace-pre-line">
-                  {sidebarReconciliationQueues[itemHref] ? `${item.title}\n${reconciliationCountSummary(sidebarReconciliationQueues[itemHref], counts).tooltip}` : linkLabel}
+                  {linkLabel}
                 </TooltipContent>
               </Tooltip>
             </TooltipProvider>
@@ -583,11 +592,16 @@ function QuickActionDialogs({ onlyWhenOpen = false }: { onlyWhenOpen?: boolean }
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const {
+    editSessionId,
+    closeEditSession,
+    emailRecipient,
+    closePersonEmail,
     bookingSessionType,
     isBookingModalOpen,
     bookingPrefill,
     closeBookingModal,
     taskReference,
+    taskRequiresAssignee,
     issueReference,
     isCreateTaskDialogOpen,
     closeCreateTaskDialog,
@@ -614,11 +628,13 @@ function QuickActionDialogs({ onlyWhenOpen = false }: { onlyWhenOpen?: boolean }
   if (!currentStaff?.id || (onlyWhenOpen && ![
     isTutorLogModalOpen, isLogAbsenceDialogOpen, isLogStaffAbsenceDialogOpen,
     isAnnouncementsModalOpen, isBookingModalOpen, isCreateTaskDialogOpen,
-    isCreateIssueDialogOpen, isCreateProjectDialogOpen, isCheckInModalOpen,
+    isCreateIssueDialogOpen, isCreateProjectDialogOpen, isCheckInModalOpen, editSessionId, emailRecipient,
   ].some(Boolean))) return null;
 
   return (
     <>
+      {editSessionId && <EditSessionDialog key={editSessionId} id={editSessionId} onClose={closeEditSession} />}
+      {emailRecipient && <PersonEmailDialog key={emailRecipient} recipient={emailRecipient} onClose={closePersonEmail} />}
       <LogSessionModal
         isOpen={isTutorLogModalOpen}
         onClose={closeTutorLogModal}
@@ -663,6 +679,7 @@ function QuickActionDialogs({ onlyWhenOpen = false }: { onlyWhenOpen?: boolean }
       )}
       <CreateTaskDialog
         reference={taskReference}
+        requireAssignee={taskRequiresAssignee}
         isOpen={isCreateTaskDialogOpen}
         onClose={closeCreateTaskDialog}
       />
@@ -725,8 +742,16 @@ function AdminLayoutContent({ children }: { children: React.ReactNode }) {
   const { isOpen: isMobileMenuOpen, close: closeMobileMenu } = useMobileMenu();
   const { isOpen: isCommandPaletteOpen, close: closeCommandPalette } =
     useCommandPalette();
-  const breadcrumbs = useBreadcrumbs();
   const pathname = usePathname();
+  const [editorTitle, setEditorTitle] = useState<PanePageTitle | null>(null);
+  const [editorStatusTarget, setEditorStatusTarget] = useState<HTMLDivElement | null>(null);
+  const visibleEditor = editorTitle?.pathname === pathname ? editorTitle : null;
+  const breadcrumbItems = useBreadcrumbs(visibleEditor?.folderId);
+  const titledBreadcrumbs = visibleEditor
+    ? breadcrumbItems.map((item, index) => index === breadcrumbItems.length - 1 ? { ...item, label: visibleEditor.title } : item)
+    : breadcrumbItems;
+  const breadcrumbs = visibleEditor?.section ? [...titledBreadcrumbs, visibleEditor.section] : titledBreadcrumbs;
+  const panePageHeader = useMemo(() => ({ setTitle: setEditorTitle, status: editorStatusTarget }), [editorStatusTarget]);
   const [leadingActionsTarget, setLeadingActionsTarget] = useState<HTMLDivElement | null>(null);
   const [actionsTarget, setActionsTarget] = useState<HTMLDivElement | null>(
     null,
@@ -787,7 +812,8 @@ function AdminLayoutContent({ children }: { children: React.ReactNode }) {
                       <div ref={setLeadingActionsTarget} className="empty:hidden" />
                       <Breadcrumb
                         items={breadcrumbs}
-                        className="mb-0 min-w-0 flex-1"
+                        className={cn("mb-0 min-w-0 flex-1", visibleEditor?.section && "basis-64")}
+                        trailing={<div ref={setEditorStatusTarget} className="ml-1 shrink-0 empty:hidden" />}
                       />
                       <div
                         ref={setSecondaryActionsTarget}
@@ -801,7 +827,9 @@ function AdminLayoutContent({ children }: { children: React.ReactNode }) {
                   )}
                   <div className="flex min-h-0 flex-1 flex-col overflow-auto">
                     <AdminPageActionsTarget.Provider value={actionTargets}>
-                      <AdminUrlSyncBoundary>{children}</AdminUrlSyncBoundary>
+                      <PanePageHeaderTarget.Provider value={panePageHeader}>
+                        <AdminUrlSyncBoundary>{children}</AdminUrlSyncBoundary>
+                      </PanePageHeaderTarget.Provider>
                     </AdminPageActionsTarget.Provider>
                   </div>
                 </div>

@@ -7,8 +7,6 @@ import { Elements, CardNumberElement, CardExpiryElement, CardCvcElement, useStri
 import { Loader2, CreditCard } from 'lucide-react';
 import { useCreateSetupIntent } from '../hooks/usePaymentMethods';
 import { useToast } from '@altitutor/ui';
-import { useQueryClient } from '@tanstack/react-query';
-import type { BillingData, PaymentMethodData } from '../api/payment-methods';
 import { studentBtnOutline, studentBtnPrimary } from '@/shared/lib/student-visual';
 
 // Use pre-loaded Stripe instance from usePreWarmBilling
@@ -24,21 +22,19 @@ function getStripePromise() {
 interface AddPaymentMethodModalProps {
   isOpen: boolean;
   onClose: () => void;
+  onAdded: (stripePaymentMethodId: string) => void;
   studentId: string;
 }
 
-function PaymentForm({ onSuccess, onCancel, clientSecret, studentId }: { 
-  onSuccess: () => void; 
+function PaymentForm({ onSuccess, onCancel, clientSecret }: {
+  onSuccess: (stripePaymentMethodId: string) => void;
   onCancel: () => void;
   clientSecret: string;
-  studentId: string;
 }) {
   const stripe = useStripe();
   const elements = useElements();
   const [isProcessing, setIsProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { toast } = useToast();
-  const queryClient = useQueryClient();
 
   // Detect dark mode dynamically
   const isDarkMode = typeof window !== 'undefined' && 
@@ -91,69 +87,13 @@ function PaymentForm({ onSuccess, onCancel, clientSecret, studentId }: {
         return;
       }
 
-      if (setupIntent && setupIntent.status === 'succeeded') {
-        const paymentMethodId = setupIntent.payment_method as string;
-        
-        // Optimistically update the UI with a placeholder payment method
-        // The webhook will save it to the database, and the real-time subscription
-        // will update it with the actual card details (brand, last4, expiry, etc.)
-        const optimisticPaymentMethod = {
-          id: `temp-${paymentMethodId}`, // Use payment method ID so we can match/replace it later
-          stripe_payment_method_id: paymentMethodId,
-          is_default: false, // Will be set by webhook if it's the first one
-          card_brand: 'card', // Placeholder - will be replaced by real-time subscription
-          card_last4: '••••', // Placeholder - will be replaced by real-time subscription
-          card_exp_month: 0, // Placeholder - will be replaced by real-time subscription
-          card_exp_year: 0, // Placeholder - will be replaced by real-time subscription
-          card_country: null,
-          created_at: new Date().toISOString(),
-        };
-
-        // Optimistically add to cache - ensure we handle null payment_methods
-        queryClient.setQueryData(['payment-methods'], (old: BillingData | null | undefined) => {
-          if (!old) {
-            // If no data exists, create a minimal structure
-            const newData: BillingData = {
-              student_id: studentId,
-              stripe_customer_id: null,
-              created_at: null,
-              updated_at: null,
-              payment_methods: [optimisticPaymentMethod],
-              default_payment_method: null,
-            };
-            return newData;
-          }
-          
-          // Handle payment_methods - could be array or JSON string
-          let existingMethods: PaymentMethodData[] = [];
-          if (old.payment_methods) {
-            if (Array.isArray(old.payment_methods)) {
-              existingMethods = old.payment_methods;
-            } else if (typeof old.payment_methods === 'string') {
-              try {
-                existingMethods = JSON.parse(old.payment_methods) as PaymentMethodData[];
-              } catch {
-                existingMethods = [];
-              }
-            }
-          }
-          
-          const updatedData: BillingData = {
-            ...old,
-            payment_methods: [...existingMethods, optimisticPaymentMethod],
-          };
-          return updatedData;
-        });
-
-        toast({
-          title: 'Success',
-          description: 'Payment method added successfully',
-        });
-        
-        // Close modal immediately - optimistic update is already in cache
-        // Real-time subscription will update with actual data when webhook processes
-        onSuccess();
+      if (setupIntent.status === 'succeeded' && typeof setupIntent.payment_method === 'string') {
+        onSuccess(setupIntent.payment_method);
+        return;
       }
+
+      setError('Stripe has not confirmed the card setup. Check your payment methods before trying again.');
+      setIsProcessing(false);
     } catch (err: unknown) {
       const errorMessage = err instanceof Error ? err.message : 'An unexpected error occurred';
       setError(errorMessage);
@@ -224,7 +164,7 @@ function PaymentForm({ onSuccess, onCancel, clientSecret, studentId }: {
   );
 }
 
-export function AddPaymentMethodModal({ isOpen, onClose, studentId }: AddPaymentMethodModalProps) {
+export function AddPaymentMethodModal({ isOpen, onClose, onAdded, studentId }: AddPaymentMethodModalProps) {
   const [clientSecret, setClientSecret] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const createSetupIntent = useCreateSetupIntent();
@@ -270,12 +210,11 @@ export function AddPaymentMethodModal({ isOpen, onClose, studentId }: AddPayment
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, studentId]); // clientSecret, createSetupIntent, isLoading, onClose, toast intentionally excluded to prevent loops
 
-  const handleSuccess = useCallback(() => {
+  const handleSuccess = useCallback((stripePaymentMethodId: string) => {
     setClientSecret(null);
-    // Don't refetch here - let the real-time subscription handle the update
-    // The optimistic update is already in the cache
+    onAdded(stripePaymentMethodId);
     onClose();
-  }, [onClose]);
+  }, [onAdded, onClose]);
 
   const handleCancel = useCallback(() => {
     setClientSecret(null);
@@ -310,7 +249,6 @@ export function AddPaymentMethodModal({ isOpen, onClose, studentId }: AddPayment
               onSuccess={handleSuccess} 
               onCancel={handleCancel}
               clientSecret={clientSecret}
-              studentId={studentId}
             />
           </Elements>
         )}

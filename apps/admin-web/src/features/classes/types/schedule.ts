@@ -20,6 +20,7 @@ export interface ClassScheduleFormValues {
   startDate: string;
   endDate: string;
   effectiveFrom?: string;
+  timezone: string;
   anchorDate?: string;
   status?: 'ACTIVE' | 'INACTIVE';
   frequencyWeeks: 1 | 2;

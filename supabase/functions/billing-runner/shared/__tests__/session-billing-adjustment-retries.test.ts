@@ -207,6 +207,15 @@ function retryFixture() {
 }
 
 describe('durable session credit retries', () => {
+  it('issues a credit against a manually linked Stripe invoice line', async () => {
+    const { state, run } = retryFixture();
+    state.line.stripe_invoice_item_id = state.stripeLineId;
+    state.error = null;
+    expect((await run()).succeeded).toBe(1);
+    expect(state.calls[0].params.lines?.[0].invoice_line_item).toBe(state.stripeLineId);
+  });
+
+
   for (const change of ['invoice', 'line', 'reason', 'all']) {
     it(`replays identical parameters after ${change} state changes`, async () => {
       const { state, run } = retryFixture();

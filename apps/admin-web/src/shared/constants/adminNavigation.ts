@@ -37,12 +37,9 @@ export const navItems: NavItem[] = [
   { title: "Email", href: "/email", icon: Mail },
   {
     title: "Files",
-    href: "/subjects",
+    href: "/files",
     icon: FileText,
-    children: [
-      { title: "Subjects", href: "/subjects" },
-      { title: "Documents", href: "/documents" },
-    ],
+    children: [{ title: "Subjects", href: "/subjects" }],
   },
   {
     title: "Tasks",

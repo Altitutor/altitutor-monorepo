@@ -9,7 +9,7 @@ jest.mock("@/features/staff/hooks/useStaffQuery", () => ({ useCurrentStaff: jest
 jest.mock("../../hooks/use-interview-access", () => ({ useInterviewAccess: jest.fn() }));
 jest.mock("@/shared/lib/supabase/auth", () => ({ useAuthStore: () => ({ user: { id: "actor" }, loading: false }) }));
 jest.mock("@/shared/lib/supabase/client", () => ({ getSupabaseClient: jest.fn(() => { throw new Error("List and print must not join live sync"); }) }));
-jest.mock("@altitutor/ui", () => ({ ...jest.requireActual("@altitutor/ui"), useToast: () => ({ toast: jest.fn() }) }));
+jest.mock("@altitutor/ui", () => ({ ...jest.requireActual("@altitutor/ui"), useToast: () => ({ toast: jest.fn() }), useCalendarTimezones: () => ({ timezone: "Australia/Adelaide", venueTimezone: "Australia/Adelaide" }) }));
 jest.mock("@/features/quick-filters/components/TutorEntityToolbar", () => ({ TutorEntityToolbar: ({ onSearchChange }: { onSearchChange: (value: string) => void }) => <input aria-label="Search rounds" onChange={(event) => onSearchChange(event.target.value)} /> }));
 jest.mock("../InterviewPrintDialog", () => ({ InterviewPrintDialog: ({ round, onClose }: { round: InterviewRound; onClose: () => void }) => <div role="dialog" aria-label="Print prompts">{round.stations.map((station) => <p key={station.id}>{String(station.prompt)}</p>)}<button onClick={onClose}>Close print</button></div> }));
 

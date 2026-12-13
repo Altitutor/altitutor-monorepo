@@ -1,5 +1,6 @@
 'use client';
 
+import { RecordNavigationMenuItem } from "@/shared/components/RecordNavigationMenuItem";
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { ColumnDef, Row } from '@tanstack/react-table';
@@ -384,10 +385,14 @@ export function FlashcardManager({
                         Edit
                       </DropdownMenuItem>
                       {showOpenInPage ? (
-                        <DropdownMenuItem className="gap-2" onSelect={() => openCardPage(row.original)}>
+                        <RecordNavigationMenuItem
+                          className="gap-2"
+                          href={`/topics/${topicId}/flashcards?cardId=${encodeURIComponent(row.original.id)}`}
+                          onOpen={() => openCardPage(row.original)}
+                        >
                           <ExternalLink className="h-4 w-4" />
                           Open in page
-                        </DropdownMenuItem>
+                        </RecordNavigationMenuItem>
                       ) : null}
                       <DropdownMenuItem
                         className="gap-2 text-destructive"
@@ -403,7 +408,7 @@ export function FlashcardManager({
             }
           : null,
       ].filter(Boolean) as ColumnDef<Flashcard>[],
-    [deleteCard, isReorderMode, openCardPage, openEditDialog, showOpenInPage, state.visibleColumns],
+    [deleteCard, isReorderMode, openCardPage, openEditDialog, showOpenInPage, state.visibleColumns, topicId],
   );
 
   return (

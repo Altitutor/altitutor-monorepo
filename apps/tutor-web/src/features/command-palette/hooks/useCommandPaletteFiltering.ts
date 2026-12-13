@@ -16,7 +16,6 @@ interface UseCommandPaletteFilteringOptions {
   entityResults: TutorCommandPaletteEntityResult[];
   searchQuery: string;
   selectedFilters: FilterType[];
-  allFilterTypes: FilterType[];
   entityTypeMapping: Record<string, string>;
   entityTypes: Record<string, { label: string }>;
 }
@@ -26,7 +25,6 @@ export function useCommandPaletteFiltering({
   entityResults,
   searchQuery,
   selectedFilters,
-  allFilterTypes,
   entityTypeMapping,
   entityTypes,
 }: UseCommandPaletteFilteringOptions) {
@@ -50,8 +48,8 @@ export function useCommandPaletteFiltering({
   }, [filteredPages, entityResults]);
 
   const filteredItems = useMemo(
-    () => filterItemsByType(allItems, selectedFilters, allFilterTypes),
-    [allItems, selectedFilters, allFilterTypes],
+    () => filterItemsByType(allItems, selectedFilters),
+    [allItems, selectedFilters],
   );
 
   const groupedItems = useMemo(

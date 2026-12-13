@@ -12,6 +12,10 @@ GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO service_role;
 REVOKE ALL ON TABLE public.public_link_revocations
   FROM PUBLIC, anon, authenticated, service_role;
 
+-- Cached quick replies are private to the server, even after fixture-wide grants.
+REVOKE ALL ON TABLE public.admin_quick_reply_generations, public.admin_quick_reply_follow_through
+  FROM PUBLIC, anon, authenticated;
+
 -- Preserve the UCAT runtime boundaries restored by
 -- 20260902060000_restore_ucat_runtime_read_privileges.sql. The blanket local
 -- grant above intentionally emulates hosted defaults, so production-specific
@@ -90,6 +94,9 @@ REVOKE ALL ON public.vtutor_session_student_candidates, public.vtutor_session_st
 GRANT SELECT ON public.vtutor_session_student_candidates, public.vtutor_session_staff_candidates,
   public.vtutor_dashboard_new_class_students, public.vtutor_office_print_settings TO authenticated;
 
+-- Preserve the UCAT notification read boundary after broad fixture grants.
+REVOKE INSERT, UPDATE, DELETE ON TABLE public.vucat_notifications FROM authenticated;
+
 -- Preserve DEV-442's read-only portal facades after broad fixture grants.
 REVOKE INSERT, UPDATE, DELETE ON TABLE
   public.vstudent_notifications,
@@ -165,3 +172,20 @@ REVOKE ALL ON public.ucat_apple_accounts, public.ucat_apple_subscriptions,
 GRANT SELECT, INSERT ON public.ucat_apple_accounts TO service_role;
 GRANT SELECT, INSERT, UPDATE ON public.ucat_apple_subscriptions TO service_role;
 GRANT SELECT ON public.vstudent_ucat_apple_subscriptions TO authenticated, service_role;
+
+-- Preserve DEV-546's read-only workbook metadata after the blanket local grants.
+REVOKE ALL ON public.workspace_workbooks FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON public.workspace_workbooks TO authenticated;
+
+-- Preserve DEV-443's read-only billing, referral and tutor pay facades after local grants.
+REVOKE INSERT, UPDATE, DELETE ON TABLE
+  public.vstudent_billing,
+  public.vstudent_subscriptions,
+  public.vstudent_ucat_referral_access_gifts,
+  public.vstudent_ucat_referral_bill_rewards,
+  public.vstudent_ucat_referral_codes,
+  public.vstudent_ucat_referrals,
+  public.vtutor_pay_tiers,
+  public.vtutor_pay_tier_requirements,
+  public.vtutor_staff_tier_promotions
+FROM PUBLIC, anon, authenticated;

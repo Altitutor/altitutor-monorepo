@@ -6,6 +6,8 @@ import {
   type UcatPaidPlanTier,
 } from "@altitutor/shared";
 
+export const UCAT_APPLE_CHECKOUT_PENDING = "APPLE_CHECKOUT_PENDING";
+
 export type UcatCheckoutSelection = {
   tier: UcatPaidPlanTier;
   interval: UcatBillingInterval;
