@@ -1,39 +1,29 @@
 import { captureApiErrorResponse } from '@/lib/sentry/capture-api-error';
-import { createHash, randomBytes } from 'crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { NextResponse } from 'next/server';
+import { z } from 'zod';
 import { openWorkspaceForm } from '@/features/forms/server/workspace-form';
 
-function hashToken(token: string) {
-  return createHash('sha256').update(token).digest('base64url');
-}
+const shareLink = z.object({ versionId: z.uuid() });
 
-export async function POST(_request: Request, props: { params: Promise<{ id: string }> }) {
-  const params = await props.params;
-  const auth = await openWorkspaceForm(params.id);
-  if ('response' in auth) return auth.response;
+export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const access = await openWorkspaceForm((await params).id);
+  if ('response' in access) return access.response;
 
-  const { data: form, error } = await auth.admin
-    .from('forms')
-    .select('id, access_type, submission_limit, latest_published_version_id')
-    .eq('id', params.id)
-    .eq('status', 'published')
-    .is('archived_at', null)
-    .maybeSingle();
-  if (error) return captureApiErrorResponse(error, "/api/forms/[id]/share-link", NextResponse.json({ error: error.message }, { status: 500 }));
-  if (!form?.latest_published_version_id) {
-    return NextResponse.json({ error: 'Publish this form before creating a share link.' }, { status: 409 });
-  }
-
+  const input = shareLink.safeParse(await request.json().catch(() => null));
+  if (!input.success) return NextResponse.json({ error: 'Choose a published version.' }, { status: 400 });
   const token = randomBytes(24).toString('base64url');
-  const { error: tokenError } = await auth.admin.from('form_tokens').insert({
-    form_id: form.id,
-    form_version_id: form.latest_published_version_id,
-    token_hash: hashToken(token),
-    access_type: form.access_type,
-    submission_limit: form.submission_limit,
-    created_by: auth.staffId,
+  const { error } = await access.admin.rpc('issue_workspace_form_link', {
+    p_id: access.form.id,
+    p_version_id: input.data.versionId,
+    p_token_hash: createHash('sha256').update(token).digest('base64url'),
+    p_staff_id: access.staffId,
   });
-  if (tokenError) return captureApiErrorResponse(tokenError, "/api/forms/[id]/share-link", NextResponse.json({ error: tokenError.message }, { status: 500 }));
+  if (error?.code === '40001') return NextResponse.json({ error: error.message }, { status: 409 });
+  if (error) {
+    return captureApiErrorResponse(error, '/api/forms/[id]/share-link',
+      NextResponse.json({ error: 'Could not create the share link.' }, { status: 503 }));
+  }
 
   return NextResponse.json({ token });
 }

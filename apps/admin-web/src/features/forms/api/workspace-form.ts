@@ -11,11 +11,11 @@ export async function formRequest<T>(url: string, init?: RequestInit): Promise<T
     ...init,
     headers: { 'Content-Type': 'application/json', ...init?.headers },
   });
-  const payload = await response.json().catch(() => null);
   if (!response.ok) {
+    const payload: { error?: string; form?: AdminFormRow } | null = await response.json().catch(() => null);
     throw new FormRequestError(payload?.error ?? 'Could not complete the form request.', response.status, payload?.form);
   }
-  return payload as T;
+  return response.json() as Promise<T>;
 }
 
 export type WorkspaceFormDetail = { form: AdminFormRow; versions: AdminFormVersionRow[]; staffId: string };
@@ -36,17 +36,26 @@ export function archiveWorkspaceForm(id: string) {
   return formRequest(formEndpoint(id), { method: 'DELETE' });
 }
 
-export function formDraftPayload(form: AdminFormRow, expectedRevision: string, revision: string) {
+export function editableFormDraft(form: AdminFormRow) {
+  const { name, purpose, workflow_key, workflow_request_expiry_days,
+    access_type, submission_limit, draft_blocks, draft_thank_you_message } = form;
+  return { name, purpose, workflow_key, workflow_request_expiry_days,
+    access_type, submission_limit, draft_blocks, draft_thank_you_message };
+}
+
+export function formDraftPayload(form: AdminFormRow, revision: string) {
+  const { name, purpose, workflow_key, workflow_request_expiry_days,
+    access_type, submission_limit, draft_blocks, draft_thank_you_message } = editableFormDraft(form);
   return {
-    expectedRevision, revision, expectedPublishedVersionId: form.latest_published_version_id,
-    name: form.name,
-    purpose: form.purpose,
-    workflowKey: form.workflow_key,
-    workflowRequestExpiryDays: form.workflow_request_expiry_days,
-    accessType: form.access_type,
-    submissionLimit: form.submission_limit,
-    blocks: form.draft_blocks,
-    thankYouMessage: form.draft_thank_you_message,
+    expectedRevision: form.draft_revision,
+    expectedPublishedVersionId: form.latest_published_version_id,
+    revision, name, purpose,
+    workflowKey: workflow_key,
+    workflowRequestExpiryDays: workflow_request_expiry_days,
+    accessType: access_type,
+    submissionLimit: submission_limit,
+    blocks: draft_blocks,
+    thankYouMessage: draft_thank_you_message,
   };
 }
 

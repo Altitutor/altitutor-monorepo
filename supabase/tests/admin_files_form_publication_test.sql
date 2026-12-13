@@ -1,5 +1,5 @@
 begin;
-select plan(14);
+select plan(19);
 
 insert into public.forms (id, name, draft_blocks)
 values ('61110000-0000-4000-8000-000000000001', 'Original form', '[]');
@@ -53,6 +53,29 @@ select is((select count(*) from public.form_tokens where form_id = '61110000-000
   0::bigint, 'restoring the draft does not reactivate earlier links');
 select is((select status::text from public.forms where id = '61110000-0000-4000-8000-000000000001'),
   'draft', 'restoring an archived form returns it to authoring');
+
+select is((select collection_min_version from public.forms where id = '61110000-0000-4000-8000-000000000001'),
+  2, 'restoration excludes all versions from the retired collection');
+select throws_ok($$
+  select public.issue_workspace_form_link('61110000-0000-4000-8000-000000000001',
+    (select latest_published_version_id from public.forms where id = '61110000-0000-4000-8000-000000000001'),
+    'late-fictional-token', null)
+$$, '40001', 'The current publication has changed', 'a stale share request cannot issue a link after restoration');
+select is((select count(*) from public.form_tokens where token_hash = 'late-fictional-token'),
+  0::bigint, 'the stale share cannot leave an active token behind');
+
+insert into public.notes_folders (id, name, created_by)
+select '61110000-0000-4000-8000-000000000005', 'Fictional retirement folder', id
+from public.staff where user_id = '00000000-0000-0000-0000-000000000001';
+update public.forms set folder_id = '61110000-0000-4000-8000-000000000005'
+where id = '61110000-0000-4000-8000-000000000001';
+select throws_ok($$
+  update public.notes_folders set deleted_at = now() where id = '61110000-0000-4000-8000-000000000005'
+$$, '23514', 'Folder contains forms', 'a folder with an active form cannot retire');
+update public.forms set status = 'archived', archived_at = now() where id = '61110000-0000-4000-8000-000000000001';
+update public.notes_folders set deleted_at = now() where id = '61110000-0000-4000-8000-000000000005';
+select is((select folder_id from public.forms where id = '61110000-0000-4000-8000-000000000001'),
+  null::uuid, 'retiring the folder keeps its archived form accessible at the root');
 
 select * from finish();
 rollback;

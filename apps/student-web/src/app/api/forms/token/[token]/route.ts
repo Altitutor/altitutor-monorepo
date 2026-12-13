@@ -4,6 +4,8 @@ import { NextResponse } from 'next/server';
 import { createClient as createUserClient } from '@/shared/lib/supabase/server-ssr';
 import { getServerSupabaseAdmin } from '@/shared/lib/supabase/server';
 import {
+  canUseFormCollectionLink,
+  formCollectionIdentity,
   normalizeFormAnswers,
   validateFormAnswers,
   type FormAnswerPayload,
@@ -40,13 +42,13 @@ async function resolveToken(token: string) {
     .from('form_tokens')
     .select(`
       *,
-      forms ( id, name, purpose, status ),
+      forms ( id, name, purpose, status, collection_min_version ),
       form_versions ( id, version_number, blocks, thank_you_message, name, purpose )
     `)
     .eq('token_hash', hashToken(token))
     .is('revoked_at', null)
     .maybeSingle();
-  if (error || !data || data.forms?.status === 'archived') return null;
+  if (error || !data || !canUseFormCollectionLink(data.forms, data.form_versions)) return null;
   if (data.expires_at && new Date(data.expires_at).getTime() < Date.now()) return null;
   const context = getSessionContext(data.metadata);
   if (context) {
@@ -115,9 +117,7 @@ export async function GET(_request: Request, props: { params: Promise<{ token: s
 
   return NextResponse.json({
     form: {
-      id: tokenRow.forms.id,
-      name: tokenRow.form_versions.name ?? tokenRow.forms.name,
-      purpose: tokenRow.form_versions.purpose ?? tokenRow.forms.purpose,
+      ...formCollectionIdentity(tokenRow.forms, tokenRow.form_versions),
       versionId: tokenRow.form_versions.id,
       versionNumber: tokenRow.form_versions.version_number,
       blocks,

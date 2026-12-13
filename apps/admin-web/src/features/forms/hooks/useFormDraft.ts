@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { formDraftPayload, FormRequestError, saveWorkspaceForm } from '../api/workspace-form';
+import { editableFormDraft, formDraftPayload, FormRequestError, saveWorkspaceForm } from '../api/workspace-form';
 import type { AdminFormRow } from '../types';
 
 type Attempt = { snapshot: AdminFormRow; revision: string };
@@ -34,6 +34,7 @@ export function useFormDraft(initial: AdminFormRow, staffId: string, onSaved: ()
   const [error, setError] = useState<string | null>(null);
   const [staffDraft, setStaffDraft] = useState<AdminFormRow | null>(null);
   const latest = useRef(draft);
+  const lastServerDraft = useRef(initial);
   const attempt = useRef(recovered?.attempt);
   const busy = useRef(false);
   const mounted = useRef(false);
@@ -43,6 +44,16 @@ export function useFormDraft(initial: AdminFormRow, staffId: string, onSaved: ()
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
+
+  useEffect(() => {
+    if (lastServerDraft.current === initial) return;
+    lastServerDraft.current = initial;
+    // A server refresh updates a clean view. Pending edits keep their base
+    // revision and resolve through the normal compare-and-set path.
+    if (status !== 'saved') return;
+    latest.current = initial;
+    setDraft(initial);
+  }, [initial, status]);
 
   function update(patch: Partial<AdminFormRow>) {
     const next = { ...latest.current, ...patch };
@@ -68,10 +79,7 @@ export function useFormDraft(initial: AdminFormRow, staffId: string, onSaved: ()
       adopt(staffDraft);
       return;
     }
-    const { name, purpose, workflow_key, workflow_request_expiry_days, access_type, submission_limit,
-      draft_blocks, draft_thank_you_message } = latest.current;
-    const next = { ...staffDraft, name, purpose, workflow_key, workflow_request_expiry_days,
-      access_type, submission_limit, draft_blocks, draft_thank_you_message };
+    const next = { ...staffDraft, ...editableFormDraft(latest.current) };
     latest.current = next;
     attempt.current = undefined;
     setDraft(next);
@@ -91,15 +99,14 @@ export function useFormDraft(initial: AdminFormRow, staffId: string, onSaved: ()
       persistRecovery(key, { draft: latest.current, attempt: sent });
       try {
         const { form } = await saveWorkspaceForm(sent.snapshot.id,
-          formDraftPayload(sent.snapshot, sent.snapshot.draft_revision, sent.revision));
+          formDraftPayload(sent.snapshot, sent.revision));
         if (!mounted.current) return;
         attempt.current = undefined;
         const current = latest.current;
         const unchangedSinceSend = current === sent.snapshot || (
-          JSON.stringify(formDraftPayload(current, '', ''))
-          === JSON.stringify(formDraftPayload(sent.snapshot, '', ''))
+          JSON.stringify(editableFormDraft(current)) === JSON.stringify(editableFormDraft(sent.snapshot))
         );
-        const next = unchangedSinceSend ? form : { ...current, draft_revision: form.draft_revision };
+        const next = unchangedSinceSend ? form : { ...form, ...editableFormDraft(current) };
         latest.current = next;
         setDraft(next);
         setStatus(unchangedSinceSend ? 'saved' : 'pending');

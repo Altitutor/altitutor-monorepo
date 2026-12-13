@@ -35,7 +35,7 @@ export async function renameCatalogItem(item: WorkspaceItem, name: string) {
     }
     case 'form': {
       const { form } = await getWorkspaceForm(id);
-      await saveWorkspaceForm(id, formDraftPayload({ ...form, name }, form.draft_revision, crypto.randomUUID()));
+      await saveWorkspaceForm(id, formDraftPayload({ ...form, name }, crypto.randomUUID()));
       return;
     }
   }

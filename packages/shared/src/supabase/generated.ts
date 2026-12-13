@@ -5192,6 +5192,7 @@ export type Database = {
         Row: {
           access_type: Database["public"]["Enums"]["form_access_type"]
           archived_at: string | null
+          collection_min_version: number
           created_at: string
           created_by: string | null
           draft_access_type:
@@ -5225,6 +5226,7 @@ export type Database = {
         Insert: {
           access_type?: Database["public"]["Enums"]["form_access_type"]
           archived_at?: string | null
+          collection_min_version?: number
           created_at?: string
           created_by?: string | null
           draft_access_type?:
@@ -5258,6 +5260,7 @@ export type Database = {
         Update: {
           access_type?: Database["public"]["Enums"]["form_access_type"]
           archived_at?: string | null
+          collection_min_version?: number
           created_at?: string
           created_by?: string | null
           draft_access_type?:
@@ -50920,6 +50923,15 @@ export type Database = {
       issue_student_registration_public_token: {
         Args: { p_student_id: string }
         Returns: string
+      }
+      issue_workspace_form_link: {
+        Args: {
+          p_id: string
+          p_staff_id: string
+          p_token_hash: string
+          p_version_id: string
+        }
+        Returns: undefined
       }
       link_messaging_email_contact: {
         Args: {

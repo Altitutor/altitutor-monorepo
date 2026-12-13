@@ -3,12 +3,12 @@ import { expect, test, type APIRequestContext, type Page } from '@playwright/tes
 
 test.setTimeout(120_000);
 
-async function signIn(page: Page, email = 'admin@altitutor.test') {
+async function signIn(page: Page) {
   await page.goto('/login', { waitUntil: 'domcontentloaded' });
-  await page.getByLabel('Email', { exact: true }).fill(email);
+  await page.getByLabel('Email', { exact: true }).fill('admin@altitutor.test');
   await page.getByPlaceholder('Enter your password').fill('test-password');
   await page.getByRole('button', { name: 'Sign In', exact: true }).click();
-  if (email === 'admin@altitutor.test') await expect(page).toHaveURL(/\/dashboard(?:\?|$)/, { timeout: 30_000 });
+  await expect(page).toHaveURL(/\/dashboard(?:\?|$)/, { timeout: 30_000 });
 }
 
 async function createForm(page: Page, title: string) {
@@ -31,7 +31,14 @@ async function chooseSection(page: Page, current: 'Form editor' | 'Responses', n
 async function loadForm(api: APIRequestContext, id: string) {
   const response = await api.get(`/api/forms/${id}`);
   expect(response.ok()).toBe(true);
-  return (await response.json()).form;
+  const { form }: { form: {
+    name: string;
+    draft_revision: string;
+    latest_published_version_id: string | null;
+    folder_id: string | null;
+    draft_blocks: object[];
+  } } = await response.json();
+  return form;
 }
 
 async function reviseForm(api: APIRequestContext, id: string, expectedRevision: string, name: string, blocks: object[] = []) {
@@ -112,9 +119,9 @@ test('Files creates one Form, preserves published snapshots and opens historical
 
   const v2 = await reviseForm(page.request, id, v1, `${title} revised`, [{ ...question, title: 'Updated wording' }]);
   await chooseSection(page, 'Responses', 'Form editor');
-  await expect(page.getByText('Updated wording', { exact: true })).toBeVisible();
+  await expect(page.getByText(/^Updated wording/)).toBeVisible();
   await page.getByRole('button', { name: 'View published v1' }).click();
-  await expect(page.getByText('Comment', { exact: true })).toBeVisible();
+  await expect(page.getByText(/^Comment/)).toBeVisible();
   await page.getByRole('button', { name: 'View latest draft' }).click();
   await page.getByRole('button', { name: 'Publish', exact: true }).click();
   await page.getByRole('alertdialog', { name: 'Publish form?' }).getByRole('button', { name: 'Publish', exact: true }).click();
@@ -131,63 +138,80 @@ test('Files creates one Form, preserves published snapshots and opens historical
   await expect(dialog.getByRole('button', { name: 'Delete' })).toHaveCount(0);
 });
 
-test('a nested Form preserves rapid edits, retry and staff conflict on a narrow screen', async ({ page, context }) => {
-  await signIn(page);
-  const folderName = `Forms folder ${randomUUID().slice(0, 8)}`;
-  await page.goto('/files');
-  await page.getByRole('button', { name: 'Create', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Create folder', exact: true }).click();
-  await page.getByRole('textbox', { name: 'Folder name' }).fill(folderName);
-  await page.getByRole('button', { name: 'Create folder', exact: true }).click();
-  await page.getByRole('link', { name: folderName, exact: true }).click();
-  await expect(page).toHaveURL(/\/files\/folders\/[\da-f-]+$/, { timeout: 25_000 });
-  const id = await createForm(page, 'Training survey');
-  const form = await loadForm(page.request, id);
-  expect(form.folder_id).toBeTruthy();
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole('tab', { name: 'Edit', exact: true }).click();
+test.describe('narrow touch editor', () => {
+  test.use({ hasTouch: true });
 
-  let releaseFirst!: () => void;
-  const delayFirst = new Promise<void>((resolve) => { releaseFirst = resolve; });
-  let shouldDelay = true;
-  await page.route(`**/api/forms/${id}`, async (route) => {
-    if (route.request().method() !== 'PATCH' || !shouldDelay) return route.continue();
-    shouldDelay = false;
-    await delayFirst;
-    await route.fulfill({ status: 503, json: { error: 'Simulated save failure.' } });
+  test('a nested Form preserves rapid edits, retry and staff conflict on a narrow screen', async ({ page, context }) => {
+    await signIn(page);
+    const folderName = `Forms folder ${randomUUID().slice(0, 8)}`;
+    await page.goto('/files');
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Create folder', exact: true }).click();
+    await page.getByRole('textbox', { name: 'Folder name' }).fill(folderName);
+    await page.getByRole('button', { name: 'Create folder', exact: true }).click();
+    await page.getByRole('link', { name: folderName, exact: true }).click();
+    await expect(page).toHaveURL(/\/files\/folders\/[\da-f-]+$/, { timeout: 25_000 });
+    const id = await createForm(page, 'Training survey');
+    const form = await loadForm(page.request, id);
+    expect(form.folder_id).toBeTruthy();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole('tab', { name: 'Edit', exact: true }).tap();
+
+    let releaseFirst!: () => void;
+    const delayFirst = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    let shouldDelay = true;
+    await page.route(`**/api/forms/${id}`, async (route) => {
+      if (route.request().method() !== 'PATCH' || !shouldDelay) return route.continue();
+      shouldDelay = false;
+      await delayFirst;
+      await route.fulfill({ status: 503, json: { error: 'Simulated save failure.' } });
+    });
+
+    const name = page.getByRole('textbox', { name: 'Name', exact: true });
+    await name.fill('Training survey first draft');
+    await expect.poll(() => shouldDelay, { timeout: 15_000 }).toBe(false);
+    await name.fill('Training survey latest draft');
+    await expect(page.getByRole('button', { name: 'Publish', exact: true })).toBeDisabled();
+    releaseFirst();
+    await expect(page.getByText('Simulated save failure.', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Retry save' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Draft saved' })).toBeVisible();
+    expect((await loadForm(page.request, id)).name).toBe('Training survey latest draft');
+
+    await page.unroute(`**/api/forms/${id}`);
+    let releaseConflict!: () => void;
+    const conflictDelay = new Promise<void>((resolve) => { releaseConflict = resolve; });
+    let pendingConflict = false;
+    await page.route(`**/api/forms/${id}`, async (route) => {
+      if (route.request().method() === 'PATCH' && !pendingConflict) {
+        pendingConflict = true;
+        await conflictDelay;
+      }
+      await route.continue();
+    });
+    await name.fill('My recovered staff edit');
+    await expect.poll(() => pendingConflict, { timeout: 15_000 }).toBe(true);
+    const otherTab = await context.newPage();
+    await otherTab.goto(`/files/forms/${id}`, { waitUntil: 'domcontentloaded' });
+    const latest = await loadForm(otherTab.request, id);
+    const otherRevision = await reviseForm(otherTab.request, id, latest.draft_revision, 'Other staff edit', latest.draft_blocks);
+    releaseConflict();
+    await expect(page.getByText('Another staff member saved this form.')).toBeVisible();
+    const stale = await page.request.post(`/api/forms/${id}/publish`, { data: {
+      revision: latest.draft_revision, requestId: randomUUID(),
+    } });
+    expect(stale.status()).toBe(409);
+    await chooseSection(page, 'Form editor', 'Responses');
+    await expect(page.getByText('Publish this form to start collecting responses.')).toBeVisible();
+    await chooseSection(page, 'Responses', 'Form editor');
+    await expect(name).toHaveValue('My recovered staff edit');
+    await page.getByRole('button', { name: 'Keep my draft and retry' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Draft saved' })).toBeVisible();
+    const saved = await loadForm(page.request, id);
+    expect(saved.name).toBe('My recovered staff edit');
+    expect(saved.draft_revision).not.toBe(otherRevision);
+    await otherTab.close();
   });
-
-  const name = page.getByRole('textbox', { name: 'Name', exact: true });
-  await name.fill('Training survey first draft');
-  await expect.poll(() => shouldDelay, { timeout: 15_000 }).toBe(false);
-  await name.fill('Training survey latest draft');
-  await expect(page.getByRole('button', { name: 'Publish', exact: true })).toBeDisabled();
-  releaseFirst();
-  await expect(page.getByText('Simulated save failure.', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Retry save' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Draft saved' })).toBeVisible();
-  expect((await loadForm(page.request, id)).name).toBe('Training survey latest draft');
-
-  const otherTab = await context.newPage();
-  await otherTab.goto(`/files/forms/${id}`);
-  const latest = await loadForm(otherTab.request, id);
-  const otherRevision = await reviseForm(otherTab.request, id, latest.draft_revision, 'Other staff edit', latest.draft_blocks);
-  await name.fill('My recovered staff edit');
-  await expect(page.getByText('Another staff member saved this form.')).toBeVisible();
-  const stale = await page.request.post(`/api/forms/${id}/publish`, { data: {
-    revision: latest.draft_revision, requestId: randomUUID(),
-  } });
-  expect(stale.status()).toBe(409);
-  await chooseSection(page, 'Form editor', 'Responses');
-  await expect(page.getByText('Publish this form to start collecting responses.')).toBeVisible();
-  await chooseSection(page, 'Responses', 'Form editor');
-  await expect(name).toHaveValue('My recovered staff edit');
-  await page.getByRole('button', { name: 'Keep my draft and retry' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Draft saved' })).toBeVisible();
-  const saved = await loadForm(page.request, id);
-  expect(saved.name).toBe('My recovered staff edit');
-  expect(saved.draft_revision).not.toBe(otherRevision);
-  await otherTab.close();
 });
 
 test('unsigned requests cannot author forms or read private responses', async ({ request }) => {

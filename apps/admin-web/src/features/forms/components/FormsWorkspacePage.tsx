@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSelectedLayoutSegment } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, Copy, FileDown, Send, Trash2 } from 'lucide-react';
@@ -27,6 +27,19 @@ import { FormPreview, FormPropertiesEditor, FormQuestionsEditor } from './FormEd
 
 type FormAudience = 'student' | 'tutor';
 
+function publicationRequestId(formId: string, staffId: string, revision: string) {
+  const key = `files-form-publish:${staffId}:${formId}`;
+  const newId = crypto.randomUUID();
+  try {
+    const existing = sessionStorage.getItem(key)?.split(':');
+    if (existing?.[0] === revision && existing[1]) return existing[1];
+    sessionStorage.setItem(key, `${revision}:${newId}`);
+  } catch {
+    // The current editor can also keep the request ID in memory.
+  }
+  return newId;
+}
+
 function formUrl(audience: FormAudience, token: string) {
   const development = process.env.NODE_ENV === 'development';
   const baseUrl = audience === 'student'
@@ -42,6 +55,11 @@ export function FormsWorkspacePage({ id }: { id: string }) {
     queryFn: ({ signal }) => getWorkspaceForm(id, signal),
     retry: false,
   });
+  const { refetch } = detail;
+  useEffect(() => {
+    if (currentView === 'editor') void refetch({ cancelRefetch: false });
+  }, [currentView, refetch]);
+
   if (detail.isError) return <div className="space-y-2 p-4">
     <p role="alert">{detail.error.message}</p>
     <Button variant="outline" onClick={() => void detail.refetch()}>Retry</Button>
@@ -89,7 +107,11 @@ function FormWorkspace({ initial, view }: { initial: WorkspaceFormDetail; view: 
             aria-label={`Form section: ${label}`}>{label}<ChevronDown aria-hidden className="size-3.5" /></Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start">
-          <DropdownMenuItem onSelect={() => { if (view !== 'editor') { focusSection.current = 'editor'; router.push(workspaceFormHref(id)); } }}>Form editor</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => { if (view !== 'editor') {
+            setShowPublished(false);
+            focusSection.current = 'editor';
+            router.push(workspaceFormHref(id));
+          } }}>Form editor</DropdownMenuItem>
           <DropdownMenuItem onSelect={() => { if (view !== 'responses') { focusSection.current = 'responses'; router.push(workspaceFormResponsesHref(id)); } }}>Responses</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
@@ -101,7 +123,9 @@ function FormWorkspace({ initial, view }: { initial: WorkspaceFormDetail; view: 
     setActionError(null);
     try {
       if (shareToken.current?.versionId !== published.id) {
-        const { token } = await formRequest<{ token: string }>(`/api/forms/${id}/share-link`, { method: 'POST' });
+        const { token } = await formRequest<{ token: string }>(`/api/forms/${id}/share-link`, {
+          method: 'POST', body: JSON.stringify({ versionId: published.id }),
+        });
         shareToken.current = { versionId: published.id, token };
       }
       await copy(formUrl(audience, shareToken.current.token), `form-${id}-${audience}`);
@@ -117,16 +141,16 @@ function FormWorkspace({ initial, view }: { initial: WorkspaceFormDetail; view: 
     setConfirmation(null);
     const revision = draft.draft_revision;
     const request = publication.current?.revision === revision ? publication.current
-      : { revision, requestId: crypto.randomUUID() };
+      : { revision, requestId: publicationRequestId(id, initial.staffId, revision) };
     publication.current = request;
     try {
       const { version, token } = await publishWorkspaceForm(id, revision, request.requestId);
       shareToken.current = { versionId: version.id, token };
-      const form = { ...draft, draft_blocks: version.blocks, status: 'published', latest_published_version_id: version.id };
-      cache.setQueryData<WorkspaceFormDetail>([...filesWorkspaceKey, 'form-editor', id], (current) => current
-        ? { ...current, form, versions: [version, ...current.versions.filter((item) => item.id !== version.id)] }
-        : undefined);
-      adopt(form);
+      // Replaying a successful request returns that publication receipt. A
+      // newer staff draft or publication may already be the current state.
+      const current = await getWorkspaceForm(id);
+      cache.setQueryData([...filesWorkspaceKey, 'form-editor', id], current);
+      adopt(current.form);
       void cache.invalidateQueries({ queryKey: filesWorkspaceKey });
       void cache.invalidateQueries({ queryKey: formResponseKey(id) });
       setMode('view');

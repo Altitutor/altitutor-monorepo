@@ -2,6 +2,7 @@
 alter table public.forms
   add column folder_id uuid references public.notes_folders(id) on delete set null,
   add column move_revision bigint not null default 0,
+  add column collection_min_version integer not null default 1,
   add column draft_revision uuid not null default gen_random_uuid(),
   add column draft_name text,
   add column draft_purpose text,
@@ -44,9 +45,11 @@ execute function public.advance_workspace_move_revision();
 create function workspace_database_data.guard_form_folder_retirement()
 returns trigger language plpgsql security definer set search_path = '' as $$
 begin
-  if exists (select 1 from public.forms where folder_id = old.id) then
+  perform 1 from public.forms where folder_id = old.id for update;
+  if exists (select 1 from public.forms where folder_id = old.id and archived_at is null) then
     raise exception 'Folder contains forms' using errcode = '23514';
   end if;
+  update public.forms set folder_id = null where folder_id = old.id and archived_at is not null;
   if tg_op = 'DELETE' then return old; end if;
   return new;
 end;
@@ -215,6 +218,7 @@ begin
       draft_workflow_request_expiry_days = case when draft_name is null
         then workflow_request_expiry_days else draft_workflow_request_expiry_days end,
       workflow_key = null, workflow_request_expiry_days = null,
+      collection_min_version = (select coalesce(max(version_number), 0) + 1 from public.form_versions where form_id = p_id),
       archived_at = null, status = 'draft', draft_revision = gen_random_uuid(), updated_at = now(), updated_by = p_staff_id
     where id = p_id;
   end if;
@@ -223,3 +227,22 @@ end;
 $$;
 revoke all on function public.restore_workspace_form(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.restore_workspace_form(uuid, uuid) to service_role;
+
+-- Share links are issued only for the publication the staff member saw.
+create function public.issue_workspace_form_link(
+  p_id uuid, p_version_id uuid, p_token_hash text, p_staff_id uuid
+) returns void language plpgsql security invoker set search_path = '' as $$
+declare
+  form public.forms;
+begin
+  select * into form from public.forms where id = p_id and archived_at is null and status = 'published' for update;
+  if not found or form.latest_published_version_id is distinct from p_version_id then
+    raise exception 'The current publication has changed' using errcode = '40001';
+  end if;
+
+  insert into public.form_tokens (form_id, form_version_id, token_hash, access_type, submission_limit, created_by)
+  values (p_id, p_version_id, p_token_hash, form.access_type, form.submission_limit, p_staff_id);
+end;
+$$;
+revoke all on function public.issue_workspace_form_link(uuid, uuid, text, uuid) from public, anon, authenticated;
+grant execute on function public.issue_workspace_form_link(uuid, uuid, text, uuid) to service_role;
