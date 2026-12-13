@@ -1,5 +1,5 @@
 begin;
-select plan(20);
+select plan(23);
 
 insert into public.forms (id, name, draft_blocks)
 values ('61110000-0000-4000-8000-000000000001', 'Original form', '[]');
@@ -34,6 +34,17 @@ select is((select f.name from public.forms f join public.form_tokens t
   'Fictional workshop', 'the issued link, current version and live metadata agree');
 select is((select name from public.form_versions where form_id = '61110000-0000-4000-8000-000000000001'),
   'Fictional workshop', 'the published version carries the respondent-facing name');
+
+select lives_ok($$
+  select public.issue_workspace_form_link('61110000-0000-4000-8000-000000000001',
+    (select latest_published_version_id from public.forms where id = '61110000-0000-4000-8000-000000000001'),
+    'fictional-hash', null, true)
+$$, 'copying a current link can reuse its valid token');
+select throws_ok($$
+  select public.issue_workspace_form_link('61110000-0000-4000-8000-000000000001',
+    (select latest_published_version_id from public.forms where id = '61110000-0000-4000-8000-000000000001'),
+    'unknown-token', null, true)
+$$, 'PT409', 'The share link is no longer available', 'a supplied cache token cannot create a new link');
 
 update public.forms
 set draft_name = 'Next workshop', draft_revision = '61110000-0000-4000-8000-000000000004'
@@ -86,6 +97,26 @@ select throws_ok($$
   select form_id, form_version_id, id, '{}'::jsonb from public.form_tokens
   where form_id = '61110000-0000-4000-8000-000000000001'
 $$, 'PT409', 'This form is no longer accepting responses', 'an in-flight ordinary token submission cannot commit after archive');
+
+reset role;
+insert into public.forms (id, name, draft_revision)
+values ('61110000-0000-4000-8000-000000000010', 'Fictional large history',
+  '61110000-0000-4000-8000-000000000011');
+select public.publish_workspace_form('61110000-0000-4000-8000-000000000010',
+  '61110000-0000-4000-8000-000000000011', 'large-history-v1', null,
+  (select jsonb_agg(jsonb_build_object('id', n::text, 'type', 'short_text', 'title', n::text) order by n)
+    from generate_series(1,1001) as n)) -> 'version' ->> 'version_number';
+update public.forms set draft_revision = '61110000-0000-4000-8000-000000000012'
+where id = '61110000-0000-4000-8000-000000000010';
+select public.publish_workspace_form('61110000-0000-4000-8000-000000000010',
+  '61110000-0000-4000-8000-000000000012', 'large-history-v2', null, '[]') -> 'version' ->> 'version_number';
+update public.forms set draft_revision = '61110000-0000-4000-8000-000000000013'
+where id = '61110000-0000-4000-8000-000000000010';
+select isnt(
+  public.publish_workspace_form('61110000-0000-4000-8000-000000000010',
+    '61110000-0000-4000-8000-000000000013', 'large-history-v3', null,
+    '[{"id":"1001","type":"short_text","title":"Recovered wording"}]') #>> '{version,blocks,0,id}',
+  '1001', 'publication forks a revived question after the first thousand historical IDs');
 
 select * from finish();
 rollback;

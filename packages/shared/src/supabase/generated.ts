@@ -50927,6 +50927,7 @@ export type Database = {
       issue_workspace_form_link: {
         Args: {
           p_id: string
+          p_reuse?: boolean
           p_staff_id: string
           p_token_hash: string
           p_version_id: string

@@ -130,14 +130,17 @@ function FormWorkspace({ initial, view, refreshError, retryRefresh }: {
     if (!published) return;
     setActionError(null);
     try {
-      if (shareToken.current?.versionId !== published.id) {
-        const { token } = await formRequest<{ token: string }>(`/api/forms/${id}/share-link`, {
-          method: 'POST', body: JSON.stringify({ versionId: published.id }),
-        });
-        shareToken.current = { versionId: published.id, token };
-      }
-      await copy(formUrl(audience, shareToken.current.token), `form-${id}-${audience}`);
+      const cachedToken = shareToken.current?.versionId === published.id ? shareToken.current.token : undefined;
+      const { token } = await formRequest<{ token: string }>(`/api/forms/${id}/share-link`, {
+        method: 'POST', body: JSON.stringify({ versionId: published.id, token: cachedToken }),
+      });
+      shareToken.current = { versionId: published.id, token };
+      await copy(formUrl(audience, token), `form-${id}-${audience}`);
     } catch (error) {
+      if (error instanceof FormRequestError && error.status === 409) {
+        shareToken.current = null;
+        void cache.invalidateQueries({ queryKey: [...filesWorkspaceKey, 'form-editor', id], exact: true });
+      }
       setActionError(error instanceof Error ? error.message : 'Could not copy the form link.');
     }
   }
@@ -198,7 +201,7 @@ function FormWorkspace({ initial, view, refreshError, retryRefresh }: {
           setMode(value);
           setShowPublished(false);
         }} options={[{ value: 'view', label: 'View' }, { value: 'edit', label: 'Edit' }]} />
-        <Button size="sm" className="max-sm:h-11" disabled={publishing || archiving || status !== 'saved' || !!currentPublication}
+        <Button size="sm" className="max-sm:h-11" disabled={publishing || archiving || status !== 'saved' || (!!draft.latest_published_version_id && !published) || !!currentPublication}
           onClick={() => setConfirmation('publish')}><Send aria-hidden className="size-4" />{publishing ? 'Publishing…' : 'Publish'}</Button>
       </>}
       <PageActionsMenu label="Form actions">

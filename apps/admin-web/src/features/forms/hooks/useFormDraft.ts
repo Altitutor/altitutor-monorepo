@@ -77,6 +77,7 @@ export function useFormDraft(initial: AdminFormRow, staffId: string, onSaved: ()
     if (!staffDraft) return;
     if (!keepMine || staffDraft.archived_at) {
       adopt(staffDraft);
+      saveCallback.current();
       return;
     }
     const next = { ...staffDraft, ...editableFormDraft(latest.current) };
@@ -117,6 +118,7 @@ export function useFormDraft(initial: AdminFormRow, staffId: string, onSaved: ()
         if (reason instanceof FormRequestError && reason.status === 409 && reason.currentForm) {
           setStaffDraft(reason.currentForm);
           setStatus('conflict');
+          saveCallback.current();
         } else {
           if (reason instanceof FormRequestError && reason.status < 500) {
             attempt.current = undefined;

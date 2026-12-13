@@ -195,6 +195,8 @@ test.describe('narrow touch editor', () => {
     await otherTab.goto(`/files/forms/${id}`, { waitUntil: 'domcontentloaded' });
     const latest = await loadForm(otherTab.request, id);
     const otherRevision = await reviseForm(otherTab.request, id, latest.draft_revision, 'Other staff edit', latest.draft_blocks);
+    await otherTab.close();
+    await page.bringToFront();
     releaseConflict();
     await expect(page.getByText('Another staff member saved this form.')).toBeVisible();
     const stale = await page.request.post(`/api/forms/${id}/publish`, { data: {
@@ -210,7 +212,6 @@ test.describe('narrow touch editor', () => {
     const saved = await loadForm(page.request, id);
     expect(saved.name).toBe('My recovered staff edit');
     expect(saved.draft_revision).not.toBe(otherRevision);
-    await otherTab.close();
   });
 });
 

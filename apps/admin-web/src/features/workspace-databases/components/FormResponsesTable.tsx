@@ -2,8 +2,9 @@
 
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { X } from 'lucide-react';
 import {
-  Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
+  Button, Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle,
 } from '@altitutor/ui';
 import { useSupabasePrivateWorkspaceInvalidation } from '@/shared/hooks/useSupabaseRealtimeInvalidation';
 import {
@@ -98,24 +99,30 @@ export function FormResponsesTable({ formId }: { formId: string }) {
         )}
       </>}
       {selected && <Dialog open onOpenChange={(open) => { if (!open) setSelected(null); }}>
-        <DialogContent className="max-h-[85dvh] overflow-auto">
-          <DialogHeader>
+        <DialogContent mobilePresentation="bottom-sheet" hideCloseButton>
+          <DialogClose asChild>
+            <Button type="button" variant="ghost" size="icon" className="absolute right-2 top-2 size-11"
+              aria-label="Close response"><X aria-hidden /></Button>
+          </DialogClose>
+          <DialogHeader className="shrink-0 pr-12">
             <DialogTitle>Form response</DialogTitle>
             <DialogDescription>
               {dateTime(selected.submittedAt)}{record?.version != null && ` · Version ${record.version}`}
             </DialogDescription>
           </DialogHeader>
-          {detail.isError ? <div className="flex items-center gap-2">
-            <p role="alert" className="text-sm text-destructive">Could not load this response.</p>
-            <Button size="sm" variant="outline" onClick={() => void detail.refetch()}>Retry</Button>
-          </div> : record ? (
-            <dl className="space-y-3">
-              {Object.entries(record.labels).map(([id, label]) => <div key={id}>
-                <dt className="text-xs text-muted-foreground">{label}</dt>
-                <dd className="whitespace-pre-wrap break-words text-sm">{record.cells[id] || '—'}</dd>
-              </div>)}
-            </dl>
-          ) : <p className="text-sm text-muted-foreground">This response is unavailable.</p>}
+          <div className="min-h-0 overflow-y-auto">
+            {detail.isError ? <div className="flex items-center gap-2">
+              <p role="alert" className="text-sm text-destructive">Could not load this response.</p>
+              <Button size="sm" variant="outline" onClick={() => void detail.refetch()}>Retry</Button>
+            </div> : record ? (
+              <dl className="space-y-3">
+                {Object.entries(record.labels).map(([id, label]) => <div key={id}>
+                  <dt className="text-xs text-muted-foreground">{label}</dt>
+                  <dd className="whitespace-pre-wrap break-words text-sm">{record.cells[id] || '—'}</dd>
+                </div>)}
+              </dl>
+            ) : <p className="text-sm text-muted-foreground">This response is unavailable.</p>}
+          </div>
         </DialogContent>
       </Dialog>}
     </section>

@@ -86,6 +86,7 @@ declare
   draft public.forms;
   version public.form_versions;
   issued public.form_tokens;
+  publication_blocks jsonb;
 begin
   select * into draft from public.forms where id = p_id and archived_at is null for update;
   if not found then raise exception 'Form not found' using errcode = 'P0002'; end if;
@@ -122,12 +123,37 @@ begin
     end if;
   end if;
 
+  -- A recovered draft may reference an ID retired by an intervening
+  -- publication. Compare submitted IDs against the entire version history.
+  with incoming as (
+    select item, position from jsonb_array_elements(p_blocks) with ordinality as block(item, position)
+  ), retired as (
+    select historical_block.item ->> 'id' as id
+    from public.form_versions v
+    cross join lateral jsonb_array_elements(v.blocks) as historical_block(item)
+    join incoming on incoming.item ->> 'id' = historical_block.item ->> 'id'
+    where v.form_id = p_id and historical_block.item ->> 'type' in ('single_choice', 'multi_select', 'short_text', 'long_text', 'number')
+    except
+    select published_block.item ->> 'id'
+    from public.form_versions v
+    cross join lateral jsonb_array_elements(v.blocks) as published_block(item)
+    where v.id = draft.latest_published_version_id
+  )
+  select coalesce(jsonb_agg(
+    case when retired.id is not null and incoming.item ->> 'type' <> 'content'
+      then jsonb_set(incoming.item, '{id}', to_jsonb('question_' || gen_random_uuid()::text))
+      else incoming.item end
+    order by incoming.position
+  ), '[]'::jsonb)
+  into publication_blocks
+  from incoming left join retired on retired.id = incoming.item ->> 'id';
+
   insert into public.form_versions (
     form_id, version_number, blocks, thank_you_message, published_by,
     name, purpose, access_type, submission_limit, draft_revision
   ) values (
     p_id, (select coalesce(max(version_number), 0) + 1 from public.form_versions where form_id = p_id),
-    p_blocks, draft.draft_thank_you_message, p_staff_id,
+    publication_blocks, draft.draft_thank_you_message, p_staff_id,
     draft.name, draft.purpose, draft.access_type, draft.submission_limit, p_revision
   ) returning * into version;
 
@@ -140,7 +166,7 @@ begin
   set name = draft.name, purpose = draft.purpose, access_type = draft.access_type,
     submission_limit = draft.submission_limit, workflow_key = draft.workflow_key,
     workflow_request_expiry_days = draft.workflow_request_expiry_days,
-    draft_blocks = p_blocks, status = 'published', latest_published_version_id = version.id,
+    draft_blocks = publication_blocks, status = 'published', latest_published_version_id = version.id,
     updated_at = now(), updated_by = p_staff_id
   where id = p_id;
 
@@ -230,7 +256,7 @@ grant execute on function public.restore_workspace_form(uuid, uuid) to service_r
 
 -- Share links are issued only for the publication the staff member saw.
 create function public.issue_workspace_form_link(
-  p_id uuid, p_version_id uuid, p_token_hash text, p_staff_id uuid
+  p_id uuid, p_version_id uuid, p_token_hash text, p_staff_id uuid, p_reuse boolean default false
 ) returns void language plpgsql security invoker set search_path = '' as $$
 declare
   form public.forms;
@@ -240,12 +266,23 @@ begin
     raise exception 'The current publication has changed' using errcode = 'PT409';
   end if;
 
+  -- A repeated Copy link reuses its existing active token while still
+  -- validating the current publication under the same lock.
+  if p_reuse then
+    if exists (
+      select 1 from public.form_tokens
+      where token_hash = p_token_hash and form_id = p_id and form_version_id = p_version_id
+        and revoked_at is null and (expires_at is null or expires_at > now())
+    ) then return; end if;
+    raise exception 'The share link is no longer available' using errcode = 'PT409';
+  end if;
+
   insert into public.form_tokens (form_id, form_version_id, token_hash, access_type, submission_limit, created_by)
   values (p_id, p_version_id, p_token_hash, form.access_type, form.submission_limit, p_staff_id);
 end;
 $$;
-revoke all on function public.issue_workspace_form_link(uuid, uuid, text, uuid) from public, anon, authenticated;
-grant execute on function public.issue_workspace_form_link(uuid, uuid, text, uuid) to service_role;
+revoke all on function public.issue_workspace_form_link(uuid, uuid, text, uuid, boolean) from public, anon, authenticated;
+grant execute on function public.issue_workspace_form_link(uuid, uuid, text, uuid, boolean) to service_role;
 
 -- Ordinary token submissions and archive share the parent Form lock. The
 -- student exit completion transaction keeps its existing workflow lock order.
