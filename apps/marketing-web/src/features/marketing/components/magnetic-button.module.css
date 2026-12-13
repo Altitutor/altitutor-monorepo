@@ -66,3 +66,33 @@
     transform: none;
   }
 }
+
+/* Cards share the rising wash while their text and edges stay in place. */
+.washOnly {
+  composes: magnetic;
+}
+
+.magnetic.washOnly:hover,
+.magnetic.washOnly:active {
+  transform: none;
+}
+
+.magnetic.washOnly::before {
+  transition-duration: 200ms;
+}
+
+.magnetic.washOnly:focus-visible::before {
+  transition: none;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .magnetic.washOnly:hover:not(:focus-visible)::before {
+    transform: translateY(101%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .magnetic.washOnly::before {
+    transition: none;
+  }
+}

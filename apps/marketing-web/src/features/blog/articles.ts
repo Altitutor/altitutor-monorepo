@@ -20,7 +20,7 @@ const catalogue = defineArticles([
     slug: "sace-results-and-atar",
     title: "How to check your SACE results and ATAR",
     description:
-      "Find your South Australian Year 12 results, university aggregate and ATAR, then see what each result means with a worked example.",
+      "Check your 2026 SACE results and ATAR, understand your scaled scores and selection rank, and find SATAC’s official aggregate to ATAR conversion table.",
     category: "guide",
     conversionTarget: "contact-us",
     author: "Altitutor",

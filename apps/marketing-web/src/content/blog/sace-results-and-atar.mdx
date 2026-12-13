@@ -1,8 +1,10 @@
+import { DownloadResources } from "@/features/blog/download-resources";
+import { SaceResultsExplainer } from "@/features/blog/sace-results-explainer";
 import { SaceResultsWalkthrough } from "@/features/blog/sace-results-walkthrough";
 
 South Australia’s **2026 Year 12 SACE results and eligible ATARs are available from 8:30 am Adelaide time (ACDT) on Monday 14 December 2026**. You can get your subject grades, ATAR and university aggregate in SACE Students Online. [SACE Board release details](https://www.sace.sa.edu.au/studying/results/end-of-year) · [SATAC release dates](https://www.satac.edu.au/news-items/year-12-applications-for-tertiary-study-in-2027-2)
 
-## How to check your SACE results and ATAR
+## Where to check your results
 
 <SaceResultsWalkthrough />
 
@@ -12,28 +14,25 @@ In **SACE results**, you can also select a Stage 2 subject to see your grades fo
 
 ## What the results mean
 
-Meet Mia, a fictional Year 12 student. Here’s how she could read her English grade, her scaled scores and the two numbers on her Tertiary Entrance Statement.
+The same assessment results can lead to a letter grade, a scaled score, a university aggregate and an ATAR. Follow Mia, a fictional Year 12 student, through each one.
 
-### Subject grade
+<SaceResultsExplainer />
 
-Mia sees an **A in English** under **SACE results**. That’s her final letter grade for the subject. Completed Stage 2 subjects are graded on a scale from A+ to E−. Her **Record of Achievement** is the official transcript of the subjects and recognised learning that contributed to her SACE. [SACE Board results guide](https://www.sace.sa.edu.au/studying/results/end-of-year)
+## 2026 SACE aggregate to ATAR conversion table
 
-### Scaled score
+SATAC’s official table shows how each university aggregate maps to an ATAR for the 2026 SACE and NTCET cohort. Find your aggregate in the first column of a pair and read the ATAR beside it. The conversion can change each year. Your Tertiary Entrance Statement shows your official rank.
 
-Mia’s TES shows her English scaled score as **18.50 out of 20**. SATAC uses her underlying assessment results to calculate a scaled score it can compare with scores from other subjects. Another student with an A in English can have a different scaled score. A 20-credit subject is scored out of 20, and a 10-credit subject is scored out of 10. [SATAC scaling guide](https://www.satac.edu.au/scaling) · [SATAC ATAR guide](https://www.satac.edu.au/atar)
-
-### University aggregate
-
-Mia’s university aggregate is **76.30 out of 90**. SATAC combines scaled scores from her best permitted 90 Stage 2 credits. Think of it as a total made up of two parts. [SATAC university aggregate rules](https://www.satac.edu.au/atar)
-
-- **First 60 credits.** English (18.50), Mathematical Methods (18.00) and Chemistry (17.50) each contribute 20 credits. Together they add up to **54.00**.
-- **Final 30 credits.** Biology contributes 20 credits and its full score of **16.30**. Modern History contributes the remaining 10 credits, so half of its 12.00 scaled score counts, adding **6.00**.
-
-Add up the scores that count and you get **54.00 + 16.30 + 6.00 = 76.30**. Your own TES shows which results SATAC used. Some students have a 10-credit subject or approved Recognised Studies in their final 30 credits. [SATAC guide to calculating an aggregate](https://www.satac.edu.au/assets/files/fact-sheet/Calculating-a-university-aggregate.pdf)
-
-### ATAR
-
-Mia’s **76.30 aggregate** corresponds to an **ATAR of 90.00** in SATAC’s 2026 conversion table. An ATAR of 90.00 puts her roughly in the top 10% of her age group. The aggregate is the total of her contributing scaled scores. The ATAR describes where she ranks. The conversion can change each year, so use the ATAR on your own statement. [SATAC ATAR guide and year-specific conversion tables](https://www.satac.edu.au/atar)
+<DownloadResources
+  resources={[
+    {
+      title: "2026 SACE/NTCET university aggregate to ATAR conversion table",
+      publisher: "SATAC",
+      format: "PDF",
+      href: "https://www.satac.edu.au/assets/files/Statistics/ATAR/SACENTCET_UniversityAggregatetoATAR_2026-1.pdf",
+      sourceUrl: "https://www.satac.edu.au/atar",
+    },
+  ]}
+/>
 
 ## Frequently asked questions
 
@@ -51,4 +50,4 @@ Save your **Record of Achievement** when you need your SACE subject results and 
 
 ### Why does mySATAC show a different rank?
 
-The **Year 12 rank** displayed for a course preference in mySATAC can include adjustment factors that the course accepts. SATAC applies eligible points to your aggregate to calculate a selection rank for the course. Your ATAR on the TES stays the same. [SATAC student FAQs](https://www.satac.edu.au/school-student-faqs) · [SATAC adjustment factors](https://www.satac.edu.au/adjustment-factors)
+If you have a current undergraduate application, open your preferences in mySATAC and check the **Year 12 rank** for each course. It can vary by preference because courses apply different adjustment rules. [SATAC student FAQs](https://www.satac.edu.au/school-student-faqs) · [SATAC adjustment factors](https://www.satac.edu.au/adjustment-factors)
