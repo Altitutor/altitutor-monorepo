@@ -94,13 +94,13 @@ begin
   if found then
     select * into issued from public.form_tokens where id = version.publication_token_id and revoked_at is null;
     if issued.token_hash is distinct from p_token_hash then
-      raise exception 'This draft was already published' using errcode = '40001';
+      raise exception 'This draft was already published' using errcode = 'PT409';
     end if;
     return jsonb_build_object('version', to_jsonb(version), 'formToken', to_jsonb(issued) - 'token_hash');
   end if;
 
   if p_revision is distinct from draft.draft_revision then
-    raise exception 'The draft has changed' using errcode = '40001';
+    raise exception 'The draft has changed' using errcode = 'PT409';
   end if;
 
   if draft.draft_name is not null then
@@ -237,7 +237,7 @@ declare
 begin
   select * into form from public.forms where id = p_id and archived_at is null and status = 'published' for update;
   if not found or form.latest_published_version_id is distinct from p_version_id then
-    raise exception 'The current publication has changed' using errcode = '40001';
+    raise exception 'The current publication has changed' using errcode = 'PT409';
   end if;
 
   insert into public.form_tokens (form_id, form_version_id, token_hash, access_type, submission_limit, created_by)
@@ -246,3 +246,30 @@ end;
 $$;
 revoke all on function public.issue_workspace_form_link(uuid, uuid, text, uuid) from public, anon, authenticated;
 grant execute on function public.issue_workspace_form_link(uuid, uuid, text, uuid) to service_role;
+
+-- Ordinary token submissions and archive share the parent Form lock. The
+-- student exit completion transaction keeps its existing workflow lock order.
+create function workspace_database_data.guard_form_collection_response()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if exists (select 1 from public.student_exit_requests where form_token_id = new.form_token_id) then
+    return new;
+  end if;
+
+  perform 1 from public.forms f
+  join public.form_versions v on v.id = new.form_version_id and v.form_id = f.id
+  join public.form_tokens t on t.id = new.form_token_id and t.form_id = f.id and t.form_version_id = v.id
+  where f.id = new.form_id and f.archived_at is null and f.status = 'published'
+    and v.version_number >= f.collection_min_version and t.revoked_at is null
+    and (t.expires_at is null or t.expires_at > now())
+  for share of f;
+  if not found then raise exception 'This form is no longer accepting responses' using errcode = 'PT409'; end if;
+  return new;
+end;
+$$;
+revoke all on function workspace_database_data.guard_form_collection_response() from public, anon, authenticated;
+
+create trigger guard_form_collection_response
+before insert on public.form_responses
+for each row when (new.form_token_id is not null)
+execute function workspace_database_data.guard_form_collection_response();

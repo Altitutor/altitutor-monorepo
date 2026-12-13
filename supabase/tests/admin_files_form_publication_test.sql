@@ -1,5 +1,5 @@
 begin;
-select plan(19);
+select plan(20);
 
 insert into public.forms (id, name, draft_blocks)
 values ('61110000-0000-4000-8000-000000000001', 'Original form', '[]');
@@ -15,7 +15,7 @@ select function_privs_are('public', 'publish_workspace_form', array['uuid','uuid
 select throws_ok($$
   select public.publish_workspace_form('61110000-0000-4000-8000-000000000001',
     '61110000-0000-4000-8000-000000000003', 'fictional-hash', null, '[]')
-$$, '40001', 'The draft has changed', 'a stale revision cannot publish');
+$$, 'PT409', 'The draft has changed', 'a stale revision cannot publish');
 select lives_ok($$
   select public.publish_workspace_form('61110000-0000-4000-8000-000000000001',
     '61110000-0000-4000-8000-000000000002', 'fictional-hash', null, '[]')
@@ -60,7 +60,7 @@ select throws_ok($$
   select public.issue_workspace_form_link('61110000-0000-4000-8000-000000000001',
     (select latest_published_version_id from public.forms where id = '61110000-0000-4000-8000-000000000001'),
     'late-fictional-token', null)
-$$, '40001', 'The current publication has changed', 'a stale share request cannot issue a link after restoration');
+$$, 'PT409', 'The current publication has changed', 'a stale share request cannot issue a link after restoration');
 select is((select count(*) from public.form_tokens where token_hash = 'late-fictional-token'),
   0::bigint, 'the stale share cannot leave an active token behind');
 
@@ -69,13 +69,23 @@ select '61110000-0000-4000-8000-000000000005', 'Fictional retirement folder', id
 from public.staff where user_id = '00000000-0000-0000-0000-000000000001';
 update public.forms set folder_id = '61110000-0000-4000-8000-000000000005'
 where id = '61110000-0000-4000-8000-000000000001';
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
+set local role authenticated;
 select throws_ok($$
-  update public.notes_folders set deleted_at = now() where id = '61110000-0000-4000-8000-000000000005'
+  select public.retire_business_record('folder', '61110000-0000-4000-8000-000000000005')
 $$, '23514', 'Folder contains forms', 'a folder with an active form cannot retire');
+reset role;
 update public.forms set status = 'archived', archived_at = now() where id = '61110000-0000-4000-8000-000000000001';
-update public.notes_folders set deleted_at = now() where id = '61110000-0000-4000-8000-000000000005';
+set local role authenticated;
+select public.retire_business_record('folder', '61110000-0000-4000-8000-000000000005');
 select is((select folder_id from public.forms where id = '61110000-0000-4000-8000-000000000001'),
   null::uuid, 'retiring the folder keeps its archived form accessible at the root');
+
+select throws_ok($$
+  insert into public.form_responses (form_id, form_version_id, form_token_id, response_json)
+  select form_id, form_version_id, id, '{}'::jsonb from public.form_tokens
+  where form_id = '61110000-0000-4000-8000-000000000001'
+$$, 'PT409', 'This form is no longer accepting responses', 'an in-flight ordinary token submission cannot commit after archive');
 
 select * from finish();
 rollback;

@@ -20,7 +20,7 @@ import { useCopyToClipboard } from '@/shared/hooks';
 import { usePaneNavigation } from '@/shared/hooks/usePaneNavigation';
 import { usePanePageHeader } from '@/shared/hooks/usePanePageHeader';
 import {
-  archiveWorkspaceForm, formRequest, getWorkspaceForm, publishWorkspaceForm, type WorkspaceFormDetail,
+  archiveWorkspaceForm, FormRequestError, formRequest, getWorkspaceForm, publishWorkspaceForm, type WorkspaceFormDetail,
 } from '../api/workspace-form';
 import { useFormDraft } from '../hooks/useFormDraft';
 import { FormPreview, FormPropertiesEditor, FormQuestionsEditor } from './FormEditorFields';
@@ -60,15 +60,23 @@ export function FormsWorkspacePage({ id }: { id: string }) {
     if (currentView === 'editor') void refetch({ cancelRefetch: false });
   }, [currentView, refetch]);
 
+  const accessDenied = detail.error instanceof FormRequestError && [401, 403, 404].includes(detail.error.status);
+  if (detail.data && !accessDenied) return <FormWorkspace key={id + detail.data.staffId}
+    initial={detail.data} view={currentView} refreshError={detail.error?.message}
+    retryRefresh={() => void refetch()} />;
   if (detail.isError) return <div className="space-y-2 p-4">
     <p role="alert">{detail.error.message}</p>
-    <Button variant="outline" onClick={() => void detail.refetch()}>Retry</Button>
+    <Button variant="outline" onClick={() => void refetch()}>Retry</Button>
   </div>;
-  if (detail.data) return <FormWorkspace key={id + detail.data.staffId} initial={detail.data} view={currentView} />;
   return <p role="status" className="p-4 text-sm text-muted-foreground">Loading form…</p>;
 }
 
-function FormWorkspace({ initial, view }: { initial: WorkspaceFormDetail; view: 'editor' | 'responses' }) {
+function FormWorkspace({ initial, view, refreshError, retryRefresh }: {
+  initial: WorkspaceFormDetail;
+  view: 'editor' | 'responses';
+  refreshError?: string;
+  retryRefresh: () => void;
+}) {
   const cache = useQueryClient();
   const { router } = usePaneNavigation();
   const { copy } = useCopyToClipboard();
@@ -156,6 +164,9 @@ function FormWorkspace({ initial, view }: { initial: WorkspaceFormDetail; view: 
       setMode('view');
       setShowPublished(false);
     } catch (error) {
+      if (error instanceof FormRequestError && error.status === 409) {
+        void cache.invalidateQueries({ queryKey: [...filesWorkspaceKey, 'form-editor', id], exact: true });
+      }
       setActionError(error instanceof Error ? error.message : 'Could not publish the form.');
     } finally {
       setPublishing(false);
@@ -215,6 +226,10 @@ function FormWorkspace({ initial, view }: { initial: WorkspaceFormDetail; view: 
   return (
     <section className="flex h-full min-h-0 flex-col overflow-hidden" aria-label="Form workspace">
       {paneHeader}
+      {refreshError && <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2">
+        <p role="alert" className="text-sm text-destructive">{refreshError}</p>
+        <Button variant="outline" size="sm" onClick={retryRefresh}>Retry refresh</Button>
+      </div>}
       {view === 'responses' ? <FormResponsesTable formId={id} /> : (
         <div className="min-h-0 flex-1 overflow-auto">
           <div className="mx-auto max-w-4xl space-y-5 p-4 md:p-6">

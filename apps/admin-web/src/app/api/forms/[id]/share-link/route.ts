@@ -19,7 +19,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     p_token_hash: createHash('sha256').update(token).digest('base64url'),
     p_staff_id: access.staffId,
   });
-  if (error?.code === '40001') return NextResponse.json({ error: error.message }, { status: 409 });
+  if (error?.code === 'PT409') return NextResponse.json({ error: error.message }, { status: 409 });
   if (error) {
     return captureApiErrorResponse(error, '/api/forms/[id]/share-link',
       NextResponse.json({ error: 'Could not create the share link.' }, { status: 503 }));

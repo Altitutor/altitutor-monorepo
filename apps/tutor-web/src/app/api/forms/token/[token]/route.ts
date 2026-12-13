@@ -132,6 +132,9 @@ export async function POST(request: Request, props: { params: Promise<{ token: s
     .select('*')
     .single();
 
+  if (responseError?.code === 'PT409') {
+    return NextResponse.json({ error: 'This form is no longer accepting responses.' }, { status: 409 });
+  }
   if (responseError) return captureApiErrorResponse(responseError, "/api/forms/token/[token]", NextResponse.json({ error: responseError.message }, { status: 500 }));
 
   const normalized = normalizeFormAnswers(blocks, answers).map((answer) => ({

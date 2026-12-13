@@ -4,6 +4,13 @@ import { draftForm, formDraftPayload, openWorkspaceForm } from '@/features/forms
 
 type Params = { params: Promise<{ id: string }> };
 
+function acknowledgeDraft(form: Parameters<typeof draftForm>[0], expectedPublishedVersionId: string | null) {
+  if (form.latest_published_version_id !== expectedPublishedVersionId) {
+    return Response.json({ error: 'Another staff member published this form.', form: draftForm(form) }, { status: 409 });
+  }
+  return Response.json({ form: draftForm(form) });
+}
+
 export async function GET(_request: Request, { params }: Params) {
   const access = await openWorkspaceForm((await params).id);
   if ('response' in access) return access.response;
@@ -26,7 +33,7 @@ export async function PATCH(request: Request, { params }: Params) {
 
   const body = input.data;
   if (access.form.archived_at) return Response.json({ error: 'This form is archived.' }, { status: 409 });
-  if (access.form.draft_revision === body.revision) return Response.json({ form: draftForm(access.form) });
+  if (access.form.draft_revision === body.revision) return acknowledgeDraft(access.form, body.expectedPublishedVersionId);
   if (body.blocks.some((block) => block.type === 'content'
     && block.buttons?.some((button) => !isAllowedFormButtonHref(button.href)))) {
     return Response.json({ error: 'Use a valid link in each content button.' }, { status: 400 });
@@ -58,7 +65,7 @@ export async function PATCH(request: Request, { params }: Params) {
   const latest = await openWorkspaceForm(access.form.id);
   if ('response' in latest) return latest.response;
   if (!latest.form.archived_at && latest.form.draft_revision === body.revision) {
-    return Response.json({ form: draftForm(latest.form) });
+    return acknowledgeDraft(latest.form, body.expectedPublishedVersionId);
   }
   return Response.json({ error: 'Another staff member saved this form.', form: draftForm(latest.form) }, { status: 409 });
 }

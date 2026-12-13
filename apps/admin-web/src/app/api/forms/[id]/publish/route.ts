@@ -1,7 +1,7 @@
 import { createHash, createHmac } from 'node:crypto';
 import { z } from 'zod';
 import { captureApiError } from '@/lib/sentry/capture-api-error';
-import { forkChangedFormQuestions, validateFormDefinition, type FormBlock, type Json } from '@altitutor/shared';
+import { createId, forkChangedFormQuestions, isQuestionBlock, validateFormDefinition, type FormBlock, type Json } from '@altitutor/shared';
 import { openWorkspaceForm, workspaceFormBlocks } from '@/features/forms/server/workspace-form';
 
 const publication = z.object({
@@ -27,10 +27,19 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     if (errors.length) return Response.json({ error: errors.join(' ') }, { status: 400 });
 
     if (form.latest_published_version_id) {
-      const previous = await access.db.from('form_versions').select('blocks')
-        .eq('id', form.latest_published_version_id).single();
-      if (previous.error) return Response.json({ error: 'Could not verify the published version.' }, { status: 503 });
-      blocks = forkChangedFormQuestions(previous.data.blocks as unknown as FormBlock[], blocks).blocks;
+      const [previous, history] = await Promise.all([
+        access.db.from('form_versions').select('blocks').eq('id', form.latest_published_version_id).single(),
+        access.db.rpc('workspace_form_response_columns', { p_form_id: form.id }),
+      ]);
+      if (previous.error || history.error) {
+        return Response.json({ error: 'Could not verify the published version.' }, { status: 503 });
+      }
+      const published = previous.data.blocks as unknown as FormBlock[];
+      const currentIds = new Set(published.map((block) => block.id));
+      const retiredIds = new Set(history.data.filter(({ id }) => !currentIds.has(id)).map(({ id }) => id));
+      blocks = forkChangedFormQuestions(published, blocks).blocks.map((block) =>
+        isQuestionBlock(block) && retiredIds.has(block.id) ? { ...block, id: createId('question') } : block,
+      );
     }
   }
 
@@ -47,7 +56,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     p_blocks: blocks as unknown as Json,
   });
   if (error) {
-    if (error.code === '40001') return Response.json({ error: error.message }, { status: 409 });
+    if (error.code === 'PT409') return Response.json({ error: error.message }, { status: 409 });
     if (error.code === '23505') {
       return Response.json({ error: 'That workflow or publication is already in use.' }, { status: 409 });
     }
