@@ -88,6 +88,7 @@ export function FilesWorkspace({ folderId: listingFolderId = null, linkedFileId 
   const [dialog, setDialog] = useState<'document' | 'folder' | null>(null);
   const [nativeDraft, setNativeDraft] = useState<{ kind: NativeCreateKind; id: string; requestId: string } | null>(null);
   const [nativeName, setNativeName] = useState('');
+  const newFormDestination = useRef<string | null>(null);
   const [creatingNative, setCreatingNative] = useState(false);
   const [nativeError, setNativeError] = useState<string | null>(null);
   const [folderName, setFolderName] = useState('');
@@ -256,7 +257,13 @@ export function FilesWorkspace({ folderId: listingFolderId = null, linkedFileId 
               search={searchTerm} interactions={{ onOpen: open, onMove: move, drag }} ancestors={folderId ? new Set([folderId]) : undefined} />}
       </div>
       {nativeDraft && <Dialog open onOpenChange={(open) => { if (!open && !creatingNative) setNativeDraft(null); }}>
-        <DialogContent>
+        <DialogContent onCloseAutoFocus={(event) => {
+          const destination = newFormDestination.current;
+          if (!destination) return;
+          newFormDestination.current = null;
+          event.preventDefault();
+          router.push(destination);
+        }}>
           <DialogHeader>
             <DialogTitle>New {nativeLabel.toLowerCase()}</DialogTitle>
             <DialogDescription>Create a {nativeLabel.toLowerCase()} in this folder.</DialogDescription>
@@ -274,6 +281,10 @@ export function FilesWorkspace({ folderId: listingFolderId = null, linkedFileId 
                 await createWorkbook({ id: nativeDraft.id, title: name, folderId });
               } else {
                 await createWorkspaceForm({ id: nativeDraft.id, name, folderId });
+                newFormDestination.current = itemPresentation.form.href(nativeDraft.id);
+                setNativeDraft(null);
+                void cache.invalidateQueries({ queryKey: filesWorkspaceKey });
+                return;
               }
               await cache.invalidateQueries({ queryKey: filesWorkspaceKey });
               setNativeDraft(null);
