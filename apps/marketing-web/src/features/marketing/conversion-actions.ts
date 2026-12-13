@@ -2,7 +2,7 @@ import { PRODUCT_LINKS } from "@/lib/site";
 
 export type PrimaryAction = { href: string; label: string };
 
-// Add a reviewed destination here when its signup flow is available.
+// Add a reviewed destination here when it is available.
 // Article destination keys and validation are derived from this catalogue.
 export const conversionActions = {
   "trial-session": {
@@ -20,6 +20,14 @@ export const conversionActions = {
     heading: "Put your UCAT preparation into practice",
     description:
       "Create your Altitutor UCAT account and start practising for free.",
+  },
+  "contact-us": {
+    href: "/about/contact/",
+    label: "Contact us",
+    navigationLabel: "Contact us",
+    heading: "Questions about your results?",
+    description:
+      "If you want help understanding your results or talking through what to do next, we’re happy to help.",
   },
 } as const;
 
