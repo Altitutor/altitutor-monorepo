@@ -56,12 +56,11 @@
   margin-top: 24px;
 }
 .card {
-  composes: washOnly from "../marketing/components/magnetic-button.module.css";
+  composes: card from "../marketing/components/magnetic-button.module.css";
   display: block;
   height: 100%;
   padding: 30px;
   border: 1px solid #d5d2c9;
-  border-radius: 16px;
   background: #faf9f5;
 }
 .card h3 {
