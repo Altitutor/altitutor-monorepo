@@ -14,10 +14,10 @@ export function useMarkNotificationRead() {
     mutationFn: async ({ notificationId, runningGenerationId }: { notificationId: string; runningGenerationId?: string }) =>
       notificationsApi.markNotificationRead(notificationId, runningGenerationId),
     onError: () => toast({ title: 'Could not mark notification as read', description: 'Please try again.', variant: 'destructive' }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: notificationsKeys.notifications() });
-      queryClient.invalidateQueries({ queryKey: notificationsKeys.unreadCount() });
-    },
+    onSuccess: () => Promise.all([
+      queryClient.invalidateQueries({ queryKey: notificationsKeys.notifications() }),
+      queryClient.invalidateQueries({ queryKey: notificationsKeys.unreadCount() }),
+    ]),
   });
 }
 

@@ -82,7 +82,7 @@ test('desktop notification actions preserve layout, focus and the destination', 
 test.describe('narrow touch', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 
-  test('carries a local read into the persisted running notice while leaving completion unread', async ({ page, baseURL }) => {
+  test('recovers a failed generation read after a concurrent read and leaves completion unread', async ({ page, baseURL }) => {
     const database = ownedPdfDatabase('TUTOR', baseURL);
     const notificationId = randomUUID();
     const otherNotificationId = randomUUID();
@@ -116,11 +116,14 @@ test.describe('narrow touch', () => {
     expect(inboxWrites).toEqual([]);
 
     const endpoint = `/api/notifications/${notificationId}`;
+    const endpointPattern = `**${endpoint}`;
     let releaseHandoff: () => void = () => {};
+    let releaseRetry: () => void = () => {};
     const handoffGate = new Promise<void>((resolve) => { releaseHandoff = resolve; });
-    await page.route(`**${endpoint}`, async (route) => {
+    const retryGate = new Promise<void>((resolve) => { releaseRetry = resolve; });
+    await page.route(endpointPattern, async (route) => {
       await handoffGate;
-      await route.continue();
+      await route.fulfill({ status: 500, json: { error: 'Fictional handoff failure' } });
     });
     try {
       const staffInbox = { staff_id: '00000000-0000-0000-0000-000000000010', app_scope: 'staff_web' as const };
@@ -142,8 +145,27 @@ test.describe('narrow touch', () => {
       await expect(bell).toHaveAccessibleName('Notifications (1 unread)');
       await expect(row.getByRole('button', { name: 'Mark as read' })).toHaveCount(0);
       const unrelated = tray.locator('[data-notification-row]').filter({ hasText: 'Unrelated fictional notice' });
-      await expect(unrelated.getByRole('button', { name: 'Mark as read' })).toBeVisible();
+      await unrelated.getByRole('button', { name: 'Mark as read' }).tap();
+      await expect(unrelated.getByRole('button', { name: 'Mark as read' })).toHaveCount(0);
+      await expect(bell).toHaveAccessibleName('Notifications');
       releaseHandoff();
+      await expect(page.getByText('Could not mark notification as read')).toBeVisible();
+      await expect(row.getByRole('button', { name: 'Mark as read' })).toBeVisible();
+      await expect(bell).toHaveAccessibleName('Notifications (1 unread)');
+      await expect(unrelated.getByRole('button', { name: 'Mark as read' })).toHaveCount(0);
+      const { data: failedRead } = await database.from('notifications').select('id, read_at')
+        .in('id', [notificationId, otherNotificationId]).throwOnError();
+      expect(failedRead.find((notice) => notice.id === notificationId)?.read_at).toBeNull();
+      expect(failedRead.find((notice) => notice.id === otherNotificationId)?.read_at).toBeTruthy();
+
+      await page.unroute(endpointPattern);
+      await page.route(endpointPattern, async (route) => {
+        expect(route.request().postDataJSON()).toEqual({ runningGenerationId: runId });
+        const response = await route.fetch();
+        await retryGate;
+        await route.fulfill({ response });
+      });
+      await row.getByRole('button', { name: 'Mark as read' }).tap();
       await expect.poll(async () => {
         const { data } = await database.from('notifications').select('read_at').eq('id', notificationId).single().throwOnError();
         return data.read_at;
@@ -155,7 +177,7 @@ test.describe('narrow touch', () => {
         title: 'AI questions ready for review',
         read_at: null,
       }).eq('id', notificationId).throwOnError();
-      await unrelated.getByRole('button', { name: 'Mark as read' }).tap();
+      releaseRetry();
       await expect(bell).toHaveAccessibleName('Notifications (1 unread)');
       const completion = tray.locator('[data-notification-row]').filter({ hasText: 'AI questions ready for review' });
       await expect(completion.getByRole('button', { name: 'Mark as read' })).toBeVisible();
@@ -167,6 +189,7 @@ test.describe('narrow touch', () => {
       await expect(page).toHaveURL((url) => url.pathname === '/classes');
     } finally {
       releaseHandoff();
+      releaseRetry();
       await database.from('notifications').delete().in('id', [notificationId, otherNotificationId]).throwOnError();
     }
   });

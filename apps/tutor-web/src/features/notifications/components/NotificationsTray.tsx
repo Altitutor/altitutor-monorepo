@@ -68,7 +68,7 @@ export function NotificationsTray() {
   const readRunningGenerationId = optimistic?.readAt && !optimistic.error ? optimistic.runId ?? undefined : undefined
   const { data: notifications = [], isLoading } = useNotifications(Boolean(readRunningGenerationId))
   const { data: unreadCount = 0 } = useUnreadCount(readRunningGenerationId)
-  const { mutate: markNotificationRead } = useMarkNotificationRead()
+  const { mutate: markNotificationRead, mutateAsync: persistHandoffRead } = useMarkNotificationRead()
   const markAllReadMutation = useMarkNotificationsRead()
   const dismissMutation = useDismissNotifications()
   const dismissRunMutation = useDismissUcatGenerationRun()
@@ -130,7 +130,7 @@ export function NotificationsTray() {
   }, [notifications, optimistic])
 
   useEffect(() => {
-    if (!optimistic || !matching) return
+    if (!optimistic || !matching || attemptedHandoff.current === optimistic) return
 
     const finishHandoff = () => {
       if (readRunningGenerationId) {
@@ -141,16 +141,15 @@ export function NotificationsTray() {
     }
 
     if (readRunningGenerationId && matching.id && matching.notification_type === 'ucat.ai_generation.running' && !matching.read_at) {
-      if (attemptedHandoff.current === optimistic) return
       attemptedHandoff.current = optimistic
-      markNotificationRead({ notificationId: matching.id, runningGenerationId: readRunningGenerationId }, {
-        onError: finishHandoff,
-      })
+      // Use this request's promise so a read on another row cannot replace its cleanup.
+      void persistHandoffRead({ notificationId: matching.id, runningGenerationId: readRunningGenerationId })
+        .then(finishHandoff, finishHandoff)
       return
     }
 
     finishHandoff()
-  }, [markNotificationRead, matching, optimistic, queryClient, readRunningGenerationId])
+  }, [matching, optimistic, persistHandoffRead, queryClient, readRunningGenerationId])
 
   const displayNotifications = useMemo(() => {
     if (!optimistic) return notifications
@@ -189,8 +188,14 @@ export function NotificationsTray() {
 
   const handleMarkRead = (notification: Notification) => {
     if (notification.read_at || !notification.id) return
-    if (notification.id.startsWith('optimistic-ucat-generation:')) markLocalGenerationRead()
-    else markNotificationRead({ notificationId: notification.id })
+    if (notification.id.startsWith('optimistic-ucat-generation:')) {
+      markLocalGenerationRead()
+      return
+    }
+    const runningGenerationId = notification.notification_type === 'ucat.ai_generation.running'
+      ? parseUcatGenerationNotificationMetadata(notification.metadata)?.generationRunId
+      : undefined
+    markNotificationRead({ notificationId: notification.id, runningGenerationId })
   }
 
   return (
