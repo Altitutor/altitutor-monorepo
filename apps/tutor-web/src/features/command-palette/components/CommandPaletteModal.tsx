@@ -4,7 +4,6 @@ import { useEffect, useLayoutEffect, useRef, useState, type TouchEvent } from 'r
 import {
   Dialog,
   DialogContent,
-  DialogPortal,
   DialogTitle,
   lockOverlayPageScroll,
   overlayPinStyle,
@@ -31,23 +30,14 @@ export function CommandPaletteModal({ isOpen, onClose }: CommandPaletteModalProp
   const [isClassModalOpen, setIsClassModalOpen] = useState(false);
   const viewportRect = useVisualViewportRect(isOpen && !isDesktop);
 
-  function restoreFocus() {
-    if (document.activeElement === document.body) {
-      returnFocusRef.current?.focus({ preventScroll: true });
-    }
-    returnFocusRef.current = null;
-  }
-
   useLayoutEffect(() => {
     if (isOpen && !returnFocusRef.current) {
       const focused = document.activeElement;
       returnFocusRef.current = focused instanceof HTMLElement && focused !== document.body
         ? focused
         : document.getElementById('tutor-quick-navigator-trigger');
-    } else if (!isOpen && !isDesktop) {
-      restoreFocus();
     }
-  }, [isOpen, isDesktop]);
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -57,17 +47,11 @@ export function CommandPaletteModal({ isOpen, onClose }: CommandPaletteModalProp
       return;
     }
 
-    if (isDesktop) {
-      document.body.style.overflow = 'hidden';
-      return () => {
-        document.body.style.overflow = '';
-      };
-    }
-
-    return lockOverlayPageScroll();
+    if (!isDesktop) return lockOverlayPageScroll();
   }, [isOpen, isDesktop]);
 
   const handleTouchStart = (event: TouchEvent<HTMLDivElement>) => {
+    if (isDesktop) return;
     const touch = event.touches[0];
     if (!touch) return;
 
@@ -109,65 +93,42 @@ export function CommandPaletteModal({ isOpen, onClose }: CommandPaletteModalProp
 
   return (
     <>
-      {isOpen ? (
-        <div
-          className="fixed inset-0 z-[100] bg-black/60 md:hidden"
-          onClick={onClose}
-        />
-      ) : null}
-
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-hidden={!isOpen || isDesktop}
-        aria-label="Quick Navigator"
-        className={cn(
-          'fixed inset-0 z-[101] flex flex-col overflow-hidden border-0 bg-card pt-[env(safe-area-inset-top)] shadow-2xl ring-1 ring-black/10 transition-transform duration-300 ease-out overscroll-none dark:bg-brand-dark-card dark:ring-white/10 md:hidden',
-          dragStartYRef.current != null && 'transition-none',
-          isOpen ? 'translate-y-0' : 'pointer-events-none translate-y-full',
-        )}
-        style={overlayPinStyle({
-          viewport: isOpen ? viewportRect : null,
-          dragOffset: isOpen ? dragOffset : 0,
-        })}
-        onTouchStart={handleTouchStart}
-        onTouchMove={handleTouchMove}
-        onTouchEnd={handleTouchEnd}
-        onTouchCancel={handleTouchEnd}
-      >
-        <CommandPalette
-          isOpen={isOpen && !isDesktop}
-          onClose={onClose}
-          onEntitySelected={handleEntitySelected}
-        />
-      </div>
-
-      {isDesktop ? (
-        <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-          <DialogPortal>
-            <DialogContent
-              className={cn(
-                tutorDialogContentClass,
-                'z-[101] flex w-full max-w-[calc(100vw-2rem)] flex-col gap-0 overflow-hidden p-0 md:max-w-4xl md:h-[min(800px,calc(100dvh-2rem))] md:min-h-[min(800px,calc(100dvh-2rem))] md:max-h-[min(800px,calc(100dvh-2rem))] [&>button]:hidden',
-              )}
-              aria-describedby={undefined}
-              onOpenAutoFocus={(event) => event.preventDefault()}
-              onCloseAutoFocus={(event) => {
-                event.preventDefault();
-                restoreFocus();
-              }}
-              onEscapeKeyDown={(event) => event.preventDefault()}
-            >
-              <DialogTitle className="sr-only">Quick Navigator</DialogTitle>
-              <CommandPalette
-                isOpen={isOpen}
-                onClose={onClose}
-                onEntitySelected={handleEntitySelected}
-              />
-            </DialogContent>
-          </DialogPortal>
-        </Dialog>
-      ) : null}
+      <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
+        <DialogContent
+          mobilePresentation="bottom-sheet"
+          hideCloseButton
+          primaryShortcut={false}
+          overlayClassName="z-[100]"
+          className={cn(
+            tutorDialogContentClass,
+            'z-[101] gap-0 overflow-hidden p-0 max-md:inset-0 max-md:h-dvh max-md:max-h-none max-md:rounded-none max-md:pt-[env(safe-area-inset-top)]',
+            'md:max-w-[min(56rem,calc(100vw-2rem))] md:h-[min(800px,calc(100dvh-2rem))] md:max-h-[min(800px,calc(100dvh-2rem))]',
+          )}
+          style={isDesktop ? undefined : overlayPinStyle({ viewport: viewportRect, dragOffset })}
+          aria-describedby={undefined}
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            if (event.target instanceof HTMLElement) {
+              event.target.querySelector<HTMLInputElement>('[role="combobox"]')?.focus({ preventScroll: true });
+            }
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            if (document.activeElement === document.body) {
+              returnFocusRef.current?.focus({ preventScroll: true });
+            }
+            returnFocusRef.current = null;
+          }}
+          onEscapeKeyDown={(event) => event.preventDefault()}
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={handleTouchEnd}
+          onTouchCancel={handleTouchEnd}
+        >
+          <DialogTitle className="sr-only">Quick Navigator</DialogTitle>
+          <CommandPalette isOpen={isOpen} onClose={onClose} onEntitySelected={handleEntitySelected} />
+        </DialogContent>
+      </Dialog>
 
       {selectedClassId ? (
         <ViewClassModal

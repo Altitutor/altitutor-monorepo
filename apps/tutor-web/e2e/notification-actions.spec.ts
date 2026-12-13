@@ -82,6 +82,39 @@ test('desktop notification actions preserve layout, focus and the destination', 
 test.describe('narrow touch', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 
+  test('marks a local generation notice read in one tap without writing an inbox row', async ({ page }) => {
+    await signInForResource(page, '/classes', 'john.doe@altitutor.test');
+    const inboxWrites: string[] = [];
+    page.on('request', (request) => {
+      if (request.method() === 'PATCH' && new URL(request.url()).pathname.startsWith('/api/notifications')) {
+        inboxWrites.push(request.url());
+      }
+    });
+    await page.evaluate(() => window.dispatchEvent(
+      new CustomEvent('ucat-generation-starting', { detail: { totalStems: 3 } }),
+    ));
+
+    const bell = page.getByRole('button', { name: /^Notifications/ });
+    await expect(bell).toHaveAccessibleName('Notifications (1 unread)');
+    await bell.tap();
+    const tray = page.getByRole('dialog', { name: 'Notifications' });
+    const row = tray.locator('[data-notification-row]').filter({ hasText: 'AI generation in progress' });
+    await row.getByRole('button', { name: 'Mark as read' }).tap();
+    await expect(bell).toHaveAccessibleName('Notifications');
+    await expect(row).toBeVisible();
+    await expect(row.getByRole('button', { name: 'Mark as read' })).toHaveCount(0);
+
+    await page.evaluate(() => window.dispatchEvent(
+      new CustomEvent('ucat-generation-started', { detail: { runId: 'fictional-run' } }),
+    ));
+    await expect(bell).toHaveAccessibleName('Notifications');
+    await expect(row.getByRole('button', { name: 'Mark as read' })).toHaveCount(0);
+    await row.getByRole('button', { name: 'Dismiss' }).tap();
+    await expect(tray.getByText('No notifications')).toBeVisible();
+    await expect(page).toHaveURL((url) => url.pathname === '/classes');
+    expect(inboxWrites).toEqual([]);
+  });
+
   test('inline actions work on the first tap and retry a failed dismissal', async ({ page, inbox }) => {
     await signInForResource(page, '/classes', 'john.doe@altitutor.test');
     const bell = page.getByRole('button', { name: /^Notifications/ });

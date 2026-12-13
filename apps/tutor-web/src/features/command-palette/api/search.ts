@@ -9,10 +9,9 @@ import type { ResourceScope, TutorCommandPaletteEntityResult } from '../types';
 
 export async function searchCommandPaletteEntities(
   search: string,
-  types?: readonly string[],
 ): Promise<TutorCommandPaletteEntityResult[]> {
   const supabase = getSupabaseClient();
-  const entities = await searchTutorEntities(supabase, search, types);
+  const entities = await searchTutorEntities(supabase, search);
   const topics = await getTutorSearchPathTopics(supabase, entities);
 
   return entities.map((entity) => {

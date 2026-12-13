@@ -1,5 +1,5 @@
 import { expect, test as base } from '@playwright/test';
-import { resourcePdfTest, signInForResource, expectResourcePages, captureRuntimeErrors, expectResourcePageZoom } from '../../../scripts/e2e/resource-pdf';
+import { ownedPdfDatabase, resourcePdfTest, signInForResource, expectResourcePages, captureRuntimeErrors, expectResourcePageZoom } from '../../../scripts/e2e/resource-pdf';
 
 const test = resourcePdfTest('TUTOR');
 
@@ -63,6 +63,43 @@ subtopicTest('a tutor searches and browses to a resource file', async ({ page, r
   await fileResult.click();
   await expect(page).toHaveURL((url) => url.pathname === resourcePdf.href);
   await expectResourcePages(page.getByLabel(resourcePdf.filename, { exact: true }));
+});
+
+base('Quick Navigator keeps ranked topic selection and traps focus after a resize', async ({ page, baseURL }) => {
+  const database = ownedPdfDatabase('TUTOR', baseURL);
+  const topicId = '30000000-0000-0000-0000-000000000010';
+  const { data: topic } = await database.from('topics').select('name').eq('id', topicId).single().throwOnError();
+  await database.from('topics').update({ name: 'Topics' }).eq('id', topicId).throwOnError();
+  try {
+    await signInForResource(page, '/classes', 'john.doe@altitutor.test');
+    const trigger = page.getByRole('button', { name: 'Open quick navigator' });
+    await trigger.focus();
+    await trigger.press('Enter');
+    const navigator = page.getByRole('dialog', { name: 'Quick Navigator' });
+    const search = navigator.getByRole('combobox');
+    await expect(search).toBeFocused();
+    await expect(search).toHaveCSS('border-top-width', '0px');
+    await expect(search.locator('..')).not.toHaveCSS('box-shadow', 'none');
+    await search.fill('Topics');
+    await expect(navigator.getByRole('option', { name: 'Resources', exact: true })).toHaveCount(1);
+    await expect(navigator.getByRole('option', { selected: true })).toHaveText(/1\.1 Topics/);
+    await search.press('Enter');
+    await expect(navigator.getByRole('button', { name: /1\.1 Topics/ })).toHaveAttribute('aria-current', 'location');
+
+    await navigator.getByRole('button', { name: 'Search', exact: true }).click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    const done = navigator.getByRole('button', { name: 'Done', exact: true });
+    await expect(search).toBeFocused();
+    await search.press('Tab');
+    await expect(done).toBeFocused();
+    await done.press('Shift+Tab');
+    await expect(search).toBeFocused();
+    await search.press('Escape');
+    await expect(navigator).toBeHidden();
+    await expect(trigger).toBeFocused();
+  } finally {
+    await database.from('topics').update({ name: topic.name }).eq('id', topicId).throwOnError();
+  }
 });
 
 base.describe('Quick Navigator on narrow touch', () => {

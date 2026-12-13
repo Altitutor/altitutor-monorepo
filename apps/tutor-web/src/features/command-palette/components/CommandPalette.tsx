@@ -4,10 +4,9 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, ChevronRight, ExternalLink, Loader2, Search, type LucideIcon } from 'lucide-react';
 import { Button, Input } from '@altitutor/ui';
-import { focusCommandPaletteInput, type TutorSubjectSummary } from '@altitutor/shared';
+import type { TutorSubjectSummary } from '@altitutor/shared';
 import { getResourceTypeIcon } from '@/features/resources/lib/resource-type-icons';
 import { entityTypes } from '../config/commandPalette.config';
-import { getEffectiveEntityFilters } from '../utils/entitySearchTypes';
 import { getEntityDisplayText } from '../utils/entityFormatters';
 import { useCommandPaletteBrowse } from '../hooks/useCommandPaletteBrowse';
 import { useCommandPaletteSearch } from '../hooks/useCommandPaletteSearch';
@@ -15,7 +14,6 @@ import { useCommandPaletteFiltering } from '../hooks/useCommandPaletteFiltering'
 import { useCommandPalettePages } from '../hooks/useCommandPalettePages';
 import { frameLabel, getEntityScope, resourcesRoot, resourceScopeHref, type PaletteFrame } from '../model';
 import type { TutorCommandPaletteEntityResult } from '../types';
-import type { FilterType } from '../utils/filtering';
 import { PaletteItem } from './PaletteItem';
 
 const ENTITY_TYPE_MAPPING = {
@@ -25,8 +23,6 @@ const ENTITY_TYPE_MAPPING = {
   flashcards: 'flashcards',
   class: 'classes',
 } satisfies Record<TutorCommandPaletteEntityResult['type'], string>;
-
-const ALL_FILTERS: FilterType[] = ['page', 'subject', 'file', 'flashcards', 'class'];
 
 interface PaletteRow {
   id: string;
@@ -59,8 +55,6 @@ export function CommandPalette({ isOpen, onClose, onEntitySelected }: CommandPal
   const globalSearch = useCommandPaletteSearch({
     search,
     enabled: isOpen && !current,
-    selectedFilters: ALL_FILTERS,
-    allFilterTypes: ALL_FILTERS,
   });
   const browse = useCommandPaletteBrowse(current, search, isOpen);
   const activeSearch = current ? browse : globalSearch;
@@ -68,7 +62,6 @@ export function CommandPalette({ isOpen, onClose, onEntitySelected }: CommandPal
     pages: allPages,
     entityResults: globalSearch.results,
     searchQuery: search,
-    selectedFilters: getEffectiveEntityFilters(ALL_FILTERS, search),
     entityTypeMapping: ENTITY_TYPE_MAPPING,
     entityTypes,
   });
@@ -78,8 +71,6 @@ export function CommandPalette({ isOpen, onClose, onEntitySelected }: CommandPal
     setFrames([]);
     setSearch('');
     setSelected(0);
-    const isMobileSheet = window.matchMedia('(max-width: 767px)').matches;
-    focusCommandPaletteInput(inputRef.current, isMobileSheet ? { delaysMs: [350] } : undefined);
   }, [isOpen]);
 
   function enter(next: PaletteFrame[]) {
@@ -127,13 +118,15 @@ export function CommandPalette({ isOpen, onClose, onEntitySelected }: CommandPal
   if (!current) {
     for (const item of displayItems) {
       if (item.type === 'page' && item.id === 'resources') {
-        rows.unshift({
+        const entry = {
           id: item.id,
           title: item.title,
           icon: item.icon,
           opensScope: true,
           select: () => enter([resourcesRoot]),
-        });
+        };
+        if (query) rows.push(entry);
+        else rows.unshift(entry);
         continue;
       }
       rows.push(item.type === 'entity' ? entityRow(item.result) : {
@@ -171,6 +164,8 @@ export function CommandPalette({ isOpen, onClose, onEntitySelected }: CommandPal
       document.getElementById(`${listId}-${nextIndex}`)?.scrollIntoView?.({ block: 'nearest' });
     } else if (event.key === 'Enter') {
       event.preventDefault();
+      if (!current && globalSearch.isLoading && rows[activeIndex]?.id === 'resources'
+        && query.toLowerCase() !== resourcesRoot.label.toLowerCase()) return;
       rows[activeIndex]?.select();
     }
   }
@@ -221,7 +216,7 @@ export function CommandPalette({ isOpen, onClose, onEntitySelected }: CommandPal
               <ArrowLeft className="h-4 w-4" />
             </Button>
           )}
-          <label className="flex min-w-0 flex-1 items-center gap-2 px-2">
+          <label className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-ring">
             {!current && <Search aria-hidden className="size-5 shrink-0 text-muted-foreground" />}
             <Input
               ref={inputRef}

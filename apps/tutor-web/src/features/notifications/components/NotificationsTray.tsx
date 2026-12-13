@@ -26,6 +26,7 @@ type OptimisticGeneration = {
   totalStems: number
   error: string | null
   runId: string | null
+  readAt: string | null
 }
 
 function buildOptimisticNotification(optimistic: OptimisticGeneration): Notification {
@@ -50,7 +51,7 @@ function buildOptimisticNotification(optimistic: OptimisticGeneration): Notifica
       message: optimistic.error ?? undefined,
     },
     priority: 'normal',
-    read_at: null,
+    read_at: optimistic.readAt,
     resolved_at: null,
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
@@ -85,7 +86,7 @@ export function NotificationsTray() {
   useEffect(() => {
     const starting = (event: Event) => {
       const detail = (event as CustomEvent<{ totalStems?: number }>).detail
-      setOptimistic({ totalStems: detail?.totalStems ?? 0, error: null, runId: null })
+      setOptimistic({ totalStems: detail?.totalStems ?? 0, error: null, runId: null, readAt: null })
     }
     const started = (event: Event) => {
       const detail = (event as CustomEvent<{ runId?: string }>).detail
@@ -99,6 +100,7 @@ export function NotificationsTray() {
         totalStems: current?.totalStems ?? 0,
         error: detail?.message ?? 'Unable to start generation',
         runId: null,
+        readAt: null,
       }))
     }
     window.addEventListener('ucat-generation-starting', starting)
@@ -135,7 +137,12 @@ export function NotificationsTray() {
     return [optimisticNotification, ...withoutMatching]
   }, [notifications, optimistic])
 
-  const effectiveUnreadCount = unreadCount + (optimistic && !optimistic.error ? 1 : 0)
+  const effectiveUnreadCount = unreadCount + (optimistic && !optimistic.error && !optimistic.readAt ? 1 : 0)
+
+  const markLocalGenerationRead = () => {
+    const readAt = new Date().toISOString()
+    setOptimistic((current) => current && !current.readAt ? { ...current, readAt } : current)
+  }
 
   const handleDismiss = (notification: Notification) => {
     const notificationId = notification.id
@@ -154,11 +161,10 @@ export function NotificationsTray() {
     }
   }
 
-  const handleOpenNotification = (notification: Notification) => {
-    if (notification.id?.startsWith('optimistic-ucat-generation:')) return
-    if (!notification.read_at && notification.id) {
-      markReadMutation.mutate(notification.id)
-    }
+  const handleMarkRead = (notification: Notification) => {
+    if (notification.read_at || !notification.id) return
+    if (notification.id.startsWith('optimistic-ucat-generation:')) markLocalGenerationRead()
+    else markReadMutation.mutate(notification.id)
   }
 
   return (
@@ -189,11 +195,11 @@ export function NotificationsTray() {
             notification={notification}
             generationProgress={generationProgress}
             onDismiss={() => handleDismiss(notification)}
-            onMarkRead={notification.id && !notification.id.startsWith('optimistic-ucat-generation:')
-              ? () => handleOpenNotification(notification)
-              : undefined}
+            onMarkRead={notification.id ? () => handleMarkRead(notification) : undefined}
             onOpen={() => {
-              handleOpenNotification(notification)
+              if (!notification.id?.startsWith('optimistic-ucat-generation:')) {
+                handleMarkRead(notification)
+              }
               const metadata = parseUcatGenerationNotificationMetadata(notification.metadata)
               const isCompletedGeneration = notification.notification_type === 'ucat.ai_generation.completed'
                 || metadata?.status === 'completed'

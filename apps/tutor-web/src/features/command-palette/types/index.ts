@@ -1,5 +1,4 @@
 import type { TutorSearchEntity, TutorSubjectSummary } from '@altitutor/shared';
-import type { FilterType } from '../utils/filtering';
 
 export interface PaletteTopic {
   id: string;
@@ -15,10 +14,3 @@ export type TutorCommandPaletteEntityResult = TutorSearchEntity & {
   href: string;
   parents: ResourceScope[];
 };
-
-export interface UseCommandPaletteSearchOptions {
-  search: string;
-  enabled?: boolean;
-  selectedFilters: FilterType[];
-  allFilterTypes: FilterType[];
-}
