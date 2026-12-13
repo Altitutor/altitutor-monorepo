@@ -138,6 +138,7 @@ begin
     from public.form_versions v
     cross join lateral jsonb_array_elements(v.blocks) as published_block(item)
     where v.id = draft.latest_published_version_id
+      and published_block.item ->> 'type' in ('single_choice', 'multi_select', 'short_text', 'long_text', 'number')
   )
   select coalesce(jsonb_agg(
     case when retired.id is not null and incoming.item ->> 'type' <> 'content'

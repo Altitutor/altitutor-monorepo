@@ -109,14 +109,14 @@ select public.publish_workspace_form('61110000-0000-4000-8000-000000000010',
 update public.forms set draft_revision = '61110000-0000-4000-8000-000000000012'
 where id = '61110000-0000-4000-8000-000000000010';
 select public.publish_workspace_form('61110000-0000-4000-8000-000000000010',
-  '61110000-0000-4000-8000-000000000012', 'large-history-v2', null, '[]') -> 'version' ->> 'version_number';
+  '61110000-0000-4000-8000-000000000012', 'large-history-v2', null, '[{"id":"1001","type":"content"}]') -> 'version' ->> 'version_number';
 update public.forms set draft_revision = '61110000-0000-4000-8000-000000000013'
 where id = '61110000-0000-4000-8000-000000000010';
 select isnt(
   public.publish_workspace_form('61110000-0000-4000-8000-000000000010',
     '61110000-0000-4000-8000-000000000013', 'large-history-v3', null,
     '[{"id":"1001","type":"short_text","title":"Recovered wording"}]') #>> '{version,blocks,0,id}',
-  '1001', 'publication forks a revived question after the first thousand historical IDs');
+  '1001', 'publication forks a revived question beyond the first thousand IDs even when a content block reused the ID');
 
 select * from finish();
 rollback;

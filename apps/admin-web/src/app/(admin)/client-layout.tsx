@@ -812,7 +812,7 @@ function AdminLayoutContent({ children }: { children: React.ReactNode }) {
                       <div ref={setLeadingActionsTarget} className="empty:hidden" />
                       <Breadcrumb
                         items={breadcrumbs}
-                        className="mb-0 min-w-0 flex-1"
+                        className={cn("mb-0 min-w-0 flex-1", visibleEditor?.section && "basis-64")}
                         trailing={<div ref={setEditorStatusTarget} className="ml-1 shrink-0 empty:hidden" />}
                       />
                       <div

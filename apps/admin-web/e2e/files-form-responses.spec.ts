@@ -206,6 +206,8 @@ test.describe('narrow touch editor', () => {
     await chooseSection(page, 'Form editor', 'Responses');
     await expect(page.getByText('Publish this form to start collecting responses.')).toBeVisible();
     await chooseSection(page, 'Responses', 'Form editor');
+    const edit = page.getByRole('tab', { name: 'Edit', exact: true });
+    if (await edit.getAttribute('aria-selected') !== 'true') await edit.tap();
     await expect(name).toHaveValue('My recovered staff edit');
     await page.getByRole('button', { name: 'Keep my draft and retry' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Draft saved' })).toBeVisible();

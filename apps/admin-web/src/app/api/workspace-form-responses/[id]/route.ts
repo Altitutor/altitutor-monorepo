@@ -46,11 +46,23 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   if (before && beforeId) {
     responsesQuery.or(`submitted_at.lt.${before},and(submitted_at.eq.${before},id.lt.${beforeId})`);
   }
+  async function readColumns() {
+    const pageSize = 1000;
+    const columns: FormResponseTable['columns'] = [];
+    for (let offset = 0; ; offset += pageSize) {
+      const page = await db.rpc('workspace_form_response_columns', { p_form_id: id })
+        .range(offset, offset + pageSize - 1);
+      if (page.error) return null;
+      columns.push(...page.data);
+      if (page.data.length < pageSize) return columns;
+    }
+  }
+
   const [columns, responses] = await Promise.all([
-    db.rpc('workspace_form_response_columns', { p_form_id: id }),
+    readColumns(),
     responsesQuery.order('submitted_at', { ascending: false }).order('id', { ascending: false }).limit(formResponsesPageSize + 1),
   ]);
-  if (columns.error || responses.error) {
+  if (!columns || responses.error) {
     return Response.json({ error: 'Could not load form responses.' }, { status: 503 });
   }
 
@@ -59,7 +71,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     id: form.id,
     title: `${draftForm(form).name} responses`,
     published: !!form.latest_published_version_id,
-    columns: columns.data,
+    columns,
     rows: responses.data.slice(0, formResponsesPageSize).map(toResponseRow),
     nextCursor: last ? { id: last.id, submittedAt: last.submitted_at } : null,
   } satisfies FormResponseTable);
