@@ -747,9 +747,10 @@ function AdminLayoutContent({ children }: { children: React.ReactNode }) {
   const [editorStatusTarget, setEditorStatusTarget] = useState<HTMLDivElement | null>(null);
   const visibleEditor = editorTitle?.pathname === pathname ? editorTitle : null;
   const breadcrumbItems = useBreadcrumbs(visibleEditor?.folderId);
-  const breadcrumbs = visibleEditor
+  const titledBreadcrumbs = visibleEditor
     ? breadcrumbItems.map((item, index) => index === breadcrumbItems.length - 1 ? { ...item, label: visibleEditor.title } : item)
     : breadcrumbItems;
+  const breadcrumbs = visibleEditor?.section ? [...titledBreadcrumbs, visibleEditor.section] : titledBreadcrumbs;
   const panePageHeader = useMemo(() => ({ setTitle: setEditorTitle, status: editorStatusTarget }), [editorStatusTarget]);
   const [leadingActionsTarget, setLeadingActionsTarget] = useState<HTMLDivElement | null>(null);
   const [actionsTarget, setActionsTarget] = useState<HTMLDivElement | null>(

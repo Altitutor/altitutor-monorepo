@@ -1,7 +1,7 @@
 import { captureApiErrorResponse } from '@/lib/sentry/capture-api-error';
 import { createHash, randomBytes } from 'crypto';
 import { NextResponse } from 'next/server';
-import { requireAdminStaff } from '@/features/pay-tiers/server/requireAdminStaff';
+import { openWorkspaceForm } from '@/features/forms/server/workspace-form';
 
 function hashToken(token: string) {
   return createHash('sha256').update(token).digest('base64url');
@@ -9,8 +9,8 @@ function hashToken(token: string) {
 
 export async function POST(_request: Request, props: { params: Promise<{ id: string }> }) {
   const params = await props.params;
-  const auth = await requireAdminStaff();
-  if (!auth.ok) return auth.response;
+  const auth = await openWorkspaceForm(params.id);
+  if ('response' in auth) return auth.response;
 
   const { data: form, error } = await auth.admin
     .from('forms')

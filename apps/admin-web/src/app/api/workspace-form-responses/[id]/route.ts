@@ -1,6 +1,6 @@
 import type { QueryData } from '@supabase/supabase-js';
 import { z } from 'zod';
-import { requireDatabaseAccess } from '@/features/workspace-databases/server/access';
+import { draftForm, openWorkspaceForm } from '@/features/forms/server/workspace-form';
 import {
   formResponseQuestionLabels, formResponsesPageSize, formResponseValues, type FormResponseRow, type FormResponseTable,
 } from '@/features/workspace-databases/form-responses';
@@ -20,16 +20,9 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     return Response.json({ error: 'Invalid form or page.' }, { status: 400 });
   }
 
-  const access = await requireDatabaseAccess();
+  const access = await openWorkspaceForm(id);
   if ('response' in access) return access.response;
-  const { db } = access;
-  const { data: allowed, error: accessError } = await db.rpc('is_adminstaff_active');
-  if (accessError) return Response.json({ error: 'Could not check access.' }, { status: 503 });
-  if (!allowed) return Response.json({ error: 'AdminStaff access is required.' }, { status: 403 });
-
-  const form = await db.from('forms').select('id,name').eq('id', id).not('latest_published_version_id', 'is', null).maybeSingle();
-  if (form.error) return Response.json({ error: 'Could not open the form.' }, { status: 503 });
-  if (!form.data) return Response.json({ error: 'This published form is unavailable.' }, { status: 404 });
+  const { db, form } = access;
 
   const responsesQuery = db.from('form_responses').select(
     'id,submitted_at,response_json,form_versions(version_number,blocks),form_response_answers(question_id,question_label_snapshot,choice_value,choice_values,choice_label_snapshot)',
@@ -63,8 +56,9 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 
   const last = responses.data.length > formResponsesPageSize ? responses.data[formResponsesPageSize - 1] : null;
   return Response.json({
-    id: form.data.id,
-    title: `${form.data.name} responses`,
+    id: form.id,
+    title: `${draftForm(form).name} responses`,
+    published: !!form.latest_published_version_id,
     columns: columns.data,
     rows: responses.data.slice(0, formResponsesPageSize).map(toResponseRow),
     nextCursor: last ? { id: last.id, submittedAt: last.submitted_at } : null,

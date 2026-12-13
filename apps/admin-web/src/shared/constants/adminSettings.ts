@@ -14,7 +14,6 @@ import {
   FileStack,
   GraduationCap,
   TrendingUp,
-  ClipboardList,
   MessageSquare,
   Printer,
   Layers3,
@@ -251,12 +250,6 @@ export const settingsSections = [
           "Create and manage templates for issues, projects, tasks, and notes",
         href: "/settings/rich-text-templates",
         icon: FileStack,
-      },
-      {
-        title: "Forms",
-        description: "Create forms and publish respondent links",
-        href: "/settings/forms",
-        icon: ClipboardList,
       },
       {
         title: "Office print",

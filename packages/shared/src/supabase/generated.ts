@@ -5100,29 +5100,53 @@ export type Database = {
       }
       form_versions: {
         Row: {
+          access_type: Database["public"]["Enums"]["form_access_type"] | null
           blocks: Json
+          draft_revision: string | null
           form_id: string
           id: string
+          name: string | null
+          publication_token_id: string | null
           published_at: string
           published_by: string | null
+          purpose: string | null
+          submission_limit:
+            | Database["public"]["Enums"]["form_submission_limit"]
+            | null
           thank_you_message: string
           version_number: number
         }
         Insert: {
+          access_type?: Database["public"]["Enums"]["form_access_type"] | null
           blocks: Json
+          draft_revision?: string | null
           form_id: string
           id?: string
+          name?: string | null
+          publication_token_id?: string | null
           published_at?: string
           published_by?: string | null
+          purpose?: string | null
+          submission_limit?:
+            | Database["public"]["Enums"]["form_submission_limit"]
+            | null
           thank_you_message?: string
           version_number: number
         }
         Update: {
+          access_type?: Database["public"]["Enums"]["form_access_type"] | null
           blocks?: Json
+          draft_revision?: string | null
           form_id?: string
           id?: string
+          name?: string | null
+          publication_token_id?: string | null
           published_at?: string
           published_by?: string | null
+          purpose?: string | null
+          submission_limit?:
+            | Database["public"]["Enums"]["form_submission_limit"]
+            | null
           thank_you_message?: string
           version_number?: number
         }
@@ -5170,10 +5194,25 @@ export type Database = {
           archived_at: string | null
           created_at: string
           created_by: string | null
+          draft_access_type:
+            | Database["public"]["Enums"]["form_access_type"]
+            | null
           draft_blocks: Json
+          draft_name: string | null
+          draft_purpose: string | null
+          draft_revision: string
+          draft_submission_limit:
+            | Database["public"]["Enums"]["form_submission_limit"]
+            | null
           draft_thank_you_message: string
+          draft_workflow_key:
+            | Database["public"]["Enums"]["form_workflow_key"]
+            | null
+          draft_workflow_request_expiry_days: number | null
+          folder_id: string | null
           id: string
           latest_published_version_id: string | null
+          move_revision: number
           name: string
           purpose: string
           status: Database["public"]["Enums"]["form_status"]
@@ -5188,10 +5227,25 @@ export type Database = {
           archived_at?: string | null
           created_at?: string
           created_by?: string | null
+          draft_access_type?:
+            | Database["public"]["Enums"]["form_access_type"]
+            | null
           draft_blocks?: Json
+          draft_name?: string | null
+          draft_purpose?: string | null
+          draft_revision?: string
+          draft_submission_limit?:
+            | Database["public"]["Enums"]["form_submission_limit"]
+            | null
           draft_thank_you_message?: string
+          draft_workflow_key?:
+            | Database["public"]["Enums"]["form_workflow_key"]
+            | null
+          draft_workflow_request_expiry_days?: number | null
+          folder_id?: string | null
           id?: string
           latest_published_version_id?: string | null
+          move_revision?: number
           name: string
           purpose?: string
           status?: Database["public"]["Enums"]["form_status"]
@@ -5206,10 +5260,25 @@ export type Database = {
           archived_at?: string | null
           created_at?: string
           created_by?: string | null
+          draft_access_type?:
+            | Database["public"]["Enums"]["form_access_type"]
+            | null
           draft_blocks?: Json
+          draft_name?: string | null
+          draft_purpose?: string | null
+          draft_revision?: string
+          draft_submission_limit?:
+            | Database["public"]["Enums"]["form_submission_limit"]
+            | null
           draft_thank_you_message?: string
+          draft_workflow_key?:
+            | Database["public"]["Enums"]["form_workflow_key"]
+            | null
+          draft_workflow_request_expiry_days?: number | null
+          folder_id?: string | null
           id?: string
           latest_published_version_id?: string | null
+          move_revision?: number
           name?: string
           purpose?: string
           status?: Database["public"]["Enums"]["form_status"]
@@ -5246,6 +5315,20 @@ export type Database = {
             columns: ["created_by"]
             isOneToOne: false
             referencedRelation: "vtutor_profile"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "forms_folder_id_fkey"
+            columns: ["folder_id"]
+            isOneToOne: false
+            referencedRelation: "notes_folders"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "forms_folder_id_fkey"
+            columns: ["folder_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_documentation_folders"
             referencedColumns: ["id"]
           },
           {
@@ -51048,6 +51131,16 @@ export type Database = {
         }
         Returns: string
       }
+      publish_workspace_form: {
+        Args: {
+          p_blocks: Json
+          p_id: string
+          p_revision: string
+          p_staff_id: string
+          p_token_hash: string
+        }
+        Returns: Json
+      }
       publish_workspace_skill: {
         Args: {
           p_description: string
@@ -51478,6 +51571,10 @@ export type Database = {
       }
       restore_my_deleted_student: { Args: never; Returns: string }
       restore_student: { Args: { p_student_id: string }; Returns: string }
+      restore_workspace_form: {
+        Args: { p_id: string; p_staff_id: string }
+        Returns: undefined
+      }
       retire_business_record: {
         Args: { p_id: string; p_kind: string }
         Returns: undefined

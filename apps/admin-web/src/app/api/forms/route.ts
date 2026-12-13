@@ -1,23 +1,20 @@
 import { captureApiError } from '@/lib/sentry/capture-api-error';
 import { NextResponse } from 'next/server';
-import { requireAdminStaff } from '@/features/pay-tiers/server/requireAdminStaff';
-import {
-  createDefaultContentBlock,
-  type FormAccessType,
-  type FormSubmissionLimit,
-  type Json,
-  type Tables,
-} from '@altitutor/shared';
+import { createDefaultContentBlock, type Json, type Tables } from '@altitutor/shared';
+import { requireFilesWorkspace } from '@/features/files-workspace/server/access';
+import { z } from 'zod';
 
-function asJson(value: unknown): Json {
-  return value as Json;
-}
+const createFormInput = z.object({
+  id: z.uuid(),
+  name: z.string().trim().min(1).max(160),
+  folderId: z.uuid().nullable(),
+});
 
 export async function GET() {
-  const auth = await requireAdminStaff();
-  if (!auth.ok) return auth.response;
+  const auth = await requireFilesWorkspace();
+  if ('response' in auth) return auth.response;
 
-  const admin = auth.admin;
+  const admin = auth.db;
   const { data: forms, error } = await admin
     .from('forms')
     .select('*')
@@ -53,56 +50,31 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireAdminStaff();
-  if (!auth.ok) return auth.response;
+  const auth = await requireFilesWorkspace();
+  if ('response' in auth) return auth.response;
 
-  const body = await request.json().catch(() => ({})) as Record<string, unknown>;
-  const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim() : 'Untitled form';
-  const purpose = typeof body.purpose === 'string' && body.purpose.trim() ? body.purpose.trim() : 'other';
-  const accessType: FormAccessType = body.accessType === 'authenticated' ? 'authenticated' : 'public_link';
-  const submissionLimit: FormSubmissionLimit =
-    body.submissionLimit === 'one_per_token' ||
-    body.submissionLimit === 'one_per_authenticated_respondent' ||
-    body.submissionLimit === 'unlimited'
-      ? body.submissionLimit
-      : 'unlimited';
-  const workflowKey =
-    body.workflowKey === 'student_unenrolment' || body.workflowKey === 'student_discontinuation'
-      ? body.workflowKey
-      : null;
-  const workflowRequestExpiryDays =
-    body.workflowRequestExpiryDays === null
-      ? null
-      : Number.isInteger(body.workflowRequestExpiryDays) && Number(body.workflowRequestExpiryDays) > 0
-        ? Number(body.workflowRequestExpiryDays)
-        : null;
-  const draftBlocks = Array.isArray(body.blocks) ? body.blocks : [createDefaultContentBlock()];
-  const thankYouMessage =
-    typeof body.thankYouMessage === 'string' && body.thankYouMessage.trim()
-      ? body.thankYouMessage
-      : 'Thanks for your response.';
+  const parsed = createFormInput.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) return NextResponse.json({ error: 'Invalid form name or folder.' }, { status: 400 });
+  const { id, name, folderId } = parsed.data;
 
-  const { data, error } = await auth.admin
-    .from('forms')
-    .insert({
-      name,
-      purpose,
-      access_type: accessType,
-      submission_limit: submissionLimit,
-      workflow_key: workflowKey,
-      workflow_request_expiry_days: workflowKey ? workflowRequestExpiryDays : null,
-      draft_blocks: asJson(draftBlocks),
-      draft_thank_you_message: thankYouMessage,
-      created_by: auth.staffId,
-      updated_by: auth.staffId,
-    })
-    .select('*')
-    .single();
-
-  if (error) {
-    captureApiError(error, "/api/forms");
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  if (folderId) {
+    const folder = await auth.db.from('notes_folders').select('id').eq('id', folderId).is('deleted_at', null).maybeSingle();
+    if (folder.error) return NextResponse.json({ error: 'Could not verify the folder.' }, { status: 503 });
+    if (!folder.data) return NextResponse.json({ error: 'This folder is unavailable.' }, { status: 404 });
   }
 
-  return NextResponse.json({ form: data });
+  const { data, error } = await auth.admin.from('forms').insert({
+    id, name, folder_id: folderId, created_by: auth.staffId, updated_by: auth.staffId,
+    draft_blocks: [createDefaultContentBlock()] as unknown as Json,
+  }).select('id').single();
+  if (!error) return NextResponse.json({ form: data }, { status: 201 });
+  if (error.code === '23505') {
+    const existing = await auth.db.from('forms').select('id,created_by,folder_id').eq('id', id).maybeSingle();
+    if (existing.data?.created_by === auth.staffId && existing.data.folder_id === folderId) {
+      return NextResponse.json({ form: { id } });
+    }
+  }
+  if (error.code === '23514') return NextResponse.json({ error: 'This folder is unavailable.' }, { status: 409 });
+  captureApiError(error, '/api/forms');
+  return NextResponse.json({ error: 'Could not create the form.' }, { status: 503 });
 }

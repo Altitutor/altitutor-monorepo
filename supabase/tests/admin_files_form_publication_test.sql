@@ -1,0 +1,58 @@
+begin;
+select plan(14);
+
+insert into public.forms (id, name, draft_blocks)
+values ('61110000-0000-4000-8000-000000000001', 'Original form', '[]');
+update public.forms
+set draft_name = 'Fictional workshop', draft_purpose = 'other', draft_access_type = 'public_link',
+  draft_submission_limit = 'unlimited', draft_revision = '61110000-0000-4000-8000-000000000002'
+where id = '61110000-0000-4000-8000-000000000001';
+
+select is((select name from public.forms where id = '61110000-0000-4000-8000-000000000001'),
+  'Original form', 'saving a draft does not change live metadata');
+select function_privs_are('public', 'publish_workspace_form', array['uuid','uuid','text','uuid','jsonb'],
+  'authenticated', array[]::text[], 'the publication transaction is internal to the authorized route');
+select throws_ok($$
+  select public.publish_workspace_form('61110000-0000-4000-8000-000000000001',
+    '61110000-0000-4000-8000-000000000003', 'fictional-hash', null, '[]')
+$$, '40001', 'The draft has changed', 'a stale revision cannot publish');
+select lives_ok($$
+  select public.publish_workspace_form('61110000-0000-4000-8000-000000000001',
+    '61110000-0000-4000-8000-000000000002', 'fictional-hash', null, '[]')
+$$, 'a validated current revision publishes');
+select lives_ok($$
+  select public.publish_workspace_form('61110000-0000-4000-8000-000000000001',
+    '61110000-0000-4000-8000-000000000002', 'fictional-hash', null, '[]')
+$$, 'retrying the same publication returns the receipt');
+select is((select count(*) from public.form_versions where form_id = '61110000-0000-4000-8000-000000000001'),
+  1::bigint, 'the retry creates no duplicate versions');
+select is((select count(*) from public.form_tokens where form_id = '61110000-0000-4000-8000-000000000001'),
+  1::bigint, 'the retry creates no duplicate links');
+select is((select f.name from public.forms f join public.form_tokens t
+  on t.form_id = f.id and t.form_version_id = f.latest_published_version_id
+  where f.id = '61110000-0000-4000-8000-000000000001'),
+  'Fictional workshop', 'the issued link, current version and live metadata agree');
+select is((select name from public.form_versions where form_id = '61110000-0000-4000-8000-000000000001'),
+  'Fictional workshop', 'the published version carries the respondent-facing name');
+
+update public.forms
+set draft_name = 'Next workshop', draft_revision = '61110000-0000-4000-8000-000000000004'
+where id = '61110000-0000-4000-8000-000000000001';
+select throws_ok($$
+  select public.publish_workspace_form('61110000-0000-4000-8000-000000000001',
+    '61110000-0000-4000-8000-000000000004', 'fictional-hash', null, '[]')
+$$, '23505', null, 'a link failure aborts publication');
+select is((select count(*) from public.form_versions where form_id = '61110000-0000-4000-8000-000000000001'),
+  1::bigint, 'a rolled back link insertion leaves no orphan published version');
+select is((select name from public.forms where id = '61110000-0000-4000-8000-000000000001'),
+  'Fictional workshop', 'a rolled back publish leaves the prior live form intact');
+
+update public.forms set status = 'archived', archived_at = now() where id = '61110000-0000-4000-8000-000000000001';
+select public.restore_workspace_form('61110000-0000-4000-8000-000000000001', null);
+select is((select count(*) from public.form_tokens where form_id = '61110000-0000-4000-8000-000000000001' and revoked_at is null),
+  0::bigint, 'restoring the draft does not reactivate earlier links');
+select is((select status::text from public.forms where id = '61110000-0000-4000-8000-000000000001'),
+  'draft', 'restoring an archived form returns it to authoring');
+
+select * from finish();
+rollback;

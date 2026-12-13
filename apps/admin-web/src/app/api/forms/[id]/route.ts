@@ -1,174 +1,81 @@
 import { captureApiError } from '@/lib/sentry/capture-api-error';
-import { NextResponse } from 'next/server';
-import { requireAdminStaff } from '@/features/pay-tiers/server/requireAdminStaff';
-import {
-  forkChangedFormQuestions,
-  validateFormDefinition,
-  type FormBlock,
-  type Json,
-  type TablesUpdate,
-} from '@altitutor/shared';
+import { isAllowedFormButtonHref, type Json } from '@altitutor/shared';
+import { draftForm, formDraftPayload, openWorkspaceForm } from '@/features/forms/server/workspace-form';
 
-function asFormBlocks(value: unknown): FormBlock[] {
-  return Array.isArray(value) ? (value as FormBlock[]) : [];
+type Params = { params: Promise<{ id: string }> };
+
+export async function GET(_request: Request, { params }: Params) {
+  const access = await openWorkspaceForm((await params).id);
+  if ('response' in access) return access.response;
+
+  const { data: versions, error } = await access.db.from('form_versions').select('*')
+    .eq('form_id', access.form.id).order('version_number', { ascending: false });
+  if (error) return Response.json({ error: 'Could not load published versions.' }, { status: 503 });
+
+  return Response.json({ form: draftForm(access.form), versions, staffId: access.staffId });
 }
 
-function asJson(value: unknown): Json {
-  return value as Json;
-}
+export async function PATCH(request: Request, { params }: Params) {
+  const access = await openWorkspaceForm((await params).id);
+  if ('response' in access) return access.response;
 
-export async function GET(_request: Request, props: { params: Promise<{ id: string }> }) {
-  const params = await props.params;
-  const auth = await requireAdminStaff();
-  if (!auth.ok) return auth.response;
-
-  const admin = auth.admin;
-  const [{ data: form, error }, { data: versions }, { data: tokens }] = await Promise.all([
-    admin.from('forms').select('*').eq('id', params.id).single(),
-    admin.from('form_versions').select('*').eq('form_id', params.id).order('version_number', { ascending: false }),
-    admin.from('form_tokens').select('*').eq('form_id', params.id).order('created_at', { ascending: false }),
-  ]);
-
-  if (error) {
-    return NextResponse.json({ error: error.message }, { status: 404 });
+  const input = formDraftPayload.safeParse(await request.json().catch(() => null));
+  if (!input.success || input.data.revision === input.data.expectedRevision) {
+    return Response.json({ error: 'Invalid draft edit.' }, { status: 400 });
   }
 
-  return NextResponse.json({ form, versions: versions ?? [], tokens: tokens ?? [] });
-}
+  const body = input.data;
+  if (access.form.archived_at) return Response.json({ error: 'This form is archived.' }, { status: 409 });
+  if (access.form.draft_revision === body.revision) return Response.json({ form: draftForm(access.form) });
+  if (body.blocks.some((block) => block.type === 'content'
+    && block.buttons?.some((button) => !isAllowedFormButtonHref(button.href)))) {
+    return Response.json({ error: 'Use a valid link in each content button.' }, { status: 400 });
+  }
 
-export async function PATCH(request: Request, props: { params: Promise<{ id: string }> }) {
-  const params = await props.params;
-  const auth = await requireAdminStaff();
-  if (!auth.ok) return auth.response;
-
-  const body = await request.json().catch(() => ({})) as Record<string, unknown>;
-  const patch: TablesUpdate<'forms'> = {
-    updated_by: auth.staffId,
+  const save = access.admin.from('forms').update({
+    draft_name: body.name,
+    draft_purpose: body.purpose,
+    draft_workflow_key: body.workflowKey,
+    draft_workflow_request_expiry_days: body.workflowKey ? body.workflowRequestExpiryDays : null,
+    draft_access_type: body.accessType,
+    draft_submission_limit: body.submissionLimit,
+    draft_blocks: body.blocks as unknown as Json,
+    draft_thank_you_message: body.thankYouMessage,
+    draft_revision: body.revision,
+    updated_by: access.staffId,
     updated_at: new Date().toISOString(),
-  };
-
-  if (typeof body.name === 'string') patch.name = body.name.trim() || 'Untitled form';
-  if (typeof body.purpose === 'string') patch.purpose = body.purpose.trim() || 'other';
-  if (patch.purpose === 'subsidy_interview') {
-    const { data: current } = await auth.admin.from('forms').select('status').eq('id', params.id).maybeSingle();
-    if (current?.status === 'published') {
-      const { data: existing } = await auth.admin
-        .from('forms')
-        .select('id')
-        .eq('purpose', 'subsidy_interview')
-        .eq('status', 'published')
-        .is('archived_at', null)
-        .neq('id', params.id)
-        .limit(1);
-      if (existing?.length) {
-        return NextResponse.json(
-          { error: 'Another published form is already assigned to subsidy interviews.' },
-          { status: 409 },
-        );
-      }
-    }
-  }
-  if (body.workflowKey === 'student_unenrolment' || body.workflowKey === 'student_discontinuation') {
-    patch.workflow_key = body.workflowKey;
-  } else if (body.workflowKey === null) {
-    patch.workflow_key = null;
-  }
-  if (body.workflowRequestExpiryDays === null) {
-    patch.workflow_request_expiry_days = null;
-  } else if (Number.isInteger(body.workflowRequestExpiryDays) && Number(body.workflowRequestExpiryDays) > 0) {
-    patch.workflow_request_expiry_days = Number(body.workflowRequestExpiryDays);
-  }
-  if (body.accessType === 'public_link' || body.accessType === 'authenticated') patch.access_type = body.accessType;
-  if (
-    body.submissionLimit === 'one_per_token' ||
-    body.submissionLimit === 'one_per_authenticated_respondent' ||
-    body.submissionLimit === 'unlimited'
-  ) {
-    patch.submission_limit = body.submissionLimit;
-  }
-  let forkedQuestionIds: string[] = [];
-  if (Array.isArray(body.blocks)) {
-    let blocks = asFormBlocks(body.blocks);
-    const errors = validateFormDefinition({
-      blocks,
-      thankYouMessage: typeof body.thankYouMessage === 'string' ? body.thankYouMessage : 'Thanks for your response.',
-    });
-    if (errors.some((message) => message.includes('button link'))) {
-      return NextResponse.json({ error: errors.join(' ') }, { status: 400 });
-    }
-    const { data: form } = await auth.admin
-      .from('forms')
-      .select('latest_published_version_id')
-      .eq('id', params.id)
-      .maybeSingle();
-    if (form?.latest_published_version_id) {
-      const { data: latestVersion } = await auth.admin
-        .from('form_versions')
-        .select('blocks')
-        .eq('id', form.latest_published_version_id)
-        .maybeSingle();
-      if (latestVersion) {
-        const forked = forkChangedFormQuestions(asFormBlocks(latestVersion.blocks), blocks);
-        blocks = forked.blocks;
-        forkedQuestionIds = forked.changedQuestionIds;
-      }
-    }
-    patch.draft_blocks = asJson(blocks);
-  }
-  if (typeof body.thankYouMessage === 'string') patch.draft_thank_you_message = body.thankYouMessage;
-
-  const { data, error } = await auth.admin
-    .from('forms')
-    .update(patch)
-    .eq('id', params.id)
-    .select('*')
-    .single();
+  }).eq('id', access.form.id).eq('draft_revision', body.expectedRevision).is('archived_at', null);
+  const { data, error } = await (body.expectedPublishedVersionId
+    ? save.eq('latest_published_version_id', body.expectedPublishedVersionId)
+    : save.is('latest_published_version_id', null)).select('*').maybeSingle();
 
   if (error) {
-    captureApiError(error, "/api/forms/[id]");
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    captureApiError(error, '/api/forms/[id]');
+    return Response.json({ error: 'Could not save the draft.' }, { status: 503 });
   }
+  if (data) return Response.json({ form: draftForm(data) });
 
-  return NextResponse.json({ form: data, forkedQuestionIds });
+  const latest = await openWorkspaceForm(access.form.id);
+  if ('response' in latest) return latest.response;
+  if (!latest.form.archived_at && latest.form.draft_revision === body.revision) {
+    return Response.json({ form: draftForm(latest.form) });
+  }
+  return Response.json({ error: 'Another staff member saved this form.', form: draftForm(latest.form) }, { status: 409 });
 }
 
-export async function DELETE(_request: Request, props: { params: Promise<{ id: string }> }) {
-  const params = await props.params;
-  const auth = await requireAdminStaff();
-  if (!auth.ok) return auth.response;
-
+export async function DELETE(_request: Request, { params }: Params) {
+  const access = await openWorkspaceForm((await params).id);
+  if ('response' in access) return access.response;
   const now = new Date().toISOString();
-  const [{ data: form, error }, { error: revokeError }] = await Promise.all([
-    auth.admin
-      .from('forms')
-      .update({
-        status: 'archived',
-        archived_at: now,
-        updated_by: auth.staffId,
-        updated_at: now,
-      })
-      .eq('id', params.id)
-      .is('archived_at', null)
-      .select('*')
-      .maybeSingle(),
-    auth.admin
-      .from('form_tokens')
-      .update({ revoked_at: now })
-      .eq('form_id', params.id)
-      .is('revoked_at', null),
-  ]);
-
+  const { error } = await access.admin.from('forms').update({
+    status: 'archived',
+    archived_at: now,
+    updated_by: access.staffId,
+    updated_at: now,
+  }).eq('id', access.form.id).is('archived_at', null);
   if (error) {
-    captureApiError(error, "/api/forms/[id]");
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    captureApiError(error, '/api/forms/[id]');
+    return Response.json({ error: 'Could not archive the form.' }, { status: 503 });
   }
-  if (revokeError) {
-    captureApiError(revokeError, "/api/forms/[id]");
-    return NextResponse.json({ error: revokeError.message }, { status: 500 });
-  }
-  if (!form) {
-    return NextResponse.json({ error: 'Form not found' }, { status: 404 });
-  }
-
-  return NextResponse.json({ form });
+  return Response.json({ id: access.form.id });
 }

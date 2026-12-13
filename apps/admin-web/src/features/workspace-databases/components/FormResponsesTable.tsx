@@ -1,15 +1,10 @@
 'use client';
 
 import { useState } from 'react';
-import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowUpRight } from 'lucide-react';
 import {
   Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
-  DropdownMenuItem,
 } from '@altitutor/ui';
-import { PageActionsMenu } from '@/shared/components/PageActionsMenu';
-import { usePanePageHeader } from '@/shared/hooks/usePanePageHeader';
 import { useSupabasePrivateWorkspaceInvalidation } from '@/shared/hooks/useSupabaseRealtimeInvalidation';
 import {
   formResponseChannel, formResponseKey, formResponsesPageSize,
@@ -48,23 +43,11 @@ export function FormResponsesTable({ formId }: { formId: string }) {
       return response.json();
     },
   });
-  useSupabasePrivateWorkspaceInvalidation(formResponseChannel(formId.toLowerCase()), formResponseKey(formId), !!table || !!selected);
-  const paneHeader = usePanePageHeader({
-    title: table?.title,
-    status: table ? <span className="text-xs text-muted-foreground">Read only</span> : null,
-    actions: table ? (
-      <PageActionsMenu label="Form responses actions">
-        <DropdownMenuItem asChild>
-          <Link href="/settings/forms"><ArrowUpRight className="size-4" /> Forms settings</Link>
-        </DropdownMenuItem>
-      </PageActionsMenu>
-    ) : null,
-  });
+  useSupabasePrivateWorkspaceInvalidation(formResponseChannel(formId.toLowerCase()), formResponseKey(formId), table?.published === true);
   const record = detail.data;
 
   return (
     <section className="flex h-full min-h-0 flex-col overflow-hidden" aria-label="Form responses">
-      {paneHeader}
       {query.isPending && <p role="status" className="p-4 text-sm text-muted-foreground">Loading form responses…</p>}
       {query.isError && <div className="flex items-center gap-3 p-4"><p role="alert" className="text-sm text-destructive">Could not load form responses.</p>
         <Button variant="outline" size="sm" onClick={() => void query.refetch()}>Retry</Button></div>}
@@ -102,7 +85,7 @@ export function FormResponsesTable({ formId }: { formId: string }) {
               })}
             </tbody>
           </table>
-          {!table.rows.length && <p className="p-4 text-sm text-muted-foreground">No form responses on this page.</p>}
+          {!table.rows.length && <p className="p-4 text-sm text-muted-foreground">{table.published ? 'No form responses on this page.' : 'Publish this form to start collecting responses.'}</p>}
         </div>
         {(offset > 0 || table.nextCursor) && (
           <div className="flex items-center justify-end gap-2 border-t px-4 py-2">

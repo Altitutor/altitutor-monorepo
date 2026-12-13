@@ -10,6 +10,7 @@ import {
 } from '@altitutor/ui';
 import { useFolders } from '@/features/notes/api/queries';
 import { useCreateFolder } from '@/features/notes/hooks/useNoteMutations';
+import { createWorkspaceForm } from '@/features/forms/api/workspace-form';
 import { createDatabase } from '@/features/workspace-databases/api';
 import { createWorkbook } from '@/features/spreadsheets/api';
 import { AdminPageActions } from '@/shared/components/AdminPageActions';
@@ -23,7 +24,7 @@ import { useSupabaseRealtimeInvalidation } from '@/shared/hooks/useSupabaseRealt
 import { listWorkspaceFilterTopics, uploadWorkspaceFile, workspacePageSize, type WorkspaceItem } from '../api/files';
 import {
   anyLinkedTopic, defaultWorkspaceProperties, defaultWorkspaceSort, noLinkedTopics, readWorkspaceFilters,
-  workspaceGroup, workspaceGroupOptions, workspaceProperties, workspaceSortField, type WorkspaceGroup,
+  normalizeWorkspaceFilters, workspaceGroup, workspaceGroupOptions, workspaceProperties, workspaceSortField, type WorkspaceGroup,
 } from '../catalog';
 import { filesWorkspaceKey, workspaceFolderHref } from '../constants';
 import { useWorkspaceDrag } from '../hooks/useWorkspaceDrag';
@@ -32,7 +33,7 @@ import { FileWorkspaceDetail, useWorkspaceFile } from './FileWorkspaceDetail';
 import { itemPresentation } from './WorkspaceItemRow';
 import { WorkspaceRows, type WorkspaceLayout } from './WorkspaceRows';
 
-const nativeCreateKinds = ['database', 'workbook'] as const;
+const nativeCreateKinds = ['database', 'workbook', 'form'] as const;
 type NativeCreateKind = typeof nativeCreateKinds[number];
 const noFolders = [] as const;
 const dropHighlight = 'data-[drop-active=true]:bg-muted data-[drop-active=true]:ring-2 data-[drop-active=true]:ring-inset data-[drop-active=true]:ring-primary/60';
@@ -97,7 +98,7 @@ export function FilesWorkspace({ folderId: listingFolderId = null, linkedFileId 
   const [trashParam, setTrash] = useUrlQueryParam('trash');
   const [sort, setSort] = useState(defaultWorkspaceSort);
   const [group, setGroup] = useState<WorkspaceGroup | null>(null);
-  const [filters, setFilters] = useState<Record<string, unknown[]>>({});
+  const [filters, setFilters] = useState<Record<string, unknown[]>>(() => ({ kind: searchParams.get('kind') === 'form' ? ['form'] : [] }));
   const [visible, setVisible] = useState(defaultWorkspaceProperties);
   const topicOptions = useQuery({
     queryKey: ['topics', 'files-workspace-filter'],
@@ -201,7 +202,7 @@ export function FilesWorkspace({ folderId: listingFolderId = null, linkedFileId 
               setLayout(settings.layout === 'grid' ? 'grid' : 'list');
               setSort({ field: workspaceSortField(settings.sortBy), direction: settings.sortDirection });
               setGroup(workspaceGroup(settings.groupBy));
-              setFilters(settings.filters);
+              setFilters(normalizeWorkspaceFilters(settings.filters));
               setVisible(settings.visibleColumns.filter((key) => workspaceProperties.some((property) => property.key === key)));
             },
           }}
@@ -269,8 +270,10 @@ export function FilesWorkspace({ folderId: listingFolderId = null, linkedFileId 
               const name = nativeName.trim();
               if (nativeDraft.kind === 'database') {
                 await createDatabase({ id: nativeDraft.id, requestId: nativeDraft.requestId, name, folderId });
-              } else {
+              } else if (nativeDraft.kind === 'workbook') {
                 await createWorkbook({ id: nativeDraft.id, title: name, folderId });
+              } else {
+                await createWorkspaceForm({ id: nativeDraft.id, name, folderId });
               }
               await cache.invalidateQueries({ queryKey: filesWorkspaceKey });
               setNativeDraft(null);
