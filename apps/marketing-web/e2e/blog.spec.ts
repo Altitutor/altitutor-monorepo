@@ -70,3 +70,56 @@ test("blog attribution survives navigation to UCAT", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   expect(await firstTouch()).toEqual(original);
 });
+
+test("published SACE guide is discoverable and links students to help @compat", async ({
+  page,
+  request,
+}) => {
+  const path = "/blog/sace-results-and-atar/";
+  const title = "How to check your SACE results and ATAR";
+
+  await page.goto("/blog/");
+  await page.getByRole("link", { name: title }).click();
+  await expect(page).toHaveURL(new RegExp(path + "$"));
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
+    "href",
+    "https://altitutor.com" + path,
+  );
+
+  // Direct loads hydrate the article's server-rendered markup.
+  const errors: Error[] = [];
+  page.on("pageerror", (error) => errors.push(error));
+  await page.reload();
+
+  const guide = page.locator("article");
+  const walkthrough = guide.locator("figure");
+  await expect(walkthrough.getByRole("listitem")).toHaveCount(3);
+  await expect(
+    walkthrough.getByRole("link", { name: "Students Online", exact: true }),
+  ).toHaveAttribute(
+    "href",
+    "https://apps.sace.sa.edu.au/students-online/login.do",
+  );
+  await expect(walkthrough).toContainText("SATAC Tertiary Entrance Statement");
+  await expect(guide).toContainText("76.30 out of 90");
+  await expect(guide).toContainText("ATAR of 90.00");
+  await expect(
+    guide.getByRole("heading", { name: "Frequently asked questions" }),
+  ).toBeVisible();
+  await expect(
+    guide.getByRole("link", { name: "Contact us", exact: true }),
+  ).toHaveAttribute("href", "/about/contact/");
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+
+  await guide.getByRole("link", { name: "Contact us", exact: true }).click();
+  await expect(page).toHaveURL(/\/about\/contact\/$/);
+  expect(errors).toEqual([]);
+
+  const sitemap = await (await request.get("/sitemap.xml")).text();
+  expect(sitemap).toContain("https://altitutor.com" + path);
+});

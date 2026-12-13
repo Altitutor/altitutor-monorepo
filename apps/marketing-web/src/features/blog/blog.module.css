@@ -221,3 +221,86 @@
   margin: 16px 0 24px;
   line-height: 1.7;
 }
+
+.resultsWalkthrough {
+  margin: 1.5em 0;
+  padding: clamp(16px, 4vw, 32px);
+  background: #f5f3eb;
+  border: 1px solid #d5d2c9;
+  border-radius: 16px;
+  line-height: 1.55;
+}
+
+.resultsWalkthrough figcaption {
+  font-family: var(--marketing-font-heading);
+  font-size: 1.35rem;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+}
+
+.prose .resultsWalkthrough ol {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+
+.resultsWalkthrough li {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+  padding: 14px 0;
+}
+
+.resultsWalkthrough li + li {
+  border-top: 1px solid #d5d2c9;
+}
+
+.resultsWalkthrough li:last-child {
+  padding-bottom: 0;
+}
+
+.walkthroughNumber {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: #353322;
+  color: #fff;
+  font-weight: 650;
+  font-size: 0.875rem;
+}
+
+.prose .resultsWalkthrough p {
+  margin: 4px 0 0;
+}
+
+.walkthroughResults {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.walkthroughResults > div {
+  padding: 10px 12px;
+  background: #fff;
+  border: 1px solid #d5d2c9;
+  border-radius: 8px;
+}
+
+.walkthroughResults dt {
+  font-weight: 650;
+}
+
+.walkthroughResults dd {
+  margin: 2px 0 0;
+  font-size: 0.95rem;
+  color: #575750;
+}
+
+@media (min-width: 641px) {
+  .walkthroughResults {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
