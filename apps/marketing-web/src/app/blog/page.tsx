@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ArrowUpRight } from "lucide-react";
 import { SiteFrame } from "@/features/marketing/components/site-frame";
 import { getArticles } from "@/features/blog/articles";
 import {
@@ -46,22 +47,29 @@ export default function BlogRoute() {
                   <h2>{label}</h2>
                   <div className={styles.grid}>
                     {entries.map((article) => (
-                      <article key={article.slug} className={styles.card}>
-                        <p className={styles.eyebrow}>
-                          {categories[article.category]}
-                        </p>
-                        <h3>
-                          <Link href={articlePath(article.slug)}>
+                      <article key={article.slug}>
+                        <Link
+                          className={styles.card}
+                          href={articlePath(article.slug)}
+                          aria-labelledby={`blog-card-${article.slug}`}
+                        >
+                          <div className={styles.cardTop}>
+                            <p className={styles.eyebrow}>
+                              {categories[article.category]}
+                            </p>
+                            <ArrowUpRight size={20} aria-hidden="true" />
+                          </div>
+                          <h3 id={`blog-card-${article.slug}`}>
                             {article.title}
-                          </Link>
-                        </h3>
-                        <p>{article.description}</p>
-                        <p className={styles.byline}>
-                          {article.author} ·{" "}
-                          <time dateTime={article.publishedAt}>
-                            {articleDate(article.publishedAt!)}
-                          </time>
-                        </p>
+                          </h3>
+                          <p>{article.description}</p>
+                          <p className={styles.byline}>
+                            {article.author} ·{" "}
+                            <time dateTime={article.publishedAt}>
+                              {articleDate(article.publishedAt!)}
+                            </time>
+                          </p>
+                        </Link>
                       </article>
                     ))}
                   </div>

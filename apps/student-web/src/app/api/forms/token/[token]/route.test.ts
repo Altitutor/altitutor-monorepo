@@ -27,7 +27,7 @@ beforeEach(() => {
     rpc,
     from: (table: string) => {
       const data: Record<string, Record<string, unknown>[]> = {
-        form_tokens: [{ id: 'token', access_type: 'authenticated', revoked_at: null, metadata: targeted ? { context: 'check_in_session', session_id: 'session', respondent_id: 'student' } : {}, forms: { id: 'form', name: 'Exit', purpose: 'exit', status: 'published' }, form_versions: { id: 'version', blocks: [], version_number: 1 } }],
+        form_tokens: [{ id: 'token', access_type: 'authenticated', revoked_at: null, metadata: targeted ? { context: 'check_in_session', session_id: 'session', respondent_id: 'student' } : {}, forms: { id: 'form', name: 'Exit', purpose: 'exit', status: 'published', collection_min_version: 1 }, form_versions: { id: 'version', blocks: [], version_number: 1 } }],
         students: [{ id: 'student', user_id: 'user', deleted_at: retired ? '2026-01-01T00:00:00Z' : null }],
         student_exit_requests: [{ id: 'request', form_token_id: 'token', student_id: 'student', status: 'pending', workflow_key: 'student_unenrolment' }],
         student_exit_request_enrolments: [{ id: 'enrolment', student_exit_request_id: 'request', classes_students: { class_id: 'class', classes: { id: 'class' } } }],

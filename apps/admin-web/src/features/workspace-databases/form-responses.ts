@@ -14,6 +14,7 @@ export type FormResponseRow = FormResponseCursor & {
 export type FormResponseTable = {
   id: string;
   title: string;
+  published: boolean;
   columns: { id: string; label: string }[];
   rows: FormResponseRow[];
   nextCursor: FormResponseCursor | null;

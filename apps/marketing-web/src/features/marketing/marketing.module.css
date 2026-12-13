@@ -2106,7 +2106,7 @@
   padding: 24px 8px 20px;
 }
 .courseMenuCard {
-  composes: magnetic from "./components/magnetic-button.module.css";
+  composes: card from "./components/magnetic-button.module.css";
   position: relative;
   display: flex;
   flex-direction: column;
@@ -2114,13 +2114,8 @@
   gap: 8px;
   padding: 20px;
   border: 1px solid rgb(10 41 65 / 8%);
-  border-radius: 20px;
   background-color: rgb(255 255 255 / 42%);
   color: var(--primary);
-}
-.courseMenuCard:hover,
-.courseMenuCard:focus-visible {
-  border-color: rgb(10 41 65 / 25%);
 }
 .courseMenuCard > svg:first-child {
   margin-bottom: 6px;

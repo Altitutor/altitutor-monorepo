@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type DragEvent } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowUpRight, Copy, Database, Download, File, FileSpreadsheet, FileText, Link2, Pencil, RotateCcw, Trash2 } from 'lucide-react';
+import { ArrowUpRight, ClipboardList, Copy, Database, Download, File, FileSpreadsheet, FileText, Link2, Pencil, RotateCcw, Trash2 } from 'lucide-react';
 import {
   Badge, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
   DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger,
@@ -17,7 +17,7 @@ import { changeCatalogTrash, downloadCatalogItem, renameCatalogItem } from '../a
 import { canPreviewWorkspaceImage } from '../catalog';
 import {
   filesWorkspaceKey, isMovableWorkspaceItemKind, workspaceDatabaseHref, workspaceFileHref,
-  workspaceFormResponsesHref, workspaceWorkbookHref, type WorkspaceItemKind,
+  workspaceFormHref, workspaceFormResponsesHref, workspaceWorkbookHref, type WorkspaceItemKind,
 } from '../constants';
 import type { WorkspaceMoveItem } from '../moves';
 import { copyWorkspaceLink, useWorkspaceRowMenu, WorkspaceRowMenu } from './WorkspaceRowMenu';
@@ -30,7 +30,7 @@ export const itemPresentation = {
   document: { icon: FileText, label: 'Document', href: (id: string) => `/documents/${encodeURIComponent(id)}` },
   database: { icon: Database, label: 'Database', href: workspaceDatabaseHref },
   workbook: { icon: FileSpreadsheet, label: 'Spreadsheet', href: workspaceWorkbookHref },
-  'form-responses': { icon: Database, label: 'Form responses', href: workspaceFormResponsesHref },
+  form: { icon: ClipboardList, label: 'Form', href: workspaceFormHref },
 } satisfies Record<WorkspaceItemKind, { icon: typeof File; label: string; href: (id: string) => string }>;
 
 export function WorkspaceItemRow({ item, folders, grid, visible, revealed, onOpen, onMove, onDragStart }: {
@@ -116,6 +116,9 @@ export function WorkspaceItemRow({ item, folders, grid, visible, revealed, onOpe
         onDownload={canDownload ? () => download.mutate() : undefined} downloading={download.isPending}>
           {(!item.deleted_at || item.kind === 'file') &&
             <DropdownMenuItem onSelect={() => onOpen(item)}><ArrowUpRight />{item.kind === 'file' ? 'Preview file' : 'Open'}</DropdownMenuItem>}
+          {item.kind === 'form' && <DropdownMenuItem asChild>
+            <Link href={workspaceFormResponsesHref(item.id)}><Database />Responses</Link>
+          </DropdownMenuItem>}
           <DropdownMenuItem onSelect={copyLink}><Copy />Copy link</DropdownMenuItem>
           {canDownload && <DropdownMenuItem disabled={download.isPending} onSelect={() => download.mutate()}><Download />Download</DropdownMenuItem>}
           <WorkspaceShowInTopic topics={item.topics} />
@@ -136,8 +139,8 @@ export function WorkspaceItemRow({ item, folders, grid, visible, revealed, onOpe
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Delete {label.toLowerCase()}</DialogTitle>
-            <DialogDescription className="break-words">{item.kind === 'form-responses'
-                ? 'This removes the table from Files. The form and its submissions stay available in Forms.'
+            <DialogDescription className="break-words">{item.kind === 'form'
+                ? 'This archives the form and stops collection. Staff can still open its historical responses.'
                 : 'You can restore this item from Files.'}</DialogDescription>
           </DialogHeader>
           <DialogFooter>

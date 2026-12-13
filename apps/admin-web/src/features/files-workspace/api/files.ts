@@ -50,6 +50,7 @@ export async function listWorkspaceItems(
 ): Promise<WorkspaceItem[]> {
   const { folderId, search, trash, sort, filters = readWorkspaceFilters({}), offset, exactFileId } = options;
   const kinds = filters.kinds.filter(isWorkspaceItemKind);
+  const queryKinds = kinds.includes('database') ? [...new Set([...kinds, 'form'])] : kinds;
   if (filters.kinds.length && !kinds.length) return [];
   let query = getSupabaseClient().from('vadmin_workspace_items').select(
     'id,kind,name,folder_id,created_at,updated_at,deleted_at,mimetype,size_bytes,is_agent_skill,topic_ids,topic_labels,has_stored_asset,can_trash',
@@ -62,7 +63,7 @@ export async function listWorkspaceItems(
   if (!trash && (folderId || !search)) {
     query = folderId ? query.eq('folder_id', folderId) : query.is('folder_id', null);
   }
-  if (kinds.length) query = query.in('kind', kinds);
+  if (queryKinds.length) query = query.in('kind', queryKinds);
   if (filters.includeLinked && !filters.includeUnlinked) query = query.filter('topic_ids', 'neq', '{}');
   else if (!filters.includeLinked && filters.includeUnlinked) {
     query = filters.topicIds.length

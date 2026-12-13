@@ -1,15 +1,11 @@
 'use client';
 
 import { useState } from 'react';
-import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowUpRight } from 'lucide-react';
+import { X } from 'lucide-react';
 import {
-  Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
-  DropdownMenuItem,
+  Button, Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle,
 } from '@altitutor/ui';
-import { PageActionsMenu } from '@/shared/components/PageActionsMenu';
-import { usePanePageHeader } from '@/shared/hooks/usePanePageHeader';
 import { useSupabasePrivateWorkspaceInvalidation } from '@/shared/hooks/useSupabaseRealtimeInvalidation';
 import {
   formResponseChannel, formResponseKey, formResponsesPageSize,
@@ -48,23 +44,11 @@ export function FormResponsesTable({ formId }: { formId: string }) {
       return response.json();
     },
   });
-  useSupabasePrivateWorkspaceInvalidation(formResponseChannel(formId.toLowerCase()), formResponseKey(formId), !!table || !!selected);
-  const paneHeader = usePanePageHeader({
-    title: table?.title,
-    status: table ? <span className="text-xs text-muted-foreground">Read only</span> : null,
-    actions: table ? (
-      <PageActionsMenu label="Form responses actions">
-        <DropdownMenuItem asChild>
-          <Link href="/settings/forms"><ArrowUpRight className="size-4" /> Forms settings</Link>
-        </DropdownMenuItem>
-      </PageActionsMenu>
-    ) : null,
-  });
+  useSupabasePrivateWorkspaceInvalidation(formResponseChannel(formId.toLowerCase()), formResponseKey(formId), table?.published === true);
   const record = detail.data;
 
   return (
     <section className="flex h-full min-h-0 flex-col overflow-hidden" aria-label="Form responses">
-      {paneHeader}
       {query.isPending && <p role="status" className="p-4 text-sm text-muted-foreground">Loading form responses…</p>}
       {query.isError && <div className="flex items-center gap-3 p-4"><p role="alert" className="text-sm text-destructive">Could not load form responses.</p>
         <Button variant="outline" size="sm" onClick={() => void query.refetch()}>Retry</Button></div>}
@@ -102,7 +86,7 @@ export function FormResponsesTable({ formId }: { formId: string }) {
               })}
             </tbody>
           </table>
-          {!table.rows.length && <p className="p-4 text-sm text-muted-foreground">No form responses on this page.</p>}
+          {!table.rows.length && <p className="p-4 text-sm text-muted-foreground">{table.published ? 'No form responses on this page.' : 'Publish this form to start collecting responses.'}</p>}
         </div>
         {(offset > 0 || table.nextCursor) && (
           <div className="flex items-center justify-end gap-2 border-t px-4 py-2">
@@ -115,24 +99,30 @@ export function FormResponsesTable({ formId }: { formId: string }) {
         )}
       </>}
       {selected && <Dialog open onOpenChange={(open) => { if (!open) setSelected(null); }}>
-        <DialogContent className="max-h-[85dvh] overflow-auto">
-          <DialogHeader>
+        <DialogContent mobilePresentation="bottom-sheet" hideCloseButton>
+          <DialogClose asChild>
+            <Button type="button" variant="ghost" size="icon" className="absolute right-2 top-2 size-11"
+              aria-label="Close response"><X aria-hidden /></Button>
+          </DialogClose>
+          <DialogHeader className="shrink-0 pr-12">
             <DialogTitle>Form response</DialogTitle>
             <DialogDescription>
               {dateTime(selected.submittedAt)}{record?.version != null && ` · Version ${record.version}`}
             </DialogDescription>
           </DialogHeader>
-          {detail.isError ? <div className="flex items-center gap-2">
-            <p role="alert" className="text-sm text-destructive">Could not load this response.</p>
-            <Button size="sm" variant="outline" onClick={() => void detail.refetch()}>Retry</Button>
-          </div> : record ? (
-            <dl className="space-y-3">
-              {Object.entries(record.labels).map(([id, label]) => <div key={id}>
-                <dt className="text-xs text-muted-foreground">{label}</dt>
-                <dd className="whitespace-pre-wrap break-words text-sm">{record.cells[id] || '—'}</dd>
-              </div>)}
-            </dl>
-          ) : <p className="text-sm text-muted-foreground">This response is unavailable.</p>}
+          <div className="min-h-0 overflow-y-auto">
+            {detail.isError ? <div className="flex items-center gap-2">
+              <p role="alert" className="text-sm text-destructive">Could not load this response.</p>
+              <Button size="sm" variant="outline" onClick={() => void detail.refetch()}>Retry</Button>
+            </div> : record ? (
+              <dl className="space-y-3">
+                {Object.entries(record.labels).map(([id, label]) => <div key={id}>
+                  <dt className="text-xs text-muted-foreground">{label}</dt>
+                  <dd className="whitespace-pre-wrap break-words text-sm">{record.cells[id] || '—'}</dd>
+                </div>)}
+              </dl>
+            ) : <p className="text-sm text-muted-foreground">This response is unavailable.</p>}
+          </div>
         </DialogContent>
       </Dialog>}
     </section>

@@ -63,7 +63,7 @@ export function Breadcrumb({ items, className, primary, trailing }: BreadcrumbPr
         const isLast = index === items.length - 1;
 
         return (
-          <div key={index} className="flex min-w-0 items-center gap-2">
+          <div key={index} className={cn("flex min-w-0 items-center gap-2", item.control && "shrink-0")}>
             {item.control ?? (item.onClick ? (
               <BreadcrumbName
                 label={item.label}
@@ -74,7 +74,8 @@ export function Breadcrumb({ items, className, primary, trailing }: BreadcrumbPr
             ) : item.href && !isLast ? (
               <Link
                 href={item.href}
-                className="hover:text-foreground transition-colors"
+                className="truncate hover:text-foreground transition-colors"
+                title={item.label}
               >
                 {item.label}
               </Link>

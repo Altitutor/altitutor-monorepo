@@ -513,19 +513,20 @@ it("shows view hints only while their bare-number shortcut can run", async () =>
       </main>
     </AdminShortcuts>,
   );
-  const hint = screen.getByLabelText("1");
-  expect(hint).not.toHaveClass("invisible");
+  const view = screen.getByRole("button", { name: "All sessions" });
+  const hint = () => view.querySelector("kbd");
+  expect(hint()).toHaveTextContent("1");
   fireEvent.keyDown(window, { key: "g" });
-  expect(hint).toHaveClass("invisible");
+  expect(hint()).not.toBeInTheDocument();
   fireEvent.keyDown(window, { key: "1" });
   expect(apply).not.toHaveBeenCalled();
-  expect(hint).not.toHaveClass("invisible");
+  expect(hint()).toHaveTextContent("1");
   fireEvent.keyDown(window, { key: "Alt", altKey: true });
-  expect(hint).toHaveClass("invisible");
+  expect(hint()).not.toBeInTheDocument();
   fireEvent.keyUp(window, { key: "Alt", altKey: false });
-  expect(hint).not.toHaveClass("invisible");
+  expect(hint()).toHaveTextContent("1");
   fireEvent.focusIn(screen.getByLabelText("Typing"));
-  expect(hint).toHaveClass("invisible");
+  expect(hint()).not.toBeInTheDocument();
   fireEvent.focusOut(screen.getByLabelText("Typing"), {relatedTarget: null});
   fireEvent.keyDown(document.body, { key: "1" });
   await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
