@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tan
 import { ArrowUpRight, Copy, Download, File, FolderOpen, Link2, Pencil, Printer, RotateCcw, Trash2, X } from 'lucide-react';
 import {
   Badge, Button, DialogDescription, DialogHeader,
-  DropdownMenuItem, DropdownMenuSeparator, Input, SearchableSelect, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, useToast,
+  DropdownMenuItem, DropdownMenuSeparator, Input, SearchableSelect, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, TooltipProvider, useToast,
 } from '@altitutor/ui';
 import { parseExternalVideoEmbed, type Tables } from '@altitutor/shared';
 import { useFolders } from '@/features/notes/api/queries';
@@ -15,6 +15,8 @@ import { OfficePrintConfirmDialog } from '@/features/office-print';
 import { SubjectSelectPopover } from '@/features/subjects/components/SubjectSelectPopover';
 import { topicsApi } from '@/features/topics/api';
 import { AdminDialogShell } from '@/shared/components/dialog-shell';
+import { AdminActionGroup } from '@/shared/components/AdminActionGroup';
+import { AdminActionTooltip } from '@/shared/components/AdminActionTooltip';
 import { usePanePageHeader } from '@/shared/hooks/usePanePageHeader';
 import { PageActionsMenu } from '@/shared/components/PageActionsMenu';
 import { EntitySidebarCard, EntitySidebarCards } from '@/shared/components/EntitySidebarCard';
@@ -274,59 +276,67 @@ export function FileWorkspaceDetail({ id, query, onClose, fromTopic, onEditTopic
             return mutation.mutateAsync(operation).then(() => true, () => false);
           }} />}
           header={
-        <DialogHeader className="flex min-w-0 shrink-0 flex-row items-center justify-between gap-3 space-y-0 border-b px-4 py-3">
-          <div className="flex min-w-0 items-center gap-2">
-            <Button type="button" variant="ghost" size="icon" className="size-8 shrink-0 rounded-full" aria-label="Close file preview" onClick={onClose}>
-              <X className="size-4" />
-            </Button>
-            <span className="min-w-0 truncate text-base font-semibold" aria-hidden title={title}>{title}</span>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            {detail?.downloadUrl && <div role="group" aria-label="File controls" className="flex items-center rounded-full border bg-background">
-              <Button type="button" variant="ghost" size="icon" className="size-[30px] rounded-full" aria-label="Download file" title="Download file" disabled={download.isPending}
-                onClick={() => download.mutate()}><Download className="size-4" /></Button>
-              {printable && <Button type="button" variant="ghost" size="icon" className="size-[30px] rounded-full" aria-label="Office Print" aria-keyshortcuts="P" title="Office Print (P)"
-                onClick={() => setPrintOpen(true)}><Printer className="size-4" /></Button>}
-            </div>}
-            {detail && <PageActionsMenu label="File actions">
-              {detail.downloadUrl && <DropdownMenuItem disabled={download.isPending} onSelect={() => download.mutate()}>
-                <Download className="size-4" />Download
-              </DropdownMenuItem>}
-              {detail.externalUrl && <DropdownMenuItem asChild>
-                <a href={detail.externalUrl} target="_blank" rel="noopener noreferrer"><ArrowUpRight />Open source</a>
-              </DropdownMenuItem>}
-              {pdfPreviewUrl && <DropdownMenuItem onSelect={() => printPdf(pdfPreviewUrl)}>
-                <Printer className="size-4" />Print from browser
-              </DropdownMenuItem>}
-              {printable && <DropdownMenuItem onSelect={() => setPrintOpen(true)}>
-                <Printer className="size-4" />Office Print
-              </DropdownMenuItem>}
-              <DropdownMenuItem onSelect={() => void navigator.clipboard.writeText(new URL(workspaceFileHref(id), window.location.origin).href)
-                .then(() => toast({ title: 'Link copied' }), () => toast({ title: 'Could not copy the link', variant: 'destructive' }))}>
-                <Copy className="size-4" />Copy link
-              </DropdownMenuItem>
-              {fromTopic && <DropdownMenuItem asChild>
-                <Link href={workspaceRevealFileHref(id, detail.file.folder_id, !!detail.file.deleted_at)}>
-                  <FolderOpen />Show in Files
-                </Link>
-              </DropdownMenuItem>}
-              {!fromTopic && <WorkspaceShowInTopic topics={detail.links.map(({ topics }) => ({
-                id: topics.id, name: topics.name ?? 'Topic', subjectId: topics.subject_id ?? undefined,
-              }))} />}
-              {onEditTopicResource && <DropdownMenuItem onSelect={onEditTopicResource}><Pencil />Edit topic resource</DropdownMenuItem>}
-              {(detail.file.deleted_at || !detail.hasTeachingLinks) && <>
-                <DropdownMenuSeparator />
-                {detail.file.deleted_at ? <DropdownMenuItem disabled={mutation.isPending} onSelect={() => mutation.mutate({ type: 'restore' })}>
-                  <RotateCcw className="size-4" />Restore file
-                </DropdownMenuItem> : <DropdownMenuItem className="text-destructive focus:text-destructive" disabled={mutation.isPending || placement.isPending}
-                  onSelect={() => mutation.mutate({ type: 'trash' })}>
-                  <Trash2 className="size-4" />Move to trash
-                </DropdownMenuItem>}
-              </>}
-            </PageActionsMenu>}
-            {detail && <EntityPropertiesToggle />}
-          </div>
-        </DialogHeader>
+              <TooltipProvider delayDuration={200}>
+                <DialogHeader className="flex min-w-0 shrink-0 flex-row items-center justify-between gap-3 space-y-0 border-b px-4 py-3">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <AdminActionTooltip label="Close file preview">
+                      <Button type="button" variant="ghost" size="icon" className="size-8 shrink-0 rounded-full" aria-label="Close file preview" onClick={onClose}>
+                        <X className="size-4" />
+                      </Button>
+                    </AdminActionTooltip>
+                    <span className="min-w-0 truncate text-base font-semibold" aria-hidden title={title}>{title}</span>
+                  </div>
+                  {detail && <div className="shrink-0">
+                    <AdminActionGroup label="File controls">
+                      {detail.downloadUrl && <AdminActionTooltip label="Download file">
+                        <Button type="button" variant="ghost" size="icon" className="size-8" aria-label="Download file" disabled={download.isPending}
+                          onClick={() => download.mutate()}><Download className="size-4" /></Button>
+                      </AdminActionTooltip>}
+                      {printable && <AdminActionTooltip label="Office Print" shortcut="P">
+                        <Button type="button" variant="ghost" size="icon" className="size-8" aria-label="Office Print" aria-keyshortcuts="P"
+                          onClick={() => setPrintOpen(true)}><Printer className="size-4" /></Button>
+                      </AdminActionTooltip>}
+                      <PageActionsMenu label="File actions" showTooltip>
+                          {detail.downloadUrl && <DropdownMenuItem disabled={download.isPending} onSelect={() => download.mutate()}>
+                            <Download className="size-4" />Download
+                          </DropdownMenuItem>}
+                          {detail.externalUrl && <DropdownMenuItem asChild>
+                            <a href={detail.externalUrl} target="_blank" rel="noopener noreferrer"><ArrowUpRight />Open source</a>
+                          </DropdownMenuItem>}
+                          {pdfPreviewUrl && <DropdownMenuItem onSelect={() => printPdf(pdfPreviewUrl)}>
+                            <Printer className="size-4" />Print from browser
+                          </DropdownMenuItem>}
+                          {printable && <DropdownMenuItem onSelect={() => setPrintOpen(true)}>
+                            <Printer className="size-4" />Office Print
+                          </DropdownMenuItem>}
+                          <DropdownMenuItem onSelect={() => void navigator.clipboard.writeText(new URL(workspaceFileHref(id), window.location.origin).href)
+                            .then(() => toast({ title: 'Link copied' }), () => toast({ title: 'Could not copy the link', variant: 'destructive' }))}>
+                            <Copy className="size-4" />Copy link
+                          </DropdownMenuItem>
+                          {fromTopic && <DropdownMenuItem asChild>
+                            <Link href={workspaceRevealFileHref(id, detail.file.folder_id, !!detail.file.deleted_at)}>
+                              <FolderOpen />Show in Files
+                            </Link>
+                          </DropdownMenuItem>}
+                          {!fromTopic && <WorkspaceShowInTopic topics={detail.links.map(({ topics }) => ({
+                            id: topics.id, name: topics.name ?? 'Topic', subjectId: topics.subject_id ?? undefined,
+                          }))} />}
+                          {onEditTopicResource && <DropdownMenuItem onSelect={onEditTopicResource}><Pencil />Edit topic resource</DropdownMenuItem>}
+                          {(detail.file.deleted_at || !detail.hasTeachingLinks) && <>
+                            <DropdownMenuSeparator />
+                            {detail.file.deleted_at ? <DropdownMenuItem disabled={mutation.isPending} onSelect={() => mutation.mutate({ type: 'restore' })}>
+                              <RotateCcw className="size-4" />Restore file
+                            </DropdownMenuItem> : <DropdownMenuItem className="text-destructive focus:text-destructive" disabled={mutation.isPending || placement.isPending}
+                              onSelect={() => mutation.mutate({ type: 'trash' })}>
+                              <Trash2 className="size-4" />Move to trash
+                            </DropdownMenuItem>}
+                          </>}
+                      </PageActionsMenu>
+                      <EntityPropertiesToggle className="size-8" showTooltip />
+                    </AdminActionGroup>
+                  </div>}
+                </DialogHeader>
+              </TooltipProvider>
         }>
         {query.isPending && <p role="status" className="p-6 text-sm text-muted-foreground">Loading file…</p>}
         {query.isError && <div className="space-y-3 p-6"><p role="alert">{query.error.message}</p>

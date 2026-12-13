@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Calendar, ChevronLeft, ChevronRight } from "lucide-react";
 import { Button, InlineActionPanel, useSearchableAction } from "@altitutor/ui";
 import { ActionEntityChip } from "./ActionEntityChip";
@@ -107,9 +107,11 @@ function ReferenceActionGroup({
 export function ReferenceActionList({
   actions,
   onActivate,
+  beforeDestructive,
 }: {
   actions: RecordMenuAction[];
   onActivate?: () => void;
+  beforeDestructive?: ReactNode;
 }) {
   const groups = new Map<string, RecordMenuAction[]>();
   for (const action of actions) {
@@ -126,6 +128,7 @@ export function ReferenceActionList({
       {[...groups].map(([group, members]) => (
         <ReferenceActionGroup key={group} group={group} actions={members} onActivate={onActivate} />
       ))}
+      {beforeDestructive}
       {actions.filter((action) => !action.group && action.destructive).map((action) => (
         <ReferenceActionButton key={action.id} action={action} onActivate={onActivate} />
       ))}

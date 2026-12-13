@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Copy, ExternalLink, PanelsTopLeft } from "lucide-react";
 import { openReferenceInPane } from "@/shared/components/pane-workspace/pane-routing";
 import { toast } from "sonner";
@@ -142,11 +142,18 @@ function PropertyActionButton({ action, open }: {
   open: () => void;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
-  useSearchableAction(ref, false, false);
+  const content = useMemo(() => (
+    <>
+      <action.icon aria-hidden className="mr-2 size-4 shrink-0" />
+      {action.title}
+      <ChevronRight aria-hidden className="ml-auto size-4" />
+    </>
+  ), [action]);
+  useSearchableAction(ref, false, false, { content });
   return (
     <Button ref={ref} type="button" variant="ghost" size="sm"
       className="h-auto w-full justify-start py-1.5" onClick={open}>
-      <action.icon aria-hidden className="mr-2 size-4" />{action.title}<ChevronRight aria-hidden className="ml-auto size-4" />
+      {content}
     </Button>
   );
 }
@@ -252,12 +259,13 @@ export function ReferenceActions({
         </div>
         </InlineActionPanel>
       ) : (
-        <>
-          <ReferenceActionList actions={withPaneNavigation} onActivate={onActivate} />
-          {workItemKind && details && !details.actionState?.deleted && workItemPropertyActions(type, run).map((action) => (
+        <ReferenceActionList
+          actions={withPaneNavigation}
+          onActivate={onActivate}
+          beforeDestructive={workItemKind && details && !details.actionState?.deleted && workItemPropertyActions(type, run).map((action) => (
             <PropertyActionButton key={action.id} action={action} open={() => setProperty(action.id)} />
           ))}
-        </>
+        />
       )}
       {details && (type === "message" || (type === "email" && details.actionState?.emailActionAvailable !== false)) && (
         <CorrespondenceReferenceActions

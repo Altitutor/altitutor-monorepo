@@ -349,7 +349,7 @@ export function ToolbarSavedViews({
               data-saved-view-name={view.name}
               data-saved-view-href={active?.id === view.id ? committedViewHref : undefined}
               className={cn(
-                "inline-flex h-8 items-center rounded-full border px-3 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                "relative inline-flex h-8 items-center rounded-full border px-3 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 toolbarControlStyles,
                 active?.id === view.id ? toolbarControlSelectedStyles : toolbarControlUnselectedStyles,
               )}
@@ -373,7 +373,12 @@ export function ToolbarSavedViews({
               }}
             >
               {view.name}
-              {!hideShortcutHints && keyboardEnabled && index < 9 && <KeyboardShortcut keys={[String(index + 1)]} className={cn("ml-2", !hints && "invisible")} />}
+              {!hideShortcutHints && hints && keyboardEnabled && index < 9 && (
+                <KeyboardShortcut
+                  keys={[String(index + 1)]}
+                  className="absolute -top-1 -right-1 z-10 [&_kbd]:min-h-4 [&_kbd]:min-w-4"
+                />
+              )}
               {ViewBadge && savedViewShowsBadge(view.config) !== false && <ViewBadge
                 view={view}
                 count={countViewMatches && savedViewShowsBadge(view.config)
