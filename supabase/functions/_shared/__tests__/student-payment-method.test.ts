@@ -3,7 +3,6 @@ import { expect } from "jsr:@std/expect";
 import {
   buildStudentPaymentMethodInsert,
   decidePersistFromSetupIntent,
-  isPaymentMethodUniqueViolation,
 } from "../student-payment-method.ts";
 
 const studentId = "11111111-1111-4111-8111-111111111111";
@@ -122,13 +121,5 @@ describe("buildStudentPaymentMethodInsert", () => {
       card_country: "AU",
       card_fingerprint: "fp_abc",
     });
-  });
-});
-
-describe("isPaymentMethodUniqueViolation", () => {
-  it("treats a duplicate stripe payment method as already persisted", () => {
-    expect(isPaymentMethodUniqueViolation({ code: "23505" })).toBe(true);
-    expect(isPaymentMethodUniqueViolation({ code: "23503" })).toBe(false);
-    expect(isPaymentMethodUniqueViolation(null)).toBe(false);
   });
 });

@@ -1,3 +1,5 @@
+import type { SupabaseClient } from "jsr:@supabase/supabase-js@2";
+
 export type SetupIntentSnapshot = {
   id: string;
   status: string;
@@ -86,10 +88,39 @@ export function buildStudentPaymentMethodInsert(input: {
   };
 }
 
-export function isPaymentMethodUniqueViolation(
-  error: { code?: string } | null | undefined,
-): boolean {
-  return error?.code === "23505";
+export async function persistStudentPaymentMethod(
+  supabase: SupabaseClient,
+  row: StudentPaymentMethodInsert,
+): Promise<
+  | { persisted: true }
+  | {
+    persisted: false;
+    code: "payment_method_owner_mismatch" | "payment_persist_failed";
+  }
+> {
+  const { error: insertError } = await supabase
+    .from("student_payment_methods")
+    .insert(row);
+  if (!insertError) return { persisted: true };
+
+  // A concurrent writer or an ambiguous insert response can leave a durable
+  // row. Reconcile by the globally unique method ID without updating the row.
+  const { data: existing, error: lookupError } = await supabase
+    .from("student_payment_methods")
+    .select("student_id")
+    .eq("stripe_payment_method_id", row.stripe_payment_method_id)
+    .maybeSingle();
+  if (!lookupError && existing) {
+    return existing.student_id === row.student_id
+      ? { persisted: true }
+      : { persisted: false, code: "payment_method_owner_mismatch" };
+  }
+
+  console.error("[student-payment-method] Persistence could not be confirmed", {
+    insertCode: insertError.code,
+    lookupCode: lookupError?.code,
+  });
+  return { persisted: false, code: "payment_persist_failed" };
 }
 
 export function stripeId(

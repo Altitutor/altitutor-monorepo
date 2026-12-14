@@ -3,10 +3,10 @@ import { serveWithSentry } from '../_shared/sentry.ts';
 import {
   buildStudentPaymentMethodInsert,
   decidePersistFromSetupIntent,
-  isPaymentMethodUniqueViolation,
+  persistStudentPaymentMethod,
   stripeId,
 } from '../_shared/student-payment-method.ts';
-import { createClient } from 'jsr:@supabase/supabase-js@2';
+import { createClient, type SupabaseClient } from 'jsr:@supabase/supabase-js@2';
 import Stripe from 'npm:stripe@16.6.0';
 
 const corsHeaders = {
@@ -49,30 +49,11 @@ async function createReservedStripeCustomer(
 
 type PersistSetupIntentOutcome =
   | { verified: true }
-  | { verified: false; retryable: boolean; code: string };
-
-type PersistDb = {
-  from: (table: string) => {
-    select: (columns: string) => {
-      eq: (column: string, value: string) => {
-        maybeSingle: () => Promise<{
-          data: { stripe_customer_id?: string } | null;
-          error: { code?: string } | null;
-        }>;
-      } & Promise<{
-        data: { stripe_payment_method_id?: string }[] | null;
-        error: { code?: string } | null;
-      }>;
-    };
-    insert: (row: ReturnType<typeof buildStudentPaymentMethodInsert>) => Promise<{
-      error: { code?: string } | null;
-    }>;
-  };
-};
+  | { verified: false; code: string };
 
 async function persistSucceededSetupIntent(input: {
   stripe: Stripe;
-  supabaseService: PersistDb;
+  supabaseService: SupabaseClient;
   studentId: string;
   setupIntentId: string;
 }): Promise<PersistSetupIntentOutcome> {
@@ -85,14 +66,14 @@ async function persistSucceededSetupIntent(input: {
     .maybeSingle();
 
   if (billingError || !billing?.stripe_customer_id) {
-    return { verified: false, retryable: true, code: 'billing_not_initialized' };
+    return { verified: false, code: 'billing_not_initialized' };
   }
 
   let setupIntent: Stripe.SetupIntent;
   try {
     setupIntent = await stripe.setupIntents.retrieve(setupIntentId);
   } catch {
-    return { verified: false, retryable: true, code: 'setup_intent_not_found' };
+    return { verified: false, code: 'setup_intent_not_found' };
   }
 
   const decision = decidePersistFromSetupIntent({
@@ -110,18 +91,17 @@ async function persistSucceededSetupIntent(input: {
   if (decision.action === 'reject') {
     return {
       verified: false,
-      retryable: decision.retryable,
       code: decision.code,
     };
   }
 
   const { data: existingMethods, error: existingError } = await supabaseService
     .from('student_payment_methods')
-    .select('id, stripe_payment_method_id')
+    .select('stripe_payment_method_id')
     .eq('student_id', studentId);
 
   if (existingError) {
-    return { verified: false, retryable: true, code: 'payment_query_failed' };
+    return { verified: false, code: 'payment_query_failed' };
   }
 
   if (
@@ -140,23 +120,19 @@ async function persistSucceededSetupIntent(input: {
       ? (paymentMethod.card ?? null)
       : null;
 
-  const { error: insertError } = await supabaseService
-    .from('student_payment_methods')
-    .insert(
-      buildStudentPaymentMethodInsert({
-        studentId,
-        paymentMethodId: decision.paymentMethodId,
-        isDefault: !existingMethods || existingMethods.length === 0,
-        card,
-      }),
-    );
+  const result = await persistStudentPaymentMethod(
+    supabaseService,
+    buildStudentPaymentMethodInsert({
+      studentId,
+      paymentMethodId: decision.paymentMethodId,
+      isDefault: !existingMethods || existingMethods.length === 0,
+      card,
+    }),
+  );
 
-  if (insertError && !isPaymentMethodUniqueViolation(insertError)) {
-    console.error('[payment-methods] Failed to save payment method:', insertError);
-    return { verified: false, retryable: true, code: 'payment_persist_failed' };
-  }
-
-  return { verified: true };
+  return result.persisted
+    ? { verified: true }
+    : { verified: false, code: result.code };
 }
 
 serveWithSentry('payment-methods', async (req: Request, sentry) => {
@@ -536,7 +512,7 @@ serveWithSentry('payment-methods', async (req: Request, sentry) => {
       if (typeof setupIntentId === 'string' && setupIntentId) {
         const persisted = await persistSucceededSetupIntent({
           stripe,
-          supabaseService: supabaseService as unknown as PersistDb,
+          supabaseService,
           studentId: targetStudentId,
           setupIntentId,
         });
@@ -546,12 +522,7 @@ serveWithSentry('payment-methods', async (req: Request, sentry) => {
             message: 'Payment method verified',
           });
         }
-        if (!persisted.retryable) {
-          return json({
-            verified: false,
-            code: persisted.code,
-          });
-        }
+        return json(persisted);
       }
 
       // Verify that student has at least one payment method

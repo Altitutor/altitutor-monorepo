@@ -15,7 +15,6 @@ import {
 import {
   shouldSkipEvent,
   getEventId,
-  getEventType,
 } from "./shared/idempotency.ts";
 import {
   syncSubscriptionInvoiceFromStripe,
@@ -52,10 +51,7 @@ import {
   isUcatPaidAcquisitionConversion,
   isUcatSubscriptionRenewal,
 } from "./shared/posthog.ts";
-import {
-  buildStudentPaymentMethodInsert,
-  isPaymentMethodUniqueViolation,
-} from "../_shared/student-payment-method.ts";
+import { handleSetupIntentSucceeded } from "./shared/setup-intent-succeeded.ts";
 import {
   synchronizePersistedInvoice,
   type InvoiceLifecycleUpdate,
@@ -444,138 +440,14 @@ serveWithSentry("stripe-webhooks", async (req: Request, sentry) => {
     const insertedReceipt = !logErr;
 
     switch (event.type) {
-      case "setup_intent.succeeded": {
-        const si = event.data.object as {
-          payment_method?: string;
-          customer?: string;
-          metadata?: { student_id?: string };
-        };
-        const paymentMethodId = si.payment_method as string;
-        const customerId = si.customer as string;
-        const originalStudentId = si.metadata?.student_id;
-        const { data: resolvedStudentId, error: resolveError } = originalStudentId
-          ? await supabase.rpc("resolve_merged_student_id", { p_student_id: originalStudentId })
-          : { data: null, error: null };
-        if (resolveError) throw resolveError;
-        const studentId = resolvedStudentId as string | null;
-
-        if (!paymentMethodId || !customerId) {
-          await supabase
-            .from("stripe_webhook_events")
-            .update({
-              processed: true,
-              processed_at: new Date().toISOString(),
-              error_message: "Missing payment_method or customer",
-            })
-            .eq("stripe_event_id", event.id);
-          return json({ received: true });
-        }
-
-        if (!studentId) {
-          await supabase
-            .from("stripe_webhook_events")
-            .update({
-              processed: true,
-              processed_at: new Date().toISOString(),
-            })
-            .eq("stripe_event_id", event.id);
-          return json({ received: true });
-        }
-
-        const { data: historicalCustomer, error: historyError } = await supabase
-          .from("student_billing_customer_history").select("student_id")
-          .eq("stripe_customer_id", customerId).maybeSingle();
-        if (historyError) throw historyError;
-        if (historicalCustomer) {
-          const { data: primaryBilling, error: primaryError } = await supabase
-            .from("students_billing").select("stripe_customer_id").eq("student_id", studentId).maybeSingle();
-          if (primaryError) throw primaryError;
-          if (primaryBilling?.stripe_customer_id !== customerId) {
-            await supabase.from("stripe_webhook_events").update({ processed: true, processed_at: new Date().toISOString(), error_message: "Saved card belongs to a historical merged customer" }).eq("stripe_event_id", event.id);
-            return json({ received: true });
-          }
-        }
-        try {
-          // Retrieve payment method details from Stripe
-          const pm = await stripe.paymentMethods.retrieve(paymentMethodId);
-          const card =
-            (pm && typeof pm === "object" && "card" in pm
-              ? (
-                  pm as {
-                    card?: {
-                      brand?: string;
-                      last4?: string;
-                      exp_month?: number;
-                      exp_year?: number;
-                      country?: string;
-                      fingerprint?: string;
-                    };
-                  }
-                ).card
-              : null) || {};
-
-          // Check if student already has payment methods
-          const { data: existingMethods, error: queryErr } = await supabase
-            .from("student_payment_methods")
-            .select("id")
-            .eq("student_id", studentId);
-
-          if (queryErr) {
-            console.error(
-              "[webhook] Error querying existing payment methods:",
-              queryErr,
-            );
-          }
-
-          const isFirstPaymentMethod =
-            !existingMethods || existingMethods.length === 0;
-
-          // Insert the new payment method
-          const { error: insertErr } = await supabase
-            .from("student_payment_methods")
-            .insert(
-              buildStudentPaymentMethodInsert({
-                studentId,
-                paymentMethodId,
-                isDefault: isFirstPaymentMethod,
-                card,
-              }),
-            );
-
-          if (insertErr && !isPaymentMethodUniqueViolation(insertErr)) {
-            console.error(
-              "[webhook] Failed to save payment method:",
-              insertErr,
-            );
-          }
-
-          const { data: trialSubscription } = await supabase
-            .from("student_subscriptions")
-            .select("stripe_subscription_id")
-            .eq("student_id", studentId)
-            .eq("status", "trialing")
-            .maybeSingle();
-          if (trialSubscription?.stripe_subscription_id) {
-            await maybeQualifyPaidUcatReferral({
-              supabase,
-              stripe,
-              referredStudentId: studentId,
-              subscriptionId: trialSubscription.stripe_subscription_id,
-              customerId,
-              currentFingerprint: card.fingerprint || null,
-            });
-          }
-        } catch (e: unknown) {
-          const msg = e instanceof Error ? e.message : String(e);
-          console.error("[webhook] setup_intent handler error:", msg);
-        }
-
-        await supabase
-          .from("stripe_webhook_events")
-          .update({ processed: true, processed_at: new Date().toISOString() })
-          .eq("stripe_event_id", event.id);
-        return json({ received: true });
-      }
+      case "setup_intent.succeeded":
+        return await handleSetupIntentSucceeded({
+          supabase,
+          stripe,
+          eventId: event.id,
+          setupIntent: event.data.object,
+          captureException: (error) => sentry.captureException(error),
+        });
 
       case "payment_method.detached": {
         const pm = event.data.object as { id?: string };
