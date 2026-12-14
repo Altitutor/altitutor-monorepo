@@ -46,12 +46,14 @@ function notificationBody(value: string | null, hasSession: boolean) {
 interface NotificationItemProps {
   notification: Notification;
   onDismiss: () => void;
+  onMarkRead?: () => void;
   onOpen: () => void;
 }
 
 export function NotificationItem({
   notification,
   onDismiss,
+  onMarkRead,
   onOpen,
 }: NotificationItemProps) {
   const router = useRouter();
@@ -94,6 +96,7 @@ export function NotificationItem({
       unread={unread}
       onOpen={handleClick}
       onDismiss={onDismiss}
+      inlineActions={{ onMarkRead }}
     />
   );
 }

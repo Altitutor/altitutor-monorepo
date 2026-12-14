@@ -1,7 +1,7 @@
 "use client";
 
-import type { ReactNode } from 'react';
-import { Bell, CheckCheck, X } from 'lucide-react';
+import { useCallback, type ReactNode } from 'react';
+import { Bell, CheckCheck, MailOpen, Trash2, X } from 'lucide-react';
 import { Button } from './button';
 import { Popover, PopoverContent, PopoverTrigger } from './popover';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './tooltip';
@@ -59,7 +59,7 @@ export function NotificationTray({
       >
         <div className="flex items-center justify-between gap-2 border-b p-4">
           <div>
-            <h3 className="text-sm font-semibold">Notifications</h3>
+            <h3 data-notification-heading tabIndex={-1} className="text-sm font-semibold">Notifications</h3>
             {!isLoading && !onRetry && (
               <p className="text-xs text-muted-foreground">
                 {unreadCount > 0 ? `${unreadCount} unread` : "You're all caught up"}
@@ -106,15 +106,74 @@ interface NotificationRowProps {
   onDismiss: () => void;
   dismissArmed?: boolean;
   dismissDisabled?: boolean;
+  inlineActions?: { onMarkRead?: () => void };
+}
+
+function recoverNotificationFocus(button: HTMLButtonElement, action: 'read' | 'dismiss') {
+  if (button.ownerDocument.activeElement !== button) return;
+
+  const row = button.closest('[data-notification-row]');
+  const heading = row?.closest('[role="dialog"]')?.querySelector<HTMLElement>('[data-notification-heading]');
+  const targetRow = action === 'read' ? row : row?.nextElementSibling ?? row?.previousElementSibling;
+  const target = targetRow?.querySelector<HTMLButtonElement>('[data-notification-open]');
+
+  requestAnimationFrame(() => {
+    // Let the update commit, and respect focus moved by the user or by closing the tray.
+    if (button.isConnected || button.ownerDocument.activeElement !== button.ownerDocument.body) return;
+    (target?.isConnected ? target : heading)?.focus();
+  });
+}
+
+function InlineNotificationActions({ onMarkRead, onDismiss, dismissDisabled }: {
+  onMarkRead?: () => void;
+  onDismiss: () => void;
+  dismissDisabled?: boolean;
+}) {
+  const readRef = useCallback((button: HTMLButtonElement | null) => {
+    if (button) return () => recoverNotificationFocus(button, 'read');
+  }, []);
+  const dismissRef = useCallback((button: HTMLButtonElement | null) => {
+    if (button) return () => recoverNotificationFocus(button, 'dismiss');
+  }, []);
+  const buttonClass = 'size-8 shrink-0 touch-manipulation active:bg-muted [@media(any-pointer:coarse)]:size-11';
+
+  return (
+    <TooltipProvider delayDuration={100}>
+      <div className={cn(
+        'flex shrink-0 gap-1',
+        '[@media(hover:hover)_and_(pointer:fine)_and_(not_(any-pointer:coarse))]:group-[:not(:hover):not(:focus-within)]/notice:pointer-events-none',
+        '[@media(hover:hover)_and_(pointer:fine)_and_(not_(any-pointer:coarse))]:group-[:not(:hover):not(:focus-within)]/notice:opacity-0',
+      )}>
+        {onMarkRead && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button ref={readRef} type="button" variant="ghost" size="icon" className={buttonClass} aria-label="Mark as read" onClick={onMarkRead}>
+                <MailOpen aria-hidden />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent className="z-[101]">Mark as read</TooltipContent>
+          </Tooltip>
+        )}
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button ref={dismissRef} type="button" variant="ghost" size="icon" className={buttonClass} aria-label="Dismiss" disabled={dismissDisabled} onClick={onDismiss}>
+              <Trash2 aria-hidden />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent className="z-[101]">Dismiss</TooltipContent>
+        </Tooltip>
+      </div>
+    </TooltipProvider>
+  );
 }
 
 export function NotificationRow({
   title, body, showFullBody, timestamp, unread, icon, details, actionLabel,
-  onOpen, onDismiss, dismissArmed, dismissDisabled,
+  onOpen, onDismiss, dismissArmed, dismissDisabled, inlineActions,
 }: NotificationRowProps) {
   return (
-    <div className={cn('flex items-start justify-between gap-3 p-4 transition-colors hover:bg-muted/50', unread && 'bg-primary/[0.045]')}>
-      <button type="button" onClick={onOpen} className="flex min-w-0 flex-1 items-start gap-2 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+    <div data-notification-row className={cn('group/notice flex items-start justify-between gap-3 p-4 transition-colors hover:bg-muted/50', unread && 'bg-primary/[0.045]')}>
+      <button data-notification-open type="button" onClick={onOpen} className="flex min-w-0 flex-1 items-start gap-2 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         {icon}
         <span className="min-w-0 flex-1">
           <span className="flex items-start gap-2">
@@ -127,17 +186,21 @@ export function NotificationRow({
         </span>
       </button>
       {actionLabel && <Button type="button" variant="outline" size="sm" className="h-8 shrink-0" onClick={onOpen}>{actionLabel}</Button>}
-      <Button
-        type="button"
-        variant={dismissArmed ? 'destructive' : 'outline'}
-        size="icon"
-        className="h-8 w-8 shrink-0"
-        aria-label={dismissArmed ? 'Confirm dismiss' : 'Dismiss'}
-        disabled={dismissDisabled}
-        onClick={onDismiss}
-      >
-        <X className="h-4 w-4" aria-hidden />
-      </Button>
+      {inlineActions ? (
+        <InlineNotificationActions onMarkRead={unread ? inlineActions.onMarkRead : undefined} onDismiss={onDismiss} dismissDisabled={dismissDisabled} />
+      ) : (
+        <Button
+          type="button"
+          variant={dismissArmed ? 'destructive' : 'outline'}
+          size="icon"
+          className="h-8 w-8 shrink-0"
+          aria-label={dismissArmed ? 'Confirm dismiss' : 'Dismiss'}
+          disabled={dismissDisabled}
+          onClick={onDismiss}
+        >
+          <X className="h-4 w-4" aria-hidden />
+        </Button>
+      )}
     </div>
   );
 }
