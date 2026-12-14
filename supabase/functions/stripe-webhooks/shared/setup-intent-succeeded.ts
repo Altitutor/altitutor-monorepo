@@ -7,6 +7,28 @@ import {
 } from "../../_shared/student-payment-method.ts";
 import { maybeQualifyPaidUcatReferral } from "./ucat-referral-rewards.ts";
 
+async function completeReceipt(
+  supabase: SupabaseClient,
+  eventId: string,
+  errorMessage: string | null = null,
+): Promise<Response> {
+  const { count, error } = await supabase
+    .from("stripe_webhook_events")
+    .update(
+      {
+        processed: true,
+        processed_at: new Date().toISOString(),
+        error_message: errorMessage,
+      },
+      { count: "exact" },
+    )
+    .eq("stripe_event_id", eventId);
+  if (error || count !== 1) {
+    throw new Error("setup_intent_receipt_update_failed");
+  }
+  return Response.json({ received: true });
+}
+
 export async function handleSetupIntentSucceeded({
   supabase,
   stripe,
@@ -36,49 +58,60 @@ export async function handleSetupIntentSucceeded({
     const studentId = resolvedStudentId as string | null;
 
     if (!paymentMethodId || !customerId) {
-      await supabase
-        .from("stripe_webhook_events")
-        .update({
-          processed: true,
-          processed_at: new Date().toISOString(),
-          error_message: "Missing payment_method or customer",
-        })
-        .eq("stripe_event_id", eventId);
-      return Response.json({ received: true });
+      return await completeReceipt(
+        supabase,
+        eventId,
+        "Missing payment_method or customer",
+      );
     }
 
     if (!studentId) {
-      await supabase
-        .from("stripe_webhook_events")
-        .update({
-          processed: true,
-          processed_at: new Date().toISOString(),
-        })
-        .eq("stripe_event_id", eventId);
-      return Response.json({ received: true });
+      return await completeReceipt(supabase, eventId);
     }
 
-    const { data: historicalCustomer, error: historyError } = await supabase
-      .from("student_billing_customer_history").select("student_id")
-      .eq("stripe_customer_id", customerId).maybeSingle();
-    if (historyError) throw historyError;
-    if (historicalCustomer) {
-      const { data: primaryBilling, error: primaryError } = await supabase
-        .from("students_billing").select("stripe_customer_id").eq(
-          "student_id",
-          studentId,
-        ).maybeSingle();
-      if (primaryError) throw primaryError;
-      if (primaryBilling?.stripe_customer_id !== customerId) {
-        await supabase.from("stripe_webhook_events").update({
-          processed: true,
-          processed_at: new Date().toISOString(),
-          error_message: "Saved card belongs to a historical merged customer",
-        }).eq("stripe_event_id", eventId);
-        return Response.json({ received: true });
+    const { data: billing, error: billingError } = await supabase
+      .from("students_billing")
+      .select("stripe_customer_id")
+      .eq("student_id", studentId)
+      .maybeSingle();
+    if (billingError) throw new Error("setup_intent_billing_lookup_failed");
+
+    if (billing?.stripe_customer_id !== customerId) {
+      const { data: historicalCustomer, error: historyError } = await supabase
+        .from("student_billing_customer_history")
+        .select("student_id")
+        .eq("stripe_customer_id", customerId)
+        .maybeSingle();
+      if (historyError) {
+        throw new Error("setup_intent_customer_history_lookup_failed");
       }
+      if (historicalCustomer?.student_id === studentId) {
+        return await completeReceipt(
+          supabase,
+          eventId,
+          "Saved card belongs to a historical merged customer",
+        );
+      }
+      throw new Error(
+        billing?.stripe_customer_id
+          ? "setup_intent_customer_mismatch"
+          : "setup_intent_billing_not_initialized",
+      );
     }
+
+    // A delayed setup event can arrive after the card has been detached.
     const pm = await stripe.paymentMethods.retrieve(paymentMethodId);
+    const attachedCustomerId = stripeId(pm.customer);
+    if (pm.customer !== null && !attachedCustomerId) {
+      throw new Error("setup_intent_attachment_unconfirmed");
+    }
+    if (attachedCustomerId !== customerId) {
+      return await completeReceipt(
+        supabase,
+        eventId,
+        "Payment method is no longer attached to the SetupIntent customer",
+      );
+    }
     const card = pm.card;
 
     const { data: existingMethods, error: queryErr } = await supabase
@@ -123,24 +156,13 @@ export async function handleSetupIntentSucceeded({
       }
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : String(e);
-      console.error("[webhook] setup_intent referral qualification failed:", msg);
+      console.error(
+        "[webhook] setup_intent referral qualification failed:",
+        msg,
+      );
     }
 
-    const { count, error: receiptError } = await supabase
-      .from("stripe_webhook_events")
-      .update(
-        {
-          processed: true,
-          processed_at: new Date().toISOString(),
-          error_message: null,
-        },
-        { count: "exact" },
-      )
-      .eq("stripe_event_id", eventId);
-    if (receiptError || count !== 1) {
-      throw new Error("setup_intent_receipt_update_failed");
-    }
-    return Response.json({ received: true });
+    return await completeReceipt(supabase, eventId);
   } catch (error) {
     captureException(error);
     const message = error instanceof Error ? error.message : String(error);

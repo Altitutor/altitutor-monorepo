@@ -32,6 +32,12 @@ class PaymentSetupFixture {
   readonly receipts = new Map<string, Receipt>();
   studentMetadata = studentId;
   stripeCustomer = customerId;
+  resolvedStudentId: string | null = studentId;
+  billingCustomer: string | null = customerId;
+  billingLookupFails = false;
+  historicalOwner: string | null = null;
+  attachedCustomer: string | { id: string } | null | undefined = customerId;
+  paymentMethodReads = 0;
   insertFailure: string | null = null;
   ownerLookupFails = false;
   receiptUpdateFails = false;
@@ -60,8 +66,10 @@ class PaymentSetupFixture {
         });
       }
       if (pathname === `/v1/payment_methods/${paymentMethodId}`) {
+        this.paymentMethodReads++;
         return json({
           id: paymentMethodId,
+          customer: this.attachedCustomer,
           card: { brand: "visa", last4: "4242" },
         });
       }
@@ -72,16 +80,29 @@ class PaymentSetupFixture {
         return json(false);
       }
       if (pathname === "/rest/v1/rpc/resolve_merged_student_id") {
-        return json(studentId);
+        return json(this.resolvedStudentId);
       }
       if (pathname === "/rest/v1/students") {
         return json([{ id: studentId, status: "TRIAL" }]);
       }
-      if (pathname === "/rest/v1/students_billing") {
-        return json([{ stripe_customer_id: customerId }]);
+      if (
+        pathname === "/rest/v1/students_billing" &&
+        searchParams.get("student_id") === `eq.${studentId}`
+      ) {
+        if (this.billingLookupFails) return failure("08006", 503);
+        return json(
+          this.billingCustomer
+            ? [{ stripe_customer_id: this.billingCustomer }]
+            : [],
+        );
       }
-      if (pathname === "/rest/v1/student_billing_customer_history") {
-        return json([]);
+      if (
+        pathname === "/rest/v1/student_billing_customer_history" &&
+        searchParams.get("stripe_customer_id") === `eq.${customerId}`
+      ) {
+        return json(
+          this.historicalOwner ? [{ student_id: this.historicalOwner }] : [],
+        );
       }
       if (pathname === "/rest/v1/student_subscriptions") return json([]);
 
@@ -152,8 +173,16 @@ function verify(handler: Handler, id: string | null = setupIntentId) {
   );
 }
 
-function deliverWebhook(fixture: PaymentSetupFixture) {
-  if (!fixture.receipts.has(eventId)) {
+type SetupIntent = Parameters<
+  typeof handleSetupIntentSucceeded
+>[0]["setupIntent"];
+
+function deliverWebhook(
+  fixture: PaymentSetupFixture,
+  setupIntent: Partial<SetupIntent> = {},
+  { recordReceipt = true } = {},
+) {
+  if (recordReceipt && !fixture.receipts.has(eventId)) {
     fixture.receipts.set(eventId, { processed: false, error_message: null });
   }
   const stripe = new Stripe(stripeKey, {
@@ -172,6 +201,7 @@ function deliverWebhook(fixture: PaymentSetupFixture) {
       payment_method: paymentMethodId,
       customer: customerId,
       metadata: { student_id: studentId },
+      ...setupIntent,
     },
     captureException: () => {},
   });
@@ -196,6 +226,138 @@ Deno.test("SetupIntent verification and Stripe delivery share owner-checked pers
     await import("../../payment-methods/index.ts");
     expect(handlers).toHaveLength(1);
     const [verifier] = handlers;
+
+    await t.step(
+      "a nonhistorical event customer must match current billing for the resolved student",
+      async () => {
+        const fixture = new PaymentSetupFixture();
+        fixture.billingCustomer = "cus_different";
+
+        const response = await deliverWebhook(fixture);
+        expect(response.status).toBe(500);
+        expect(fixture.receipts.get(eventId)).toEqual({
+          processed: false,
+          error_message: "setup_intent_customer_mismatch",
+        });
+        expect(fixture.paymentMethodReads).toBe(0);
+        expect(fixture.insertAttempts).toBe(0);
+
+        fixture.historicalOwner = otherStudentId;
+        expect((await deliverWebhook(fixture)).status).toBe(500);
+        expect(fixture.receipts.get(eventId)?.processed).toBe(false);
+        expect(fixture.insertAttempts).toBe(0);
+        expect(fixture.unexpectedRequests).toEqual([]);
+      },
+    );
+
+    await t.step(
+      "missing or unreadable current billing keeps the webhook retryable",
+      async () => {
+        const fixture = new PaymentSetupFixture();
+        fixture.billingCustomer = null;
+        expect((await deliverWebhook(fixture)).status).toBe(500);
+        expect(fixture.receipts.get(eventId)).toEqual({
+          processed: false,
+          error_message: "setup_intent_billing_not_initialized",
+        });
+
+        fixture.billingLookupFails = true;
+        expect((await deliverWebhook(fixture)).status).toBe(500);
+        expect(fixture.receipts.get(eventId)).toEqual({
+          processed: false,
+          error_message: "setup_intent_billing_lookup_failed",
+        });
+        expect(fixture.paymentMethodReads).toBe(0);
+        expect(fixture.insertAttempts).toBe(0);
+        expect(fixture.unexpectedRequests).toEqual([]);
+      },
+    );
+
+    await t.step(
+      "a delayed event cannot save a detached or differently attached method",
+      async () => {
+        for (const attachment of [null, "cus_different"]) {
+          const fixture = new PaymentSetupFixture();
+          fixture.attachedCustomer = attachment;
+          const response = await deliverWebhook(fixture);
+          expect(response.status).toBe(200);
+          expect(fixture.receipts.get(eventId)).toMatchObject({
+            processed: true,
+            error_message:
+              "Payment method is no longer attached to the SetupIntent customer",
+          });
+          expect(fixture.paymentMethodReads).toBe(1);
+          expect(fixture.insertAttempts).toBe(0);
+          expect(fixture.unexpectedRequests).toEqual([]);
+        }
+
+        const fixture = new PaymentSetupFixture();
+        fixture.attachedCustomer = undefined;
+        expect((await deliverWebhook(fixture)).status).toBe(500);
+        expect(fixture.receipts.get(eventId)).toEqual({
+          processed: false,
+          error_message: "setup_intent_attachment_unconfirmed",
+        });
+        expect(fixture.insertAttempts).toBe(0);
+        expect(fixture.unexpectedRequests).toEqual([]);
+      },
+    );
+
+    await t.step(
+      "a historical customer is skipped only after its receipt is durably completed",
+      async () => {
+        const fixture = new PaymentSetupFixture();
+        fixture.billingCustomer = "cus_retained";
+        fixture.historicalOwner = studentId;
+        fixture.receiptUpdateFails = true;
+        const setupIntent = { metadata: { student_id: otherStudentId } };
+
+        expect((await deliverWebhook(fixture, setupIntent)).status).toBe(500);
+        expect(fixture.receipts.get(eventId)).toEqual({
+          processed: false,
+          error_message: "setup_intent_receipt_update_failed",
+        });
+
+        fixture.receiptUpdateFails = false;
+        expect((await deliverWebhook(fixture, setupIntent)).status).toBe(200);
+        expect(fixture.receipts.get(eventId)).toMatchObject({
+          processed: true,
+          error_message: "Saved card belongs to a historical merged customer",
+        });
+        expect(fixture.paymentMethodReads).toBe(0);
+        expect(fixture.insertAttempts).toBe(0);
+        expect(fixture.unexpectedRequests).toEqual([]);
+
+        const activeCustomer = new PaymentSetupFixture();
+        activeCustomer.historicalOwner = studentId;
+        activeCustomer.attachedCustomer = { id: customerId };
+        expect((await deliverWebhook(activeCustomer, setupIntent)).status).toBe(
+          200,
+        );
+        expect(activeCustomer.methods.get(paymentMethodId)?.student_id).toBe(
+          studentId,
+        );
+        expect(activeCustomer.unexpectedRequests).toEqual([]);
+      },
+    );
+
+    await t.step(
+      "missing event fields or student cannot acknowledge a missing receipt",
+      async () => {
+        for (
+          const setupIntent of [{ payment_method: null }, { metadata: {} }]
+        ) {
+          const fixture = new PaymentSetupFixture();
+          const response = await deliverWebhook(fixture, setupIntent, {
+            recordReceipt: false,
+          });
+          expect(response.status).toBe(500);
+          expect(fixture.receipts.has(eventId)).toBe(false);
+          expect(fixture.insertAttempts).toBe(0);
+          expect(fixture.unexpectedRequests).toEqual([]);
+        }
+      },
+    );
 
     await t.step(
       "a different persisted owner cannot verify or complete the receipt",
