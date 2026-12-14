@@ -15,6 +15,8 @@ import {
   ResponsiveResizablePanels,
 } from "@altitutor/ui";
 import { PanelRight, X } from "lucide-react";
+import { cn } from "@/shared/utils";
+import { AdminActionTooltip } from "./AdminActionTooltip";
 import styles from "./entity-properties-layout.module.css";
 
 type PropertiesState = {
@@ -33,7 +35,10 @@ export function InlineEntityProperties({ children }: { children: ReactNode }) {
   return state?.narrow === false ? null : children;
 }
 
-export function EntityPropertiesToggle() {
+export function EntityPropertiesToggle({ className, showTooltip = false }: {
+  className?: string;
+  showTooltip?: boolean;
+} = {}) {
   const state = useContext(PropertiesContext);
   if (!state || (!state.narrow && !state.collapsible)) return null;
   const button = (
@@ -41,7 +46,7 @@ export function EntityPropertiesToggle() {
       type="button"
       variant="ghost"
       size="icon"
-      className="h-9 w-9 shrink-0 text-muted-foreground aria-expanded:bg-muted"
+      className={cn("h-9 w-9 shrink-0 text-muted-foreground aria-expanded:bg-muted", className)}
       aria-label="Right sidebar"
       aria-controls={state.id}
       aria-expanded={state.open}
@@ -54,7 +59,8 @@ export function EntityPropertiesToggle() {
       <PanelRight className="h-4 w-4" />
     </Button>
   );
-  return state.narrow ? <DialogPrimitive.Trigger asChild>{button}</DialogPrimitive.Trigger> : button;
+  const trigger = state.narrow ? <DialogPrimitive.Trigger asChild>{button}</DialogPrimitive.Trigger> : button;
+  return showTooltip ? <AdminActionTooltip label="Right sidebar">{trigger}</AdminActionTooltip> : trigger;
 }
 
 /** Properties follow the record's available width, rather than the browser width. */

@@ -1,4 +1,9 @@
+jest.mock("../blog.module.css", () => ({}));
 jest.mock("@/content/blog/authoring-example.mdx", () => ({
+  __esModule: true,
+  default: () => null,
+}));
+jest.mock("@/content/blog/sace-results-and-atar.mdx", () => ({
   __esModule: true,
   default: () => null,
 }));
@@ -17,5 +22,8 @@ describe("committed blog content", () => {
     const urls = sitemap().map((entry) => entry.url);
     expect(urls).toContain("https://altitutor.com/blog/");
     expect(urls).not.toContain("https://altitutor.com/blog/authoring-example/");
+    expect(urls).toContain(
+      "https://altitutor.com/blog/2023-sace-aggregate-to-atar-table/",
+    );
   });
 });

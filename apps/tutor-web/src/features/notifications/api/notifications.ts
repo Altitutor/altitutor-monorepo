@@ -36,11 +36,11 @@ export const notificationsApi = {
   /**
    * Get unread count for current tutor
    */
-  getUnreadCount: async (): Promise<number> => {
+  getUnreadCount: async (readRunningGenerationId?: string): Promise<number> => {
     const supabase = getSupabaseClient() as SupabaseClient<Database>;
     const now = new Date().toISOString();
 
-    const { count, error } = await supabase
+    let request = supabase
       .from('vtutor_notifications')
       .select('id', { count: 'exact', head: true })
       .is('read_at', null)
@@ -48,6 +48,16 @@ export const notificationsApi = {
       .is('resolved_at', null)
       .or(inboxExpiryFilter(now));
 
+    if (readRunningGenerationId && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(readRunningGenerationId)) {
+      request = request.or([
+        'notification_type.neq.ucat.ai_generation.running',
+        'notification_type.is.null',
+        'metadata->>generationRunId.is.null',
+        `metadata->>generationRunId.neq.${readRunningGenerationId}`,
+      ].join(','));
+    }
+
+    const { count, error } = await request;
     if (error) throw error;
     return count ?? 0;
   },
@@ -55,13 +65,13 @@ export const notificationsApi = {
   /**
    * Mark notification as read (calls API route)
    */
-  markNotificationRead: async (notificationId: string): Promise<void> => {
+  markNotificationRead: async (notificationId: string, runningGenerationId?: string): Promise<void> => {
     const response = await fetch(`/api/notifications/${notificationId}`, {
       method: 'PATCH',
       headers: {
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({}),
+      body: JSON.stringify({ runningGenerationId }),
     });
 
     if (!response.ok) {

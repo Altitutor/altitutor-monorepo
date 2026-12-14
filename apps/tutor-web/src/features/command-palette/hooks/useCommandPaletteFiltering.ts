@@ -3,10 +3,8 @@ import type { CommandPalettePage } from '../config/commandPalette.config';
 import type { TutorCommandPaletteEntityResult } from '../types';
 import {
   filterAndSortPages,
-  filterItemsByType,
   groupItemsByType,
   type CommandPaletteItem,
-  type FilterType,
 } from '../utils/filtering';
 
 export type { CommandPaletteItem };
@@ -15,7 +13,6 @@ interface UseCommandPaletteFilteringOptions {
   pages: CommandPalettePage[];
   entityResults: TutorCommandPaletteEntityResult[];
   searchQuery: string;
-  selectedFilters: FilterType[];
   entityTypeMapping: Record<string, string>;
   entityTypes: Record<string, { label: string }>;
 }
@@ -24,7 +21,6 @@ export function useCommandPaletteFiltering({
   pages,
   entityResults,
   searchQuery,
-  selectedFilters,
   entityTypeMapping,
   entityTypes,
 }: UseCommandPaletteFilteringOptions) {
@@ -47,14 +43,9 @@ export function useCommandPaletteFiltering({
     return items;
   }, [filteredPages, entityResults]);
 
-  const filteredItems = useMemo(
-    () => filterItemsByType(allItems, selectedFilters),
-    [allItems, selectedFilters],
-  );
-
   const groupedItems = useMemo(
-    () => groupItemsByType(filteredItems, searchQuery, entityTypeMapping, entityTypes),
-    [filteredItems, searchQuery, entityTypeMapping, entityTypes],
+    () => groupItemsByType(allItems, searchQuery, entityTypeMapping, entityTypes),
+    [allItems, searchQuery, entityTypeMapping, entityTypes],
   );
 
   const displayItems = useMemo(
@@ -65,7 +56,6 @@ export function useCommandPaletteFiltering({
   return {
     filteredPages,
     allItems,
-    filteredItems,
     groupedItems,
     displayItems,
   };

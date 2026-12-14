@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useToast } from '@altitutor/ui';
 import { notificationsApi } from './notifications';
 import { notificationsKeys } from './queryKeys';
 
@@ -7,10 +8,12 @@ import { notificationsKeys } from './queryKeys';
  */
 export function useMarkNotificationRead() {
   const queryClient = useQueryClient();
+  const { toast } = useToast();
 
   return useMutation({
     mutationFn: async (notificationId: string) =>
       notificationsApi.markNotificationRead(notificationId),
+    onError: () => toast({ title: 'Could not mark notification as read', description: 'Please try again.', variant: 'destructive' }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: notificationsKeys.notifications() });
       queryClient.invalidateQueries({ queryKey: notificationsKeys.unreadCount() });
@@ -20,10 +23,12 @@ export function useMarkNotificationRead() {
 
 export function useMarkNotificationsRead() {
   const queryClient = useQueryClient();
+  const { toast } = useToast();
 
   return useMutation({
     mutationFn: async (input?: { notificationIds?: string[]; markAllRead?: boolean }) =>
       notificationsApi.markNotificationsRead(input?.notificationIds, input?.markAllRead ?? false),
+    onError: () => toast({ title: 'Could not mark notifications as read', description: 'Please try again.', variant: 'destructive' }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: notificationsKeys.notifications() });
       queryClient.invalidateQueries({ queryKey: notificationsKeys.unreadCount() });
@@ -33,10 +38,12 @@ export function useMarkNotificationsRead() {
 
 export function useDismissNotifications() {
   const queryClient = useQueryClient();
+  const { toast } = useToast();
 
   return useMutation({
     mutationFn: async (notificationIds: string[]) =>
       notificationsApi.dismissNotifications(notificationIds),
+    onError: () => toast({ title: 'Could not dismiss notification', description: 'Please try again.', variant: 'destructive' }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: notificationsKeys.notifications() });
       queryClient.invalidateQueries({ queryKey: notificationsKeys.unreadCount() });

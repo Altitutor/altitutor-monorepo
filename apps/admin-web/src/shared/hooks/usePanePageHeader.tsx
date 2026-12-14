@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import { usePathname } from 'next/navigation';
 import { AdminPageActions } from '@/shared/components/AdminPageActions';
 
-export type PanePageTitle = { pathname: string; title: string; folderId: string | null };
+export type PanePageTitle = { pathname: string; title: string; folderId: string | null; section?: { label: string; control: ReactNode } };
 
 export const PanePageHeaderTarget = createContext<{
   setTitle: Dispatch<SetStateAction<PanePageTitle | null>>;
@@ -13,9 +13,10 @@ export const PanePageHeaderTarget = createContext<{
 } | null>(null);
 
 /** Render the returned node to supply status and actions to the current pane's header. */
-export function usePanePageHeader({ title, folderId = null, status, actions }: {
+export function usePanePageHeader({ title, folderId = null, section, status, actions }: {
   title?: string;
   folderId?: string | null;
+  section?: PanePageTitle['section'];
   status?: ReactNode;
   actions?: ReactNode;
 }) {
@@ -25,10 +26,10 @@ export function usePanePageHeader({ title, folderId = null, status, actions }: {
 
   useEffect(() => {
     if (!title || !setTitle) return;
-    const entry: PanePageTitle = { pathname, title, folderId };
+    const entry: PanePageTitle = { pathname, title, folderId, ...(section && { section }) };
     setTitle(entry);
     return () => setTitle((current) => current === entry ? null : current);
-  }, [folderId, pathname, setTitle, title]);
+  }, [folderId, pathname, section, setTitle, title]);
 
   return [
     target?.status && status ? createPortal(status, target.status, 'save-status') : null,

@@ -9,7 +9,7 @@ import { foldersKeys, notesKeys } from '@/features/notes/api/queryKeys';
 import { changeDatabase, getDatabase } from '@/features/workspace-databases/api';
 import { workspaceDatabaseKey } from '@/features/workspace-databases/contract';
 import { changeWorkbook, getWorkbook } from '@/features/spreadsheets/api';
-import { changeWorkspaceFile } from '../api/files';
+import { changeWorkspaceFile, workspaceRequest } from '../api/files';
 import { filesWorkspaceKey } from '../constants';
 import type { WorkspaceMoveItem } from '../moves';
 
@@ -30,6 +30,12 @@ async function moveItem({ id, kind, folderId }: WorkspaceMoveItem, destination: 
         type: 'move', folderId: destination, expectedFolderId: folderId, expectedMoveRevision: expectedRevision,
       });
       if (typeof result.moveRevision !== 'number') throw new Error('The server could not verify this move.');
+      return result.moveRevision;
+    }
+    case 'form': {
+      const result = await workspaceRequest<{ moveRevision: number }>(`/forms/${encodeURIComponent(id)}`, 'PATCH', {
+        type: 'move', folderId: destination, expectedFolderId: folderId, expectedMoveRevision: expectedRevision,
+      });
       return result.moveRevision;
     }
     case 'folder': {

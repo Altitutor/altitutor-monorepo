@@ -53,6 +53,7 @@ it.each([
     "Start UCAT practice for free",
     "Start free",
   ],
+  ["contact-us", "/about/contact/", "Contact us", "Contact us"],
 ] as const)(
   "wires %s to both navigation and the article's next step",
   async (target, href, label, navLabel) => {

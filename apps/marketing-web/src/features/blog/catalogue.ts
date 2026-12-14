@@ -6,6 +6,7 @@ import {
 
 export const categories = {
   guide: "Guides",
+  "conversion-table": "Conversion tables",
   "product-update": "Product updates",
 } as const;
 export type Category = keyof typeof categories;
