@@ -1,13 +1,13 @@
 # Mobile continuous delivery
 
-The **Mobile release** workflow uses the exact completed **Supabase Deploy** run as evidence. It verifies the repository, branch tip, deployment result, and production smoke job before taking any release action. Student, Tutor, and UCAT use Expo EAS. Teaching iPad uses its existing signed Xcode workflow and owner approval.
+The **Mobile release** workflow uses the exact completed **Supabase Deploy** run as evidence. It verifies the repository, branch tip, deployment result, and production smoke job before taking any release action. Student, Tutor, and UCAT use Expo EAS. Teaching iPad uses signed Xcode builds with owner approval for manual releases, and can be configured for automatic internal TestFlight.
 
 | Source | Expo apps | Teaching iPad |
 | --- | --- | --- |
 | `develop` | Deliver affected apps to the `preview` channel. Publish a compatible OTA or produce a new installable internal build. | Start the protected QA release for the exact Teaching source, sign and upload after owner approval, and record Apple processing separately. |
-| `main` | After production smoke, use the live store build inventory to choose OTA or a signed testing binary. An exact binary promotion is a separate approved job. | Start the protected production candidate. Owner approval, classroom smoke testing, App Review, and unlisted distribution remain in the Teaching release process. |
+| `main` | After production smoke, use the live store build inventory to choose OTA or a signed testing binary. An exact binary promotion is a separate approved job. | Deliver an internal-only TestFlight build when enabled and the marketing version is open. Manual production candidates still require owner approval. See [Teaching releases](agents/teaching-releases.md). |
 
-The source selector compares against the last successful mobile delivery for the same environment. Shared calendar changes select Student and Tutor, common Expo dependencies select all three Expo apps, and deployment or release tooling can select all four. Unknown release history selects all apps. Production also deploys Tutor Web when Teaching source changes so the signed app can check the exact Tutor API identity.
+The source selector compares against the last successful mobile run for the same environment, including runs with a confirmed Teaching skip for a closed version. Shared calendar changes select Student and Tutor, common Expo dependencies select all three Expo apps, and deployment or release tooling can select all four. Unknown release history selects all apps. Production also deploys Tutor Web when Teaching source changes so the signed app can check the exact Tutor API identity.
 
 ## Expo delivery and recovery
 
@@ -26,6 +26,6 @@ Before production cutover, the release owner configures:
 - The existing Expo token and Tutor EAS project ID, plus reviewed Expo environments and channels. Bootstrap any missing production store listing through the supported store process.
 - The approved internal TestFlight group in `MOBILE_{STUDENT,TUTOR,UCAT}_TESTFLIGHT_GROUP` and existing EAS Submit credentials for each platform. Use separate store credentials in the candidate and promotion environments with only the app access each job needs.
 - Store API secrets `MOBILE_<APP>_ASC_KEY_ID`, `MOBILE_<APP>_ASC_ISSUER_ID`, `MOBILE_<APP>_ASC_PRIVATE_KEY`, and `MOBILE_<APP>_PLAY_SERVICE_ACCOUNT` for the applicable platform. Provision them through the protected credential mechanism. The production candidate stage reads distribution and processing evidence. Store promotion uses the corresponding secrets in `mobile-store-promotion` and its own Expo token.
-- A main-only `mobile-store-promotion` GitHub environment with a required reviewer and no administrator bypass. For automated Play expansion, provision the main-only `mobile-play-rollout` environment with Expo read access and the app-scoped Play rollout secrets. Teaching retains its separate `teaching-release` policy. Expo Observe health evidence must be visible for the first compatible release before automatic expansion can occur.
+- A main-only `mobile-store-promotion` GitHub environment with a required reviewer and no administrator bypass. For automated Play expansion, provision the main-only `mobile-play-rollout` environment with Expo read access and the app-scoped Play rollout secrets. Teaching uses the owner-reviewed `teaching-release` environment and a dedicated `teaching-production-testflight` environment for optional automation. Expo Observe health evidence must be visible for the first compatible release before automatic expansion can occur.
 
 A development merge adds the workflow code. Activation, signing, build uploads and live verification require the corresponding release configuration and store evidence.
