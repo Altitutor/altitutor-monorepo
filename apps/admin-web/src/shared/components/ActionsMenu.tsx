@@ -384,13 +384,17 @@ export function ActionsMenu(props: ActionsMenuProps) {
   const route = props.type === 'class' ? 'classes' : props.type === 'staff' ? 'staff' : props.type === 'adminShift' ? 'admin-shifts' : props.type === 'document' ? 'documents' : `${props.type}s`;
   const isOwnPage = Boolean(props.entityId && pathname?.endsWith(`/${route}/${props.entityId}`));
   const workItemKind = isInlineWorkItemKind(props.type) ? props.type : null;
+  const workItemState = workItemKind && props.propertyActions;
   const actions = allActions.filter((action) => !(isOwnPage && action.id === 'open') &&
     !(workItemKind && propertyActions.includes(action)));
+  // A quick-menu Delete can reach the detail page before its editor session is ready.
   useRegisterRecordActions(
     props.type,
     props.entityId,
     props.copyTagDisplayText,
-    allActions,
+    workItemState ? allActions.map((action) => action.id === "delete"
+      ? { ...action, ready: () => workItemState.ready }
+      : action) : allActions,
   );
 
   if (props.type === "invoice") {

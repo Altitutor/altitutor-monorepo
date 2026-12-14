@@ -747,9 +747,10 @@ function AdminLayoutContent({ children }: { children: React.ReactNode }) {
   const [editorStatusTarget, setEditorStatusTarget] = useState<HTMLDivElement | null>(null);
   const visibleEditor = editorTitle?.pathname === pathname ? editorTitle : null;
   const breadcrumbItems = useBreadcrumbs(visibleEditor?.folderId);
-  const breadcrumbs = visibleEditor
+  const titledBreadcrumbs = visibleEditor
     ? breadcrumbItems.map((item, index) => index === breadcrumbItems.length - 1 ? { ...item, label: visibleEditor.title } : item)
     : breadcrumbItems;
+  const breadcrumbs = visibleEditor?.section ? [...titledBreadcrumbs, visibleEditor.section] : titledBreadcrumbs;
   const panePageHeader = useMemo(() => ({ setTitle: setEditorTitle, status: editorStatusTarget }), [editorStatusTarget]);
   const [leadingActionsTarget, setLeadingActionsTarget] = useState<HTMLDivElement | null>(null);
   const [actionsTarget, setActionsTarget] = useState<HTMLDivElement | null>(
@@ -811,7 +812,7 @@ function AdminLayoutContent({ children }: { children: React.ReactNode }) {
                       <div ref={setLeadingActionsTarget} className="empty:hidden" />
                       <Breadcrumb
                         items={breadcrumbs}
-                        className="mb-0 min-w-0 flex-1"
+                        className={cn("mb-0 min-w-0 flex-1", visibleEditor?.section && "basis-64")}
                         trailing={<div ref={setEditorStatusTarget} className="ml-1 shrink-0 empty:hidden" />}
                       />
                       <div

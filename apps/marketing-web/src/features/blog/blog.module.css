@@ -500,3 +500,11 @@
     gap: clamp(20px, 4vw, 36px);
   }
 }
+
+.prose ul.archiveYears {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.25rem;
+  list-style: none;
+  padding: 0;
+}
