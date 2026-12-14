@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { affectedMobileApps, verifyDeployment, verifyReleaseEnvironment } from './mobile-release-plan.mjs';
+import { affectedMobileApps, mobileReceiptSource, verifyDeployment, verifyReleaseEnvironment } from './mobile-release-plan.mjs';
 import { matchingTeachingRun, teachingOutcome } from './mobile-teaching.mjs';
 import { assignTeachingPilot } from './teaching-release-build.mjs';
 
@@ -62,6 +62,15 @@ test('a Teaching retry reuses the existing protected upload for the exact enviro
     teaching, { ...automatic, actor: { login: 'operator' } }, automatic,
   ], { ...release, automaticTestFlight: true }), automatic);
   assert.equal(matchingTeachingRun([automatic, teaching], release), teaching);
+});
+
+test('a confirmed Teaching skip retains the processed source as the Expo delivery baseline', () => {
+  const source = { conclusion: 'success', name: `Mobile source production ${sha}` };
+  const skip = { conclusion: 'success', name: 'Teaching TestFlight skipped for closed marketing version' };
+  const processed = { conclusion: 'success', name: 'Processed production mobile release', steps: [source, skip] };
+  assert.equal(mobileReceiptSource([processed], 'production'), sha);
+  assert.equal(mobileReceiptSource([{ ...processed, steps: [source] }], 'production'), null);
+  assert.equal(mobileReceiptSource([{ ...processed, name: 'Delivered production mobile release', steps: [source] }], 'production'), sha);
 });
 
 test('automatic Teaching run evidence distinguishes an upload from a closed version', () => {
