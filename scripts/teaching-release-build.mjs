@@ -50,7 +50,8 @@ export function isClosedTeachingVersion(version, listing) {
   if (!Array.isArray(listing.data) || listing.links?.next) throw new Error('Teaching App Store version history is incomplete');
   const closed = new Set([
     'ACCEPTED', 'PENDING_DEVELOPER_RELEASE', 'PENDING_APPLE_RELEASE', 'PROCESSING_FOR_DISTRIBUTION',
-    'READY_FOR_DISTRIBUTION', 'READY_FOR_SALE', 'REPLACED_WITH_NEW_VERSION',
+    'READY_FOR_DISTRIBUTION', 'READY_FOR_SALE', 'REPLACED_WITH_NEW_VERSION', 'PROCESSING_FOR_APP_STORE',
+    'PREORDER_READY_FOR_SALE', 'DEVELOPER_REMOVED_FROM_SALE', 'REMOVED_FROM_SALE',
   ]);
   return listing.data.some(({ attributes }) => {
     if (!closed.has(attributes?.appStoreState) && !closed.has(attributes?.appVersionState)) return false;
@@ -191,7 +192,7 @@ export async function cleanupRelease() {
   await rm(receiptPath);
 }
 
-export async function runRelease(plan, checkBuild) {
+export async function runRelease(plan, checkBuild, verify) {
   const env = process.env;
   if (process.platform !== 'darwin' || env.GITHUB_ACTIONS !== 'true' || !env.RUNNER_TEMP) throw new Error('Signing requires the protected ephemeral macOS Actions runner');
   if (!/^[A-Z0-9]{10}$/.test(env.TEACHING_ASC_KEY_ID ?? '') || env.TEACHING_ASC_ISSUER_ID !== issuer) throw new Error('Unexpected Apple key identifier or team issuer');
@@ -202,16 +203,25 @@ export async function runRelease(plan, checkBuild) {
       run('git', ['-C', source, 'status', '--porcelain']) !== '') throw new Error('Archive source differs from the clean verified commit');
   const toolchain = run('xcodebuild', ['-version']);
   if (toolchain !== 'Xcode 26.5\nBuild version 17F42') throw new Error('Expected pinned Xcode 26.5 / 17F42');
-  const app = await apple(`/v1/apps/${appID}`, env);
-  if (app.data?.attributes?.bundleId !== bundle) throw new Error('App Store Connect app does not match Teaching');
   const output = join(env.RUNNER_TEMP, 'teaching-release-artifacts');
   await mkdir(output, { recursive: true, mode: 0o700 });
   const priorReceipt = plan.upload ? await previousReceipt(plan, env) : null;
   const project = join(source, 'apps/teaching-ipad/AltitutorTeaching.xcodeproj');
   const buildSettings = ['-project', project, '-scheme', 'AltitutorTeaching', '-configuration', 'Release', '-destination', 'generic/platform=iOS'];
-  const receipt = { ...plan, bundle, team, appID, toolchain, uploadState: 'not-attempted', processingState: null };
-  const record = (evidence = receipt) => writeFile(join(output, 'release.json'), JSON.stringify(evidence, null, 2) + '\n', { mode: 0o600 });
-  if (plan.automaticTestFlight && !priorReceipt) {
+  const receipt = priorReceipt
+    ? { ...priorReceipt, runAttempt: plan.runAttempt, recoveredFromAttempt: priorReceipt.runAttempt }
+    : { ...plan, bundle, team, appID, toolchain, uploadState: 'not-attempted', processingState: null };
+  const record = () => writeFile(join(output, 'release.json'), JSON.stringify(receipt, null, 2) + '\n', { mode: 0o600 });
+  await record();
+  const app = await apple(`/v1/apps/${appID}`, env);
+  if (app.data?.attributes?.bundleId !== bundle) throw new Error('App Store Connect app does not match Teaching');
+  if (priorReceipt) {
+    await reconcileAppleBuild(plan, env, receipt, record);
+    if (env.GITHUB_STEP_SUMMARY) await appendFile(env.GITHUB_STEP_SUMMARY,
+      `Reconciled Teaching build ${receipt.buildNumber}: Apple processing ${receipt.processingState}; TestFlight group ${receipt.internalTestFlightState ?? receipt.pilotState ?? 'not requested'}.\n`);
+    return 'uploaded';
+  }
+  if (plan.automaticTestFlight) {
     const settings = JSON.parse(run('xcodebuild', [...buildSettings, '-showBuildSettings', '-json']));
     receipt.marketingVersion = settings.find((target) => target.buildSettings?.PRODUCT_BUNDLE_IDENTIFIER === bundle)?.buildSettings.MARKETING_VERSION;
     const versions = await apple(`/v1/apps/${appID}/appStoreVersions?filter[platform]=IOS&limit=200`, env);
@@ -221,17 +231,8 @@ export async function runRelease(plan, checkBuild) {
       await record();
       if (env.GITHUB_STEP_SUMMARY) await appendFile(env.GITHUB_STEP_SUMMARY,
         `Teaching TestFlight skipped. Apple has already approved version ${receipt.marketingVersion} or a newer version.\n`);
-      return;
+      return 'closed-marketing-version';
     }
-  }
-  if (priorReceipt) {
-    const recovered = { ...priorReceipt, runAttempt: plan.runAttempt, recoveredFromAttempt: priorReceipt.runAttempt };
-    const recordRecovered = () => record(recovered);
-    await recordRecovered();
-    await reconcileAppleBuild(plan, env, recovered, recordRecovered);
-    if (env.GITHUB_STEP_SUMMARY) await appendFile(env.GITHUB_STEP_SUMMARY,
-      `Reconciled Teaching build ${recovered.buildNumber}: Apple processing ${recovered.processingState}; TestFlight group ${recovered.internalTestFlightState ?? recovered.pilotState ?? 'not requested'}.\n`);
-    return;
   }
   if (plan.automaticTestFlight) {
     const group = await teachingTestFlightGroup((path) => apple(path, env), env.TEACHING_PRODUCTION_TESTFLIGHT_GROUP, true);
@@ -314,6 +315,7 @@ export async function runRelease(plan, checkBuild) {
     receipt.archiveState = 'exported';
     await record();
     if (plan.upload) {
+      if (plan.automaticTestFlight) await verify();
       // Never automatically retry this call: a transport failure can be ambiguous.
       receipt.uploadState = 'attempting'; await record();
       try {
@@ -327,6 +329,7 @@ export async function runRelease(plan, checkBuild) {
       await reconcileAppleBuild(plan, env, receipt, record);
     }
     if (env.GITHUB_STEP_SUMMARY) await appendFile(env.GITHUB_STEP_SUMMARY, `## Teaching release\n\nSource: ${plan.sourceSHA}\n\nBackend: ${plan.apiURL}\n\nVersion: ${receipt.marketingVersion} (${plan.buildNumber})\n\nUpload: ${receipt.uploadState}; Apple processing: ${receipt.processingState ?? 'not requested'}; TestFlight group: ${receipt.internalTestFlightState ?? receipt.pilotState ?? 'not requested'}.\n\nIPA SHA-256: ${receipt.ipaSHA256}\n\nTester installation, App Review, unlisted approval and release are separate steps.\n`);
+    return plan.upload ? 'uploaded' : 'exported';
   } finally {
     // The workflow also invokes cleanup in an always() step after cancellation.
     let recordFailed = false;

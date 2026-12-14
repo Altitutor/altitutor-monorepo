@@ -104,8 +104,10 @@ Activation requires a one-time setup by the release owner:
 3. Set `TEACHING_PRODUCTION_TESTFLIGHT_GROUP` in the new environment to the
    exact name of the internal TestFlight group in App Store Connect. Confirm the
    accounts that need this build are members.
-4. After the workflow reaches `main`, set the repository variable
-   `TEACHING_AUTO_TESTFLIGHT=true`. Review the first eligible run's sanitized
+4. Once the workflow reaches `main` and production mobile delivery is enabled
+   with `MOBILE_RELEASE_V2=true`, set `TEACHING_AUTO_TESTFLIGHT=true`. Teaching
+   must be selected by the release plan. The **Mobile release → deliver**
+   recovery path checks the current successful deployment again. Review the first eligible run's sanitized
    receipt for the exact build, internal-only audience and verified assignment.
    Remove the variable or set it to `false` to return to the reviewed path.
    Allow any in-flight upload to finish and reconcile its receipt before changing

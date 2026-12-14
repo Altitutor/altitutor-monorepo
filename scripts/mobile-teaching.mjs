@@ -1,3 +1,4 @@
+import { appendFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -12,6 +13,14 @@ export function matchingTeachingRun(runs, { branch, source, backend, automaticTe
     run.event === 'workflow_dispatch' && run.head_branch === branch && run.head_sha === source &&
     run.repository?.full_name === repositoryName && run.head_repository?.full_name === repositoryName &&
     run.display_title === title && (!automaticTestFlight || run.actor?.login === 'github-actions[bot]'));
+}
+
+export function teachingOutcome({ jobs, total_count: count }) {
+  if (jobs?.length !== count) throw new Error('Incomplete Teaching TestFlight job evidence');
+  const report = jobs.flatMap((job) => job.conclusion === 'success' ? job.steps ?? [] : [])
+    .filter((step) => step.conclusion === 'success' && /^Teaching TestFlight outcome (uploaded|closed-marketing-version)$/u.test(step.name));
+  if (report.length !== 1) throw new Error('Missing exact Teaching TestFlight outcome');
+  return report[0].name.split(' ').at(-1);
 }
 
 async function main() {
@@ -49,6 +58,10 @@ async function main() {
   if (run.status !== 'completed' || run.conclusion !== 'success') {
     throw new Error('Teaching release did not finish successfully. Reconcile that run’s signing and upload evidence before retrying.');
   }
+  const outcome = automaticTestFlight
+    ? teachingOutcome(githubJson(`repos/${repositoryName}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`))
+    : 'reviewed-upload';
+  appendFileSync(env.GITHUB_OUTPUT, `outcome=${outcome}\n`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

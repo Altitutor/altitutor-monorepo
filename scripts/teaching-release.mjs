@@ -165,7 +165,8 @@ async function main() {
     credentials(process.env);
     const verified = await verify();
     const { runRelease } = await import('./teaching-release-build.mjs');
-    await runRelease(verified, checkBuild);
+    const outcome = await runRelease(verified, checkBuild, verify);
+    if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT, `outcome=${outcome}\n`);
     return;
   }
   if (process.argv[2] === 'verify') { await verify(); return; }

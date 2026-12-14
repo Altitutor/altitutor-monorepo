@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { affectedMobileApps, verifyDeployment, verifyReleaseEnvironment } from './mobile-release-plan.mjs';
-import { matchingTeachingRun } from './mobile-teaching.mjs';
+import { matchingTeachingRun, teachingOutcome } from './mobile-teaching.mjs';
 import { assignTeachingPilot } from './teaching-release-build.mjs';
 
 const sha = 'a'.repeat(40);
@@ -62,6 +62,15 @@ test('a Teaching retry reuses the existing protected upload for the exact enviro
     teaching, { ...automatic, actor: { login: 'operator' } }, automatic,
   ], { ...release, automaticTestFlight: true }), automatic);
   assert.equal(matchingTeachingRun([automatic, teaching], release), teaching);
+});
+
+test('automatic Teaching run evidence distinguishes an upload from a closed version', () => {
+  for (const outcome of ['uploaded', 'closed-marketing-version']) {
+    assert.equal(teachingOutcome({ total_count: 1, jobs: [{ conclusion: 'success',
+      steps: [{ conclusion: 'success', name: `Teaching TestFlight outcome ${outcome}` }],
+    }] }), outcome);
+  }
+  assert.throws(() => teachingOutcome({ total_count: 1, jobs: [{ conclusion: 'success', steps: [] }] }), /Missing exact/);
 });
 
 test('assigns exactly one processed Teaching build to the existing pilot group and verifies it', async () => {
