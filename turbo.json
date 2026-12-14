@@ -1,6 +1,8 @@
 {
   "$schema": "https://turbo.build/schema.json",
   "concurrency": "14",
+  "cacheMaxAge": "7d",
+  "cacheMaxSize": "10GB",
   "globalDependencies": [
     ".nvmrc",
     "pnpm-lock.yaml",
@@ -148,7 +150,7 @@
         "SENTRY_DISABLED", "SENTRY_TEST_OPT_IN",
         "NEXT_PUBLIC_SENTRY_*", "EXPO_PUBLIC_SENTRY_*"
       ],
-      "outputs": [".next/**", "dist/**", "build/**"]
+      "outputs": [".next/**", "!.next/cache/**", "!.next/dev/**", "dist/**", "build/**"]
     },
     "lint": { "dependsOn": ["^build"] },
     "lint:fix": {},

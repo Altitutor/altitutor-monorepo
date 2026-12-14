@@ -1,7 +1,29 @@
 # Isolated worktree development
 
-Run from the worktree whose code you want to serve. Treehouse is optional; the
-same command works in a normal Git worktree or checkout.
+## Choose a checkout
+
+Resume the task in its recorded checkout, including an existing Treehouse lease.
+Keep host-managed checkouts under their host's lifecycle.
+
+For a new local agent worktree, use Orca by default. Load the installed Orca CLI
+skill, fetch `origin/develop`, and create a worktree for the task. For independent
+ticket work, run from the repo's Orca context:
+
+```sh
+orca worktree create --name dev-123-short-topic --no-parent \
+  --base-branch origin/develop --branch codex/dev-123-short-topic --json
+```
+
+Use the CLI executable selected by the skill. If Orca needs an explicit repo,
+select the verified repository with `--repo`. Record the returned worktree ID
+and path, and verify the checkout branch and starting SHA against the fetched
+base before editing. Use an ordinary Git worktree when Orca is unavailable.
+Use Treehouse when a job is explicitly configured to require its pool.
+
+## Start the isolated runtime
+
+Run from the checkout whose code you want to serve. The command works in Orca,
+Treehouse, and ordinary Git checkouts.
 
 ```sh
 pnpm dev:isolated --apps admin-web,ucat-web
@@ -59,13 +81,6 @@ and start again to apply it. Normal application hot reload continues to work.
 Expo runs in localhost mode for local simulator/emulator development; this does
 not set up physical-device networking, Tailscale, or a portable review URL.
 
-Treehouse acquisition remains explicit:
-
-```sh
-treehouse get --base develop -b codex/my-task
-pnpm dev:isolated --apps ucat-web
-# Stop the development command before exiting the Treehouse subshell.
-```
-
-No Treehouse hooks are required. The startup command can also be invoked directly
-as `python3 scripts/worktree_dev.py` if dependencies are not installed yet.
+The startup command can also be invoked directly as `python3 scripts/worktree_dev.py`
+if dependencies are not installed yet. For a Treehouse subshell, stop the
+development command before exiting the subshell.

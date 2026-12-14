@@ -31,17 +31,20 @@ Altitutor monorepo (pnpm + Turborepo).
 - Validation and shipping: follow `docs/agents/validation-delivery.md` for focused local checks, authoritative CI integration gates, full local profiles and queue admission.
 - **Sentry fixes**: before committing or opening a PR for a Sentry-tracked bug,
   follow §4 of `docs/agents/sentry-morning-maintenance.md`.
+- **Sentry access**: before declaring credentials unavailable, follow §1.3 of
+  `docs/agents/sentry-morning-maintenance.md`. The repo-local token fallback is
+  `.agents/.env.production-maintenance` in the original checkout; parse it privately
+  as dotenv data and keep credentials out of output.
 
 ## Tracking
 
-- Verified tracker: Altitutor workspace `928fdb63-c8a2-4540-8ab0-a3d0293d03bb`, Dev (`DEV`) team `a477ee8f-c947-4a6d-a1d8-3575d9185a32`. Verify both through the connector before writes. All170 Obsidian sources are mapped to DEV issues; exact migration evidence and recoverable cleanup receipts are on [DEV-1](https://linear.app/altitutor/issue/DEV-1/verify-obsidian-source-migration-evidence-and-recoverable-cleanup). Icebox is present and excluded from agent execution unless Matthew explicitly promotes an issue. The old `altitutor-archive` workspace is read-only; Every Language is unrelated. Browser fallback is forbidden. See `docs/agents/issue-tracker.md`.
-
+- Verified tracker: Altitutor workspace `928fdb63-c8a2-4540-8ab0-a3d0293d03bb`, Dev (`DEV`) team `a477ee8f-c947-4a6d-a1d8-3575d9185a32`. Verify both through the connector before writes.
 - Issues/specs and durable progress live in the Altitutor Linear workspace. See `docs/agents/issue-tracker.md`.
 - Stress-test plans with `/grill-with-docs`
 
 ## Development portal testing
 
-- For agent development in a Treehouse or Git worktree, use `pnpm dev:isolated --apps ucat-web` (comma-separated app directory names). Read `docs/agents/worktree-development.md` for status, environment-bound commands, cleanup and recovery.
+- Default to Orca for new local agent worktrees. See [worktree development](docs/agents/worktree-development.md) for checkout selection and how to run `pnpm dev:isolated`.
 - For deployed web smoke tests and local-only test-account credentials, see `docs/agents/development-web-smoke-testing.md`.
 
 ## Agent skills
@@ -52,7 +55,8 @@ Linear is canonical for scheduled and manually started Codex work. Link or creat
 
 ### Triage labels
 
-Uses the default vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+For classification, queue eligibility, and human or evidence holds, follow the
+current Linear contract linked in [triage-labels.md](docs/agents/triage-labels.md).
 
 ### Domain docs
 
@@ -60,9 +64,8 @@ Single-context: root `CONTEXT.md` + `docs/adr/`. See `docs/agents/domain.md`.
 
 ### Scheduled bug work
 
-Daily bug pickup and evidence holds follow
-[scheduled-bug-work.md](docs/agents/scheduled-bug-work.md). Read it for unattended
-selection, diagnostic-only changes, evidence-driven resumption, scheduled merge
-approval, or blocker audits. Manual ticket delivery follows the invoked
-`work-on-ticket` skill. Preserve human ownership, Icebox, private preview access
-and owned-database safety in both workflows.
+For unattended bug work, follow [scheduled-bug-work.md](docs/agents/scheduled-bug-work.md)
+for diagnostics, delivery, merge approval, and blocker audits. The current
+Linear contract above takes precedence for pickup, holds, and resumption.
+Manual ticket delivery follows the invoked `work-on-ticket` skill. Preserve human
+ownership, Icebox, private preview access and owned-database safety in both workflows.
