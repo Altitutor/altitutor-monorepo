@@ -112,12 +112,21 @@ test("Vercel reuses type checks only after full production verification", async 
 test("Vercel caches workspace dependencies through Turbo and builds each Next.js app directly", async () => {
   for (const app of APPS) {
     const config = JSON.parse(await readFile(new URL(`../apps/${app}/vercel.json`, import.meta.url), "utf8"));
-    assert.equal(
-      config.buildCommand,
-      `cd ../.. && pnpm exec turbo run build --filter=${app}^... && pnpm --filter=${app} run build`,
-      app,
-    );
+    const dependencies = `cd ../.. && pnpm exec turbo run build --filter=${app}^...`;
+    const build = `pnpm --filter=${app} run build`;
+    const appBuild = app === "admin-web"
+      ? `if [ "$VERCEL_ENV" = preview ]; then ${build}:preview; else ${build}; fi`
+      : build;
+    assert.equal(config.buildCommand, `${dependencies} && ${appBuild}`, app);
   }
+});
+
+test("AdminWeb preview builds require standalone typechecking before compilation", async () => {
+  const manifest = JSON.parse(await readFile(new URL("../apps/admin-web/package.json", import.meta.url), "utf8"));
+  assert.equal(
+    manifest.scripts["build:preview"],
+    "pnpm run typecheck && ALTITUTOR_TYPECHECK_VERIFIED=true pnpm run build",
+  );
 });
 
 test("every main push runs the migration gate before Vercel production deploys", async () => {

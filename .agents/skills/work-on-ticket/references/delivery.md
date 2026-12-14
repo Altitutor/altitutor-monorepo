@@ -43,8 +43,8 @@ otherwise make the corresponding Linear update yourself and read it back:
 | Observed event | Ticket state |
 | --- | --- |
 | Claimed and actively diagnosing/implementing; draft or failing/pending checks | In Progress |
-| A specific human decision/test answer is needed | Awaiting Input |
-| User answered and work resumed | In Progress |
+| A specific human decision/test answer is needed | Retain actual stage; apply needs-input and clear readiness |
+| User answered and work resumed | Clear resolved input blocker; In Progress only for resumed diagnosis/implementation |
 | Final implementation and review complete, experiential gate disposition recorded, and current-head checks pass | In Review |
 | All merge gates below satisfied; invocation's develop authorization recorded for this PR/head | Merging |
 | Verified merged into develop | In QA |
@@ -130,8 +130,10 @@ insufficient. Use existing lifecycle tools during this ticket run.
    browser instances and database resources stay outside this cleanup.
 3. **Reclaim the checkout.** Inspect tracked, untracked and ignored files against
    the resource record; preserve unique work and delete only verified disposable
-   task artifacts. Release the lease only after the checkout is clean and its
+   task artifacts. Reclaim the checkout only after it is clean and its
    commits are verified landed. Run lifecycle commands from a surviving directory.
+   For Orca, use `worktree rm` with the recorded workspace ID as the explicit
+   selector. Preserve the branch and verify removal with Orca.
    For Treehouse, read the installed `status`, `return` and `destroy` help. Match
    the exact path and lease to this task, then return only that lease using its
    identity condition. Returning leaves a warm checkout on disk: inspect the

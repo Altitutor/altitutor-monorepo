@@ -10,19 +10,17 @@ import type { GenerationNotificationProgress } from '../lib/ucat-generation-noti
 
 interface NotificationItemProps {
   notification: Notification
-  isArmed?: boolean
   generationProgress?: GenerationNotificationProgress | null
-  onArm: () => void
-  onConfirmDismiss: () => void
+  onDismiss: () => void
+  onMarkRead?: () => void
   onOpen: () => void
 }
 
 export function NotificationItem({
   notification,
-  isArmed = false,
   generationProgress = null,
-  onArm,
-  onConfirmDismiss,
+  onDismiss,
+  onMarkRead,
   onOpen,
 }: NotificationItemProps) {
   const router = useRouter()
@@ -76,8 +74,8 @@ export function NotificationItem({
         </span>
       )}
       onOpen={handleClick}
-      onDismiss={isArmed ? onConfirmDismiss : onArm}
-      dismissArmed={isArmed}
+      onDismiss={onDismiss}
+      inlineActions={{ onMarkRead }}
     />
   );
 }

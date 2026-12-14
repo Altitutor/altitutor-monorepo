@@ -25,10 +25,16 @@ export const noLinkedTopics = 'no-linked-topics';
 export const anyLinkedTopic = 'any-linked-topic';
 const topicId = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 
+export function normalizeWorkspaceFilters(filters: Record<string, unknown[]>) {
+  const kinds = filters.kind;
+  if (!kinds?.includes('form-responses')) return filters;
+  return { ...filters, kind: [...new Set(kinds.map((kind) => kind === 'form-responses' ? 'form' : kind))] };
+}
+
 export function readWorkspaceFilters(filters: Record<string, unknown[]>) {
   const topics = filters.topics ?? [];
   return {
-    kinds: (filters.kind ?? []).filter(
+    kinds: (normalizeWorkspaceFilters(filters).kind ?? []).filter(
       (kind): kind is WorkspaceCatalogKind => kind === 'folder' || isWorkspaceItemKind(kind),
     ),
     includeUnlinked: topics.includes(noLinkedTopics),

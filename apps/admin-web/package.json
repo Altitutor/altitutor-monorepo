@@ -11,6 +11,7 @@
     "switch:local": "node ../../scripts/switch-env.js local",
     "switch:remote": "node ../../scripts/switch-env.js remote",
     "build": "next build --webpack",
+    "build:preview": "pnpm run typecheck && ALTITUTOR_TYPECHECK_VERIFIED=true pnpm run build",
     "postbuild": "node ../../scripts/cleanup-ci-next-cache.mjs",
     "start": "next start",
     "lint": "eslint . --max-warnings=0",

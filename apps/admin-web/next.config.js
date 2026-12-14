@@ -23,6 +23,11 @@ const nextConfig = {
       process.env.ALTITUTOR_CI_BUILD === "true" ||
       process.env.ALTITUTOR_TYPECHECK_VERIFIED === "true",
   },
+  experimental: {
+    // Reclaim each compiler's memory before starting the next one on Preview.
+    webpackBuildWorker: deploymentEnvironment === "preview" ? true : undefined,
+    webpackMemoryOptimizations: deploymentEnvironment === "preview",
+  },
   reactStrictMode: true,
   distDir: process.env.NEXT_DIST_DIR || ".next",
   transpilePackages: ["@altitutor/email", "@altitutor/shared", "@altitutor/ui"],

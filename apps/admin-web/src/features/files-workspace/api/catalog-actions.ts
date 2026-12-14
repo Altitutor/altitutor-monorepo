@@ -1,3 +1,4 @@
+import { archiveWorkspaceForm, formDraftPayload, getWorkspaceForm, saveWorkspaceForm } from '@/features/forms/api/workspace-form';
 import { restoreBusinessRecord } from '@/features/deleted-records/api';
 import { deleteWorkItem, readWorkItem } from '@/features/work-item-editing/api';
 import { notesApi } from '@/features/notes/api/notes';
@@ -32,8 +33,11 @@ export async function renameCatalogItem(item: WorkspaceItem, name: string) {
       if (result.status === 'conflict') throw new Error('The spreadsheet just changed. Try again.');
       return;
     }
-    case 'form-responses':
-      throw new Error('Rename the source form in Forms.');
+    case 'form': {
+      const { form } = await getWorkspaceForm(id);
+      await saveWorkspaceForm(id, formDraftPayload({ ...form, name }, crypto.randomUUID()));
+      return;
+    }
   }
 }
 
@@ -63,8 +67,9 @@ export async function changeCatalogTrash(item: WorkspaceItem, type: 'trash' | 'r
       if (result.status === 'conflict') throw new Error('The spreadsheet just changed. Try again.');
       return;
     }
-    case 'form-responses':
-      await workspaceRequest(`/form-responses/${encodeURIComponent(id)}`, 'PATCH', { type });
+    case 'form':
+      if (type === 'trash') await archiveWorkspaceForm(id);
+      else await workspaceRequest(`/forms/${encodeURIComponent(id)}`, 'PATCH', { type });
   }
 }
 
@@ -137,7 +142,7 @@ export async function downloadCatalogItem(item: WorkspaceItem) {
       saveDownload(await exportWorkbookXlsx(workbook), `${name}.xlsx`);
       return;
     }
-    case 'form-responses':
+    case 'form':
       saveDownload(await formResponsesCsv(id), `${name}.csv`);
   }
 }

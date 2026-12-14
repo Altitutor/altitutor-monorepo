@@ -110,7 +110,7 @@ export function useBreadcrumbs(editorFolderId: string | null = null): Breadcrumb
 
   const workspaceFolderId = pathname.match(/^\/files\/folders\/([^/]+)\/?$/)?.[1];
   const workspaceFileId = pathname.match(/^\/files\/items\/([^/]+)\/?$/)?.[1];
-  const workspaceEditorKind = pathname.match(/^\/files\/(databases|workbooks|form-responses)\/[^/]+\/?$/)?.[1];
+  const workspaceEditorKind = pathname.match(/^\/files\/(databases|workbooks|forms)\/[^/]+(?:\/responses)?\/?$/)?.[1];
   const workspaceFile = useQuery({
     queryKey: workspaceFileKey(workspaceFileId ?? ''),
     queryFn: ({ signal }) => fetchWorkspaceFile(workspaceFileId ?? '', signal),
@@ -436,7 +436,7 @@ export function useBreadcrumbs(editorFolderId: string | null = null): Breadcrumb
         id = folder.parent_id;
       }
       if (workspaceFileId) parents.push({ label: workspaceFile.data?.file.filename || 'File' });
-      else if (workspaceEditorKind) parents.push({ label: workspaceEditorKind === 'databases' ? 'Database' : workspaceEditorKind === 'workbooks' ? 'Spreadsheet' : 'Form responses' });
+      else if (workspaceEditorKind) parents.push({ label: workspaceEditorKind === 'databases' ? 'Database' : workspaceEditorKind === 'workbooks' ? 'Spreadsheet' : 'Form' });
       else if (!parents.length) parents.push({ label: 'Folder' });
       return [{ label: 'Files', href: '/files' }, ...parents];
     }

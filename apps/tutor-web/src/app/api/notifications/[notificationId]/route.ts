@@ -17,7 +17,7 @@ export async function PATCH(
 ) {
   const params = await props.params;
   try {
-    const body = (await request.json().catch(() => ({}))) as { dismiss?: boolean };
+    const body = (await request.json().catch(() => ({}))) as { dismiss?: boolean; runningGenerationId?: unknown };
     // Get the authenticated user's supabase client
     const userClient = await createClient(request);
     
@@ -89,7 +89,7 @@ export async function PATCH(
     const serviceClient = getServiceRoleClient();
     
     const now = new Date().toISOString();
-    const { error } = await serviceClient
+    let update = serviceClient
       .from('notifications')
       .update(
         body.dismiss
@@ -101,6 +101,15 @@ export async function PATCH(
       )
       .eq('id', params.notificationId)
       .eq('staff_id', tutorId);
+
+    if (!body.dismiss && typeof body.runningGenerationId === 'string') {
+      // Completion reuses the row and resets read state. A delayed handoff should only read the running notice.
+      update = update
+        .eq('notification_type', 'ucat.ai_generation.running')
+        .eq('metadata->>generationRunId', body.runningGenerationId)
+        .is('read_at', null);
+    }
+    const { error } = await update;
 
     if (error) {
       console.error('Error updating notification:', error);

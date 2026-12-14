@@ -8,17 +8,15 @@ import type { Notification } from '../types';
 
 interface NotificationItemProps {
   notification: Notification;
-  isArmed?: boolean;
-  onArm: () => void;
-  onConfirmDismiss: () => void;
+  onDismiss: () => void;
+  onMarkRead?: () => void;
   onOpen: () => void;
 }
 
 export function NotificationItem({
   notification,
-  isArmed = false,
-  onArm,
-  onConfirmDismiss,
+  onDismiss,
+  onMarkRead,
   onOpen,
 }: NotificationItemProps) {
   const router = useRouter();
@@ -46,8 +44,8 @@ export function NotificationItem({
       timestamp={notification.created_at ? formatRelativeDate(notification.created_at) : 'unknown'}
       unread={unread}
       onOpen={handleClick}
-      onDismiss={isArmed ? onConfirmDismiss : onArm}
-      dismissArmed={isArmed}
+      onDismiss={onDismiss}
+      inlineActions={{ onMarkRead }}
     />
   );
 }
