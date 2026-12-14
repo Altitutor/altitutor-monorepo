@@ -104,6 +104,14 @@ async function persistSucceededSetupIntent(input: {
     return { verified: false, code: 'payment_query_failed' };
   }
 
+  // The SetupIntent records a past success. Stripe owns the current attachment.
+  const paymentMethod = await stripe.paymentMethods.retrieve(
+    decision.paymentMethodId,
+  );
+  if (stripeId(paymentMethod.customer) !== billing.stripe_customer_id) {
+    return { verified: false, code: 'payment_method_attachment_unconfirmed' };
+  }
+
   if (
     existingMethods?.some(
       (method) => method.stripe_payment_method_id === decision.paymentMethodId,
@@ -112,21 +120,13 @@ async function persistSucceededSetupIntent(input: {
     return { verified: true };
   }
 
-  const paymentMethod = await stripe.paymentMethods.retrieve(
-    decision.paymentMethodId,
-  );
-  const card =
-    paymentMethod && typeof paymentMethod === 'object' && 'card' in paymentMethod
-      ? (paymentMethod.card ?? null)
-      : null;
-
   const result = await persistStudentPaymentMethod(
     supabaseService,
     buildStudentPaymentMethodInsert({
       studentId,
       paymentMethodId: decision.paymentMethodId,
       isDefault: !existingMethods || existingMethods.length === 0,
-      card,
+      card: paymentMethod.card,
     }),
   );
 

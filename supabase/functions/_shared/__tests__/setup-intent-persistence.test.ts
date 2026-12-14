@@ -3,162 +3,20 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 import Stripe from "npm:stripe@16.6.0";
 import { handleSetupIntentSucceeded } from "../../stripe-webhooks/shared/setup-intent-succeeded.ts";
 
-const studentId = "11111111-1111-4111-8111-111111111111";
-const otherStudentId = "22222222-2222-4222-8222-222222222222";
-const customerId = "cus_synthetic";
-const setupIntentId = "seti_synthetic";
-const paymentMethodId = "pm_synthetic";
-const eventId = "evt_synthetic";
-const dbUrl = "https://db.fixture.invalid";
-const stripeKey = "sk_test_synthetic";
-
-type Handler = (request: Request) => Response | Promise<Response>;
-type Method = {
-  student_id: string;
-  stripe_payment_method_id: string;
-  is_default: boolean;
-};
-type Receipt = { processed: boolean; error_message?: string | null };
-
-function paymentMethod(
-  student_id: string,
-  stripe_payment_method_id = paymentMethodId,
-): Method {
-  return { student_id, stripe_payment_method_id, is_default: true };
-}
-
-class PaymentSetupFixture {
-  readonly methods = new Map<string, Method>();
-  readonly receipts = new Map<string, Receipt>();
-  studentMetadata = studentId;
-  stripeCustomer = customerId;
-  resolvedStudentId: string | null = studentId;
-  billingCustomer: string | null = customerId;
-  billingLookupFails = false;
-  historicalOwner: string | null = null;
-  attachedCustomer: string | { id: string } | null | undefined = customerId;
-  paymentMethodReads = 0;
-  insertFailure: string | null = null;
-  ownerLookupFails = false;
-  receiptUpdateFails = false;
-  insertAttempts = 0;
-  conflicts = 0;
-  beforeStudentMethodsRead: (() => Promise<void>) | undefined;
-  unexpectedRequests: string[] = [];
-
-  fetch: typeof fetch = async (input, init) => {
-    const request = new Request(input, init);
-    const url = new URL(request.url);
-    const { pathname, searchParams } = url;
-    const { method } = request;
-    const json = (data: unknown) => Response.json(data);
-    const failure = (code: string, status: number) =>
-      Response.json({ code, message: "Synthetic database error" }, { status });
-
-    if (url.origin === "https://api.stripe.com" && method === "GET") {
-      if (pathname === `/v1/setup_intents/${setupIntentId}`) {
-        return json({
-          id: setupIntentId,
-          status: "succeeded",
-          customer: this.stripeCustomer,
-          payment_method: paymentMethodId,
-          metadata: { student_id: this.studentMetadata },
-        });
-      }
-      if (pathname === `/v1/payment_methods/${paymentMethodId}`) {
-        this.paymentMethodReads++;
-        return json({
-          id: paymentMethodId,
-          customer: this.attachedCustomer,
-          card: { brand: "visa", last4: "4242" },
-        });
-      }
-    }
-
-    if (url.origin === dbUrl) {
-      if (pathname === "/rest/v1/rpc/service_is_public_link_revoked") {
-        return json(false);
-      }
-      if (pathname === "/rest/v1/rpc/resolve_merged_student_id") {
-        return json(this.resolvedStudentId);
-      }
-      if (pathname === "/rest/v1/students") {
-        return json([{ id: studentId, status: "TRIAL" }]);
-      }
-      if (
-        pathname === "/rest/v1/students_billing" &&
-        searchParams.get("student_id") === `eq.${studentId}`
-      ) {
-        if (this.billingLookupFails) return failure("08006", 503);
-        return json(
-          this.billingCustomer
-            ? [{ stripe_customer_id: this.billingCustomer }]
-            : [],
-        );
-      }
-      if (
-        pathname === "/rest/v1/student_billing_customer_history" &&
-        searchParams.get("stripe_customer_id") === `eq.${customerId}`
-      ) {
-        return json(
-          this.historicalOwner ? [{ student_id: this.historicalOwner }] : [],
-        );
-      }
-      if (pathname === "/rest/v1/student_subscriptions") return json([]);
-
-      if (pathname === "/rest/v1/student_payment_methods" && method === "GET") {
-        const owner = searchParams.get("student_id");
-        const stripeMethod = searchParams.get("stripe_payment_method_id");
-        if (stripeMethod && this.ownerLookupFails) return failure("08006", 503);
-        const rows = [...this.methods.values()].filter((row) =>
-          (!owner || owner === `eq.${row.student_id}`) &&
-          (!stripeMethod ||
-            stripeMethod === `eq.${row.stripe_payment_method_id}`)
-        );
-        if (owner && !stripeMethod) await this.beforeStudentMethodsRead?.();
-        return json(rows);
-      }
-
-      if (
-        pathname === "/rest/v1/student_payment_methods" && method === "POST"
-      ) {
-        this.insertAttempts++;
-        const row: Method = await request.json();
-        if (this.insertFailure) return failure(this.insertFailure, 409);
-        if (this.methods.has(row.stripe_payment_method_id)) {
-          this.conflicts++;
-          return failure("23505", 409);
-        }
-        this.methods.set(row.stripe_payment_method_id, row);
-        return new Response(null, { status: 201 });
-      }
-
-      if (
-        pathname === "/rest/v1/stripe_webhook_events" &&
-        searchParams.get("stripe_event_id") === `eq.${eventId}`
-      ) {
-        if (method === "PATCH") {
-          const update: Partial<Receipt> = await request.json();
-          if (update.processed && this.receiptUpdateFails) {
-            return failure("08006", 503);
-          }
-          const receipt = this.receipts.get(eventId);
-          const matches = !!receipt &&
-            !(searchParams.get("processed") === "eq.false" &&
-              receipt.processed);
-          if (matches) Object.assign(receipt, update);
-          return new Response(null, {
-            status: 204,
-            headers: { "content-range": `*/${matches ? 1 : 0}` },
-          });
-        }
-      }
-    }
-
-    this.unexpectedRequests.push(`${method} ${url.origin}${pathname}`);
-    return new Response(null, { status: 500 });
-  };
-}
+import {
+  customerId,
+  dbUrl,
+  eventId,
+  type Handler,
+  otherStudentId,
+  paymentMethod,
+  paymentMethodId,
+  PaymentSetupFixture,
+  serviceRoleKey,
+  setupIntentId,
+  stripeKey,
+  studentId,
+} from "./setup-intent-fixture.ts";
 
 function verify(handler: Handler, id: string | null = setupIntentId) {
   return handler(
@@ -189,7 +47,7 @@ function deliverWebhook(
     apiVersion: "2024-06-20",
     httpClient: Stripe.createFetchHttpClient(fixture.fetch),
   });
-  const supabase = createClient(dbUrl, "synthetic-service-key", {
+  const supabase = createClient(dbUrl, serviceRoleKey, {
     auth: { persistSession: false },
     global: { fetch: fixture.fetch },
   });
@@ -213,7 +71,7 @@ Deno.test("SetupIntent verification and Stripe delivery share owner-checked pers
   const originalFetch = globalThis.fetch;
   const environment: Record<string, string> = {
     SUPABASE_URL: dbUrl,
-    SUPABASE_SERVICE_ROLE_KEY: "synthetic-service-key",
+    SUPABASE_SERVICE_ROLE_KEY: serviceRoleKey,
     STRIPE_SECRET_KEY: stripeKey,
   };
   const handlers: Handler[] = [];
@@ -226,6 +84,78 @@ Deno.test("SetupIntent verification and Stripe delivery share owner-checked pers
     await import("../../payment-methods/index.ts");
     expect(handlers).toHaveLength(1);
     const [verifier] = handlers;
+
+    await t.step(
+      "a stale successful SetupIntent cannot save an unconfirmed attachment",
+      async () => {
+        for (const attachment of [null, "cus_different", undefined]) {
+          const fixture = new PaymentSetupFixture();
+          fixture.attachedCustomer = attachment;
+          globalThis.fetch = fixture.fetch;
+
+          const result = await verify(verifier);
+          expect(result.status).toBe(200);
+          expect(await result.json()).toEqual({
+            verified: false,
+            code: "payment_method_attachment_unconfirmed",
+          });
+          expect(fixture.paymentMethodReads).toBe(1);
+          expect(fixture.insertAttempts).toBe(0);
+          expect(fixture.methods.size).toBe(0);
+          expect(fixture.unexpectedRequests).toEqual([]);
+        }
+      },
+    );
+
+    await t.step(
+      "an idempotent verification reads the current attachment on every attempt",
+      async () => {
+        const fixture = new PaymentSetupFixture();
+        fixture.attachedCustomer = { id: customerId };
+        globalThis.fetch = fixture.fetch;
+
+        expect(await (await verify(verifier)).json()).toMatchObject({
+          verified: true,
+        });
+        expect(await (await verify(verifier)).json()).toMatchObject({
+          verified: true,
+        });
+        expect(fixture.paymentMethodReads).toBe(2);
+        expect(fixture.insertAttempts).toBe(1);
+        expect(fixture.methods.get(paymentMethodId)?.student_id).toBe(
+          studentId,
+        );
+
+        fixture.attachedCustomer = null;
+        expect(await (await verify(verifier)).json()).toEqual({
+          verified: false,
+          code: "payment_method_attachment_unconfirmed",
+        });
+        expect(fixture.paymentMethodReads).toBe(3);
+        expect(fixture.insertAttempts).toBe(1);
+        expect(fixture.methods.size).toBe(1);
+        expect(fixture.unexpectedRequests).toEqual([]);
+      },
+    );
+
+    await t.step(
+      "a stored row cannot mask an unreadable current Stripe attachment",
+      async () => {
+        const fixture = new PaymentSetupFixture();
+        fixture.methods.set(paymentMethodId, paymentMethod(studentId));
+        fixture.paymentMethodLookupFails = true;
+        globalThis.fetch = fixture.fetch;
+
+        const result = await verify(verifier);
+        expect(result.status).toBe(500);
+        expect(await result.json()).toMatchObject({
+          error: "payment_methods_error",
+        });
+        expect(fixture.paymentMethodReads).toBe(1);
+        expect(fixture.insertAttempts).toBe(0);
+        expect(fixture.unexpectedRequests).toEqual([]);
+      },
+    );
 
     await t.step(
       "a nonhistorical event customer must match current billing for the resolved student",
@@ -443,6 +373,7 @@ Deno.test("SetupIntent verification and Stripe delivery share owner-checked pers
           verified: false,
           code: "customer_mismatch",
         });
+        expect(fixture.paymentMethodReads).toBe(0);
         expect(fixture.insertAttempts).toBe(0);
         expect(fixture.unexpectedRequests).toEqual([]);
       },
