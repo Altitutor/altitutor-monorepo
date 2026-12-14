@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
 import type { WorkbookChange, WorkbookChangeResult, WorkbookSnapshot } from '../src/features/spreadsheets/types';
 
 test.setTimeout(150_000);
@@ -52,6 +52,15 @@ async function openRapidEntryWorkbook(page: Page) {
 
 function savedStatus(page: Page) {
   return page.getByRole('status', { name: 'Saved', exact: true });
+}
+
+async function forwardWorkbookPatch(page: Page, route: Route) {
+  const request = route.request();
+  expect(new URL(request.url()).origin).toBe(new URL(page.url()).origin);
+  // route.fetch uses Playwright's API client, which can drop Chromium's fetch metadata.
+  const response = await route.fetch({ headers: { ...request.headers(), 'sec-fetch-site': 'same-origin' } });
+  expect(response.ok(), `Forwarded workbook PATCH returned ${response.status()}`).toBe(true);
+  return response;
 }
 
 test('rapid Enter edits save in order while the previous PATCH is pending', async ({ page }) => {
@@ -109,8 +118,8 @@ test('rapid Enter edits remain responsive during a stale workbook refetch', asyn
   let staleRefetch = false;
   await page.route('**' + api, async (route) => {
     if (route.request().method() === 'PATCH') {
-      const result = await route.fetch();
-      saved = result.ok();
+      const result = await forwardWorkbookPatch(page, route);
+      saved = true;
       await route.fulfill({ response: result });
     } else if (saved && !staleRefetch) {
       staleRefetch = true;
@@ -155,8 +164,7 @@ for (const navigation of ['refresh', 'Files navigation'] as const) {
       if (route.request().method() !== 'PATCH') return route.continue();
       sent.push(route.request().postDataJSON());
       if (sent.length !== 1) return route.continue();
-      const result = await route.fetch();
-      expect(result.ok()).toBe(true);
+      const result = await forwardWorkbookPatch(page, route);
       committed.resolve();
       await releaseReceipt.promise;
       if (!page.isClosed()) await route.fulfill({ response: result }).catch(() => { /* Navigation may cancel the original request. */ });
@@ -243,7 +251,7 @@ test('rapid Enter edits keep a peer conflict visible before sending later change
     if (route.request().method() !== 'PATCH') return route.continue();
     sent.push(route.request().postDataJSON());
     if (sent.length !== 1) return route.continue();
-    const result = await route.fetch();
+    const result = await forwardWorkbookPatch(page, route);
     first.resolve(await result.json());
     await releaseReceipt.promise;
     await route.fulfill({ response: result });
