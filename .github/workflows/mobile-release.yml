@@ -178,11 +178,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
-      - name: Start or reconcile the exact owner-reviewed Teaching run
+      - name: Start or reconcile the exact Teaching run
         env:
           GH_TOKEN: ${{ github.token }}
           MOBILE_SOURCE: ${{ needs.plan.outputs.source }}
           MOBILE_DEPLOYMENT_ID: ${{ needs.plan.outputs.deployment }}
+          TEACHING_AUTO_TESTFLIGHT: ${{ vars.TEACHING_AUTO_TESTFLIGHT }}
         run: node scripts/mobile-teaching.mjs
 
   receipt:

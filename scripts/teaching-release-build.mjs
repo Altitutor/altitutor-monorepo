@@ -39,24 +39,54 @@ async function apple(path, env, { method = 'GET', body } = {}) {
   return response.status === 204 ? null : response.json();
 }
 
-export async function assignTeachingPilot(call, buildID) {
-  if (!/^[0-9a-f-]{36}$/iu.test(buildID ?? '')) throw new Error('Teaching Pilot requires the exact processed Apple build ID');
+export function isClosedTeachingVersion(version, listing) {
+  const parts = (value) => {
+    if (typeof value !== 'string' || !/^\d{1,4}(\.\d{1,4}){0,2}$/u.test(value)) {
+      throw new Error('Unsupported Teaching marketing version');
+    }
+    return [...value.split('.').map(Number), 0, 0].slice(0, 3);
+  };
+  const proposed = parts(version);
+  if (!Array.isArray(listing.data) || listing.links?.next) throw new Error('Teaching App Store version history is incomplete');
+  const closed = new Set([
+    'ACCEPTED', 'PENDING_DEVELOPER_RELEASE', 'PENDING_APPLE_RELEASE', 'PROCESSING_FOR_DISTRIBUTION',
+    'READY_FOR_DISTRIBUTION', 'READY_FOR_SALE', 'REPLACED_WITH_NEW_VERSION',
+  ]);
+  return listing.data.some(({ attributes }) => {
+    if (!closed.has(attributes?.appStoreState) && !closed.has(attributes?.appVersionState)) return false;
+    const difference = parts(attributes.versionString).map((part, index) => part - proposed[index]);
+    return (difference.find((part) => part !== 0) ?? 0) >= 0;
+  });
+}
+
+export async function teachingTestFlightGroup(call, name, internalOnly = false) {
+  if (!name?.trim()) throw new Error('Teaching TestFlight group name is missing');
   const list = await call(`/v1/apps/${appID}/betaGroups?limit=200`);
-  if (!Array.isArray(list.data) || list.links?.next) throw new Error('Teaching Pilot group inventory is incomplete');
-  const groups = list.data.filter((group) => group.attributes?.name === 'Altitutor iPad Pilot');
-  if (groups.length !== 1) throw new Error('Expected the existing Altitutor iPad Pilot TestFlight group');
-  const group = groups[0];
+  if (!Array.isArray(list.data) || list.links?.next) throw new Error('Teaching TestFlight group inventory is incomplete');
+  const groups = list.data.filter((group) => group.attributes?.name === name);
+  if (groups.length !== 1 || (internalOnly && groups[0].attributes.isInternalGroup !== true)) {
+    throw new Error('Expected one matching Teaching TestFlight group with the required audience');
+  }
+  return groups[0];
+}
+
+async function assignTeachingGroup(call, buildID, group) {
+  if (!/^[0-9a-f-]{36}$/iu.test(buildID ?? '')) throw new Error('Teaching TestFlight requires the exact processed Apple build ID');
   const path = `/v1/betaGroups/${group.id}/relationships/builds`;
   const assigned = async () => {
     const result = await call(`/v1/builds/${buildID}/betaGroups?limit=200`);
-    if (!Array.isArray(result.data) || result.links?.next) throw new Error('Teaching Pilot assignment evidence is incomplete');
+    if (!Array.isArray(result.data) || result.links?.next) throw new Error('Teaching TestFlight assignment evidence is incomplete');
     return result.data.some((entry) => entry.id === group.id);
   };
   if (!await assigned()) {
     await call(path, { method: 'POST', body: { data: [{ type: 'builds', id: buildID }] } });
-    if (!await assigned()) throw new Error('Teaching Pilot assignment has not been confirmed');
+    if (!await assigned()) throw new Error('Teaching TestFlight assignment has not been confirmed');
   }
   return 'assigned';
+}
+
+export async function assignTeachingPilot(call, buildID) {
+  return assignTeachingGroup(call, buildID, await teachingTestFlightGroup(call, 'Altitutor iPad Pilot'));
 }
 
 async function reconcileAppleBuild(plan, env, receipt, record) {
@@ -69,13 +99,20 @@ async function reconcileAppleBuild(plan, env, receipt, record) {
     receipt.appleBuildID = build?.id ?? null;
     receipt.processingState = build?.attributes?.processingState ?? 'not-yet-visible';
     if (build) receipt.uploadState = 'accepted';
+    if (plan.automaticTestFlight) receipt.buildAudience = build?.attributes?.buildAudienceType ?? null;
     await record();
     if (receipt.processingState === 'VALID') break;
     if (['FAILED', 'INVALID'].includes(receipt.processingState)) throw new Error('Apple processing rejected the build; inspect App Store Connect');
     await setTimeout(30_000);
   }
   if (receipt.processingState !== 'VALID') throw new Error('Apple processing is unresolved; inspect the exact recorded build before another upload');
-  if (plan.backend === 'qa') {
+  if (plan.automaticTestFlight) {
+    if (receipt.buildAudience !== 'INTERNAL_ONLY') throw new Error('Apple did not confirm the Teaching build as TestFlight Internal Only');
+    const group = await teachingTestFlightGroup((path) => apple(path, env), env.TEACHING_PRODUCTION_TESTFLIGHT_GROUP, true);
+    if (group.id !== receipt.internalGroupID) throw new Error('Teaching internal group identity changed after upload');
+    receipt.internalTestFlightState = await assignTeachingGroup((path, options) => apple(path, env, options), receipt.appleBuildID, group);
+    await record();
+  } else if (plan.backend === 'qa') {
     receipt.pilotState = await assignTeachingPilot((path, options) => apple(path, env, options), receipt.appleBuildID);
     await record();
   }
@@ -170,14 +207,35 @@ export async function runRelease(plan, checkBuild) {
   const output = join(env.RUNNER_TEMP, 'teaching-release-artifacts');
   await mkdir(output, { recursive: true, mode: 0o700 });
   const priorReceipt = plan.upload ? await previousReceipt(plan, env) : null;
+  const project = join(source, 'apps/teaching-ipad/AltitutorTeaching.xcodeproj');
+  const buildSettings = ['-project', project, '-scheme', 'AltitutorTeaching', '-configuration', 'Release', '-destination', 'generic/platform=iOS'];
+  const receipt = { ...plan, bundle, team, appID, toolchain, uploadState: 'not-attempted', processingState: null };
+  const record = (evidence = receipt) => writeFile(join(output, 'release.json'), JSON.stringify(evidence, null, 2) + '\n', { mode: 0o600 });
+  if (plan.automaticTestFlight && !priorReceipt) {
+    const settings = JSON.parse(run('xcodebuild', [...buildSettings, '-showBuildSettings', '-json']));
+    receipt.marketingVersion = settings.find((target) => target.buildSettings?.PRODUCT_BUNDLE_IDENTIFIER === bundle)?.buildSettings.MARKETING_VERSION;
+    const versions = await apple(`/v1/apps/${appID}/appStoreVersions?filter[platform]=IOS&limit=200`, env);
+    if (isClosedTeachingVersion(receipt.marketingVersion, versions)) {
+      receipt.archiveState = 'skipped';
+      receipt.skipReason = 'closed-marketing-version';
+      await record();
+      if (env.GITHUB_STEP_SUMMARY) await appendFile(env.GITHUB_STEP_SUMMARY,
+        `Teaching TestFlight skipped. Apple has already approved version ${receipt.marketingVersion} or a newer version.\n`);
+      return;
+    }
+  }
   if (priorReceipt) {
-    const receipt = { ...priorReceipt, runAttempt: plan.runAttempt, recoveredFromAttempt: priorReceipt.runAttempt };
-    const record = () => writeFile(join(output, 'release.json'), JSON.stringify(receipt, null, 2) + '\n', { mode: 0o600 });
-    await record();
-    await reconcileAppleBuild(plan, env, receipt, record);
+    const recovered = { ...priorReceipt, runAttempt: plan.runAttempt, recoveredFromAttempt: priorReceipt.runAttempt };
+    const recordRecovered = () => record(recovered);
+    await recordRecovered();
+    await reconcileAppleBuild(plan, env, recovered, recordRecovered);
     if (env.GITHUB_STEP_SUMMARY) await appendFile(env.GITHUB_STEP_SUMMARY,
-      `Reconciled Teaching build ${receipt.buildNumber}: Apple processing ${receipt.processingState}; QA pilot ${receipt.pilotState ?? 'not requested'}.\n`);
+      `Reconciled Teaching build ${recovered.buildNumber}: Apple processing ${recovered.processingState}; TestFlight group ${recovered.internalTestFlightState ?? recovered.pilotState ?? 'not requested'}.\n`);
     return;
+  }
+  if (plan.automaticTestFlight) {
+    const group = await teachingTestFlightGroup((path) => apple(path, env), env.TEACHING_PRODUCTION_TESTFLIGHT_GROUP, true);
+    receipt.internalGroupID = group.id;
   }
   const prior = await existingBuilds(env);
   checkBuild({ buildNumber: plan.buildNumber, existing: prior.map((build) => build.attributes.version) });
@@ -194,8 +252,6 @@ export async function runRelease(plan, checkBuild) {
   const signingState = { temporary, keychain, originalSearch, profile: null };
   const statePath = join(env.RUNNER_TEMP, 'teaching-signing-state.json');
   await writeFile(statePath, JSON.stringify(signingState), { mode: 0o600 });
-  const receipt = { ...plan, bundle, team, appID, toolchain, uploadState: 'not-attempted', processingState: null };
-  const record = () => writeFile(join(output, 'release.json'), JSON.stringify(receipt, null, 2) + '\n', { mode: 0o600 });
   try {
     for (const [name, path] of [['TEACHING_DISTRIBUTION_P12_BASE64', certificate], ['TEACHING_PROFILE_BASE64', profileFile]]) {
       const encoded = env[name].replace(/\s/g, '');
@@ -232,20 +288,21 @@ export async function runRelease(plan, checkBuild) {
     const identity = identities.match(/([A-F0-9]{40}) "(?:Apple|iPhone) Distribution: Altitutor Pty Ltd \(V2A5FZKMZ7\)"/)?.[1];
     if (!identity) throw new Error('Expected Altitutor Apple/iOS Distribution identity is missing or invalid');
     const archive = join(output, 'AltitutorTeaching.xcarchive');
-    run('xcodebuild', ['-project', join(source, 'apps/teaching-ipad/AltitutorTeaching.xcodeproj'), '-scheme', 'AltitutorTeaching',
-      '-configuration', 'Release', '-destination', 'generic/platform=iOS', '-archivePath', archive,
+    run('xcodebuild', [...buildSettings, '-archivePath', archive,
       '-derivedDataPath', join(temporary, 'derived'), `DEVELOPMENT_TEAM=${team}`, 'CODE_SIGN_STYLE=Manual',
       `CODE_SIGN_IDENTITY=${identity}`, `PROVISIONING_PROFILE_SPECIFIER=${uuid}`, `CURRENT_PROJECT_VERSION=${plan.buildNumber}`,
       `TEACHING_API_URL=${plan.apiURL}`, 'archive']);
     const info = join(archive, 'Products/Applications/AltitutorTeaching.app/Info.plist');
     if (value(info, 'CFBundleIdentifier') !== bundle || value(info, 'CFBundleVersion') !== plan.buildNumber || value(info, 'TeachingAPIURL') !== plan.apiURL) throw new Error('Signed archive identity/backend differs from release plan');
-    receipt.marketingVersion = value(info, 'CFBundleShortVersionString');
+    const archivedVersion = value(info, 'CFBundleShortVersionString');
+    if (plan.automaticTestFlight && archivedVersion !== receipt.marketingVersion) throw new Error('Signed marketing version differs from the verified version');
+    receipt.marketingVersion = archivedVersion;
     const options = join(temporary, 'ExportOptions.plist');
     await writeFile(options, `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict>
       <key>method</key><string>app-store-connect</string><key>destination</key><string>export</string>
       <key>teamID</key><string>${team}</string><key>signingStyle</key><string>manual</string>
       <key>signingCertificate</key><string>${identity}</string><key>provisioningProfiles</key><dict><key>${bundle}</key><string>${xml(uuid)}</string></dict>
-      <key>manageAppVersionAndBuildNumber</key><false/><key>testFlightInternalTestingOnly</key><false/><key>uploadSymbols</key><true/>
+      <key>manageAppVersionAndBuildNumber</key><false/><key>testFlightInternalTestingOnly</key><${plan.automaticTestFlight ? 'true' : 'false'}/><key>uploadSymbols</key><true/>
       </dict></plist>`, { mode: 0o600 });
     const exported = join(temporary, 'exported');
     run('xcodebuild', ['-exportArchive', '-archivePath', archive, '-exportPath', exported, '-exportOptionsPlist', options]);
@@ -269,7 +326,7 @@ export async function runRelease(plan, checkBuild) {
       receipt.uploadState = 'accepted'; await record();
       await reconcileAppleBuild(plan, env, receipt, record);
     }
-    if (env.GITHUB_STEP_SUMMARY) await appendFile(env.GITHUB_STEP_SUMMARY, `## Teaching release\n\nSource: ${plan.sourceSHA}\n\nBackend: ${plan.apiURL}\n\nVersion: ${receipt.marketingVersion} (${plan.buildNumber})\n\nUpload: ${receipt.uploadState}; Apple processing: ${receipt.processingState ?? 'not requested'}; QA pilot: ${receipt.pilotState ?? 'not requested'}.\n\nIPA SHA-256: ${receipt.ipaSHA256}\n\nTester installation, App Review, unlisted approval and release are separate steps.\n`);
+    if (env.GITHUB_STEP_SUMMARY) await appendFile(env.GITHUB_STEP_SUMMARY, `## Teaching release\n\nSource: ${plan.sourceSHA}\n\nBackend: ${plan.apiURL}\n\nVersion: ${receipt.marketingVersion} (${plan.buildNumber})\n\nUpload: ${receipt.uploadState}; Apple processing: ${receipt.processingState ?? 'not requested'}; TestFlight group: ${receipt.internalTestFlightState ?? receipt.pilotState ?? 'not requested'}.\n\nIPA SHA-256: ${receipt.ipaSHA256}\n\nTester installation, App Review, unlisted approval and release are separate steps.\n`);
   } finally {
     // The workflow also invokes cleanup in an always() step after cancellation.
     let recordFailed = false;

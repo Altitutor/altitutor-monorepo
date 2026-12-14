@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { checkAutomaticDispatch, plan } from './teaching-release.mjs';
+import { isClosedTeachingVersion, teachingTestFlightGroup } from './teaching-release-build.mjs';
 
 const command = fileURLToPath(new URL('./teaching-release.mjs', import.meta.url));
 function invoke(action, input, extra = {}) {
@@ -133,4 +135,51 @@ test('matching source does not approve a Tutor API with unavailable dependencies
   const result = invoke('plan', fixture({ api: { sha: sourceSHA, contract: 1, authStatus: 401, ready: false } }));
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /Tutor API/);
+});
+
+test('automatic production TestFlight requires opt-in and an exact main bot dispatch', () => {
+  const dispatch = {
+    automaticTestFlight: true, enabled: true, actor: 'github-actions[bot]',
+    workflowRef: 'refs/heads/main', workflowSHA: sourceSHA, sourceSHA,
+    backend: 'production', upload: true, deploymentRunID: '123',
+  };
+  assert.doesNotThrow(() => checkAutomaticDispatch(dispatch));
+  for (const override of [
+    { enabled: false }, { actor: 'operator' }, { workflowSHA: 'b'.repeat(40) },
+    { backend: 'qa' }, { workflowRef: 'refs/heads/develop' }, { upload: false }, { deploymentRunID: '' },
+  ]) {
+    assert.throws(() => checkAutomaticDispatch({ ...dispatch, ...override }), /exact main production deployment/);
+  }
+});
+
+test('automatic signing requires exact deployment evidence and the unattended main branch policy', () => {
+  const environment = { reviewers: [], branches: ['main'], canAdminsBypass: false, protectionRules: ['branch_policy'] };
+  const input = fixture({ automaticTestFlight: true, upload: true, environment });
+  assert.equal(plan(input, true).automaticTestFlight, true);
+  assert.throws(() => plan(input), /exact deployment/);
+  assert.throws(() => plan({ ...input, automaticTestFlight: false }, true), /must require the owner/);
+  for (const override of [
+    { branches: ['main', 'develop'] }, { protectionRules: ['branch_policy', 'wait_timer'] },
+    { reviewers: [{ type: 'User', id: 155211953 }] }, { canAdminsBypass: true },
+  ]) {
+    assert.throws(() => plan({ ...input, environment: { ...environment, ...override } }, true), /main-only signing/);
+  }
+});
+
+test('automatic TestFlight skips a published marketing version but allows a new open train', () => {
+  const version = (versionString, appStoreState) => ({ attributes: { versionString, appStoreState } });
+  const history = { data: [version('0.2.0', 'READY_FOR_DISTRIBUTION'), version('0.10.0', 'PREPARE_FOR_SUBMISSION')] };
+  assert.equal(isClosedTeachingVersion('0.2', history), true);
+  assert.equal(isClosedTeachingVersion('0.1.9', history), true);
+  assert.equal(isClosedTeachingVersion('0.10.0', history), false);
+  assert.throws(() => isClosedTeachingVersion('0.3.0', { ...history, links: { next: '/next' } }), /incomplete/);
+});
+
+test('automatic TestFlight accepts only a uniquely named internal group', async () => {
+  const group = { id: 'internal', attributes: { name: 'Office iPads', isInternalGroup: true } };
+  assert.equal(await teachingTestFlightGroup(async () => ({ data: [group] }), 'Office iPads', true), group);
+  const external = { id: 'external', attributes: { ...group.attributes, isInternalGroup: false } };
+  for (const data of [[external], [group, external], []]) {
+    await assert.rejects(teachingTestFlightGroup(async () => ({ data }), 'Office iPads', true), /required audience/);
+  }
 });

@@ -1,5 +1,5 @@
 name: Teaching release
-run-name: Teaching ${{ inputs.backend }} ${{ inputs.source_sha }} upload=${{ inputs.upload }}
+run-name: Teaching ${{ inputs.backend }} ${{ inputs.source_sha }} upload=${{ inputs.upload }}${{ inputs.automatic_testflight && ' internal-testflight' || '' }}
 
 on:
   workflow_dispatch:
@@ -17,6 +17,10 @@ on:
         description: Upload the signed build to App Store Connect for TestFlight processing
         type: boolean
         default: false
+      automatic_testflight:
+        description: Production internal TestFlight mode reserved for the mobile workflow
+        type: boolean
+        default: false
       deployment_run_id:
         description: Exact successful Supabase Deploy run selected by mobile delivery
         type: string
@@ -31,6 +35,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  TEACHING_AUTOMATIC_TESTFLIGHT: ${{ inputs.automatic_testflight }}
+  TEACHING_AUTO_TESTFLIGHT: ${{ vars.TEACHING_AUTO_TESTFLIGHT }}
   TEACHING_SOURCE_SHA: ${{ inputs.source_sha }}
   TEACHING_BACKEND: ${{ inputs.backend }}
   TEACHING_UPLOAD: ${{ inputs.upload }}
@@ -52,7 +58,7 @@ jobs:
           node-version: 24.22.2
       - name: Test release command without account writes
         run: node --test scripts/teaching-release.test.mjs
-      - name: Require current source, matching API and owner-reviewed environment
+      - name: Require current source, matching API and signing environment policy
         id: verify
         run: node scripts/teaching-release.mjs verify
         env:
@@ -63,7 +69,7 @@ jobs:
     needs: preflight
     runs-on: macos-26
     timeout-minutes: 60
-    environment: teaching-release
+    environment: ${{ inputs.automatic_testflight && 'teaching-production-testflight' || 'teaching-release' }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
     steps:
@@ -86,6 +92,7 @@ jobs:
         run: node scripts/teaching-release.mjs release
         env:
           GH_TOKEN: ${{ github.token }}
+          TEACHING_PRODUCTION_TESTFLIGHT_GROUP: ${{ vars.TEACHING_PRODUCTION_TESTFLIGHT_GROUP }}
           TEACHING_DISTRIBUTION_P12_BASE64: ${{ secrets.TEACHING_DISTRIBUTION_P12_BASE64 }}
           TEACHING_DISTRIBUTION_P12_PASSWORD: ${{ secrets.TEACHING_DISTRIBUTION_P12_PASSWORD }}
           TEACHING_PROFILE_BASE64: ${{ secrets.TEACHING_PROFILE_BASE64 }}

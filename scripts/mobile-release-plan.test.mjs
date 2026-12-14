@@ -56,6 +56,12 @@ test('a Teaching retry reuses the existing protected upload for the exact enviro
     { ...teaching, display_title: `Teaching production ${sha} upload=false` },
     teaching,
   ], release), teaching);
+  const automatic = { ...teaching, actor: { login: 'github-actions[bot]' },
+    display_title: `${teaching.display_title} internal-testflight` };
+  assert.equal(matchingTeachingRun([
+    teaching, { ...automatic, actor: { login: 'operator' } }, automatic,
+  ], { ...release, automaticTestFlight: true }), automatic);
+  assert.equal(matchingTeachingRun([automatic, teaching], release), teaching);
 });
 
 test('assigns exactly one processed Teaching build to the existing pilot group and verifies it', async () => {

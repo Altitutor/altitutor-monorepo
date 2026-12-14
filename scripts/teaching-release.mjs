@@ -1,9 +1,8 @@
 import { pathToFileURL } from 'node:url';
 import { appendFile, writeFile } from 'node:fs/promises';
-import { readDeployment } from './mobile-release-plan.mjs';
+import { githubJson, readDeployment } from './mobile-release-plan.mjs';
 
 const repository = 'Altitutor/altitutor-monorepo';
-const environmentName = 'teaching-release';
 const origins = { production: 'https://tutor.altitutor.com', qa: 'https://tutor.development.altitutor.com' };
 
 async function jsonRequest(url, token) {
@@ -17,9 +16,18 @@ async function jsonRequest(url, token) {
 
 async function verify() {
   const env = process.env;
-  if (env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || env.GITHUB_REPOSITORY !== repository) throw new Error('Only this repository manual dispatch may release');
+  if (env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || env.GITHUB_REPOSITORY !== repository) throw new Error('Only this repository workflow dispatch may release');
   if (!/^[a-f0-9]{40}$/.test(env.TEACHING_SOURCE_SHA ?? '') || !['main', 'develop'].includes(env.GITHUB_REF_NAME)) throw new Error('Pinned source or trusted dispatch is invalid');
   if (!Object.hasOwn(origins, env.TEACHING_BACKEND)) throw new Error('Backend is invalid');
+  const automaticTestFlight = env.TEACHING_AUTOMATIC_TESTFLIGHT === 'true';
+  const selectedRun = env.TEACHING_DEPLOYMENT_RUN_ID;
+  checkAutomaticDispatch({
+    automaticTestFlight, enabled: env.TEACHING_AUTO_TESTFLIGHT === 'true',
+    actor: env.GITHUB_ACTOR, workflowSHA: env.GITHUB_SHA, sourceSHA: env.TEACHING_SOURCE_SHA,
+    backend: env.TEACHING_BACKEND, workflowRef: env.GITHUB_REF, upload: env.TEACHING_UPLOAD === 'true',
+    deploymentRunID: selectedRun,
+  });
+  const environmentName = automaticTestFlight ? 'teaching-production-testflight' : 'teaching-release';
   if (!env.GH_TOKEN) throw new Error('Read-only GitHub evidence token is missing');
   const github = (path) => jsonRequest(`https://api.github.com/repos/${repository}/${path}`, env.GH_TOKEN);
   const [branch, deploy, environment, branchRules] = await Promise.all([
@@ -28,8 +36,9 @@ async function verify() {
     github(`environments/${environmentName}`),
     github(`environments/${environmentName}/deployment-branch-policies?per_page=100`),
   ]);
-  const selectedRun = env.TEACHING_DEPLOYMENT_RUN_ID;
-  const verifiedGate = selectedRun ? readDeployment(repository, selectedRun) : null;
+  const verifiedGate = selectedRun
+    ? readDeployment(repository, selectedRun, githubJson, { requireTutorWeb: automaticTestFlight })
+    : null;
   if (verifiedGate && (verifiedGate.source !== env.TEACHING_SOURCE_SHA || verifiedGate.branch !== env.GITHUB_REF_NAME)) {
     throw new Error('Teaching source or backend differs from the verified upstream deployment');
   }
@@ -48,13 +57,14 @@ async function verify() {
     sourceSHA: env.TEACHING_SOURCE_SHA, workflowRef: env.GITHUB_REF,
     backend: env.TEACHING_BACKEND, branchSHA: branch.commit?.sha,
     runNumber: Number(env.GITHUB_RUN_NUMBER), runAttempt: Number(env.GITHUB_RUN_ATTEMPT),
-    upload: env.TEACHING_UPLOAD === 'true', ciJobs: jobs.jobs,
+    automaticTestFlight, upload: env.TEACHING_UPLOAD === 'true', ciJobs: jobs.jobs,
     deployment: { sha: deployment.head_sha, status: deployment.conclusion },
     api: { ...api, authStatus: auth.status },
     environment: {
       reviewers: reviewers.map((reviewer) => ({ type: reviewer.type, id: reviewer.reviewer?.id })),
       canAdminsBypass: environment.can_admins_bypass,
-      branches: environment.deployment_branch_policy?.custom_branch_policies === true && branchRules.total_count === 2 && rules.every((rule) => rule.type === 'branch')
+      protectionRules: environment.protection_rules?.map((rule) => rule.type),
+      branches: environment.deployment_branch_policy?.custom_branch_policies === true && rules.length === branchRules.total_count && rules.every((rule) => rule.type === 'branch')
         ? rules.map((rule) => rule.name) : [],
     },
   };
@@ -81,7 +91,17 @@ function credentials(env) {
   }
 }
 
-function plan(input, verifiedGate = false) {
+export function checkAutomaticDispatch(input) {
+  if (!input.automaticTestFlight) return;
+  if (input.enabled !== true || input.actor !== 'github-actions[bot]' ||
+      input.workflowRef !== 'refs/heads/main' || input.workflowSHA !== input.sourceSHA ||
+      input.backend !== 'production' || input.upload !== true ||
+      !/^[1-9][0-9]*$/u.test(input.deploymentRunID ?? '')) {
+    throw new Error('Automatic Teaching TestFlight requires an enabled bot dispatch for an exact main production deployment');
+  }
+}
+
+export function plan(input, verifiedGate = false) {
   if (!/^[a-f0-9]{40}$/.test(input.sourceSHA ?? '')) throw new Error('Pinned source must be a full lowercase commit SHA');
   if (!['refs/heads/main', 'refs/heads/develop'].includes(input.workflowRef)) throw new Error('Trusted dispatch branch must be main or develop');
   if (input.sourceSHA !== input.branchSHA) throw new Error('Current release branch does not match the pinned source');
@@ -97,12 +117,19 @@ function plan(input, verifiedGate = false) {
       !Number.isInteger(input.runAttempt) || input.runAttempt < 1 || input.runAttempt > 99) throw new Error('Build identity exceeds its supported run/attempt bounds');
   if (typeof input.upload !== 'boolean') throw new Error('Upload must be an explicit boolean');
   const environment = input.environment;
-  if (!Array.isArray(environment?.reviewers) || environment.reviewers.length !== 1 ||
+  if (input.automaticTestFlight) {
+    if (!verifiedGate || input.backend !== 'production' || !input.upload ||
+        environment?.branches?.length !== 1 || environment.branches[0] !== 'main' ||
+        environment.canAdminsBypass !== false || environment.reviewers?.length !== 0 ||
+        environment.protectionRules?.length !== 1 || environment.protectionRules[0] !== 'branch_policy') {
+      throw new Error('Automatic Teaching TestFlight requires the exact deployment and the main-only signing environment without bypass');
+    }
+  } else if (!Array.isArray(environment?.reviewers) || environment.reviewers.length !== 1 ||
       environment.reviewers[0]?.type !== 'User' || environment.reviewers[0]?.id !== 155211953 || environment.canAdminsBypass !== false ||
       !Array.isArray(environment.branches) || environment.branches.length !== 2 ||
       !['main', 'develop'].every((branch) => environment.branches.includes(branch))) throw new Error('Protected Teaching environment must require the owner and only main/develop without bypass');
   return { sourceSHA: input.sourceSHA, backend: input.backend,
-    buildNumber: `${1000 + input.runNumber}.${input.runAttempt}.0`, upload: input.upload,
+    automaticTestFlight: input.automaticTestFlight === true, buildNumber: `${1000 + input.runNumber}.${input.runAttempt}.0`, upload: input.upload,
     apiURL: input.backend === 'production' ? 'https://tutor.altitutor.com' : 'https://tutor.development.altitutor.com' };
 
 }
