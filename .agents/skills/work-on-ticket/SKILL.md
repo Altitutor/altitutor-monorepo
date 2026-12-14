@@ -126,10 +126,8 @@ inclusion and production release remain separate events.
 
 ## 7. Clean up and report
 
-Follow [Cleanup](references/delivery.md#cleanup) before the final delivery report,
-or when resuming this task's incomplete cleanup.
+Follow [Cleanup](references/delivery.md#cleanup) before the final report or a
+handoff for review or paused work, and when resuming incomplete cleanup.
 
-**Done:** every recorded resource has a verified cleanup result or an explicit
-retention reason and next action in Linear. Report the PR, delivery result,
-remaining QA and cleanup outcome; identify any retained resources as cleanup
-pending.
+**Done:** the Linear workpad has the cleanup receipt. Report the PR, delivery
+result, remaining QA and any cleanup pending.
