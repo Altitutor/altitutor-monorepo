@@ -172,6 +172,9 @@ test('automatic TestFlight skips a published marketing version but allows a new 
   assert.equal(isClosedTeachingVersion('0.2', history), true);
   assert.equal(isClosedTeachingVersion('0.1.9', history), true);
   assert.equal(isClosedTeachingVersion('0.10.0', history), false);
+  for (const state of ['PROCESSING_FOR_APP_STORE', 'PREORDER_READY_FOR_SALE', 'DEVELOPER_REMOVED_FROM_SALE', 'REMOVED_FROM_SALE']) {
+    assert.equal(isClosedTeachingVersion('0.2.0', { data: [version('0.2.0', state)] }), true);
+  }
   assert.throws(() => isClosedTeachingVersion('0.3.0', { ...history, links: { next: '/next' } }), /incomplete/);
 });
 

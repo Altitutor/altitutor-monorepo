@@ -168,6 +168,8 @@ jobs:
     if: github.event_name != 'schedule' && inputs.operation != 'promote' && needs.plan.outputs.teaching == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 180
+    outputs:
+      outcome: ${{ steps.teaching.outputs.outcome }}
     permissions:
       contents: read
       actions: write
@@ -179,6 +181,7 @@ jobs:
         with:
           node-version-file: .nvmrc
       - name: Start or reconcile the exact Teaching run
+        id: teaching
         env:
           GH_TOKEN: ${{ github.token }}
           MOBILE_SOURCE: ${{ needs.plan.outputs.source }}
@@ -187,7 +190,7 @@ jobs:
         run: node scripts/mobile-teaching.mjs
 
   receipt:
-    name: Delivered ${{ needs.plan.outputs.profile }} mobile release
+    name: ${{ needs.teaching.outputs.outcome == 'closed-marketing-version' && 'Processed' || 'Delivered' }} ${{ needs.plan.outputs.profile }} mobile release
     needs: [plan, expo, teaching]
     if: >-
       !cancelled() && inputs.operation != 'promote' && github.event_name != 'schedule' && needs.plan.result == 'success' &&
@@ -199,6 +202,10 @@ jobs:
         env:
           MOBILE_SOURCE: ${{ needs.plan.outputs.source }}
         run: printf 'Verified mobile release source %s\n' "$MOBILE_SOURCE" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Teaching TestFlight skipped for closed marketing version
+        if: needs.teaching.outputs.outcome == 'closed-marketing-version'
+        run: printf 'Teaching TestFlight skipped because the marketing version has already shipped.\n' >> "$GITHUB_STEP_SUMMARY"
 
   promotion-preflight:
     name: Verify exact store promotion request
