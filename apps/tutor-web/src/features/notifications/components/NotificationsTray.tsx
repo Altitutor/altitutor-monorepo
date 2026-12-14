@@ -20,6 +20,7 @@ import {
   useUcatGenerationRuns,
 } from '@/features/ucat/questions/hooks/useUcatQuestions'
 import { openUcatGenerationReview } from '@/features/ucat/questions/lib/ucat-generation-review-events'
+import { tutorBtnIconOutline } from '@/shared/lib/tutor-visual'
 import type { Notification } from '../types'
 
 type OptimisticGeneration = {
@@ -188,6 +189,7 @@ export function NotificationsTray() {
       isEmpty={displayNotifications.length === 0}
       isMarkingAllRead={markAllReadMutation.isPending}
       onMarkAllRead={() => markAllReadMutation.mutate({ markAllRead: true })}
+      triggerClassName={tutorBtnIconOutline}
     >
       {displayNotifications.map((notification: Notification) => {
         const metadata = parseUcatGenerationNotificationMetadata(notification.metadata)
