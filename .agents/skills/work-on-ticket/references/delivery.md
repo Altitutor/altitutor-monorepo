@@ -134,11 +134,11 @@ work, also follow [checkout reclamation](#reclaim-a-delivered-checkout).
    consumers have stopped. Verify the exact paths are absent and keep ownership
    proofs until shutdown is verified.
 4. **Record the cleanup receipt.** Summarize verified shutdown and removal in
-   the Linear workpad and handoff. For each resource kept for review or
-   resumption, record its exact identity, reason, owner and shutdown trigger.
-   Report any unverified shutdown as cleanup pending with the exact identity,
-   last observed evidence, owner and next action. A lifecycle guard refusal is
-   cleanup pending. Reconcile it on resume before allocating replacements.
+   the Linear workpad and handoff. For every resource kept or with unverified
+   shutdown, record its exact identity, retention reason, owner and shutdown
+   trigger. If shutdown remains unverified or a lifecycle guard refuses cleanup,
+   mark it as cleanup pending and include the last observed evidence and next
+   action. Reconcile pending cleanup on resume before allocating replacements.
 
 ### Reclaim a delivered checkout
 
