@@ -7,7 +7,7 @@ The **Mobile release** workflow uses the exact completed **Supabase Deploy** run
 | `develop` | Deliver affected apps to the `preview` channel. Publish a compatible OTA or produce a new installable internal build. | Start the protected QA release for the exact Teaching source, sign and upload after owner approval, and record Apple processing separately. |
 | `main` | After production smoke, use the live store build inventory to choose OTA or a signed testing binary. An exact binary promotion is a separate approved job. | Deliver an internal-only TestFlight build when enabled and the marketing version is open. Manual production candidates still require owner approval. See [Teaching releases](agents/teaching-releases.md). |
 
-The source selector compares against the last successful mobile delivery for the same environment. Shared calendar changes select Student and Tutor, common Expo dependencies select all three Expo apps, and deployment or release tooling can select all four. Unknown release history selects all apps. Production also deploys Tutor Web when Teaching source changes so the signed app can check the exact Tutor API identity.
+The source selector compares against the last successful mobile run for the same environment, including runs with a confirmed Teaching skip for a closed version. Shared calendar changes select Student and Tutor, common Expo dependencies select all three Expo apps, and deployment or release tooling can select all four. Unknown release history selects all apps. Production also deploys Tutor Web when Teaching source changes so the signed app can check the exact Tutor API identity.
 
 ## Expo delivery and recovery
 

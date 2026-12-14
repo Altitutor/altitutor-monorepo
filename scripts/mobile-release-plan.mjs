@@ -81,6 +81,17 @@ export function readDeployment(repository, runId, read = githubJson, { requireTu
   return verifyDeployment({ run, jobs: listing.jobs, repository, branchHead, requireTutorWeb });
 }
 
+export function mobileReceiptSource(jobs, profile) {
+  const receipt = jobs.find((job) => job.conclusion === 'success' && (
+    job.name === `Delivered ${profile} mobile release` ||
+    (job.name === `Processed ${profile} mobile release` && job.steps?.some((step) =>
+      step.conclusion === 'success' && step.name === 'Teaching TestFlight skipped for closed marketing version'))
+  ));
+  const source = receipt?.steps?.find((step) => step.conclusion === 'success' &&
+    step.name.startsWith(`Mobile source ${profile} `))?.name.split(' ').at(-1);
+  return shaPattern.test(source ?? '') ? source : null;
+}
+
 function lastDeliveredSource(release, workflowRunId) {
   const prefix = `repos/${repositoryName}`;
   const { workflow_runs: runs } = githubJson(`${prefix}/actions/workflows/mobile-release.yml/runs?event=workflow_run&per_page=40`);
@@ -91,10 +102,8 @@ function lastDeliveredSource(release, workflowRunId) {
         run.repository?.full_name !== repositoryName || run.head_repository?.full_name !== repositoryName) continue;
     const { jobs, total_count: total } = githubJson(`${prefix}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`);
     if (jobs?.length !== total) return null;
-    const receipt = jobs.find((job) => job.name === `Delivered ${release.profile} mobile release` && job.conclusion === 'success');
-    const recorded = receipt?.steps?.find((step) => step.conclusion === 'success' &&
-      new RegExp(`^Mobile source ${release.profile} [a-f0-9]{40}$`, 'u').test(step.name));
-    if (recorded) return recorded.name.split(' ').at(-1);
+    const source = mobileReceiptSource(jobs, release.profile);
+    if (source) return source;
   }
   return null;
 }
