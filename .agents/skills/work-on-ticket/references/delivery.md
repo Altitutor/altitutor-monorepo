@@ -153,9 +153,13 @@ Preserve unique work and delete only verified disposable task artifacts.
 Reclaim only a clean checkout whose commits have landed. Run lifecycle
 commands from a surviving directory.
 
-For Orca, follow the Orca worktree lifecycle and its authorization rules.
-Use the recorded workspace ID to target any authorized removal, preserve the
-branch and verify removal with Orca.
+For Orca, follow its worktree lifecycle and authorization rules. Assign both
+authorized removal and verification to a named owner in a surviving session
+outside the target worktree. Give that owner the recorded workspace ID and
+delivery and shutdown evidence. The owner targets only that workspace,
+preserves the branch, and records Orca's post-removal readback in the cleanup
+receipt. If no authorized surviving owner is available, retain the workspace
+and record reclamation as pending.
 
 For Treehouse, read the installed `status`, `return` and `destroy` help. Match
 the exact path and lease to this task, then return only that lease using its

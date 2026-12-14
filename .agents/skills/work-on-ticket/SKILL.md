@@ -97,11 +97,13 @@ commits cover only the selected work.
 Before requesting any visual or functional decision, follow the preview section
 of [local-preview.md](references/local-preview.md). Prepare the correct app,
 owned test data, account/role and exact page; test the flow yourself first.
-Provide a concise decision or test script, expected result, and clickable deep
+Prepare a concise decision or test script, expected result, and clickable deep
 link. Record the candidate/version and evidence in Linear, apply `needs-input`
 and clear `ready-for-agent` while retaining the actual lifecycle stage under
-`docs/agents/triage-labels.md`. Pause dependent work until the user answers. Keep the preview available via
-the harness's supported tracked process facility; state its actual lifetime.
+`docs/agents/triage-labels.md`. Before handing off the checkpoint, follow
+[Cleanup](references/delivery.md#cleanup) and record any retained preview's
+verified lifetime. Share the checkpoint and pause dependent work until the user
+answers.
 
 On reply, record the verdict, clear only resolved blockers, and recheck affected
 acceptance criteria. **Ready:** the requested decision is explicit; elapsed time
