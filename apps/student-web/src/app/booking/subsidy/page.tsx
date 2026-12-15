@@ -311,6 +311,9 @@ export default function BookSubsidyPage() {
         component: (
           <TrialContactForm
             onSubmit={(data) => {
+              if (data.student_email.toLowerCase() !== contactData?.student_email.toLowerCase()) {
+                setShowStudentExistsError(false);
+              }
               setContactData(data);
               advance();
             }}

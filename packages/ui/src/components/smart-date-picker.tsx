@@ -102,6 +102,8 @@ export interface SmartDatePickerFieldProps {
   disabled?: boolean;
   /** Placeholder for the popover type-to-search input. */
   inputPlaceholder?: string;
+  /** Show the date without its year below the small breakpoint. */
+  compactOnMobile?: boolean;
 }
 
 const PILL_MONTHS = [
@@ -116,11 +118,12 @@ function toDateInputValue(value: string | null | undefined): string {
   return date.toISOString().split('T')[0];
 }
 
-function formatPillDisplayDate(value: string | null | undefined): string | null {
+function formatPillDisplayDate(value: string | null | undefined, includeYear = true): string | null {
   if (!value) return null;
   const date = new Date(value);
   if (isNaN(date.getTime())) return null;
-  return `${date.getUTCDate()} ${PILL_MONTHS[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
+  const dayAndMonth = `${date.getUTCDate()} ${PILL_MONTHS[date.getUTCMonth()]}`;
+  return includeYear ? `${dayAndMonth} ${date.getUTCFullYear()}` : dayAndMonth;
 }
 
 function dateToIsoDate(date: Date): string {
@@ -469,8 +472,10 @@ export function SmartDatePickerField({
   anchorYear,
   disabled = false,
   inputPlaceholder,
+  compactOnMobile = false,
 }: SmartDatePickerFieldProps) {
-  const formattedDate = value ? formatPillDisplayDate(value) : null;
+  const formattedDate = formatPillDisplayDate(value);
+  const compactDate = compactOnMobile ? formatPillDisplayDate(value, false) : null;
 
   const handleChange = (isoValue: string | null) => {
     if (!isoValue) {
@@ -501,6 +506,7 @@ export function SmartDatePickerField({
         id={id}
         type="button"
         disabled={disabled}
+        aria-label={compactDate ? formattedDate ?? undefined : undefined}
         className={cn(
           fieldTriggerClassName,
           'group justify-between',
@@ -519,7 +525,8 @@ export function SmartDatePickerField({
             : undefined
         }
       >
-        <span className="truncate">{formattedDate ?? placeholder}</span>
+        {compactDate && <span className="truncate sm:hidden">{compactDate}</span>}
+        <span className={cn('truncate', compactDate && 'hidden sm:inline')}>{formattedDate ?? placeholder}</span>
         <Calendar className={cn('h-4 w-4 shrink-0', formattedDate ? 'text-foreground' : 'text-muted-foreground opacity-40 group-hover:opacity-100')} />
       </button>
     </SmartDatePickerPopover>

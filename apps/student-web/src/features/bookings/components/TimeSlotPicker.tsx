@@ -238,16 +238,17 @@ function VenueTimeSlotPicker({
     <div className={cn('space-y-4', className)}>
       <p className="text-xs text-muted-foreground">Venue time ({venueTimezone.replaceAll('_', ' ')})</p>
       {/* Week Navigation */}
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <Button
           variant="outline"
           size="sm"
-          className={studentBtnOutline}
+          className={cn(studentBtnOutline, 'shrink-0 max-sm:size-11 max-sm:p-0')}
+          aria-label="Previous Week"
           onClick={handlePreviousWeek}
           disabled={isBefore(currentWeekStart, minBookingWeekStart) || isSameDay(currentWeekStart, minBookingWeekStart)}
         >
           <ChevronLeft className="h-4 w-4" />
-          Previous Week
+          <span className="hidden sm:inline">Previous Week</span>
         </Button>
         
         <SmartDatePickerField
@@ -255,16 +256,18 @@ function VenueTimeSlotPicker({
           onChange={handleDateJump}
           minDate={format(minBookingDate, 'yyyy-MM-dd')}
           placeholder="Type a date"
-          className="h-9 w-[13rem] text-center"
+          compactOnMobile
+          className="h-11 w-auto min-w-0 gap-2 text-center sm:h-9 sm:w-[13rem]"
         />
         
         <Button
           variant="outline"
           size="sm"
-          className={studentBtnOutline}
+          className={cn(studentBtnOutline, 'shrink-0 max-sm:size-11 max-sm:p-0')}
+          aria-label="Next Week"
           onClick={handleNextWeek}
         >
-          Next Week
+          <span className="hidden sm:inline">Next Week</span>
           <ChevronRight className="h-4 w-4" />
         </Button>
       </div>
@@ -289,7 +292,7 @@ function VenueTimeSlotPicker({
           </Button>
         </div>
       ) : (
-        <div className="grid grid-cols-7 gap-2">
+        <div className="grid grid-cols-7 gap-1 sm:gap-2">
           {weekDays.map((day) => {
             const dateKey = format(day, 'yyyy-MM-dd');
             const daySlots = slotsByDate[dateKey] || [];
@@ -309,7 +312,7 @@ function VenueTimeSlotPicker({
                   isPastDate && 'text-muted-foreground'
                 )}>
                   <div>{format(day, 'EEE')}</div>
-                  <div className="text-xs">
+                  <div className="whitespace-nowrap text-[10px] sm:text-xs">
                     {format(day, 'd MMM')}
                   </div>
                 </div>
