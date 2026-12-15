@@ -49,9 +49,14 @@ describe('conversation unread cache', () => {
   });
 
   it('computes the navbar badge delta from the current unread state', () => {
-    expect(unreadBadgeDeltaForCache([contactA, group], { contactId: 'c-1' }, false)).toBe(-1);
-    expect(unreadBadgeDeltaForCache([contactA, group], { conversationId: 'conv-a' }, false)).toBe(0);
+    expect(unreadBadgeDeltaForCache([contactA, group], { contactId: 'c-1' }, false)).toBe(-2);
+    expect(unreadBadgeDeltaForCache([contactA, group], { conversationId: 'conv-a' }, false)).toBe(-1);
     expect(unreadBadgeDeltaForCache([contactA, group], { contactId: 'c-1' }, true)).toBe(0);
-    expect(unreadBadgeDeltaForCache([{ ...contactA, unreadCount: 0 }], { contactId: 'c-1' }, true)).toBe(1);
+    expect(unreadBadgeDeltaForCache(
+      [{ ...contactA, unreadCount: 0, unreadConversationIds: [] }], { contactId: 'c-1' }, true,
+    )).toBe(2);
+    expect(unreadBadgeDeltaForCache(
+      [{ ...group, unreadConversationIds: ['g-1'] }], { conversationId: 'g-1' }, false,
+    )).toBe(0);
   });
 });

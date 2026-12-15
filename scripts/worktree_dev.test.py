@@ -210,6 +210,63 @@ class WorktreeDevelopmentTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse((self.fixture.runtime / 'test-consumer.json').exists())
 
+    def test_fast_foreground_verifier_uses_normal_exec_path(self):
+        data = self.wait_ready(self.start('--apps', 'admin-web'))
+        verifier = self.repo / 'scripts/verify_test_database_target.py'
+        shutil.copy2(Path(__file__).with_name(verifier.name), verifier)
+        fast = self.call('exec', '--', sys.executable, str(verifier), data['api_url'])
+        self.assertEqual(fast.returncode, 0, fast.stderr)
+
+    def test_foreground_verifier_waits_for_delayed_child_receipt(self):
+        data = self.wait_ready(self.start('--apps', 'admin-web'))
+        verifier = self.repo / 'scripts/verify_test_database_target.py'
+        shutil.copy2(Path(__file__).with_name(verifier.name), verifier)
+        ready = self.fixture.base / 'foreground-verifier-finished'
+        write_receipt = worktree_dev.private_json
+        executed_before_publication = []
+
+        def publish_late(path, record):
+            if path.parent.name == 'consumers' and record.get('child'):
+                deadline = time.monotonic() + 2
+                while not ready.exists() and time.monotonic() < deadline:
+                    time.sleep(.025)
+                executed_before_publication.append(ready.exists())
+            write_receipt(path, record)
+
+        command = [
+            sys.executable, '-c',
+            'from pathlib import Path\n'
+            'import subprocess, sys\n'
+            'code = subprocess.run(sys.argv[2:]).returncode\n'
+            'Path(sys.argv[1]).touch()\n'
+            'sys.exit(code)',
+            str(ready), sys.executable, str(verifier), data['api_url'],
+        ]
+        with patch.dict(os.environ, self.environment, clear=True), \
+                patch.object(worktree_dev, 'private_json', side_effect=publish_late):
+            status = worktree_dev.execute(worktree_dev.control_directory(self.repo), self.repo, command)
+        self.assertEqual(executed_before_publication, [False], f'Foreground verifier exited {status}')
+        self.assertEqual(status, 0)
+        self.assertTrue(ready.exists())
+
+    def test_failed_child_receipt_publication_never_runs_foreground_command(self):
+        data = self.wait_ready(self.start('--apps', 'admin-web'))
+        ran = self.fixture.base / 'unregistered-command-ran'
+        write_receipt = worktree_dev.private_json
+
+        def fail_registration(path, record):
+            if path.parent.name == 'consumers' and record.get('child'):
+                raise OSError('fixture child receipt write failed')
+            write_receipt(path, record)
+
+        command = [sys.executable, '-c', 'from pathlib import Path; import sys; Path(sys.argv[1]).touch()', str(ran)]
+        with patch.dict(os.environ, self.environment, clear=True), \
+                patch.object(worktree_dev, 'private_json', side_effect=fail_registration):
+            with self.assertRaisesRegex(OSError, 'fixture child receipt write failed'):
+                worktree_dev.execute(worktree_dev.control_directory(self.repo), self.repo, command)
+        self.assertFalse(ran.exists())
+        self.assertEqual(list((Path(data['runtime']) / 'consumers').glob('*.json')), [])
+
     def test_app_startup_failure_stops_only_the_owned_database(self):
         (self.fixture.base / 'fail-app').touch()
         process = self.start()

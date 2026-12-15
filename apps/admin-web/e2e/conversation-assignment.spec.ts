@@ -196,6 +196,41 @@ test('rolls back the entire assignment if a thread is read just before the batch
   expect(await assignee(db, second.id)).toBeNull();
 });
 
+test('subtracts both read routes from the navbar before its unread count refreshes', async ({ page, baseURL }) => {
+  const db = localDatabase(baseURL, process.env.ADMIN_E2E_SERVICE_ROLE_KEY);
+  const { contactId } = await seedContact(db, ['unread', 'unread']);
+  await signIn(page);
+  await page.goto('/messages');
+  const link = page.getByRole('link', { name: /^Messages(?:, [0-9]+ unread conversations?)?$/ });
+  await expect(link).toHaveAccessibleName(/^Messages, [0-9]+ unread conversations$/);
+  const count = Number((await link.getAttribute('aria-label'))?.match(/[0-9]+/)?.[0]);
+  expect(count).toBeGreaterThanOrEqual(2);
+  const row = rowFor(page, contactId);
+  await row.hover();
+  const unreadCountRequest = '**/rest/v1/rpc/get_unread_contact_conversation_count';
+  let releaseRefetch!: () => void;
+  const holdRefetch = new Promise<void>(resolve => { releaseRefetch = resolve; });
+  await page.route(unreadCountRequest, async route => {
+    await holdRefetch;
+    await route.continue();
+  });
+  try {
+    const cleared = page.waitForResponse(response =>
+      new URL(response.url()).pathname === '/rest/v1/conversations' &&
+      response.request().method() === 'PATCH' &&
+      response.request().postDataJSON()?.assigned_staff_id === null,
+    );
+    await row.getByRole('button', { name: 'Mark as read', exact: true }).click();
+    expect((await cleared).status()).toBe(204);
+    const remaining = count - 2;
+    const expectedLabel = remaining === 0 ? 'Messages' :
+      `Messages, ${remaining} unread conversation${remaining === 1 ? '' : 's'}`;
+    await expect(link).toHaveAccessibleName(expectedLabel);
+  } finally {
+    releaseRefetch();
+  }
+});
+
 for (const surface of ['list', 'header'] as const) {
   test(`rejects a reread route before the unread snapshot refreshes in the ${surface}`, async ({ page, baseURL }) => {
     const db = localDatabase(baseURL, process.env.ADMIN_E2E_SERVICE_ROLE_KEY);

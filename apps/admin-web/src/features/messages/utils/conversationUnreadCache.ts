@@ -85,9 +85,9 @@ export function unreadBadgeDeltaForCache(
   const match = items.find((item) => isRecord(item) && itemMatchesUnreadTarget(item, target));
   if (!isRecord(match)) return undefined;
 
-  const wasUnread = Number(match.unreadCount) > 0;
-  const isUnread = unread || updatedUnreadIds(
-    conversationIds(match.unreadConversationIds), affectedConversationIds(match, target), false,
-  ).length > 0;
-  return Number(isUnread) - Number(wasUnread);
+  // The navbar count includes contact routes only, regardless of how they are grouped in the list.
+  if (match.kind === 'group') return 0;
+  const previousIds = conversationIds(match.unreadConversationIds);
+  const nextIds = updatedUnreadIds(previousIds, affectedConversationIds(match, target), unread);
+  return nextIds.length - previousIds.length;
 }

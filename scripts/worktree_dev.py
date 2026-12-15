@@ -402,6 +402,20 @@ def stop(control, repository):
             shutil.rmtree(runtime)
 
 
+WAIT_FOR_EXEC_RECEIPT = '''
+import os
+import sys
+
+with os.fdopen(int(sys.argv[1]), 'rb') as ready:
+    if ready.read(1) != b'1':
+        sys.exit(1)
+try:
+    os.execvpe(sys.argv[2], sys.argv[2:], os.environ)
+except OSError as error:
+    sys.exit(f'Isolated development blocked: {error}')
+'''
+
+
 def execute(control, repository, command):
     data = load_session(control, repository)
     runtime = Path(data['runtime'])
@@ -421,22 +435,34 @@ def execute(control, repository, command):
         def canceled(_number, _frame):
             raise KeyboardInterrupt
         handlers = {number: signal.signal(number, canceled) for number in (signal.SIGTERM, signal.SIGINT)}
-        try:
-            child = subprocess.Popen(command, cwd=repository, env=environment, start_new_session=True)
-            record['child'] = dict(pid=child.pid, identity=group_identity(child.pid))
-            private_json(receipt, record)
-            while child.poll() is None:
-                current = json.loads((control / 'session.json').read_text())
-                if current['phase'] != 'ready' or not same_process(data['pid'], data['identity']):
-                    raise db.Blocked('Development session stopped during exec')
-                time.sleep(.2)
-            return child.returncode
-        finally:
-            if child:
-                stop_group(child)
-            receipt.unlink(missing_ok=True)
-            for number, handler in handlers.items():
-                signal.signal(number, handler)
+        with ExitStack() as pipe_ends:
+            try:
+                read_fd, write_fd = os.pipe()
+                ready = pipe_ends.enter_context(os.fdopen(read_fd, 'rb'))
+                launch = pipe_ends.enter_context(os.fdopen(write_fd, 'wb', buffering=0))
+                # The launcher becomes the command in the same tracked session,
+                # but EOF without our signal must leave the command unstarted.
+                child = subprocess.Popen(
+                    [sys.executable, '-c', WAIT_FOR_EXEC_RECEIPT, str(read_fd), *command],
+                    cwd=repository, env=environment, pass_fds=(read_fd,), start_new_session=True,
+                )
+                ready.close()
+                record['child'] = dict(pid=child.pid, identity=group_identity(child.pid))
+                private_json(receipt, record)
+                launch.write(b'1')
+                launch.close()
+                while child.poll() is None:
+                    current = json.loads((control / 'session.json').read_text())
+                    if current['phase'] != 'ready' or not same_process(data['pid'], data['identity']):
+                        raise db.Blocked('Development session stopped during exec')
+                    time.sleep(.2)
+                return child.returncode
+            finally:
+                if child:
+                    stop_group(child)
+                receipt.unlink(missing_ok=True)
+                for number, handler in handlers.items():
+                    signal.signal(number, handler)
 
 
 def main():

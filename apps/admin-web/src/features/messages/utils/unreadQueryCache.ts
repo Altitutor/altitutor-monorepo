@@ -25,8 +25,10 @@ export async function applyOptimisticUnread(
   const previousLists = qc.getQueriesData({ queryKey: messagesKeys.conversationsByContactBase() });
   const previousUnread = qc.getQueryData<number>(messagesKeys.unreadCount());
 
+  // A sender-filtered row may contain only some of the routes updated by a contact-wide action.
+  const allSenderLists = qc.getQueriesData({ queryKey: messagesKeys.conversationsByContact() });
   let badgeDelta = 0;
-  for (const [, data] of previousLists) {
+  for (const [, data] of [...allSenderLists, ...previousLists]) {
     const delta = unreadBadgeDeltaForCache(data, target, unread);
     if (delta === undefined) continue;
     badgeDelta = delta;

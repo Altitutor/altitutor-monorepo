@@ -27,6 +27,10 @@ if name == 'pnpm' and os.environ.get('FIXTURE_CHECK_STAGE_ENV'):
   assert not os.environ.get('ALTITUTOR_OWNED_DB_INNER'), 'unit tests must precede database startup'
 if name == 'node' and args[:1] == ['-e']:
  print('57349')
+if name == 'node' and args[:1] == ['node_modules/jest/bin/jest.js']:
+ assert os.getpgrp() == os.getsid(0)
+ assert os.environ.get('ALTITUTOR_OWNED_DB_INNER') == '1'
+ assert os.environ.get('SUPABASE_URL') == 'http://127.0.0.1:' + data['api_port']
 if name=='docker':
  if args[0]=='inspect':
   record=data['records'].get(args[1])
@@ -178,7 +182,7 @@ class OwnedDatabaseTests(unittest.TestCase):
         self.manifest = self.runtime / 'ownership.json'
         self.project = json.loads(self.manifest.read_text())['project_id']
         self.bin = self.base / 'bin'; self.bin.mkdir()
-        for name in ['docker', 'supabase', 'pnpm', 'git']:
+        for name in ['docker', 'supabase', 'pnpm', 'git', 'node']:
             path = self.bin / name
             path.write_text('#!' + sys.executable + '\n' + FAKE)
             path.chmod(0o700)
@@ -316,6 +320,8 @@ class OwnedDatabaseTests(unittest.TestCase):
         actions=[(name,args[2:] if name=='supabase' else args) for name,args in self.calls()]
         self.assertIn(('supabase',['db','reset','--local']),actions)
         self.assertIn(('supabase',['test','db']),actions)
+        self.assertIn(('node', ['node_modules/jest/bin/jest.js', '--config', 'apps/ucat-web/jest.config.js',
+                                '--runInBand', '--testMatch', '**/generation-replacement.integration.ts']), actions)
         self.assertIn(('student-registration',[]),actions)
         self.assertIn(('pnpm',['--filter','ucat-web','test:e2e:critical']),actions)
         self.assertIn(('imessage-inbound',[]),actions)
