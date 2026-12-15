@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useEffectEvent, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { replaceEqualDeep, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { replaceEqualDeep, skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUp, Check, CircleCheck, Clipboard, CloudOff, Copy, Eraser,
   Link2, Loader2, MoreHorizontal, Pencil, Plus, RotateCcw, Scissors, Trash2, Upload,
@@ -19,7 +19,7 @@ import { usePanePageHeader } from '@/shared/hooks/usePanePageHeader';
 import { useSupabasePrivateWorkspaceInvalidation } from '@/shared/hooks/useSupabaseRealtimeInvalidation';
 import { changeWorkbook, getWorkbook } from '../api';
 import { emptyCellFormat, formatsEqual, patchCellFormat, type WorkbookCellFormat } from '../cell-format';
-import { acknowledgeCellChange, lastQueuedCellEdit, queuedCellChange, showQueuedCellEdits } from '../cell-saves';
+import { lastQueuedCellEdit, queuedCellChange, showWorkbookCellChanges, type WorkbookCellReceipt } from '../cell-saves';
 import { readDelimitedCells, workbookCsvField, workbookTsvField } from '../delimited';
 import { prepareWorkbookFill, prepareWorkbookFormulaChange } from '../formulas/prepareWorkbookFormulaChange';
 import { useWorkbookCalculation } from '../formulas/useWorkbookCalculation';
@@ -60,6 +60,7 @@ function downloadWorkbookFile(blob: Blob, filename: string) {
 }
 const firstCell: CellAddress = { row: 1, column: 1 };
 const noValues: Record<string, string> = {};
+const noCellReceipts: WorkbookCellReceipt[] = [];
 
 
 function readCellAddress(value: string, sheet: WorkbookSheet): CellAddress | null {
@@ -77,6 +78,7 @@ export function WorkbookEditor({ id }: { id: string }) {
 
 function WorkbookEditorSession({ id, userId }: { id: string; userId: string | null }) {
   const workbookKey = useMemo(() => ['workspace-workbook', userId, id] as const, [id, userId]);
+  const receiptKey = ['workspace-workbook-cell-receipts', userId, id] as const;
   const storageKey = userId ? `admin-workbook-recovery-v1:${userId}:${id}` : null;
   const [initialRecovery] = useState(() => readWorkbookRecovery(storageKey));
   const [recoveredRequest, setRecoveredRequest] = useState(
@@ -93,6 +95,11 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
       const next = incoming as WorkbookSnapshot;
       return current && current.revision > next.revision ? current : replaceEqualDeep(current, next);
     },
+  });
+  // A PATCH receipt can update displayed cells but cannot advance the revision
+  // used for full-workbook formula rewrites.
+  const { data: cellReceipts = noCellReceipts } = useQuery<WorkbookCellReceipt[]>({
+    queryKey: receiptKey, queryFn: skipToken,
   });
   useSupabasePrivateWorkspaceInvalidation(`workspace-workbook:${id}`, workbookKey);
   const [selectedSheetId, setSelectedSheetId] = useState(
@@ -169,7 +176,13 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
       if (queued && !mounted.current) return;
       if (result.status === 'saved') {
         if (change.type === 'edit-cells') {
-          cache.setQueryData<WorkbookSnapshot>(workbookKey, (current) => acknowledgeCellChange(current, change, result));
+          const snapshotRevision = cache.getQueryData<WorkbookSnapshot>(workbookKey)?.revision ?? 0;
+          cache.setQueryData<WorkbookCellReceipt[]>(receiptKey, (previous = noCellReceipts) => {
+            const outstanding = previous.filter((receipt) => receipt.result.revision > snapshotRevision
+              && receipt.result.revision !== result.revision);
+            if (result.revision > snapshotRevision) outstanding.push({ change, result });
+            return outstanding.sort((left, right) => left.result.revision - right.result.revision);
+          });
         }
         if (queued) {
           finishQueuedEdit(change.requestId, result.revision);
@@ -211,8 +224,10 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
   const savePending = saveAttempt?.status === 'pending';
   const paused = Boolean(conflict || saveError || recoveredRequest);
   const pendingChange = saveAttempt?.change ?? recoveredRequest;
-  const workbook = useMemo(() => snapshot.data && showQueuedCellEdits(snapshot.data, paused ? [] : queuedEdits),
-    [snapshot.data, paused, queuedEdits]);
+  const fullWorkbook = snapshot.data;
+  const workbook = useMemo(() => fullWorkbook && showWorkbookCellChanges(fullWorkbook, cellReceipts, paused ? [] : queuedEdits),
+    [fullWorkbook, cellReceipts, paused, queuedEdits]);
+  const waitingForSnapshot = Boolean(fullWorkbook && cellReceipts.some(({ result }) => result.revision > fullWorkbook.revision));
   const sheet = workbook?.sheets.find((candidate) => candidate.id === selectedSheetId) ?? workbook?.sheets[0];
   const calculation = useWorkbookCalculation(workbook?.deletedAt ? undefined : workbook);
   const clamp = (cell: CellAddress) => sheet ? {
@@ -234,7 +249,7 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
   const draftIsText = draft && workbook?.sheets.find(({ id }) => id === draft.sheetId)?.cells
     .find((cell) => workbookCellKey(cell) === workbookCellKey(draft.address))?.format?.kind === 'text';
   const dirty = Boolean(draft && draft.value !== draft.initial);
-  const structuralDisabled = disabled || saving || dirty;
+  const structuralDisabled = disabled || saving || dirty || waitingForSnapshot;
   const unsaved = dirty || saving || paused;
   useEffect(() => {
     if (!unsaved) return;
@@ -485,13 +500,13 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
   }
 
   async function saveFormulaStructure(operation: WorkbookFormulaOperation, expectedStructureRevision: number) {
-    if (!workbook || structuralDisabled || requestActive.current || preparingActive.current) return;
+    if (!fullWorkbook || structuralDisabled || requestActive.current || preparingActive.current) return;
     preparingActive.current = true;
     setPreparing(true);
     setMessage(null);
     try {
-      const formulas = await prepareWorkbookFormulaChange(workbook, operation);
-      const change = { ...operation, formulas, expectedWorkbookRevision: workbook.revision,
+      const formulas = await prepareWorkbookFormulaChange(fullWorkbook, operation);
+      const change = { ...operation, formulas, expectedWorkbookRevision: fullWorkbook.revision,
         expectedStructureRevision } satisfies WorkbookStructureChange;
       if (new TextEncoder().encode(JSON.stringify(change)).length > 2_200_000) {
         throw new Error('This change affects too much formula text to save in one request.');

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
+import { expect, test, type APIResponse, type Locator, type Page, type Route } from '@playwright/test';
 import type { WorkbookChange, WorkbookChangeResult, WorkbookSnapshot } from '../src/features/spreadsheets/types';
 
 test.setTimeout(150_000);
@@ -114,10 +114,15 @@ test('rapid Enter edits remain responsive during a stale workbook refetch', asyn
   expect(initial.ok()).toBe(true);
   const snapshotStarted = Promise.withResolvers<void>();
   const releaseSnapshot = Promise.withResolvers<void>();
+  const releaseSecondSave = Promise.withResolvers<void>();
   let saved = false;
   let staleRefetch = false;
   await page.route('**' + api, async (route) => {
     if (route.request().method() === 'PATCH') {
+      if (saved) {
+        await releaseSecondSave.promise;
+        return route.continue();
+      }
       const result = await forwardWorkbookPatch(page, route);
       saved = true;
       await route.fulfill({ response: result });
@@ -136,18 +141,27 @@ test('rapid Enter edits remain responsive during a stale workbook refetch', asyn
     await expect(workbookCell(page, 'A1')).toHaveText('saved first');
     await page.keyboard.type('second');
     await expect(nextEditor).toHaveValue('second');
+    const secondSave = page.waitForRequest((request) => new URL(request.url()).pathname === api
+      && request.method() === 'PATCH', { timeout: 10_000 });
+    await nextEditor.press('Enter');
+    expect((await secondSave).postDataJSON()).toMatchObject({ changes: [{ row: 2, column: 1, input: 'second' }] });
+    await page.keyboard.type('unfinished');
+    const openDraft = page.getByRole('textbox', { name: 'Edit A3', exact: true });
+    await expect(openDraft).toHaveValue('unfinished');
     const staleResponse = page.waitForResponse((response) => new URL(response.url()).pathname === api
       && response.request().method() === 'GET');
     releaseSnapshot.resolve();
     const response = await staleResponse;
     expect(await response.json()).toMatchObject({ revision: 1 });
     await expect(workbookCell(page, 'A1')).toHaveText('saved first');
-    await expect(nextEditor).toBeFocused();
-    await expect(nextEditor).toHaveValue('second');
+    await expect(workbookCell(page, 'A2')).toHaveText('second');
+    await expect(openDraft).toBeFocused();
+    await expect(openDraft).toHaveValue('unfinished');
+    await openDraft.press('Escape');
   } finally {
     releaseSnapshot.resolve();
+    releaseSecondSave.resolve();
   }
-  await nextEditor.press('Enter');
   await expect(savedStatus(page)).toBeVisible();
   await page.reload();
   await expect(workbookCell(page, 'A1')).toHaveText('saved first');
@@ -184,15 +198,11 @@ for (const navigation of ['refresh', 'Files navigation'] as const) {
         await expect(page).toHaveURL(/\/files(?:\?|$)/, { timeout: 30_000 });
         await page.getByRole('list', { name: 'Files list', exact: true }).getByText(title, { exact: true }).click();
         await expect(page).toHaveURL(new RegExp(`${url}(?:\\?|$)`));
-        releaseReceipt.resolve();
       }
       await expect(savedStatus(page)).toBeVisible({ timeout: 20_000 });
-      // Refresh sends an idempotent retry. Files navigation can reuse the
-      // mounted editor or reopen it while the original receipt is in flight.
-      if (navigation === 'refresh') expect(sent).toHaveLength(4);
-      else expect(sent.length).toBeGreaterThanOrEqual(3);
-      for (const replay of sent.slice(1, -2)) expect(replay).toEqual(sent[0]);
-      expect(sent.slice(-2)).toMatchObject([
+      expect(sent).toHaveLength(4);
+      expect(sent[1]).toEqual(sent[0]);
+      expect(sent.slice(2)).toMatchObject([
         { changes: [{ row: 2, column: 1, input: 'neighbor', expectedVersion: 0 }] },
         { changes: [{ row: 1, column: 1, input: 'latest', expectedVersion: 2 }] },
       ]);
@@ -289,6 +299,72 @@ test('rapid Enter edits keep a peer conflict visible before sending later change
   await expect(workbookCell(page, 'A1')).toHaveText('latest');
   await expect(workbookCell(page, 'A1').locator('span')).toHaveCSS('font-weight', '700');
   await expect(workbookCell(page, 'A2')).toHaveText('neighbor');
+});
+
+test('a full workbook snapshot preserves a peer formula before renaming its source sheet', async ({ page }) => {
+  const { api } = await openRapidEntryWorkbook(page);
+  await editWorkbookCell(page, 'A1', '12');
+  const addSheet = page.getByRole('button', { name: 'Add sheet', exact: true });
+  await addSheet.click();
+  await expect(savedStatus(page)).toBeVisible();
+  const source = page.getByRole('button', { name: 'Sheet 1', exact: true });
+  const destination = page.getByRole('button', { name: 'Sheet 2', exact: true });
+  await source.click();
+  const initial: WorkbookSnapshot = await (await page.request.get(api)).json();
+  const destinationSheet = initial.sheets.find(({ name }) => name === 'Sheet 2');
+  if (!destinationSheet) throw new Error('Expected the fixture to contain Sheet 2.');
+
+  const peerSnapshot = Promise.withResolvers<APIResponse | null>();
+  let usePeerSnapshot = true;
+  await page.route('**' + api, async (route) => {
+    if (route.request().method() === 'GET' && usePeerSnapshot) {
+      const response = await peerSnapshot.promise;
+      if (response) {
+        await route.fulfill({ response }).catch(() => { /* Realtime can supersede an in-flight GET. */ });
+        return;
+      }
+    }
+    await route.continue();
+  });
+
+  try {
+    const peerSave = await page.request.patch(api, { data: {
+      type: 'edit-cells', requestId: randomUUID(), sheetId: destinationSheet.id,
+      expectedGridRevision: destinationSheet.gridRevision,
+      changes: [{ row: 1, column: 1, input: "='Sheet 1'!A1", expectedVersion: 0 }],
+    } });
+    expect(peerSave.ok()).toBe(true);
+    const followingPeerSave = await page.request.get(api);
+    expect(followingPeerSave.ok()).toBe(true);
+    await editWorkbookCell(page, 'A2', 'local edit');
+    await expect(savedStatus(page)).toBeVisible();
+    peerSnapshot.resolve(followingPeerSave);
+
+    await destination.click();
+    await expect(workbookCell(page, 'A1', 'Sheet 2')).toHaveText('12');
+    await source.click({ button: 'right' });
+    const renameAction = page.getByRole('menuitem', { name: 'Rename sheet', exact: true });
+    await expect(renameAction).toBeDisabled();
+    await page.keyboard.press('Escape');
+
+    await source.click();
+    await expect(workbookCell(page, 'A2')).toHaveText('local edit');
+    usePeerSnapshot = false;
+    await editWorkbookCell(page, 'A3', 'next edit');
+    await expect(addSheet).toBeEnabled();
+    await source.click({ button: 'right' });
+    await renameAction.click();
+    const rename = page.getByRole('dialog', { name: 'Rename sheet' });
+    await rename.getByRole('textbox', { name: 'Sheet name', exact: true }).fill('Source data');
+    await rename.getByRole('button', { name: 'Save name', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Source data', exact: true })).toBeVisible();
+
+    const final: WorkbookSnapshot = await (await page.request.get(api)).json();
+    expect(final.sheets.find(({ id }) => id === destinationSheet.id)?.cells)
+      .toEqual(expect.arrayContaining([expect.objectContaining({ row: 1, column: 1, input: "='Source data'!A1" })]));
+  } finally {
+    peerSnapshot.resolve(null);
+  }
 });
 
 test('staff create and reopen a spreadsheet, edit formulas together, and insert rows and columns', async ({ page, browser, baseURL }) => {

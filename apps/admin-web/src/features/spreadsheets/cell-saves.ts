@@ -4,6 +4,11 @@ import type { WorkbookChange, WorkbookChangeResult, WorkbookSheet, WorkbookSnaps
 
 type CellChange = Extract<WorkbookChange, { type: 'edit-cells' }>;
 
+export type WorkbookCellReceipt = {
+  change: CellChange;
+  result: Extract<WorkbookChangeResult, { status: 'saved' }>;
+};
+
 export function queuedCellChange(edit: WorkbookQueuedEdit): CellChange {
   return {
     type: 'edit-cells', sheetId: edit.sheetId, expectedGridRevision: edit.gridRevision, requestId: edit.requestId,
@@ -16,12 +21,25 @@ export function lastQueuedCellEdit(edits: WorkbookQueuedEdit[], sheet: WorkbookS
     && workbookCellKey(edit.address) === workbookCellKey(address));
 }
 
-export function showQueuedCellEdits(workbook: WorkbookSnapshot, edits: WorkbookQueuedEdit[]): WorkbookSnapshot {
-  if (!edits.length) return workbook;
+export function showWorkbookCellChanges(workbook: WorkbookSnapshot, receipts: WorkbookCellReceipt[],
+  edits: WorkbookQueuedEdit[]): WorkbookSnapshot {
+  const acknowledged = receipts.filter(({ result }) => result.revision > workbook.revision
+    && result.structureRevision === workbook.structureRevision);
+  if (!acknowledged.length && !edits.length) return workbook;
   const sheets = workbook.sheets.map((sheet) => {
+    const savedEdits = acknowledged.filter(({ change }) =>
+      change.sheetId === sheet.id && change.expectedGridRevision === sheet.gridRevision);
     const pending = edits.filter((edit) => edit.sheetId === sheet.id && edit.gridRevision === sheet.gridRevision);
-    if (!pending.length) return sheet;
+    if (!savedEdits.length && !pending.length) return sheet;
     const cells = new Map(sheet.cells.map((cell) => [workbookCellKey(cell), cell]));
+    for (const { change, result } of savedEdits) {
+      const sentFormats = new Map(change.changes.map((cell) => [workbookCellKey(cell), cell.format]));
+      for (const saved of result.cells) {
+        const key = workbookCellKey(saved);
+        // The receipt omits formatting when the patch leaves it alone.
+        cells.set(key, { ...saved, format: sentFormats.get(key) ?? cells.get(key)?.format });
+      }
+    }
     for (const edit of pending) {
       const key = workbookCellKey(edit.address);
       cells.set(key, { ...cells.get(key), ...edit.address, input: edit.value || null, version: edit.version });
@@ -29,20 +47,4 @@ export function showQueuedCellEdits(workbook: WorkbookSnapshot, edits: WorkbookQ
     return { ...sheet, cells: [...cells.values()] };
   });
   return { ...workbook, sheets };
-}
-
-export function acknowledgeCellChange(workbook: WorkbookSnapshot | undefined, change: CellChange,
-  result: Extract<WorkbookChangeResult, { status: 'saved' }>) {
-  if (!workbook || workbook.revision >= result.revision || workbook.structureRevision !== result.structureRevision) return workbook;
-  const sheet = workbook.sheets.find(({ id }) => id === change.sheetId);
-  if (!sheet || sheet.gridRevision !== change.expectedGridRevision) return workbook;
-  const cells = new Map(sheet.cells.map((cell) => [workbookCellKey(cell), cell]));
-  const sentFormats = new Map(change.changes.map((cell) => [workbookCellKey(cell), cell.format]));
-  for (const saved of result.cells) {
-    const key = workbookCellKey(saved);
-    // The receipt omits formatting when the patch leaves it alone.
-    cells.set(key, { ...saved, format: sentFormats.get(key) ?? cells.get(key)?.format });
-  }
-  return { ...workbook, revision: result.revision,
-    sheets: workbook.sheets.map((candidate) => candidate === sheet ? { ...sheet, cells: [...cells.values()] } : candidate) };
 }
