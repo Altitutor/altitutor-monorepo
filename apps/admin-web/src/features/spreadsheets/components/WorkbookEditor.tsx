@@ -137,7 +137,7 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
   const [menu, setMenu] = useState<WorkbookMenu | null>(null);
   const [findSheetId, setFindSheetId] = useState<string>();
   const menuOrigin = useRef<HTMLElement | null>(null);
-  const copiedValue = useRef<{ raw: string; displayed: string } | null>(null);
+  const copiedValue = useRef<{ raw: string; displayed: string | null } | null>(null);
   const [exportingExcel, setExportingExcel] = useState(false);
   const [name, setName] = useState('');
   const [preparing, setPreparing] = useState(false);
@@ -583,10 +583,27 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
   }
 
   function copyRange(range = selection, authored = false) {
+    if (!sheet) return '';
+    const last = calculation.lastCalculated;
+    const lastSheet = last?.workbook.sheets.find(({ id }) => id === sheet.id);
+    const lastInputs = new Map(lastSheet?.cells.map((cell) => [workbookCellKey(cell), cell]));
+    const clipboardValues = new Map<string, string>();
+    for (const cell of inputsInRange(range)) {
+      const key = workbookCellKey(cell);
+      const input = cell.input ?? '';
+      if (authored) {
+        clipboardValues.set(key, input);
+        continue;
+      }
+      const previous = lastInputs.get(key);
+      const previousValue = previous?.input === input && formatsEqual(previous.format, cell.format)
+        ? last?.cells[sheet.id]?.[key] : undefined;
+      const displayed = calculation.cells[sheet.id]?.[key] ?? previousValue;
+      if (displayed === undefined && input.startsWith('=') && cell.format?.kind !== 'text') return null;
+      clipboardValues.set(key, displayed ?? input);
+    }
     const selected = rangeBounds(range);
-    const valueAt = (position: CellAddress) => authored
-      ? cells.get(workbookCellKey(position))?.input ?? ''
-      : values[workbookCellKey(position)] ?? '';
+    const valueAt = (position: CellAddress) => clipboardValues.get(workbookCellKey(position)) ?? '';
     if (selected.firstRow === selected.lastRow && selected.firstColumn === selected.lastColumn) {
       return workbookTsvField(valueAt(range.anchor), true);
     }
@@ -607,7 +624,7 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
   }
 
   async function sendClipboard(range: CellRange, cut = false) {
-    const raw = copyRange(range, true);
+    const raw = copyRange(range, true) ?? '';
     const displayed = copyRange(range);
     try {
       await navigator.clipboard.writeText(raw);
@@ -622,7 +639,13 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
     try {
       const clipboard = await navigator.clipboard.readText();
       const lastCopy = copiedValue.current;
-      pasteCells(valuesOnly && lastCopy?.raw === clipboard ? lastCopy.displayed : clipboard, '\t', range, valuesOnly);
+      if (valuesOnly && lastCopy?.raw === clipboard) {
+        if (lastCopy.displayed === null) {
+          setMessage('Wait for the formulas to calculate, then copy the cells again to paste their values.');
+          return;
+        }
+        pasteCells(lastCopy.displayed, '\t', range, true);
+      } else pasteCells(clipboard, '\t', range, valuesOnly);
     } catch {
       setMessage('Allow clipboard access or use your keyboard clipboard shortcuts.');
     }
@@ -699,9 +722,12 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
     }
   }
 
+  const refreshingWorkbook = waitingForSnapshot && snapshot.isFetching;
+  const refreshNeeded = waitingForSnapshot && !snapshot.isFetching && !saving && !preparing;
   const status = paused ? 'Changes not saved' : saving || preparing ? 'Saving…'
-    : dirty ? 'Unsaved edit' : workbook ? 'Saved' : undefined;
-  const statusIcon = status === 'Saving…' ? <Loader2 className="size-4 animate-spin" /> : status === 'Saved'
+    : dirty ? 'Unsaved edit' : refreshingWorkbook ? 'Refreshing workbook…'
+      : refreshNeeded ? 'Workbook refresh needed' : workbook ? 'Saved' : undefined;
+  const statusIcon = status === 'Saving…' || status === 'Refreshing workbook…' ? <Loader2 className="size-4 animate-spin" /> : status === 'Saved'
     ? <CircleCheck className="size-4 text-emerald-600" /> : <CloudOff className="size-4" />;
   async function copyLink() {
     try {
@@ -871,7 +897,11 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
               menuOrigin.current = gridElement.current;
               setMenu({ target, range, point });
             }}
-            onPaste={(text) => pasteCells(text, '\t')} onCopy={() => copyRange()} />
+            onPaste={(text) => pasteCells(text, '\t')} onCopy={() => {
+              const text = copyRange();
+              if (text === null) setMessage('Wait for the formulas to calculate, then copy the cells again.');
+              return text;
+            }} />
           <div className="flex shrink-0 items-center gap-1 border-t bg-muted/20 px-3 py-2">
             <nav ref={sheetTabs} aria-label="Workbook sheets" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
               {workbook.sheets.map((tab) => (
@@ -928,6 +958,10 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
           I reviewed the saved values for all conflicting cells.
         </label>
       </section>}
+      {refreshNeeded && <div className="flex shrink-0 flex-wrap items-center gap-2 border-t p-3 text-sm" role="alert">
+        <p className="mr-auto">Refresh the workbook to resume formatting and other workbook commands.</p>
+        <Button type="button" size="sm" variant="outline" onClick={() => void snapshot.refetch()}>Retry workbook refresh</Button>
+      </div>}
       {(message || paused) && <div className="flex shrink-0 flex-wrap items-center gap-2 border-t p-3 text-sm" role={paused ? 'alert' : 'status'}>
         <p className="mr-auto">{message ?? (recoveredRequest ? 'An unfinished workbook save was recovered. Retry it with its original versions or discard it.'
           : conflict?.reason === 'cells' ? 'Changes not saved.'

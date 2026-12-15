@@ -337,7 +337,7 @@ test('a full workbook snapshot preserves a peer formula before renaming its sour
     const followingPeerSave = await page.request.get(api);
     expect(followingPeerSave.ok()).toBe(true);
     await editWorkbookCell(page, 'A2', 'local edit');
-    await expect(savedStatus(page)).toBeVisible();
+    await expect(page.getByRole('status', { name: 'Refreshing workbook…', exact: true })).toBeVisible();
     peerSnapshot.resolve(followingPeerSave);
 
     await destination.click();
@@ -349,8 +349,10 @@ test('a full workbook snapshot preserves a peer formula before renaming its sour
 
     await source.click();
     await expect(workbookCell(page, 'A2')).toHaveText('local edit');
+    await expect(page.getByRole('status', { name: 'Workbook refresh needed', exact: true })).toBeVisible();
     usePeerSnapshot = false;
-    await editWorkbookCell(page, 'A3', 'next edit');
+    await page.getByRole('button', { name: 'Retry workbook refresh', exact: true }).click();
+    await expect(savedStatus(page)).toBeVisible();
     await expect(addSheet).toBeEnabled();
     await source.click({ button: 'right' });
     await renameAction.click();
@@ -364,6 +366,61 @@ test('a full workbook snapshot preserves a peer formula before renaming its sour
       .toEqual(expect.arrayContaining([expect.objectContaining({ row: 1, column: 1, input: "='Source data'!A1" })]));
   } finally {
     peerSnapshot.resolve(null);
+  }
+});
+
+test('clipboard copy and Paste values only keep computed results during recalculation', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.addInitScript(() => {
+    const postMessage = Worker.prototype.postMessage;
+    let hold = false;
+    const pending: (() => void)[] = [];
+    window.addEventListener('hold-workbook-calculation', () => { hold = true; });
+    window.addEventListener('release-workbook-calculation', () => {
+      hold = false;
+      pending.splice(0).forEach((send) => send());
+    });
+    Worker.prototype.postMessage = function (this: Worker, message: unknown, options?: Transferable[] | StructuredSerializeOptions) {
+      const send = () => { Reflect.apply(postMessage, this, [message, options]); };
+      if (hold && message && typeof message === 'object' && 'type' in message && message.type === 'calculate') pending.push(send);
+      else send();
+    };
+  });
+  await openRapidEntryWorkbook(page);
+  const formulaCell = workbookCell(page, 'A1');
+  const grid = page.getByRole('grid', { name: 'Sheet 1', exact: true });
+  const copySelectedText = () => grid.evaluate((element) => {
+    const clipboardData = new DataTransfer();
+    element.dispatchEvent(new ClipboardEvent('copy', { bubbles: true, clipboardData }));
+    return clipboardData.getData('text/plain');
+  });
+  await editWorkbookCell(page, 'A1', '=6*7');
+  await expect(formulaCell).toHaveText('42');
+  await expect(savedStatus(page)).toBeVisible();
+
+  await page.evaluate(() => { window.dispatchEvent(new Event('hold-workbook-calculation')); });
+  try {
+    await editWorkbookCell(page, 'B1', 'neighbor');
+    await expect(savedStatus(page)).toBeVisible();
+    await expect(formulaCell).toHaveText('=6*7');
+    await formulaCell.click();
+    expect(await copySelectedText()).toBe('42');
+
+    await formulaCell.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Copy', exact: true }).click();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('=6*7');
+    const destination = workbookCell(page, 'C1');
+    await destination.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Paste values only', exact: true }).click();
+    await expect(destination).toHaveText('42');
+    await expect(savedStatus(page)).toBeVisible();
+
+    await editWorkbookCell(page, 'A1', 'changed');
+    await expect(formulaCell).toHaveText('changed');
+    await formulaCell.click();
+    expect(await copySelectedText()).toBe('changed');
+  } finally {
+    await page.evaluate(() => { window.dispatchEvent(new Event('release-workbook-calculation')); });
   }
 });
 
