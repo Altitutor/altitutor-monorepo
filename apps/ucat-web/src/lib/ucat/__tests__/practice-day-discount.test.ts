@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import Stripe from "stripe";
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@altitutor/shared";
 import { maybeGrantPracticeDayDiscount } from "../practice-day-discount";
@@ -7,28 +8,54 @@ const mockCreateInvoiceItem = jest.fn();
 
 jest.mock("stripe", () => ({
   __esModule: true,
-  default: jest.fn(() => ({
-    invoiceItems: { create: mockCreateInvoiceItem },
-  })),
+  default: Object.assign(
+    jest.fn(() => ({ invoiceItems: { create: mockCreateInvoiceItem } })),
+    { errors: jest.requireActual<typeof Stripe>("stripe").errors },
+  ),
 }));
 
 describe("maybeGrantPracticeDayDiscount", () => {
   afterEach(() => {
+    mockCreateInvoiceItem.mockReset();
     jest.restoreAllMocks();
     jest.useRealTimers();
   });
 
-  it("puts the stored student-local earned date on the Stripe invoice item", async () => {
+  it.each([
+    {
+      scenario: "creates an invoice item with the stored local date",
+      retry: null,
+    },
+    {
+      scenario:
+        "recovers an item Stripe already created before the wording changed",
+      retry: "legacy",
+    },
+    {
+      scenario:
+        "does not send legacy wording while Stripe is processing the key",
+      retry: "in-flight",
+    },
+  ])("$scenario", async ({ retry }) => {
     jest.useFakeTimers({ doNotFake: ["setTimeout", "clearTimeout"] });
-    jest.setSystemTime(new Date("2026-12-14T14:00:00Z"));
+    jest.setSystemTime(new Date("2026-12-16T03:00:00Z"));
     jest.replaceProperty(process, "env", {
       ...process.env,
       STRIPE_SECRET_KEY: "sk_test_fixture",
     });
     mockCreateInvoiceItem.mockResolvedValue({ id: "ii_practice_day" });
+    if (retry) {
+      mockCreateInvoiceItem.mockRejectedValueOnce(
+        new Stripe.errors.StripeIdempotencyError({
+          type: "idempotency_error",
+          code: retry === "in-flight" ? "idempotency_key_in_use" : undefined,
+          message: "Stripe could not process the idempotency key.",
+        }),
+      );
+    }
 
     const records: Record<string, unknown[]> = {
-      students: [{ id: "student", timezone: "Australia/Adelaide" }],
+      students: [{ id: "student", timezone: "America/Los_Angeles" }],
       ucat_subscription_config: [{ min_questions_per_day: 10 }],
       student_ucat_practice_day_credits: [],
       subjects: [{ id: "ucat" }],
@@ -51,7 +78,11 @@ describe("maybeGrantPracticeDayDiscount", () => {
         if (resource === "count_submitted_attempts_today") {
           return Response.json(10);
         }
-        if (init?.method === "POST" || init?.method === "PATCH") {
+        if (
+          init?.method === "POST" ||
+          init?.method === "PATCH" ||
+          init?.method === "DELETE"
+        ) {
           return new Response(null, { status: 204 });
         }
         if (resource && resource in records) {
@@ -69,11 +100,12 @@ describe("maybeGrantPracticeDayDiscount", () => {
       },
     );
 
+    const didEarn = retry !== "in-flight";
     await expect(
       maybeGrantPracticeDayDiscount(supabase, "student"),
     ).resolves.toEqual({
-      earnedDiscount: true,
-      discountCents: 200,
+      earnedDiscount: didEarn,
+      discountCents: didEarn ? 200 : 0,
     });
 
     const creditInsert = mockFetch.mock.calls.find(
@@ -84,16 +116,48 @@ describe("maybeGrantPracticeDayDiscount", () => {
     expect(JSON.parse(String(creditInsert?.[1]?.body))).toMatchObject({
       credit_date: "2026-12-15",
     });
-    expect(mockCreateInvoiceItem).toHaveBeenCalledTimes(1);
-    expect(mockCreateInvoiceItem).toHaveBeenCalledWith(
+    const invoiceItem = {
+      amount: -200,
+      currency: "aud",
+      customer: "cus_student",
+      subscription: "sub_ucat",
+    };
+    const requestOptions = {
+      idempotencyKey: "ucat-practice-day-credit:student:2026-12-15",
+    };
+    expect(mockCreateInvoiceItem).toHaveBeenCalledTimes(
+      retry === "legacy" ? 2 : 1,
+    );
+    expect(mockCreateInvoiceItem).toHaveBeenNthCalledWith(
+      1,
       {
-        amount: -200,
-        currency: "aud",
-        customer: "cus_student",
-        subscription: "sub_ucat",
+        ...invoiceItem,
         description: "Practice day discount (15 December 2026)",
       },
-      { idempotencyKey: "ucat-practice-day-credit:student:2026-12-15" },
+      requestOptions,
     );
+    if (retry === "legacy") {
+      expect(mockCreateInvoiceItem).toHaveBeenNthCalledWith(
+        2,
+        { ...invoiceItem, description: "Practice day discount" },
+        requestOptions,
+      );
+    }
+    const creditUpdate = mockFetch.mock.calls.find(
+      ([url, init]) =>
+        String(url).includes("/student_ucat_practice_day_credits") &&
+        init?.method === "PATCH",
+    );
+    if (didEarn) {
+      expect(JSON.parse(String(creditUpdate?.[1]?.body))).toEqual({
+        stripe_invoice_item_id: "ii_practice_day",
+      });
+    } else {
+      expect(creditUpdate).toBeUndefined();
+      expect(mockFetch).toHaveBeenCalledWith(
+        expect.stringContaining("/student_ucat_practice_day_credits"),
+        expect.objectContaining({ method: "DELETE" }),
+      );
+    }
   });
 });
