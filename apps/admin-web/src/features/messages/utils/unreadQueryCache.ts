@@ -2,7 +2,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { messagesKeys } from '../api/queryKeys';
 import {
   applyUnreadToCachedConversations,
-  findUnreadCacheEntry,
+  unreadBadgeDeltaForCache,
   type ConversationUnreadTarget,
 } from './conversationUnreadCache';
 
@@ -27,11 +27,9 @@ export async function applyOptimisticUnread(
 
   let badgeDelta = 0;
   for (const [, data] of previousLists) {
-    const entry = findUnreadCacheEntry(data, target);
-    if (!entry) continue;
-    const wasUnread = entry.unreadCount > 0;
-    if (unread && !wasUnread) badgeDelta = 1;
-    if (!unread && wasUnread) badgeDelta = -1;
+    const delta = unreadBadgeDeltaForCache(data, target, unread);
+    if (delta === undefined) continue;
+    badgeDelta = delta;
     break;
   }
 

@@ -1,9 +1,9 @@
 """Verify an owned Supabase API target before a test sends HTTP."""
 import argparse
-import fcntl
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 from urllib.parse import urlparse
 
@@ -20,6 +20,32 @@ def verify_api_port(workdir, target):
         raise db.Blocked('Test target does not match the owned loopback API')
 
 
+def verify_consumer(workdir, *, development):
+    # The runner launches the command as its own session and drains that process
+    # group before releasing the database. A sibling process cannot join it.
+    group = os.getpgrp()
+    if os.getsid(0) != group:
+        raise db.Blocked('Test process is outside a tracked database consumer session')
+    parent = int(subprocess.check_output(['ps', '-p', str(group), '-o', 'ppid='], text=True).strip())
+    if development:
+        receipts = (workdir / 'consumers').glob('*.json')
+    else:
+        receipts = [workdir / 'test-consumer.json']
+    for path in receipts:
+        try:
+            receipt = json.loads(path.read_text())
+        except FileNotFoundError:
+            continue
+        if receipt['pid'] != parent or not db.same_process(parent, receipt['identity']):
+            continue
+        if development:
+            child = receipt.get('child')
+            if not child or child['pid'] != group or child['identity'] != dev.group_identity(group):
+                continue
+        return
+    raise db.Blocked('Test process is outside a tracked database consumer session')
+
+
 def verify(repository, target, *, allow_hosted_ci=False):
     dev_manifest = os.environ.get('ALTITUTOR_WORKTREE_DEV_MANIFEST')
     manifest = dev_manifest or os.environ.get('ALTITUTOR_TEST_DB_MANIFEST')
@@ -33,21 +59,12 @@ def verify(repository, target, *, allow_hosted_ci=False):
     verify_api_port(workdir, target)
     if db.container(workdir, project) != tuple(json.loads((workdir / 'containers.json').read_text())):
         raise db.Blocked('Owned test containers changed')
-    lock = workdir / 'lifecycle.lock'
     if dev_manifest:
         session = dev.load_session(dev.control_directory(repository), repository)
         if (Path(session['runtime']) != workdir or session['phase'] != 'ready'
                 or not dev.same_process(session['pid'], session['identity'])):
             raise db.Blocked('Owned development session is not ready')
-        lock = workdir / 'executions.lock'
-    # Playwright and Jest workers may close inherited descriptors. Their parent
-    # runner must hold the verified runtime's corresponding execution lease.
-    with lock.open('r+') as stream:
-        try:
-            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return
-        raise db.Blocked('Tests must run inside the owned execution lease')
+    verify_consumer(workdir, development=bool(dev_manifest))
 
 
 def main(label='Browser test', *, permit_hosted_ci_flag=True):
@@ -59,7 +76,7 @@ def main(label='Browser test', *, permit_hosted_ci_flag=True):
     try:
         verify(Path(__file__).resolve().parent.parent, args.target,
                allow_hosted_ci=getattr(args, 'allow_hosted_ci', False))
-    except (db.Blocked, OSError, ValueError, KeyError) as error:
+    except (db.Blocked, OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         sys.exit(label + ' blocked: ' + str(error))
 
 

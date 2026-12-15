@@ -23,6 +23,7 @@ import time
 import uuid
 
 import owned_database as db
+from owned_database import process_identity, same_process
 
 WEB_APPS = ('admin-web', 'student-web', 'tutor-web', 'marketing-web', 'ucat-web')
 NATIVE_APPS = {'student-app': 'student-web', 'ucat-app': 'ucat-web', 'tutor-app': 'tutor-web'}
@@ -46,22 +47,6 @@ def control_directory(repository):
     if path.is_symlink() or info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise db.Blocked('Development control directory must be private and owned by this user')
     return path.resolve()
-
-
-def process_identity(pid):
-    # Receipts are compared across callers whose sanitized environments may
-    # have different timezones/locales. Keep ps's birth timestamp canonical.
-    result = subprocess.run(['ps', '-p', str(pid), '-o', 'lstart=,command='],
-                            env=dict(os.environ, TZ='UTC', LC_ALL='C'),
-                            capture_output=True, text=True, check=True)
-    return result.stdout.strip()
-
-
-def same_process(pid, identity):
-    try:
-        return bool(identity) and process_identity(pid) == identity
-    except subprocess.CalledProcessError:
-        return False
 
 
 def load_session(control, repository):

@@ -197,6 +197,74 @@ test('rolls back the entire assignment if a thread is read just before the batch
 });
 
 for (const surface of ['list', 'header'] as const) {
+  test(`rejects a reread route before the unread snapshot refreshes in the ${surface}`, async ({ page, baseURL }) => {
+    const db = localDatabase(baseURL, process.env.ADMIN_E2E_SERVICE_ROLE_KEY);
+    const otherAdmin = localDatabase(baseURL, process.env.ADMIN_E2E_PUBLIC_KEY);
+    expect((await otherAdmin.auth.signInWithPassword({
+      email: 'jane.smith@altitutor.test', password: 'test-password',
+    })).error).toBeNull();
+    const { contactId, threads: [first, second] } = await seedContact(db, ['read', 'read']);
+    const statuses = trackAssignments(page);
+    await signIn(page);
+    await page.goto(surface === 'header' ? `/messages?contact=${contactId}` : '/messages');
+    const row = rowFor(page, contactId);
+    const header = page.getByRole('group', { name: 'Conversation responsibility' });
+    const actions = surface === 'list' ? row : page.getByRole('group', { name: 'Conversation actions', exact: true }).filter({
+      has: page.getByRole('button', { name: 'Search', exact: true }),
+    });
+    await expect(row).toBeVisible();
+    if (surface === 'list') await row.hover();
+    const markUnread = actions.getByRole('button', { name: 'Mark as unread', exact: true });
+    await expect(markUnread).toBeVisible();
+
+    let assigning = false;
+    let reread = false;
+    let releaseInbox!: () => void;
+    const holdInbox = new Promise<void>(resolve => { releaseInbox = resolve; });
+    await page.route('**/rest/v1/rpc/get_unread_message_conversation_ids', async route => {
+      const ids: unknown = route.request().postDataJSON()?.p_conversation_ids;
+      if (assigning && !reread && Array.isArray(ids) && ids.length === 2 &&
+          ids.includes(first.id) && ids.includes(second.id)) {
+        const { error } = await otherAdmin.from('conversation_reads').insert({
+          conversation_id: second.id, staff_id: assigneeId, last_read_message_id: second.messageId,
+        });
+        expect(error).toBeNull();
+        reread = true;
+      } else {
+        // Keep the browser's list snapshot stale until the assignment settles.
+        await holdInbox;
+      }
+      await route.continue();
+    });
+
+    try {
+      const markedUnread = page.waitForResponse(response =>
+        new URL(response.url()).pathname === '/rest/v1/conversation_reads' &&
+        response.request().method() === 'DELETE', { timeout: 12_000 }
+      );
+      await markUnread.click();
+      expect((await markedUnread).status()).toBe(204);
+      await expect(actions.getByRole('button', { name: 'Mark as read', exact: true })).toBeVisible();
+      const scope = surface === 'list' ? row : header;
+      if (surface === 'list') await row.hover();
+      await assignmentButton(scope).click();
+      assigning = true;
+      await page.getByRole('option', { name: assigneeName, exact: true }).click();
+      const feedback = page.getByText('Only unread conversations can be assigned.', { exact: true });
+      await expect.poll(async () => statuses.length > 0 || await feedback.isVisible()).toBe(true);
+      expect(reread).toBe(true);
+      expect({
+        statuses,
+        feedback: await feedback.isVisible(),
+        assignees: [await assignee(db, first.id), await assignee(db, second.id)],
+      }).toEqual({ statuses: [], feedback: true, assignees: [null, null] });
+    } finally {
+      releaseInbox();
+    }
+  });
+}
+
+for (const surface of ['list', 'header'] as const) {
   test(`assigns the live route from the ${surface} when failed-message removal exposes a historical sibling`, async ({ page, baseURL }) => {
     const db = localDatabase(baseURL, process.env.ADMIN_E2E_SERVICE_ROLE_KEY);
     const admin = localDatabase(baseURL, process.env.ADMIN_E2E_PUBLIC_KEY);

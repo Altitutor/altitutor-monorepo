@@ -170,6 +170,46 @@ class WorktreeDevelopmentTests(unittest.TestCase):
         self.assertEqual(json.loads(self.call('status').stdout)['project_id'], first['project_id'])
         self.assertIsNone(process.poll())
 
+    def test_database_fixture_verifier_requires_its_own_tracked_consumer(self):
+        data = self.wait_ready(self.start('--apps', 'admin-web'))
+        verifier = self.repo / 'scripts/verify_test_database_target.py'
+        shutil.copy2(Path(__file__).with_name(verifier.name), verifier)
+        ready = self.fixture.base / 'verified-consumer'
+        command = [sys.executable, str(verifier), data['api_url']]
+        tracked = self.start(
+            'exec', '--', sys.executable, '-c',
+            'import subprocess, sys, time\n'
+            'from pathlib import Path\n'
+            'subprocess.run(sys.argv[2:], check=True)\n'
+            'Path(sys.argv[1]).touch()\n'
+            'time.sleep(15)',
+            str(ready), *command,
+        )
+        deadline = time.monotonic() + 5
+        while not ready.exists() and tracked.poll() is None and time.monotonic() < deadline:
+            time.sleep(.05)
+        self.assertTrue(ready.exists(), 'The verifier must accept the tracked subprocess')
+        env = dict(self.environment,
+                   ALTITUTOR_WORKTREE_DEV_MANIFEST=str(Path(data['runtime']) / 'ownership.json'))
+        separate = subprocess.run(command, env=env, capture_output=True, text=True, timeout=5,
+                                  start_new_session=True)
+        self.assertIsNone(tracked.poll())
+        self.assertNotEqual(separate.returncode, 0)
+        self.assertIn('outside a tracked database consumer session', separate.stderr)
+
+    def test_database_fixture_verifier_accepts_owned_runner_descendants(self):
+        for name in ('verify_test_database_target.py', 'verify-study-plan-test-target.py'):
+            shutil.copy2(Path(__file__).with_name(name), self.repo / 'scripts' / name)
+        wrapper = self.repo / 'scripts/verify-study-plan-test-target.py'
+        result = self.fixture.call(
+            'run', '--manifest', str(self.fixture.manifest), '--', sys.executable, '-c',
+            'import os, subprocess, sys\n'
+            'subprocess.run([sys.executable, sys.argv[1], os.environ["SUPABASE_URL"]], check=True)',
+            str(wrapper), timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.fixture.runtime / 'test-consumer.json').exists())
+
     def test_app_startup_failure_stops_only_the_owned_database(self):
         (self.fixture.base / 'fail-app').touch()
         process = self.start()
