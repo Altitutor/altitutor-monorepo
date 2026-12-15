@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useEffectEvent, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { replaceEqualDeep, skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUp, Check, CircleCheck, Clipboard, CloudOff, Copy, Eraser,
   Link2, Loader2, MoreHorizontal, Pencil, Plus, RotateCcw, Scissors, Trash2, Upload,
@@ -19,13 +19,14 @@ import { usePanePageHeader } from '@/shared/hooks/usePanePageHeader';
 import { useSupabasePrivateWorkspaceInvalidation } from '@/shared/hooks/useSupabaseRealtimeInvalidation';
 import { changeWorkbook, getWorkbook } from '../api';
 import { emptyCellFormat, formatsEqual, patchCellFormat, type WorkbookCellFormat } from '../cell-format';
+import { lastQueuedCellEdit, queuedCellChange, showWorkbookCellChanges, type WorkbookCellReceipt } from '../cell-saves';
 import { readDelimitedCells, workbookCsvField, workbookTsvField } from '../delimited';
 import { prepareWorkbookFill, prepareWorkbookFormulaChange } from '../formulas/prepareWorkbookFormulaChange';
 import { useWorkbookCalculation } from '../formulas/useWorkbookCalculation';
 import { useWorkbookFormulaSuggestions } from '../formulas/useWorkbookFormulaSuggestions';
-import { readWorkbookRecovery, writeWorkbookRecovery, type WorkbookDraft } from '../recovery';
+import { readWorkbookRecovery, writeWorkbookRecovery, type WorkbookDraft, type WorkbookQueuedEdit, type WorkbookRecovery } from '../recovery';
 import { exportWorkbookXlsx } from '../xlsx/exportWorkbook';
-import { workbookLimits, type WorkbookAxisChange, type WorkbookCellChange, type WorkbookChange, type WorkbookChangeResult, type WorkbookFormulaOperation, type WorkbookSheet, type WorkbookStructureChange } from '../types';
+import { workbookLimits, type WorkbookAxisChange, type WorkbookCellChange, type WorkbookChange, type WorkbookChangeResult, type WorkbookFormulaOperation, type WorkbookSheet, type WorkbookSnapshot, type WorkbookStructureChange } from '../types';
 import {
   cellCommitOffset, cellLabel, formatFormulaReference, formulaReferenceShortcuts, formulaReferenceSpan, rangeBounds, singleCell, workbookCellKey,
   type CellAddress, type CellRange, type FormulaSpan, type WorkbookMenuTarget,
@@ -43,6 +44,11 @@ type WorkbookMenu = { point: { x: number; y: number } } & (
   | { target: WorkbookMenuTarget; range: CellRange }
   | { target: 'sheet'; sheet: WorkbookSheet }
 );
+type SaveAttempt = { change: WorkbookChange } & (
+  | { status: 'pending'; queued: boolean }
+  | { status: 'error'; error: Error }
+  | { status: 'conflict'; conflict: Extract<WorkbookChangeResult, { status: 'conflict' }> }
+);
 
 function downloadWorkbookFile(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -54,6 +60,8 @@ function downloadWorkbookFile(blob: Blob, filename: string) {
 }
 const firstCell: CellAddress = { row: 1, column: 1 };
 const noValues: Record<string, string> = {};
+const noCellReceipts: WorkbookCellReceipt[] = [];
+const waitForClipboardCalculation = 'Wait for workbook formulas to calculate before copying or cutting.';
 
 
 function readCellAddress(value: string, sheet: WorkbookSheet): CellAddress | null {
@@ -66,31 +74,40 @@ function readCellAddress(value: string, sheet: WorkbookSheet): CellAddress | nul
 
 export function WorkbookEditor({ id }: { id: string }) {
   const userId = useAuthStore((state) => state.user?.id ?? null);
-  return <WorkbookEditorSession key={userId ?? 'loading'} id={id} userId={userId} />;
+  return <WorkbookEditorSession key={`${userId ?? 'loading'}:${id}`} id={id} userId={userId} />;
 }
 
 function WorkbookEditorSession({ id, userId }: { id: string; userId: string | null }) {
   const workbookKey = useMemo(() => ['workspace-workbook', userId, id] as const, [id, userId]);
+  const receiptKey = ['workspace-workbook-cell-receipts', userId, id] as const;
   const storageKey = userId ? `admin-workbook-recovery-v1:${userId}:${id}` : null;
   const [initialRecovery] = useState(() => readWorkbookRecovery(storageKey));
-  const [recoveredRequest, setRecoveredRequest] = useState(initialRecovery.request);
+  const [recoveredRequest, setRecoveredRequest] = useState(
+    initialRecovery.paused || initialRecovery.edits[0]?.requestId !== initialRecovery.request?.requestId
+      ? initialRecovery.request : null,
+  );
+  const [queuedEdits, setQueuedEdits] = useState(initialRecovery.edits);
   const localRecovery = useRef(initialRecovery);
   const cache = useQueryClient();
-  const snapshot = useQuery({ queryKey: workbookKey, enabled: Boolean(userId), queryFn: ({ signal }) => getWorkbook(id, signal) });
-  const workbook = snapshot.data;
+  const snapshot = useQuery({
+    queryKey: workbookKey, enabled: Boolean(userId), queryFn: ({ signal }) => getWorkbook(id, signal),
+    structuralSharing: (previous, incoming) => {
+      const current = previous as WorkbookSnapshot | undefined;
+      const next = incoming as WorkbookSnapshot;
+      return current && current.revision > next.revision ? current : replaceEqualDeep(current, next);
+    },
+  });
+  // A PATCH receipt can update displayed cells but cannot advance the revision
+  // used for full-workbook formula rewrites.
+  const { data: cellReceipts = noCellReceipts } = useQuery<WorkbookCellReceipt[]>({
+    queryKey: receiptKey, queryFn: skipToken,
+  });
   useSupabasePrivateWorkspaceInvalidation(`workspace-workbook:${id}`, workbookKey);
   const [selectedSheetId, setSelectedSheetId] = useState(
     initialRecovery.draft?.sheetId ?? (initialRecovery.request?.type === 'edit-cells' ? initialRecovery.request.sheetId : undefined),
   );
-  const sheet = workbook?.sheets.find((candidate) => candidate.id === selectedSheetId) ?? workbook?.sheets[0];
-  const calculation = useWorkbookCalculation(workbook?.deletedAt ? undefined : workbook);
   const [selectedRange, setSelection] = useState(() => singleCell(initialRecovery.draft?.address ?? firstCell));
   const sheetSelections = useRef(new Map<string, CellRange>());
-  const clamp = (cell: CellAddress) => sheet ? {
-    row: Math.min(cell.row, sheet.rowCount), column: Math.min(cell.column, sheet.columnCount),
-  } : firstCell;
-  const selection = { anchor: clamp(selectedRange.anchor), extent: clamp(selectedRange.extent) };
-  const address = selection.anchor;
   const gridElement = useRef<HTMLDivElement>(null);
   const inlineEditor = useRef<HTMLInputElement>(null);
   const formulaEditor = useRef<HTMLInputElement>(null);
@@ -99,16 +116,22 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
   const replacedReference = useRef<(FormulaSpan & { text: string; prefix: string; suffix: string }) | null>(null);
   const [pickedRange, setPickedRange] = useState<{ sheetId: string; range: CellRange } | null>(null);
   const [draft, setDraftState] = useState<WorkbookDraft | null>(initialRecovery.draft && { ...initialRecovery.draft, inline: false });
+  const activeDraft = useRef(draft);
   const [reviewedConflict, setReviewedConflict] = useState<WorkbookChangeResult | null>(null);
 
-  function setDraft(next: WorkbookDraft | null) {
+  function persistRecovery(next: WorkbookRecovery) {
+    localRecovery.current = next;
+    writeWorkbookRecovery(storageKey, next);
+  }
+
+  function setDraft(next: WorkbookDraft | null, edits = localRecovery.current.edits) {
     if (!next) {
       replacedReference.current = null;
       setPickedRange(null);
     }
+    activeDraft.current = next;
     setDraftState(next);
-    localRecovery.current = { ...localRecovery.current, draft: next && next.initial !== next.value ? next : null };
-    writeWorkbookRecovery(storageKey, localRecovery.current);
+    persistRecovery({ ...localRecovery.current, edits, draft: next && next.initial !== next.value ? next : null });
   }
   const [message, setMessage] = useState<string | null>(null);
   const [dialog, setDialog] = useState<DialogTarget | null>(null);
@@ -119,17 +142,59 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
   const [exportingExcel, setExportingExcel] = useState(false);
   const [name, setName] = useState('');
   const [preparing, setPreparing] = useState(false);
+  const [saveAttempt, setSaveAttempt] = useState<SaveAttempt | null>(null);
   const requestActive = useRef(false);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const preparingActive = useRef(false);
   const csvInput = useRef<HTMLInputElement>(null);
-  const attempt = useMutation({
+
+  function finishQueuedEdit(requestId: string, savedVersion?: number) {
+    // Only advance expectations derived from this exact local write. A peer's
+    // snapshot may be newer, but must never silently rebase a queued edit.
+    function resolveVersion<Edit extends WorkbookDraft | WorkbookQueuedEdit>(edit: Edit): Edit {
+      return edit.afterRequestId === requestId
+        ? { ...edit, afterRequestId: undefined, version: savedVersion ?? edit.version }
+        : edit;
+    }
+    const previous = localRecovery.current;
+    const edits = previous.edits.filter((edit) => edit.requestId !== requestId).map(resolveVersion);
+    const nextDraft = activeDraft.current && resolveVersion(activeDraft.current);
+    activeDraft.current = nextDraft;
+    setDraftState(nextDraft);
+    persistRecovery({ edits, request: null, paused: false,
+      draft: nextDraft && nextDraft.initial !== nextDraft.value ? nextDraft : null });
+    setQueuedEdits(edits);
+  }
+
+  const { mutate } = useMutation({
     mutationFn: (change: WorkbookChange) => changeWorkbook(id, change),
     onSuccess: async (result, change) => {
+      const queued = localRecovery.current.edits[0]?.requestId === change.requestId;
+      if (queued && !mounted.current) return;
       if (result.status === 'saved') {
-        localRecovery.current = { draft: null, request: null };
+        if (change.type === 'edit-cells') {
+          const snapshotRevision = cache.getQueryData<WorkbookSnapshot>(workbookKey)?.revision ?? 0;
+          cache.setQueryData<WorkbookCellReceipt[]>(receiptKey, (previous = noCellReceipts) => {
+            const outstanding = previous.filter((receipt) => receipt.result.revision > snapshotRevision
+              && receipt.result.revision !== result.revision);
+            if (result.revision > snapshotRevision) outstanding.push({ change, result });
+            return outstanding.sort((left, right) => left.result.revision - right.result.revision);
+          });
+        }
+        if (queued) {
+          finishQueuedEdit(change.requestId, result.revision);
+          if (!localRecovery.current.edits.length) void cache.invalidateQueries({ queryKey: workbookKey });
+          return;
+        }
+        localRecovery.current = { ...localRecovery.current, draft: null, request: null, paused: false };
         if (readWorkbookRecovery(storageKey).request?.requestId === change.requestId) {
           writeWorkbookRecovery(storageKey, localRecovery.current);
         }
+        activeDraft.current = null;
         setDraftState(null);
         replacedReference.current = null;
         setPickedRange(null);
@@ -138,19 +203,41 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
           setSelectedSheetId(result.sheetId);
           setSelection(singleCell(firstCell));
         } else if (change.type === 'delete-sheet' && change.sheetId === sheet?.id) setSelection(singleCell(firstCell));
-      }
+      } else if (mounted.current) persistRecovery({ ...localRecovery.current, paused: true });
       await cache.invalidateQueries({ queryKey: workbookKey });
       if (result.status === 'saved' && ['rename', 'trash', 'restore'].includes(change.type)) {
         void cache.invalidateQueries({ queryKey: filesWorkspaceKey });
       }
     },
-    onSettled: () => { requestActive.current = false; },
+    onError: () => { if (mounted.current) persistRecovery({ ...localRecovery.current, paused: true }); },
+    onSettled: (result, error, change) => {
+      requestActive.current = false;
+      // The callbacks run even if a route transition detached the mutation
+      // observer. Drive queue progress from the outcome of the request.
+      if (result?.status === 'conflict') setSaveAttempt({ status: 'conflict', change, conflict: result });
+      else if (error) setSaveAttempt({ status: 'error', change, error });
+      else setSaveAttempt(null);
+    },
   });
 
-  const conflict = attempt.data?.status === 'conflict' ? attempt.data : null;
-  const paused = Boolean(conflict || attempt.error || recoveredRequest);
-  const pendingChange = attempt.variables ?? recoveredRequest;
-  const disabled = Boolean(!workbook || workbook.deletedAt || attempt.isPending || preparing || paused);
+  const conflict = saveAttempt?.status === 'conflict' ? saveAttempt.conflict : null;
+  const saveError = saveAttempt?.status === 'error' ? saveAttempt.error : null;
+  const savePending = saveAttempt?.status === 'pending';
+  const paused = Boolean(conflict || saveError || recoveredRequest);
+  const pendingChange = saveAttempt?.change ?? recoveredRequest;
+  const fullWorkbook = snapshot.data;
+  const workbook = useMemo(() => fullWorkbook && showWorkbookCellChanges(fullWorkbook, cellReceipts, paused ? [] : queuedEdits),
+    [fullWorkbook, cellReceipts, paused, queuedEdits]);
+  const waitingForSnapshot = Boolean(fullWorkbook && cellReceipts.some(({ result }) => result.revision > fullWorkbook.revision));
+  const sheet = workbook?.sheets.find((candidate) => candidate.id === selectedSheetId) ?? workbook?.sheets[0];
+  const calculation = useWorkbookCalculation(workbook?.deletedAt ? undefined : workbook);
+  const clamp = (cell: CellAddress) => sheet ? {
+    row: Math.min(cell.row, sheet.rowCount), column: Math.min(cell.column, sheet.columnCount),
+  } : firstCell;
+  const selection = { anchor: clamp(selectedRange.anchor), extent: clamp(selectedRange.extent) };
+  const address = selection.anchor;
+  const saving = savePending || queuedEdits.length > 0;
+  const disabled = Boolean(!workbook || workbook.deletedAt || preparing || paused || (savePending && !saveAttempt.queued));
   const cells = useMemo(() => new Map(sheet?.cells.map((cell) => [workbookCellKey(cell), cell])), [sheet]);
   const values = useMemo(() => sheet
     ? Object.fromEntries(sheet.cells.flatMap(({ row, column, input }) => {
@@ -163,8 +250,8 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
   const draftIsText = draft && workbook?.sheets.find(({ id }) => id === draft.sheetId)?.cells
     .find((cell) => workbookCellKey(cell) === workbookCellKey(draft.address))?.format?.kind === 'text';
   const dirty = Boolean(draft && draft.value !== draft.initial);
-  const structuralDisabled = disabled || dirty;
-  const unsaved = dirty || attempt.isPending || paused;
+  const structuralDisabled = disabled || saving || dirty || waitingForSnapshot;
+  const unsaved = dirty || saving || paused;
   useEffect(() => {
     if (!unsaved) return;
     const preventLosingChanges = (event: BeforeUnloadEvent) => { event.preventDefault(); };
@@ -175,20 +262,30 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
   function save(change: WorkbookChange) {
     if (requestActive.current) return;
     requestActive.current = true;
-    localRecovery.current = { ...localRecovery.current, request: change };
-    writeWorkbookRecovery(storageKey, localRecovery.current);
+    setSaveAttempt({ status: 'pending', change, queued: localRecovery.current.edits[0]?.requestId === change.requestId });
+    persistRecovery({ ...localRecovery.current, request: change, paused: false });
     setRecoveredRequest(null);
     setMessage(null);
-    attempt.mutate(change);
+    mutate(change);
   }
+
+  const sendNextEdit = useEffectEvent(() => {
+    const { edits: [next], request } = localRecovery.current;
+    if (next) save(request?.requestId === next.requestId ? request : queuedCellChange(next));
+  });
+  useEffect(() => {
+    if (snapshot.data && queuedEdits.length && !savePending && !paused) sendNextEdit();
+  }, [snapshot.data, queuedEdits, savePending, paused]);
 
   function startDraft(target: CellAddress, inline: boolean, initial?: string) {
     if (!sheet || disabled) return;
     const current = cells.get(workbookCellKey(target));
+    const precedingEdit = lastQueuedCellEdit(queuedEdits, sheet, target);
     const text = current?.input ?? '';
     setSelection(singleCell(target));
     setDraft({ sheetId: sheet.id, gridRevision: sheet.gridRevision, address: target, initial: text,
-      value: initial ?? text, version: current?.version ?? 0, inline });
+      value: initial ?? text, version: precedingEdit?.version ?? current?.version ?? 0,
+      afterRequestId: precedingEdit?.requestId, inline });
     setMessage(null);
   }
 
@@ -224,17 +321,21 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
   }
 
   function applyDraft(offset?: CellAddress) {
+    const draft = activeDraft.current;
     if (!draft) return true;
-    if (disabled || requestActive.current) return false;
+    if (disabled) return false;
     if (draft.value.includes('\0') || new TextEncoder().encode(draft.value).length > workbookLimits.inputBytes) {
       setMessage(`Keep this cell under ${workbookLimits.inputBytes} bytes.`);
       return false;
     }
     if (draft.value === draft.initial) setDraft(null);
-    else save({ type: 'edit-cells', sheetId: draft.sheetId, expectedGridRevision: draft.gridRevision,
-      changes: [{ ...draft.address, input: draft.value || null, expectedVersion: draft.version }], requestId: crypto.randomUUID() });
-    replacedReference.current = null;
-    setPickedRange(null);
+    else {
+      const { sheetId, gridRevision, address, value, version, afterRequestId } = draft;
+      const edits = [...localRecovery.current.edits,
+        { requestId: crypto.randomUUID(), sheetId, gridRevision, address, value, version, afterRequestId }];
+      setDraft(null, edits);
+      setQueuedEdits(edits);
+    }
     if (offset) {
       const origin = workbook?.sheets.find((candidate) => candidate.id === draft.sheetId);
       if (origin) {
@@ -249,7 +350,7 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
   }
 
   function cancelDraft() {
-    if (paused || attempt.isPending) return;
+    if (disabled) return;
     if (draft && draft.sheetId !== sheet?.id) {
       setSelectedSheetId(draft.sheetId);
       setSelection(singleCell(draft.address));
@@ -336,15 +437,19 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
   }
 
   function discardAttempt() {
-    localRecovery.current = { ...localRecovery.current, request: null };
-    setDraft(null);
+    if (pendingChange && localRecovery.current.edits[0]?.requestId === pendingChange.requestId) {
+      finishQueuedEdit(pendingChange.requestId);
+    } else {
+      persistRecovery({ ...localRecovery.current, request: null, paused: false });
+      setDraft(null);
+    }
     setRecoveredRequest(null);
     setMessage(null);
-    attempt.reset();
+    setSaveAttempt(null);
   }
 
   function saveMine() {
-    const previous = attempt.variables;
+    const previous = pendingChange;
     if (!conflict || !workbook || previous?.type !== 'edit-cells' || conflict.reason !== 'cells'
       || workbook.sheets.find((candidate) => candidate.id === previous.sheetId)?.gridRevision !== previous.expectedGridRevision
       || workbook.revision < conflict.revision || reviewedConflict !== conflict) return;
@@ -352,7 +457,23 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
     const changes = previous.changes.map((cell) => ({
       ...cell, expectedVersion: seenVersions.get(workbookCellKey(cell)) ?? cell.expectedVersion,
     }));
-    save({ ...previous, changes, requestId: crypto.randomUUID() });
+    const requestId = crypto.randomUUID();
+    const head = localRecovery.current.edits[0];
+    if (head?.requestId === previous.requestId) {
+      const edits = [{ ...head, requestId, version: changes[0].expectedVersion },
+        ...localRecovery.current.edits.slice(1).map((edit) => edit.afterRequestId === head.requestId
+          ? { ...edit, afterRequestId: requestId } : edit)];
+      setQueuedEdits(edits);
+      localRecovery.current = { ...localRecovery.current, edits };
+      const openDraft = activeDraft.current;
+      if (openDraft?.afterRequestId === head.requestId) {
+        const nextDraft = { ...openDraft, afterRequestId: requestId };
+        activeDraft.current = nextDraft;
+        setDraftState(nextDraft);
+        localRecovery.current = { ...localRecovery.current, draft: nextDraft.value !== nextDraft.initial ? nextDraft : null };
+      }
+    }
+    save({ ...previous, changes, requestId });
   }
 
   function activateSheet(id: string) {
@@ -380,13 +501,13 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
   }
 
   async function saveFormulaStructure(operation: WorkbookFormulaOperation, expectedStructureRevision: number) {
-    if (!workbook || structuralDisabled || requestActive.current || preparingActive.current) return;
+    if (!fullWorkbook || structuralDisabled || requestActive.current || preparingActive.current) return;
     preparingActive.current = true;
     setPreparing(true);
     setMessage(null);
     try {
-      const formulas = await prepareWorkbookFormulaChange(workbook, operation);
-      const change = { ...operation, formulas, expectedWorkbookRevision: workbook.revision,
+      const formulas = await prepareWorkbookFormulaChange(fullWorkbook, operation);
+      const change = { ...operation, formulas, expectedWorkbookRevision: fullWorkbook.revision,
         expectedStructureRevision } satisfies WorkbookStructureChange;
       if (new TextEncoder().encode(JSON.stringify(change)).length > 2_200_000) {
         throw new Error('This change affects too much formula text to save in one request.');
@@ -422,7 +543,7 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
   function closeDialog() {
     if (requestActive.current || preparingActive.current) return;
     setDialog(null);
-    if (paused && attempt.variables?.type !== 'edit-cells') discardAttempt();
+    if (paused && pendingChange?.type !== 'edit-cells') discardAttempt();
   }
 
   function handleDialog(event: FormEvent) {
@@ -481,14 +602,25 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
       && cell.column >= selected.firstColumn && cell.column <= selected.lastColumn) ?? [];
   }
 
+  function copyCalculatedRange(range = selection) {
+    if (sheet && inputsInRange(range).some((cell) => cell.input?.startsWith('=') && cell.format?.kind !== 'text'
+      && calculation.cells[sheet.id]?.[workbookCellKey(cell)] === undefined)) {
+      setMessage(waitForClipboardCalculation);
+      return null;
+    }
+    setMessage((current) => current === waitForClipboardCalculation ? null : current);
+    return copyRange(range);
+  }
+
   function clearSelection(range = selection) {
     if (structuralDisabled || requestActive.current) return;
     editCells(inputsInRange(range).map(({ row, column, version }) => ({ row, column, input: null, expectedVersion: version })));
   }
 
   async function sendClipboard(range: CellRange, cut = false) {
+    const displayed = copyCalculatedRange(range);
+    if (displayed === null) return;
     const raw = copyRange(range, true);
-    const displayed = copyRange(range);
     try {
       await navigator.clipboard.writeText(raw);
       copiedValue.current = { raw, displayed };
@@ -579,9 +711,12 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
     }
   }
 
-  const status = attempt.isPending || preparing ? 'Saving…' : paused ? 'Changes not saved'
-    : dirty ? 'Unsaved edit' : workbook ? 'Saved' : undefined;
-  const statusIcon = status === 'Saving…' ? <Loader2 className="size-4 animate-spin" /> : status === 'Saved'
+  const refreshingWorkbook = waitingForSnapshot && snapshot.isFetching;
+  const refreshNeeded = waitingForSnapshot && !snapshot.isFetching && !saving && !preparing;
+  const status = paused ? 'Changes not saved' : saving || preparing ? 'Saving…'
+    : dirty ? 'Unsaved edit' : refreshingWorkbook ? 'Refreshing workbook…'
+      : refreshNeeded ? 'Workbook refresh needed' : workbook ? 'Saved' : undefined;
+  const statusIcon = status === 'Saving…' || status === 'Refreshing workbook…' ? <Loader2 className="size-4 animate-spin" /> : status === 'Saved'
     ? <CircleCheck className="size-4 text-emerald-600" /> : <CloudOff className="size-4" />;
   async function copyLink() {
     try {
@@ -601,7 +736,7 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
       <>
         <PageActionsMenu label="Workbook actions">
           {workbook.deletedAt ? (
-            <DropdownMenuItem disabled={attempt.isPending || paused}
+            <DropdownMenuItem disabled={saving || paused}
               onSelect={() => structure({ type: 'restore', expectedStructureRevision: workbook.structureRevision })}>
               <RotateCcw className="size-4" /> Restore workbook
             </DropdownMenuItem>
@@ -613,7 +748,7 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
               <DropdownMenuItem disabled={calculation.status !== 'calculated'} onSelect={exportCsv}>
                 <ArrowDownToLine className="size-4" /> Export CSV
               </DropdownMenuItem>
-              <DropdownMenuItem disabled={exportingExcel || attempt.isPending} onSelect={() => void downloadExcel()}>
+              <DropdownMenuItem disabled={exportingExcel || saving} onSelect={() => void downloadExcel()}>
                 <ArrowDownToLine className="size-4" /> Download Excel (.xlsx)
               </DropdownMenuItem>
               <DropdownMenuSeparator />
@@ -661,7 +796,7 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
       ) : workbook.deletedAt ? (
         <div className="flex items-center gap-4 border-b px-6 py-4">
           <p className="text-sm text-muted-foreground">This workbook is in Trash.</p>
-          <Button variant="outline" size="sm" disabled={attempt.isPending || paused}
+          <Button variant="outline" size="sm" disabled={saving || paused}
             onClick={() => structure({ type: 'restore', expectedStructureRevision: workbook.structureRevision })}>Restore workbook</Button>
         </div>
       ) : (
@@ -681,7 +816,7 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
               else setMessage('Enter a cell address on this sheet, such as A1.');
             }}>
               <Input key={cellLabel(address)} name="address" aria-label="Cell address" defaultValue={cellLabel(address)}
-                disabled={structuralDisabled} maxLength={7} className="h-8 w-20 text-center font-mono text-sm" />
+                disabled={disabled || dirty} maxLength={7} className="h-8 w-20 text-center font-mono text-sm" />
             </form>
             <form className="flex min-w-0 flex-1 items-center gap-2" onSubmit={(event) => { event.preventDefault(); applyDraft(); }}>
               <span aria-hidden="true" className="px-1 font-serif text-sm italic text-muted-foreground">fx</span>
@@ -702,7 +837,7 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
                   if (!event.defaultPrevented) handleReferenceKey(event);
                   if (event.defaultPrevented || event.nativeEvent.isComposing) return;
                   const offset = cellCommitOffset(event);
-                  if (event.key === 'Escape' && !paused && !attempt.isPending) {
+                  if (event.key === 'Escape' && !disabled) {
                     event.preventDefault();
                     cancelDraft();
                     window.requestAnimationFrame(() => gridElement.current?.focus({ preventScroll: true }));
@@ -742,13 +877,16 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
               setSelection(next);
               return true;
             }}
-            onEdit={(cell, initial) => { if (!dirty && !requestActive.current) startDraft(cell, true, initial); }}
+            onEdit={(cell, initial) => {
+              const current = activeDraft.current;
+              if (!current || current.value === current.initial) startDraft(cell, true, initial);
+            }}
             onClear={() => clearSelection()} onFill={(source, axis, to, extended) => void fillRange(source, axis, to, extended)}
             onMenu={(target, range, point) => {
               menuOrigin.current = gridElement.current;
               setMenu({ target, range, point });
             }}
-            onPaste={(text) => pasteCells(text, '\t')} onCopy={() => copyRange()} />
+            onPaste={(text) => pasteCells(text, '\t')} onCopy={copyCalculatedRange} />
           <div className="flex shrink-0 items-center gap-1 border-t bg-muted/20 px-3 py-2">
             <nav ref={sheetTabs} aria-label="Workbook sheets" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
               {workbook.sheets.map((tab) => (
@@ -805,15 +943,23 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
           I reviewed the saved values for all conflicting cells.
         </label>
       </section>}
+      {refreshNeeded && <div className="flex shrink-0 flex-wrap items-center gap-2 border-t p-3 text-sm" role="alert">
+        <p className="mr-auto">Refresh the workbook to resume formatting and other workbook commands.</p>
+        <Button type="button" size="sm" variant="outline" onClick={() => void snapshot.refetch()}>Retry workbook refresh</Button>
+      </div>}
       {(message || paused) && <div className="flex shrink-0 flex-wrap items-center gap-2 border-t p-3 text-sm" role={paused ? 'alert' : 'status'}>
         <p className="mr-auto">{message ?? (recoveredRequest ? 'An unfinished workbook save was recovered. Retry it with its original versions or discard it.'
           : conflict?.reason === 'cells' ? 'Changes not saved.'
-          : conflict ? 'This workbook changed before your edit could be applied.' : attempt.error?.message)}</p>
+          : conflict ? 'This workbook changed before your edit could be applied.' : saveError?.message)}</p>
         {paused && pendingChange?.type === 'edit-cells' && (
           <Button type="button" size="sm" variant="ghost" onClick={() => {
-            const target = workbook?.sheets.find(({ id }) => id === pendingChange.sheetId)?.name ?? pendingChange.sheetId;
             const field = (value: string) => /["\t\r\n]/u.test(value) ? '"' + value.replaceAll('"', '""') + '"' : value;
-            const clipboard = [['Sheet', 'Cell', 'Value'], ...pendingChange.changes.map((cell) => [target, cellLabel(cell), cell.input ?? '(clear cell)'])]
+            const remaining = queuedEdits.filter((edit) => edit.requestId !== pendingChange.requestId).map(queuedCellChange);
+            const rows = [pendingChange, ...remaining].flatMap(({ sheetId, changes }) => {
+              const target = workbook?.sheets.find(({ id }) => id === sheetId)?.name ?? sheetId;
+              return changes.map((cell) => [target, cellLabel(cell), cell.input ?? '(clear cell)']);
+            });
+            const clipboard = [['Sheet', 'Cell', 'Value'], ...rows]
               .map((row) => row.map(field).join('\t')).join('\n');
             void navigator.clipboard.writeText(clipboard).then(() => setMessage('Unsaved edits and cell addresses copied.'))
               .catch(() => setMessage('Could not copy unsaved edits.'));
@@ -822,7 +968,7 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
         {conflict?.reason === 'cells' && pendingChange?.type === 'edit-cells' && workbook?.sheets.find(({ id }) => id === pendingChange.sheetId)?.gridRevision === pendingChange.expectedGridRevision
           && <Button type="button" size="sm" variant="outline" disabled={!workbook || workbook.revision < conflict.revision || reviewedConflict !== conflict}
             onClick={saveMine}>Save mine</Button>}
-        {(attempt.error || recoveredRequest) && pendingChange && <Button type="button" size="sm" variant="outline"
+        {(saveError || recoveredRequest) && pendingChange && <Button type="button" size="sm" variant="outline"
           onClick={() => save(pendingChange)}>Retry</Button>}
         {paused && <Button type="button" size="sm" variant="ghost" onClick={discardAttempt}>Discard edit</Button>}
       </div>}
@@ -898,14 +1044,12 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
           <form onSubmit={handleDialog} className="space-y-4">
             {nameDialog && <Input aria-label="Sheet name" value={name}
               onChange={(event) => setName(event.target.value)} maxLength={31} />}
-            {attempt.error && <p role="alert" className="text-sm text-destructive">{attempt.error.message}</p>}
+            {saveError && <p role="alert" className="text-sm text-destructive">{saveError.message}</p>}
             {message && <p role="alert" className="text-sm text-destructive">{message}</p>}
             {conflict && <p role="alert" className="text-sm text-destructive">This workbook changed. Close and try again.</p>}
             <DialogFooter>
-              <Button type="button" variant="outline" disabled={attempt.isPending || preparing} onClick={closeDialog}>Cancel</Button>
-              {attempt.error && attempt.variables && <Button type="button" variant="outline" onClick={() => {
-                if (attempt.variables) save(attempt.variables);
-              }}>Retry</Button>}
+              <Button type="button" variant="outline" disabled={saving || preparing} onClick={closeDialog}>Cancel</Button>
+              {saveError && pendingChange && <Button type="button" variant="outline" onClick={() => save(pendingChange)}>Retry</Button>}
               <Button type="submit" variant={nameDialog ? 'default' : 'destructive'}
                 disabled={disabled || (nameDialog && !name.trim())}>{nameDialog ? 'Save name' : dialogTitle}</Button>
             </DialogFooter>

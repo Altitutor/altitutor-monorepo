@@ -34,7 +34,7 @@ type WorkbookGridProps = {
   onCommit: (offset?: CellAddress) => boolean;
   onCancel: () => void;
   onPaste: (text: string) => void;
-  onCopy: () => string;
+  onCopy: () => string | null;
   onSelect: (selection: CellRange, extend: boolean) => boolean;
   onReference: (range: CellRange, extending: boolean, moveToFormulaBar?: boolean) => boolean;
   onReferenceKey: (event: KeyboardEvent<HTMLInputElement>) => void;
@@ -330,7 +330,8 @@ export function WorkbookGrid({
       onCopy={(event) => {
         if (event.target instanceof HTMLInputElement) return;
         event.preventDefault();
-        event.clipboardData.setData('text/plain', onCopy());
+        const text = onCopy();
+        if (text !== null) event.clipboardData.setData('text/plain', text);
       }}
       className="min-h-64 min-w-0 flex-1 overflow-auto focus-visible:outline focus-visible:outline-primary"
     >
