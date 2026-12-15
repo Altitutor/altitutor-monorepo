@@ -88,9 +88,10 @@ source changes, follow the guide's snapshot restart procedure.
    answer needed. Publish sanitized evidence, candidate version, question and
    verified preview lifetime in Linear.
 
-Keep the server/DB running while the user is reviewing when the harness supports
-it. Verify the supervisor again on resume and recreate the fixture/preview if it
-expired. A needs-input hold retains the actual lifecycle stage, checkout, lease
-and review evidence under docs/agents/triage-labels.md. After
-interruption, reconcile the recorded resources and use the environment guide's
-owned recovery procedure. On completion, follow [Cleanup](delivery.md#cleanup).
+Apply these retention rules during [Cleanup](delivery.md#cleanup) before a
+checkpoint handoff or final report. Keep a needed live preview available
+through the harness's supported tracked process facility. Verify the supervisor
+again on resume and recreate the fixture/preview if it expired. A needs-input
+hold retains the actual lifecycle stage, checkout, lease and review evidence
+under docs/agents/triage-labels.md. After interruption, reconcile the recorded
+resources and use the environment guide's owned recovery procedure.

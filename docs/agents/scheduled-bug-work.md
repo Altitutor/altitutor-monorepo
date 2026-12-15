@@ -56,6 +56,10 @@ Ready: the reproduced fix is verifiably in develop with evidence and cleanup rec
 
 5. Review neglected blockers and report.
 
+Before reporting a run that acquired task-owned resources, follow
+[work-on-ticket cleanup](../../.agents/skills/work-on-ticket/references/delivery.md#cleanup),
+including diagnostic and evidence-hold handoffs.
+
 On Mondays, spend up to 15 minutes reviewing at most five longest-waiting open bug blockers, using the existing Linear workpads and intake evidence. This is an audit, not automatic re-enrollment or a new review-date requirement. Distinguish: diagnostics pending deployment; deployed but no qualifying recurrence; expected capture missing; unanswered human request; and no useful evidence path. Propose one concrete next action/owner where needed. Preserve human ownership, holds and existing re-entry rules. Report status/description contradictions for reconciliation using authoritative PR/release evidence; do not infer merge or deployment from Linear state.
 
 Maintain a compact workpad containing original symptom; disposition; priority/readiness evidence; last diagnosis and evidence baseline; attempted commands/results; missing fact; next action/owner; resume trigger; branch/lease/PR/head; deployment/capture status; retained resources. Update material changes only. A resumed attempt must cite what changed since its baseline.
