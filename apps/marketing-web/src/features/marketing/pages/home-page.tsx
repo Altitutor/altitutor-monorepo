@@ -1,4 +1,5 @@
-import Image from "next/image";
+import mountain from "../../../../public/images/landing/background-alt-scaled.jpg";
+import { RevealImage } from "../components/reveal-image";
 import Link from "next/link";
 import { ArrowRight, HeartHandshake } from "lucide-react";
 import { PRODUCT_LINKS } from "@/lib/site";
@@ -31,9 +32,12 @@ export function HomePage() {
         className={`${styles.hero} ${styles.centerHero} ${styles.mountainHero}`}
         data-nav-label="Altitutor"
       >
-        <div className={styles.mountainBackdrop}>
-          <Image
-            src="/images/landing/background-alt-scaled.jpg"
+        <div
+          className={styles.mountainBackdrop}
+          style={{ backgroundImage: `url("${mountain.blurDataURL}")` }}
+        >
+          <RevealImage
+            src={mountain.src}
             alt=""
             fill
             priority
