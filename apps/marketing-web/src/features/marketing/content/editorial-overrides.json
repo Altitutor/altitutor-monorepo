@@ -6,6 +6,9 @@
     }
   },
   "/classes/": {
+    "2701993": {
+      "html": "<p>Run by <b>tutors who have been through the interview process ourselves</b>, we know how scary this can be. Having each <b>received first round offers to multiple medical schools around Australia</b>, we have strategies guaranteed to <b>improve your interview performance.</b></p><p>The 2026 medical interview course has finished. We’ll announce 2027 dates after UCAT 2027 finishes.</p>"
+    },
     "756a704": {
       "title": "Assignment drafting",
       "html": "Writing takes practice. Our tutors help you develop a clear argument, organise your ideas and communicate them effectively in essays, reports and research assignments.",
@@ -43,6 +46,11 @@
           "html": "<p>Not a problem \u2013 click here:</p><p><a href=\"/classes/english-assignment-drafting/\">Assignment drafting</a>.</p>"
         }
       ]
+    }
+  },
+  "/classes/medical-interview-preparation/": {
+    "6daec7d": {
+      "html": "<ul><li><b>Course dates:</b> The 2026 medical interview course has finished. We’ll announce 2027 dates after UCAT 2027 finishes.</li><li><b>Where:</b> Altitutor; Level 1, 17A Solomon St, Adelaide SA 5000</li><li><b>Cost:</b> $40/hr, which equates to $160/day.</li></ul>"
     }
   },
   "/classes/english-assignment-drafting/": {
