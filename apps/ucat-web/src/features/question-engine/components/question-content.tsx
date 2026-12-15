@@ -24,6 +24,7 @@ import {
   type PlacementValue,
 } from "@altitutor/ucat-response-contract";
 import { placementPresentationForQuestion } from "@/features/question-engine/lib/response-state";
+import { normalizeAnswerExplanationMath } from "@/features/question-engine/lib/answer-explanation-math";
 
 export function hasAnswerExplanation(item: {
   answerExplanation?: string;
@@ -120,7 +121,10 @@ export function AnswerExplanation({
 }) {
   const trimmedText = text?.trim();
   const trimmedJson = useMemo(
-    () => trimTrailingExplanationWhitespace(json),
+    () =>
+      trimTrailingExplanationWhitespace(
+        json ? normalizeAnswerExplanationMath(json) : json,
+      ),
     [json],
   );
 
