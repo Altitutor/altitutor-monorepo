@@ -29,6 +29,8 @@ export function NavigatorPanel({
   visitedQuestionIds,
   placementSnapshots,
   onSelect,
+  isQuestionSelectable,
+  selectionHint,
   onClose,
 }: {
   questions: QuestionItem[];
@@ -38,6 +40,8 @@ export function NavigatorPanel({
   visitedQuestionIds: string[];
   placementSnapshots?: Record<string, PlacementSnapshot>;
   onSelect: (index: number) => void;
+  isQuestionSelectable?: (index: number) => boolean;
+  selectionHint?: string;
   onClose: () => void;
 }) {
   const { position, handlePointerDown, setPosition } = useDraggablePanel();
@@ -290,6 +294,7 @@ export function NavigatorPanel({
               <tbody>
                 {sortedRows.map((row) => {
                   const isCurrent = row.index === currentIndex;
+                  const isSelectable = isQuestionSelectable?.(row.index) ?? true;
                   const isRowHovered = hoveredRowIndex === row.index;
                   const isTextHovered = hoveredTextRowIndex === row.index;
                   const backgroundColor =
@@ -308,8 +313,11 @@ export function NavigatorPanel({
                       onMouseLeave={() => setHoveredRowIndex(null)}
                     >
                       <td
-                        className="cursor-pointer border border-[#9ba9bd] px-2 py-1.5"
-                        onDoubleClick={() => onSelect(row.index)}
+                        aria-disabled={isSelectable ? undefined : true}
+                        className={`border border-[#9ba9bd] px-2 py-1.5 ${
+                          isSelectable ? "cursor-pointer" : "cursor-not-allowed opacity-60"
+                        }`}
+                        onDoubleClick={isSelectable ? () => onSelect(row.index) : undefined}
                       >
                         <span
                           className={isTextHovered ? "underline" : undefined}
@@ -345,6 +353,7 @@ export function NavigatorPanel({
           <div className="mt-3 flex shrink-0 flex-col gap-4 sm:gap-15">
             <div className="text-left text-[11pt]">
               {unseenOrIncompleteCount} Unseen/Incomplete
+              {selectionHint ? <p className="mt-1">{selectionHint}</p> : null}
             </div>
             <div className="flex justify-end">
               <UcatExamActionButton
