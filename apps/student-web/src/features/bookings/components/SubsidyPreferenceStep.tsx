@@ -1,7 +1,7 @@
 'use client';
 
 import { RadioGroup, RadioGroupItem } from '@altitutor/ui';
-import { Label } from '@altitutor/ui';
+import { BookingChoiceCard } from './BookingChoiceCard';
 
 export type SubsidyPreference = 'NO' | 'YES';
 
@@ -25,26 +25,22 @@ export function SubsidyPreferenceStep({ value, onValueChange }: SubsidyPreferenc
       </div>
 
       <div className="space-y-3">
-        <p className="text-sm font-medium">Would you like to apply for a subsidy?</p>
+        <p id="subsidy-preference-label" className="text-sm font-medium">Would you like to apply for a subsidy?</p>
         <RadioGroup
           value={value}
           onValueChange={(nextValue) => onValueChange(nextValue as SubsidyPreference)}
-          className="space-y-3"
+          aria-labelledby="subsidy-preference-label"
+          className="gap-3"
         >
-          <div className="flex items-start gap-3 rounded-md border p-3">
-            <RadioGroupItem value="NO" id="subsidy-no" className="mt-0.5" />
-            <Label htmlFor="subsidy-no" className="cursor-pointer leading-snug font-normal">
-              No - I will be helping out in the nonprofit mission of Altitutor to support other students who are not
-              able to afford it.
-            </Label>
-          </div>
-
-          <div className="flex items-start gap-3 rounded-md border p-3">
-            <RadioGroupItem value="YES" id="subsidy-yes" className="mt-0.5" />
-            <Label htmlFor="subsidy-yes" className="cursor-pointer leading-snug font-normal">
-              Yes - I want to apply for a subsidy for myself / my child.
-            </Label>
-          </div>
+          <BookingChoiceCard
+            selected={value === 'NO'}
+            label="No - I will be helping out in the nonprofit mission of Altitutor to support other students who are not able to afford it."
+          >
+            <RadioGroupItem value="NO" className="shrink-0" />
+          </BookingChoiceCard>
+          <BookingChoiceCard selected={value === 'YES'} label="Yes - I want to apply for a subsidy for myself / my child.">
+            <RadioGroupItem value="YES" className="shrink-0" />
+          </BookingChoiceCard>
         </RadioGroup>
       </div>
     </div>
