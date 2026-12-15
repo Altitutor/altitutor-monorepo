@@ -350,7 +350,7 @@ class ConversationReadAssignmentError extends Error {
 
 type AssignConversationsInput = {
   conversationIds: string[];
-  unreadConversationIds?: string[];
+  displayedUnreadIds: string[];
   staffId: string | null;
 };
 
@@ -358,22 +358,32 @@ export function useAssignConversations() {
   const qc = useQueryClient();
   const { toast } = useToast();
   return useMutation({
-    mutationFn: async ({ conversationIds, unreadConversationIds, staffId }: AssignConversationsInput) => {
+    mutationFn: async ({ conversationIds, displayedUnreadIds, staffId }: AssignConversationsInput) => {
       if (conversationIds.length === 0) return;
       const supabase = getSupabaseClient() as SupabaseClient<Database>;
       let targetIds = conversationIds;
       if (staffId !== null && conversationIds.length > 1) {
-        const { data, error } = await supabase.rpc('get_unread_message_conversation_ids', {
-          p_conversation_ids: conversationIds,
-        });
-        if (error) throw error;
-        const unreadIds = new Set(data ?? []);
-        // A thread shown as unread may have been read since the list loaded.
-        // Reject that whole assignment instead of silently updating a subset.
-        if (unreadIds.size === 0 || unreadConversationIds?.some(id => !unreadIds.has(id))) {
+        const [unread, liveInbound] = await Promise.all([
+          supabase.rpc('get_unread_message_conversation_ids', { p_conversation_ids: conversationIds }),
+          supabase.from('conversations')
+            .select('id, live:messages!messages_conversation_id_fkey!inner(id)')
+            .in('id', conversationIds)
+            .eq('live.direction', 'INBOUND')
+            .eq('live.is_historical_import', false)
+            .eq('live.is_reaction', false)
+            .limit(1, { referencedTable: 'live' }),
+        ]);
+        if (unread.error) throw unread.error;
+        if (liveInbound.error) throw liveInbound.error;
+        const unreadIds = new Set(unread.data);
+        const liveInboundIds = new Set(liveInbound.data.map(({ id }) => id));
+        // Failed-message removal can expose historical traffic as unread in the
+        // inbox. Only live inbound routes qualify under the assignment trigger.
+        targetIds = conversationIds.filter(id => unreadIds.has(id) && liveInboundIds.has(id));
+        const becameRead = displayedUnreadIds.some(id => liveInboundIds.has(id) && !unreadIds.has(id));
+        if (targetIds.length === 0 || becameRead) {
           throw new ConversationReadAssignmentError();
         }
-        targetIds = conversationIds.filter(id => unreadIds.has(id));
       }
       const { error } = await supabase
         .from('conversations')

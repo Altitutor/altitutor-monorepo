@@ -1,4 +1,6 @@
+import { execFileSync } from 'node:child_process';
 import { randomInt, randomUUID } from 'node:crypto';
+import path from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Database } from '@altitutor/shared';
 import { createClient } from '@supabase/supabase-js';
@@ -13,12 +15,20 @@ function localDatabase(baseURL: string | undefined, key: string | undefined) {
   )) {
     throw new Error('Conversation assignment tests require a local app and database.');
   }
+  execFileSync('python3', [
+    path.resolve(__dirname, '../../../scripts/verify_test_database_target.py'),
+    '--allow-hosted-ci',
+    url,
+  ], { stdio: 'inherit' });
   return createClient<Database>(url, key, {
     auth: { autoRefreshToken: false, persistSession: false },
   });
 }
 
-async function seedContact(db: ReturnType<typeof localDatabase>, readStates: boolean[]) {
+async function seedContact(
+  db: ReturnType<typeof localDatabase>,
+  threadStates: ('read' | 'unread' | 'historical')[],
+) {
   const contactPhone = `+614${randomInt(10_000_000, 99_999_990)}`;
   const contactId = randomUUID();
   expect((await db.from('contacts').insert({
@@ -26,7 +36,7 @@ async function seedContact(db: ReturnType<typeof localDatabase>, readStates: boo
   })).error).toBeNull();
 
   const threads = [];
-  for (const read of readStates) {
+  for (const state of threadStates) {
     const senderId = randomUUID();
     const senderPhone = `+614${randomInt(10_000_000, 99_999_990)}`;
     expect((await db.from('owned_numbers').insert({
@@ -39,17 +49,19 @@ async function seedContact(db: ReturnType<typeof localDatabase>, readStates: boo
     const messageId = randomUUID();
     expect((await db.from('messages').insert({
       id: messageId, conversation_id: id, direction: 'INBOUND', status: 'RECEIVED',
-      body: 'Synthetic assignment test message',
+      body: state === 'historical' ? 'Synthetic historical inbound' : 'Synthetic assignment test message',
       from_number_e164: contactPhone, to_number_e164: senderPhone,
+      is_historical_import: state === 'historical',
+      created_at: new Date(Date.now() - (state === 'historical' ? 60_000 : 120_000)).toISOString(),
     })).error).toBeNull();
-    if (read) {
+    if (state === 'read') {
       expect((await db.from('conversation_reads').insert({
         conversation_id: id, staff_id: assigneeId, last_read_message_id: messageId,
       })).error).toBeNull();
     }
-    threads.push({ id, messageId });
+    threads.push({ id, messageId, senderPhone });
   }
-  return { contactId, threads };
+  return { contactId, contactPhone, threads };
 }
 
 async function signIn(page: Page) {
@@ -93,7 +105,7 @@ async function assignee(db: ReturnType<typeof localDatabase>, id: string) {
 
 test('assigns only the unread thread for a mixed contact and can clear it from the header', async ({ page, baseURL }) => {
   const db = localDatabase(baseURL, process.env.ADMIN_E2E_SERVICE_ROLE_KEY);
-  const { contactId, threads: [unread, read] } = await seedContact(db, [false, true]);
+  const { contactId, threads: [unread, read] } = await seedContact(db, ['unread', 'read']);
   const statuses = trackAssignments(page);
   await signIn(page);
   await page.goto('/messages');
@@ -120,11 +132,15 @@ test('shows recovery without retry when another admin reads a thread during head
   expect((await otherAdmin.auth.signInWithPassword({
     email: 'jane.smith@altitutor.test', password: 'test-password',
   })).error).toBeNull();
-  const { contactId, threads: [thread] } = await seedContact(db, [false]);
+  const { contactId, threads: [thread] } = await seedContact(db, ['unread']);
   const statuses = trackAssignments(page);
   await signIn(page);
   await page.goto(`/messages?contact=${contactId}`);
-  await assignmentButton(page.getByRole('group', { name: 'Conversation responsibility' })).click();
+  const header = page.getByRole('group', { name: 'Conversation responsibility' });
+  const headerActions = page.getByRole('group', { name: 'Conversation actions', exact: true }).filter({
+    has: page.getByRole('button', { name: 'Search', exact: true }),
+  });
+  await assignmentButton(header).click();
   const option = page.getByRole('option', { name: assigneeName, exact: true });
   await expect(option).toBeVisible();
   expect((await otherAdmin.from('conversation_reads').insert({
@@ -132,15 +148,31 @@ test('shows recovery without retry when another admin reads a thread during head
   })).error).toBeNull();
 
   await option.click();
-  await expect(page.getByText('Only unread conversations can be assigned.', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Mark as unread', exact: true }).first()).toBeVisible();
+  const feedback = page.getByText('Only unread conversations can be assigned.', { exact: true });
+  await expect(feedback).toBeVisible();
+  const markUnread = headerActions.getByRole('button', { name: 'Mark as unread', exact: true });
+  await expect(markUnread).toBeVisible();
   expect(statuses).toEqual([400]);
   expect(await assignee(db, thread.id)).toBeNull();
+  await page.getByRole('listitem').filter({ has: feedback }).getByRole('button', { name: 'Close toast' }).click();
+
+  const markedUnread = page.waitForResponse(response =>
+    new URL(response.url()).pathname === '/rest/v1/conversation_reads' &&
+    response.request().method() === 'DELETE'
+  );
+  await markUnread.click();
+  expect((await markedUnread).status()).toBe(204);
+  await expect(headerActions.getByRole('button', { name: 'Mark as read', exact: true })).toBeVisible();
+  await assignmentButton(header).click();
+  await option.click();
+  await expect(header.getByRole('button', { name: `Assign conversation, ${assigneeName}` })).toBeVisible();
+  expect(statuses).toEqual([400, 204]);
+  expect(await assignee(db, thread.id)).toBe(assigneeId);
 });
 
 test('rolls back the entire assignment if a thread is read just before the batch write', async ({ page, baseURL }) => {
   const db = localDatabase(baseURL, process.env.ADMIN_E2E_SERVICE_ROLE_KEY);
-  const { contactId, threads: [first, second] } = await seedContact(db, [false, false]);
+  const { contactId, threads: [first, second] } = await seedContact(db, ['unread', 'unread']);
   const statuses = trackAssignments(page);
   await signIn(page);
   await page.goto('/messages');
@@ -163,3 +195,47 @@ test('rolls back the entire assignment if a thread is read just before the batch
   expect(await assignee(db, first.id)).toBeNull();
   expect(await assignee(db, second.id)).toBeNull();
 });
+
+for (const surface of ['list', 'header'] as const) {
+  test(`assigns the live route from the ${surface} when failed-message removal exposes a historical sibling`, async ({ page, baseURL }) => {
+    const db = localDatabase(baseURL, process.env.ADMIN_E2E_SERVICE_ROLE_KEY);
+    const admin = localDatabase(baseURL, process.env.ADMIN_E2E_PUBLIC_KEY);
+    expect((await admin.auth.signInWithPassword({
+      email: 'admin@altitutor.test', password: 'test-password',
+    })).error).toBeNull();
+    const { contactId, contactPhone, threads: [live, historical] } = await seedContact(db, ['unread', 'historical']);
+    expect((await db.from('conversation_reads').insert({
+      conversation_id: historical.id, staff_id: assigneeId, last_read_message_id: historical.messageId,
+    })).error).toBeNull();
+    const failureId = randomUUID();
+    expect((await db.from('messages').insert({
+      id: failureId, conversation_id: live.id, direction: 'OUTBOUND', status: 'UNDELIVERED',
+      body: 'Synthetic failed message', from_number_e164: live.senderPhone, to_number_e164: contactPhone,
+    })).error).toBeNull();
+    const removal = await admin.rpc('hide_staff_failed_message', { p_message_id: failureId });
+    expect(removal.error).toBeNull();
+    expect(removal.data).toBe(historical.id);
+    const inboxUnread = await admin.rpc('get_unread_message_conversation_ids', {
+      p_conversation_ids: [live.id, historical.id],
+    });
+    expect(inboxUnread.error).toBeNull();
+    expect(inboxUnread.data).toEqual(expect.arrayContaining([live.id, historical.id]));
+
+    const statuses = trackAssignments(page);
+    await signIn(page);
+    await page.goto(surface === 'header' ? `/messages?contact=${contactId}` : '/messages');
+    const scope = surface === 'header'
+      ? page.getByRole('group', { name: 'Conversation responsibility' })
+      : rowFor(page, contactId);
+    if (surface === 'list') await scope.hover();
+    await assignmentButton(scope).click();
+    await page.getByRole('option', { name: assigneeName, exact: true }).click();
+    await expect.poll(() => statuses).toEqual([204]);
+    expect(await assignee(db, live.id)).toBe(assigneeId);
+    expect(await assignee(db, historical.id)).toBeNull();
+    if (surface === 'header') {
+      await expect(page.getByRole('region', { name: 'Messages conversation' })
+        .getByText('Synthetic historical inbound', { exact: true })).toBeVisible();
+    }
+  });
+}

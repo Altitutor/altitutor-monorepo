@@ -27,6 +27,7 @@ import { CONVERSATION_LIST_COLUMNS, conversationListDefaults, conversationListVi
 import type { Database } from '@altitutor/shared';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
+  ConversationListItem,
   ConversationMessagePreview,
   ConversationSelection,
 } from '../types';
@@ -78,6 +79,13 @@ export function ConversationList({
   const markContactUnreadMutation = useMarkContactUnread();
   const markConversationReadMutation = useMarkConversationRead();
   const assignConversations = useAssignConversations();
+  const assignTo = (target: ConversationListItem, staffId: string | null) => {
+    assignConversations.mutate({
+      conversationIds: target.conversationIds,
+      displayedUnreadIds: target.unreadConversationIds,
+      staffId,
+    });
+  };
   const filteredItems = useMemo(
     () => (data ?? []).filter((item) => matchesConversationListItem(item, {
       search: state.search, filters: state.filters, staffId: currentStaff?.id ?? null,
@@ -230,11 +238,7 @@ export function ConversationList({
                             });
                           }}
                           onMarkUnread={() => markUnreadMutation.mutate(aggregated.conversationId)}
-                          onAssign={(staffId) => assignConversations.mutate({
-                            conversationIds: aggregated.conversationIds,
-                            unreadConversationIds: aggregated.unreadConversationIds,
-                            staffId,
-                          })}
+                          onAssign={(staffId) => assignTo(aggregated, staffId)}
                         />
                       }
                     />
@@ -290,11 +294,7 @@ export function ConversationList({
                           markReadMutation.mutate({ contactId: aggregated.contactId, lastMessageId });
                         }}
                         onMarkUnread={() => markContactUnreadMutation.mutate(aggregated.contactId)}
-                        onAssign={(staffId) => assignConversations.mutate({
-                          conversationIds: aggregated.conversationIds,
-                          unreadConversationIds: aggregated.unreadConversationIds,
-                          staffId,
-                        })}
+                        onAssign={(staffId) => assignTo(aggregated, staffId)}
                       />
                     }
                   />
