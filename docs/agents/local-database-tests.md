@@ -95,12 +95,20 @@ python3 scripts/owned_database.py run -- bash -c '
 '
 ```
 
-The supplied Supabase wrapper always selects the disposable workdir. Its guarded
-`db reset --local` records verified new service IDs after a successful reset,
-because Supabase can recreate API containers; unexpected replacements still fail
-closed. Do not bypass the wrapper for a reset. Inside `run`, invoke the Python/shell helpers directly: package-manager
-subprocesses can close inherited descriptors. Nested seed/type commands verify the inherited lock and container identities; do not
-run a second outer gate from inside `run`.
+The supplied Supabase wrapper selects the disposable workdir. Use
+`supabase db reset --local` for a full reset or
+`supabase db reset --local --version MIGRATION_VERSION` to reset through a
+14-digit migration version. The wrapper rejects other `db reset` options; do
+not bypass it. A versioned reset refreshes the container receipt only after
+success, with the original network and other service IDs still in place, the
+DB/API ports verified, and any superseded DB ID gone. An unproven replacement
+keeps the old receipt and blocks cleanup. This does not recover previously
+retained stacks.
+
+Inside `run`, invoke the Python/shell helpers directly: package-manager
+subprocesses can close inherited descriptors. Nested seed/type commands verify
+the inherited lock and container identities; do not run a second outer gate
+from inside `run`.
 
 ## Explicit runtime and recovery
 
