@@ -42,7 +42,7 @@ export function FlowStepIndicator({
             <span
               ref={index === currentStep ? activeStepRef : undefined}
               className={cn(
-                'flex size-8 items-center justify-center rounded-full text-sm font-medium',
+                'relative flex size-8 items-center justify-center rounded-full text-sm font-medium',
                 index === currentStep
                   ? 'bg-primary text-primary-foreground'
                   : index < currentStep
