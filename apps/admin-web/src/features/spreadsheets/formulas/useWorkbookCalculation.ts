@@ -85,13 +85,9 @@ export function useWorkbookCalculation(workbook: FormulaWorkbook | undefined) {
   }, []);
 
   const current = calculation?.workbook === workbook ? calculation : null;
-  const lastCalculated = calculation?.response.status === 'calculated'
-    ? { workbook: calculation.workbook, cells: calculation.response.cells }
-    : null;
   return {
     cells: current?.response.status === 'calculated' ? current.response.cells : noCells,
     status: !workbook ? 'idle' : current?.response.status ?? 'calculating',
-    lastCalculated,
     requestCompletion,
   } as const;
 }

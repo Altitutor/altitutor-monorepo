@@ -61,6 +61,7 @@ function downloadWorkbookFile(blob: Blob, filename: string) {
 const firstCell: CellAddress = { row: 1, column: 1 };
 const noValues: Record<string, string> = {};
 const noCellReceipts: WorkbookCellReceipt[] = [];
+const waitForClipboardCalculation = 'Wait for workbook formulas to calculate before copying or cutting.';
 
 
 function readCellAddress(value: string, sheet: WorkbookSheet): CellAddress | null {
@@ -137,7 +138,7 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
   const [menu, setMenu] = useState<WorkbookMenu | null>(null);
   const [findSheetId, setFindSheetId] = useState<string>();
   const menuOrigin = useRef<HTMLElement | null>(null);
-  const copiedValue = useRef<{ raw: string; displayed: string | null } | null>(null);
+  const copiedValue = useRef<{ raw: string; displayed: string } | null>(null);
   const [exportingExcel, setExportingExcel] = useState(false);
   const [name, setName] = useState('');
   const [preparing, setPreparing] = useState(false);
@@ -583,27 +584,10 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
   }
 
   function copyRange(range = selection, authored = false) {
-    if (!sheet) return '';
-    const last = calculation.lastCalculated;
-    const lastSheet = last?.workbook.sheets.find(({ id }) => id === sheet.id);
-    const lastInputs = new Map(lastSheet?.cells.map((cell) => [workbookCellKey(cell), cell]));
-    const clipboardValues = new Map<string, string>();
-    for (const cell of inputsInRange(range)) {
-      const key = workbookCellKey(cell);
-      const input = cell.input ?? '';
-      if (authored) {
-        clipboardValues.set(key, input);
-        continue;
-      }
-      const previous = lastInputs.get(key);
-      const previousValue = previous?.input === input && formatsEqual(previous.format, cell.format)
-        ? last?.cells[sheet.id]?.[key] : undefined;
-      const displayed = calculation.cells[sheet.id]?.[key] ?? previousValue;
-      if (displayed === undefined && input.startsWith('=') && cell.format?.kind !== 'text') return null;
-      clipboardValues.set(key, displayed ?? input);
-    }
     const selected = rangeBounds(range);
-    const valueAt = (position: CellAddress) => clipboardValues.get(workbookCellKey(position)) ?? '';
+    const valueAt = (position: CellAddress) => authored
+      ? cells.get(workbookCellKey(position))?.input ?? ''
+      : values[workbookCellKey(position)] ?? '';
     if (selected.firstRow === selected.lastRow && selected.firstColumn === selected.lastColumn) {
       return workbookTsvField(valueAt(range.anchor), true);
     }
@@ -618,14 +602,25 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
       && cell.column >= selected.firstColumn && cell.column <= selected.lastColumn) ?? [];
   }
 
+  function copyCalculatedRange(range = selection) {
+    if (sheet && inputsInRange(range).some((cell) => cell.input?.startsWith('=') && cell.format?.kind !== 'text'
+      && calculation.cells[sheet.id]?.[workbookCellKey(cell)] === undefined)) {
+      setMessage(waitForClipboardCalculation);
+      return null;
+    }
+    setMessage((current) => current === waitForClipboardCalculation ? null : current);
+    return copyRange(range);
+  }
+
   function clearSelection(range = selection) {
     if (structuralDisabled || requestActive.current) return;
     editCells(inputsInRange(range).map(({ row, column, version }) => ({ row, column, input: null, expectedVersion: version })));
   }
 
   async function sendClipboard(range: CellRange, cut = false) {
-    const raw = copyRange(range, true) ?? '';
-    const displayed = copyRange(range);
+    const displayed = copyCalculatedRange(range);
+    if (displayed === null) return;
+    const raw = copyRange(range, true);
     try {
       await navigator.clipboard.writeText(raw);
       copiedValue.current = { raw, displayed };
@@ -639,13 +634,7 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
     try {
       const clipboard = await navigator.clipboard.readText();
       const lastCopy = copiedValue.current;
-      if (valuesOnly && lastCopy?.raw === clipboard) {
-        if (lastCopy.displayed === null) {
-          setMessage('Wait for the formulas to calculate, then copy the cells again to paste their values.');
-          return;
-        }
-        pasteCells(lastCopy.displayed, '\t', range, true);
-      } else pasteCells(clipboard, '\t', range, valuesOnly);
+      pasteCells(valuesOnly && lastCopy?.raw === clipboard ? lastCopy.displayed : clipboard, '\t', range, valuesOnly);
     } catch {
       setMessage('Allow clipboard access or use your keyboard clipboard shortcuts.');
     }
@@ -897,11 +886,7 @@ function WorkbookEditorSession({ id, userId }: { id: string; userId: string | nu
               menuOrigin.current = gridElement.current;
               setMenu({ target, range, point });
             }}
-            onPaste={(text) => pasteCells(text, '\t')} onCopy={() => {
-              const text = copyRange();
-              if (text === null) setMessage('Wait for the formulas to calculate, then copy the cells again.');
-              return text;
-            }} />
+            onPaste={(text) => pasteCells(text, '\t')} onCopy={copyCalculatedRange} />
           <div className="flex shrink-0 items-center gap-1 border-t bg-muted/20 px-3 py-2">
             <nav ref={sheetTabs} aria-label="Workbook sheets" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
               {workbook.sheets.map((tab) => (

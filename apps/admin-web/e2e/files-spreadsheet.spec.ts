@@ -369,7 +369,7 @@ test('a full workbook snapshot preserves a peer formula before renaming its sour
   }
 });
 
-test('clipboard copy and Paste values only keep computed results during recalculation', async ({ page, context }) => {
+test('formula copy and Cut wait for a current dependent value', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.addInitScript(() => {
     const postMessage = Worker.prototype.postMessage;
@@ -386,7 +386,7 @@ test('clipboard copy and Paste values only keep computed results during recalcul
       else send();
     };
   });
-  await openRapidEntryWorkbook(page);
+  const { api } = await openRapidEntryWorkbook(page);
   const formulaCell = workbookCell(page, 'A1');
   const grid = page.getByRole('grid', { name: 'Sheet 1', exact: true });
   const copySelectedText = () => grid.evaluate((element) => {
@@ -394,34 +394,47 @@ test('clipboard copy and Paste values only keep computed results during recalcul
     element.dispatchEvent(new ClipboardEvent('copy', { bubbles: true, clipboardData }));
     return clipboardData.getData('text/plain');
   });
-  await editWorkbookCell(page, 'A1', '=6*7');
+  await editWorkbookCell(page, 'B1', '14');
+  await editWorkbookCell(page, 'A1', '=B1*3');
   await expect(formulaCell).toHaveText('42');
   await expect(savedStatus(page)).toBeVisible();
 
   await page.evaluate(() => { window.dispatchEvent(new Event('hold-workbook-calculation')); });
   try {
-    await editWorkbookCell(page, 'B1', 'neighbor');
+    await editWorkbookCell(page, 'B1', '20');
     await expect(savedStatus(page)).toBeVisible();
-    await expect(formulaCell).toHaveText('=6*7');
+    await expect(formulaCell).toHaveText('=B1*3');
     await formulaCell.click();
-    expect(await copySelectedText()).toBe('42');
+    expect(await copySelectedText()).toBe('');
+    const waitMessage = page.getByText('Wait for workbook formulas to calculate before copying or cutting.', { exact: true });
+    await expect(waitMessage).toBeVisible();
 
+    await page.evaluate(() => navigator.clipboard.writeText('keep clipboard'));
     await formulaCell.click({ button: 'right' });
-    await page.getByRole('menuitem', { name: 'Copy', exact: true }).click();
-    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('=6*7');
-    const destination = workbookCell(page, 'C1');
-    await destination.click({ button: 'right' });
-    await page.getByRole('menuitem', { name: 'Paste values only', exact: true }).click();
-    await expect(destination).toHaveText('42');
+    await page.getByRole('menuitem', { name: 'Cut', exact: true }).click();
+    await expect(waitMessage).toBeVisible();
     await expect(savedStatus(page)).toBeVisible();
-
-    await editWorkbookCell(page, 'A1', 'changed');
-    await expect(formulaCell).toHaveText('changed');
-    await formulaCell.click();
-    expect(await copySelectedText()).toBe('changed');
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('keep clipboard');
+    const persisted: WorkbookSnapshot = await (await page.request.get(api)).json();
+    expect(persisted.sheets[0].cells).toContainEqual(expect.objectContaining({ row: 1, column: 1, input: '=B1*3' }));
   } finally {
     await page.evaluate(() => { window.dispatchEvent(new Event('release-workbook-calculation')); });
   }
+
+  await expect(formulaCell).toHaveText('60');
+  await formulaCell.click();
+  expect(await copySelectedText()).toBe('60');
+  await formulaCell.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Cut', exact: true }).click();
+  await expect(formulaCell).toHaveText('');
+  await expect(savedStatus(page)).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('=B1*3');
+
+  const destination = workbookCell(page, 'C1');
+  await destination.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Paste values only', exact: true }).click();
+  await expect(destination).toHaveText('60');
+  await expect(savedStatus(page)).toBeVisible();
 });
 
 test('staff create and reopen a spreadsheet, edit formulas together, and insert rows and columns', async ({ page, browser, baseURL }) => {
