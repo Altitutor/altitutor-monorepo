@@ -10,10 +10,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { formatContactName } from '../utils/formatContactName';
 import { formatScheduledTextTime } from '../utils/textSchedule';
 import { formatConversationDate } from '../utils/formatDate';
-import {
-  DataTableToolbar,
-  useToast,
-} from '@altitutor/ui';
+import { DataTableToolbar } from '@altitutor/ui';
 import { Plus, AlertCircle } from 'lucide-react';
 import { cn } from '@/shared/utils';
 import { messagesKeys } from '../api/queryKeys';
@@ -75,27 +72,12 @@ export function ConversationList({
   const qc = useQueryClient();
   useMessageSubscription();
   const [isNewConversationDialogOpen, setIsNewConversationDialogOpen] = useState(false);
-  const { toast } = useToast();
   const { data: adminStaff = [], isLoading: adminStaffLoading } = useActiveAdminStaff();
   const markUnreadMutation = useMarkUnread();
   const markReadMutation = useMarkRead();
   const markContactUnreadMutation = useMarkContactUnread();
   const markConversationReadMutation = useMarkConversationRead();
   const assignConversations = useAssignConversations();
-  const assignUnread = (conversationIds: string[], staffId: string | null) => {
-    assignConversations.mutate(
-      { conversationIds, staffId },
-      {
-        onError: (error: Error) => {
-          toast({
-            title: 'Could not assign conversation',
-            description: error.message,
-            variant: 'destructive',
-          });
-        },
-      },
-    );
-  };
   const filteredItems = useMemo(
     () => (data ?? []).filter((item) => matchesConversationListItem(item, {
       search: state.search, filters: state.filters, staffId: currentStaff?.id ?? null,
@@ -248,7 +230,11 @@ export function ConversationList({
                             });
                           }}
                           onMarkUnread={() => markUnreadMutation.mutate(aggregated.conversationId)}
-                          onAssign={(staffId) => assignUnread(aggregated.conversationIds, staffId)}
+                          onAssign={(staffId) => assignConversations.mutate({
+                            conversationIds: aggregated.conversationIds,
+                            unreadConversationIds: aggregated.unreadConversationIds,
+                            staffId,
+                          })}
                         />
                       }
                     />
@@ -304,7 +290,11 @@ export function ConversationList({
                           markReadMutation.mutate({ contactId: aggregated.contactId, lastMessageId });
                         }}
                         onMarkUnread={() => markContactUnreadMutation.mutate(aggregated.contactId)}
-                        onAssign={(staffId) => assignUnread(aggregated.conversationIds, staffId)}
+                        onAssign={(staffId) => assignConversations.mutate({
+                          conversationIds: aggregated.conversationIds,
+                          unreadConversationIds: aggregated.unreadConversationIds,
+                          staffId,
+                        })}
                       />
                     }
                   />

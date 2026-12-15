@@ -361,8 +361,12 @@ export function MessagesView() {
         assigneeId={(listedGroup ?? activeAggregated)?.assignedStaffId ?? null}
         staffOptions={adminStaff}
         onAssign={(staffId) => {
-          const conversationIds = (listedGroup ?? activeAggregated)?.conversationIds ?? [];
-          if (conversationIds.length) assignConversation.mutate({ conversationIds, staffId });
+          const target = listedGroup ?? activeAggregated;
+          if (target) assignConversation.mutate({
+            conversationIds: target.conversationIds,
+            unreadConversationIds: target.unreadConversationIds,
+            staffId,
+          });
         }}
         contact={activeContact}
         showUnknownNumberActions={linking.showUnknownNumberActions}

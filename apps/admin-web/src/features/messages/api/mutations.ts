@@ -3,6 +3,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { getSupabaseClient } from '@/shared/lib/supabase/client';
 import { useAuthStore } from '@/shared/lib/supabase/auth';
+import { useToast } from '@altitutor/ui';
 import { messagesKeys } from './queryKeys';
 import { fetchContactMessagingAddresses, ensureConversationForContact } from './queries';
 import {
@@ -341,21 +342,62 @@ export function useMarkContactUnread() {
   });
 }
 
+class ConversationReadAssignmentError extends Error {
+  constructor() {
+    super('Only unread conversations can be assigned.');
+  }
+}
+
+type AssignConversationsInput = {
+  conversationIds: string[];
+  unreadConversationIds?: string[];
+  staffId: string | null;
+};
+
 export function useAssignConversations() {
   const qc = useQueryClient();
+  const { toast } = useToast();
   return useMutation({
-    mutationFn: async (args: { conversationIds: string[]; staffId: string | null }) => {
-      if (args.conversationIds.length === 0) return;
+    mutationFn: async ({ conversationIds, unreadConversationIds, staffId }: AssignConversationsInput) => {
+      if (conversationIds.length === 0) return;
       const supabase = getSupabaseClient() as SupabaseClient<Database>;
+      let targetIds = conversationIds;
+      if (staffId !== null && conversationIds.length > 1) {
+        const { data, error } = await supabase.rpc('get_unread_message_conversation_ids', {
+          p_conversation_ids: conversationIds,
+        });
+        if (error) throw error;
+        const unreadIds = new Set(data ?? []);
+        // A thread shown as unread may have been read since the list loaded.
+        // Reject that whole assignment instead of silently updating a subset.
+        if (unreadIds.size === 0 || unreadConversationIds?.some(id => !unreadIds.has(id))) {
+          throw new ConversationReadAssignmentError();
+        }
+        targetIds = conversationIds.filter(id => unreadIds.has(id));
+      }
       const { error } = await supabase
         .from('conversations')
-        .update({ assigned_staff_id: args.staffId })
-        .in('id', args.conversationIds);
+        .update({ assigned_staff_id: staffId })
+        .in('id', targetIds);
+      if (error?.code === 'P0001' && error.message === 'only an unread conversation can be assigned') {
+        throw new ConversationReadAssignmentError();
+      }
       if (error) throw error;
     },
+    retry: (failureCount, error) => failureCount === 0 && !(error instanceof ConversationReadAssignmentError),
+    onError: (error, { staffId }) => {
+      toast({
+        title: staffId === null ? 'Could not unassign conversation' : 'Could not assign conversation',
+        description: error.message,
+        variant: 'destructive',
+      });
+    },
     onSettled: () => {
-      qc.invalidateQueries({ queryKey: messagesKeys.conversationsByContactBase() });
-      qc.invalidateQueries({ queryKey: messagesKeys.conversations() });
+      return Promise.all([
+        qc.invalidateQueries({ queryKey: messagesKeys.conversationsByContactBase() }),
+        qc.invalidateQueries({ queryKey: messagesKeys.conversations() }),
+        qc.invalidateQueries({ queryKey: messagesKeys.unreadCount() }),
+      ]);
     },
   });
 }
