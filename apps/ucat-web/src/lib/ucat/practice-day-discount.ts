@@ -191,6 +191,15 @@ export async function maybeGrantPracticeDayDiscount(
   });
 
   const discountCents = rule.discountPerDayCents;
+  const earnedDate = new Date(`${dateStr}T00:00:00Z`).toLocaleDateString(
+    "en-AU",
+    {
+      timeZone: "UTC",
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    },
+  );
   const reservationId = crypto.randomUUID();
   const pendingInvoiceItemId = `pending:${reservationId}`;
 
@@ -215,7 +224,7 @@ export async function maybeGrantPracticeDayDiscount(
         subscription: sub.stripe_subscription_id,
         amount: -discountCents,
         currency: "aud",
-        description: "Practice day discount",
+        description: `Practice day discount (${earnedDate})`,
       },
       { idempotencyKey: `ucat-practice-day-credit:${studentId}:${dateStr}` },
     );
