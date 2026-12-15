@@ -589,6 +589,7 @@ export function QuestionEnginePage({
 
   const immediatePracticeReview = practice && reviewTiming === "afterEachStem";
   const isPracticeSession = practice && practiceSessionId != null;
+  const isFixedPracticeSession = isPracticeSession && !onNeedMoreStems;
 
   const reportQuestionEngineCompletion = useCallback(() => {
     if (embeddedInLesson || tutorialMode) return;
@@ -653,7 +654,10 @@ export function QuestionEnginePage({
       practice &&
       practiceSessionId != null &&
       !embeddedInLesson &&
-      state.phase === "practiceAnswer",
+      (state.phase === "practiceAnswer" ||
+        (isFixedPracticeSession &&
+          immediatePracticeReview &&
+          state.phase === "question")),
   });
 
   const [stemTimingTick, setStemTimingTick] = useState(0);
@@ -1593,6 +1597,132 @@ export function QuestionEnginePage({
     ],
   );
 
+  const fixedPracticeNavigationReady =
+    isFixedPracticeSession &&
+    (!immediatePracticeReview || practiceTimingQuery.data != null);
+  const needsFixedPracticeProgress =
+    isFixedPracticeSession && !fixedPracticeNavigationReady;
+  const timedPracticeStemInProgress =
+    isFixedPracticeSession &&
+    immediatePracticeReview &&
+    (timePerQuestionSeconds ?? 0) > 0 &&
+    state.phase === "question";
+  const canOpenNavigator =
+    (state.phase === "question" && (!practice || fixedPracticeNavigationReady)) ||
+    (state.phase === "intro" && !practice) ||
+    (state.phase === "practiceAnswer" &&
+      fixedPracticeNavigationReady &&
+      !isSavingPracticeUnit);
+
+  const submittedPracticeIds = useMemo(
+    () =>
+      new Set([
+        ...submittedPracticeQuestionIds,
+        ...(practiceTimingQuery.data?.submittedQuestionIds ?? []),
+      ]),
+    [submittedPracticeQuestionIds, practiceTimingQuery.data?.submittedQuestionIds],
+  );
+
+  const firstUnfinishedFixedPracticeIndex = fixedPracticeNavigationReady
+    ? questions.findIndex((question) =>
+        immediatePracticeReview
+          ? !submittedPracticeIds.has(question.id)
+          : question.id !== currentQuestion?.id &&
+            !state.visitedQuestionIds.includes(question.id),
+      )
+    : -1;
+
+  const selectFixedPracticeQuestion = useCallback(
+    (index: number) => {
+      const target = questions[index];
+      if (!target || isSavingPracticeUnit || !fixedPracticeNavigationReady) return;
+      setState((current) => {
+        // The server holds one active stem deadline. A timed stem must be
+        // submitted before a jump can start a different answering segment.
+        if (timedPracticeStemInProgress && index !== current.currentIndex) {
+          return current;
+        }
+        const { startIndex, endIndex } = getStemBoundaries(
+          questions,
+          index,
+          "questionStem",
+        );
+        // A stem with revealed feedback remains read-only on subsequent visits.
+        const isSubmitted =
+          immediatePracticeReview &&
+          questions.slice(startIndex, endIndex + 1).some((question) =>
+            submittedPracticeIds.has(question.id),
+          );
+        const startsTimedStem =
+          immediatePracticeReview &&
+          !isSubmitted &&
+          (timePerQuestionSeconds ?? 0) > 0 &&
+          (current.phase !== "question" ||
+            questions[current.currentIndex]?.stemId !== target.stemId);
+
+        return {
+          ...current,
+          currentIndex: index,
+          showNavigator: false,
+          phase: isSubmitted ? "practiceAnswer" : "question",
+          viewingQuestionIndex: isSubmitted ? index : null,
+          practiceAnswerUnitStartIndex: isSubmitted ? startIndex : undefined,
+          practiceAnswerUnitEndIndex: isSubmitted ? endIndex : undefined,
+          timerStartedAt: startsTimedStem ? Date.now() : current.timerStartedAt,
+        };
+      });
+    },
+    [
+      fixedPracticeNavigationReady,
+      immediatePracticeReview,
+      isSavingPracticeUnit,
+      questions,
+      setState,
+      submittedPracticeIds,
+      timedPracticeStemInProgress,
+      timePerQuestionSeconds,
+    ],
+  );
+
+  const advancePracticeAnswer = useCallback(() => {
+    const unitEnd = state.practiceAnswerUnitEndIndex ?? 0;
+    if (
+      isFixedPracticeSession &&
+      (state.viewingQuestionIndex ?? 0) >= unitEnd
+    ) {
+      if (needsFixedPracticeProgress) return;
+      selectFixedPracticeQuestion(
+        unitEnd < questions.length - 1
+          ? unitEnd + 1
+          : firstUnfinishedFixedPracticeIndex,
+      );
+      return;
+    }
+    goNext();
+  }, [
+    state.practiceAnswerUnitEndIndex,
+    state.viewingQuestionIndex,
+    isFixedPracticeSession,
+    needsFixedPracticeProgress,
+    selectFixedPracticeQuestion,
+    questions.length,
+    firstUnfinishedFixedPracticeIndex,
+    goNext,
+  ]);
+
+  const finishOrShowUnfinishedPractice = useCallback(() => {
+    if (needsFixedPracticeProgress) return;
+    if (firstUnfinishedFixedPracticeIndex >= 0) {
+      selectFixedPracticeQuestion(firstUnfinishedFixedPracticeIndex);
+      return;
+    }
+    setShowConfirmFinishPracticeDialog(true);
+  }, [
+    firstUnfinishedFixedPracticeIndex,
+    needsFixedPracticeProgress,
+    selectFixedPracticeQuestion,
+  ]);
+
   // Disable copy, cut, paste, and enable UCAT keyboard shortcuts while the UCAT engine is open
   useEffect(() => {
     if (embeddedInLesson && !embeddedInteractionActive) return;
@@ -1894,11 +2024,7 @@ export function QuestionEnginePage({
           }
           break;
         case "openNavigator": {
-          // Only allow when navigator button is visible (question or intro phase)
-          const showNavigatorButton =
-            !practice &&
-            (state.phase === "question" || state.phase === "intro");
-          if (showNavigatorButton && allowTutorialControl("navigator")) {
+          if (canOpenNavigator && allowTutorialControl("navigator")) {
             void runWithLag(() =>
               setState((current) => ({
                 ...current,
@@ -1924,6 +2050,7 @@ export function QuestionEnginePage({
             } else if (isPracticeMode && state.phase === "practiceAnswer") {
               const unitEnd = state.practiceAnswerUnitEndIndex ?? 0;
               const viewing = state.viewingQuestionIndex ?? 0;
+              if (viewing >= unitEnd && needsFixedPracticeProgress) return;
               if (
                 embeddedInLesson &&
                 viewing >= unitEnd &&
@@ -1936,11 +2063,11 @@ export function QuestionEnginePage({
                 viewing === questions.length - 1 &&
                 !onNeedMoreStems
               ) {
-                setShowConfirmFinishPracticeDialog(true);
+                finishOrShowUnfinishedPractice();
               } else if (viewing >= unitEnd && confirmNextStemTransitions) {
                 setShowConfirmNextStemDialog(true);
               } else {
-                goNext();
+                advancePracticeAnswer();
               }
             } else if (
               practice &&
@@ -1949,7 +2076,7 @@ export function QuestionEnginePage({
               isLastQuestion &&
               !onNeedMoreStems
             ) {
-              setShowConfirmFinishPracticeDialog(true);
+              finishOrShowUnfinishedPractice();
             } else if (tutorialMode) {
               advanceTutorialQuestion();
             } else {
@@ -1983,6 +2110,10 @@ export function QuestionEnginePage({
     state.instructionsIndex,
     state.showReadyDialog,
     state.showNavigator,
+    canOpenNavigator,
+    advancePracticeAnswer,
+    finishOrShowUnfinishedPractice,
+    needsFixedPracticeProgress,
     state.reviewFilter,
     state.showTimeExpiredDialog,
     state.showEndReviewDialog,
@@ -2055,10 +2186,7 @@ export function QuestionEnginePage({
             ...Object.keys(state.selectedAnswers),
             ...Object.keys(state.placementSnapshots ?? {}),
           ])
-        : new Set([
-            ...submittedPracticeQuestionIds,
-            ...(practiceTimingQuery.data?.submittedQuestionIds ?? []),
-          ]);
+        : submittedPracticeIds;
     const submittedRows = questions.filter((question) =>
       submittedIds.has(question.id),
     );
@@ -2185,7 +2313,7 @@ export function QuestionEnginePage({
     mode,
     onNeedMoreStems,
     practiceTimingQuery.data,
-    submittedPracticeQuestionIds,
+    submittedPracticeIds,
     stemTimingTick,
   ]);
 
@@ -2377,6 +2505,26 @@ export function QuestionEnginePage({
     showSubmitSetDialog ||
     isFinalizingExam ||
     isFinishingPractice;
+
+  const navigatorButton = canOpenNavigator ? (
+    <UcatExamActionButton
+      data-tour="question-engine-navigator"
+      onClick={() => {
+        if (!allowTutorialControl("navigator")) return;
+        void runWithLag(() =>
+          setState((current) => ({
+            ...current,
+            showNavigator: !current.showNavigator,
+          })),
+        );
+      }}
+      icon={<Navigation className="h-4 w-4" />}
+    >
+      <span className="text-[14pt]">
+        Na<span className="underline">v</span>igator
+      </span>
+    </UcatExamActionButton>
+  ) : null;
 
   const incompleteCount = (() => {
     const count = getIncompleteCount(
@@ -2613,7 +2761,7 @@ export function QuestionEnginePage({
             <ConfirmNextStemDialog
               onConfirm={() =>
                 void runWithLag(() => {
-                  goNext();
+                  advancePracticeAnswer();
                   setShowConfirmNextStemDialog(false);
                 })
               }
@@ -2934,7 +3082,20 @@ export function QuestionEnginePage({
                     </span>
                   </UcatExamActionButton>
                 ) : null}
-                {(state.viewingQuestionIndex ?? 0) === questions.length - 1 &&
+                {navigatorButton}
+                {isLeavingPracticeAnswerUnit && needsFixedPracticeProgress ? (
+                  <UcatExamActionButton
+                    variant="highlight"
+                    disabled={!practiceTimingQuery.isError || practiceTimingQuery.isFetching}
+                    onClick={() => void practiceTimingQuery.refetch()}
+                  >
+                    <span className="text-[14pt]">
+                      {practiceTimingQuery.isError && !practiceTimingQuery.isFetching
+                        ? "Retry loading progress"
+                        : "Loading progress…"}
+                    </span>
+                  </UcatExamActionButton>
+                ) : (state.viewingQuestionIndex ?? 0) === questions.length - 1 &&
                 !onNeedMoreStems ? (
                   embeddedInLesson ? null : (
                     <UcatExamActionButton
@@ -2942,7 +3103,7 @@ export function QuestionEnginePage({
                       data-tour="question-engine-finish-practice"
                       onClick={() =>
                         void runWithLag(() => {
-                          setShowConfirmFinishPracticeDialog(true);
+                          finishOrShowUnfinishedPractice();
                         })
                       }
                       variant="highlight"
@@ -2956,7 +3117,11 @@ export function QuestionEnginePage({
                       iconRight
                     >
                       <span className="text-[14pt]">
-                        {isSavingPracticeTransition ? "Saving..." : "Finish"}
+                        {isSavingPracticeTransition
+                          ? "Saving..."
+                          : firstUnfinishedFixedPracticeIndex >= 0
+                            ? "Next question"
+                            : "Finish"}
                       </span>
                     </UcatExamActionButton>
                   )
@@ -2971,7 +3136,7 @@ export function QuestionEnginePage({
                         if (isGoingToNextStem && confirmNextStemTransitions) {
                           setShowConfirmNextStemDialog(true);
                         } else {
-                          goNext();
+                          advancePracticeAnswer();
                         }
                       })
                     }
@@ -3100,25 +3265,7 @@ export function QuestionEnginePage({
                     </span>
                   </UcatExamActionButton>
                 ) : null}
-                {!practice ? (
-                  <UcatExamActionButton
-                    data-tour="question-engine-navigator"
-                    onClick={() => {
-                      if (!allowTutorialControl("navigator")) return;
-                      void runWithLag(() =>
-                        setState((current) => ({
-                          ...current,
-                          showNavigator: !current.showNavigator,
-                        })),
-                      );
-                    }}
-                    icon={<Navigation className="h-4 w-4" />}
-                  >
-                    <span className="text-[14pt]">
-                      Na<span className="underline">v</span>igator
-                    </span>
-                  </UcatExamActionButton>
-                ) : null}
+                {navigatorButton}
                 {tutorialMode && tutorialHidePrimaryAction ? null : (
                   <UcatExamActionButton
                     data-tour="question-engine-next"
@@ -3136,7 +3283,7 @@ export function QuestionEnginePage({
                           isLastQuestion &&
                           !onNeedMoreStems
                         ) {
-                          setShowConfirmFinishPracticeDialog(true);
+                          finishOrShowUnfinishedPractice();
                         } else if (tutorialMode) {
                           advanceTutorialQuestion();
                         } else {
@@ -3160,7 +3307,9 @@ export function QuestionEnginePage({
                       reviewTiming === "atEnd" &&
                       isLastQuestion &&
                       !onNeedMoreStems ? (
-                      <span className="text-[14pt]">Finish</span>
+                      <span className="text-[14pt]">
+                        {firstUnfinishedFixedPracticeIndex >= 0 ? "Next" : "Finish"}
+                      </span>
                     ) : isLastQuestion &&
                       !isPracticeMode &&
                       !onNeedMoreStems &&
@@ -3321,7 +3470,9 @@ export function QuestionEnginePage({
         />
       ) : null}
 
-      {state.showNavigator ? (
+      {state.showNavigator &&
+      canOpenNavigator &&
+      (!isFixedPracticeSession || !overlayActive) ? (
         <div className="fixed inset-0 z-50 pointer-events-none">
           <div className="absolute left-1/2 top-24 -translate-x-1/2 pointer-events-auto">
             <NavigatorPanel
@@ -3348,12 +3499,22 @@ export function QuestionEnginePage({
                       }
                       return state.currentIndex;
                     })()
-                  : state.currentIndex
+                  : (state.viewingQuestionIndex ?? state.currentIndex)
               }
               flaggedIds={state.flaggedIds}
               selectedAnswers={state.selectedAnswers}
               visitedQuestionIds={state.visitedQuestionIds}
               placementSnapshots={state.placementSnapshots}
+              isQuestionSelectable={
+                timedPracticeStemInProgress
+                  ? (index) => index === state.currentIndex
+                  : undefined
+              }
+              selectionHint={
+                timedPracticeStemInProgress
+                  ? "Submit this timed stem to jump to another question."
+                  : undefined
+              }
               onSelect={(index: number) =>
                 void runWithLag(() => {
                   const globalIndex =
@@ -3366,7 +3527,11 @@ export function QuestionEnginePage({
                           return index;
                         })()
                       : index;
-                  setQuestionByIndex(globalIndex);
+                  if (isFixedPracticeSession) {
+                    selectFixedPracticeQuestion(globalIndex);
+                  } else {
+                    setQuestionByIndex(globalIndex);
+                  }
                 })
               }
               onClose={() =>
