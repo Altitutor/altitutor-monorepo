@@ -795,7 +795,7 @@
   aspect-ratio: 3 / 2;
   object-fit: cover;
   border-radius: 22px;
-  transition: transform 650ms cubic-bezier(.22, 1, .36, 1);
+  transition: transform 650ms cubic-bezier(.22, 1, .36, 1), var(--image-reveal-transition, opacity 0s);
 }
 .valuesGrid {
   display: grid;
@@ -1725,6 +1725,8 @@
   inset: 0;
   z-index: -1;
   opacity: 0.7;
+  background-size: cover;
+  background-position: center 45%;
 }
 .mountainBackdrop::after {
   content: "";

@@ -4,8 +4,8 @@ import Image, { type ImageProps } from "next/image";
 import styles from "./reveal-image.module.css";
 
 function prepareReveal(image: HTMLImageElement | null) {
-  // An image already loaded at hydration does not need a reveal.
-  if (image && !image.complete) image.dataset.imagePending = "";
+  // Do not hide an image that the browser could have started painting.
+  if (image && !image.complete && image.naturalWidth === 0) image.dataset.imagePending = "";
 }
 
 export function RevealImage({
