@@ -150,3 +150,19 @@ for (const surface of publicSurfaces) {
     expect(serverFailures).toEqual([]);
   });
 }
+
+test("medical interview listings show the current course dates", async ({ page }) => {
+  await page.goto("/classes/#medicine");
+  const course = page.locator("article").filter({
+    has: page.getByRole("heading", { name: "Medical interview course" }),
+  });
+  const dateAnnouncement = "We’ll announce 2027 dates after UCAT 2027 finishes.";
+  await expect(course).toContainText("The 2026 medical interview course has finished.");
+  await expect(course).toContainText(dateAnnouncement);
+  await course.getByRole("link", { name: "Explore this course" }).click();
+  await expect(page).toHaveURL(/\/classes\/medical-interview-preparation\/$/);
+  const main = page.getByRole("main");
+  await expect(main).toContainText("The 2026 medical interview course has finished.");
+  await expect(main).toContainText(dateAnnouncement);
+  await expect(main.getByText("8th November", { exact: false })).toHaveCount(0);
+});
