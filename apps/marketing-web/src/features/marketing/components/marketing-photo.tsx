@@ -1,4 +1,4 @@
-import Image from "next/image";
+import { RevealImage } from "./reveal-image";
 
 export function MarketingPhoto({
   name,
@@ -12,7 +12,7 @@ export function MarketingPhoto({
   className?: string;
 }) {
   return (
-    <Image
+    <RevealImage
       src={`/images/marketing/${name}.webp`}
       alt={alt}
       width={1200}

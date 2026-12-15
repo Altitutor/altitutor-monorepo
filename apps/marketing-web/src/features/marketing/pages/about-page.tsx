@@ -1,4 +1,5 @@
 import Image from "next/image";
+import { RevealImage } from "../components/reveal-image";
 import { getStaffProfiles } from "@/features/staff/server/profiles";
 import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
@@ -78,7 +79,7 @@ export async function AboutPage() {
           <Copy block={about("9423a48")} />
         </div>
         <div className={styles.aboutHeroPhoto}>
-          <Image
+          <RevealImage
             src="/images/marketing/about-us.jpg"
             alt="Tutors and students working at desks in the Altitutor learning centre"
             width={1600}

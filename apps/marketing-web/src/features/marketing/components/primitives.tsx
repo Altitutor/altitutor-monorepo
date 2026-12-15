@@ -1,4 +1,4 @@
-import Image from "next/image";
+import { RevealImage } from "./reveal-image";
 import Link from "next/link";
 import { ArrowRight, ArrowUpRight, Plus } from "lucide-react";
 import type { ReactNode } from "react";
@@ -114,7 +114,7 @@ export function ResourceImage({
 }) {
   return (
     <div className={`${styles.resourceImage} ${className}`}>
-      <Image
+      <RevealImage
         src={src}
         alt={alt}
         width={900}

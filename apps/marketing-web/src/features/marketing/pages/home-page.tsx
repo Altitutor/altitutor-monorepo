@@ -1,4 +1,4 @@
-import Image from "next/image";
+import { RevealImage } from "../components/reveal-image";
 import Link from "next/link";
 import { ArrowRight, HeartHandshake } from "lucide-react";
 import { PRODUCT_LINKS } from "@/lib/site";
@@ -32,7 +32,7 @@ export function HomePage() {
         data-nav-label="Altitutor"
       >
         <div className={styles.mountainBackdrop}>
-          <Image
+          <RevealImage
             src="/images/landing/background-alt-scaled.jpg"
             alt=""
             fill
