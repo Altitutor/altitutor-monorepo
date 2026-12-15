@@ -1,4 +1,5 @@
 import type { Database, Json } from "@altitutor/shared";
+import type { PracticeRecommendation } from "@/features/practice/lib/practice-recommendation";
 
 export type LearningModuleRow =
   Database["public"]["Views"]["vstudent_ucat_learning_modules"]["Row"];
@@ -19,6 +20,7 @@ export type LearningModuleTreeNode = LearningModuleRow & {
 export type LearningLessonDetail = {
   module: LearningModuleRow;
   blocks: LearningModuleBlockRow[];
+  practiceRecommendation?: PracticeRecommendation | null;
 };
 
 export type BlockInteractionState = {

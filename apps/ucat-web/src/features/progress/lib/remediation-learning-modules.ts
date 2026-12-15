@@ -1,4 +1,5 @@
 import { learningModuleHref } from "@/features/learning/lib/learning-module-href";
+import { buildPracticeRecommendation } from "@/features/practice/lib/practice-recommendation";
 import { expandQuestionTagIds } from "@/features/study-plan/lib/tag-hierarchy";
 import type { QuestionTagHierarchyRow } from "@/features/study-plan/lib/tag-hierarchy";
 
@@ -35,6 +36,28 @@ export type RemediationQuestionInput = {
   stemCategoryId: string | null;
   sectionId: string | null;
 };
+
+export function getRemediationPractice(
+  question: RemediationQuestionInput & {
+    section: number | string | null | undefined;
+    stemId: string;
+    categoryName: string | null;
+  },
+  taxonomy: readonly QuestionTagHierarchyRow[],
+) {
+  if (question.result !== "incorrect" && question.result !== "partial") {
+    return null;
+  }
+
+  return buildPracticeRecommendation({
+    section: question.section,
+    ucatSectionId: question.sectionId,
+    categoryIds: question.stemCategoryId ? [question.stemCategoryId] : [],
+    categoryLabels: question.categoryName ? [question.categoryName] : [],
+    questionTagIds: expandQuestionTagIds([...question.questionTagIds], [...taxonomy]),
+    excludeStemId: question.stemId,
+  });
+}
 
 const MAX_RELATED_LESSONS = 3;
 

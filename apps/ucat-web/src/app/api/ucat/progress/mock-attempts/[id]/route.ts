@@ -9,6 +9,7 @@ import {
   type AttemptReviewQuestionTag,
 } from "@/features/progress/lib/attempt-review-question-metadata";
 import {
+  getRemediationPractice,
   matchRemediationLearningModules,
   questionTagIdsFromMetadata,
   type RemediationLessonLink,
@@ -77,6 +78,7 @@ export type MockAttemptDetailResponse = {
     categoryDescription: string | null;
     questionStemCategoryId: string | null;
     remediationLessons: RemediationLessonLink[];
+    practiceRecommendation: ReturnType<typeof getRemediationPractice>;
   }[];
   /** Indices (0-based) after which to draw set divider (last question index of each set except final) */
   setBoundaryIndices: number[];
@@ -295,6 +297,12 @@ export async function GET(_request: Request, props: { params: Promise<{ id: stri
           snapshotMetadata.questionTags.length > 0
             ? snapshotMetadata.questionTags
             : (metadata?.questionTags ?? []);
+        const remediationQuestion = {
+          result,
+          questionTagIds: questionTagIdsFromMetadata(questionTags),
+          stemCategoryId: questionStemCategoryId,
+          sectionId: snapshot.stem.sectionId ?? null,
+        };
 
         questionAttempts.push({
           questionNumber: globalQuestionNumber,
@@ -317,13 +325,17 @@ export async function GET(_request: Request, props: { params: Promise<{ id: stri
           categoryDescription,
           questionStemCategoryId,
           remediationLessons: matchRemediationLearningModules(
-            {
-              result,
-              questionTagIds: questionTagIdsFromMetadata(questionTags),
-              stemCategoryId: questionStemCategoryId,
-              sectionId: snapshot.stem.sectionId ?? null,
-            },
+            remediationQuestion,
             remediationCatalog,
+          ),
+          practiceRecommendation: getRemediationPractice(
+            {
+              ...remediationQuestion,
+              section: snapshot.stem.sectionNumber,
+              stemId: snapshot.stem.id,
+              categoryName,
+            },
+            remediationCatalog.tagTaxonomy,
           ),
         });
     }

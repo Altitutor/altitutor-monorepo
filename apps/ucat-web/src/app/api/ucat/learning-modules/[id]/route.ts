@@ -1,5 +1,9 @@
 import { captureApiError } from "@/lib/sentry/capture-api-error";
 import { NextRequest, NextResponse } from "next/server";
+import {
+  fetchLessonPracticeRecommendation,
+  fetchLessonPracticeRecommendationFromExamples,
+} from "@/features/learning/server/lesson-practice-recommendation";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { requireStudentAdminClient } from "@/lib/ucat/skill-trainer/api-auth";
 import {
@@ -40,16 +44,31 @@ export async function GET(_request: NextRequest, context: RouteContext) {
     return quotaExceededResponse(quotaCheck.payload);
   }
 
-  const { data: blocks, error: blocksError } = await supabase
-    .from("vstudent_ucat_learning_module_blocks")
-    .select("*")
-    .eq("learning_module_id", id)
-    .order("index", { ascending: true });
+  const [{ data: blocks, error: blocksError }, practiceRecommendation] =
+    await Promise.all([
+      supabase
+        .from("vstudent_ucat_learning_module_blocks")
+        .select("*")
+        .eq("learning_module_id", id)
+        .order("index", { ascending: true }),
+      fetchLessonPracticeRecommendation(auth.admin, supabase, module),
+    ]);
 
   if (blocksError) {
     captureApiError(blocksError, "/api/ucat/learning-modules/[id]");
     return NextResponse.json({ error: blocksError.message }, { status: 500 });
   }
 
-  return NextResponse.json({ module, blocks: blocks ?? [] });
+  return NextResponse.json({
+    module,
+    blocks: blocks ?? [],
+    practiceRecommendation:
+      practiceRecommendation === undefined
+        ? await fetchLessonPracticeRecommendationFromExamples(
+            auth.admin,
+            module,
+            blocks ?? [],
+          )
+        : practiceRecommendation,
+  });
 }
