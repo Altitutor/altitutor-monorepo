@@ -26,6 +26,7 @@ const groups = [
   { href: "/online-courses/", label: "Online courses", items: ONLINE_COURSES },
 ] as const;
 const links = [
+  ["/blog/", "Blog"],
   ["/about/", "About us"],
   ["/about/contact/", "Contact"],
 ] as const;
@@ -327,6 +328,7 @@ export function Navigation({
               <Link
                 href={href}
                 key={href}
+                className={href === "/blog/" ? styles.desktopBlogLink : undefined}
                 onPointerEnter={() => setDropdown(null)}
                 onFocus={() => setDropdown(null)}
                 aria-current={pathname === href ? "page" : undefined}

@@ -17,6 +17,7 @@ import type { PrimaryAction } from "../conversion-actions";
 
 const companyLinks = [
   ["/about/", "About us"],
+  ["/blog/", "Blog"],
   ["/about/testimonials/", "Results & testimonials"],
   ["/about/subsidy/", "Tuition subsidy"],
   ["/about/apply/", "Work with us"],
