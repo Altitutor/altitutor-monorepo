@@ -211,7 +211,7 @@ export function RegistrationFlow({
             | "IB"
             | "PRESACE"
             | "PRIMARY") || undefined,
-        year_level: initialData.student.year_level || undefined,
+        year_level: initialData.student.year_level ?? undefined,
         subject_ids: initialData.subjects.map((s) => s.id),
       },
       parents:
