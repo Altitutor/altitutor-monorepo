@@ -86,6 +86,32 @@ describe("AnswerExplanation mathematics", () => {
     expect(container.querySelectorAll(".katex")).toHaveLength(2);
   });
 
+  it("typesets dollar-delimited arithmetic and preserves dollar prices", () => {
+    const { container, getByText } = render(
+      <AnswerExplanation
+        json={{
+          type: "doc",
+          content: [
+            paragraph("Calculate $2+2$, $6 - 1.5$, $3 × 4$, and $9/3$."),
+            paragraph(
+              "The range is $25-$30. Another option is $12.50 + $3.00.",
+            ),
+          ],
+        }}
+      />,
+    );
+
+    expect(
+      Array.from(
+        container.querySelectorAll("math annotation"),
+        (formula) => formula.textContent,
+      ),
+    ).toEqual(["2+2", "6 - 1.5", "3 × 4", "9/3"]);
+    expect(
+      getByText("The range is $25-$30. Another option is $12.50 + $3.00."),
+    ).toBeInTheDocument();
+  });
+
   it("updates the rendered formula when the surrounding prose stays the same", () => {
     const initial = {
       type: "doc",

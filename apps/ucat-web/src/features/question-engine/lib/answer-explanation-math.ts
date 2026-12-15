@@ -8,6 +8,9 @@ const DISPLAY_DOLLAR_MATH = /^\$\$([^$]+)\$\$$/u;
 // Legacy inline formulas include TeX commands or notation such as "=1.88976".
 // Require that signal to avoid treating nearby currency signs as delimiters.
 const MATH_NOTATION = /\\(?:[a-z]+|%)|[=^_]/iu;
+// Bare arithmetic must be a complete numeric expression with a binary operator.
+const NUMERIC_ARITHMETIC =
+  /^[-+]?\d+(?:\.\d+)?(?:[ \t]*[-+*/×÷−][ \t]*[-+]?\d+(?:\.\d+)?)+$/u;
 
 function isRichTextNode(value: unknown): value is RichTextNode {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -54,7 +57,13 @@ function splitInlineFormulas(node: RichTextNode): RichTextNode[] {
   for (const match of text.matchAll(INLINE_DOLLAR_MATH)) {
     const start = match.index ?? 0;
     const latex = match[1];
-    if (start < offset || !latex || !MATH_NOTATION.test(latex)) continue;
+    if (
+      start < offset ||
+      !latex ||
+      (!MATH_NOTATION.test(latex) && !NUMERIC_ARITHMETIC.test(latex))
+    ) {
+      continue;
+    }
 
     if (offset < start)
       segments.push({ ...node, text: text.slice(offset, start) });
