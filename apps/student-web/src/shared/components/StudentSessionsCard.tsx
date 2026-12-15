@@ -130,7 +130,7 @@ export function StudentSessionsCard({
 
   const plannedAbsence = isCalendarView && session.planned_absence === true;
   const [absenceTooltipOpen, setAbsenceTooltipOpen] = useState(false);
-  const absenceDensity = actualWidth >= 132 ? 'full' : actualWidth >= 68 ? 'short' : 'icon';
+  const absenceDensity = actualWidth >= 116 ? 'full' : actualWidth >= 57 ? 'short' : 'icon';
   const inlineAbsence = plannedAbsence && (absenceDensity === 'icon' || actualHeight < 58);
   const absenceBadge = plannedAbsence ? <PlannedAbsenceBadge density={absenceDensity} /> : null;
 
