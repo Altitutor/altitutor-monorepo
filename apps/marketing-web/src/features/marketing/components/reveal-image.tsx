@@ -1,29 +1,41 @@
-"use client";
-
 import Image, { type ImageProps } from "next/image";
 import styles from "./reveal-image.module.css";
 
-function prepareReveal(image: HTMLImageElement | null) {
-  // Do not hide an image that the browser could have started painting.
-  if (image && !image.complete && image.naturalWidth === 0) image.dataset.imagePending = "";
+// Install the listeners before the parser reaches any images. A priority image
+// can load before React hydrates. If scripting is unavailable, CSS leaves the
+// image visible and the browser displays it normally.
+const imageRevealScript = `
+  (() => {
+    const reveal = (event) => {
+      const image = event.target;
+      if (!(image instanceof HTMLImageElement) || !image.hasAttribute("data-image-pending")) return;
+      const show = () => image.removeAttribute("data-image-pending");
+      if (event.type === "load") image.decode().then(show, show);
+      else show();
+    };
+    document.addEventListener("load", reveal, true);
+    document.addEventListener("error", reveal, true);
+    document.documentElement.setAttribute("data-image-reveal", "");
+  })();
+`;
+
+export function ImageRevealScript() {
+  return <script dangerouslySetInnerHTML={{ __html: imageRevealScript }} />;
 }
 
 export function RevealImage({
-  alt,
   className = "",
-  src,
   ...props
-}: Omit<ImageProps, "src" | "onLoad" | "onError"> & { src: string }) {
+}: ImageProps) {
+  const { alt, src } = props;
   return (
     <Image
       {...props}
-      key={src}
-      src={src}
+      key={typeof src === "string" ? src : undefined}
       alt={alt}
-      ref={prepareReveal}
       className={`${styles.image} ${className}`}
-      onLoad={(event) => delete event.currentTarget.dataset.imagePending}
-      onError={(event) => delete event.currentTarget.dataset.imagePending}
+      data-image-pending=""
+      suppressHydrationWarning
     />
   );
 }

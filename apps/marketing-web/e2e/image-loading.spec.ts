@@ -80,3 +80,33 @@ test("the Home photo appears without a transition with reduced motion", async ({
   await expect(image).toHaveCSS("transition-duration", "0s");
   await expect(image).toHaveCSS("opacity", "1");
 });
+
+test("a delayed hero reveals even before React hydrates", async ({ page }) => {
+  const { path, filename } = imagePages[1];
+  let releaseScripts!: () => void;
+  const scriptsGate = new Promise<void>((resolve) => {
+    releaseScripts = resolve;
+  });
+  await page.route(
+    (url) => url.pathname.includes("/_next/static/") && url.pathname.endsWith(".js"),
+    async (route) => {
+      await scriptsGate;
+      await route.continue();
+    },
+  );
+  const { image, releaseImage } = await interceptImage(page, filename, (route) =>
+    route.continue(),
+  );
+  try {
+    await page.goto(path, { waitUntil: "commit" });
+    await expect(image).toHaveCSS("opacity", "0");
+    releaseImage();
+    await expect(image).toHaveCSS("opacity", "1");
+    await expect
+      .poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth))
+      .toBeGreaterThan(0);
+  } finally {
+    releaseImage();
+    releaseScripts();
+  }
+});

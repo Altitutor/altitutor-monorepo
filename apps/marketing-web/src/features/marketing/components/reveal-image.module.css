@@ -4,7 +4,7 @@
     transition: var(--image-reveal-transition);
   }
 
-  .image[data-image-pending] {
+  :global(html[data-image-reveal]) .image[data-image-pending] {
     opacity: 0;
   }
 }
