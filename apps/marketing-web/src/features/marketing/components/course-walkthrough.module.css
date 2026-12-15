@@ -1,0 +1,75 @@
+.figure {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+}
+
+.stage {
+  display: grid;
+  padding: clamp(10px, 2.2vw, 26px);
+  border-radius: clamp(16px, 3vw, 30px);
+  background: #e5ebe6;
+}
+
+.figure[data-product="ucat"] .stage {
+  background: #e1ebee;
+}
+
+.screen {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid rgb(10 41 65 / 14%);
+  border-radius: clamp(7px, 1.4vw, 16px);
+  background: #f4f6f8;
+  box-shadow: 0 12px 26px rgb(10 41 65 / 10%);
+  pointer-events: none;
+}
+
+.caption {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  min-height: 58px;
+  padding: 10px 2px 0;
+  color: var(--muted-ink);
+  font-size: .9rem;
+  line-height: 1.4;
+}
+
+.caption strong {
+  color: var(--ink);
+}
+
+.caption p {
+  margin: 2px 0 0;
+}
+
+.toggle {
+  display: grid;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  border: 1px solid rgb(10 41 65 / 16%);
+  border-radius: 50%;
+  color: var(--primary);
+  background: white;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .toggle:hover {
+    background: #eef4f7;
+  }
+}
+
+.toggle:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toggle {
+    display: none;
+  }
+}
