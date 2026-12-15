@@ -124,59 +124,34 @@ describe("pickStems", () => {
     expect(from).not.toHaveBeenCalled();
   });
 
-
-  it("asks the database for matching tag-only stems before paging across the catalogue", async () => {
-    const range = jest.fn(async () => ({
-      data: [
-        {
-          id: "previously-correct-match",
-          section_id: "section-1",
-          question_stem_category_id: null,
-          question_ids: ["same-skill-question"],
-          question_tag_ids: ["skill"],
-        },
-      ],
-      error: null,
+  it("requires tag overlap in the bounded candidate RPC for tag-only recommendations", async () => {
+    const from = jest.fn(() => ({
+      select: () => ({
+        in: async () => ({
+          data: [
+            { id: "section-1", section_number: 1, number_of_questions: 44 },
+          ],
+          error: null,
+        }),
+      }),
     }));
-    const overlaps = jest.fn(() => ({ order: jest.fn(() => ({ range })) }));
-    const from = jest.fn((relation: string) => {
-      if (relation === "vstudent_ucat_sections") {
-        return {
-          select: () => ({
-            in: async () => ({
-              data: [{ id: "section-1", section_number: 1, number_of_questions: 44 }],
-              error: null,
-            }),
-          }),
-        };
-      }
-      if (relation === "vstudent_ucat_practice_stem_index") {
-        return { select: () => ({ eq: () => ({ overlaps }) }) };
-      }
-      if (relation === "vstudent_ucat_my_question_attempts") {
-        return {
-          select: () => ({
-            in: () => ({
-              eq: () => ({
-                order: () => ({
-                  range: async () => ({
-                    data: [{
-                      question_id: "same-skill-question",
-                      is_submitted: true,
-                      score: 1,
-                    }],
-                    error: null,
-                  }),
-                }),
-              }),
-            }),
-          }),
-        };
-      }
-      throw new Error("Unexpected practice selection relation");
-    });
     const rpc = jest.fn(async () => ({
-      data: { candidates: [], total_matching_questions: 1000 },
+      data: {
+        candidates: [
+          {
+            id: "previously-correct-match",
+            section_id: "section-1",
+            question_stem_category_id: null,
+            question_ids: ["same-skill-question"],
+            question_tag_ids: ["skill"],
+            matched_tag_ids: ["skill"],
+            question_count: 1,
+            matching_question_count: 1,
+            fallback_tier: 3,
+          },
+        ],
+        total_matching_questions: 280,
+      },
       error: null,
     }));
 
@@ -185,7 +160,7 @@ describe("pickStems", () => {
       questionCount: 5,
       categoryIds: [],
       questionTagIds: ["skill"],
-      recommendation: {},
+      recommendation: { excludeStemId: "source" },
       unansweredOnly: false,
       incorrectOnly: false,
       timeMode: "off",
@@ -193,9 +168,20 @@ describe("pickStems", () => {
       customTimeMinutes: null,
     });
 
-    expect(overlaps).toHaveBeenCalledWith("question_tag_ids", ["skill"]);
-    expect(rpc).not.toHaveBeenCalled();
-    expect(result.chosenStemIds).toEqual(["previously-correct-match"]);
+    expect(rpc).toHaveBeenCalledWith(
+      "get_student_ucat_practice_candidates",
+      expect.objectContaining({
+        p_section_id: "section-1",
+        p_question_tag_ids: ["skill"],
+        p_exclude_stem_ids: ["source"],
+        p_require_tag_match: true,
+        p_candidates_per_tier: 256,
+      }),
+    );
+    expect(result).toMatchObject({
+      chosenStemIds: ["previously-correct-match"],
+      totalMatchingQuestions: 280,
+    });
   });
 
   it("selects from one bounded database candidate response", async () => {

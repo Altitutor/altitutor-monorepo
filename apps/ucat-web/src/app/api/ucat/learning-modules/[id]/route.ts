@@ -44,14 +44,15 @@ export async function GET(_request: NextRequest, context: RouteContext) {
     return quotaExceededResponse(quotaCheck.payload);
   }
 
-  const [{ data: blocks, error: blocksError }, practiceRecommendation] = await Promise.all([
-    supabase
-      .from("vstudent_ucat_learning_module_blocks")
-      .select("*")
-      .eq("learning_module_id", id)
-      .order("index", { ascending: true }),
-    fetchLessonPracticeRecommendation(auth.admin, module),
-  ]);
+  const [{ data: blocks, error: blocksError }, practiceRecommendation] =
+    await Promise.all([
+      supabase
+        .from("vstudent_ucat_learning_module_blocks")
+        .select("*")
+        .eq("learning_module_id", id)
+        .order("index", { ascending: true }),
+      fetchLessonPracticeRecommendation(auth.admin, supabase, module),
+    ]);
 
   if (blocksError) {
     captureApiError(blocksError, "/api/ucat/learning-modules/[id]");
@@ -62,7 +63,12 @@ export async function GET(_request: NextRequest, context: RouteContext) {
     module,
     blocks: blocks ?? [],
     practiceRecommendation:
-      practiceRecommendation ??
-      (await fetchLessonPracticeRecommendationFromExamples(auth.admin, module, blocks ?? [])),
+      practiceRecommendation === undefined
+        ? await fetchLessonPracticeRecommendationFromExamples(
+            auth.admin,
+            module,
+            blocks ?? [],
+          )
+        : practiceRecommendation,
   });
 }
