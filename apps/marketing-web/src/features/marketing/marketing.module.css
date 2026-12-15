@@ -1437,6 +1437,11 @@
     padding: 18px;
   }
 }
+@media (max-width: 900px) {
+  .desktopLinks .desktopBlogLink {
+    display: none;
+  }
+}
 @media (max-width: 800px) {
   .desktopLinks {
     display: none;

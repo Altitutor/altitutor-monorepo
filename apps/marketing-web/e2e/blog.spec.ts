@@ -6,12 +6,6 @@ test("blog direct access, canonical and draft exclusion", async ({
 }) => {
   await page.goto("/blog/");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Our blog.");
-  await expect(
-    page.locator("header").getByRole("link", { name: "Blog", exact: true }),
-  ).toHaveCount(0);
-  await expect(
-    page.locator("footer").getByRole("link", { name: "Blog", exact: true }),
-  ).toHaveCount(0);
   await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
     "href",
     "https://altitutor.com/blog/",
@@ -29,11 +23,29 @@ test("blog direct access, canonical and draft exclusion", async ({
   expect(image.headers()["content-type"]).toContain("image/png");
 });
 
-test("blog supports direct mobile access without navigation links or horizontal overflow", async ({
+test("desktop navigation and footer link to the blog", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await page.goto("/about/");
+  const primary = page.getByRole("navigation", { name: "Primary navigation" });
+  const blog = primary.getByRole("link", { name: "Blog", exact: true });
+  await expect(blog).toBeVisible();
+  await blog.click();
+  await expect(page).toHaveURL(/\/blog\/$/);
+  await page.setViewportSize({ width: 801, height: 900 });
+  await page.goto("/about/");
+  await expect(blog).toBeHidden();
+  await page
+    .locator("footer")
+    .getByRole("link", { name: "Blog", exact: true })
+    .click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Our blog.");
+});
+
+test("the mobile menu links to the blog without horizontal overflow", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/blog/");
+  await page.goto("/about/");
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth,
@@ -41,11 +53,8 @@ test("blog supports direct mobile access without navigation links or horizontal 
   ).toBe(true);
   await page.getByRole("button", { name: "Open navigation" }).click();
   const menu = page.locator("#mobile-navigation");
-  await expect(
-    menu.getByRole("link", { name: "Blog", exact: true }),
-  ).toHaveCount(0);
-  await menu.getByRole("link", { name: "About us", exact: true }).click();
-  await expect(page).toHaveURL(/\/about\/$/);
+  await menu.getByRole("link", { name: "Blog", exact: true }).click();
+  await expect(page).toHaveURL(/\/blog\/$/);
   await expect(
     page.getByRole("button", { name: "Open navigation" }),
   ).toBeVisible();
