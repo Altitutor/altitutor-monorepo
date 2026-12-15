@@ -4,8 +4,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { affectedMobileApps, verifyDeployment, verifyReleaseEnvironment } from './mobile-release-plan.mjs';
-import { matchingTeachingRun } from './mobile-teaching.mjs';
+import { affectedMobileApps, mobileReceiptSource, verifyDeployment, verifyReleaseEnvironment } from './mobile-release-plan.mjs';
+import { matchingTeachingRun, teachingOutcome } from './mobile-teaching.mjs';
 import { assignTeachingPilot } from './teaching-release-build.mjs';
 
 const sha = 'a'.repeat(40);
@@ -56,6 +56,30 @@ test('a Teaching retry reuses the existing protected upload for the exact enviro
     { ...teaching, display_title: `Teaching production ${sha} upload=false` },
     teaching,
   ], release), teaching);
+  const automatic = { ...teaching, actor: { login: 'github-actions[bot]' },
+    display_title: `${teaching.display_title} internal-testflight` };
+  assert.equal(matchingTeachingRun([
+    teaching, { ...automatic, actor: { login: 'operator' } }, automatic,
+  ], { ...release, automaticTestFlight: true }), automatic);
+  assert.equal(matchingTeachingRun([automatic, teaching], release), teaching);
+});
+
+test('a confirmed Teaching skip retains the processed source as the Expo delivery baseline', () => {
+  const source = { conclusion: 'success', name: `Mobile source production ${sha}` };
+  const skip = { conclusion: 'success', name: 'Teaching TestFlight skipped for closed marketing version' };
+  const processed = { conclusion: 'success', name: 'Processed production mobile release', steps: [source, skip] };
+  assert.equal(mobileReceiptSource([processed], 'production'), sha);
+  assert.equal(mobileReceiptSource([{ ...processed, steps: [source] }], 'production'), null);
+  assert.equal(mobileReceiptSource([{ ...processed, name: 'Delivered production mobile release', steps: [source] }], 'production'), sha);
+});
+
+test('automatic Teaching run evidence distinguishes an upload from a closed version', () => {
+  for (const outcome of ['uploaded', 'closed-marketing-version']) {
+    assert.equal(teachingOutcome({ total_count: 1, jobs: [{ conclusion: 'success',
+      steps: [{ conclusion: 'success', name: `Teaching TestFlight outcome ${outcome}` }],
+    }] }), outcome);
+  }
+  assert.throws(() => teachingOutcome({ total_count: 1, jobs: [{ conclusion: 'success', steps: [] }] }), /Missing exact/);
 });
 
 test('assigns exactly one processed Teaching build to the existing pilot group and verifies it', async () => {
