@@ -129,6 +129,7 @@ export function StudentSessionsCard({
   const defaultBorderClass = 'ring-1 ring-black/[0.06] dark:ring-white/10';
 
   const plannedAbsence = isCalendarView && session.planned_absence === true;
+  const [absenceTooltipOpen, setAbsenceTooltipOpen] = useState(false);
   const absenceDensity = actualWidth >= 132 ? 'full' : actualWidth >= 68 ? 'short' : 'icon';
   const inlineAbsence = plannedAbsence && (absenceDensity === 'icon' || actualHeight < 58);
   const absenceBadge = plannedAbsence ? <PlannedAbsenceBadge density={absenceDensity} /> : null;
@@ -228,6 +229,7 @@ export function StudentSessionsCard({
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <span
+                            onPointerMove={plannedAbsence ? (event) => event.stopPropagation() : undefined}
                             className={cn(
                               'rounded bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300',
                               shouldUseCompact
@@ -261,6 +263,7 @@ export function StudentSessionsCard({
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <span
+                            onPointerMove={plannedAbsence ? (event) => event.stopPropagation() : undefined}
                             className={cn(
                               'rounded bg-muted text-muted-foreground',
                               shouldUseCompact
@@ -286,13 +289,16 @@ export function StudentSessionsCard({
     </div>
   );
 
-  if (!plannedAbsence || !onClick) return card;
+  if (!isCalendarView || !onClick) return card;
 
   return (
     <TooltipProvider delayDuration={100}>
-      <Tooltip>
+      <Tooltip
+        open={plannedAbsence && absenceTooltipOpen}
+        onOpenChange={plannedAbsence ? setAbsenceTooltipOpen : undefined}
+      >
         <TooltipTrigger asChild>{card}</TooltipTrigger>
-        <TooltipContent>{subjectDisplay} · {PLANNED_ABSENCE_LABEL}</TooltipContent>
+        {plannedAbsence && <TooltipContent>{subjectDisplay} · {PLANNED_ABSENCE_LABEL}</TooltipContent>}
       </Tooltip>
     </TooltipProvider>
   );
