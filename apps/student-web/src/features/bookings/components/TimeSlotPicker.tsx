@@ -242,13 +242,13 @@ function VenueTimeSlotPicker({
         <Button
           variant="outline"
           size="sm"
-          className={cn(studentBtnOutline, 'shrink-0 max-sm:size-11 max-sm:p-0')}
+          className={cn(studentBtnOutline, 'shrink-0 max-md:size-11 max-md:p-0')}
           aria-label="Previous Week"
           onClick={handlePreviousWeek}
           disabled={isBefore(currentWeekStart, minBookingWeekStart) || isSameDay(currentWeekStart, minBookingWeekStart)}
         >
           <ChevronLeft className="h-4 w-4" />
-          <span className="hidden sm:inline">Previous Week</span>
+          <span className="hidden md:inline">Previous Week</span>
         </Button>
         
         <SmartDatePickerField
@@ -257,24 +257,24 @@ function VenueTimeSlotPicker({
           minDate={format(minBookingDate, 'yyyy-MM-dd')}
           placeholder="Type a date"
           compactOnMobile
-          className="h-11 w-auto min-w-0 gap-2 text-center sm:h-9 sm:w-[13rem]"
+          className="h-11 w-auto min-w-0 gap-2 text-center md:h-9 md:w-[13rem]"
         />
         
         <Button
           variant="outline"
           size="sm"
-          className={cn(studentBtnOutline, 'shrink-0 max-sm:size-11 max-sm:p-0')}
+          className={cn(studentBtnOutline, 'shrink-0 max-md:size-11 max-md:p-0')}
           aria-label="Next Week"
           onClick={handleNextWeek}
         >
-          <span className="hidden sm:inline">Next Week</span>
+          <span className="hidden md:inline">Next Week</span>
           <ChevronRight className="h-4 w-4" />
         </Button>
       </div>
 
       {/* Calendar Grid */}
       {isLoading ? (
-        <SkeletonTimeSlotGrid />
+        <SkeletonTimeSlotGrid showNavigation={false} />
       ) : !hasAnySlots ? (
         <div className="text-center py-12 space-y-4">
           <p className="text-muted-foreground">
@@ -338,7 +338,7 @@ function VenueTimeSlotPicker({
                           onClick={() => handleSlotClick(slot)}
                           disabled={!isAvailable}
                           className={cn(
-                            'w-full text-xs py-2 px-2 rounded border border-border',
+                            'w-full rounded border border-border px-0.5 py-2 text-[11px] sm:px-2 sm:text-xs',
                             navItemTransitionStyles,
                             isSelected
                               ? navActiveStyles

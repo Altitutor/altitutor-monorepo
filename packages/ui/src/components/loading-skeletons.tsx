@@ -88,15 +88,17 @@ export function SkeletonSegmentedTabs() {
   return <Skeleton className="h-10 w-full max-w-md rounded-lg" />;
 }
 
-export function SkeletonTimeSlotGrid() {
+export function SkeletonTimeSlotGrid({ showNavigation = true }: { showNavigation?: boolean } = {}) {
   return (
     <LoadingStatus label="Loading time slots">
       <div className="space-y-4">
-        <div className="flex items-center justify-between gap-4">
-          <Skeleton className="h-9 w-32 shrink-0 rounded-md" />
-          <Skeleton className="h-5 w-40 shrink-0" />
-          <Skeleton className="h-9 w-28 shrink-0 rounded-md" />
-        </div>
+        {showNavigation && (
+          <div className="flex items-center justify-between gap-2">
+            <Skeleton className="h-11 w-11 shrink-0 rounded-md md:h-9 md:w-32" />
+            <Skeleton className="h-5 w-24 md:w-40" />
+            <Skeleton className="h-11 w-11 shrink-0 rounded-md md:h-9 md:w-28" />
+          </div>
+        )}
         <div className="grid grid-cols-7 gap-2">
           {Array.from({ length: 7 }).map((_, day) => (
             <div key={day} className="space-y-2">

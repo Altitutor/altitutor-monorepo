@@ -102,7 +102,7 @@ export interface SmartDatePickerFieldProps {
   disabled?: boolean;
   /** Placeholder for the popover type-to-search input. */
   inputPlaceholder?: string;
-  /** Show the date without its year below the small breakpoint. */
+  /** Show the date without its year below the medium breakpoint. */
   compactOnMobile?: boolean;
 }
 
@@ -525,8 +525,8 @@ export function SmartDatePickerField({
             : undefined
         }
       >
-        {compactDate && <span className="truncate sm:hidden">{compactDate}</span>}
-        <span className={cn('truncate', compactDate && 'hidden sm:inline')}>{formattedDate ?? placeholder}</span>
+        {compactDate && <span className="truncate md:hidden">{compactDate}</span>}
+        <span className={cn('truncate', compactDate && 'hidden md:inline')}>{formattedDate ?? placeholder}</span>
         <Calendar className={cn('h-4 w-4 shrink-0', formattedDate ? 'text-foreground' : 'text-muted-foreground opacity-40 group-hover:opacity-100')} />
       </button>
     </SmartDatePickerPopover>

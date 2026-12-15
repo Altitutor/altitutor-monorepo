@@ -212,10 +212,7 @@ export default function BookSubsidyPage() {
           toast({ title: 'Check your details', description: 'Some required details are missing.', variant: 'destructive' });
           return;
         }
-        void contactFormRef.handleSubmit((data) => {
-          setContactData(data);
-          advance();
-        })();
+        void contactFormRef.handleSubmit(handleContactSubmit)();
       });
       return;
     }
@@ -223,6 +220,14 @@ export default function BookSubsidyPage() {
       const form = document.getElementById(SUBSIDY_APPLICATION_FORM_ID);
       if (form instanceof HTMLFormElement) form.requestSubmit();
     }
+  };
+
+  const handleContactSubmit = (data: TrialContactFormValues) => {
+    if (data.student_email.toLowerCase() !== contactData?.student_email.toLowerCase()) {
+      setShowStudentExistsError(false);
+    }
+    setContactData(data);
+    advance();
   };
 
   const studentName = signedIn
@@ -310,13 +315,7 @@ export default function BookSubsidyPage() {
         title: 'Details',
         component: (
           <TrialContactForm
-            onSubmit={(data) => {
-              if (data.student_email.toLowerCase() !== contactData?.student_email.toLowerCase()) {
-                setShowStudentExistsError(false);
-              }
-              setContactData(data);
-              advance();
-            }}
+            onSubmit={handleContactSubmit}
             defaultValues={contactData || undefined}
             onFormReady={setContactFormRef}
             onSelectedSubjectsChange={setSelectedSubjects}

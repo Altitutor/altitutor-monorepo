@@ -16,12 +16,22 @@ export function FlowStepIndicator({
   useEffect(() => {
     const viewport = viewportRef.current;
     const activeStep = activeStepRef.current;
-    if (!viewport || !activeStep || viewport.scrollWidth <= viewport.clientWidth) return;
+    if (!viewport || !activeStep) return;
 
-    const track = viewport.getBoundingClientRect();
-    const step = activeStep.getBoundingClientRect();
-    if (step.left < track.left) viewport.scrollLeft += step.left - track.left;
-    if (step.right > track.right) viewport.scrollLeft += step.right - track.right;
+    const revealActiveStep = () => {
+      if (viewport.scrollWidth <= viewport.clientWidth) return;
+      const track = viewport.getBoundingClientRect();
+      const step = activeStep.getBoundingClientRect();
+      if (step.left < track.left) viewport.scrollLeft += step.left - track.left;
+      if (step.right > track.right) viewport.scrollLeft += step.right - track.right;
+    };
+
+    revealActiveStep();
+    if (typeof ResizeObserver === 'undefined') return;
+
+    const observer = new ResizeObserver(revealActiveStep);
+    observer.observe(viewport);
+    return () => observer.disconnect();
   }, [currentStep, steps.length]);
 
   return (
