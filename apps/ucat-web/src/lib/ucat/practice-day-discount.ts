@@ -191,6 +191,15 @@ export async function maybeGrantPracticeDayDiscount(
   });
 
   const discountCents = rule.discountPerDayCents;
+  const earnedDate = new Date(`${dateStr}T00:00:00Z`).toLocaleDateString(
+    "en-AU",
+    {
+      timeZone: "UTC",
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    },
+  );
   const reservationId = crypto.randomUUID();
   const pendingInvoiceItemId = `pending:${reservationId}`;
 
@@ -209,16 +218,29 @@ export async function maybeGrantPracticeDayDiscount(
 
   let invoiceItemId: string;
   try {
-    const item = await stripe.invoiceItems.create(
-      {
-        customer: customerId,
-        subscription: sub.stripe_subscription_id,
-        amount: -discountCents,
-        currency: "aud",
-        description: "Practice day discount",
-      },
-      { idempotencyKey: `ucat-practice-day-credit:${studentId}:${dateStr}` },
-    );
+    const description = "Practice day discount";
+    const params = {
+      customer: customerId,
+      subscription: sub.stripe_subscription_id,
+      amount: -discountCents,
+      currency: "aud",
+      description: `${description} (${earnedDate})`,
+    };
+    const options = {
+      idempotencyKey: `ucat-practice-day-credit:${studentId}:${dateStr}`,
+    };
+    const item = await stripe.invoiceItems
+      .create(params, options)
+      .catch((error: unknown) => {
+        if (
+          !(error instanceof Stripe.errors.StripeIdempotencyError) ||
+          error.code === "idempotency_key_in_use"
+        ) {
+          throw error;
+        }
+        // Recover a Stripe item created with the old wording before deployment.
+        return stripe.invoiceItems.create({ ...params, description }, options);
+      });
     invoiceItemId = item.id;
   } catch {
     await supabase
