@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { PracticeSelectionInput } from "@/features/practice/model/types";
+import { collectPagedResult } from "@/lib/supabase/collect-pages";
 
 export type PracticeSectionIndexRow = {
   id: string;
@@ -40,6 +41,32 @@ const SECTION_KEY_TO_NUMBER: Record<string, number> = {
   quantitative_reasoning: 3,
   situational_judgement: 4,
 };
+
+// Bound the URL length while allowing multiple prior submissions per question.
+const PRACTICE_ATTEMPT_ID_BATCH_SIZE = 100;
+
+async function fetchSubmittedPracticeAttempts(
+  supabase: SupabaseClient,
+  questionIds: string[],
+) {
+  const attempts: PracticeQuestionAttemptIndexRow[] = [];
+  for (let offset = 0; offset < questionIds.length; offset += PRACTICE_ATTEMPT_ID_BATCH_SIZE) {
+    const ids = questionIds.slice(offset, offset + PRACTICE_ATTEMPT_ID_BATCH_SIZE);
+    const { data, error } = await collectPagedResult<PracticeQuestionAttemptIndexRow>(
+      (from, to) =>
+        supabase
+          .from("vstudent_ucat_my_question_attempts")
+          .select("question_id,score,is_submitted")
+          .in("question_id", ids)
+          .eq("is_submitted", true)
+          .order("id")
+          .range(from, to),
+    );
+    if (error) return { data: null, error };
+    attempts.push(...(data ?? []));
+  }
+  return { data: attempts, error: null };
+}
 
 function computeQuestionStatus(
   attempts: PracticeQuestionAttemptIndexRow[] | undefined,
@@ -202,6 +229,14 @@ export async function pickStems(
     matchedTagIds: string[];
   };
 
+  const excludeSet = new Set(options?.excludeStemIds ?? []);
+  if (input.recommendation?.excludeStemId) {
+    excludeSet.add(input.recommendation.excludeStemId);
+  }
+  const requireTagMatch = Boolean(
+    input.recommendation && !input.categoryIds?.length,
+  );
+
   let databaseAggregates: Map<string, StemAggregate> | null = null;
   let databaseTotalMatchingQuestions: number | null = null;
 
@@ -216,6 +251,22 @@ export async function pickStems(
             input.categoryIds.includes(stem.question_stem_category_id))),
     );
     stemsError = null;
+  } else if (requireTagMatch) {
+    const tags = input.questionTagIds ?? [];
+    // Filter first so a bounded page cannot crowd out relevant stems.
+    const result = tags.length > 0
+      ? await collectPagedResult<PracticeStemIndexRow>((from, to) =>
+          supabase
+            .from("vstudent_ucat_practice_stem_index")
+            .select("id,section_id,question_stem_category_id,question_ids,question_tag_ids")
+            .eq("section_id", sectionIds[0])
+            .overlaps("question_tag_ids", tags)
+            .order("id")
+            .range(from, to),
+        )
+      : { data: [], error: null };
+    stems = result.data;
+    stemsError = result.error;
   } else {
     const rpcClient = supabase as unknown as {
       rpc: (
@@ -231,9 +282,7 @@ export async function pickStems(
         : null,
       p_unanswered_only: input.unansweredOnly,
       p_incorrect_only: input.incorrectOnly,
-      p_exclude_stem_ids: options?.excludeStemIds?.length
-        ? options.excludeStemIds
-        : null,
+      p_exclude_stem_ids: excludeSet.size > 0 ? [...excludeSet] : null,
       p_deterministic: options?.deterministic ?? false,
       p_candidates_per_tier: 256,
     });
@@ -309,10 +358,7 @@ export async function pickStems(
           ),
           error: null,
         }
-      : await supabase
-          .from("vstudent_ucat_my_question_attempts")
-          .select("question_id,score,is_submitted")
-          .in("question_id", questionIds);
+      : await fetchSubmittedPracticeAttempts(supabase, questionIds);
 
     if (!attemptsResult.error && attemptsResult.data) {
       const attemptRows =
@@ -387,18 +433,13 @@ export async function pickStems(
     });
   }
 
-  let candidateStems: StemAggregate[] = Array.from(
-    aggregatesByStemId.values(),
-  ).filter(
-    (agg) => agg.matchingQuestionsCount > 0 && agg.allQuestionsCount > 0,
+  const candidateStems = Array.from(aggregatesByStemId.values()).filter(
+    (agg) =>
+      agg.matchingQuestionsCount > 0 &&
+      agg.allQuestionsCount > 0 &&
+      !excludeSet.has(agg.stem.id) &&
+      (!requireTagMatch || agg.matchedTagIds.length > 0),
   );
-
-  const excludeSet = new Set(options?.excludeStemIds ?? []);
-  if (excludeSet.size > 0) {
-    candidateStems = candidateStems.filter(
-      (agg) => !excludeSet.has(agg.stem.id),
-    );
-  }
 
   if (candidateStems.length === 0) {
     return {

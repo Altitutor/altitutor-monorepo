@@ -6,6 +6,7 @@ import { useIsMutating, useQueryClient } from "@tanstack/react-query";
 import { motion } from "motion/react";
 import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { RecommendedPracticeButton } from "@/features/practice/components/recommended-practice-button";
 import type { Json } from "@altitutor/shared";
 import type { UcatBreadcrumbItem } from "@/features/layout/components/ucat-page-header";
 import { UcatPageHeader } from "@/features/layout";
@@ -562,6 +563,15 @@ export function LearningLessonPage({
               backLabel="All modules"
               breadcrumbItems={breadcrumbItems}
             />
+            {data?.practiceRecommendation ? (
+              <div className="mt-4">
+                <RecommendedPracticeButton
+                  key={lessonId}
+                  recommendation={data.practiceRecommendation}
+                  source="lesson"
+                />
+              </div>
+            ) : null}
           </motion.div>
 
           <motion.div className="space-y-10" variants={itemVariants}>

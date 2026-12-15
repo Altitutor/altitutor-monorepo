@@ -34,11 +34,15 @@ export async function preparePracticeStems({
     quotaStatus != null && !quotaStatus.isQuotaExempt;
   const result = await pickStems(reader, input, {
     allowOversizedFallback:
-      !enforcePracticeQuota && input.linkedLearningPractice !== true,
+      !enforcePracticeQuota &&
+      input.linkedLearningPractice !== true &&
+      !input.recommendation,
   });
   if (result.chosenStemIds.length === 0) {
     throw new PracticeStemSelectionError(
-      "No question stems match these filters.",
+      input.recommendation && result.totalMatchingQuestions > 0
+        ? "Choose more questions to fit a complete group of matching questions."
+        : "No question stems match these filters.",
     );
   }
 

@@ -15,6 +15,67 @@ describe("maximumWholeStemDose", () => {
 });
 
 describe("pickStems", () => {
+  it("keeps tag-only recommendations relevant and excludes the source stem", async () => {
+    const result = await pickStems(
+      {} as SupabaseClient,
+      {
+        section: "verbal_reasoning",
+        questionCount: 5,
+        categoryIds: [],
+        questionTagIds: ["inference"],
+        recommendation: { excludeStemId: "source" },
+        unansweredOnly: false,
+        incorrectOnly: false,
+        timeMode: "off",
+        timeSpeedMultiplier: 1,
+        customTimeMinutes: null,
+      },
+      {
+        deterministic: true,
+        preloaded: {
+          sections: [
+            {
+              id: "section",
+              section_number: 1,
+              time_per_question: 60,
+              number_of_questions: 44,
+            },
+          ],
+          stems: [
+            {
+              id: "source",
+              section_id: "section",
+              question_stem_category_id: null,
+              question_ids: ["reviewed"],
+              question_tag_ids: ["inference"],
+            },
+            {
+              id: "similar",
+              section_id: "section",
+              question_stem_category_id: null,
+              question_ids: ["apply"],
+              question_tag_ids: ["inference"],
+            },
+            {
+              id: "unrelated",
+              section_id: "section",
+              question_stem_category_id: null,
+              question_ids: ["other"],
+              question_tag_ids: ["comprehension"],
+            },
+          ],
+          attempts: [],
+        },
+      },
+    );
+
+    expect(result).toMatchObject({
+      chosenStemIds: ["similar"],
+      questionCount: 1,
+      totalMatchingQuestions: 1,
+    });
+  });
+
   it("reuses a preloaded catalogue snapshot without issuing database queries", async () => {
     const from = jest.fn();
     const result = await pickStems(
@@ -61,6 +122,80 @@ describe("pickStems", () => {
       questionCount: 2,
     });
     expect(from).not.toHaveBeenCalled();
+  });
+
+
+  it("asks the database for matching tag-only stems before paging across the catalogue", async () => {
+    const range = jest.fn(async () => ({
+      data: [
+        {
+          id: "previously-correct-match",
+          section_id: "section-1",
+          question_stem_category_id: null,
+          question_ids: ["same-skill-question"],
+          question_tag_ids: ["skill"],
+        },
+      ],
+      error: null,
+    }));
+    const overlaps = jest.fn(() => ({ order: jest.fn(() => ({ range })) }));
+    const from = jest.fn((relation: string) => {
+      if (relation === "vstudent_ucat_sections") {
+        return {
+          select: () => ({
+            in: async () => ({
+              data: [{ id: "section-1", section_number: 1, number_of_questions: 44 }],
+              error: null,
+            }),
+          }),
+        };
+      }
+      if (relation === "vstudent_ucat_practice_stem_index") {
+        return { select: () => ({ eq: () => ({ overlaps }) }) };
+      }
+      if (relation === "vstudent_ucat_my_question_attempts") {
+        return {
+          select: () => ({
+            in: () => ({
+              eq: () => ({
+                order: () => ({
+                  range: async () => ({
+                    data: [{
+                      question_id: "same-skill-question",
+                      is_submitted: true,
+                      score: 1,
+                    }],
+                    error: null,
+                  }),
+                }),
+              }),
+            }),
+          }),
+        };
+      }
+      throw new Error("Unexpected practice selection relation");
+    });
+    const rpc = jest.fn(async () => ({
+      data: { candidates: [], total_matching_questions: 1000 },
+      error: null,
+    }));
+
+    const result = await pickStems({ from, rpc } as unknown as SupabaseClient, {
+      section: "verbal_reasoning",
+      questionCount: 5,
+      categoryIds: [],
+      questionTagIds: ["skill"],
+      recommendation: {},
+      unansweredOnly: false,
+      incorrectOnly: false,
+      timeMode: "off",
+      timeSpeedMultiplier: 1,
+      customTimeMinutes: null,
+    });
+
+    expect(overlaps).toHaveBeenCalledWith("question_tag_ids", ["skill"]);
+    expect(rpc).not.toHaveBeenCalled();
+    expect(result.chosenStemIds).toEqual(["previously-correct-match"]);
   });
 
   it("selects from one bounded database candidate response", async () => {
