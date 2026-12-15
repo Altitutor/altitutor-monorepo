@@ -28,6 +28,21 @@ async function interceptImage(
   };
 }
 
+async function holdReactScripts(page: Page) {
+  let releaseScripts!: () => void;
+  const scriptsGate = new Promise<void>((resolve) => {
+    releaseScripts = resolve;
+  });
+  await page.route(
+    (url) => url.pathname.includes("/_next/static/") && url.pathname.endsWith(".js"),
+    async (route) => {
+      await scriptsGate;
+      await route.continue();
+    },
+  );
+  return releaseScripts;
+}
+
 for (const { path, filename, heading } of imagePages) {
   test(`content is usable while the image waits on ${path}`, async ({ page }) => {
     const { image, releaseImage } = await interceptImage(page, filename, (route) =>
@@ -55,19 +70,25 @@ for (const { path, filename, heading } of imagePages) {
   });
 }
 
-test("an informative photo leaves its fallback visible when the request fails", async ({ page }) => {
+test("an informative photo leaves its fallback visible if it fails before hydration", async ({ page }) => {
+  const releaseScripts = await holdReactScripts(page);
   const { image, releaseImage } = await interceptImage(page, "contact-us", (route) =>
     route.abort(),
   );
   try {
-    await page.goto("/about/contact/", { waitUntil: "domcontentloaded" });
+    await page.goto("/about/contact/", { waitUntil: "commit" });
     await expect(image).toHaveCSS("opacity", "0");
+    releaseImage();
+    await expect(image).toHaveCSS("opacity", "1");
+    await expect(image).not.toHaveCSS("color", "rgba(0, 0, 0, 0)");
+    await expect(image).toHaveAttribute("alt", /Altitutor reception desk/);
+    await expect(
+      page.getByRole("heading", { level: 1, name: /Got a question/ }),
+    ).toBeVisible();
   } finally {
     releaseImage();
+    releaseScripts();
   }
-  await expect(image).toHaveCSS("opacity", "1");
-  await expect(image).toHaveAttribute("alt", /Altitutor reception desk/);
-  await expect(page.getByRole("heading", { level: 1, name: /Got a question/ })).toBeVisible();
 });
 
 test("the Home photo appears without a transition with reduced motion", async ({ page }) => {
@@ -83,17 +104,7 @@ test("the Home photo appears without a transition with reduced motion", async ({
 
 test("a delayed hero reveals even before React hydrates", async ({ page }) => {
   const { path, filename } = imagePages[1];
-  let releaseScripts!: () => void;
-  const scriptsGate = new Promise<void>((resolve) => {
-    releaseScripts = resolve;
-  });
-  await page.route(
-    (url) => url.pathname.includes("/_next/static/") && url.pathname.endsWith(".js"),
-    async (route) => {
-      await scriptsGate;
-      await route.continue();
-    },
-  );
+  const releaseScripts = await holdReactScripts(page);
   const { image, releaseImage } = await interceptImage(page, filename, (route) =>
     route.continue(),
   );

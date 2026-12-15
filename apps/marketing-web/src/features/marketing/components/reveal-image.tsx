@@ -10,8 +10,12 @@ const imageRevealScript = `
       const image = event.target;
       if (!(image instanceof HTMLImageElement) || !image.hasAttribute("data-image-pending")) return;
       const show = () => image.removeAttribute("data-image-pending");
-      if (event.type === "load") image.decode().then(show, show);
-      else show();
+      const fail = () => {
+        image.setAttribute("data-image-failed", "");
+        show();
+      };
+      if (event.type === "load") image.decode().then(show, fail);
+      else fail();
     };
     document.addEventListener("load", reveal, true);
     document.addEventListener("error", reveal, true);
@@ -24,15 +28,17 @@ export function ImageRevealScript() {
 }
 
 export function RevealImage({
+  alt,
   className = "",
+  src,
   ...props
 }: ImageProps) {
-  const { alt, src } = props;
   return (
     <Image
       {...props}
       key={typeof src === "string" ? src : undefined}
       alt={alt}
+      src={src}
       className={`${styles.image} ${className}`}
       data-image-pending=""
       suppressHydrationWarning

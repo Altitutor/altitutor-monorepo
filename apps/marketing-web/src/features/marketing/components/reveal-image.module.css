@@ -8,3 +8,8 @@
     opacity: 0;
   }
 }
+
+/* Next Image starts with a transparent inline text color. */
+.image[data-image-failed] {
+  color: inherit !important;
+}
