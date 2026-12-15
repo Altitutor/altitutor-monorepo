@@ -27,7 +27,7 @@ function localDatabase(baseURL: string | undefined, key: string | undefined) {
 
 async function seedContact(
   db: ReturnType<typeof localDatabase>,
-  threadStates: ('read' | 'unread' | 'historical')[],
+  threadStates: ('read' | 'unread' | 'historical' | 'historical-read' | 'outbound-read')[],
 ) {
   const contactPhone = `+614${randomInt(10_000_000, 99_999_990)}`;
   const contactId = randomUUID();
@@ -47,19 +47,23 @@ async function seedContact(
       id, contact_id: contactId, owned_number_id: senderId,
     })).error).toBeNull();
     const messageId = randomUUID();
+    const isHistorical = state === 'historical' || state === 'historical-read';
+    const isOutbound = state === 'outbound-read';
     expect((await db.from('messages').insert({
-      id: messageId, conversation_id: id, direction: 'INBOUND', status: 'RECEIVED',
-      body: state === 'historical' ? 'Synthetic historical inbound' : 'Synthetic assignment test message',
-      from_number_e164: contactPhone, to_number_e164: senderPhone,
-      is_historical_import: state === 'historical',
+      id: messageId, conversation_id: id,
+      direction: isOutbound ? 'OUTBOUND' : 'INBOUND', status: isOutbound ? 'DELIVERED' : 'RECEIVED',
+      body: isHistorical ? 'Synthetic historical inbound' : 'Synthetic assignment test message',
+      from_number_e164: isOutbound ? senderPhone : contactPhone,
+      to_number_e164: isOutbound ? contactPhone : senderPhone,
+      is_historical_import: isHistorical,
       created_at: new Date(Date.now() - (state === 'historical' ? 60_000 : 120_000)).toISOString(),
     })).error).toBeNull();
-    if (state === 'read') {
+    if (state === 'read' || state.endsWith('-read')) {
       expect((await db.from('conversation_reads').insert({
         conversation_id: id, staff_id: assigneeId, last_read_message_id: messageId,
       })).error).toBeNull();
     }
-    threads.push({ id, messageId, senderPhone });
+    threads.push({ id, messageId, senderPhone, senderId });
   }
   return { contactId, contactPhone, threads };
 }
@@ -230,6 +234,67 @@ test('subtracts both read routes from the navbar before its unread count refresh
     releaseRefetch();
   }
 });
+
+for (const action of ['Mark as unread', 'Mark as read'] as const) {
+  test(`refreshes the navbar without guessing the route count on ${action}`, async ({ page, baseURL }) => {
+    const db = localDatabase(baseURL, process.env.ADMIN_E2E_SERVICE_ROLE_KEY);
+    const markingRead = action === 'Mark as read';
+    const { contactId, threads: [first] } = await seedContact(db, markingRead
+      ? ['unread', 'unread']
+      : ['read', 'outbound-read', 'historical-read']);
+    await signIn(page);
+
+    if (markingRead) {
+      await page.evaluate(senderId => {
+        sessionStorage.setItem('admin-messaging-ui', JSON.stringify({
+          state: { filters: { page: { listFilter: 'all', ownedNumberFilter: senderId } } },
+          version: 0,
+        }));
+      }, first.senderId);
+      // Prevent the pre-hydration all-sender request from populating the cache.
+      await page.route('**/rest/v1/conversations?**', async route => {
+        const params = new URL(route.request().url()).searchParams;
+        if (route.request().method() === 'GET' && params.get('select')?.includes('scheduled_message_at') &&
+            !params.has('owned_number_id')) {
+          await route.abort();
+        } else {
+          await route.continue();
+        }
+      });
+    }
+
+    await page.goto('/messages');
+    const summary = (count: number) => count === 0 ? 'Messages' :
+      `Messages, ${count} unread conversation${count === 1 ? '' : 's'}`;
+    const badge = page.getByRole('link', { name: /^Messages(?:, [0-9]+ unread conversations?)?$/ });
+    await expect(badge).toHaveAccessibleName(/^Messages, [0-9]+ unread conversations?$/);
+    const before = Number((await badge.getAttribute('aria-label'))?.match(/[0-9]+/)?.[0]);
+    const row = rowFor(page, contactId);
+    await row.hover();
+
+    let release!: () => void;
+    const hold = new Promise<void>(resolve => { release = resolve; });
+    const rpc = '**/rest/v1/rpc/get_unread_contact_conversation_count';
+    await page.route(rpc, async route => {
+      await hold;
+      await route.continue();
+    });
+    try {
+      const write = page.waitForResponse(response => {
+        const pathname = new URL(response.url()).pathname;
+        return markingRead
+          ? pathname === '/rest/v1/conversations' && response.request().method() === 'PATCH'
+          : pathname === '/rest/v1/conversation_reads' && response.request().method() === 'DELETE';
+      });
+      await row.getByRole('button', { name: action, exact: true }).click();
+      expect((await write).status()).toBe(204);
+      await expect(badge).toHaveAccessibleName(summary(before));
+    } finally {
+      release();
+    }
+    await expect(badge).toHaveAccessibleName(summary(before + (markingRead ? -2 : 1)));
+  });
+}
 
 for (const surface of ['list', 'header'] as const) {
   test(`rejects a reread route before the unread snapshot refreshes in the ${surface}`, async ({ page, baseURL }) => {

@@ -798,6 +798,7 @@ export async function fetchConversationList(
 
   const byContact = new Map<string, AggregatedConversation>();
   const groups: GroupConversation[] = [];
+  const hasAllContactRoutes = !ownedNumberId && !failed && typedConversations.length < CONVERSATION_LIST_LIMIT;
 
   for (const conv of typedConversations) {
     const contactId = conv.contact_id;
@@ -849,6 +850,7 @@ export async function fetchConversationList(
         latestMessage: null,
         unreadCount: 0,
         unreadConversationIds: [],
+        hasAllContactRoutes,
         conversationIds: [],
         assignedStaffId: null,
       });

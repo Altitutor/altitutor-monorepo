@@ -1,6 +1,7 @@
 /** @jest-environment node */
-// Run only through the owned runtime: pnpm dev:isolated exec -- pnpm --filter
-// ucat-web exec jest --runInBand --testMatch '**/generation-replacement.integration.ts'
+// From the repo root with an owned runtime running:
+// pnpm dev:isolated exec -- node node_modules/jest/bin/jest.js --config apps/ucat-web/jest.config.js \
+//   --runInBand --testMatch '**/generation-replacement.integration.ts'
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { randomUUID } from "node:crypto";

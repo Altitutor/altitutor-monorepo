@@ -1,4 +1,4 @@
-import { QueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { messagesKeys } from '../../api/queryKeys';
 import { findUnreadCacheEntry } from '../conversationUnreadCache';
 import {
@@ -52,6 +52,7 @@ describe('unread query cache', () => {
     qc.setQueryData(filteredKey, [unreadContact]);
     qc.setQueryData(listKey, [{
       ...unreadContact,
+      hasAllContactRoutes: true,
       unreadCount: 2,
       conversationIds: ['conv-a', 'conv-b'],
       unreadConversationIds: ['conv-a', 'conv-b'],
@@ -65,9 +66,51 @@ describe('unread query cache', () => {
     expect(qc.getQueryData(filteredKey)).toEqual([{ ...unreadContact, unreadCount: 0, unreadConversationIds: [] }]);
   });
 
+  it('keeps the badge steady while marking read routes with unknown unread eligibility unread', async () => {
+    const qc = new QueryClient();
+    qc.setQueryData(listKey, [{
+      ...unreadContact,
+      unreadCount: 0,
+      unreadConversationIds: [],
+      conversationIds: ['conv-a', 'outbound-only', 'historical-import'],
+    }]);
+    qc.setQueryData(messagesKeys.unreadCount(), 5);
+
+    await applyOptimisticUnread(qc, { contactId: 'c-1' }, true);
+
+    expect(qc.getQueryData(messagesKeys.unreadCount())).toBe(5);
+    expect(findUnreadCacheEntry(qc.getQueryData(listKey), { contactId: 'c-1' })?.unreadCount).toBeGreaterThan(0);
+  });
+
+  it.each(['filtered', 'truncated'] as const)('refetches the active badge after marking a %s contact read', async (scope) => {
+    const qc = new QueryClient();
+    const filteredKey = [...messagesKeys.conversationsByContact('sender-a'), 'including-groups'] as const;
+    const partialKey = scope === 'filtered' ? filteredKey : listKey;
+    qc.setQueryData(partialKey, [unreadContact]);
+    qc.setQueryData(messagesKeys.unreadCount(), 5);
+    const observer = new QueryObserver(qc, {
+      queryKey: messagesKeys.unreadCount(),
+      queryFn: async () => 3,
+      staleTime: Infinity,
+    });
+    let receivedCount!: () => void;
+    const refreshed = new Promise<void>(resolve => { receivedCount = resolve; });
+    const unsubscribe = observer.subscribe(result => { if (result.data === 3) receivedCount(); });
+
+    try {
+      const snapshot = await applyOptimisticUnread(qc, { contactId: 'c-1' }, false);
+      expect(qc.getQueryData(messagesKeys.unreadCount())).toBe(5);
+      expect(findUnreadCacheEntry(qc.getQueryData(partialKey), { contactId: 'c-1' })).toEqual({ unreadCount: 0 });
+      markUnreadQueriesStale(qc, snapshot);
+      await refreshed;
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it('keeps the optimistic read state when settlement does not refetch', async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    qc.setQueryData(listKey, [unreadContact]);
+    qc.setQueryData(listKey, [{ ...unreadContact, hasAllContactRoutes: true }]);
     qc.setQueryData(messagesKeys.unreadCount(), 3);
 
     await applyOptimisticUnread(qc, { contactId: 'c-1' }, false);

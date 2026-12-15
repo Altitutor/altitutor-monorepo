@@ -9,6 +9,7 @@ import {
 export type UnreadCacheSnapshot = {
   previousLists: Array<readonly [unknown, unknown]>;
   previousUnread: number | undefined;
+  refreshBadge: boolean;
 };
 
 export async function applyOptimisticUnread(
@@ -27,7 +28,7 @@ export async function applyOptimisticUnread(
 
   // A sender-filtered row may contain only some of the routes updated by a contact-wide action.
   const allSenderLists = qc.getQueriesData({ queryKey: messagesKeys.conversationsByContact() });
-  let badgeDelta = 0;
+  let badgeDelta: number | undefined;
   for (const [, data] of [...allSenderLists, ...previousLists]) {
     const delta = unreadBadgeDeltaForCache(data, target, unread);
     if (delta === undefined) continue;
@@ -39,12 +40,11 @@ export async function applyOptimisticUnread(
     { queryKey: messagesKeys.conversationsByContactBase() },
     (old) => applyUnreadToCachedConversations(old, target, unread)
   );
-  qc.setQueryData(
-    messagesKeys.unreadCount(),
-    Math.max(0, (previousUnread ?? 0) + badgeDelta)
-  );
+  if (previousUnread !== undefined && badgeDelta !== undefined && badgeDelta !== 0) {
+    qc.setQueryData(messagesKeys.unreadCount(), Math.max(0, previousUnread + badgeDelta));
+  }
 
-  return { previousLists, previousUnread };
+  return { previousLists, previousUnread, refreshBadge: badgeDelta === undefined || previousUnread === undefined };
 }
 
 export function restoreUnreadCache(qc: QueryClient, snapshot?: UnreadCacheSnapshot) {
@@ -56,14 +56,17 @@ export function restoreUnreadCache(qc: QueryClient, snapshot?: UnreadCacheSnapsh
 }
 
 /**
- * Mark inbox unread queries stale without refetching mounted ones.
- * A refetch here races the conversation_reads write and snaps the UI back.
+ * Preserve the optimistic list while refreshing the navbar when its delta
+ * was unknown. Call after the read-marker write settles.
  */
-export function markUnreadQueriesStale(qc: QueryClient) {
+export function markUnreadQueriesStale(qc: QueryClient, snapshot?: UnreadCacheSnapshot) {
   void qc.invalidateQueries({ queryKey: messagesKeys.conversations(), refetchType: 'none' });
   void qc.invalidateQueries({
     queryKey: messagesKeys.conversationsByContactBase(),
     refetchType: 'none',
   });
-  void qc.invalidateQueries({ queryKey: messagesKeys.unreadCount(), refetchType: 'none' });
+  void qc.invalidateQueries({
+    queryKey: messagesKeys.unreadCount(),
+    refetchType: snapshot?.refreshBadge ? 'active' : 'none',
+  });
 }

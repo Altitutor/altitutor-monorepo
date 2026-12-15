@@ -404,11 +404,17 @@ def stop(control, repository):
 
 WAIT_FOR_EXEC_RECEIPT = '''
 import os
+import signal
 import sys
 
 with os.fdopen(int(sys.argv[1]), 'rb') as ready:
     if ready.read(1) != b'1':
         sys.exit(1)
+# Python ignores these at startup, undoing Popen's normal restore_signals.
+for name in ('SIGPIPE', 'SIGXFZ', 'SIGXFSZ'):
+    number = getattr(signal, name, None)
+    if number is not None:
+        signal.signal(number, signal.SIG_DFL)
 try:
     os.execvpe(sys.argv[2], sys.argv[2:], os.environ)
 except OSError as error:
@@ -432,6 +438,7 @@ def execute(control, repository, command):
         record = dict(pid=os.getpid(), identity=process_identity(os.getpid()), child=None)
         private_json(receipt, record)
         child = None
+        launch_authorized = False
         def canceled(_number, _frame):
             raise KeyboardInterrupt
         handlers = {number: signal.signal(number, canceled) for number in (signal.SIGTERM, signal.SIGINT)}
@@ -449,6 +456,7 @@ def execute(control, repository, command):
                 ready.close()
                 record['child'] = dict(pid=child.pid, identity=group_identity(child.pid))
                 private_json(receipt, record)
+                launch_authorized = True
                 launch.write(b'1')
                 launch.close()
                 while child.poll() is None:
@@ -458,7 +466,14 @@ def execute(control, repository, command):
                     time.sleep(.2)
                 return child.returncode
             finally:
-                if child:
+                if child and not launch_authorized:
+                    # EOF releases the blocked launcher without starting the command.
+                    launch.close()
+                    try:
+                        child.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        stop_group(child)
+                elif child:
                     stop_group(child)
                 receipt.unlink(missing_ok=True)
                 for number, handler in handlers.items():

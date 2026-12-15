@@ -261,11 +261,26 @@ class WorktreeDevelopmentTests(unittest.TestCase):
 
         command = [sys.executable, '-c', 'from pathlib import Path; import sys; Path(sys.argv[1]).touch()', str(ran)]
         with patch.dict(os.environ, self.environment, clear=True), \
-                patch.object(worktree_dev, 'private_json', side_effect=fail_registration):
+                patch.object(worktree_dev, 'private_json', side_effect=fail_registration), \
+                patch.object(worktree_dev, 'stop_group', side_effect=AssertionError('Unreleased launcher must exit on EOF')):
             with self.assertRaisesRegex(OSError, 'fixture child receipt write failed'):
                 worktree_dev.execute(worktree_dev.control_directory(self.repo), self.repo, command)
         self.assertFalse(ran.exists())
         self.assertEqual(list((Path(data['runtime']) / 'consumers').glob('*.json')), [])
+
+    def test_foreground_command_restores_subprocess_signal_dispositions(self):
+        self.wait_ready(self.start('--apps', 'admin-web'))
+        with patch.dict(os.environ, self.environment, clear=True):
+            control = worktree_dev.control_directory(self.repo)
+            for name in ('SIGPIPE', 'SIGXFZ', 'SIGXFSZ'):
+                if not hasattr(signal, name):
+                    continue
+                with self.subTest(signal=name):
+                    number = getattr(signal, name)
+                    command = ['/bin/sh', '-c', f'kill -{number} "$$"; exit 37']
+                    direct = subprocess.run(command, start_new_session=True)
+                    self.assertEqual(direct.returncode, -number)
+                    self.assertEqual(worktree_dev.execute(control, self.repo, command), direct.returncode)
 
     def test_app_startup_failure_stops_only_the_owned_database(self):
         (self.fixture.base / 'fail-app').touch()

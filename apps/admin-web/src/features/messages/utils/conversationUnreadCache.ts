@@ -71,7 +71,14 @@ export function applyUnreadToCachedConversations(
     const nextUnreadCount = unread ? Math.max(1, nextIds.length) : nextIds.length;
     if (item.unreadCount === nextUnreadCount && nextIds.length === previousIds.length &&
         nextIds.every((id, index) => id === previousIds[index])) return item;
-    return { ...item, unreadCount: nextUnreadCount, unreadConversationIds: nextIds };
+    return {
+      ...item,
+      unreadCount: nextUnreadCount,
+      unreadConversationIds: nextIds,
+      ...(unread && item.kind !== 'group' && nextIds.length > previousIds.length
+        ? { unreadIdsAreOptimistic: true }
+        : {}),
+    };
   });
 }
 
@@ -85,9 +92,12 @@ export function unreadBadgeDeltaForCache(
   const match = items.find((item) => isRecord(item) && itemMatchesUnreadTarget(item, target));
   if (!isRecord(match)) return undefined;
 
-  // The navbar count includes contact routes only, regardless of how they are grouped in the list.
   if (match.kind === 'group') return 0;
+  // A read route's presence does not prove that removing its read marker
+  // makes it eligible for the global count. Optimistic IDs express UI intent.
+  if (unread || match.unreadIdsAreOptimistic === true) return undefined;
   const previousIds = conversationIds(match.unreadConversationIds);
-  const nextIds = updatedUnreadIds(previousIds, affectedConversationIds(match, target), unread);
-  return nextIds.length - previousIds.length;
+  if ('conversationId' in target) return previousIds.includes(target.conversationId) ? -1 : 0;
+  if (match.hasAllContactRoutes !== true) return undefined;
+  return 0 - previousIds.length;
 }

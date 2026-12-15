@@ -296,7 +296,7 @@ export function useMarkRead() {
     },
     onMutate: (args) => applyOptimisticUnread(qc, { contactId: args.contactId }, false),
     onError: (_error, _args, snapshot) => restoreUnreadCache(qc, snapshot),
-    onSettled: () => markUnreadQueriesStale(qc),
+    onSettled: (_data, _error, _args, snapshot) => markUnreadQueriesStale(qc, snapshot),
   });
 }
 
@@ -313,7 +313,7 @@ export function useMarkUnread() {
     },
     onMutate: (conversationId) => applyOptimisticUnread(qc, { conversationId }, true),
     onError: (_error, _conversationId, snapshot) => restoreUnreadCache(qc, snapshot),
-    onSettled: () => markUnreadQueriesStale(qc),
+    onSettled: (_data, _error, _conversationId, snapshot) => markUnreadQueriesStale(qc, snapshot),
   });
 }
 
@@ -338,7 +338,7 @@ export function useMarkContactUnread() {
     },
     onMutate: (contactId) => applyOptimisticUnread(qc, { contactId }, true),
     onError: (_error, _contactId, snapshot) => restoreUnreadCache(qc, snapshot),
-    onSettled: () => markUnreadQueriesStale(qc),
+    onSettled: (_data, _error, _contactId, snapshot) => markUnreadQueriesStale(qc, snapshot),
   });
 }
 
@@ -444,6 +444,6 @@ export function useMarkConversationRead() {
     },
     onMutate: (args) => applyOptimisticUnread(qc, { conversationId: args.conversationId }, false),
     onError: (_error, _args, snapshot) => restoreUnreadCache(qc, snapshot),
-    onSettled: () => markUnreadQueriesStale(qc),
+    onSettled: (_data, _error, _args, snapshot) => markUnreadQueriesStale(qc, snapshot),
   });
 }
