@@ -69,6 +69,8 @@ const ucatDropdownChildren: DropdownChild[] = [
   { title: 'Questions', href: '/ucat/questions', icon: FileQuestion },
   { title: 'Sets', href: '/ucat/sets', icon: Layers },
   { title: 'Mocks', href: '/ucat/mocks', icon: ScrollText },
+  { type: 'heading', title: 'Session content' },
+  { title: 'Lessons', href: '/ucat/lessons', icon: BookOpen },
   { type: 'heading', title: 'Students' },
   { title: 'Students', href: '/ucat/students', icon: Users },
   { title: 'Sessions', href: '/ucat/classes', icon: School },
