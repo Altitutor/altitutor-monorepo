@@ -21,6 +21,7 @@ import { proseMirrorToPlainText } from '@/features/ucat/shared/lib/rich-text'
 import { cn } from '@/shared/utils'
 
 type StemOption = { id: string; text: string }
+type QuestionSurface = (key: string, enabled: boolean, render: (region: (name: string, content: ReactNode) => ReactNode) => ReactNode) => ReactNode
 
 type UcatLearningModuleLessonPreviewProps = {
   title: string
@@ -31,6 +32,7 @@ type UcatLearningModuleLessonPreviewProps = {
   skillTrainers?: SkillTrainerOption[]
   scopedDetails?: StemDetailRow[]
   renderSkillTrainer?: (trainerId: string, moduleBlockId: string | null) => ReactNode
+  renderQuestionSurface?: QuestionSurface
   live?: boolean
 }
 
@@ -197,11 +199,15 @@ function LinkedQuestionPreview({
   stemOptions,
   questionOptions,
   scopedDetails,
+  renderQuestionSurface,
+  live,
 }: {
   block: DraftBlock
   stemOptions: StemOption[]
   questionOptions: UcatQuestionCatalogItem[]
   scopedDetails?: StemDetailRow[]
+  renderQuestionSurface?: QuestionSurface
+  live: boolean
 }) {
   const [showAnswer, setShowAnswer] = useState(false)
   const stemLabel =
@@ -246,17 +252,13 @@ function LinkedQuestionPreview({
           Reset
         </Button>
       </div>
-      <div className="h-[min(70vh,640px)] min-h-[420px] overflow-hidden rounded-lg border bg-background">
+      <div className={cn('overflow-hidden rounded-lg border bg-background', live ? 'h-[min(50vh,420px)] min-h-[320px]' : 'h-[min(70vh,640px)] min-h-[420px]')}>
         {detailQuery.isLoading ? (
           <div className="flex size-full items-center justify-center p-6 text-sm text-muted-foreground">
             Loading question preview...
           </div>
         ) : previewQuestion ? (
-          <UcatQuestionEnginePreview
-            question={previewQuestion}
-            showAnswerExplanations={showAnswer}
-            interactive={false}
-          />
+          renderQuestionSurface ? renderQuestionSurface(`${block.clientId}:${previewQuestion.id}`, !showAnswer, (region) => <UcatQuestionEnginePreview question={previewQuestion} showAnswerExplanations={showAnswer} interactive={false} renderInkRegion={region} />) : <UcatQuestionEnginePreview question={previewQuestion} showAnswerExplanations={showAnswer} interactive={false} />
         ) : (
           <div className="flex size-full items-center justify-center p-6 text-sm text-muted-foreground">
             Could not preview this question.
@@ -301,6 +303,7 @@ function LessonBlockContent({
   skillTrainers,
   scopedDetails,
   renderSkillTrainer,
+  renderQuestionSurface,
   live,
 }: {
   block: DraftBlock
@@ -309,6 +312,7 @@ function LessonBlockContent({
   skillTrainers: SkillTrainerOption[]
   scopedDetails?: StemDetailRow[]
   renderSkillTrainer?: (trainerId: string, moduleBlockId: string | null) => ReactNode
+  renderQuestionSurface?: QuestionSurface
   live: boolean
 }) {
   if (block.block_type === 'text') return <TextBlock block={block} />
@@ -321,6 +325,8 @@ function LessonBlockContent({
         stemOptions={stemOptions}
         questionOptions={questionOptions}
         scopedDetails={scopedDetails}
+        renderQuestionSurface={renderQuestionSurface}
+        live={live}
       />
     )
   }
@@ -408,6 +414,7 @@ export function UcatLearningModuleLessonPreview({
   skillTrainers = [],
   scopedDetails,
   renderSkillTrainer,
+  renderQuestionSurface,
   live = false,
 }: UcatLearningModuleLessonPreviewProps) {
   const [activeIndex, setActiveIndex] = useState(0)
@@ -469,6 +476,7 @@ export function UcatLearningModuleLessonPreview({
                       skillTrainers={skillTrainers}
                       scopedDetails={scopedDetails}
                       renderSkillTrainer={renderSkillTrainer}
+                      renderQuestionSurface={renderQuestionSurface}
                       live={live}
                     />
                   </div>

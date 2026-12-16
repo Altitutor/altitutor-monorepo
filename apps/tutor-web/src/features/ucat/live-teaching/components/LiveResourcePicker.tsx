@@ -77,10 +77,10 @@ export function ResourcePreview({ item, sessionId, options, live = false, allowI
   if (item.tab === 'modules') {
     if (learningModule.isLoading) return <p role="status">Loading learning module…</p>
     if (learningModule.isError || !learningModule.data) return <p role="alert">Could not load the learning module.</p>
-    return <ScopedModulePreview sessionId={sessionId} module={learningModule.data} options={options} live={live} blockId={blockId} />
+    return <ScopedModulePreview sessionId={sessionId} module={learningModule.data} options={options} live={live} allowInk={allowInk} blockId={blockId} />
   }
   if (item.tab === 'lessons') return <LessonPreview lesson={item} sessionId={sessionId} options={options} />
-  return <TrainerPreview sessionId={sessionId} trainerId={item.id} trainerKey={item.trainerKey ?? ''} blockId={blockId} />
+  return <TrainerPreview sessionId={sessionId} trainerId={item.id} trainerKey={item.trainerKey ?? ''} blockId={blockId} allowInk={live && allowInk} />
 }
 
 function LessonPreview({ lesson, sessionId, options }: { lesson: LiveResourceOption; sessionId: string; options: LiveResourceOption[] }) {
@@ -95,7 +95,7 @@ function LessonPreview({ lesson, sessionId, options }: { lesson: LiveResourceOpt
   </div>
 }
 
-function ScopedModulePreview({ sessionId, module, options, live, blockId }: { sessionId: string; module: Awaited<ReturnType<typeof liveTeachingApi.modulePreview>>; options: LiveResourceOption[]; live: boolean; blockId?: string }) {
+function ScopedModulePreview({ sessionId, module, options, live, allowInk, blockId }: { sessionId: string; module: Awaited<ReturnType<typeof liveTeachingApi.modulePreview>>; options: LiveResourceOption[]; live: boolean; allowInk: boolean; blockId?: string }) {
   const blocks = module.blocks.map((row) => ({ ...row, clientId: row.id }))
   const stemIds = Array.from(new Set(blocks.flatMap((block) => block.question_stem_id ? [block.question_stem_id] : [])))
   const questions = useQueries({ queries: stemIds.map((id) => ({
@@ -105,13 +105,13 @@ function ScopedModulePreview({ sessionId, module, options, live, blockId }: { se
   if (questions.some((query) => query.isLoading)) return <p role="status">Loading learning module questions…</p>
   if (questions.some((query) => query.isError)) return <p role="alert">Could not load the learning module questions.</p>
   const details = questions.flatMap((query) => query.data ?? [])
-  return <div className="min-h-0 flex-1 overflow-auto"><UcatLearningModuleLessonPreview live={live} title={module.title} description={module.description ?? ''} blocks={blocks} stemOptions={details.map((detail) => ({ id: detail.id, text: proseMirrorToPlainText(detail.stem_text) }))} scopedDetails={details} renderSkillTrainer={(trainerId, moduleBlockId) => {
+  return <div className="min-h-0 flex-1 overflow-auto"><UcatLearningModuleLessonPreview live={live} title={module.title} description={module.description ?? ''} blocks={blocks} stemOptions={details.map((detail) => ({ id: detail.id, text: proseMirrorToPlainText(detail.stem_text) }))} scopedDetails={details} renderQuestionSurface={live && allowInk ? (key, enabled, render) => <LiveQuestionInk questionKey={key} enabled={enabled}>{render}</LiveQuestionInk> : undefined} renderSkillTrainer={(trainerId, moduleBlockId) => {
     const trainer = options.find((option) => option.tab === 'trainers' && option.id === trainerId)
-    return trainer ? <TrainerPreview sessionId={sessionId} trainerId={trainerId} trainerKey={trainer.trainerKey ?? ''} blockId={live && moduleBlockId ? blockId : undefined} moduleBlockId={live && blockId ? moduleBlockId ?? undefined : undefined} /> : <p role="alert">This skill trainer is unavailable.</p>
+    return trainer ? <TrainerPreview sessionId={sessionId} trainerId={trainerId} trainerKey={trainer.trainerKey ?? ''} blockId={live && moduleBlockId ? blockId : undefined} moduleBlockId={live && blockId ? moduleBlockId ?? undefined : undefined} allowInk={live && allowInk} /> : <p role="alert">This skill trainer is unavailable.</p>
   }} /></div>
 }
 
-function TrainerPreview({ sessionId, trainerId, trainerKey, blockId, moduleBlockId }: { sessionId: string; trainerId: string; trainerKey: string; blockId?: string; moduleBlockId?: string }) {
+function TrainerPreview({ sessionId, trainerId, trainerKey, blockId, moduleBlockId, allowInk = false }: { sessionId: string; trainerId: string; trainerKey: string; blockId?: string; moduleBlockId?: string; allowInk?: boolean }) {
   const query = useLiveTrainerPreview(sessionId, trainerId, blockId, moduleBlockId)
   const [index, setIndex] = useState(0)
   const items = query.data ?? []
@@ -120,9 +120,10 @@ function TrainerPreview({ sessionId, trainerId, trainerKey, blockId, moduleBlock
   if (query.isError) return <p role="alert">Could not load the skill trainer.</p>
   if (!isUcatSkillTrainerKey(trainerKey)) return <p role="alert">This skill trainer cannot be previewed.</p>
   if (!current) return <p className="min-h-0 flex-1 text-sm text-muted-foreground">No approved active questions are available.</p>
-  return <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
+  const content = <SkillTrainerItemPreview trainerKey={trainerKey} content={current.content} contentKey={current.id} showAnswer={false} RichContent={({ json, plainText, className }) => <UcatRichContentBlock json={json} plainText={plainText} textTone="theme" className={className} />} />
+  return <div className={`flex min-h-0 flex-col gap-3 overflow-hidden ${moduleBlockId && allowInk ? 'h-[min(50vh,420px)] flex-none' : 'flex-1'}`}>
     <p className="text-sm text-muted-foreground">Question {index + 1} of {items.length}</p>
-    <div className="min-h-0 flex-1 overflow-auto"><SkillTrainerItemPreview trainerKey={trainerKey} content={current.content} contentKey={current.id} showAnswer={false} RichContent={({ json, plainText, className }) => <UcatRichContentBlock json={json} plainText={plainText} textTone="theme" className={className} />} /></div>
+    <div className="min-h-0 flex-1 overflow-auto">{allowInk ? <LiveQuestionInk questionKey={current.id}>{(region) => region('Question', content)}</LiveQuestionInk> : content}</div>
     <div className="flex shrink-0 gap-2"><Button type="button" variant="outline" disabled={index === 0} onClick={() => setIndex(index - 1)}>Previous</Button><Button type="button" variant="outline" disabled={index >= items.length - 1} onClick={() => setIndex(index + 1)}>Next</Button></div>
   </div>
 }
