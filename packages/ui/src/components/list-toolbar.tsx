@@ -9,6 +9,8 @@ import type {
   DataTableState,
 } from '@altitutor/shared';
 import { DataTableToolbar, type DataTableColumnViewGroup, type DataTableSearchFromOption } from './data-table-toolbar';
+import type { ToolbarView } from './toolbar-view';
+import type { ToolbarFilterEditor } from './toolbar-filters';
 
 export interface ListToolbarProps {
   /** Controlled search value */
@@ -50,6 +52,8 @@ export interface ListToolbarProps {
   searchLeadingAccessory?: React.ReactNode;
   quickFilters?: import('@altitutor/shared').QuickFilter[];
   viewTarget?: string;
+  view?: ToolbarView;
+  viewContent?: ToolbarFilterEditor;
   onQuickFilterApply?: (view: import('@altitutor/shared').QuickFilter) => void;
 }
 
@@ -102,6 +106,8 @@ export function ListToolbar({
   searchLeadingAccessory,
   quickFilters,
   viewTarget,
+  view,
+  viewContent,
   onQuickFilterApply,
 }: ListToolbarProps) {
   const state: DataTableState = React.useMemo(
@@ -157,6 +163,8 @@ export function ListToolbar({
       onQuickFilterApply={onQuickFilterApply ?? (() => {})}
       quickFilters={quickFilters}
       viewTarget={viewTarget}
+      view={view}
+      viewContent={viewContent}
       onReset={handleReset}
       filterDefinitions={filterDefinitions}
       sortOptions={sortOptions}

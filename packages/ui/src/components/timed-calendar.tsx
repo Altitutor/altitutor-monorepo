@@ -90,8 +90,8 @@ export function TimedCalendar<T>({
           minWidth: dates.length > 1 ? "max-content" : undefined,
         }}
       >
-        <div className="sticky top-0 z-20 border-b border-r bg-background p-2 text-center text-xs font-medium">
-          {timezone ? timezone.replaceAll("_", " ") : "Time"}
+        <div className="sticky top-0 z-20 break-words border-b border-r bg-background p-2 text-center text-xs font-medium">
+          {timezone ? timezone.replaceAll("_", " ").replaceAll("/", "/\u200b") : "Time"}
         </div>
         {days.map(({ date }) => (
           <div
