@@ -1,12 +1,14 @@
 'use client'
 
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, Check, RotateCcw } from 'lucide-react'
 import { Button } from '@altitutor/ui'
 import type { Json } from '@altitutor/shared'
+import { ResourceFileViewer } from '@/features/resources/components/resource-file-viewer'
 import { UcatRichContentBlock } from '@/features/ucat/question-engine-preview/UcatRichContentBlock'
 import { UcatQuestionEnginePreview } from '@/features/ucat/question-engine-preview/UcatQuestionEnginePreview'
 import type { UcatEnginePreviewQuestion } from '@/features/ucat/question-engine-preview/UcatQuestionEnginePreview'
+import type { StemDetailRow } from '@/features/ucat/questions/api/questions'
 import {
   useUcatQuestionDetail,
   type UcatQuestionCatalogItem,
@@ -27,6 +29,9 @@ type UcatLearningModuleLessonPreviewProps = {
   stemOptions?: StemOption[]
   questionOptions?: UcatQuestionCatalogItem[]
   skillTrainers?: SkillTrainerOption[]
+  scopedDetails?: StemDetailRow[]
+  renderSkillTrainer?: (trainerId: string, moduleBlockId: string | null) => ReactNode
+  live?: boolean
 }
 
 type SkillTrainerOption = {
@@ -99,7 +104,7 @@ function TextBlock({ block }: { block: DraftBlock }) {
   )
 }
 
-function VideoBlock({ block }: { block: DraftBlock }) {
+function VideoBlock({ block, live }: { block: DraftBlock; live: boolean }) {
   const content = (block.content ?? {}) as { url?: string }
   const embedUrl = content.url ? getVideoEmbedUrl(content.url) : null
 
@@ -108,24 +113,29 @@ function VideoBlock({ block }: { block: DraftBlock }) {
   }
 
   return (
-    <div className="aspect-video w-full overflow-hidden rounded-lg border">
-      <iframe
-        src={embedUrl}
-        title="Lesson video"
-        className="size-full"
-        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-      />
+    <div className="space-y-2">
+      <div className="aspect-video w-full overflow-hidden rounded-lg border">
+        <iframe
+          src={embedUrl}
+          title="Lesson video"
+          className="size-full"
+          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+        />
+      </div>
+      {live ? <p className="text-sm text-muted-foreground">If the video does not play, check your connection and try again.</p> : null}
     </div>
   )
 }
 
 function FileBlock({ block }: { block: DraftBlock }) {
-  const content = (block.content ?? {}) as { url?: string; label?: string }
+  const content = (block.content ?? {}) as { url?: string; label?: string; mimeType?: string }
   const label = content.label ?? 'Open file'
 
   return (
     <div className="space-y-3">
-      {content.url ? (
+      {content.url ? content.mimeType ? (
+        <ResourceFileViewer filename={label} mimetype={content.mimeType} resourceType="FILE" externalUrl={null} signedUrl={content.url} frameClassName="h-[50vh]" />
+      ) : (
         <iframe src={content.url} title={label} className="h-[50vh] w-full rounded-lg border" />
       ) : null}
       {content.url ? (
@@ -186,10 +196,12 @@ function LinkedQuestionPreview({
   block,
   stemOptions,
   questionOptions,
+  scopedDetails,
 }: {
   block: DraftBlock
   stemOptions: StemOption[]
   questionOptions: UcatQuestionCatalogItem[]
+  scopedDetails?: StemDetailRow[]
 }) {
   const [showAnswer, setShowAnswer] = useState(false)
   const stemLabel =
@@ -199,13 +211,16 @@ function LinkedQuestionPreview({
     block.block_type === 'question' && block.question_id
       ? questionOptions.find((question) => question.id === block.question_id)
       : null
+  const scopedQuestion = scopedDetails?.flatMap((item) => item.questions).find((question) => question.id === block.question_id)
   const questionLabel =
     selectedQuestion?.label ??
+    (scopedQuestion ? proseMirrorToPlainText(scopedQuestion.question_text) : null) ??
     block.question_id
-  const stemId = block.block_type === 'question' ? selectedQuestion?.stemId ?? null : block.question_stem_id
+  const stemId = block.block_type === 'question' ? selectedQuestion?.stemId ?? block.question_stem_id : block.question_stem_id
   const questionId = block.block_type === 'question' ? block.question_id ?? null : null
-  const detailQuery = useUcatQuestionDetail(stemId)
-  const previewQuestion = detailQuery.data ? detailQuestionToPreview(detailQuery.data, questionId) : null
+  const detailQuery = useUcatQuestionDetail(scopedDetails ? null : stemId)
+  const detail = scopedDetails ? scopedDetails.find((item) => item.id === stemId) : detailQuery.data
+  const previewQuestion = detail ? detailQuestionToPreview(detail, questionId) : null
 
   if (!stemId) {
     return (
@@ -284,14 +299,20 @@ function LessonBlockContent({
   stemOptions,
   questionOptions,
   skillTrainers,
+  scopedDetails,
+  renderSkillTrainer,
+  live,
 }: {
   block: DraftBlock
   stemOptions: StemOption[]
   questionOptions: UcatQuestionCatalogItem[]
   skillTrainers: SkillTrainerOption[]
+  scopedDetails?: StemDetailRow[]
+  renderSkillTrainer?: (trainerId: string, moduleBlockId: string | null) => ReactNode
+  live: boolean
 }) {
   if (block.block_type === 'text') return <TextBlock block={block} />
-  if (block.block_type === 'video') return <VideoBlock block={block} />
+  if (block.block_type === 'video') return <VideoBlock block={block} live={live} />
   if (block.block_type === 'file') return <FileBlock block={block} />
   if (block.block_type === 'question_stem' || block.block_type === 'question') {
     return (
@@ -299,10 +320,12 @@ function LessonBlockContent({
         block={block}
         stemOptions={stemOptions}
         questionOptions={questionOptions}
+        scopedDetails={scopedDetails}
       />
     )
   }
   if (block.block_type === 'skill_trainer') {
+    if (renderSkillTrainer && block.skill_trainer_id) return renderSkillTrainer(block.skill_trainer_id, block.id)
     return <SkillTrainerPreview block={block} skillTrainers={skillTrainers} />
   }
   return null
@@ -383,6 +406,9 @@ export function UcatLearningModuleLessonPreview({
   stemOptions = [],
   questionOptions = [],
   skillTrainers = [],
+  scopedDetails,
+  renderSkillTrainer,
+  live = false,
 }: UcatLearningModuleLessonPreviewProps) {
   const [activeIndex, setActiveIndex] = useState(0)
   const blockRefs = useRef(new Map<string, HTMLDivElement>())
@@ -414,10 +440,10 @@ export function UcatLearningModuleLessonPreview({
         <div className="flex flex-col gap-6 lg:flex-row">
           <div className="min-w-0 flex-1 space-y-6">
             <header className="space-y-2">
-              <Button type="button" variant="ghost" size="sm" className="-ml-2" disabled>
+              {!live ? <Button type="button" variant="ghost" size="sm" className="-ml-2" disabled>
                 <ArrowLeft className="mr-2 h-4 w-4" />
                 All modules
-              </Button>
+              </Button> : null}
               <div>
                 <h1 className="text-3xl font-bold tracking-tight">{titleText}</h1>
                 {descriptionText ? (
@@ -441,6 +467,9 @@ export function UcatLearningModuleLessonPreview({
                       stemOptions={stemOptions}
                       questionOptions={questionOptions}
                       skillTrainers={skillTrainers}
+                      scopedDetails={scopedDetails}
+                      renderSkillTrainer={renderSkillTrainer}
+                      live={live}
                     />
                   </div>
                 ))}
@@ -448,11 +477,11 @@ export function UcatLearningModuleLessonPreview({
             )}
           </div>
 
-          <LessonContentsSidebar
+          {!live ? <LessonContentsSidebar
             blocks={blocks}
             activeIndex={activeIndex}
             onSelectBlock={goToBlock}
-          />
+          /> : null}
         </div>
       </div>
     </div>
