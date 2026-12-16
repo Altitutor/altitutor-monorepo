@@ -255,11 +255,16 @@ export function MessagesView() {
     },
   });
   const referenceConversationIds = referenceTarget ? [referenceTarget.conversationId] : [];
+  const assignReference = (staffId: string | null) => assignConversation.mutate({
+    conversationIds: referenceConversationIds,
+    displayedUnreadIds: [],
+    staffId,
+  });
   useRegisterRecordActions('message', targetMessageId ?? undefined, conversationTitle, [
     { id: 'mark-read', title: 'Mark as read', icon: MailOpen, action: () => { if (referenceTarget?.lastMessageId) markConversationRead.mutate({ conversationId: referenceTarget.conversationId, lastMessageId: referenceTarget.lastMessageId }); } },
     { id: 'mark-unread', title: 'Mark as unread', icon: Mail, action: () => { if (referenceTarget) markUnread.mutate(referenceTarget.conversationId); } },
-    { id: 'unassign', title: 'Unassign conversation', icon: UserRound, disabled: assignConversation.isPending, action: () => assignConversation.mutate({ conversationIds: referenceConversationIds, staffId: null }) },
-    ...adminStaff.map(person => ({ id: `assign-${person.id}`, title: `Assign to ${person.first_name} ${person.last_name}`, icon: UserRound, disabled: assignConversation.isPending, action: () => assignConversation.mutate({ conversationIds: referenceConversationIds, staffId: person.id }) })),
+    { id: 'unassign', title: 'Unassign conversation', icon: UserRound, disabled: assignConversation.isPending, action: () => assignReference(null) },
+    ...adminStaff.map(person => ({ id: `assign-${person.id}`, title: `Assign to ${person.first_name} ${person.last_name}`, icon: UserRound, disabled: assignConversation.isPending, action: () => assignReference(person.id) })),
   ], { active: Boolean(referenceTarget), runOnly: true });
 
   useAccessoryTitle(activeSelection ? conversationTitle : "Messages");
@@ -361,8 +366,12 @@ export function MessagesView() {
         assigneeId={(listedGroup ?? activeAggregated)?.assignedStaffId ?? null}
         staffOptions={adminStaff}
         onAssign={(staffId) => {
-          const conversationIds = (listedGroup ?? activeAggregated)?.conversationIds ?? [];
-          if (conversationIds.length) assignConversation.mutate({ conversationIds, staffId });
+          const target = listedGroup ?? activeAggregated;
+          if (target) assignConversation.mutate({
+            conversationIds: target.conversationIds,
+            displayedUnreadIds: target.unreadConversationIds,
+            staffId,
+          });
         }}
         contact={activeContact}
         showUnknownNumberActions={linking.showUnknownNumberActions}

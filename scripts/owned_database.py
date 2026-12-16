@@ -33,6 +33,22 @@ class Blocked(RuntimeError):
     pass
 
 
+def process_identity(pid):
+    # Receipts are compared across callers whose sanitized environments may
+    # have different timezones/locales. Keep ps's birth timestamp canonical.
+    result = subprocess.run(['ps', '-p', str(pid), '-o', 'lstart=,command='],
+                            env=dict(os.environ, TZ='UTC', LC_ALL='C'),
+                            capture_output=True, text=True, check=True)
+    return result.stdout.strip()
+
+
+def same_process(pid, identity):
+    try:
+        return bool(identity) and process_identity(pid) == identity
+    except subprocess.CalledProcessError:
+        return False
+
+
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -524,7 +540,12 @@ def consumer(repository, manifest_path, command=None, *, on_ready=None, before_c
             if on_ready:
                 on_ready(environment, descriptor, workdir, project)
             else:
-                run_child(command, repository, environment, descriptor)
+                receipt = workdir / 'test-consumer.json'
+                receipt.write_text(json.dumps(dict(pid=os.getpid(), identity=process_identity(os.getpid()))))
+                try:
+                    run_child(command, repository, environment, descriptor)
+                finally:
+                    receipt.unlink(missing_ok=True)
         finally:
             if before_cleanup:
                 before_cleanup()

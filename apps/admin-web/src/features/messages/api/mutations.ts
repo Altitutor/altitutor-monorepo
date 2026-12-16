@@ -3,6 +3,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { getSupabaseClient } from '@/shared/lib/supabase/client';
 import { useAuthStore } from '@/shared/lib/supabase/auth';
+import { useToast } from '@altitutor/ui';
 import { messagesKeys } from './queryKeys';
 import { fetchContactMessagingAddresses, ensureConversationForContact } from './queries';
 import {
@@ -295,7 +296,7 @@ export function useMarkRead() {
     },
     onMutate: (args) => applyOptimisticUnread(qc, { contactId: args.contactId }, false),
     onError: (_error, _args, snapshot) => restoreUnreadCache(qc, snapshot),
-    onSettled: () => markUnreadQueriesStale(qc),
+    onSettled: (_data, _error, _args, snapshot) => markUnreadQueriesStale(qc, snapshot),
   });
 }
 
@@ -312,7 +313,7 @@ export function useMarkUnread() {
     },
     onMutate: (conversationId) => applyOptimisticUnread(qc, { conversationId }, true),
     onError: (_error, _conversationId, snapshot) => restoreUnreadCache(qc, snapshot),
-    onSettled: () => markUnreadQueriesStale(qc),
+    onSettled: (_data, _error, _conversationId, snapshot) => markUnreadQueriesStale(qc, snapshot),
   });
 }
 
@@ -337,25 +338,76 @@ export function useMarkContactUnread() {
     },
     onMutate: (contactId) => applyOptimisticUnread(qc, { contactId }, true),
     onError: (_error, _contactId, snapshot) => restoreUnreadCache(qc, snapshot),
-    onSettled: () => markUnreadQueriesStale(qc),
+    onSettled: (_data, _error, _contactId, snapshot) => markUnreadQueriesStale(qc, snapshot),
   });
 }
 
+class ConversationReadAssignmentError extends Error {
+  constructor() {
+    super('Only unread conversations can be assigned.');
+  }
+}
+
+type AssignConversationsInput = {
+  conversationIds: string[];
+  displayedUnreadIds: string[];
+  staffId: string | null;
+};
+
 export function useAssignConversations() {
   const qc = useQueryClient();
+  const { toast } = useToast();
   return useMutation({
-    mutationFn: async (args: { conversationIds: string[]; staffId: string | null }) => {
-      if (args.conversationIds.length === 0) return;
+    mutationFn: async ({ conversationIds, displayedUnreadIds, staffId }: AssignConversationsInput) => {
+      if (conversationIds.length === 0) return;
       const supabase = getSupabaseClient() as SupabaseClient<Database>;
+      let targetIds = conversationIds;
+      if (staffId !== null && conversationIds.length > 1) {
+        const [unread, liveInbound] = await Promise.all([
+          supabase.rpc('get_unread_message_conversation_ids', { p_conversation_ids: conversationIds }),
+          supabase.from('conversations')
+            .select('id, live:messages!messages_conversation_id_fkey!inner(id)')
+            .in('id', conversationIds)
+            .eq('live.direction', 'INBOUND')
+            .eq('live.is_historical_import', false)
+            .eq('live.is_reaction', false)
+            .limit(1, { referencedTable: 'live' }),
+        ]);
+        if (unread.error) throw unread.error;
+        if (liveInbound.error) throw liveInbound.error;
+        const unreadIds = new Set(unread.data);
+        const liveInboundIds = new Set(liveInbound.data.map(({ id }) => id));
+        // Failed-message removal can expose historical traffic as unread in the
+        // inbox. Only live inbound routes qualify under the assignment trigger.
+        targetIds = conversationIds.filter(id => unreadIds.has(id) && liveInboundIds.has(id));
+        const becameRead = displayedUnreadIds.some(id => liveInboundIds.has(id) && !unreadIds.has(id));
+        if (targetIds.length === 0 || becameRead) {
+          throw new ConversationReadAssignmentError();
+        }
+      }
       const { error } = await supabase
         .from('conversations')
-        .update({ assigned_staff_id: args.staffId })
-        .in('id', args.conversationIds);
+        .update({ assigned_staff_id: staffId })
+        .in('id', targetIds);
+      if (error?.code === 'P0001' && error.message === 'only an unread conversation can be assigned') {
+        throw new ConversationReadAssignmentError();
+      }
       if (error) throw error;
     },
+    retry: (failureCount, error) => failureCount === 0 && !(error instanceof ConversationReadAssignmentError),
+    onError: (error, { staffId }) => {
+      toast({
+        title: staffId === null ? 'Could not unassign conversation' : 'Could not assign conversation',
+        description: error.message,
+        variant: 'destructive',
+      });
+    },
     onSettled: () => {
-      qc.invalidateQueries({ queryKey: messagesKeys.conversationsByContactBase() });
-      qc.invalidateQueries({ queryKey: messagesKeys.conversations() });
+      return Promise.all([
+        qc.invalidateQueries({ queryKey: messagesKeys.conversationsByContactBase() }),
+        qc.invalidateQueries({ queryKey: messagesKeys.conversations() }),
+        qc.invalidateQueries({ queryKey: messagesKeys.unreadCount() }),
+      ]);
     },
   });
 }
@@ -392,6 +444,6 @@ export function useMarkConversationRead() {
     },
     onMutate: (args) => applyOptimisticUnread(qc, { conversationId: args.conversationId }, false),
     onError: (_error, _args, snapshot) => restoreUnreadCache(qc, snapshot),
-    onSettled: () => markUnreadQueriesStale(qc),
+    onSettled: (_data, _error, _args, snapshot) => markUnreadQueriesStale(qc, snapshot),
   });
 }

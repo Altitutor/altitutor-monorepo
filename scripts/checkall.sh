@@ -141,7 +141,8 @@ section database-contracts
 supabase test db
 
 section generation-replacement
-pnpm --filter ucat-web exec jest --runInBand --testMatch '**/generation-replacement.integration.ts'
+# Keep the database consumer in the tracked session. pnpm exec starts a new one.
+node node_modules/jest/bin/jest.js --config apps/ucat-web/jest.config.js --runInBand --testMatch '**/generation-replacement.integration.ts'
 
 section registration-auth
 python3 supabase/scripts/test-student-registration.py

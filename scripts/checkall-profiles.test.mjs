@@ -37,6 +37,17 @@ function harness(t, profile, extra = {}) {
     "node",
     `if [ "\${1:-}" = --test ]; then exit 0; fi\nexec '${process.execPath}' "$@"`,
   );
+  mkdirSync(path.join(root, "node_modules/jest/bin"), { recursive: true });
+  writeFileSync(
+    path.join(root, "node_modules/jest/bin/jest.js"),
+    `const assert = require('node:assert/strict');
+assert.equal(process.env.ALTITUTOR_OWNED_DB_INNER, '1');
+assert.deepEqual(process.argv.slice(2), [
+  '--config', 'apps/ucat-web/jest.config.js', '--runInBand', '--testMatch',
+  '**/generation-replacement.integration.ts',
+]);
+require('node:fs').appendFileSync(process.env.COMMAND_LOG, 'node ran owned Study Plan Jest\\n');`,
+  );
   script("git", `if [ "$1" != status ]; then printf '%040d\\n' 1; fi`);
   for (const name of ["pnpm", "deno", "supabase"])
     script(
@@ -127,15 +138,16 @@ test("full profile runs UCAT only with coverage and retains unique database suit
     "test-interview-concurrency.py",
   ])
     assert.ok(commands.includes(file));
-  assert.match(commands, /generation-replacement\.integration\.ts/u);
+  assert.match(commands, /^node ran owned Study Plan Jest$/mu);
   assert.equal(receipt.stages.at(-1).name, "owned-cleanup");
   assert.ok(receipt.stages.every((stage) => stage.status === "passed"));
 });
 
 test("failed owned cleanup fails the full receipt rather than certifying the completed browser stage", (t) => {
-  const { result, receipt } = harness(t, "full", { CLEANUP_FAIL: "9" });
+  const { result, receipt, commands } = harness(t, "full", { CLEANUP_FAIL: "9" });
   assert.notEqual(result.status, 0);
   assert.equal(receipt.status, "failed");
+  assert.match(commands, /^node ran owned Study Plan Jest$/mu);
   assert.equal(receipt.stages.at(-1).name, "owned-cleanup");
   assert.equal(receipt.stages.at(-1).status, "failed");
 });
@@ -145,5 +157,6 @@ test("database subset has a separate complete receipt without pretending to run 
   assert.equal(result.status, 0, result.stderr);
   assert.equal(receipt.profile, "database");
   assert.equal(receipt.status, "complete");
+  assert.match(commands, /^node ran owned Study Plan Jest$/mu);
   assert.doesNotMatch(commands, /pnpm lint|pnpm build/u);
 });

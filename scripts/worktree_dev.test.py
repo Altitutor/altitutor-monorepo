@@ -170,6 +170,118 @@ class WorktreeDevelopmentTests(unittest.TestCase):
         self.assertEqual(json.loads(self.call('status').stdout)['project_id'], first['project_id'])
         self.assertIsNone(process.poll())
 
+    def test_database_fixture_verifier_requires_its_own_tracked_consumer(self):
+        data = self.wait_ready(self.start('--apps', 'admin-web'))
+        verifier = self.repo / 'scripts/verify_test_database_target.py'
+        shutil.copy2(Path(__file__).with_name(verifier.name), verifier)
+        ready = self.fixture.base / 'verified-consumer'
+        command = [sys.executable, str(verifier), data['api_url']]
+        tracked = self.start(
+            'exec', '--', sys.executable, '-c',
+            'import subprocess, sys, time\n'
+            'from pathlib import Path\n'
+            'subprocess.run(sys.argv[2:], check=True)\n'
+            'Path(sys.argv[1]).touch()\n'
+            'time.sleep(15)',
+            str(ready), *command,
+        )
+        deadline = time.monotonic() + 5
+        while not ready.exists() and tracked.poll() is None and time.monotonic() < deadline:
+            time.sleep(.05)
+        self.assertTrue(ready.exists(), 'The verifier must accept the tracked subprocess')
+        env = dict(self.environment,
+                   ALTITUTOR_WORKTREE_DEV_MANIFEST=str(Path(data['runtime']) / 'ownership.json'))
+        separate = subprocess.run(command, env=env, capture_output=True, text=True, timeout=5,
+                                  start_new_session=True)
+        self.assertIsNone(tracked.poll())
+        self.assertNotEqual(separate.returncode, 0)
+        self.assertIn('outside a tracked database consumer session', separate.stderr)
+
+    def test_database_fixture_verifier_accepts_owned_runner_descendants(self):
+        for name in ('verify_test_database_target.py', 'verify-study-plan-test-target.py'):
+            shutil.copy2(Path(__file__).with_name(name), self.repo / 'scripts' / name)
+        wrapper = self.repo / 'scripts/verify-study-plan-test-target.py'
+        result = self.fixture.call(
+            'run', '--manifest', str(self.fixture.manifest), '--', sys.executable, '-c',
+            'import os, subprocess, sys\n'
+            'subprocess.run([sys.executable, sys.argv[1], os.environ["SUPABASE_URL"]], check=True)',
+            str(wrapper), timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.fixture.runtime / 'test-consumer.json').exists())
+
+    def test_fast_foreground_verifier_uses_normal_exec_path(self):
+        data = self.wait_ready(self.start('--apps', 'admin-web'))
+        verifier = self.repo / 'scripts/verify_test_database_target.py'
+        shutil.copy2(Path(__file__).with_name(verifier.name), verifier)
+        fast = self.call('exec', '--', sys.executable, str(verifier), data['api_url'])
+        self.assertEqual(fast.returncode, 0, fast.stderr)
+
+    def test_foreground_verifier_waits_for_delayed_child_receipt(self):
+        data = self.wait_ready(self.start('--apps', 'admin-web'))
+        verifier = self.repo / 'scripts/verify_test_database_target.py'
+        shutil.copy2(Path(__file__).with_name(verifier.name), verifier)
+        ready = self.fixture.base / 'foreground-verifier-finished'
+        write_receipt = worktree_dev.private_json
+        executed_before_publication = []
+
+        def publish_late(path, record):
+            if path.parent.name == 'consumers' and record.get('child'):
+                deadline = time.monotonic() + 2
+                while not ready.exists() and time.monotonic() < deadline:
+                    time.sleep(.025)
+                executed_before_publication.append(ready.exists())
+            write_receipt(path, record)
+
+        command = [
+            sys.executable, '-c',
+            'from pathlib import Path\n'
+            'import subprocess, sys\n'
+            'code = subprocess.run(sys.argv[2:]).returncode\n'
+            'Path(sys.argv[1]).touch()\n'
+            'sys.exit(code)',
+            str(ready), sys.executable, str(verifier), data['api_url'],
+        ]
+        with patch.dict(os.environ, self.environment, clear=True), \
+                patch.object(worktree_dev, 'private_json', side_effect=publish_late):
+            status = worktree_dev.execute(worktree_dev.control_directory(self.repo), self.repo, command)
+        self.assertEqual(executed_before_publication, [False], f'Foreground verifier exited {status}')
+        self.assertEqual(status, 0)
+        self.assertTrue(ready.exists())
+
+    def test_failed_child_receipt_publication_never_runs_foreground_command(self):
+        data = self.wait_ready(self.start('--apps', 'admin-web'))
+        ran = self.fixture.base / 'unregistered-command-ran'
+        write_receipt = worktree_dev.private_json
+
+        def fail_registration(path, record):
+            if path.parent.name == 'consumers' and record.get('child'):
+                raise OSError('fixture child receipt write failed')
+            write_receipt(path, record)
+
+        command = [sys.executable, '-c', 'from pathlib import Path; import sys; Path(sys.argv[1]).touch()', str(ran)]
+        with patch.dict(os.environ, self.environment, clear=True), \
+                patch.object(worktree_dev, 'private_json', side_effect=fail_registration), \
+                patch.object(worktree_dev, 'stop_group', side_effect=AssertionError('Unreleased launcher must exit on EOF')):
+            with self.assertRaisesRegex(OSError, 'fixture child receipt write failed'):
+                worktree_dev.execute(worktree_dev.control_directory(self.repo), self.repo, command)
+        self.assertFalse(ran.exists())
+        self.assertEqual(list((Path(data['runtime']) / 'consumers').glob('*.json')), [])
+
+    def test_foreground_command_restores_subprocess_signal_dispositions(self):
+        self.wait_ready(self.start('--apps', 'admin-web'))
+        with patch.dict(os.environ, self.environment, clear=True):
+            control = worktree_dev.control_directory(self.repo)
+            for name in ('SIGPIPE', 'SIGXFZ', 'SIGXFSZ'):
+                if not hasattr(signal, name):
+                    continue
+                with self.subTest(signal=name):
+                    number = getattr(signal, name)
+                    command = ['/bin/sh', '-c', f'kill -{number} "$$"; exit 37']
+                    direct = subprocess.run(command, start_new_session=True)
+                    self.assertEqual(direct.returncode, -number)
+                    self.assertEqual(worktree_dev.execute(control, self.repo, command), direct.returncode)
+
     def test_app_startup_failure_stops_only_the_owned_database(self):
         (self.fixture.base / 'fail-app').touch()
         process = self.start()
