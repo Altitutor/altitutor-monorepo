@@ -9,16 +9,12 @@ const local = process.env.CAST_DB_INTEGRATION === '1'
   const context = { params: Promise.resolve({ sessionId }) }
   const request = () => new Request('http://localhost/cast/content?generation=1')
 
-  it('renders the authorized projection and rejects an unassigned tutor', async () => {
+  it('rejects a URL-only legacy image and an unassigned tutor', async () => {
     if (!process.env.NEXT_PUBLIC_SUPABASE_URL?.startsWith('http://127.0.0.1:')) throw new Error('Owned local database required')
     mockActor = '00000000-0000-0000-0000-000000000010'
     const response = await GET(request(), context)
-    expect(response.status).toBe(200)
-    const body = await response.json()
-    expect(body.promptRich.content[0].content[0].marks[0].type).toBe('bold')
-    expect(body.promptRich.content[1].attrs.pdfMathSrc).toMatch(/^data:image\/png;base64,/)
-    expect(body.promptRich.content[2].attrs.alt).toBe('Diagram')
-    expect(JSON.stringify(body)).not.toContain('PRIVATE')
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({ error: 'Cast unavailable' })
     mockActor = '00000000-0000-0000-0000-000000000011'
     expect((await GET(request(), context)).status).toBe(403)
   })

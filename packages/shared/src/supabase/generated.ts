@@ -25480,6 +25480,46 @@ export type Database = {
           },
         ]
       }
+      ucat_live_cast_question: {
+        Row: {
+          generation: number
+          question_id: string
+          session_id: string
+        }
+        Insert: {
+          generation: number
+          question_id: string
+          session_id: string
+        }
+        Update: {
+          generation?: number
+          question_id?: string
+          session_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ucat_live_cast_question_question_id_fkey"
+            columns: ["question_id"]
+            isOneToOne: false
+            referencedRelation: "ucat_questions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_cast_question_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: true
+            referencedRelation: "ucat_live_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_cast_question_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: true
+            referencedRelation: "vtutor_ucat_live_session_state"
+            referencedColumns: ["session_id"]
+          },
+        ]
+      }
       ucat_live_cast_state: {
         Row: {
           active: boolean
@@ -56629,6 +56669,14 @@ export type Database = {
         Returns: number
       }
       ucat_live_cast_plain_text: { Args: { p_content: Json }; Returns: string }
+      ucat_live_cast_presenter_assets: {
+        Args: {
+          p_actor_user_id: string
+          p_generation: number
+          p_session_id: string
+        }
+        Returns: Json
+      }
       ucat_live_cast_presenter_projection: {
         Args: {
           p_actor_user_id: string
