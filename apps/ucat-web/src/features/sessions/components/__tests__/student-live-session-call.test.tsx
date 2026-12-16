@@ -6,7 +6,7 @@ import { StudentLiveSession } from "../student-live-session";
 const mockPush = jest.fn();
 jest.mock("next/navigation", () => ({ useRouter: () => ({ push: mockPush }) }));
 jest.mock("next/link", () => ({ __esModule: true, default: ({ children }: { children: React.ReactNode }) => children }));
-jest.mock("@altitutor/ui", () => ({ UcatSessionCall: ({ sessionId }: { sessionId: string }) => <div>Call for {sessionId}</div> }));
+jest.mock("@altitutor/ui", () => ({ UcatSessionCall: ({ sessionId }: { sessionId: string }) => <div>Call for {sessionId}<button>Reconnect</button></div> }));
 jest.mock("@/components/ui/button", () => ({ Button: (props: React.ButtonHTMLAttributes<HTMLButtonElement>) => <button {...props} /> }));
 jest.mock("../student-live-set", () => ({ StudentLiveSet: () => <div>Set</div> }));
 jest.mock("../student-live-trainer", () => ({ StudentLiveTrainer: () => <div>Trainer</div> }));
@@ -34,6 +34,22 @@ it("DEV-598 keeps the student call in the waiting room and live session", async 
   await act(async () => client.invalidateQueries({ queryKey: ["ucat", "live-session", sessionId] }));
   await screen.findByText("Current block");
   expect(screen.getByText(`Call for ${sessionId}`)).toBeTruthy();
+});
+
+it("DEV-598 hides call rejoin after the student is removed from the roster", async () => {
+  let assigned = true;
+  global.fetch = jest.fn(async (url) => {
+    if (String(url).endsWith("/join") && !assigned) return { ok: false, status: 403 } as Response;
+    return response(String(url).endsWith("/state") ? state : {});
+  });
+  const client = setup();
+  await screen.findByText(`Call for ${sessionId}`);
+  expect(screen.getByRole("button", { name: "Reconnect" })).toBeTruthy();
+  assigned = false;
+  await act(async () => client.invalidateQueries({ queryKey: ["ucat", "live-session", sessionId] }));
+  expect((await screen.findByRole("alert")).textContent).toContain("not currently assigned");
+  expect(screen.queryByText(`Call for ${sessionId}`)).toBeNull();
+  expect(screen.queryByRole("button", { name: /rejoin|reconnect/i })).toBeNull();
 });
 
 it("DEV-598 removes the student call before Exit completes", async () => {
