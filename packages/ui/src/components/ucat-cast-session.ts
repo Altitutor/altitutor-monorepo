@@ -1,7 +1,7 @@
 import { UcatCastMedia } from "./ucat-cast-media";
 
 type ProjectionReader<T> = (signal: AbortSignal) => Promise<T>;
-type ProjectionRenderer<T> = (canvas: HTMLCanvasElement, projection: T) => Promise<void>;
+type ProjectionRenderer<T> = (canvas: HTMLCanvasElement, projection: T, signal: AbortSignal) => Promise<void>;
 
 type Timer = ReturnType<typeof setInterval>;
 
@@ -27,7 +27,9 @@ export class UcatCastSession<T> {
     try {
       const projection = await this.readWithDeadline(controller.signal);
       if (controller.signal.aborted || this.generation !== generation) return;
-      await this.render(this.canvas, projection);
+      await this.render(this.canvas, projection, controller.signal);
+      if (controller.signal.aborted || this.generation !== generation) return;
+      await this.readWithDeadline(controller.signal);
       if (controller.signal.aborted || this.generation !== generation) return;
       this.media.start(this.canvas);
       this.timer = setInterval(() => { void this.refresh(generation, controller); }, 5000);

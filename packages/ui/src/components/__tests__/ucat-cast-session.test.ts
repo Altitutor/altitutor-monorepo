@@ -34,15 +34,25 @@ it("DEV-598 stops a cast after the session access check denies the presenter", a
 
 it("DEV-598 stops a cast when its access check cannot complete", async () => {
   jest.useFakeTimers();
-  let first = true;
+  let reads = 0;
   const { session, publisher, stopped } = setup(async () => {
-    if (first) { first = false; return question; }
+    if (reads++ < 2) return question;
     return new Promise(() => undefined);
   });
   await session.start();
   await jest.advanceTimersByTimeAsync(15_000);
   expect(publisher.stopScreenShare).toHaveBeenCalledTimes(1);
   expect(stopped).toHaveBeenCalledTimes(1);
+});
+
+it("DEV-598 rechecks presenter access after preparing the frame", async () => {
+  let reads = 0;
+  const { session, publisher } = setup(async () => {
+    if (reads++ > 0) throw new Error("Not assigned to this session");
+    return question;
+  });
+  await expect(session.start()).rejects.toThrow("Not assigned to this session");
+  expect(publisher.startScreenShare).not.toHaveBeenCalled();
 });
 
 it("DEV-598 does not start a cast after the tutor has left", async () => {
