@@ -56637,6 +56637,7 @@ export type Database = {
         }
         Returns: Json
       }
+      ucat_live_cast_rich_document: { Args: { p_node: Json }; Returns: Json }
       ucat_live_create_online_session: {
         Args: {
           p_actor_user_id: string

@@ -5,7 +5,7 @@ import { supabaseAdmin } from "@/lib/supabase/admin";
 
 const idSchema = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
 const requestSchema = z.object({ sessionId: idSchema, generation: z.number().int().positive().safe() }).strict();
-const projectionSchema = z.object({ stem: z.string(), prompt: z.string(), options: z.array(z.string()) }).strict();
+const projectionSchema = z.object({ stem: z.string(), prompt: z.string(), options: z.array(z.string()), stemRich: z.unknown().optional(), promptRich: z.unknown().optional(), optionsRich: z.array(z.unknown()).optional() }).strict();
 const beginSchema = z.object({ sessionId: idSchema, blockId: idSchema, questionId: idSchema }).strict();
 
 type CastBeginner = { rpc: (name: "ucat_live_cast_begin", args: { p_actor_user_id: string; p_session_id: string; p_block_id: string; p_question_id: string }) => PromiseLike<{ data: unknown; error: { code?: string } | null }> };
