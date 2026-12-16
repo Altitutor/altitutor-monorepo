@@ -7,7 +7,6 @@ import { Button } from "@/components/ui/button";
 import { QuestionContent } from "@/features/question-engine/components/question-content";
 import { extractTextFromRichJson, type JsonLike } from "@/features/question-engine/model/rich-text";
 import type { PlacementSnapshot, QuestionItem } from "@/features/question-engine/model/types";
-import { StudentSessionSetReview } from "./student-session-set-review";
 
 export type Answer = { kind: "single_select"; selectedOptionId: string | null } | { kind: "placement"; placements: PlacementSnapshot };
 export type LiveSetAttempt = { id: string; started_at: string; deadline_at: string | null; completed_at: string | null; score_points: number | null; total_points: number | null; current_question_id: string | null; responses: Record<string, Answer> };
@@ -73,7 +72,7 @@ export function StudentLiveSet({ sessionId, blockId, setId, initialAttempt, kind
   if (moduleBlockId && (!restored.isFetchedAfterMount || (!attempt && restored.data))) return <p role="status">Loading lesson question…</p>;
   if (moduleBlockId && restored.isError) return <p role="alert">{restored.error.message}</p>;
   if (!attempt) return <div className="space-y-3"><p>{direct ? "Start these questions when you are ready." : "Start this set when you are ready. Your timer starts independently."}</p><Button onClick={() => start.mutate()} disabled={start.isPending}>{direct ? "Start questions" : "Start set"}</Button>{start.isError ? <p role="alert">{start.error.message}</p> : null}</div>;
-  if (attempt.completed_at && attempt.score_points !== null && attempt.total_points !== null) return <section className="space-y-3"><h2 className="text-xl font-semibold">{direct ? "Questions complete" : "Set complete"}</h2><p>Score: {attempt.score_points} / {attempt.total_points}</p>{moduleBlockId ? <StudentSessionSetReview sessionId={sessionId} blockId={blockId} moduleBlockId={moduleBlockId} liveFeedback /> : <p>Wait for tutor to advance session.</p>}</section>;
+  if (attempt.completed_at && attempt.score_points !== null && attempt.total_points !== null) return <section className="space-y-3"><h2 className="text-xl font-semibold">{direct ? "Questions complete" : "Set complete"}</h2><p>Score: {attempt.score_points} / {attempt.total_points}</p><p>Wait for tutor to advance session.</p></section>;
   if (content.isLoading) return <p role="status">Loading questions…</p>;
   if (content.isError) return <p role="alert">{content.error.message}</p>;
   const question = questions[index];

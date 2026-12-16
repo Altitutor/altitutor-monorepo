@@ -3,7 +3,6 @@
 import { useQuery } from "@tanstack/react-query";
 import type { Json } from "@altitutor/shared";
 import { LearningTextBlock } from "@/features/learning/components/learning-text-block";
-import { LearningWorkedSolution } from "@/features/learning/components/learning-worked-solution";
 import { getVideoEmbedUrl } from "@/features/learning/lib/video-embed-url";
 import { StudentLiveTrainer } from "./student-live-trainer";
 import { StudentLiveSet } from "./student-live-set";
@@ -29,8 +28,8 @@ export function StudentLiveModule({ sessionId, blockId }: { sessionId: string; b
       if (block.block_type === "text") {
         const previous = lessonQuery.data.blocks[index - 1];
         const solution = previous?.block_type === "question" || previous?.block_type === "question_stem";
-        const text = block.content ? <LearningTextBlock block={block} onViewed={() => undefined} trackViewing={false} /> : <div className="min-h-24" />;
-        return solution ? <LearningWorkedSolution key={block.id} locked={!block.content}>{text}</LearningWorkedSolution> : block.content ? <div key={block.id}>{text}</div> : null;
+        if (solution) return <p key={block.id} className="text-sm text-muted-foreground">Worked solutions are unavailable during the live session.</p>;
+        return block.content ? <div key={block.id}><LearningTextBlock block={block} onViewed={() => undefined} trackViewing={false} /></div> : null;
       }
       if (block.block_type === "video") {
         const url = typeof content.url === "string" ? getVideoEmbedUrl(content.url) : null;

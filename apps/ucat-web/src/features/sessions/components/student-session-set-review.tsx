@@ -18,9 +18,9 @@ function Content({ value }: { value: unknown }) {
   return <RichContentBlock json={value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null} plainText={typeof value === "string" ? value : ""} textTone="theme" />;
 }
 
-export function StudentSessionSetReview({ sessionId, blockId, moduleBlockId, kind = "set", liveFeedback = false }: { sessionId: string; blockId: string; moduleBlockId?: string; kind?: "set" | "questions" | "mock"; liveFeedback?: boolean }) {
+export function StudentSessionSetReview({ sessionId, blockId, moduleBlockId, kind = "set" }: { sessionId: string; blockId: string; moduleBlockId?: string; kind?: "set" | "questions" | "mock" }) {
   const [open, setOpen] = useState(false);
-  const action = moduleBlockId ? liveFeedback ? "module-questions-feedback" : "module-questions-review" : kind === "mock" ? "mock-review" : kind === "questions" ? "questions-review" : "set-review";
+  const action = moduleBlockId ? "module-questions-review" : kind === "mock" ? "mock-review" : kind === "questions" ? "questions-review" : "set-review";
   const review = useQuery({
     queryKey: ["ucat", "live-session", sessionId, action, blockId, moduleBlockId], enabled: open,
     queryFn: async () => {
