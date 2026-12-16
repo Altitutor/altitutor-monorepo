@@ -4,6 +4,7 @@ import { useId, useMemo, useState } from "react";
 import { format } from "date-fns";
 import Link from "next/link";
 import {
+  Badge,
   Card,
   CardContent,
   Table,
@@ -275,7 +276,7 @@ export function MockAttemptsCard({
                       <TableCell>
                         {date ? format(new Date(date), "dd MMM yyyy") : "—"}
                       </TableCell>
-                      <TableCell>{attempt.mockName ?? "—"}</TableCell>
+                      <TableCell>{attempt.mockName ?? "—"} {attempt.liveSessionId ? <Badge variant="secondary">Session</Badge> : null}</TableCell>
                       <TableCell>
                         {formatAttemptTableMetricValue(
                           tableMetric,

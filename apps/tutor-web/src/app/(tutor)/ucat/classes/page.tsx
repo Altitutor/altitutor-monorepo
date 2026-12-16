@@ -1,7 +1,7 @@
 'use client'
 
-import { UcatClassesPage } from '@/features/ucat/classes/components/UcatClassesPage'
+import { LiveSessionsPage } from '@/features/ucat/live-teaching/components/LiveSessionsPage'
 
 export default function UcatClassesRoute() {
-  return <UcatClassesPage />
+  return <LiveSessionsPage />
 }

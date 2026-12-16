@@ -2,6 +2,7 @@
 
 import { useId, useMemo, useState } from "react";
 import {
+  Badge,
   Card,
   CardContent,
   CardHeader,
@@ -169,7 +170,7 @@ export function SetAttemptsCard({ sectionNumber }: SetAttemptsCardProps) {
                     <TableRow key={a.id} className={UCAT_TABLE_BODY_ROW}>
                       <TableCell>{dateStr}</TableCell>
                       <TableCell className="font-medium">
-                        <div>{a.questionSetName ?? "—"}</div>
+                        <div className="flex flex-wrap items-center gap-2">{a.questionSetName ?? "—"}{a.liveSessionId ? <Badge variant="secondary">Session</Badge> : null}</div>
                         {a.effectivePace != null ? (
                           <div className="text-xs font-normal text-muted-foreground">
                             Attempted at {Number(a.effectivePace.toFixed(2))}×

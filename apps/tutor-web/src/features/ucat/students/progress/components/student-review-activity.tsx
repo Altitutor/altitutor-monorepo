@@ -12,7 +12,7 @@ import {
   TooltipTrigger,
 } from '@altitutor/ui'
 import { format, subDays } from 'date-fns'
-import type { ProgressResponse } from '@altitutor/shared'
+import type { QuestionAttemptRow, SetAttemptRow } from '@altitutor/shared'
 import { cn } from '@/shared/utils'
 
 const intensityClasses = [
@@ -23,7 +23,7 @@ const intensityClasses = [
   'bg-primary',
 ]
 
-export function StudentReviewActivity({ data }: { data: ProgressResponse }) {
+export function StudentReviewActivity({ data }: { data: { questionAttempts: Pick<QuestionAttemptRow, 'attemptedAt'>[]; setAttempts: Pick<SetAttemptRow, 'attemptedAt' | 'completedAt'>[] } }) {
   const { days, activityByDate } = useMemo(() => {
     const map = new Map<string, { questions: number; sets: number }>()
     for (const attempt of data.questionAttempts) {

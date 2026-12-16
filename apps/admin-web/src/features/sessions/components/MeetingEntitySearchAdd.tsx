@@ -18,6 +18,7 @@ type BaseMeetingEntitySearchAddProps = {
   disabled?: boolean;
   onCreate?: () => void;
   includeInactive?: boolean;
+  liveUcatSessionId?: string;
   scope?: 'class-session';
   saving?: boolean;
 };
@@ -62,10 +63,14 @@ export function MeetingEntitySearchAdd(props: MeetingEntitySearchAddProps) {
   }, [menuOpen]);
 
   const { data: rows = [], isFetching } = useQuery({
-    queryKey: ['meeting-entity-search', kind, debounced, props.includeInactive ?? false, props.scope],
+    queryKey: ['meeting-entity-search', kind, debounced, props.includeInactive ?? false, props.scope, props.liveUcatSessionId],
     queryFn: async () => {
       const search = { search: debounced, limit: searchLimit, offset: 0 };
       if (kind === 'student') {
+        if (props.liveUcatSessionId) {
+          const candidates = await studentsApi.liveUcatRosterCandidates(props.liveUcatSessionId, debounced);
+          if (candidates !== null) return candidates;
+        }
         const { students } = await studentsApi.listMinimal({
           ...search,
           statuses: props.includeInactive ? [] : ['ACTIVE', 'TRIAL'],
@@ -99,7 +104,7 @@ export function MeetingEntitySearchAdd(props: MeetingEntitySearchAddProps) {
       return parents as Tables<'parents'>[];
     },
     enabled: menuOpen,
-    staleTime: 20_000,
+    staleTime: props.liveUcatSessionId ? 0 : 20_000,
   });
 
   const label = (row: Entity) =>

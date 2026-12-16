@@ -366,6 +366,7 @@ export function SkillTrainerPlayPage({
   embedded = false,
   initialState,
   localItems,
+  liveAdapter,
   onComplete,
   onRestart,
 }: {
@@ -375,7 +376,8 @@ export function SkillTrainerPlayPage({
   embedded?: boolean;
   initialState?: SkillTrainerAttemptState;
   localItems?: Array<{ id: string; content: Record<string, unknown> }>;
-  onComplete?: () => void;
+  liveAdapter?: { submit: (action: SubmitActionPayload, version: number) => Promise<SkillTrainerAttemptState>; expire: (version: number) => Promise<SkillTrainerAttemptState> };
+  onComplete?: (score: number) => void;
   onRestart?: () => void;
 }) {
   const router = useRouter();
@@ -526,6 +528,15 @@ export function SkillTrainerPlayPage({
   }, [refresh]);
 
   const onExpire = useCallback(() => {
+    if (liveAdapter) {
+      const finish = () => {
+        if (actionInFlightRef.current) { expiryWaitTimeoutRef.current = window.setTimeout(finish, 100); return; }
+        const current = stateRef.current;
+        if (current && !current.isCompleted) void liveAdapter.expire(current.attempt.version).then(applyState).catch(() => setActionError("Could not save trainer completion. Rejoin to try again."));
+      };
+      finish();
+      return;
+    }
     if (localMode) {
       setState((current) => {
         const next =
@@ -549,7 +560,7 @@ export function SkillTrainerPlayPage({
       void refresh().catch(handleAttemptLoadFailure);
     };
     refreshWhenActionSettles();
-  }, [handleAttemptLoadFailure, localMode, refresh]);
+  }, [applyState, handleAttemptLoadFailure, liveAdapter, localMode, refresh]);
 
   useEffect(() => {
     return () => {
@@ -663,7 +674,7 @@ export function SkillTrainerPlayPage({
       }
       try {
         if (localMode) {
-          const next = submitLocalSkillTrainerAction(
+          const next = liveAdapter ? await liveAdapter.submit(payload, prev.attempt.version) : submitLocalSkillTrainerAction(
             prev,
             trainerKey,
             payload,
@@ -728,6 +739,7 @@ export function SkillTrainerPlayPage({
       applyState,
       handleAttemptLoadFailure,
       localItemsById,
+      liveAdapter,
       localMode,
       resetActionInputs,
       showFeedback,
@@ -799,7 +811,7 @@ export function SkillTrainerPlayPage({
         });
       }
       if (embedded || localMode) {
-        onComplete?.();
+        onComplete?.(state?.attempt.score ?? 0);
       } else {
         router.replace(`/skill-trainer/${slug}/results/${completedAttemptId}`);
       }

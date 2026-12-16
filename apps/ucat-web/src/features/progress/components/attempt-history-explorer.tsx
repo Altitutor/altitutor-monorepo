@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { addDays, format } from "date-fns";
 import Link from "next/link";
 import {
+  Badge,
   Dialog,
   DialogContent,
   DialogHeader,
@@ -378,7 +379,7 @@ export function AttemptHistoryExplorer({
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm font-medium">
-                        {attemptName(attempt)}
+                        {attemptName(attempt)} {attempt.liveSessionId ? <Badge variant="secondary">Session</Badge> : null}
                       </span>
                       <span className="block text-xs text-muted-foreground">
                         {attemptMetricValue(attempt, recentTableMetric)}
@@ -485,7 +486,7 @@ export function AttemptHistoryExplorer({
                         {date ? format(new Date(date), "dd MMM yyyy") : "—"}
                       </TableCell>
                       <TableCell className="font-medium">
-                        {attemptName(attempt)}
+                        {attemptName(attempt)} {attempt.liveSessionId ? <Badge variant="secondary">Session</Badge> : null}
                       </TableCell>
                       <TableCell>
                         {attemptMetricValue(attempt, tableMetric)}

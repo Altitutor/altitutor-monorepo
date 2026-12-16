@@ -1,0 +1,35 @@
+import { issueUcatCallTicket } from "@altitutor/shared/ucat/live-sessions/server";
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { supabaseAdmin } from "@/lib/supabase/admin";
+import { getSupabaseServerClient } from "@/lib/supabase/server";
+
+const sessionIdSchema = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+
+async function handle({ params }: { params: Promise<{ sessionId: string }> }, modeOnly: boolean) {
+  const { sessionId } = await params;
+  if (!sessionIdSchema.safeParse(sessionId).success) return NextResponse.json({ error: "Invalid session" }, { status: 400 });
+  const client = await getSupabaseServerClient();
+  const { data: { user }, error } = await client.auth.getUser();
+  if (error || !user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (modeOnly) {
+    if (!supabaseAdmin) return NextResponse.json({ error: "Session call unavailable" }, { status: 503 });
+    try {
+      const service = supabaseAdmin as unknown as { rpc: (name: string, args: Record<string, string>) => Promise<{ data: unknown; error: unknown }> };
+      const { data: online, error: modeError } = await service.rpc("ucat_live_call_mode", { p_actor_user_id: user.id, p_session_id: sessionId, p_role: "student" });
+      if (modeError || typeof online !== "boolean") throw new Error("Call mode unavailable");
+      return NextResponse.json({ online }, { headers: { "Cache-Control": "no-store" } });
+    } catch { return NextResponse.json({ error: "Session call unavailable" }, { status: 503 }); }
+  }
+  const key = process.env.UCAT_DAILY_API_KEY;
+  if (!key || !supabaseAdmin) return NextResponse.json({ error: "Session call unavailable" }, { status: 503 });
+  try {
+    const ticket = await issueUcatCallTicket(supabaseAdmin, key, sessionId, { userId: user.id, role: "student" });
+    return NextResponse.json(ticket, { headers: { "Cache-Control": "no-store" } });
+  } catch {
+    return NextResponse.json({ error: "Session call unavailable" }, { status: 503 });
+  }
+}
+
+export async function GET(_request: Request, context: { params: Promise<{ sessionId: string }> }) { return handle(context, true); }
+export async function POST(_request: Request, context: { params: Promise<{ sessionId: string }> }) { return handle(context, false); }

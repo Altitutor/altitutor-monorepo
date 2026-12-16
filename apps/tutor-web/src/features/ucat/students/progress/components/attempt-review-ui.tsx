@@ -284,10 +284,11 @@ function SimpleNavigator({
                       type="button"
                       onClick={() => onSelect(index)}
                       className={cn(
-                        'flex h-9 w-9 items-center justify-center rounded-md text-sm font-semibold tabular-nums text-white transition',
+                        'flex h-9 w-9 items-center justify-center rounded-md text-sm font-semibold tabular-nums transition',
+                        attempt.result === 'not_attempted' ? 'text-foreground' : 'text-white',
                         selectedIndex === index
-                          ? 'shadow-sm opacity-100'
-                          : 'opacity-45',
+                          ? cn('shadow-sm opacity-100', attempt.result === 'not_attempted' && 'ring-2 ring-primary')
+                          : attempt.result === 'not_attempted' ? 'opacity-100' : 'opacity-45',
                       )}
                       style={{ backgroundColor: RESULT_COLORS[attempt.result] }}
                     >

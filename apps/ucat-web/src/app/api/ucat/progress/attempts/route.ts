@@ -155,6 +155,22 @@ export async function GET(request: Request) {
         { status: 500 },
       );
     sectionId = sectionResult.data?.id ?? null;
+    if (!sectionId) {
+      const liveSections = supabase as unknown as {
+        from: (relation: "vstudent_ucat_live_completed_sections") => {
+          select: (columns: string) => {
+            eq: (column: string, value: number) => {
+              maybeSingle: () => Promise<{ data: { id: string } | null; error: { message: string } | null }>;
+            };
+          };
+        };
+      };
+      const liveSection = await liveSections.from("vstudent_ucat_live_completed_sections")
+        .select("id").eq("section_number", sectionNumber).maybeSingle();
+      if (liveSection.error)
+        return NextResponse.json({ error: liveSection.error.message }, { status: 500 });
+      sectionId = liveSection.data?.id ?? null;
+    }
     if (!sectionId)
       return NextResponse.json({
         attempts: [],
@@ -170,7 +186,7 @@ export async function GET(request: Request) {
     };
   };
   let query = dynamicSupabase
-    .from("vstudent_ucat_progress_attempt_history")
+    .from("vstudent_ucat_progress_attempt_history_live")
     .select("*", { count: "exact" });
   if (source !== "all") query = query.eq("source", source);
   if (sectionId) query = query.eq("section_id", sectionId);
@@ -280,6 +296,16 @@ export async function GET(request: Request) {
   }
 
   const attemptIds = (result.data ?? []).map((row) => row.id);
+  const liveReader = supabase as unknown as {
+    from: (relation: "vstudent_ucat_live_completed_attempts") => {
+      select: (columns: string) => {
+        in: (column: string, ids: string[]) => PromiseLike<{ data: { id: string; live_session_id: string }[] | null; error: { message: string } | null }>;
+      };
+    };
+  };
+  const liveResult = attemptIds.length ? await liveReader.from("vstudent_ucat_live_completed_attempts").select("id, live_session_id").in("id", attemptIds) : { data: [], error: null };
+  if (liveResult.error) return NextResponse.json({ error: liveResult.error.message }, { status: 500 });
+  const liveSessionByAttempt = new Map((liveResult.data ?? []).map((row) => [row.id, row.live_session_id]));
   const reviewResult =
     attemptIds.length > 0
       ? await supabase
@@ -318,6 +344,7 @@ export async function GET(request: Request) {
           questionSetId: row.resource_id,
           questionSetName: name,
           studentUcatMockAttemptId: null,
+          liveSessionId: liveSessionByAttempt.get(row.id) ?? null,
           scorePoints: row.score_points,
           totalPoints: row.total_points,
           scaledScore: row.scaled_score,
@@ -336,6 +363,7 @@ export async function GET(request: Request) {
         return {
           source: "practice",
           id: row.id,
+          liveSessionId: liveSessionByAttempt.get(row.id) ?? null,
           attemptedAt: row.attempted_at,
           completedAt: row.completed_at,
           ucatSectionId: row.section_id ?? "",
@@ -353,6 +381,7 @@ export async function GET(request: Request) {
       return {
         source: "mock",
         id: row.id,
+        liveSessionId: liveSessionByAttempt.get(row.id) ?? null,
         attemptedAt: row.attempted_at,
         completedAt: row.completed_at,
         ucatMockId: row.resource_id,

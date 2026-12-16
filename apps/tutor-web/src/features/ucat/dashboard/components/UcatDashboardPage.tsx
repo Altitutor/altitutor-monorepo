@@ -81,8 +81,8 @@ const sections: { heading: string; cards: UcatNavCard[] }[] = [
         icon: Users,
       },
       {
-        title: 'Classes',
-        description: 'View UCAT classes and assign sets and mocks to sessions',
+        title: 'Sessions',
+        description: 'Prepare UCAT sessions and manage their resources',
         href: '/ucat/classes',
         icon: School,
       },

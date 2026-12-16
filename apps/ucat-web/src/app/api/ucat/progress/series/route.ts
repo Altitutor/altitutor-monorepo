@@ -86,6 +86,23 @@ export async function GET(request: Request) {
       );
     }
     sectionId = sectionRes.data?.id ?? null;
+    if (!sectionId) {
+      const liveSections = supabase as unknown as {
+        from: (relation: "vstudent_ucat_live_completed_sections") => {
+          select: (columns: string) => {
+            eq: (column: string, value: number) => {
+              maybeSingle: () => Promise<{ data: { id: string } | null; error: { message: string } | null }>;
+            };
+          };
+        };
+      };
+      const live = await liveSections.from("vstudent_ucat_live_completed_sections")
+        .select("id").eq("section_number", sectionNumber).maybeSingle();
+      if (live.error) {
+        return NextResponse.json({ error: live.error.message }, { status: 500 });
+      }
+      sectionId = live.data?.id ?? null;
+    }
   }
 
   const client = supabase as unknown as {
@@ -125,7 +142,7 @@ export async function GET(request: Request) {
   const columns =
     "activity_date, attempt_count, scaled_score_sum, scaled_score_count, score_points_sum, total_points_sum, time_taken_seconds_sum, time_taken_count, time_limit_seconds_sum, exam_speed_percent_sum, exam_speed_count";
   const sourceQuery = client
-    .from("vstudent_ucat_progress_series_daily")
+    .from("vstudent_ucat_progress_series_daily_live")
     .select(columns)
     .eq("source", source);
   const result =

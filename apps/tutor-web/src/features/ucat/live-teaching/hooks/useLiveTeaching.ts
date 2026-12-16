@@ -1,0 +1,177 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { liveTeachingApi, type LivePreparationPlacement, type LiveResourcePlacement } from '../api/live-teaching'
+import { getSupabaseClient } from '@/shared/lib/supabase/client'
+
+const liveKeys = {
+  lessons: ['ucat', 'live-lessons'] as const,
+  preparation: (sessionId: string) => ['ucat', 'live-session', sessionId, 'preparation'] as const,
+  blocks: (sessionId: string) => ['ucat', 'live-session', sessionId, 'blocks'] as const,
+  state: (sessionId: string) => ['ucat', 'live-session', sessionId, 'state'] as const,
+}
+
+export function useLiveWaitingRoster(sessionId: string, enabled: boolean) {
+  return useQuery({ queryKey: ['ucat', 'live-session', sessionId, 'roster'], queryFn: () => liveTeachingApi.roster(sessionId), enabled, refetchInterval: 5000, retry: false })
+}
+
+export function useLiveSessionCatalog(sessionId: string) {
+  return useQuery({ queryKey: ['ucat', 'live-session', sessionId, 'catalog'], queryFn: () => liveTeachingApi.catalog(sessionId) })
+}
+
+export function useLiveQuestionPreview(sessionId: string, kind: 'set' | 'stem' | 'question' | 'mock' | null, resourceId: string) {
+  return useQuery({ queryKey: ['ucat', 'live-session', sessionId, 'question-preview', kind, resourceId], queryFn: () => liveTeachingApi.questionPreview(sessionId, kind ?? 'stem', resourceId), enabled: kind !== null })
+}
+
+export function useLiveModulePreview(sessionId: string, moduleId: string | null) {
+  return useQuery({ queryKey: ['ucat', 'live-session', sessionId, 'module-preview', moduleId], queryFn: () => liveTeachingApi.modulePreview(sessionId, moduleId ?? ''), enabled: moduleId !== null })
+}
+
+export function useLiveTrainerPreview(sessionId: string, trainerId: string, blockId?: string, moduleBlockId?: string) {
+  return useQuery({ queryKey: ['ucat', 'live-session', sessionId, 'trainer-preview', trainerId, blockId, moduleBlockId], queryFn: () => liveTeachingApi.trainerPreview(sessionId, trainerId, blockId, moduleBlockId) })
+}
+
+export function useLiveLessons(enabled = true) {
+  return useQuery({ queryKey: liveKeys.lessons, queryFn: liveTeachingApi.lessons, enabled })
+}
+
+export function useSaveLiveLesson() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (lesson: { id: string | null; expected_revision: number | null; name: string; resources: LiveResourcePlacement[] }) =>
+      liveTeachingApi.saveLesson(lesson),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: liveKeys.lessons })
+      void client.invalidateQueries({ queryKey: ['ucat', 'live-session'] })
+    },
+  })
+}
+
+export function useLivePreparation(sessionId: string) {
+  return useQuery({ queryKey: liveKeys.preparation(sessionId), queryFn: () => liveTeachingApi.preparation(sessionId) })
+}
+
+export function useSaveLivePreparation(sessionId: string) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (attachments: LivePreparationPlacement[]) => liveTeachingApi.savePreparation(sessionId, attachments),
+    onSuccess: () => { void client.invalidateQueries({ queryKey: liveKeys.preparation(sessionId) }) },
+  })
+}
+
+export function useLiveBlocks(sessionId: string) {
+  return useQuery({ queryKey: liveKeys.blocks(sessionId), queryFn: () => liveTeachingApi.blocks(sessionId), refetchInterval: 5000 })
+}
+
+export function useLiveSessionStates() {
+  return useQuery({
+    queryKey: ['ucat', 'live-session', 'states'],
+    refetchOnMount: 'always',
+    queryFn: async () => {
+      const client = getSupabaseClient() as unknown as {
+        from: (name: 'vtutor_ucat_live_session_state') => {
+          select: (columns: string) => Promise<{ data: { session_id: string; started_at: string; ended_at: string | null }[] | null; error: Error | null }>
+        }
+      }
+      const { data, error } = await client.from('vtutor_ucat_live_session_state').select('session_id,started_at,ended_at')
+      if (error) throw error
+      return data ?? []
+    },
+  })
+}
+
+export function useLiveSessionState(sessionId: string) {
+  return useQuery({ queryKey: liveKeys.state(sessionId), queryFn: () => liveTeachingApi.state(sessionId), refetchInterval: 5000 })
+}
+
+export function useLiveStudentWork(sessionId: string, enabled: boolean, endedOnly = false) {
+  return useQuery({
+    queryKey: ['ucat', 'live-session', sessionId, endedOnly ? 'review' : 'student-work'], enabled,
+    refetchInterval: enabled && !endedOnly ? 5000 : false,
+    queryFn: async () => {
+      const client = getSupabaseClient() as unknown as { from: (name: 'vtutor_ucat_live_session_review' | 'vtutor_ucat_live_student_work' | 'vtutor_ucat_live_module_student_work') => { select: (columns: string) => { eq: (column: string, value: string) => Promise<{ data: { student_id: string; student_first_name: string; student_last_name: string; block_id: string; module_block_id?: string; position: number; resource_kind: string; label: string; completed: boolean; score: number | null; total: number | null; items_completed?: number | null }[] | null; error: Error | null }> } } }
+      const { data, error } = await client.from(endedOnly ? 'vtutor_ucat_live_session_review' : 'vtutor_ucat_live_student_work').select('student_id,student_first_name,student_last_name,block_id,position,resource_kind,label,completed,score,total').eq('session_id', sessionId)
+      if (error) throw error
+      if (!endedOnly) return data ?? []
+      const nested = await client.from('vtutor_ucat_live_module_student_work').select('student_id,student_first_name,student_last_name,block_id,module_block_id,position,resource_kind,label,completed,score,total,items_completed').eq('session_id', sessionId)
+      if (nested.error) throw nested.error
+      return [...data ?? [], ...nested.data ?? []].sort((a, b) => a.position - b.position)
+    },
+  })
+}
+
+export function useLiveSessionReview(sessionId: string, enabled: boolean) {
+  return useLiveStudentWork(sessionId, enabled, true)
+}
+
+export function useEndLiveSession(sessionId: string) {
+  const client = useQueryClient()
+  return useMutation({ retry: false, mutationFn: (revision: number) => liveTeachingApi.end(sessionId, revision), onSettled: () => { void client.invalidateQueries({ queryKey: liveKeys.state(sessionId) }); void client.invalidateQueries({ queryKey: ['ucat', 'live-session', 'states'] }) } })
+}
+
+export function useLiveStudentSetProgress(sessionId: string) {
+  return useQuery({
+    queryKey: ['ucat', 'live-session', sessionId, 'student-set-progress'],
+    refetchInterval: 5000,
+    queryFn: async () => {
+      const client = getSupabaseClient() as unknown as {
+        from: (name: 'vtutor_ucat_live_student_set_progress') => {
+          select: (columns: string) => { eq: (column: string, value: string) => Promise<{ data: { block_id: string; student_id: string; student_first_name: string; student_last_name: string; present: boolean; started_at: string | null; completed_at: string | null; answered_count: number; question_count: number | null; question_position: number | null; score_points: number | null; correct_count: number | null; total_points: number | null }[] | null; error: Error | null }> }
+        }
+      }
+      const { data, error } = await client.from('vtutor_ucat_live_student_set_progress').select('block_id,student_id,student_first_name,student_last_name,present,started_at,completed_at,answered_count,question_count,question_position,score_points,correct_count,total_points').eq('session_id', sessionId)
+      if (error) throw error
+      return data ?? []
+    },
+  })
+}
+
+export function useAppendLiveSession(sessionId: string) {
+  const client = useQueryClient()
+  return useMutation({
+    retry: false,
+    mutationFn: ({ placement, expectedRevision }: { placement: LivePreparationPlacement; expectedRevision: number }) =>
+      liveTeachingApi.append(sessionId, placement, expectedRevision),
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: liveKeys.state(sessionId) })
+      void client.invalidateQueries({ queryKey: liveKeys.blocks(sessionId) })
+    },
+  })
+}
+
+export function useReorderLiveSession(sessionId: string) {
+  const client = useQueryClient()
+  return useMutation({
+    retry: false,
+    mutationFn: ({ blockIds, expectedRevision }: { blockIds: string[]; expectedRevision: number }) =>
+      liveTeachingApi.reorder(sessionId, blockIds, expectedRevision),
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: liveKeys.state(sessionId) })
+      void client.invalidateQueries({ queryKey: liveKeys.blocks(sessionId) })
+    },
+  })
+}
+
+export function useMoveLiveSession(sessionId: string) {
+  const client = useQueryClient()
+  return useMutation({
+    retry: false,
+    mutationFn: ({ blockId, expectedRevision }: { blockId: string; expectedRevision: number }) =>
+      liveTeachingApi.move(sessionId, blockId, expectedRevision),
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: liveKeys.state(sessionId) })
+      void client.invalidateQueries({ queryKey: liveKeys.blocks(sessionId) })
+    },
+  })
+}
+
+export function useLiveCommand(sessionId: string) {
+  const client = useQueryClient()
+  return useMutation({
+    retry: false,
+    mutationFn: (action: 'join' | 'start' | 'leave') => liveTeachingApi.command(sessionId, action),
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: liveKeys.state(sessionId) })
+      void client.invalidateQueries({ queryKey: liveKeys.blocks(sessionId) })
+      void client.invalidateQueries({ queryKey: ['ucat', 'live-session', 'states'] })
+    },
+  })
+}

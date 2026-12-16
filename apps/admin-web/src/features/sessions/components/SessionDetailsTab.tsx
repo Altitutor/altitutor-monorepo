@@ -257,6 +257,7 @@ export function SessionDetailsTab({
                     kind="student"
                     placeholder="Search students…"
                     existingIds={existingStudentIds}
+                    liveUcatSessionId={subject?.name === 'UCAT' ? sessionId ?? undefined : undefined}
                     onPick={onAddStudentToSession}
                     disabled={isUpdating}
                     scope={classPickerScope}

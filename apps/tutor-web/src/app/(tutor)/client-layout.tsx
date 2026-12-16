@@ -42,7 +42,7 @@ import {
 import { getTutorResourceSubjectHref } from '@/features/resources/lib/helpers';
 import type { LucideIcon } from 'lucide-react';
 import { TUTOR_CONTENT_MAX, TUTOR_SHELL_PAD_X } from '@/shared/lib/tutor-layout';
-import { isInterviewFullscreenPath } from '@/shared/lib/shell-layout';
+import { isInterviewFullscreenPath, isUcatLiveSessionPath } from '@/shared/lib/shell-layout';
 import { TutorToolbarViewsProvider } from '@/features/quick-filters/components/TutorToolbarViewsProvider';
 
 interface SidebarNavProps extends React.HTMLAttributes<HTMLDivElement> {
@@ -71,7 +71,7 @@ const ucatDropdownChildren: DropdownChild[] = [
   { title: 'Mocks', href: '/ucat/mocks', icon: ScrollText },
   { type: 'heading', title: 'Students' },
   { title: 'Students', href: '/ucat/students', icon: Users },
-  { title: 'Classes', href: '/ucat/classes', icon: School },
+  { title: 'Sessions', href: '/ucat/classes', icon: School },
   { type: 'heading', title: 'Settings' },
   { title: 'Reconciliation', href: '/ucat/reconciliation', icon: GitMerge },
   { title: 'Audits', href: '/ucat/audits', icon: ShieldCheck },
@@ -677,7 +677,7 @@ export default function TutorClientLayout({
     setCollapsed(!collapsed);
   };
 
-  if (isInterviewFullscreenPath(pathname)) {
+  if (isInterviewFullscreenPath(pathname) || isUcatLiveSessionPath(pathname)) {
     return <TutorToolbarViewsProvider>{children}</TutorToolbarViewsProvider>;
   }
 

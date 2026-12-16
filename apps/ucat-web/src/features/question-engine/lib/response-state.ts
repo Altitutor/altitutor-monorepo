@@ -35,7 +35,7 @@ export function placementPresentationForQuestion(
 }
 
 export function responseDefinitionForQuestion(
-  question: QuestionItem,
+  question: Pick<QuestionItem, "id" | "responseType" | "answerScheme" | "options" | "correctOptionId">,
 ): ResponseDefinition {
   const kind = question.answerScheme;
   const correctOptionId =

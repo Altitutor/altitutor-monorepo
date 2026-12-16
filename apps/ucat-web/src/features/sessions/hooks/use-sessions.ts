@@ -5,6 +5,7 @@ import {
   completeSessionResource,
   getCompletedSessionResourceIds,
   getStudentUcatSessions,
+  getStudentLegacySessionIds,
   getStudentUcatSessionResources,
 } from "@/features/sessions/api/sessions-api";
 
@@ -13,6 +14,10 @@ export function useStudentUcatSessions() {
     queryKey: ["ucat", "student-sessions"],
     queryFn: getStudentUcatSessions,
   });
+}
+
+export function useStudentLegacySessionIds() {
+  return useQuery({ queryKey: ["ucat", "legacy-session-ids"], queryFn: getStudentLegacySessionIds });
 }
 
 export function useCompletedSessionResourceIds() {

@@ -28,7 +28,7 @@ import type { AnswerScheme } from "@altitutor/ucat-response-contract";
 import type { AttemptRecentPerformance } from "@/features/progress/lib/attempt-insights";
 import { fetchRecentAttemptPerformance } from "@/features/progress/server/attempt-insight-trend-service";
 import { getQuestionMaximumMarks } from "@/features/question-engine/lib/response-state";
-import { selectedOptionIdFromSnapshot } from "@/features/progress/lib/attempt-response-review";
+import { hasLiveResponse, selectedOptionIdFromSnapshot } from "@/features/progress/lib/attempt-response-review";
 
 export type MockSetInfo = {
   setAttemptId: string;
@@ -104,7 +104,7 @@ export async function GET(_request: Request, props: { params: Promise<{ id: stri
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const { data: mockAttempt, error: mockError } = await supabase
+  const { data: ordinaryMockAttempt, error: mockError } = await supabase
     .from("vstudent_ucat_my_mock_attempts")
     .select(
       "id, ucat_mock_id, attempted_at, completed_at, score_points, total_points, scaled_score, time_taken, mock_time_limit_seconds, mock_time_limit_at_exam_speed_seconds, student_mock_speed, content_snapshot",
@@ -117,6 +117,20 @@ export async function GET(_request: Request, props: { params: Promise<{ id: stri
     return NextResponse.json({ error: mockError.message }, { status: 500 });
   }
 
+  let mockAttempt = ordinaryMockAttempt;
+  let scopedLiveReview = false;
+  {
+    const live = supabase as unknown as {
+      from: (relation: "vstudent_ucat_live_mock_reviews") => {
+        select: (columns: string) => { eq: (column: string, value: string) => { maybeSingle: () => Promise<{ data: unknown; error: { message: string } | null }> } };
+      };
+    };
+    const result = await live.from("vstudent_ucat_live_mock_reviews")
+      .select("id, ucat_mock_id, attempted_at, completed_at, score_points, total_points, scaled_score, time_taken, mock_time_limit_seconds, mock_time_limit_at_exam_speed_seconds, student_mock_speed, content_snapshot")
+      .eq("id", mockAttemptId).maybeSingle();
+    if (result.error) return NextResponse.json({ error: result.error.message }, { status: 500 });
+    if (result.data) { mockAttempt = result.data as NonNullable<typeof ordinaryMockAttempt>; scopedLiveReview = true; }
+  }
   if (!mockAttempt) {
     return NextResponse.json(
       { error: "Mock attempt not found" },
@@ -138,12 +152,23 @@ export async function GET(_request: Request, props: { params: Promise<{ id: stri
   };
   const mockSetIds = Array.isArray(mockSnapshot.setIds) ? mockSnapshot.setIds : [];
 
-  const setAttemptsResult = await
+  const ordinarySetAttempts = await
       supabase
         .from("vstudent_ucat_my_set_attempts")
         .select("id, question_set_id, score_points, total_points, scaled_score, content_snapshot")
         .eq("student_ucat_mock_attempt_id", mockAttemptId);
 
+  let setAttemptsResult = ordinarySetAttempts;
+  if (scopedLiveReview) {
+    const live = supabase as unknown as {
+      from: (relation: "vstudent_ucat_live_mock_set_reviews") => {
+        select: (columns: string) => { eq: (column: string, value: string) => Promise<unknown> };
+      };
+    };
+    setAttemptsResult = await live.from("vstudent_ucat_live_mock_set_reviews")
+      .select("id, question_set_id, score_points, total_points, scaled_score, content_snapshot")
+      .eq("student_ucat_mock_attempt_id", mockAttemptId) as typeof ordinarySetAttempts;
+  }
   const SITUATIONAL_JUDGEMENT_SECTION = 4;
 
   const { data: setAttemptsRaw, error: setAttemptsError } = setAttemptsResult;
@@ -160,7 +185,7 @@ export async function GET(_request: Request, props: { params: Promise<{ id: stri
     (setAttemptsRaw ?? []).map((a) => [a.question_set_id, a]),
   );
 
-  const { data: allQuestionAttempts, error: qaError } = await supabase
+  const ordinaryQuestionAttempts = await supabase
     .from("vstudent_ucat_my_question_attempts")
     .select(
       "question_id, score, time_spent_seconds, time_burden_seconds, response_type, answer_scheme, student_question_set_attempt_id, answer_snapshot, category_name, question_stem_category_id, is_flagged, attempted_at, content_snapshot",
@@ -170,6 +195,19 @@ export async function GET(_request: Request, props: { params: Promise<{ id: stri
       (setAttemptsRaw ?? []).map((a) => a.id).filter(Boolean),
     )
     .eq("is_submitted", true);
+  let questionAttemptsResult = ordinaryQuestionAttempts;
+  if (scopedLiveReview) {
+    const live = supabase as unknown as {
+      from: (relation: "vstudent_ucat_live_set_question_reviews") => {
+        select: (columns: string) => { in: (column: string, ids: string[]) => { eq: (column: string, value: boolean) => Promise<unknown> } };
+      };
+    };
+    questionAttemptsResult = await live.from("vstudent_ucat_live_set_question_reviews")
+      .select("question_id, score, time_spent_seconds, time_burden_seconds, response_type, answer_scheme, student_question_set_attempt_id, answer_snapshot, category_name, question_stem_category_id, is_flagged, attempted_at, content_snapshot")
+      .in("student_question_set_attempt_id", (setAttemptsRaw ?? []).map((set) => set.id).filter((id): id is string => Boolean(id)))
+      .eq("is_submitted", true) as typeof ordinaryQuestionAttempts;
+  }
+  const { data: allQuestionAttempts, error: qaError } = questionAttemptsResult;
 
   if (qaError) {
     captureApiError(qaError, "/api/ucat/progress/mock-attempts/[id]");
@@ -241,13 +279,13 @@ export async function GET(_request: Request, props: { params: Promise<{ id: stri
   for (let setIndex = 0; setIndex < mockSetIds.length; setIndex++) {
     const questionSetId = mockSetIds[setIndex];
     const setAttempt = setAttemptsBySetId.get(questionSetId);
-    const setSnapshot = (setAttempt?.content_snapshot ?? {}) as { name?: unknown; stemIds?: string[] };
+    const setSnapshot = (setAttempt?.content_snapshot ?? {}) as { name?: unknown; catalogName?: unknown; stemIds?: string[] };
 
     const setAttemptId = setAttempt?.id ?? "";
     const questionSetName =
       setSnapshot.name != null
         ? extractTextFromRichJson(setSnapshot.name as JsonLike) || null
-        : null;
+        : typeof setSnapshot.catalogName === "string" ? setSnapshot.catalogName : null;
 
     sets.push({
       setAttemptId,
@@ -277,7 +315,7 @@ export async function GET(_request: Request, props: { params: Promise<{ id: stri
         const snapshotMetadata = snapshotQuestionMetadata(snapshot);
 
         const { score, result } = resolveQuestionAttemptScoreAndResult({
-          attemptData,
+          attemptData: scopedLiveReview && !hasLiveResponse(attemptData?.answerSnapshot) ? undefined : attemptData,
           maximumPoints: getQuestionMaximumMarks(
             snapshotToQuestionItem(snapshot, globalQuestionNumber - 1, questionSetId),
           ),

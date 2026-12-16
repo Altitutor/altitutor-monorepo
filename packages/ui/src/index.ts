@@ -43,6 +43,7 @@ export * from './components/search-from-dropdown';
 export * from './components/select';
 export * from './components/separator';
 export * from './components/session-info-grid';
+export * from './components/ucat-session-call';
 export * from './components/sheet';
 export * from './components/skeleton-table';
 export * from './components/skeleton';
