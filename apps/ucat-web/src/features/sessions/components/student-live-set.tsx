@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { UcatExamActionButton, UcatExamShell } from "@altitutor/ui";
 import { Button } from "@/components/ui/button";
@@ -9,7 +9,7 @@ import { extractTextFromRichJson, type JsonLike } from "@/features/question-engi
 import type { PlacementSnapshot, QuestionItem } from "@/features/question-engine/model/types";
 
 export type Answer = { kind: "single_select"; selectedOptionId: string | null } | { kind: "placement"; placements: PlacementSnapshot };
-export type LiveSetAttempt = { id: string; started_at: string; deadline_at: string | null; completed_at: string | null; score_points: number | null; total_points: number | null; current_question_id: string | null; responses: Record<string, Answer> };
+export type LiveSetAttempt = { id: string; started_at: string; deadline_at: string | null; completed_at: string | null; interrupted_at?: string | null; score_points: number | null; total_points: number | null; current_question_id: string | null; responses: Record<string, Answer> };
 export type Stem = { id: string; stem_text: JsonLike; section_name: string; display_columns: number | null; questions: { id: string; index: number; question_text: JsonLike; response_type: QuestionItem["responseType"]; answer_scheme: QuestionItem["answerScheme"]; answer_options: { id: string; index: number; answer_text: JsonLike }[] }[] };
 
 function rich(value: JsonLike): Record<string, unknown> | null {
@@ -39,13 +39,14 @@ export function StudentLiveSet({ sessionId, blockId, setId, initialAttempt, kind
   const action = (name: string) => moduleBlockId ? `module-${name}` : name;
   const occurrence = moduleBlockId ? { blockId, moduleBlockId } : { blockId };
   const [attempt, setAttempt] = useState<LiveSetAttempt | null>(initialAttempt);
+  const autoFinishAttempt = useRef<string | null>(null);
   const [index, setIndex] = useState(0);
   const [clock, setClock] = useState(() => Date.now());
   const restored = useQuery({ queryKey: ["ucat", "live-module-question-state", sessionId, blockId, moduleBlockId], queryFn: () => request(sessionId, "module-question-state", undefined, blockId, moduleBlockId) as Promise<LiveSetAttempt | null>, enabled: Boolean(moduleBlockId), retry: false });
   useEffect(() => { if (restored.isFetchedAfterMount && restored.data) setAttempt((current) => current ?? restored.data); }, [restored.data, restored.isFetchedAfterMount]);
   useEffect(() => {
     if (!initialAttempt) return;
-    setAttempt((current) => !current || (initialAttempt.completed_at && !current.completed_at) || (initialAttempt.score_points !== null && current.score_points === null) ? initialAttempt : current);
+    setAttempt((current) => !current || (initialAttempt.completed_at && !current.completed_at) || (initialAttempt.interrupted_at && !current.interrupted_at) || (initialAttempt.score_points !== null && current.score_points === null) ? initialAttempt : current);
   }, [initialAttempt]);
   const start = useMutation({ mutationFn: () => request(sessionId, direct ? action("start-questions") : "start-set", occurrence) as Promise<LiveSetAttempt>, onSuccess: setAttempt });
   const content = useQuery({ queryKey: ["ucat", "live-set", sessionId, blockId, moduleBlockId], queryFn: () => request(sessionId, direct ? action("questions-content") : "set-content", undefined, blockId, moduleBlockId) as Promise<Stem[]>, enabled: attempt !== null, retry: false });
@@ -67,11 +68,15 @@ export function StudentLiveSet({ sessionId, blockId, setId, initialAttempt, kind
   const remaining = attempt?.deadline_at ? Math.max(0, Math.ceil((new Date(attempt.deadline_at).getTime() - clock) / 1000)) : null;
   const expired = remaining === 0;
   useEffect(() => {
-    if (attempt && (expired || (attempt.completed_at && attempt.score_points === null)) && !save.isPending && !move.isPending && !finish.isPending && !finish.isError) finish.mutate();
+    if (attempt && autoFinishAttempt.current !== attempt.id && !attempt.interrupted_at && ((!attempt.completed_at && expired) || (attempt.completed_at && attempt.score_points === null)) && !save.isPending && !move.isPending && !finish.isPending && !finish.isError) {
+      autoFinishAttempt.current = attempt.id;
+      finish.mutate();
+    }
   }, [attempt, expired, save.isPending, move.isPending, finish]);
   if (moduleBlockId && (!restored.isFetchedAfterMount || (!attempt && restored.data))) return <p role="status">Loading lesson question…</p>;
   if (moduleBlockId && restored.isError) return <p role="alert">{restored.error.message}</p>;
   if (!attempt) return <div className="space-y-3"><p>{direct ? "Start these questions when you are ready." : "Start this set when you are ready. Your timer starts independently."}</p><Button onClick={() => start.mutate()} disabled={start.isPending}>{direct ? "Start questions" : "Start set"}</Button>{start.isError ? <p role="alert">{start.error.message}</p> : null}</div>;
+  if (attempt.interrupted_at) return <section className="space-y-3"><h2 className="text-xl font-semibold">Set interrupted</h2><p>Your partial work is saved for Session review after the session ends.</p><p>Wait for tutor to advance session.</p></section>;
   if (attempt.completed_at && attempt.score_points !== null && attempt.total_points !== null) return <section className="space-y-3"><h2 className="text-xl font-semibold">{direct ? "Questions complete" : "Set complete"}</h2><p>Score: {attempt.score_points} / {attempt.total_points}</p><p>Wait for tutor to advance session.</p></section>;
   if (content.isLoading) return <p role="status">Loading questions…</p>;
   if (content.isError) return <p role="alert">{content.error.message}</p>;

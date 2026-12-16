@@ -10,7 +10,7 @@ import { extractTextFromRichJson, type JsonLike } from "@/features/question-engi
 import { liveQuestions, type Answer, type Stem } from "./student-live-set";
 
 type Segment = { type: "instructions"; content: JsonLike; duration_seconds: number | null } | { type: "questions"; set_id: string; title: string; duration_seconds: number | null };
-type MockAttempt = { id: string; completed_at: string | null; current_segment: number; segment_deadline_at: string | null; current_question_id: string | null; responses: Record<string, Record<string, Answer>>; segments: Segment[] };
+type MockAttempt = { id: string; completed_at: string | null; interrupted_at?: string | null; current_segment: number; segment_deadline_at: string | null; current_question_id: string | null; responses: Record<string, Record<string, Answer>>; segments: Segment[] };
 type MockScore = { sections: { set_id: string; section_number?: number; score: number; total: number }[] };
 
 async function request(sessionId: string, action: string, blockId: string, body?: object, segment?: number): Promise<unknown> {
@@ -55,7 +55,7 @@ export function StudentLiveMock({ sessionId, blockId }: { sessionId: string; blo
   const remaining = attempt?.segment_deadline_at ? Math.max(0, Math.ceil((new Date(attempt.segment_deadline_at).getTime() - clock) / 1000)) : null;
   const busy = start.isPending || transition.isPending || save.isPending || finish.isPending;
   useEffect(() => {
-    if (attempt && !attempt.completed_at && remaining === 0 && !busy && !transition.isError) transition.mutate({ segment: null, advance: false });
+    if (attempt && !attempt.completed_at && !attempt.interrupted_at && remaining === 0 && !busy && !transition.isError) transition.mutate({ segment: null, advance: false });
   }, [attempt, remaining, busy, transition]);
   useEffect(() => {
     if (attempt?.completed_at && !finish.data && !finish.isPending && !finish.isError) finish.mutate();
@@ -63,6 +63,7 @@ export function StudentLiveMock({ sessionId, blockId }: { sessionId: string; blo
   if (!state.isFetchedAfterMount || state.isPending) return <p role="status">Loading mock…</p>;
   if (state.isError) return <p role="alert">{state.error.message}</p>;
   if (!attempt) return <div className="space-y-3"><p>Start this mock when you are ready. Each section has its own timer.</p><Button onClick={() => start.mutate()} disabled={busy}>Start mock</Button>{start.isError ? <p role="alert">{start.error.message}</p> : null}</div>;
+  if (attempt.interrupted_at) return <section className="space-y-3"><h2 className="text-xl font-semibold">Mock interrupted</h2><p>Your partial work is saved for Session review after the session ends.</p><p>Wait for tutor to advance session.</p></section>;
   if (attempt.completed_at) return <section className="space-y-3"><h2 className="text-xl font-semibold">Mock complete</h2>{finish.isPending ? <p role="status">Scoring mock…</p> : finish.isError ? <div role="alert"><p>{finish.error.message}</p><Button onClick={() => finish.mutate()} disabled={busy}>Try scoring again</Button></div> : finish.data ? <p>Score: {finish.data.sections.filter((item) => item.section_number !== 4).reduce((sum, item) => sum + item.score, 0)} / {finish.data.sections.filter((item) => item.section_number !== 4).reduce((sum, item) => sum + item.total, 0)}</p> : null}<p>Wait for tutor to advance session.</p></section>;
   const timer = remaining === null ? "Untimed" : `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, "0")}`;
   const error = transition.error ?? save.error;

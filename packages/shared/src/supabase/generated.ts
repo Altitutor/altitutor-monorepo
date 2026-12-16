@@ -26307,6 +26307,8 @@ export type Database = {
           current_question_id: string | null
           current_segment: number
           id: string
+          inactive_since: string | null
+          interrupted_at: string | null
           marking_snapshot: Json
           mock_content_snapshot: Json
           mock_id: string
@@ -26326,6 +26328,8 @@ export type Database = {
           current_question_id?: string | null
           current_segment?: number
           id?: string
+          inactive_since?: string | null
+          interrupted_at?: string | null
           marking_snapshot: Json
           mock_content_snapshot: Json
           mock_id: string
@@ -26345,6 +26349,8 @@ export type Database = {
           current_question_id?: string | null
           current_segment?: number
           id?: string
+          inactive_since?: string | null
+          interrupted_at?: string | null
           marking_snapshot?: Json
           mock_content_snapshot?: Json
           mock_id?: string
@@ -26938,6 +26944,8 @@ export type Database = {
           current_score_responses: Json | null
           deadline_at: string | null
           id: string
+          inactive_since: string | null
+          interrupted_at: string | null
           marking_snapshot: Json
           question_set_id: string
           responses: Json
@@ -26957,6 +26965,8 @@ export type Database = {
           current_score_responses?: Json | null
           deadline_at?: string | null
           id?: string
+          inactive_since?: string | null
+          interrupted_at?: string | null
           marking_snapshot: Json
           question_set_id: string
           responses?: Json
@@ -26976,6 +26986,8 @@ export type Database = {
           current_score_responses?: Json | null
           deadline_at?: string | null
           id?: string
+          inactive_since?: string | null
+          interrupted_at?: string | null
           marking_snapshot?: Json
           question_set_id?: string
           responses?: Json
