@@ -73,9 +73,12 @@ function ownedPgEnvironment(database: URL, environment: NodeJS.ProcessEnv): Node
       if (!result || result.isQuotaExempt) throw new Error("Free student fixture required");
       return Object.fromEntries(result.areas.map((area) => [area.area, area.used]));
     };
-    const originalPracticeLimit = Number(sql("SELECT free_practice_limit FROM public.ucat_subscription_config ORDER BY created_at LIMIT 1"));
+    const config = JSON.parse(sql("SELECT row_to_json(selected) FROM (SELECT id, free_practice_limit FROM public.ucat_subscription_config ORDER BY created_at LIMIT 1) selected")) as { id: string; free_practice_limit: number };
+    const otherConfig = randomUUID();
     try {
-      sql("UPDATE public.ucat_subscription_config SET free_practice_limit=1");
+      sql(`INSERT INTO public.ucat_subscription_config (id,free_practice_limit,created_at) SELECT '${otherConfig}',77,max(created_at)+interval '1 year' FROM public.ucat_subscription_config`);
+      sql(`UPDATE public.ucat_subscription_config SET free_practice_limit=1 WHERE id='${config.id}'`);
+      expect(sql(`SELECT free_practice_limit FROM public.ucat_subscription_config WHERE id='${otherConfig}'`)).toBe("77");
       const baseline = await usage();
       sql(`BEGIN;
         INSERT INTO public.student_ucat_mock_attempts (id,student_id,ucat_mock_id,live_session_id,completed_at) VALUES ('${liveMock}','${student}','${assets.mock}','${session}',now());
@@ -86,13 +89,14 @@ function ownedPgEnvironment(database: URL, environment: NodeJS.ProcessEnv): Node
       expect(await usage()).toEqual(baseline);
       expect(await countNewPracticeQuestionsForStudent(db, student, [liveQuestion])).toBe(1);
       sql(`BEGIN;
-        UPDATE public.ucat_subscription_config SET free_practice_limit=100;
+        UPDATE public.ucat_subscription_config SET free_practice_limit=100 WHERE id='${config.id}';
         INSERT INTO public.student_ucat_mock_attempts (id,student_id,ucat_mock_id,completed_at) VALUES ('${studyMock}','${student}','${assets.mock}',now());
         INSERT INTO public.student_question_set_attempts (id,student_id,question_set_id,completed_at,effective_timing_mode,timing_source) VALUES ('${studySet}','${student}','${assets.set}',now(),'untimed','set_default');
         INSERT INTO public.student_practice_sessions (id,student_id,ucat_section_id,section_key,completed_at) VALUES ('${studyPractice}','${student}','${assets.section}','verbal-reasoning',now());
         INSERT INTO public.student_question_attempts (student_id,student_practice_session_id,question_id,first_seen_at,answer_snapshot) VALUES ('${student}','${studyPractice}','${studyQuestion}',now(),jsonb_build_object('type','ucat_response_v1','questionId','${studyQuestion}','answerScheme','single_choice','response',jsonb_build_object('kind','single_select','selectedOptionId',null)));
-        UPDATE public.ucat_subscription_config SET free_practice_limit=1;
+        UPDATE public.ucat_subscription_config SET free_practice_limit=1 WHERE id='${config.id}';
         COMMIT;`);
+      expect(sql(`SELECT free_practice_limit FROM public.ucat_subscription_config WHERE id='${otherConfig}'`)).toBe("77");
       const after = await usage();
       expect(after.mocks).toBe(baseline.mocks + 1);
       expect(after.sets).toBe(baseline.sets + 1);
@@ -102,7 +106,9 @@ function ownedPgEnvironment(database: URL, environment: NodeJS.ProcessEnv): Node
       expect((await checkQuotaForAction(db, student, "practice", { practiceQuestionId: liveQuestion, hasAnswer: true })).allowed).toBe(false);
       expect((await checkQuotaForAction(db, student, "practice", { practiceQuestionId: studyQuestion, hasAnswer: true })).allowed).toBe(true);
     } finally {
-      sql(`DELETE FROM public.student_practice_sessions WHERE id IN ('${livePractice}','${studyPractice}'); DELETE FROM public.student_question_set_attempts WHERE id IN ('${liveSet}','${studySet}'); DELETE FROM public.student_ucat_mock_attempts WHERE id IN ('${liveMock}','${studyMock}'); UPDATE public.ucat_subscription_config SET free_practice_limit=${originalPracticeLimit};`);
+      sql(`DELETE FROM public.student_practice_sessions WHERE id IN ('${livePractice}','${studyPractice}'); DELETE FROM public.student_question_set_attempts WHERE id IN ('${liveSet}','${studySet}'); DELETE FROM public.student_ucat_mock_attempts WHERE id IN ('${liveMock}','${studyMock}'); UPDATE public.ucat_subscription_config SET free_practice_limit=${config.free_practice_limit} WHERE id='${config.id}'; DELETE FROM public.ucat_subscription_config WHERE id='${otherConfig}';`);
     }
+    expect(Number(sql(`SELECT free_practice_limit FROM public.ucat_subscription_config WHERE id='${config.id}'`))).toBe(config.free_practice_limit);
+    expect(sql(`SELECT count(*) FROM public.ucat_subscription_config WHERE id='${otherConfig}'`)).toBe("0");
   }, 30000);
 });
