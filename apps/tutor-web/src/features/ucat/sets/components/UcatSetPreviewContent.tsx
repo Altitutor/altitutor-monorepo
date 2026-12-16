@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Button } from '@altitutor/ui'
 import { ChevronRight } from 'lucide-react'
 import type { UcatStemCatalogItem } from '@/features/ucat/questions/hooks/useUcatQuestions'
@@ -44,6 +44,7 @@ export function UcatSetPreviewContent({
   scopedDetails,
   interactive = false,
   showAnswerPanel = false,
+  renderQuestionSurface,
 }: {
   stemIds: string[]
   stemCatalog: Pick<UcatStemCatalogItem, 'id' | 'text' | 'questionsCount'>[]
@@ -55,6 +56,7 @@ export function UcatSetPreviewContent({
   scopedDetails?: StemDetailRow[]
   interactive?: boolean
   showAnswerPanel?: boolean
+  renderQuestionSurface?: (key: string, render: (region?: (name: string, content: ReactNode) => ReactNode) => ReactNode) => ReactNode
 }) {
   const positions = useMemo<PreviewPosition[]>(
     () => stemIds.flatMap((stemId, stemIndex) => {
@@ -140,12 +142,11 @@ export function UcatSetPreviewContent({
             onQuestionIndexChange={setPositionIndex}
             showNavigator={false}
           >
-            <UcatQuestionEnginePreview
-              key={`${position?.stemId}:${position?.questionIndex}`}
-              question={preview}
-              showAnswerExplanations={showAnswer}
-              interactive={interactive}
-            />
+            {(() => {
+              const key = `${position?.stemId}:${position?.questionIndex}`
+              const render = (region?: (name: string, content: ReactNode) => ReactNode) => <UcatQuestionEnginePreview key={key} question={preview} showAnswerExplanations={showAnswer} interactive={interactive} renderInkRegion={region} />
+              return renderQuestionSurface ? renderQuestionSurface(key, render) : render()
+            })()}
           </UcatTutorStemPreviewExamChrome>
         )}
       </section>

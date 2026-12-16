@@ -6,6 +6,7 @@ import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogH
 import { isUcatSkillTrainerKey, type Json } from '@altitutor/shared'
 import { Eye, Plus } from 'lucide-react'
 import { UcatLearningModuleLessonPreview } from '@/features/ucat/learning-modules/components/UcatLearningModuleLessonPreview'
+import { LiveQuestionInk } from './LiveQuestionInk'
 import { UcatRichContentBlock } from '@/features/ucat/question-engine-preview/UcatRichContentBlock'
 import { UcatSetPreviewContent } from '@/features/ucat/sets/components/UcatSetPreviewContent'
 import { UcatRowActions } from '@/features/ucat/shared/row-actions'
@@ -61,7 +62,7 @@ export function LiveResourcePicker({ catalog, onAdd }: { catalog: ReturnType<typ
   )
 }
 
-export function ResourcePreview({ item, sessionId, options, live = false, blockId }: { item: LiveResourceOption; sessionId: string; options: LiveResourceOption[]; live?: boolean; blockId?: string }) {
+export function ResourcePreview({ item, sessionId, options, live = false, allowInk = false, blockId }: { item: LiveResourceOption; sessionId: string; options: LiveResourceOption[]; live?: boolean; allowInk?: boolean; blockId?: string }) {
   const scoped = useLiveQuestionPreview(sessionId, item.tab === 'sets' ? 'set' : item.tab === 'stems' ? ('resource_kind' in item.placement && item.placement.resource_kind === 'question' ? 'question' : 'stem') : item.tab === 'mocks' ? 'mock' : null, item.id)
   const learningModule = useLiveModulePreview(sessionId, item.tab === 'modules' ? item.id : null)
   if (item.tab === 'sets' || item.tab === 'stems' || item.tab === 'mocks') {
@@ -71,7 +72,7 @@ export function ResourcePreview({ item, sessionId, options, live = false, blockI
     const groups = item.tab === 'mocks' ? Array.from(new Set(details.flatMap((detail) => detail.group_id ? [detail.group_id] : []))).map((id) => ({
       id, label: details.find((detail) => detail.group_id === id)?.group_label ?? 'Set', stemIds: details.filter((detail) => detail.group_id === id).map((detail) => detail.id),
     })) : undefined
-    return <div className="min-h-0 flex-1"><UcatSetPreviewContent stemIds={details.map((detail) => detail.id)} stemCatalog={catalog} scopedDetails={details} navigatorGroups={groups} showAnswer={false} interactive={live} showAnswerPanel={live} isLoading={scoped.isLoading} /></div>
+    return <div className="min-h-0 flex-1"><UcatSetPreviewContent stemIds={details.map((detail) => detail.id)} stemCatalog={catalog} scopedDetails={details} navigatorGroups={groups} showAnswer={false} interactive={live} showAnswerPanel={live} isLoading={scoped.isLoading} renderQuestionSurface={live && allowInk ? (key, render) => <LiveQuestionInk questionKey={key}>{render}</LiveQuestionInk> : undefined} /></div>
   }
   if (item.tab === 'modules') {
     if (learningModule.isLoading) return <p role="status">Loading learning module…</p>

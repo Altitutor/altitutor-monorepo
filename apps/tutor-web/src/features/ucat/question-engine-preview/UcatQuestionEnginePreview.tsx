@@ -54,7 +54,14 @@ export type UcatEnginePreviewQuestion = {
   answerExplanationJson?: Record<string, unknown> | null
 }
 
+type InkRegion = (name: string, content: ReactNode) => ReactNode
+
+function renderRegion(renderInkRegion: InkRegion | undefined, name: string, content: ReactNode) {
+  return renderInkRegion ? renderInkRegion(name, content) : content
+}
+
 type PreviewShellProps = {
+  renderInkRegion?: InkRegion
   question: UcatEnginePreviewQuestion
   /** Pre-refreshed rich JSON for instant images (optional). */
   preloadedStem?: Record<string, unknown> | null
@@ -134,6 +141,7 @@ function QuestionPromptBlock({
 }
 
 function PlacementPreviewBody({
+  renderInkRegion,
   question,
   preloadedContent,
   showAnswerExplanations,
@@ -141,6 +149,7 @@ function PlacementPreviewBody({
   interactive = true,
   placementSnapshot,
 }: {
+  renderInkRegion?: InkRegion
   question: UcatEnginePreviewQuestion
   preloadedContent?: {
     stem?: Record<string, unknown> | null
@@ -611,20 +620,13 @@ function PlacementPreviewBody({
           style={{ borderRightColor: UCAT_COLORS.primaryBlue }}
           data-ucat-preview-scroll-target="true"
         >
-          <div className="space-y-3">
-            <UcatRichContentBlock
-              json={question.stemJson ?? undefined}
-              plainText={question.stemText}
-              preloadedContent={preloadedContent?.stem ?? undefined}
-              paragraphSpacing
-            />
-          </div>
+          {renderRegion(renderInkRegion, 'Stem', <div className="space-y-3"><UcatRichContentBlock json={question.stemJson ?? undefined} plainText={question.stemText} preloadedContent={preloadedContent?.stem ?? undefined} paragraphSpacing /></div>)}
         </article>
         <section
           className="flex-[2] h-full min-w-0 overscroll-contain overflow-y-auto pl-2 pr-1 py-4 sm:py-5"
           data-ucat-preview-scroll-target="true"
         >
-          {content}
+          {renderRegion(renderInkRegion, 'Question', content)}
         </section>
       </div>
     )
@@ -635,7 +637,7 @@ function PlacementPreviewBody({
       className={`h-full min-h-0 overflow-y-auto font-[${UCAT_FONTS.body}] text-[11pt] leading-relaxed ${ENGINE_LIGHT_TEXT}`}
       data-ucat-preview-scroll-target="true"
     >
-      <div className="space-y-4 py-4 sm:py-5">
+      {renderRegion(renderInkRegion, 'Question', <div className="space-y-4 py-4 sm:py-5">
         <article className="space-y-3">
           <UcatRichContentBlock
             json={question.stemJson ?? undefined}
@@ -645,12 +647,13 @@ function PlacementPreviewBody({
           />
         </article>
         {content}
-      </div>
+      </div>)}
     </div>
   )
 }
 
 function MultipleChoicePreviewBody({
+  renderInkRegion,
   question,
   preloadedContent,
   showAnswerExplanations,
@@ -658,6 +661,7 @@ function MultipleChoicePreviewBody({
   interactive = true,
   selectedOptionId: savedOptionId,
 }: {
+  renderInkRegion?: InkRegion
   question: UcatEnginePreviewQuestion
   preloadedContent?: {
     stem?: Record<string, unknown> | null
@@ -749,20 +753,13 @@ function MultipleChoicePreviewBody({
           style={{ borderRightColor: UCAT_COLORS.primaryBlue }}
           data-ucat-preview-scroll-target="true"
         >
-          <div className="space-y-3">
-            <UcatRichContentBlock
-              json={question.stemJson ?? undefined}
-              plainText={question.stemText}
-              preloadedContent={preloadedContent?.stem ?? undefined}
-              paragraphSpacing
-            />
-          </div>
+          {renderRegion(renderInkRegion, 'Stem', <div className="space-y-3"><UcatRichContentBlock json={question.stemJson ?? undefined} plainText={question.stemText} preloadedContent={preloadedContent?.stem ?? undefined} paragraphSpacing /></div>)}
         </article>
         <section
           className="flex-[2] h-full min-w-0 overscroll-contain overflow-y-auto pl-2 pr-1 py-4 sm:py-5"
           data-ucat-preview-scroll-target="true"
         >
-          {innerSection}
+          {renderRegion(renderInkRegion, 'Question', innerSection)}
         </section>
       </div>
     )
@@ -773,7 +770,7 @@ function MultipleChoicePreviewBody({
       className={`h-full min-h-0 overflow-y-auto font-[${UCAT_FONTS.body}] text-[11pt] leading-relaxed ${ENGINE_LIGHT_TEXT}`}
       data-ucat-preview-scroll-target="true"
     >
-      <div className="space-y-4 py-4 sm:py-5">
+      {renderRegion(renderInkRegion, 'Question', <div className="space-y-4 py-4 sm:py-5">
         <article className="space-y-3">
           <UcatRichContentBlock
             json={question.stemJson ?? undefined}
@@ -783,13 +780,14 @@ function MultipleChoicePreviewBody({
           />
         </article>
         <section className="space-y-3">{innerSection}</section>
-      </div>
+      </div>)}
     </div>
   )
 }
 
 /** Parity with ucat-web QuestionContent: fonts, stem layout, single-choice radios, placement UI. */
 export function UcatQuestionEnginePreview({
+  renderInkRegion,
   question,
   preloadedStem,
   preloadedQuestion,
@@ -810,6 +808,7 @@ export function UcatQuestionEnginePreview({
   ) {
     return wrapInteractive(
       <PlacementPreviewBody
+        renderInkRegion={renderInkRegion}
         question={question}
         preloadedContent={preloaded}
         showAnswerExplanations={showAnswerExplanations}
@@ -823,6 +822,7 @@ export function UcatQuestionEnginePreview({
 
   return wrapInteractive(
     <MultipleChoicePreviewBody
+      renderInkRegion={renderInkRegion}
       question={question}
       preloadedContent={preloaded}
       showAnswerExplanations={showAnswerExplanations}
