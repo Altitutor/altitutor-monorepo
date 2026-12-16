@@ -7,6 +7,7 @@ import type { Json } from '@altitutor/shared'
 import { ResourceFileViewer } from '@/features/resources/components/resource-file-viewer'
 import { UcatRichContentBlock } from '@/features/ucat/question-engine-preview/UcatRichContentBlock'
 import { UcatQuestionEnginePreview } from '@/features/ucat/question-engine-preview/UcatQuestionEnginePreview'
+import { UcatQuestionAnswerPanel } from '@/features/ucat/question-engine-preview/UcatQuestionAnswerPanel'
 import type { UcatEnginePreviewQuestion } from '@/features/ucat/question-engine-preview/UcatQuestionEnginePreview'
 import type { StemDetailRow } from '@/features/ucat/questions/api/questions'
 import {
@@ -21,7 +22,7 @@ import { proseMirrorToPlainText } from '@/features/ucat/shared/lib/rich-text'
 import { cn } from '@/shared/utils'
 
 type StemOption = { id: string; text: string }
-type QuestionSurface = (key: string, enabled: boolean, render: (region: (name: string, content: ReactNode) => ReactNode) => ReactNode) => ReactNode
+type QuestionSurface = (key: string, render: (region: (name: string, content: ReactNode) => ReactNode) => ReactNode) => ReactNode
 
 type UcatLearningModuleLessonPreviewProps = {
   title: string
@@ -258,13 +259,14 @@ function LinkedQuestionPreview({
             Loading question preview...
           </div>
         ) : previewQuestion ? (
-          renderQuestionSurface ? renderQuestionSurface(`${block.clientId}:${previewQuestion.id}`, !showAnswer, (region) => <UcatQuestionEnginePreview question={previewQuestion} showAnswerExplanations={showAnswer} interactive={false} renderInkRegion={region} />) : <UcatQuestionEnginePreview question={previewQuestion} showAnswerExplanations={showAnswer} interactive={false} />
+          renderQuestionSurface ? renderQuestionSurface(`${block.clientId}:${previewQuestion.id}`, (region) => <UcatQuestionEnginePreview question={previewQuestion} showAnswerExplanations={!live && showAnswer} interactive={false} renderInkRegion={region} />) : <UcatQuestionEnginePreview question={previewQuestion} showAnswerExplanations={!live && showAnswer} interactive={false} />
         ) : (
           <div className="flex size-full items-center justify-center p-6 text-sm text-muted-foreground">
             Could not preview this question.
           </div>
         )}
       </div>
+      {live && showAnswer && previewQuestion ? <UcatQuestionAnswerPanel question={previewQuestion} includeAllOptionExplanations /> : null}
     </div>
   )
 }

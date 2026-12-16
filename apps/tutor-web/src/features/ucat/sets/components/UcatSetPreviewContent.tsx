@@ -7,7 +7,7 @@ import type { UcatStemCatalogItem } from '@/features/ucat/questions/hooks/useUca
 import type { StemDetailRow } from '@/features/ucat/questions/api/questions'
 import { useUcatQuestionDetail } from '@/features/ucat/questions/hooks/useUcatQuestions'
 import { UcatQuestionEnginePreview } from '@/features/ucat/question-engine-preview/UcatQuestionEnginePreview'
-import { UcatRichContentBlock } from '@/features/ucat/question-engine-preview/UcatRichContentBlock'
+import { UcatQuestionAnswerPanel } from '@/features/ucat/question-engine-preview/UcatQuestionAnswerPanel'
 import { UcatTutorStemPreviewExamChrome } from '@/features/ucat/question-engine-preview/UcatTutorStemPreviewExamChrome'
 import {
   resolveSectionDisplayColumns,
@@ -232,11 +232,7 @@ export function UcatSetPreviewContent({
         )}
       </aside>
       </div>
-      {showAnswerPanel && preview ? <section key={`${position?.stemId}:${position?.questionIndex}`} aria-label="Answers" className="max-h-40 shrink-0 space-y-2 overflow-y-auto border-t p-3">
-        <h3 className="font-semibold">Answers</h3>
-        {(preview.options ?? []).filter((option) => option.answerKeyValue).map((option) => <div key={option.id} className="space-y-1"><p className="text-sm">{option.answerKeyValue === 'correct' ? 'Correct' : option.answerKeyValue}: {option.text}</p>{option.answerExplanation || option.answerExplanationJson ? <UcatRichContentBlock json={option.answerExplanationJson} plainText={option.answerExplanation ?? ''} textTone="theme" /> : null}</div>)}
-        {preview.answerExplanation || preview.answerExplanationJson ? <UcatRichContentBlock json={preview.answerExplanationJson} plainText={preview.answerExplanation ?? ''} textTone="theme" /> : null}
-      </section> : null}
+      {showAnswerPanel && preview ? <UcatQuestionAnswerPanel key={`${position?.stemId}:${position?.questionIndex}`} question={preview} /> : null}
     </div>
   )
 }
