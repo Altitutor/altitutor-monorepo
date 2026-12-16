@@ -56629,6 +56629,14 @@ export type Database = {
         Returns: number
       }
       ucat_live_cast_plain_text: { Args: { p_content: Json }; Returns: string }
+      ucat_live_cast_presenter_projection: {
+        Args: {
+          p_actor_user_id: string
+          p_generation: number
+          p_session_id: string
+        }
+        Returns: Json
+      }
       ucat_live_cast_projection: {
         Args: {
           p_actor_user_id: string
