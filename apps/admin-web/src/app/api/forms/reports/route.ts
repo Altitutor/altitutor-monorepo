@@ -52,6 +52,7 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: formError?.message ?? 'Form not found' }, { status: 404 });
   }
 
+  // Supabase's literal query parser exceeds TypeScript's depth for these relationships.
   const responseQuery = admin
       .from('form_responses')
       .select(`
@@ -73,7 +74,7 @@ export async function GET(request: Request) {
         subject_staff:staff!form_responses_subject_staff_id_fkey ( id, first_name, last_name ),
         subject_parent:parents!form_responses_subject_parent_id_fkey ( id, first_name, last_name ),
         form_response_answers ( id, question_id, question_label_snapshot, question_type, choice_value, choice_label_snapshot, choice_values, text_value, number_value, created_at )
-      `)
+      ` as string)
       .eq('form_id', formId)
       .is('deleted_at', null)
       .order('submitted_at', { ascending: false })
