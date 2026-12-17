@@ -95,6 +95,15 @@ it("DEV-598 does not send a meeting token to a non-Daily host", async () => {
   expect(mockCreate).not.toHaveBeenCalled();
 });
 
+it("DEV-598 clears joined state when the call is unmounted", async () => {
+  const onJoinedChange = jest.fn();
+  await act(async () => root.render(<UcatLiveCall getTicket={getTicket} onJoinedChange={onJoinedChange} />)); await settle();
+  expect(onJoinedChange).toHaveBeenCalledWith(true);
+  await act(async () => root.unmount());
+  expect(onJoinedChange).toHaveBeenLastCalledWith(false);
+  root = createRoot(container);
+});
+
 it("DEV-598 checks authorization again immediately before joining", async () => {
   await act(async () => root.render(<UcatLiveCall getTicket={getTicket} canAdmit={() => false} />)); await settle();
   expect(mockJoin).not.toHaveBeenCalled();
@@ -182,6 +191,22 @@ it("DEV-598 cannot reconnect a call that disconnects while authorization is stal
     expect(container.querySelector('[aria-label="Session call"]')).toBeNull();
     expect(mockJoin).toHaveBeenCalledTimes(1);
     expect(fetcher).toHaveBeenCalledTimes(3);
+  } finally { global.fetch = previousFetch; jest.useRealTimers(); }
+});
+
+it("DEV-598 does not rejoin a call after in-person mode becomes unavailable", async () => {
+  jest.useFakeTimers();
+  const previousFetch = global.fetch;
+  const fetcher = jest.fn().mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ online: true }) }).mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ url: "https://fixture.daily.co/session", token: "fixture-token" }) }).mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ online: false }) }).mockResolvedValueOnce({ ok: false, status: 503 });
+  global.fetch = fetcher;
+  try {
+    await act(async () => root.render(<UcatSessionCall sessionId="50000000-0000-0000-0000-000000000005" />)); await settle();
+    await act(async () => jest.advanceTimersByTime(15_000)); await settle();
+    expect(container.querySelector('[aria-label="Session call"]')).toBeNull();
+    await act(async () => jest.advanceTimersByTime(15_000)); await settle();
+    expect(container.querySelector('[aria-label="Session call"]')).toBeNull();
+    expect(mockJoin).toHaveBeenCalledTimes(1);
+    expect(fetcher).toHaveBeenCalledTimes(4);
   } finally { global.fetch = previousFetch; jest.useRealTimers(); }
 });
 

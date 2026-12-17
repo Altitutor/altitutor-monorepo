@@ -98,6 +98,7 @@ export function UcatLiveCall({ getTicket, cast, allowAdmission = true, canAdmit,
     return () => {
       disposed = true;
       controller.abort();
+      onJoinedChange?.(false);
       if (instance) { const old = instance; instance = null; if (call.current === old) call.current = null; closeCall(old); }
     };
   }, [getTicket, connectionAttempt, canAdmit, onJoinedChange]);
