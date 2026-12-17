@@ -157,3 +157,5 @@ export * from "./components/calendar-event-times";
 export { ScheduleClockFields, useScheduleClock } from "./components/schedule-clock-fields";
 
 export { InlineActionPanel } from "./components/dropdown-menu-search";
+export * from './components/ucat-cast-rich-canvas';
+export * from './components/ucat-cast-ink';

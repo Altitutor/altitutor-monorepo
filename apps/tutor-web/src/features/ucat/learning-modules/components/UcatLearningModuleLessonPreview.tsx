@@ -22,7 +22,7 @@ import { proseMirrorToPlainText } from '@/features/ucat/shared/lib/rich-text'
 import { cn } from '@/shared/utils'
 
 type StemOption = { id: string; text: string }
-type QuestionSurface = (key: string, render: (region: (name: string, content: ReactNode) => ReactNode) => ReactNode) => ReactNode
+type QuestionSurface = (key: string, render: (region: (name: string, content: ReactNode) => ReactNode) => ReactNode, questionId: string, moduleBlockId: string | null) => ReactNode
 
 type UcatLearningModuleLessonPreviewProps = {
   title: string
@@ -34,6 +34,7 @@ type UcatLearningModuleLessonPreviewProps = {
   scopedDetails?: StemDetailRow[]
   renderSkillTrainer?: (trainerId: string, moduleBlockId: string | null) => ReactNode
   renderQuestionSurface?: QuestionSurface
+  renderCastControl?: (block: DraftBlock) => ReactNode
   live?: boolean
 }
 
@@ -268,7 +269,7 @@ function LinkedQuestionPreview({
             Loading question preview...
           </div>
         ) : previewQuestion ? (
-          renderQuestionSurface ? renderQuestionSurface(`${block.clientId}:${previewQuestion.id}`, (region) => <UcatQuestionEnginePreview question={previewQuestion} showAnswerExplanations={!live && showAnswer} interactive={false} renderInkRegion={region} />) : <UcatQuestionEnginePreview question={previewQuestion} showAnswerExplanations={!live && showAnswer} interactive={false} />
+          renderQuestionSurface ? renderQuestionSurface(`${block.clientId}:${previewQuestion.id}`, (region) => <UcatQuestionEnginePreview question={previewQuestion} showAnswerExplanations={!live && showAnswer} interactive={false} renderInkRegion={region} />, previewQuestion.id, block.id) : <UcatQuestionEnginePreview question={previewQuestion} showAnswerExplanations={!live && showAnswer} interactive={false} />
         ) : (
           <div className="flex size-full items-center justify-center p-6 text-sm text-muted-foreground">
             Could not preview this question.
@@ -426,6 +427,7 @@ export function UcatLearningModuleLessonPreview({
   scopedDetails,
   renderSkillTrainer,
   renderQuestionSurface,
+  renderCastControl,
   live = false,
 }: UcatLearningModuleLessonPreviewProps) {
   const [activeIndex, setActiveIndex] = useState(0)
@@ -480,6 +482,7 @@ export function UcatLearningModuleLessonPreview({
                     ref={(element) => setBlockRef(block.clientId, element)}
                     className="scroll-mt-24"
                   >
+                    {renderCastControl?.(block)}
                     <LessonBlockContent
                       block={block}
                       stemOptions={stemOptions}

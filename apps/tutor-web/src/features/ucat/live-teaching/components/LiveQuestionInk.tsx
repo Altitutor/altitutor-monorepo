@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { Crosshair, Eraser, Highlighter, PenLine, Spline } from 'lucide-react'
+import type { UcatCastInkRegion, UcatCastInkStroke } from '@altitutor/ui'
 
 type Tool = 'pen' | 'highlighter' | 'eraser' | 'laser-dot' | 'laser-trail'
 type Point = { x: number; y: number }
@@ -23,12 +24,24 @@ function hitsStroke(stroke: Stroke, point: Point, width: number, height: number)
   })
 }
 
-export function LiveQuestionInk({ questionKey, children }: { questionKey: string; children: (region: (name: string, content: ReactNode) => ReactNode) => ReactNode }) {
+export function LiveQuestionInk({ questionKey, children, onCastInk, castEnabled = false }: { questionKey: string; children: (region: (name: string, content: ReactNode) => ReactNode) => ReactNode; onCastInk?: (strokes: Array<Omit<UcatCastInkStroke, 'source'>>) => void; castEnabled?: boolean }) {
   const [tool, setTool] = useState<Tool | null>(null)
   const [colour, setColour] = useState<string>(colours[0].value)
   const [ink, setInk] = useState<Record<string, Stroke[]>>({})
   const active = useRef<{ region: string; pointer: number; id: string; tool: Tool } | null>(null)
   useEffect(() => { active.current = null }, [questionKey])
+  useEffect(() => {
+    if (!onCastInk) return
+    const prefix = `${questionKey}:`
+    const visible = Object.entries(ink).flatMap(([key, values]) => {
+      if (!key.startsWith(prefix)) return []
+      const name = key.slice(prefix.length)
+      const region: UcatCastInkRegion | null = name === 'Stem' ? 'stem' : name === 'Prompt' ? 'prompt' : name.startsWith('Option:') ? `option:${name.slice(7)}` : null
+      if (!region) return []
+      return values.filter((stroke) => stroke.tool !== 'eraser').map((stroke) => ({ region, points: stroke.points, colour: stroke.colour, tool: stroke.tool }))
+    })
+    onCastInk(visible)
+  }, [ink, questionKey, onCastInk])
   const points = (event: PointerEvent<HTMLDivElement>): Point => {
     const bounds = event.currentTarget.getBoundingClientRect()
     return { x: Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width)), y: Math.max(0, Math.min(1, (event.clientY - bounds.top) / bounds.height)) }
@@ -61,5 +74,5 @@ export function LiveQuestionInk({ questionKey, children }: { questionKey: string
     if (drawing.tool.startsWith('laser')) setInk((current) => ({ ...current, [drawing.region]: (current[drawing.region] ?? []).filter((stroke) => stroke.id !== drawing.id) }))
   }
   const region = (name: string, content: ReactNode) => { const inkKey = `${questionKey}:${name}`; return <div className="relative min-h-full" onPointerDownCapture={(event) => start(inkKey, event)} onPointerMoveCapture={(event) => move(inkKey, event)} onPointerUpCapture={end} onPointerCancelCapture={end} onClickCapture={(event) => { if (tool && event.detail > 0) { event.preventDefault(); event.stopPropagation() } }}>{content}<svg aria-label={`${name} ink`} className="pointer-events-none absolute inset-0 h-full w-full overflow-visible" viewBox="0 0 1000 1000" preserveAspectRatio="none">{(ink[inkKey] ?? []).map((stroke) => stroke.points.length === 1 ? <circle key={stroke.id} data-ink-tool={stroke.tool} cx={stroke.points[0].x * 1000} cy={stroke.points[0].y * 1000} r="5" fill={stroke.colour} opacity={stroke.tool === 'highlighter' ? 0.35 : 1} /> : <polyline key={stroke.id} data-ink-tool={stroke.tool} points={stroke.points.map((p) => `${p.x * 1000},${p.y * 1000}`).join(' ')} fill="none" stroke={stroke.colour} strokeWidth={stroke.tool === 'highlighter' ? 18 : stroke.tool.startsWith('laser') ? 7 : 3} opacity={stroke.tool === 'highlighter' ? 0.35 : 1} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />)}</svg></div> }
-  return <div className="relative h-full min-h-0 pb-12">{children(region)}<div role="group" aria-label="Pencil tools" className="absolute bottom-1 left-1/2 z-10 flex w-max max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-1 overflow-auto rounded-full border bg-background p-1 shadow-md">{tools.map(({ id, label, icon: Icon }) => <button key={id} type="button" title={label} aria-label={label} aria-pressed={tool === id} onClick={() => setTool((current) => current === id ? null : id)} className="grid h-8 w-8 shrink-0 place-items-center rounded-full aria-pressed:bg-accent"><Icon className="h-4 w-4" /></button>)}<span className="h-5 border-l" /><span className="shrink-0 px-1 text-xs text-muted-foreground">Local only</span>{colours.map((item) => <button key={item.name} type="button" title={`${item.name} ink`} aria-label={`${item.name} ink`} aria-pressed={colour === item.value} onClick={() => setColour(item.value)} className="grid h-8 w-8 shrink-0 place-items-center rounded-full aria-pressed:ring-2 aria-pressed:ring-primary"><span className="h-4 w-4 rounded-full" style={{ backgroundColor: item.value }} /></button>)}</div></div>
+  return <div className="relative h-full min-h-0 pb-12">{children(region)}<div role="group" aria-label="Pencil tools" className="absolute bottom-1 left-1/2 z-10 flex w-max max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-1 overflow-auto rounded-full border bg-background p-1 shadow-md">{tools.map(({ id, label, icon: Icon }) => <button key={id} type="button" title={label} aria-label={label} aria-pressed={tool === id} onClick={() => setTool((current) => current === id ? null : id)} className="grid h-8 w-8 shrink-0 place-items-center rounded-full aria-pressed:bg-accent"><Icon className="h-4 w-4" /></button>)}<span className="h-5 border-l" /><span className="shrink-0 px-1 text-xs text-muted-foreground">{castEnabled ? 'Cast selected' : 'Local only'}</span>{colours.map((item) => <button key={item.name} type="button" title={`${item.name} ink`} aria-label={`${item.name} ink`} aria-pressed={colour === item.value} onClick={() => setColour(item.value)} className="grid h-8 w-8 shrink-0 place-items-center rounded-full aria-pressed:ring-2 aria-pressed:ring-primary"><span className="h-4 w-4 rounded-full" style={{ backgroundColor: item.value }} /></button>)}</div></div>
 }

@@ -56,7 +56,7 @@ export function UcatSetPreviewContent({
   scopedDetails?: StemDetailRow[]
   interactive?: boolean
   showAnswerPanel?: boolean
-  renderQuestionSurface?: (key: string, render: (region?: (name: string, content: ReactNode) => ReactNode) => ReactNode) => ReactNode
+  renderQuestionSurface?: (key: string, render: (region?: (name: string, content: ReactNode) => ReactNode) => ReactNode, questionId: string) => ReactNode
 }) {
   const positions = useMemo<PreviewPosition[]>(
     () => stemIds.flatMap((stemId, stemIndex) => {
@@ -100,7 +100,11 @@ export function UcatSetPreviewContent({
     if (!detail || !position) return null
     const values = stemDetailToFormValues(detail, detail.section_id ?? '')
     const displayColumns = resolveSectionDisplayColumns(detail.display_columns, detail)
-    return stemFormValuesToEnginePreviewQuestion(values, position.questionIndex, displayColumns)
+    const result = stemFormValuesToEnginePreviewQuestion(values, position.questionIndex, displayColumns)
+    if (!result || !scopedDetails) return result
+    const question = values.questions[position.questionIndex]
+    if (!question?.id) return null
+    return { ...result, id: question.id, options: result.options?.map((option, index) => ({ ...option, id: question.options?.[index]?.id ?? option.id })) }
   }, [detailQuery.data, position, scopedDetails])
 
   if (isLoading) return <UcatStemEditorLoadingSkeleton />
@@ -145,7 +149,7 @@ export function UcatSetPreviewContent({
             {(() => {
               const key = `${position?.stemId}:${position?.questionIndex}`
               const render = (region?: (name: string, content: ReactNode) => ReactNode) => <UcatQuestionEnginePreview key={key} question={preview} showAnswerExplanations={showAnswer} interactive={interactive} renderInkRegion={region} />
-              return renderQuestionSurface ? renderQuestionSurface(key, render) : render()
+              return renderQuestionSurface ? renderQuestionSurface(key, render, preview.id) : render()
             })()}
           </UcatTutorStemPreviewExamChrome>
         )}

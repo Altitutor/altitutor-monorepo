@@ -3,9 +3,9 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { UcatLiveCall, type UcatLiveCallTicket } from "./ucat-live-call";
 
-type Props = { sessionId: string; cast?: React.ReactNode };
+type Props = { sessionId: string; cast?: React.ReactNode; onModeChange?: (mode: "loading" | "online" | "in-person" | "error") => void };
 
-export function UcatSessionCall({ sessionId, cast }: Props) {
+export function UcatSessionCall({ sessionId, cast, onModeChange }: Props) {
   const endpoint = `/api/ucat/live-sessions/${encodeURIComponent(sessionId)}/call`;
   const [mode, setMode] = useState<{ endpoint: string; value: "loading" | "online" | "in-person" | "error" }>({ endpoint, value: "loading" });
   const getTicket = useCallback(async (signal: AbortSignal): Promise<UcatLiveCallTicket> => {
@@ -39,6 +39,8 @@ export function UcatSessionCall({ sessionId, cast }: Props) {
     const timer = window.setInterval(() => void refresh(), 15_000);
     return () => { active = false; controller?.abort(); if (deadline !== null) window.clearTimeout(deadline); window.clearInterval(timer); };
   }, [endpoint]);
+
+  useEffect(() => { onModeChange?.(mode.endpoint === endpoint ? mode.value : "loading"); }, [endpoint, mode, onModeChange]);
 
   if (mode.endpoint !== endpoint || mode.value === "loading") return <p role="status">Checking session call…</p>;
   if (mode.value === "error") return <p role="alert">Could not check the session call. Trying again…</p>;

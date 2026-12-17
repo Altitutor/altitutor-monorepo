@@ -1,12 +1,14 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useQueries } from '@tanstack/react-query'
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, ListToolbar, SegmentedControl, SkillTrainerItemPreview, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@altitutor/ui'
 import { isUcatSkillTrainerKey, type Json } from '@altitutor/shared'
 import { Eye, Plus } from 'lucide-react'
 import { UcatLearningModuleLessonPreview } from '@/features/ucat/learning-modules/components/UcatLearningModuleLessonPreview'
 import { LiveQuestionInk } from './LiveQuestionInk'
+import { CastQuestionInk } from './CastQuestionInk'
+import { useInPersonCast } from './InPersonCast'
 import { UcatRichContentBlock } from '@/features/ucat/question-engine-preview/UcatRichContentBlock'
 import { UcatSetPreviewContent } from '@/features/ucat/sets/components/UcatSetPreviewContent'
 import { UcatRowActions } from '@/features/ucat/shared/row-actions'
@@ -73,7 +75,7 @@ export function ResourcePreview({ item, sessionId, options, live = false, allowI
     const groups = item.tab === 'mocks' ? Array.from(new Set(details.flatMap((detail) => detail.group_id ? [detail.group_id] : []))).map((id) => ({
       id, label: details.find((detail) => detail.group_id === id)?.group_label ?? 'Set', stemIds: details.filter((detail) => detail.group_id === id).map((detail) => detail.id),
     })) : undefined
-    return <div className="min-h-0 flex-1"><UcatSetPreviewContent stemIds={details.map((detail) => detail.id)} stemCatalog={catalog} scopedDetails={details} navigatorGroups={groups} showAnswer={false} interactive={live} showAnswerPanel={live} isLoading={scoped.isLoading} renderQuestionSurface={live && allowInk ? (key, render) => <LiveQuestionInk questionKey={key}>{render}</LiveQuestionInk> : undefined} /></div>
+    return <div className="min-h-0 flex-1"><UcatSetPreviewContent stemIds={details.map((detail) => detail.id)} stemCatalog={catalog} scopedDetails={details} navigatorGroups={groups} showAnswer={false} interactive={live} showAnswerPanel={live} isLoading={scoped.isLoading} renderQuestionSurface={live && allowInk ? (key, render, questionId) => <CastQuestionInk questionKey={key} questionId={questionId} blockId={blockId} automatic>{render}</CastQuestionInk> : undefined} /></div>
   }
   if (item.tab === 'modules') {
     if (learningModule.isLoading) return <p role="status">Loading learning module…</p>
@@ -97,6 +99,7 @@ function LessonPreview({ lesson, sessionId, options }: { lesson: LiveResourceOpt
 }
 
 function ScopedModulePreview({ sessionId, module, options, live, allowInk, blockId }: { sessionId: string; module: Awaited<ReturnType<typeof liveTeachingApi.modulePreview>>; options: LiveResourceOption[]; live: boolean; allowInk: boolean; blockId?: string }) {
+  const cast = useInPersonCast()
   const blocks = module.blocks.map((row) => ({ ...row, clientId: row.id }))
   const stemIds = Array.from(new Set(blocks.flatMap((block) => block.question_stem_id ? [block.question_stem_id] : [])))
   const questions = useQueries({ queries: stemIds.map((id) => ({
@@ -106,7 +109,7 @@ function ScopedModulePreview({ sessionId, module, options, live, allowInk, block
   if (questions.some((query) => query.isLoading)) return <p role="status">Loading learning module questions…</p>
   if (questions.some((query) => query.isError)) return <p role="alert">Could not load the learning module questions.</p>
   const details = questions.flatMap((query) => query.data ?? [])
-  return <div className="min-h-0 flex-1 overflow-auto"><UcatLearningModuleLessonPreview live={live} title={module.title} description={module.description ?? ''} blocks={blocks} stemOptions={details.map((detail) => ({ id: detail.id, text: proseMirrorToPlainText(detail.stem_text) }))} scopedDetails={details} renderQuestionSurface={live && allowInk ? (key, render) => <LiveQuestionInk questionKey={key}>{render}</LiveQuestionInk> : undefined} renderSkillTrainer={(trainerId, moduleBlockId) => {
+  return <div className="min-h-0 flex-1 overflow-auto"><UcatLearningModuleLessonPreview live={live} title={module.title} description={module.description ?? ''} blocks={blocks} stemOptions={details.map((detail) => ({ id: detail.id, text: proseMirrorToPlainText(detail.stem_text) }))} scopedDetails={details} renderQuestionSurface={live && allowInk ? (key, render, questionId, moduleBlockId) => <CastQuestionInk questionKey={key} questionId={questionId} blockId={blockId} moduleBlockId={moduleBlockId}>{render}</CastQuestionInk> : undefined} renderCastControl={live && cast?.enabled && blockId ? (block) => block.id && ['text', 'file', 'video'].includes(block.block_type) ? <Button type="button" variant="outline" size="sm" onClick={() => cast.present({ kind: block.block_type === 'text' ? 'content' : block.block_type as 'file' | 'video', blockId, moduleBlockId: block.id! })}>Present {block.block_type}</Button> : null : undefined} renderSkillTrainer={(trainerId, moduleBlockId) => {
     const trainer = options.find((option) => option.tab === 'trainers' && option.id === trainerId)
     return trainer ? <TrainerPreview sessionId={sessionId} trainerId={trainerId} trainerKey={trainer.trainerKey ?? ''} blockId={live && moduleBlockId ? blockId : undefined} moduleBlockId={live && blockId ? moduleBlockId ?? undefined : undefined} allowInk={live && allowInk} /> : <p role="alert">This skill trainer is unavailable.</p>
   }} /></div>
@@ -117,6 +120,13 @@ function TrainerPreview({ sessionId, trainerId, trainerKey, blockId, moduleBlock
   const [index, setIndex] = useState(0)
   const items = query.data ?? []
   const current = items[index]
+  const cast = useInPersonCast()
+  const present = cast?.present
+  const clearItem = cast?.clearItem
+  const enabled = cast?.enabled ?? false
+  const itemId = current?.id
+  useEffect(() => { if (enabled && blockId && !moduleBlockId && itemId) present?.({ kind: 'trainer', blockId, itemId, moduleBlockId: null }) }, [enabled, blockId, moduleBlockId, itemId, present])
+  useEffect(() => () => { if (itemId) clearItem?.(itemId, moduleBlockId ?? null) }, [clearItem, itemId, moduleBlockId])
   if (query.isLoading) return <p role="status">Loading skill trainer…</p>
   if (query.isError) return <p role="alert">Could not load the skill trainer.</p>
   if (!isUcatSkillTrainerKey(trainerKey)) return <p role="alert">This skill trainer cannot be previewed.</p>
@@ -124,6 +134,7 @@ function TrainerPreview({ sessionId, trainerId, trainerKey, blockId, moduleBlock
   const content = <SkillTrainerItemPreview trainerKey={trainerKey} content={current.content} contentKey={current.id} showAnswer={false} RichContent={({ json, plainText, className }) => <UcatRichContentBlock json={json} plainText={plainText} textTone="theme" className={className} />} />
   return <div className={`flex min-h-0 flex-col gap-3 overflow-hidden ${moduleBlockId && allowInk ? 'h-[min(50vh,420px)] flex-none' : 'flex-1'}`}>
     <p className="text-sm text-muted-foreground">Question {index + 1} of {items.length}</p>
+    {enabled && moduleBlockId && blockId ? <Button type="button" variant="outline" size="sm" onClick={() => present?.({ kind: 'trainer', blockId, moduleBlockId, itemId: current.id })}>Present trainer</Button> : null}
     <div className="min-h-0 flex-1 overflow-auto">{allowInk ? <LiveQuestionInk questionKey={current.id}>{(region) => region('Question', content)}</LiveQuestionInk> : content}</div>
     <div className="flex shrink-0 gap-2"><Button type="button" variant="outline" disabled={index === 0} onClick={() => setIndex(index - 1)}>Previous</Button><Button type="button" variant="outline" disabled={index >= items.length - 1} onClick={() => setIndex(index + 1)}>Next</Button></div>
   </div>

@@ -1,0 +1,94 @@
+'use client'
+
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Button, UcatSessionCall, type UcatCastInkStroke } from '@altitutor/ui'
+
+type Selection = { kind: 'question' | 'trainer'; blockId: string; itemId: string; moduleBlockId: string | null } | { kind: 'content' | 'file' | 'video'; blockId: string; moduleBlockId: string }
+type Cast = { enabled: boolean; selection: Selection | null; onModeChange: (mode: 'loading' | 'online' | 'in-person' | 'error') => void; present: (selection: Selection) => void; clear: () => void; clearItem: (itemId: string, moduleBlockId: string | null) => void; publishInk: (itemId: string, moduleBlockId: string | null, strokes: Array<Omit<UcatCastInkStroke, 'source'>>) => void }
+const CastContext = createContext<Cast | null>(null)
+export function useInPersonCast() { return useContext(CastContext) }
+export function InPersonSessionCall({ sessionId }: { sessionId: string }) {
+  const cast = useInPersonCast()
+  return <UcatSessionCall sessionId={sessionId} onModeChange={cast?.onModeChange} />
+}
+
+export function InPersonCast({ sessionId, activeBlockId, revision, allowed, children }: { sessionId: string; activeBlockId: string | null; revision: number; allowed: boolean; children: ReactNode }) {
+  const [mode, setMode] = useState<'unknown' | 'in-person' | 'online'>('unknown')
+  const [enabled, setEnabled] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [sourceVersion, setSourceVersion] = useState(0)
+  const [selection, setSelection] = useState<Selection | null>(null)
+  const channel = useRef<BroadcastChannel | null>(null)
+  const popup = useRef<Window | null>(null)
+  const generation = useRef<number | null>(null)
+  const source = useRef<{ sessionId: string; blockId: string; revision: number; generation: number; sourceKind: 'question'; itemId: string } | null>(null)
+  const activeSelection = useRef<Selection | null>(null)
+  const failedSelection = useRef<Selection | null>(null)
+  const request = useRef(0)
+  const strokes = useRef<unknown[]>([])
+  const send = useCallback((value: object) => channel.current?.postMessage(value), [])
+  const clear = useCallback(() => { request.current++; generation.current = null; source.current = null; activeSelection.current = null; failedSelection.current = null; strokes.current = []; setSelection(null); setError(null); send({ type: 'clear' }) }, [send])
+
+  const onModeChange = useCallback((next: 'loading' | 'online' | 'in-person' | 'error') => { setMode(next === 'in-person' || next === 'online' ? next : 'unknown') }, [])
+
+  useEffect(() => { clear() }, [activeBlockId, revision, clear])
+  useEffect(() => { if (!allowed || mode !== 'in-person') { clear(); setEnabled(false); channel.current?.close(); channel.current = null } }, [allowed, mode, clear])
+  useEffect(() => () => { clear(); channel.current?.close(); channel.current = null }, [clear])
+
+  const open = () => {
+    const id = crypto.randomUUID()
+    const windowRef = window.open(`/ucat-cast/${sessionId}?channel=${id}`, 'ucat-in-person-cast', 'popup,width=1280,height=800')
+    if (!windowRef) { setError('The cast window was blocked. Allow pop-ups and try again.'); return }
+    windowRef.opener = null
+    popup.current = windowRef
+    channel.current?.close()
+    const next = new BroadcastChannel(`ucat-in-person-cast:${id}`)
+    channel.current = next
+    next.onmessage = (event: MessageEvent<unknown>) => {
+      if (!event.data || typeof event.data !== 'object') return
+      const message = event.data as { type?: string; generation?: unknown }
+      if (message.type === 'unavailable' && message.generation === generation.current) { const failed = activeSelection.current; clear(); failedSelection.current = failed; setError('Cast unavailable for this content.'); return }
+      if (message.type === 'ready') {
+        if (generation.current !== null) { send({ type: 'source', generation: generation.current }); send({ type: 'ink', generation: generation.current, strokes: strokes.current }) }
+        else send({ type: 'clear' })
+      }
+    }
+    setError(null); setEnabled(true)
+  }
+  useEffect(() => {
+    if (!enabled) return
+    const timer = window.setInterval(() => {
+      if (popup.current?.closed) { clear(); channel.current?.close(); channel.current = null; setEnabled(false); return }
+      if (generation.current !== null) send({ type: 'source', generation: generation.current })
+      else send({ type: 'clear' })
+    }, 1500)
+    return () => window.clearInterval(timer)
+  }, [enabled, clear, send])
+
+  const present = useCallback((selection: Selection) => {
+    if (!enabled || !allowed || mode !== 'in-person' || selection.blockId !== activeBlockId) return
+    if (JSON.stringify(activeSelection.current) === JSON.stringify(selection)) return
+    clear(); activeSelection.current = selection
+    const captured = request.current
+    void fetch(`/api/ucat/live-sessions/${sessionId}/cast/present`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(selection) }).then(async (response) => {
+      if (!response.ok) throw new Error('Unavailable')
+      const result = await response.json() as { generation?: unknown }
+      if (!Number.isSafeInteger(result.generation) || Number(result.generation) < 1) throw new Error('Unavailable')
+      if (request.current !== captured) return
+      generation.current = Number(result.generation)
+      if (selection.kind === 'question') source.current = { sessionId, blockId: selection.blockId, revision, generation: generation.current, sourceKind: 'question', itemId: selection.itemId }
+      send({ type: 'source', generation: generation.current }); setSelection(selection); setSourceVersion((value) => value + 1); setError(null)
+    }).catch(() => { if (request.current === captured) { clear(); failedSelection.current = selection; setError('Cast unavailable for this content.') } })
+  }, [activeBlockId, allowed, clear, enabled, mode, revision, send, sessionId])
+  const clearItem = useCallback((itemId: string, moduleBlockId: string | null) => { const selection = activeSelection.current; if (selection && 'itemId' in selection && selection.itemId === itemId && selection.moduleBlockId === moduleBlockId) clear() }, [clear])
+  const publishInk = useCallback((itemId: string, moduleBlockId: string | null, next: Array<Omit<UcatCastInkStroke, 'source'>>) => {
+    void sourceVersion
+    const current = source.current
+    const selected = activeSelection.current
+    if (!current || current.itemId !== itemId || current.generation !== generation.current || !selected || selected.kind !== 'question' || selected.moduleBlockId !== moduleBlockId) return
+    strokes.current = next.map((stroke) => ({ ...stroke, source: current }))
+    send({ type: 'ink', generation: current.generation, strokes: strokes.current })
+  }, [send, sourceVersion])
+  const value = useMemo(() => ({ enabled, selection, onModeChange, present, clear, clearItem, publishInk }), [enabled, selection, onModeChange, present, clear, clearItem, publishInk])
+  return <CastContext.Provider value={value}>{mode === 'in-person' && allowed ? <div className="flex items-center gap-2"><Button type="button" variant="outline" onClick={open}>{enabled ? 'Reopen cast window' : 'Open cast window'}</Button>{error ? <><p role="alert">{error}</p>{failedSelection.current ? <Button type="button" variant="outline" onClick={() => { if (failedSelection.current) present(failedSelection.current) }}>Retry cast</Button> : null}</> : null}</div> : null}{children}</CastContext.Provider>
+}
