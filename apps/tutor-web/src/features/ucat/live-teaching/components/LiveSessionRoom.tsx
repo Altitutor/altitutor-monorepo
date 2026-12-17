@@ -12,6 +12,7 @@ import { SetReview, TrainerReview, TutorSessionReview } from './TutorSessionRevi
 import { TutorStudentDetails, type TutorDetailStudent } from './TutorStudentDetails'
 import { LiveResourcePicker, ResourcePreview, useLiveResourceOptions, type LiveResourceOption } from './LiveResourcePicker'
 import { LiveSessionEditor } from './LiveSessionEditor'
+import { LiveSessionElapsed, LiveSessionSchedule } from './LiveSessionTiming'
 
 export function LiveSessionRoom({ sessionId }: { sessionId: string }) {
   const router = useRouter()
@@ -113,7 +114,7 @@ export function LiveSessionRoom({ sessionId }: { sessionId: string }) {
 
   return <main className="flex min-h-screen flex-col bg-background">
     <header className="flex flex-wrap items-center justify-between gap-4 border-b px-6 py-4">
-      <div><p className="text-sm text-muted-foreground">UCAT session</p><h1 className="text-xl font-semibold">{session?.long_name ?? session?.short_name ?? 'UCAT session'}</h1></div>
+      <div><p className="text-sm text-muted-foreground">UCAT session</p><h1 className="text-xl font-semibold">{session?.long_name ?? session?.short_name ?? 'UCAT session'}</h1>{!state.data && !state.isLoading && !state.isError && session?.start_at && session.end_at ? <LiveSessionSchedule start={session.start_at} end={session.end_at} /> : null}{state.data && !state.data.ended_at && state.data.started_at ? <LiveSessionElapsed startedAt={state.data.started_at} /> : null}</div>
       <div className="flex gap-2">{!state.data && !state.isLoading && !state.isError ? <Button type="button" variant="outline" disabled={!joined || exiting} onClick={() => setEditingSession(true)}>Edit session</Button> : null}{state.data && !state.data.ended_at ? <Button type="button" disabled={!joined || end.isPending} onClick={() => setConfirmEnd(true)}>End session</Button> : null}{state.data && !state.data.ended_at ? <Button type="button" variant="outline" disabled={!joined || append.isPending || draft !== null} onClick={() => setPickerOpen(true)}>Add resource</Button> : null}<Button type="button" variant="destructive" onClick={() => void leave()} disabled={command.isPending}>Exit</Button></div>
     </header>
     <div className="flex flex-1 flex-col gap-4 p-6">
