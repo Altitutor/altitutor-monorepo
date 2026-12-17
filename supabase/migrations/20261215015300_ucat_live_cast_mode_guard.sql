@@ -240,3 +240,62 @@ BEGIN
   RETURN cast_row.projection;
 END;
 $$;
+
+CREATE OR REPLACE FUNCTION public.ucat_live_cast_trainer_begin_before_new_image_links(p_actor_user_id uuid, p_session_id uuid, p_block_id uuid, p_module_block_id uuid, p_item_id uuid)
+RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE live public.ucat_live_sessions%ROWTYPE; block public.ucat_live_session_blocks%ROWTYPE; item public.ucat_skill_trainer_items%ROWTYPE;
+  trainer_key text; stem jsonb; prompt text; answers jsonb := '[]'::jsonb; answer_ids jsonb := '[]'::jsonb; projection jsonb; next_generation bigint;
+BEGIN
+  IF public.ucat_live_call_mode(p_actor_user_id, p_session_id, 'tutor') IS DISTINCT FROM false THEN
+    RAISE EXCEPTION 'Cast unavailable for this session' USING ERRCODE = 'PT409';
+  END IF;
+  PERFORM public.ucat_live_media_actor(p_actor_user_id, p_session_id, 'tutor');
+  SELECT * INTO live FROM public.ucat_live_sessions WHERE session_id = p_session_id FOR UPDATE;
+  PERFORM public.ucat_live_media_actor(p_actor_user_id, p_session_id, 'tutor');
+  IF live.session_id IS NULL OR live.ended_at IS NOT NULL OR live.active_block_id IS DISTINCT FROM p_block_id THEN RAISE EXCEPTION 'This block is not active' USING ERRCODE = 'PT409'; END IF;
+  SELECT * INTO block FROM public.ucat_live_session_blocks WHERE id = p_block_id AND session_id = p_session_id;
+  SELECT trainer_item.* INTO item FROM public.ucat_skill_trainer_items trainer_item
+  WHERE trainer_item.id = p_item_id AND (
+    (block.resource_kind = 'skill-trainer' AND p_module_block_id IS NULL AND trainer_item.skill_trainer_id = block.resource_id AND trainer_item.id = ANY(block.trainer_item_ids))
+    OR (block.resource_kind = 'learning-module' AND p_module_block_id IS NOT NULL AND EXISTS (
+      SELECT 1 FROM public.ucat_live_module_trainer_queues queue
+      JOIN public.ucat_learning_module_blocks placement ON placement.id = queue.module_block_id AND placement.learning_module_id = block.resource_id AND placement.deleted_at IS NULL AND placement.block_type = 'skill_trainer'
+      WHERE queue.block_id = block.id AND queue.module_block_id = p_module_block_id AND queue.trainer_id = trainer_item.skill_trainer_id AND trainer_item.id = ANY(queue.item_ids)
+    ))
+  );
+  IF item.id IS NULL THEN RAISE EXCEPTION 'Trainer item is not in this block' USING ERRCODE = '22023'; END IF;
+  SELECT trainer.key INTO trainer_key FROM public.ucat_skill_trainers trainer WHERE trainer.id = item.skill_trainer_id;
+  IF trainer_key = 'find_word' THEN
+    stem := public.ucat_live_cast_rich_document(item.content->'passage'); prompt := 'Place each word in its sentence.';
+    IF jsonb_typeof(item.content->'keywords') IS DISTINCT FROM 'array' THEN RAISE EXCEPTION 'Trainer item unavailable' USING ERRCODE = 'PT409'; END IF;
+    SELECT COALESCE(jsonb_agg(entry.value->>'text' ORDER BY (entry.value->>'text') COLLATE "C", (entry.value->>'id') COLLATE "C"), '[]'::jsonb), COALESCE(jsonb_agg(entry.value->>'id' ORDER BY (entry.value->>'text') COLLATE "C", (entry.value->>'id') COLLATE "C"), '[]'::jsonb)
+    INTO answers, answer_ids FROM jsonb_array_elements(item.content->'keywords') WITH ORDINALITY entry(value, ordinality)
+    WHERE jsonb_typeof(entry.value->'id') = 'string' AND jsonb_typeof(entry.value->'text') = 'string';
+    IF jsonb_array_length(answers) <> jsonb_array_length(item.content->'keywords') OR (SELECT count(DISTINCT id.value) FROM jsonb_array_elements_text(answer_ids) id(value)) <> jsonb_array_length(answer_ids) THEN RAISE EXCEPTION 'Trainer item unavailable' USING ERRCODE = 'PT409'; END IF;
+  ELSIF trainer_key = 'find_concept' THEN
+    stem := public.ucat_live_cast_rich_document(item.content->'passage'); prompt := item.content->>'concept';
+  ELSIF trainer_key = 'quick_syllogism' THEN
+    prompt := item.content->>'statement';
+  ELSIF trainer_key IN ('mental_maths', 'calculator_maths') THEN
+    prompt := item.content->>'expression';
+    IF trainer_key = 'calculator_maths' AND item.content ? 'question' THEN stem := public.ucat_live_cast_rich_document(item.content->'question'); END IF;
+  ELSIF trainer_key = 'numpad_speed' THEN
+    prompt := item.content->>'label';
+  ELSE RAISE EXCEPTION 'Trainer item unavailable' USING ERRCODE = 'PT409';
+  END IF;
+  IF (prompt IS NULL OR prompt = '') AND stem IS NULL THEN RAISE EXCEPTION 'Trainer item unavailable' USING ERRCODE = 'PT409'; END IF;
+  IF stem IS NOT NULL THEN PERFORM public.ucat_live_cast_trainer_image_assets(item.id, stem); END IF;
+  projection := jsonb_build_object('stem', COALESCE(public.ucat_live_cast_plain_text(stem), ''), 'prompt', COALESCE(prompt, ''), 'options', answers,
+    'stemRich', stem, 'promptRich', NULL, 'optionsRich', (SELECT COALESCE(jsonb_agg(NULL::jsonb ORDER BY value.ordinality), '[]'::jsonb) FROM jsonb_array_elements(answers) WITH ORDINALITY value(item, ordinality)));
+  INSERT INTO public.ucat_live_cast_state(session_id,generation,block_id,session_revision,presenter_user_id,projection)
+  VALUES (p_session_id,1,p_block_id,live.revision,p_actor_user_id,projection)
+  ON CONFLICT (session_id) DO UPDATE SET generation = public.ucat_live_cast_state.generation + 1, block_id = EXCLUDED.block_id,
+    session_revision = EXCLUDED.session_revision, active = true, presenter_user_id = EXCLUDED.presenter_user_id, projection = EXCLUDED.projection
+  RETURNING generation INTO next_generation;
+  INSERT INTO public.ucat_live_cast_trainer_item(session_id,generation,module_block_id,trainer_item_id,option_ids,content_hash,source_stem_id)
+  VALUES (p_session_id,next_generation,p_module_block_id,p_item_id,answer_ids,md5(item.content::text),item.source_question_stem_id)
+  ON CONFLICT (session_id) DO UPDATE SET generation = EXCLUDED.generation, module_block_id = EXCLUDED.module_block_id,
+    trainer_item_id = EXCLUDED.trainer_item_id, option_ids = EXCLUDED.option_ids, content_hash = EXCLUDED.content_hash, source_stem_id = EXCLUDED.source_stem_id;
+  RETURN next_generation;
+END;
+$$;
