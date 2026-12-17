@@ -1,0 +1,38 @@
+import { expect, test } from '@playwright/test'
+
+test('DEV-598: select one published question for a live session', async ({ page }) => {
+  const session = process.env.TUTOR_E2E_WAITING_SESSION_ID
+  test.skip(process.env.TUTOR_E2E_OWNED_DATABASE !== '1' || !session, 'Requires an owned unstarted UCAT session')
+  await page.route('**/*', (route) => {
+    const url = new URL(route.request().url())
+    if (!['localhost', '127.0.0.1'].includes(url.hostname)) return route.abort()
+    if (url.pathname.endsWith('/call')) return route.fulfill({ status: 403, contentType: 'application/json', body: '{}' })
+    return route.continue()
+  })
+  await page.goto(`/login?next=/ucat/sessions/${session}`)
+  await page.getByLabel('Email').fill('john.doe@altitutor.test')
+  await page.getByPlaceholder('Enter your password').fill('test-password')
+  await page.getByRole('button', { name: 'Sign In' }).click()
+  await page.getByRole('button', { name: 'Edit session' }).click({ timeout: 60_000 })
+  const editor = page.getByRole('dialog', { name: 'Edit session' })
+  await editor.getByRole('tab', { name: 'Questions' }).click()
+  const row = editor.locator('[data-resource-id="0030764c-33e3-c1d4-5cf9-cbd1cc399034"]')
+  await expect(row).toBeVisible({ timeout: 5_000 })
+  const name = 'Development fixture for How Appropriate, item 45.'
+  await expect(row.getByText(name)).toBeVisible()
+  await expect(row.getByText('Question', { exact: true })).toBeVisible()
+  await row.getByRole('button', { name: 'Row actions' }).click()
+  await page.getByRole('menuitem', { name: 'View', exact: true }).click()
+  const preview = page.getByRole('dialog', { name })
+  await expect(preview.getByRole('button', { name: 'Question 1', exact: true })).toBeVisible()
+  await expect(preview.getByRole('button', { name: 'Question 2', exact: true })).toHaveCount(0)
+  await preview.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(editor.getByRole('region', { name: 'Session content' }).getByText(name, { exact: true })).toBeVisible()
+  await editor.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(editor).toHaveCount(0)
+  await page.getByRole('button', { name: 'Edit session' }).click()
+  await expect(editor.getByRole('region', { name: 'Session content' }).getByText(name, { exact: true })).toBeVisible()
+  await editor.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await page.getByRole('button', { name: 'Start session' }).click()
+  await expect(page.getByLabel('Session blocks').getByText(name, { exact: false })).toBeVisible()
+})

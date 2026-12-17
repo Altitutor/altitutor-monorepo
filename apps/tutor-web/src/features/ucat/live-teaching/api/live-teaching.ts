@@ -37,6 +37,7 @@ export type LiveSessionCatalog = {
   modules: { id: string; name: string }[]
   trainers: { id: string; name: string; key: string }[]
   stems: { id: string; name: unknown }[]
+  questions: { id: string; name: unknown }[]
 }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
