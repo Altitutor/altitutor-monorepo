@@ -26699,6 +26699,7 @@ export type Database = {
       ucat_live_student_module_trainer_attempts: {
         Row: {
           block_id: string
+          id: string
           module_block_id: string
           session_id: string
           state: Json
@@ -26707,6 +26708,7 @@ export type Database = {
         }
         Insert: {
           block_id: string
+          id?: string
           module_block_id: string
           session_id: string
           state: Json
@@ -26715,6 +26717,7 @@ export type Database = {
         }
         Update: {
           block_id?: string
+          id?: string
           module_block_id?: string
           session_id?: string
           state?: Json
@@ -27312,6 +27315,7 @@ export type Database = {
       ucat_live_student_trainer_attempts: {
         Row: {
           block_id: string
+          id: string
           session_id: string
           state: Json
           student_id: string
@@ -27319,6 +27323,7 @@ export type Database = {
         }
         Insert: {
           block_id: string
+          id?: string
           session_id: string
           state: Json
           student_id: string
@@ -27326,6 +27331,7 @@ export type Database = {
         }
         Update: {
           block_id?: string
+          id?: string
           session_id?: string
           state?: Json
           student_id?: string
@@ -57819,6 +57825,16 @@ export type Database = {
       ucat_mock_publication_shape_issues: {
         Args: { p_mock_id: string }
         Returns: Json
+      }
+      ucat_preparation_skill_trainer_activities: {
+        Args: { p_student_id: string }
+        Returns: {
+          completed_at: string
+          id: string
+          skill_trainer_id: string
+          started_at: string
+          student_id: string
+        }[]
       }
       ucat_question_catalog_compose_filter: {
         Args: { p_payload: Json }

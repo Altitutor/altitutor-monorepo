@@ -1,6 +1,7 @@
 import { liveSignupAccessFailure } from "@/lib/ucat/live-sessions/signup-access";
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { waitUntil } from "@vercel/functions";
 import { isUcatSkillTrainerKey, type SkillTrainerConfigSnapshot } from "@altitutor/shared";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
@@ -62,5 +63,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ ses
   const updated = { ...next, attempt: { ...next.attempt, version: version + 1 } };
   const saved = await admin.rpc(nested ? "ucat_live_student_module_trainer_save" : "ucat_live_student_trainer_save", { ...args, p_expected_version: version, p_state: updated });
   if (saved.error) return NextResponse.json({ error: "Trainer attempt changed" }, { status: 409 });
-  return NextResponse.json(saved.data);
+  const savedState = saved.data as SkillTrainerAttemptState;
+  if (!state.isCompleted && savedState.isCompleted) {
+    waitUntil(import("@/features/preparation/server/preparation-refresh-worker").then(({ processPendingPreparationRefreshes }) => processPendingPreparationRefreshes({ studentId: content.student_id, limit: 1 })));
+  }
+  return NextResponse.json(savedState);
 }
