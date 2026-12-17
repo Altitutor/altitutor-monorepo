@@ -202,12 +202,16 @@ export async function drawUcatRichCast(canvas: HTMLCanvasElement, projection: Uc
   const height = layouts.reduce((total, layout) => total + layout.height, 0);
   const scale = Math.min(1, (canvas.height - margin * 2) / Math.max(height, 1));
   context.fillStyle = "#ffffff"; context.fillRect(0, 0, canvas.width, canvas.height);
-  context.save(); context.translate(margin, margin); context.scale(scale, scale);
+  const contentWidth = Math.max(1, ...layouts.map((layout) => layout.width ?? width));
+  const left = regions?.tight ? Math.max(margin, (canvas.width - contentWidth * scale) / 2) : margin;
+  const topMargin = regions?.tight ? Math.max(margin, (canvas.height - height * scale) / 2) : margin;
+  context.save(); context.translate(left, topMargin); context.scale(scale, scale);
   const bounds = new Map<UcatCastInkRegion, UcatCastRegionBounds>();
+  if (regions?.tight) bounds.set("surface", { x: margin, y: margin, width: canvas.width - margin * 2, height: canvas.height - margin * 2 });
   let top = 0;
   layouts.forEach((layout, index) => {
     const region: UcatCastInkRegion = index === 0 ? "stem" : index === 1 ? "prompt" : `option:${regions?.optionIds[index - 2] ?? ""}`;
-    bounds.set(region, { x: margin, y: margin + top * scale, width: (regions?.tight ? Math.max(layout.width ?? width, 1) : width) * scale, height: layout.height * scale });
+    bounds.set(region, { x: left, y: topMargin + top * scale, width: (regions?.tight ? Math.max(layout.width ?? width, 1) : width) * scale, height: layout.height * scale });
     layout.draw(context, 0, top); top += layout.height;
   });
   context.restore();
