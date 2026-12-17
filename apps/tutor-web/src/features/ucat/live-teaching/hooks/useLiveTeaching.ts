@@ -79,7 +79,7 @@ export function useLiveSessionStates() {
 }
 
 export function useLiveSessionState(sessionId: string) {
-  return useQuery({ queryKey: liveKeys.state(sessionId), queryFn: () => liveTeachingApi.state(sessionId), refetchInterval: 5000 })
+  return useQuery({ queryKey: liveKeys.state(sessionId), queryFn: () => liveTeachingApi.state(sessionId), refetchInterval: 5000, retry: false })
 }
 
 export function useLiveStudentWork(sessionId: string, enabled: boolean, endedOnly = false) {

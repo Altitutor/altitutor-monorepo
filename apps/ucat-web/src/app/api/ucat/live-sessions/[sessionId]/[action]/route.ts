@@ -1,4 +1,5 @@
 import { liveSignupAccessFailure } from "@/lib/ucat/live-sessions/signup-access";
+import { isUnauthenticatedUserError } from "@altitutor/shared";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { supabaseAdmin } from "@/lib/supabase/admin";
@@ -35,7 +36,8 @@ async function execute(request: Request, sessionId: string, action: string) {
   if (!command) return NextResponse.json({ error: "Invalid live session request" }, { status: 400 });
   const userClient = await getSupabaseServerClient();
   const { data: { user }, error: userError } = await userClient.auth.getUser();
-  if (userError || !user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (userError) return NextResponse.json({ error: isUnauthenticatedUserError(userError) ? "Unauthorized" : "Could not verify student access" }, { status: isUnauthenticatedUserError(userError) ? 401 : 503 });
+  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const signupFailure = await liveSignupAccessFailure(user.id);
   if (signupFailure) return signupFailure;
   if (!supabaseAdmin) return NextResponse.json({ error: "Server not configured" }, { status: 500 });

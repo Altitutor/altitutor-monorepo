@@ -1,8 +1,10 @@
 /** @jest-environment jsdom */
+import { randomUUID } from 'node:crypto'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { LiveSessionRoom } from '../LiveSessionRoom'
+import { LiveTeachingRequestError } from '../../api/live-teaching'
 import partialReview from './tutor-partial-review.json'
 import trainerReview from './tutor-trainer-review.json'
 
@@ -15,22 +17,24 @@ const mockCallMount = jest.fn()
 const mockBlocks = jest.fn()
 const mockProgress = jest.fn()
 const mockWork = jest.fn()
+let mockStateUpdatedAt = 0
+let mockInPerson = false
 jest.mock('next/navigation', () => ({ useRouter: () => ({ push: mockPush }) }))
 jest.mock('@altitutor/ui', () => {
   const frame = ({ children }: { children: React.ReactNode }) => <div>{children}</div>
   const hidden = () => null
-  const Call = ({ sessionId }: { sessionId: string }) => { jest.requireActual<typeof import('react')>('react').useEffect(() => { mockCallMount() }, []); return <div>Call for {sessionId}</div> }
-  return { RichTextEditor: jest.requireActual<typeof import('@altitutor/ui')>('@altitutor/ui').RichTextEditor, Button: (props: React.ButtonHTMLAttributes<HTMLButtonElement>) => <button {...props} />, UcatSessionCall: Call, AlertDialog: hidden, AlertDialogAction: frame, AlertDialogCancel: frame, AlertDialogContent: frame, AlertDialogDescription: frame, AlertDialogFooter: frame, AlertDialogHeader: frame, AlertDialogTitle: frame, Sheet: hidden, SheetContent: frame, SheetDescription: frame, SheetHeader: frame, SheetTitle: frame }
+  const Call = ({ sessionId, roomUncertain, onModeChange }: { sessionId: string; roomUncertain?: boolean; onModeChange?: (mode: 'in-person') => void }) => { jest.requireActual<typeof import('react')>('react').useEffect(() => { mockCallMount(); if (mockInPerson) onModeChange?.('in-person') }, []); return <div>Call for {sessionId}{roomUncertain ? ' Uncertain' : ''}</div> }
+  return { useBoundedRoomAccess: jest.requireActual<typeof import('@altitutor/ui')>('@altitutor/ui').useBoundedRoomAccess, RichTextEditor: jest.requireActual<typeof import('@altitutor/ui')>('@altitutor/ui').RichTextEditor, Button: (props: React.ButtonHTMLAttributes<HTMLButtonElement>) => <button {...props} />, UcatSessionCall: Call, AlertDialog: hidden, AlertDialogAction: frame, AlertDialogCancel: frame, AlertDialogContent: frame, AlertDialogDescription: frame, AlertDialogFooter: frame, AlertDialogHeader: frame, AlertDialogTitle: frame, Sheet: hidden, SheetContent: frame, SheetDescription: frame, SheetHeader: frame, SheetTitle: frame }
 })
 jest.mock('@/features/ucat/shared/drag-list', () => ({ mergeVisibleOrderIntoFull: jest.fn(), UcatSortableList: () => null }))
 jest.mock('@/features/sessions/hooks/useSessionsQuery', () => ({ useSessions: () => ({ data: [] }) }))
-jest.mock('../../api/live-teaching', () => ({ liveTeachingApi: { command: (...args: unknown[]) => mockJoin(...args) } }))
+jest.mock('../../api/live-teaching', () => ({ LiveTeachingRequestError: jest.requireActual<typeof import('../../api/live-teaching')>('../../api/live-teaching').LiveTeachingRequestError, liveTeachingApi: { command: (...args: unknown[]) => mockJoin(...args) } }))
 jest.mock('../LiveSessionBlocks', () => ({ LiveSessionBlocks: () => <div>Blocks</div> }))
 jest.mock('../TutorSessionReview', () => ({ TutorSessionReview: () => <div>Session review</div>, SetReview: jest.requireActual<typeof import('../TutorSessionReview')>('../TutorSessionReview').SetReview, TrainerReview: jest.requireActual<typeof import('../TutorSessionReview')>('../TutorSessionReview').TrainerReview }))
 jest.mock('../TutorStudentDetails', () => ({ TutorStudentDetails: ({ student, children }: { student: { name: string } | null; children: React.ReactNode }) => student ? <section aria-label="Student details">{student.name}{children}</section> : null }))
 jest.mock('../LiveResourcePicker', () => ({ LiveResourcePicker: () => null, ResourcePreview: () => null, useLiveResourceOptions: () => ({ options: [], loading: false }) }))
 jest.mock('../../hooks/useLiveTeaching', () => ({
-  useLiveSessionState: () => mockState(), useLiveWaitingRoster: () => ({ data: [{ id: '10000000-0000-0000-0000-000000000001', name: 'Alice Williams', role: 'student', present: true }] }), useLiveStudentSetProgress: () => mockProgress(), useLiveStudentWork: () => mockWork(), useLiveSessionReview: () => ({ data: [] }), useLiveBlocks: () => mockBlocks(),
+  useLiveSessionState: () => ({ dataUpdatedAt: mockStateUpdatedAt, isFetchedAfterMount: true, ...mockState() }), useLiveWaitingRoster: () => ({ data: [{ id: '10000000-0000-0000-0000-000000000001', name: 'Alice Williams', role: 'student', present: true }] }), useLiveStudentSetProgress: () => mockProgress(), useLiveStudentWork: () => mockWork(), useLiveSessionReview: () => ({ data: [] }), useLiveBlocks: () => mockBlocks(),
   useLiveCommand: () => ({ mutate: jest.fn(), mutateAsync: mockLeave, isPending: false }),
   useAppendLiveSession: () => ({}), useEndLiveSession: () => ({}), useMoveLiveSession: () => ({}), useReorderLiveSession: () => ({}),
 }))
@@ -38,7 +42,7 @@ const sessionId = '50000000-0000-0000-0000-000000000005'
 let container: HTMLDivElement
 let root: Root
 async function settle() { await act(async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); jest.advanceTimersByTime(0); for (let i = 0; i < 10; i++) await Promise.resolve() }) }
-beforeEach(() => { jest.useFakeTimers(); jest.clearAllMocks(); mockJoin.mockResolvedValue(undefined); mockBlocks.mockReturnValue({ data: [] }); mockProgress.mockReturnValue({ data: [] }); mockWork.mockReturnValue({ data: [] }); mockState.mockReturnValue({ data: null, isLoading: false, isError: false }); container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container) })
+beforeEach(() => { jest.useFakeTimers(); mockStateUpdatedAt = Date.now(); mockInPerson = false; jest.clearAllMocks(); mockJoin.mockResolvedValue(undefined); mockBlocks.mockReturnValue({ data: [] }); mockProgress.mockReturnValue({ data: [] }); mockWork.mockReturnValue({ data: [] }); mockState.mockReturnValue({ data: null, isLoading: false, isError: false }); container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container) })
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); jest.useRealTimers() })
 
 it('DEV-598 keeps the tutor call in the waiting room and live session', async () => {
@@ -117,6 +121,97 @@ it('DEV-598 opens a trainer attempt from the live student roster', async () => {
     await act(async () => { jest.advanceTimersByTime(5000) }); await settle()
     expect(global.fetch).toHaveBeenCalledTimes(2)
   } finally { global.fetch = originalFetch; client.clear() }
+})
+
+it('DEV-598 does not mount a tutor call when the first heartbeat is unavailable', async () => {
+  mockJoin.mockRejectedValue(new LiveTeachingRequestError('Unavailable', 503))
+  await act(async () => root.render(<LiveSessionRoom sessionId={sessionId} />)); await settle()
+  expect(container.textContent).not.toContain(`Call for ${sessionId}`)
+})
+
+it('DEV-598 expires the tutor call if a heartbeat never completes', async () => {
+  await act(async () => root.render(<LiveSessionRoom sessionId={sessionId} />)); await settle()
+  mockJoin.mockImplementation(() => new Promise(() => undefined))
+  await act(async () => jest.advanceTimersByTime(30_001)); await settle()
+  expect(container.textContent).not.toContain(`Call for ${sessionId}`)
+})
+
+it('DEV-598 closes an in-person cast during transient tutor heartbeat uncertainty', async () => {
+  mockInPerson = true
+  mockState.mockReturnValue({ data: { active_block_id: 'a5980000-0000-4000-8000-000000000007', ended_at: null, revision: 1 }, isLoading: false, isError: false })
+  const close = jest.fn()
+  const originalChannel = globalThis.BroadcastChannel
+  const originalRandomUUID = Object.getOwnPropertyDescriptor(crypto, 'randomUUID')
+  Object.defineProperty(crypto, 'randomUUID', { configurable: true, value: randomUUID })
+  class Channel { onmessage = null; postMessage = jest.fn(); close = close }
+  globalThis.BroadcastChannel = Channel as unknown as typeof BroadcastChannel
+  const open = jest.spyOn(window, 'open').mockReturnValue({ closed: false, opener: null } as Window)
+  try {
+    await act(async () => root.render(<LiveSessionRoom sessionId={sessionId} />)); await settle()
+    const cast = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Open cast window')
+    expect(cast).toBeTruthy()
+    await act(async () => cast?.click()); await settle()
+    expect(container.textContent).toContain('Reopen cast window')
+    mockJoin.mockRejectedValueOnce(new LiveTeachingRequestError('Unavailable', 503))
+    mockStateUpdatedAt = Date.now() + 10_000
+    await act(async () => jest.advanceTimersByTime(10_000)); await settle()
+    expect(container.textContent).toContain(`Call for ${sessionId} Uncertain`)
+    expect(container.textContent).not.toContain('cast window')
+    expect(close).toHaveBeenCalled()
+  } finally { open.mockRestore(); globalThis.BroadcastChannel = originalChannel; if (originalRandomUUID) Object.defineProperty(crypto, 'randomUUID', originalRandomUUID); else Reflect.deleteProperty(crypto, 'randomUUID') }
+})
+
+it('DEV-598 preserves the same tutor call during transient heartbeat failure and recovers', async () => {
+  await act(async () => root.render(<LiveSessionRoom sessionId={sessionId} />)); await settle()
+  const call = [...container.querySelectorAll('div')].find((node) => node.textContent === `Call for ${sessionId}`)
+  expect(call).toBeTruthy()
+  mockJoin.mockRejectedValueOnce(new LiveTeachingRequestError('Temporarily unavailable', 503))
+  mockStateUpdatedAt = Date.now() + 10_000
+  await act(async () => jest.advanceTimersByTime(10_000)); await settle()
+  expect(call?.textContent).toContain('Uncertain')
+  expect(mockCallMount).toHaveBeenCalledTimes(1)
+  mockStateUpdatedAt = Date.now() + 10_000
+  await act(async () => jest.advanceTimersByTime(10_000)); await settle()
+  expect(container.contains(call ?? null)).toBe(true)
+  expect(call?.textContent).not.toContain('Uncertain')
+  expect(mockCallMount).toHaveBeenCalledTimes(1)
+})
+
+it('DEV-598 restores the same tutor call after a transient state failure', async () => {
+  await act(async () => root.render(<LiveSessionRoom sessionId={sessionId} />)); await settle()
+  mockState.mockReturnValue({ data: null, isLoading: false, isError: true, error: new LiveTeachingRequestError('Unavailable', 503) })
+  await act(async () => root.render(<LiveSessionRoom sessionId={sessionId} />)); await settle()
+  expect(container.textContent).toContain(`Call for ${sessionId} Uncertain`)
+  mockStateUpdatedAt = Date.now()
+  mockState.mockReturnValue({ data: null, isLoading: false, isError: false })
+  await act(async () => root.render(<LiveSessionRoom sessionId={sessionId} />)); await settle()
+  expect(container.textContent).toContain(`Call for ${sessionId}`)
+  expect(container.textContent).not.toContain('Uncertain')
+  expect(mockCallMount).toHaveBeenCalledTimes(1)
+})
+
+it.each([401, 403, 409])('DEV-598 immediately removes the tutor call on state denial %i', async (status) => {
+  await act(async () => root.render(<LiveSessionRoom sessionId={sessionId} />)); await settle()
+  mockState.mockReturnValue({ data: null, isLoading: false, isError: true, error: new LiveTeachingRequestError('Denied', status) })
+  await act(async () => root.render(<LiveSessionRoom sessionId={sessionId} />)); await settle()
+  expect(container.textContent).not.toContain(`Call for ${sessionId}`)
+})
+
+it('DEV-598 preserves the tutor call during a transient state failure only until that state expires', async () => {
+  await act(async () => root.render(<LiveSessionRoom sessionId={sessionId} />)); await settle()
+  mockState.mockReturnValue({ data: null, isLoading: false, isError: true, error: new LiveTeachingRequestError('Unavailable', 503) })
+  await act(async () => root.render(<LiveSessionRoom sessionId={sessionId} />)); await settle()
+  expect(container.textContent).toContain(`Call for ${sessionId} Uncertain`)
+  await act(async () => jest.advanceTimersByTime(30_001)); await settle()
+  expect(container.textContent).not.toContain(`Call for ${sessionId}`)
+})
+
+it.each([401, 403, 409])('DEV-598 immediately removes the tutor call on heartbeat denial %i', async (status) => {
+  await act(async () => root.render(<LiveSessionRoom sessionId={sessionId} />)); await settle()
+  expect(container.textContent).toContain(`Call for ${sessionId}`)
+  mockJoin.mockRejectedValueOnce(new LiveTeachingRequestError('Denied', status))
+  await act(async () => jest.advanceTimersByTime(10_000)); await settle()
+  expect(container.textContent).not.toContain(`Call for ${sessionId}`)
 })
 
 it('DEV-598 removes the tutor call before Exit completes', async () => {

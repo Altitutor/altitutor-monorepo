@@ -40,16 +40,20 @@ export type LiveSessionCatalog = {
   questions: { id: string; name: unknown }[]
 }
 
+export class LiveTeachingRequestError extends Error {
+  constructor(message: string, readonly status: number) { super(message) }
+}
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init)
-  const data: unknown = await response.json()
   if (!response.ok) {
+    const data: unknown = await response.json().catch(() => null)
     const error = data && typeof data === 'object' && 'error' in data && typeof data.error === 'string'
       ? data.error
       : 'Could not update the live session'
-    throw new Error(error)
+    throw new LiveTeachingRequestError(error, response.status)
   }
-  return data as T
+  return await response.json() as T
 }
 
 function json(method: 'POST' | 'PUT', body: unknown): RequestInit {

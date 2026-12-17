@@ -7,9 +7,9 @@ type Selection = { kind: 'question' | 'trainer'; blockId: string; itemId: string
 type Cast = { enabled: boolean; selection: Selection | null; onModeChange: (mode: 'loading' | 'online' | 'in-person' | 'error') => void; present: (selection: Selection) => void; clear: () => void; clearItem: (itemId: string, moduleBlockId: string | null) => void; publishInk: (itemId: string, moduleBlockId: string | null, strokes: Array<Omit<UcatCastInkStroke, 'source'>>) => void }
 const CastContext = createContext<Cast | null>(null)
 export function useInPersonCast() { return useContext(CastContext) }
-export function InPersonSessionCall({ sessionId }: { sessionId: string }) {
+export function InPersonSessionCall({ sessionId, roomUncertain = false }: { sessionId: string; roomUncertain?: boolean }) {
   const cast = useInPersonCast()
-  return <UcatSessionCall sessionId={sessionId} onModeChange={cast?.onModeChange} />
+  return <UcatSessionCall sessionId={sessionId} roomUncertain={roomUncertain} onModeChange={cast?.onModeChange} />
 }
 
 export function InPersonCast({ sessionId, activeBlockId, revision, allowed, children }: { sessionId: string; activeBlockId: string | null; revision: number; allowed: boolean; children: ReactNode }) {

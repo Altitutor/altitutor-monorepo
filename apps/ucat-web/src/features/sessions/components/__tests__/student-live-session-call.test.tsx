@@ -6,8 +6,8 @@ import { StudentLiveSession } from "../student-live-session";
 const mockPush = jest.fn();
 jest.mock("next/navigation", () => ({ useRouter: () => ({ push: mockPush }) }));
 jest.mock("next/link", () => ({ __esModule: true, default: ({ children }: { children: React.ReactNode }) => children }));
-jest.mock("@altitutor/ui", () => ({ UcatSessionCall: ({ sessionId }: { sessionId: string }) => <div>Call for {sessionId}<button>Reconnect</button></div> }));
-jest.mock("@/components/ui/button", () => ({ Button: (props: React.ButtonHTMLAttributes<HTMLButtonElement>) => <button {...props} /> }));
+jest.mock("@altitutor/ui", () => ({ useBoundedRoomAccess: jest.requireActual<typeof import("@altitutor/ui")>("@altitutor/ui").useBoundedRoomAccess, UcatSessionCall: ({ sessionId, roomUncertain }: { sessionId: string; roomUncertain?: boolean }) => <div>Call for {sessionId}{roomUncertain ? <span>Uncertain</span> : <button>Reconnect</button>}</div> }));
+jest.mock("@/components/ui/button", () => ({ Button: ({ asChild: _asChild, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { asChild?: boolean }) => <button {...props} /> }));
 jest.mock("../student-live-set", () => ({ StudentLiveSet: () => <div>Set</div> }));
 jest.mock("../student-live-trainer", () => ({ StudentLiveTrainer: () => <div>Trainer</div> }));
 jest.mock("../student-session-set-review", () => ({ StudentSessionSetReview: () => <div>Review</div> }));
@@ -50,6 +50,82 @@ it("DEV-598 hides call rejoin after the student is removed from the roster", asy
   expect((await screen.findByRole("alert")).textContent).toContain("not currently assigned");
   expect(screen.queryByText(`Call for ${sessionId}`)).toBeNull();
   expect(screen.queryByRole("button", { name: /rejoin|reconnect/i })).toBeNull();
+});
+
+it.each([["join", 401], ["join", 409], ["state", 401], ["state", 403], ["state", 409]] as const)("DEV-598 immediately removes the student call on %s denial %i", async (action, status) => {
+  let denied = false;
+  global.fetch = jest.fn(async (url) => denied && String(url).endsWith(`/${action}`) ? { ok: false, status } as Response : response(String(url).endsWith("/state") ? state : {}));
+  const client = setup();
+  await screen.findByText(`Call for ${sessionId}`);
+  denied = true;
+  await act(async () => client.invalidateQueries({ queryKey: ["ucat", "live-session", sessionId] }));
+  await waitFor(() => expect(screen.queryByText(`Call for ${sessionId}`)).toBeNull());
+});
+
+it.each(["join", "state"] as const)("DEV-598 preserves and recovers the same student call after a transient %s failure", async (failure) => {
+  let unavailable = false;
+  global.fetch = jest.fn(async (url) => {
+    if (unavailable && String(url).endsWith(`/${failure}`)) return { ok: false, status: 503 } as Response;
+    return response(String(url).endsWith("/state") ? state : {});
+  });
+  const client = setup();
+  const call = await screen.findByText(`Call for ${sessionId}`);
+  unavailable = true;
+  await act(async () => client.invalidateQueries({ queryKey: ["ucat", "live-session", sessionId] }));
+  await screen.findByText("Uncertain");
+  expect(screen.getByText(`Call for ${sessionId}`)).toBe(call);
+  expect(screen.queryByRole("button", { name: "Reconnect" })).toBeNull();
+  unavailable = false;
+  await act(async () => client.invalidateQueries({ queryKey: ["ucat", "live-session", sessionId] }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Reconnect" })).toBeTruthy());
+  expect(screen.getByText(`Call for ${sessionId}`)).toBe(call);
+});
+
+it("DEV-598 expires a student call after a transient room failure", async () => {
+  let unavailable = false;
+  global.fetch = jest.fn(async (url) => unavailable && String(url).endsWith("/join") ? { ok: false, status: 503 } as Response : response(String(url).endsWith("/state") ? state : {}));
+  const client = setup();
+  await screen.findByText(`Call for ${sessionId}`);
+  unavailable = true;
+  await act(async () => client.invalidateQueries({ queryKey: ["ucat", "live-session", sessionId] }));
+  await screen.findByText("Uncertain");
+  jest.useFakeTimers();
+  await act(async () => { jest.setSystemTime(Date.now() + 30_001); document.dispatchEvent(new Event("visibilitychange")); });
+  expect(screen.queryByText(`Call for ${sessionId}`)).toBeNull();
+  jest.useRealTimers();
+});
+
+it("DEV-598 does not extend a student join deadline when a nested state response arrives late", async () => {
+  jest.useFakeTimers();
+  let delayState = false;
+  let blockJoin = false;
+  let finishState: (value: Response) => void = () => undefined;
+  const pendingState = new Promise<Response>((resolve) => { finishState = resolve; });
+  global.fetch = jest.fn(async (url) => blockJoin && String(url).endsWith("/join") ? new Promise<Response>(() => undefined) : delayState && String(url).endsWith("/state") ? pendingState : response(String(url).endsWith("/state") ? state : {}));
+  try {
+    const client = setup();
+    await screen.findByText(`Call for ${sessionId}`);
+    delayState = true;
+    await act(async () => { void client.invalidateQueries({ queryKey: ["ucat", "live-session", sessionId] }); for (let i = 0; i < 10; i++) await Promise.resolve(); });
+    await act(async () => jest.advanceTimersByTime(25_000));
+    await act(async () => { blockJoin = true; finishState(response(state)); for (let i = 0; i < 10; i++) await Promise.resolve(); jest.advanceTimersByTime(0); });
+    expect(screen.getByText(`Call for ${sessionId}`)).toBeTruthy();
+    await act(async () => jest.advanceTimersByTime(5_001));
+    expect(screen.queryByText(`Call for ${sessionId}`)).toBeNull();
+  } finally { jest.useRealTimers(); }
+});
+
+it("DEV-598 expires a student call if the next heartbeat never completes", async () => {
+  let hanging = false;
+  global.fetch = jest.fn(async (url) => hanging && String(url).endsWith("/join") ? new Promise<Response>(() => undefined) : response(String(url).endsWith("/state") ? state : {}));
+  const client = setup();
+  await screen.findByText(`Call for ${sessionId}`);
+  hanging = true;
+  void act(() => { void client.invalidateQueries({ queryKey: ["ucat", "live-session", sessionId] }); });
+  jest.useFakeTimers();
+  await act(async () => { jest.setSystemTime(Date.now() + 30_001); document.dispatchEvent(new Event("visibilitychange")); });
+  expect(screen.queryByText(`Call for ${sessionId}`)).toBeNull();
+  jest.useRealTimers();
 });
 
 it("DEV-598 removes the student call before Exit completes", async () => {

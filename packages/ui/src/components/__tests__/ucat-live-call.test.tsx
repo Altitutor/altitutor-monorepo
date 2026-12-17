@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import type { DailyParticipant } from "@daily-co/daily-js";
 import { UcatLiveCall } from "../ucat-live-call";
 import { UcatSessionCall } from "../ucat-session-call";
+import { useBoundedRoomAccess } from "../../hooks/use-bounded-room-access";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const listeners = new Map<string, (event?: unknown) => void>();
@@ -93,6 +94,45 @@ it("DEV-598 does not send a meeting token to a non-Daily host", async () => {
   await act(async () => root.render(<UcatLiveCall getTicket={invalid} />)); await settle();
   expect(container.querySelector('[role="alert"]')?.textContent).toContain("Could not connect to the call");
   expect(mockCreate).not.toHaveBeenCalled();
+});
+
+it("DEV-598 keeps wrapper expiry independent of successful nested call-mode checks", async () => {
+  jest.useFakeTimers();
+  const previousFetch = global.fetch;
+  const verifiedAt = Date.now();
+  const fetcher = jest.fn(async (_url: RequestInfo | URL, options?: RequestInit) => ({ ok: true, status: 200, json: async () => options?.method === "POST" ? { url: "https://fixture.daily.co/session", token: "fixture-token" } : { online: true } }) as Response);
+  global.fetch = fetcher;
+  const Room = ({ uncertain }: { uncertain: boolean }) => {
+    const withinWindow = useBoundedRoomAccess(uncertain, verifiedAt);
+    return withinWindow ? <UcatSessionCall sessionId="50000000-0000-0000-0000-000000000005" roomUncertain={uncertain} cast={<p>Private cast</p>} /> : null;
+  };
+  try {
+    await act(async () => root.render(<Room uncertain={false} />)); await settle();
+    expect(container.textContent).toContain("Private cast");
+    await act(async () => { jest.advanceTimersByTime(10_000); root.render(<Room uncertain />); }); await settle();
+    expect(container.textContent).not.toContain("Private cast");
+    expect(container.querySelector('[aria-label="Session call"]')).not.toBeNull();
+    await act(async () => jest.advanceTimersByTime(5_000)); await settle();
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(mockJoin).toHaveBeenCalledTimes(1);
+    await act(async () => jest.advanceTimersByTime(15_001)); await settle();
+    expect(container.querySelector('[aria-label="Session call"]')).toBeNull();
+    expect(mockDestroy).toHaveBeenCalledTimes(1);
+  } finally { global.fetch = previousFetch; jest.useRealTimers(); }
+});
+
+it("DEV-598 cannot reconnect after a call disconnects during room uncertainty", async () => {
+  const previousFetch = global.fetch;
+  const fetcher = jest.fn(async (_url: RequestInfo | URL, options?: RequestInit) => ({ ok: true, status: 200, json: async () => options?.method === "POST" ? { url: "https://fixture.daily.co/session", token: "fixture-token" } : { online: true } }) as Response);
+  global.fetch = fetcher;
+  try {
+    await act(async () => root.render(<UcatSessionCall sessionId="50000000-0000-0000-0000-000000000005" />)); await settle();
+    await act(async () => root.render(<UcatSessionCall sessionId="50000000-0000-0000-0000-000000000005" roomUncertain />)); await settle();
+    await act(async () => listeners.get("left-meeting")?.()); await settle();
+    expect(container.textContent).not.toContain("Reconnect");
+    expect(fetcher.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(1);
+    expect(mockJoin).toHaveBeenCalledTimes(1);
+  } finally { global.fetch = previousFetch; }
 });
 
 it("DEV-598 clears joined state when the call is unmounted", async () => {

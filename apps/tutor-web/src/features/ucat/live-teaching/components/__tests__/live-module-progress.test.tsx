@@ -15,7 +15,7 @@ const mockWork = [
 jest.mock('next/navigation', () => ({ useRouter: () => ({ push: jest.fn() }) }))
 jest.mock('@altitutor/ui', () => {
   const frame = ({ children }: { children: React.ReactNode }) => <div>{children}</div>
-  return { Button: (props: React.ButtonHTMLAttributes<HTMLButtonElement>) => <button {...props} />, UcatSessionCall: () => null,
+  return { useBoundedRoomAccess: jest.requireActual<typeof import('@altitutor/ui')>('@altitutor/ui').useBoundedRoomAccess, Button: (props: React.ButtonHTMLAttributes<HTMLButtonElement>) => <button {...props} />, UcatSessionCall: () => null,
     AlertDialog: ({ open, children }: { open: boolean; children: React.ReactNode }) => open ? <div role="alertdialog">{children}</div> : null,
     AlertDialogAction: (props: React.ButtonHTMLAttributes<HTMLButtonElement>) => <button {...props} />,
     AlertDialogCancel: frame, AlertDialogContent: frame, AlertDialogDescription: frame, AlertDialogFooter: frame, AlertDialogHeader: frame, AlertDialogTitle: frame,
@@ -23,13 +23,13 @@ jest.mock('@altitutor/ui', () => {
 })
 jest.mock('@/features/ucat/shared/drag-list', () => ({ mergeVisibleOrderIntoFull: jest.fn(), UcatSortableList: () => null }))
 jest.mock('@/features/sessions/hooks/useSessionsQuery', () => ({ useSessions: () => ({ data: [] }) }))
-jest.mock('../../api/live-teaching', () => ({ liveTeachingApi: { command: async () => undefined } }))
+jest.mock('../../api/live-teaching', () => ({ LiveTeachingRequestError: jest.requireActual<typeof import('../../api/live-teaching')>('../../api/live-teaching').LiveTeachingRequestError, liveTeachingApi: { command: async () => undefined } }))
 jest.mock('../LiveSessionBlocks', () => ({ LiveSessionBlocks: () => null }))
 jest.mock('../TutorSessionReview', () => ({ TutorSessionReview: () => null, SetReview: () => null, TrainerReview: () => null }))
 jest.mock('../TutorStudentDetails', () => ({ TutorStudentDetails: () => null }))
 jest.mock('../LiveResourcePicker', () => ({ LiveResourcePicker: () => null, ResourcePreview: () => null, useLiveResourceOptions: () => ({ options: [], loading: false }) }))
 jest.mock('../../hooks/useLiveTeaching', () => ({
-  useLiveSessionState: () => ({ data: { active_block_id: mockFirst, ended_at: null, revision: 3 }, isLoading: false, isError: false }),
+  useLiveSessionState: () => ({ dataUpdatedAt: Date.now(), isFetchedAfterMount: true, data: { active_block_id: mockFirst, ended_at: null, revision: 3 }, isLoading: false, isError: false }),
   useLiveWaitingRoster: () => ({ data: [] }), useLiveStudentSetProgress: () => ({ data: [] }), useLiveStudentWork: () => ({ data: mockWork, refetch: mockRefetch }),
   useLiveBlocks: () => ({ data: [{ id: mockFirst, resource_kind: 'learning-module', resource_id: 'f2000000-0000-4000-8000-000000000001', visited_at: null }, { id: mockSecond, resource_kind: 'question', resource_id: 'b6fca339-3b3c-21de-c209-df157db4c55d', visited_at: null }] }),
   useLiveCommand: () => ({ mutate: jest.fn(), isPending: false }), useAppendLiveSession: () => ({}), useEndLiveSession: () => ({}), useMoveLiveSession: () => ({ mutate: mockMove }), useReorderLiveSession: () => ({}),
