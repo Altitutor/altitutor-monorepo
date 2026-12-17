@@ -1,3 +1,4 @@
+import { liveSignupAccessFailure } from "@/lib/ucat/live-sessions/signup-access";
 import { issueUcatCallTicket } from "@altitutor/shared/ucat/live-sessions/server";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -12,6 +13,8 @@ async function handle({ params }: { params: Promise<{ sessionId: string }> }, mo
   const client = await getSupabaseServerClient();
   const { data: { user }, error } = await client.auth.getUser();
   if (error || !user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const signupFailure = await liveSignupAccessFailure(user.id);
+  if (signupFailure) return signupFailure;
   if (modeOnly) {
     if (!supabaseAdmin) return NextResponse.json({ error: "Session call unavailable" }, { status: 503 });
     try {

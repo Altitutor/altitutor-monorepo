@@ -1,3 +1,4 @@
+import { liveSignupAccessFailure } from "@/lib/ucat/live-sessions/signup-access";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
@@ -36,6 +37,8 @@ export async function readLiveCastProjection(input: unknown) {
   const client = await getSupabaseServerClient();
   const { data: { user }, error } = await client.auth.getUser();
   if (error || !user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const signupFailure = await liveSignupAccessFailure(user.id);
+  if (signupFailure) return signupFailure;
   if (!supabaseAdmin) return NextResponse.json({ error: "Server not configured" }, { status: 500 });
   const result = await (supabaseAdmin as unknown as CastReader).rpc("ucat_live_cast_projection", {
     p_actor_user_id: user.id,

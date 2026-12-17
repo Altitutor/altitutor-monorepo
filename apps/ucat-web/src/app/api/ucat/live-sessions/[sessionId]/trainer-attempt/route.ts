@@ -1,3 +1,4 @@
+import { liveSignupAccessFailure } from "@/lib/ucat/live-sessions/signup-access";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { isUcatSkillTrainerKey, type SkillTrainerConfigSnapshot } from "@altitutor/shared";
@@ -30,6 +31,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ ses
   const userClient = await getSupabaseServerClient();
   const { data: { user }, error } = await userClient.auth.getUser();
   if (error || !user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const signupFailure = await liveSignupAccessFailure(user.id);
+  if (signupFailure) return signupFailure;
   if (!supabaseAdmin) return NextResponse.json({ error: "Server not configured" }, { status: 500 });
   const admin = supabaseAdmin as unknown as Client;
   const args = { p_actor_user_id: user.id, p_session_id: sessionId, p_block_id: body.data.blockId, ...(body.data.moduleBlockId ? { p_module_block_id: body.data.moduleBlockId } : {}) };

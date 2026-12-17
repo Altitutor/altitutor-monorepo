@@ -1,4 +1,5 @@
 /** @jest-environment node */
+jest.mock("@/lib/ucat/live-sessions/signup-access", () => ({ liveSignupAccessFailure: async () => null }));
 import { GET, POST } from '../route'
 import question from '@/lib/ucat/live-sessions/__tests__/seeded-live-marking-question.json'
 

@@ -1,3 +1,4 @@
+import { liveSignupAccessFailure } from "@/lib/ucat/live-sessions/signup-access";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { supabaseAdmin } from "@/lib/supabase/admin";
@@ -31,6 +32,8 @@ async function execute(request: Request, sessionId: string, action: string) {
   const userClient = await getSupabaseServerClient();
   const { data: { user }, error: userError } = await userClient.auth.getUser();
   if (userError || !user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const signupFailure = await liveSignupAccessFailure(user.id);
+  if (signupFailure) return signupFailure;
   if (!supabaseAdmin) return NextResponse.json({ error: "Server not configured" }, { status: 500 });
   const args: Record<string, unknown> = { p_actor_user_id: user.id, p_session_id: sessionId };
   if (action === "mock-state") {

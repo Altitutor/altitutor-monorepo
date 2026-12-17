@@ -1,4 +1,5 @@
 /** @jest-environment node */
+jest.mock("@/lib/ucat/live-sessions/signup-access", () => ({ liveSignupAccessFailure: async () => null }));
 import { beginLiveCast, readLiveCastProjection } from "../cast-projection";
 
 const mockGetUser = jest.fn();

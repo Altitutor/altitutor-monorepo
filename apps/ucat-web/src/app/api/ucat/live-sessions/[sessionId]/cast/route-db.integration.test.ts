@@ -1,4 +1,5 @@
 /** @jest-environment node */
+jest.mock("@/lib/ucat/live-sessions/signup-access", () => ({ liveSignupAccessFailure: async () => null }));
 import { createClient } from '@supabase/supabase-js';
 import { GET } from './route';
 

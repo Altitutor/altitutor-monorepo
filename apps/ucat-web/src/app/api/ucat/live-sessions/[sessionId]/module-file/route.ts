@@ -1,3 +1,4 @@
+import { liveSignupAccessFailure } from "@/lib/ucat/live-sessions/signup-access";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { supabaseAdmin } from "@/lib/supabase/admin";
@@ -17,6 +18,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const client = await getSupabaseServerClient();
   const { data: { user }, error: authError } = await client.auth.getUser();
   if (authError || !user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const signupFailure = await liveSignupAccessFailure(user.id);
+  if (signupFailure) return signupFailure;
   if (!supabaseAdmin) return NextResponse.json({ error: "File signing is not configured" }, { status: 500 });
   const content = await (supabaseAdmin as unknown as Client).rpc("ucat_live_student_module_content", { p_actor_user_id: user.id, p_session_id: sessionId, p_block_id: blockId });
   if (content.error) return NextResponse.json({ error: "Cannot access this live lesson" }, { status: content.error.code === "42501" ? 403 : 409 });
