@@ -27,6 +27,7 @@ const config = {
       '<rootDir>/../../packages/ucat-percentiles/src/$1',
   },
   testMatch: ['**/__tests__/**/*.test.[jt]s?(x)'],
+  testPathIgnorePatterns: ['/node_modules/', '-browser\\.test\\.ts$'],
   transform: {
     '^.+\\.(t|j)sx?$': ['@swc/jest', { jsc: { transform: { react: { runtime: 'automatic' } } } }],
   },

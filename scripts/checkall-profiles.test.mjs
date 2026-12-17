@@ -144,6 +144,9 @@ test("full profile runs UCAT only with coverage and retains unique database suit
   assert.ok(commands.indexOf('signup safety') < commands.indexOf('python3 scripts/owned_database.py run'));
   assert.match(commands, /pnpm test --filter=!ucat-web/u);
   assert.match(commands, /pnpm --filter ucat-web test:coverage/u);
+  assert.match(commands, /pnpm --filter tutor-web test:browser/u);
+  assert.match(commands, /pnpm --filter ucat-web exec playwright install chromium/u);
+  assert.ok(commands.indexOf('pnpm --filter ucat-web exec playwright install chromium') < commands.indexOf('pnpm --filter tutor-web test:browser'));
   for (const file of [
     "test-interview-station-upgrade.py",
     "test-interview-concurrency.py",
@@ -171,5 +174,8 @@ test("database subset has a separate complete receipt without pretending to run 
   assert.match(commands, /^owned signup journey$/mu);
   assert.ok(commands.indexOf('signup safety') < commands.indexOf('python3 scripts/owned_database.py gate'));
   assert.match(commands, /^node ran owned Study Plan Jest$/mu);
+  assert.match(commands, /pnpm --filter tutor-web test:browser/u);
+  assert.match(commands, /pnpm --filter ucat-web exec playwright install chromium/u);
+  assert.ok(commands.indexOf('pnpm --filter ucat-web exec playwright install chromium') < commands.indexOf('pnpm --filter tutor-web test:browser'));
   assert.doesNotMatch(commands, /pnpm lint|pnpm build/u);
 });

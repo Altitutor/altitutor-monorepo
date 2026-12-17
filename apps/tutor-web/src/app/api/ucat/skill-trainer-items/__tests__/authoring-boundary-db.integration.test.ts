@@ -1,4 +1,6 @@
 /** @jest-environment node */
+import { execFileSync } from 'node:child_process'
+import { resolve } from 'node:path'
 import { createClient as createSupabaseClient } from '@supabase/supabase-js'
 import { NextRequest } from 'next/server'
 import { createClient } from '@/shared/lib/supabase/server-ssr'
@@ -13,7 +15,8 @@ const enabled = process.env.IMAGE_AUTHORING_DB_INTEGRATION === '1'
   it('saves both editors for the signed-in tutor and denies direct and anonymous writes', async () => {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL
     const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-    if (!url || !anon || !['127.0.0.1', 'localhost'].includes(new URL(url).hostname)) throw new Error('Owned loopback database required')
+    if (!url || !anon) throw new Error('Owned database credentials required')
+    execFileSync('python3', [resolve(__dirname, '../../../../../../../../scripts/verify_test_database_target.py'), url], { stdio: 'pipe' })
     const service = getServiceRoleClient()
     const { data: subject, error: subjectError } = await service.from('subjects').select('id').eq('name', 'UCAT').single()
     if (subjectError) throw subjectError

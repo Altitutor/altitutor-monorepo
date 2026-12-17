@@ -72,6 +72,8 @@ node --test \
   scripts/web-system-test-paths.test.mjs \
   scripts/validation-preflight.test.mjs \
   scripts/verify-ucat-test-inventory.test.mjs \
+  scripts/tutor-browser-selection.test.mjs \
+  scripts/ucat-image-fixture-safety.test.mjs \
   scripts/checkall-profiles.test.mjs \
   scripts/validation-plan.test.mjs \
   scripts/validation-receipt.test.mjs \
@@ -161,6 +163,7 @@ pnpm --filter @altitutor/shared exec jest --runInBand src/interviews/__tests__/m
 
 section browser-critical
 pnpm --filter ucat-web exec playwright install chromium
+pnpm --filter tutor-web test:browser
 if [ -z "${UCAT_E2E_BASE_URL:-}" ]; then
   ucat_e2e_port="$(node -e 'const net = require("node:net"); const server = net.createServer().listen(0, "127.0.0.1", () => { console.log(server.address().port); server.close(); });')"
   export UCAT_E2E_BASE_URL="http://localhost:${ucat_e2e_port}"
