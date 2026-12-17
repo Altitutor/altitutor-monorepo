@@ -9,12 +9,14 @@ export async function POST(request: NextRequest) {
     const body = await request.json()
     const client = access.userClient as unknown as UcatTutorSupabaseClient
 
-    const { data, error } = await client.rpc('tutor_ucat_upsert_skill_trainer_item', {
+    const withImageDraft = body.liveImageDraftId !== undefined
+    const { data, error } = await client.rpc(withImageDraft ? 'tutor_ucat_upsert_skill_trainer_item_with_live_images' : 'tutor_ucat_upsert_skill_trainer_item', {
       p_item_id: body.itemId ?? null,
       p_skill_trainer_id: body.skillTrainerId,
       p_content: body.content ?? {},
       p_source_question_stem_id: body.sourceQuestionStemId ?? null,
       p_is_active: body.isActive ?? true,
+      ...(withImageDraft ? { p_draft_id: body.liveImageDraftId } : {}),
     })
 
     if (error) return NextResponse.json({ error: error.message }, { status: 400 })

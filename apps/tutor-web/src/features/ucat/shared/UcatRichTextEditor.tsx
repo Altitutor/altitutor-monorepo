@@ -84,6 +84,7 @@ export interface UcatRichTextEditorProps {
   maxImagesPerDocument?: number
   /** Whether image uploads are enabled for this editor instance. Defaults to true. */
   enableImages?: boolean
+  liveImageDraft?: { id: string; kind: 'lesson' | 'trainer' }
   /** Optional callback with the set of image file IDs present after a drop operation. */
   onImageFileIdsChange?: (fileIds: string[]) => void
   /** When true, pasting plain text with newlines inserts one paragraph per line (e.g. for bulk import). */
@@ -186,6 +187,7 @@ export function UcatRichTextEditor({
   stemId,
   maxImagesPerDocument,
   enableImages,
+  liveImageDraft,
   onImageFileIdsChange,
   pastePlainTextAsParagraphs,
   pasteTableBehavior,
@@ -253,7 +255,7 @@ export function UcatRichTextEditor({
           .run()
 
         try {
-          const { fileId, signedUrl } = await uploadUcatImage({ file, stemId })
+          const { fileId, signedUrl } = await uploadUcatImage({ file, stemId, liveImageDraft })
           cacheUploadedUcatImageUrl(fileId, signedUrl)
           collectedFileIds.push(fileId)
 
@@ -346,7 +348,7 @@ export function UcatRichTextEditor({
         endPasteWork()
       }
     },
-    [beginPasteWork, endPasteWork, stemId, maxImagesPerDocument, onImageFileIdsChange]
+    [beginPasteWork, endPasteWork, stemId, liveImageDraft, maxImagesPerDocument, onImageFileIdsChange]
   )
 
   const handleDrop = useCallback(
@@ -428,6 +430,7 @@ export function UcatRichTextEditor({
                 const { fileId, signedUrl } = await uploadUcatImage({
                   file,
                   stemId,
+                  liveImageDraft,
                 })
                 cacheUploadedUcatImageUrl(fileId, signedUrl)
                 collectedFileIds.push(fileId)
@@ -482,6 +485,7 @@ export function UcatRichTextEditor({
       beginPasteWork,
       endPasteWork,
       stemId,
+      liveImageDraft,
       maxImagesPerDocument,
       onImageFileIdsChange,
       processImagesAtPosition,
