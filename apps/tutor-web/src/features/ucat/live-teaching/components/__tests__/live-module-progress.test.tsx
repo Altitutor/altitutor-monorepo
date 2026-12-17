@@ -1,0 +1,52 @@
+/** @jest-environment jsdom */
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { LiveSessionRoom } from '../LiveSessionRoom'
+
+;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+const mockMove = jest.fn()
+const mockRefetch = jest.fn()
+const mockFirst = 'a5980000-0000-4000-8000-000000000007'
+const mockSecond = 'a5980000-0000-4000-8000-000000000008'
+const mockWork = [
+  { block_id: mockFirst, module_block_id: 'a5980000-0000-4000-8000-000000000101', student_id: '10000000-0000-0000-0000-000000000001', student_first_name: 'Alice', student_last_name: 'Williams', resource_kind: 'question', label: 'Lesson question', completed: false, score: null, total: null },
+  { block_id: mockFirst, module_block_id: 'a5980000-0000-4000-8000-000000000103', student_id: '10000000-0000-0000-0000-000000000001', student_first_name: 'Alice', student_last_name: 'Williams', resource_kind: 'skill-trainer', label: 'Quick syllogisms', completed: false, score: 10, total: null },
+]
+jest.mock('next/navigation', () => ({ useRouter: () => ({ push: jest.fn() }) }))
+jest.mock('@altitutor/ui', () => {
+  const frame = ({ children }: { children: React.ReactNode }) => <div>{children}</div>
+  return { Button: (props: React.ButtonHTMLAttributes<HTMLButtonElement>) => <button {...props} />, UcatSessionCall: () => null,
+    AlertDialog: ({ open, children }: { open: boolean; children: React.ReactNode }) => open ? <div role="alertdialog">{children}</div> : null,
+    AlertDialogAction: (props: React.ButtonHTMLAttributes<HTMLButtonElement>) => <button {...props} />,
+    AlertDialogCancel: frame, AlertDialogContent: frame, AlertDialogDescription: frame, AlertDialogFooter: frame, AlertDialogHeader: frame, AlertDialogTitle: frame,
+    Sheet: () => null, SheetContent: frame, SheetDescription: frame, SheetHeader: frame, SheetTitle: frame }
+})
+jest.mock('@/features/ucat/shared/drag-list', () => ({ mergeVisibleOrderIntoFull: jest.fn(), UcatSortableList: () => null }))
+jest.mock('@/features/sessions/hooks/useSessionsQuery', () => ({ useSessions: () => ({ data: [] }) }))
+jest.mock('../../api/live-teaching', () => ({ liveTeachingApi: { command: async () => undefined } }))
+jest.mock('../LiveSessionBlocks', () => ({ LiveSessionBlocks: () => null }))
+jest.mock('../TutorSessionReview', () => ({ TutorSessionReview: () => null, SetReview: () => null, TrainerReview: () => null }))
+jest.mock('../TutorStudentDetails', () => ({ TutorStudentDetails: () => null }))
+jest.mock('../LiveResourcePicker', () => ({ LiveResourcePicker: () => null, ResourcePreview: () => null, useLiveResourceOptions: () => ({ options: [], loading: false }) }))
+jest.mock('../../hooks/useLiveTeaching', () => ({
+  useLiveSessionState: () => ({ data: { active_block_id: mockFirst, ended_at: null, revision: 3 }, isLoading: false, isError: false }),
+  useLiveWaitingRoster: () => ({ data: [] }), useLiveStudentSetProgress: () => ({ data: [] }), useLiveStudentWork: () => ({ data: mockWork, refetch: mockRefetch }),
+  useLiveBlocks: () => ({ data: [{ id: mockFirst, resource_kind: 'learning-module', resource_id: 'f2000000-0000-4000-8000-000000000001', visited_at: null }, { id: mockSecond, resource_kind: 'question', resource_id: 'b6fca339-3b3c-21de-c209-df157db4c55d', visited_at: null }] }),
+  useLiveCommand: () => ({ mutate: jest.fn(), isPending: false }), useAppendLiveSession: () => ({}), useEndLiveSession: () => ({}), useMoveLiveSession: () => ({ mutate: mockMove }), useReorderLiveSession: () => ({}),
+}))
+
+it('DEV-598 shows recorded lesson exercises and warns once per unfinished student', async () => {
+  mockRefetch.mockResolvedValue({ data: mockWork, isError: false })
+  const container = document.createElement('div'); document.body.appendChild(container); const root = createRoot(container)
+  try {
+    await act(async () => { root.render(<LiveSessionRoom sessionId="50000000-0000-0000-0000-000000000005" />); await Promise.resolve(); await Promise.resolve() })
+    const work = container.querySelector('[aria-label="Recorded lesson work"]')
+    expect(work?.textContent).toContain('Alice Williams: Lesson question · In progress')
+    expect(work?.textContent).toContain('Alice Williams: Quick syllogisms · In progress · 10 points')
+    await act(async () => { container.querySelector<HTMLButtonElement>('[aria-label="Next block"]')?.click(); await Promise.resolve() })
+    expect(container.querySelector('[role="alertdialog"]')?.textContent).toContain('1 student has not finished this block')
+    expect(mockMove).not.toHaveBeenCalled()
+    await act(async () => [...container.querySelectorAll('button')].find((button) => button.textContent === 'Move anyway')?.click())
+    expect(mockMove).toHaveBeenCalledWith({ blockId: mockSecond, expectedRevision: 3 })
+  } finally { await act(async () => root.unmount()); container.remove(); jest.clearAllMocks() }
+})
