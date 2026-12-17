@@ -57522,6 +57522,28 @@ export type Database = {
       ucat_ai_positive_number: { Args: { value: Json }; Returns: number }
       ucat_ai_stable_json_stringify: { Args: { value: Json }; Returns: string }
       ucat_ai_stable_json_value: { Args: { value: Json }; Returns: Json }
+      ucat_api_replace_learning_module_blocks: {
+        Args: {
+          p_actor_user_id: string
+          p_blocks: Json
+          p_module_id: string
+          p_with_image_drafts: boolean
+        }
+        Returns: undefined
+      }
+      ucat_api_upsert_skill_trainer_item: {
+        Args: {
+          p_actor_user_id: string
+          p_content: Json
+          p_draft_id: string
+          p_is_active: boolean
+          p_item_id: string
+          p_skill_trainer_id: string
+          p_source_question_stem_id: string
+          p_with_image_draft: boolean
+        }
+        Returns: string
+      }
       ucat_catalog_media_identity: {
         Args: { json_content: Json }
         Returns: string
