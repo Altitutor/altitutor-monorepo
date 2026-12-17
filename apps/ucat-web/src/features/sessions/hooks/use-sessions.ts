@@ -5,14 +5,24 @@ import {
   completeSessionResource,
   getCompletedSessionResourceIds,
   getStudentUcatSessions,
+  getStudentSessionLifecycle,
   getStudentLegacySessionIds,
   getStudentUcatSessionResources,
 } from "@/features/sessions/api/sessions-api";
 
-export function useStudentUcatSessions() {
+export function useStudentUcatSessions(refresh = false) {
   return useQuery({
     queryKey: ["ucat", "student-sessions"],
     queryFn: getStudentUcatSessions,
+    refetchInterval: refresh ? 15_000 : false,
+  });
+}
+
+export function useStudentSessionLifecycle() {
+  return useQuery({
+    queryKey: ["ucat", "student-session-lifecycle"],
+    queryFn: getStudentSessionLifecycle,
+    refetchInterval: 15_000,
   });
 }
 

@@ -10,10 +10,11 @@ import { UcatPageHeader } from "@/features/layout";
 import { AppPageSkeleton } from "@/features/layout/components/app-page-skeleton";
 import { cn } from "@/lib/utils";
 import { sessionCardIconChipClassName } from "@/features/sessions/lib/session-card-icon-chip";
-import { useStudentLegacySessionIds, useStudentUcatSessions } from "@/features/sessions/hooks/use-sessions";
+import { useStudentLegacySessionIds, useStudentSessionLifecycle, useStudentUcatSessions } from "@/features/sessions/hooks/use-sessions";
 import {
   getUcatSessionAdelaideDayStatus,
   type StudentUcatSession,
+  type StudentLiveSessionState,
 } from "@/features/sessions/api/sessions-api";
 import {
   UcatClickableCardContent,
@@ -26,14 +27,18 @@ const ADELAIDE_TZ = "Australia/Adelaide";
 function SessionCard({
   session,
   legacy = false,
+  liveState,
 }: {
   session: StudentUcatSession;
   legacy?: boolean;
+  liveState?: StudentLiveSessionState;
 }) {
   const status = getUcatSessionAdelaideDayStatus(session.start_at);
   const isFutureDay = status === "future";
   const isToday = status === "today";
   const isAbsentLogged = session.tutor_log_marked_absent === true;
+  const lifecycle = liveState?.ended_at ? "Ended" : liveState?.started_at ? "Live" : "Upcoming";
+  const action = lifecycle === "Ended" ? "Review session" : lifecycle === "Live" ? "Join session" : "Enter waiting room";
 
   const href = session.session_id
     ? `/sessions/${encodeURIComponent(session.session_id)}${legacy ? "" : "/live"}`
@@ -98,6 +103,11 @@ function SessionCard({
               Today
             </Badge>
           ) : null}
+          {!legacy ? (
+            <Badge variant="secondary" className="h-5 shrink-0 px-2 py-0 text-[10px] font-semibold uppercase tracking-wide">
+              {lifecycle}
+            </Badge>
+          ) : null}
           {isAbsentLogged ? (
             <Badge
               variant="outline"
@@ -108,7 +118,7 @@ function SessionCard({
           ) : null}
         </>
       }
-      description={timeLabel}
+      description={legacy ? timeLabel : [timeLabel, action].filter(Boolean).join(" · ")}
       showChevron={canNavigate}
     />
   );
@@ -134,41 +144,45 @@ function SessionCard({
 
 export function SessionsListPage() {
   const { containerVariants, itemVariants } = useUcatStaggerMotion();
-  const { data: sessions, isLoading, error } = useStudentUcatSessions();
+  const { data: sessions, isLoading, error } = useStudentUcatSessions(true);
   const archive = useStudentLegacySessionIds();
+  const lifecycle = useStudentSessionLifecycle();
   const [showPreviousSessions, setShowPreviousSessions] = useState(false);
 
   const headerDescription = "Join your UCAT sessions or open resources from an earlier session.";
 
   const { hasPastSessions, visibleSessions } = useMemo(() => {
     if (!sessions?.length) {
-      return { hasPastSessions: false, visibleSessions: [] as StudentUcatSession[] };
+      return { hasPastSessions: false, visibleSessions: [] as { session: StudentUcatSession; liveState?: StudentLiveSessionState }[] };
     }
     const legacyIds = new Set(archive.data ?? []);
+    const states = new Map((lifecycle.data ?? []).map((state) => [state.session_id, state]));
     let hasPast = false;
-    const withStatus = sessions.filter((session) => !legacyIds.has(session.session_id)).map((session) => {
+    const withStatus = sessions.filter((session) => !legacyIds.has(session.session_id) && states.has(session.session_id)).map((session) => {
       const dayStatus = getUcatSessionAdelaideDayStatus(session.start_at);
-      if (dayStatus === "past") hasPast = true;
-      return { session, dayStatus };
+      const liveState = states.get(session.session_id);
+      const isLive = !!liveState?.started_at && !liveState.ended_at;
+      if (dayStatus === "past" && !isLive) hasPast = true;
+      return { session, dayStatus, isLive, liveState };
     });
     const visible = withStatus
-      .filter(({ dayStatus }) => showPreviousSessions || dayStatus !== "past")
-      .map(({ session }) => session);
+      .filter(({ dayStatus, isLive }) => showPreviousSessions || dayStatus !== "past" || isLive)
+      .map(({ session, liveState }) => ({ session, liveState }));
     return { hasPastSessions: hasPast, visibleSessions: visible };
-  }, [archive.data, sessions, showPreviousSessions]);
+  }, [archive.data, lifecycle.data, sessions, showPreviousSessions]);
 
-  if (isLoading || archive.isLoading) {
+  if (isLoading || archive.isLoading || lifecycle.isLoading) {
     return <AppPageSkeleton variant="list" />;
   }
 
-  if (error || archive.error) {
+  if (error || archive.error || lifecycle.error) {
     return (
       <div className="space-y-6">
         <div id="tour-sessions-page">
           <UcatPageHeader title="Sessions" description={headerDescription} />
         </div>
         <p className="text-sm text-red-600 dark:text-red-400">
-          {error instanceof Error ? error.message : archive.error instanceof Error ? archive.error.message : "Failed to load sessions"}
+          {error instanceof Error ? error.message : archive.error instanceof Error ? archive.error.message : lifecycle.error instanceof Error ? lifecycle.error.message : "Failed to load sessions"}
         </p>
       </div>
     );
@@ -219,12 +233,12 @@ export function SessionsListPage() {
           initial="hidden"
           animate="show"
         >
-          {visibleSessions.map((session) => (
+          {visibleSessions.map(({ session, liveState }) => (
             <motion.div
               key={`${session.session_id}-${session.session_student_id ?? "s"}`}
               variants={itemVariants}
             >
-              <SessionCard session={session} />
+              <SessionCard session={session} liveState={liveState} />
             </motion.div>
           ))}
         </motion.div>

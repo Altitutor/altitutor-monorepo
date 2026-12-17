@@ -219,6 +219,13 @@ export type Database = {
             foreignKeyName: "activity_events_session_id_fkey"
             columns: ["session_id"]
             isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "activity_events_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
             referencedRelation: "vtutor_operational_session_detail"
             referencedColumns: ["session_id"]
           },
@@ -1231,6 +1238,13 @@ export type Database = {
             foreignKeyName: "automation_executions_session_id_fkey"
             columns: ["session_id"]
             isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "automation_executions_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
             referencedRelation: "vtutor_operational_session_detail"
             referencedColumns: ["session_id"]
           },
@@ -1807,6 +1821,13 @@ export type Database = {
             columns: ["session_id"]
             isOneToOne: false
             referencedRelation: "vstudent_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "billing_runner_logs_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
             referencedColumns: ["session_id"]
           },
           {
@@ -4917,6 +4938,13 @@ export type Database = {
             foreignKeyName: "form_responses_session_id_fkey"
             columns: ["session_id"]
             isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "form_responses_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
             referencedRelation: "vtutor_operational_session_detail"
             referencedColumns: ["session_id"]
           },
@@ -7121,6 +7149,13 @@ export type Database = {
             columns: ["session_id"]
             isOneToOne: false
             referencedRelation: "vstudent_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "invoice_items_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
             referencedColumns: ["session_id"]
           },
           {
@@ -10267,6 +10302,13 @@ export type Database = {
             foreignKeyName: "public_link_revocations_session_id_fkey"
             columns: ["session_id"]
             isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "public_link_revocations_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
             referencedRelation: "vtutor_operational_session_detail"
             referencedColumns: ["session_id"]
           },
@@ -12454,6 +12496,13 @@ export type Database = {
             foreignKeyName: "session_lesson_plans_session_id_fkey"
             columns: ["session_id"]
             isOneToOne: true
+            referencedRelation: "vstudent_ucat_session_lifecycle"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "session_lesson_plans_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: true
             referencedRelation: "vtutor_operational_session_detail"
             referencedColumns: ["session_id"]
           },
@@ -12864,6 +12913,13 @@ export type Database = {
             foreignKeyName: "sessions_files_session_id_fkey"
             columns: ["session_id"]
             isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_files_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
             referencedRelation: "vtutor_operational_session_detail"
             referencedColumns: ["session_id"]
           },
@@ -13002,6 +13058,13 @@ export type Database = {
             columns: ["session_id"]
             isOneToOne: false
             referencedRelation: "vstudent_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_parents_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
             referencedColumns: ["session_id"]
           },
           {
@@ -13194,6 +13257,13 @@ export type Database = {
             columns: ["session_id"]
             isOneToOne: false
             referencedRelation: "vstudent_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_staff_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
             referencedColumns: ["session_id"]
           },
           {
@@ -13538,6 +13608,13 @@ export type Database = {
             columns: ["session_id"]
             isOneToOne: false
             referencedRelation: "vstudent_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
             referencedColumns: ["session_id"]
           },
           {
@@ -14347,6 +14424,13 @@ export type Database = {
             columns: ["check_in_session_id"]
             isOneToOne: false
             referencedRelation: "vstudent_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "staff_tier_promotions_check_in_session_id_fkey"
+            columns: ["check_in_session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
             referencedColumns: ["session_id"]
           },
           {
@@ -15943,6 +16027,13 @@ export type Database = {
             foreignKeyName: "student_practice_sessions_live_session_id_fkey"
             columns: ["live_session_id"]
             isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "student_practice_sessions_live_session_id_fkey"
+            columns: ["live_session_id"]
+            isOneToOne: false
             referencedRelation: "vtutor_operational_session_detail"
             referencedColumns: ["session_id"]
           },
@@ -16333,6 +16424,13 @@ export type Database = {
             foreignKeyName: "student_question_attempts_live_session_id_fkey"
             columns: ["live_session_id"]
             isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "student_question_attempts_live_session_id_fkey"
+            columns: ["live_session_id"]
+            isOneToOne: false
             referencedRelation: "vtutor_operational_session_detail"
             referencedColumns: ["session_id"]
           },
@@ -16627,6 +16725,13 @@ export type Database = {
             columns: ["live_session_id"]
             isOneToOne: false
             referencedRelation: "vstudent_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "student_question_set_attempts_live_session_id_fkey"
+            columns: ["live_session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
             referencedColumns: ["session_id"]
           },
           {
@@ -17769,6 +17874,13 @@ export type Database = {
             columns: ["live_session_id"]
             isOneToOne: false
             referencedRelation: "vstudent_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "student_ucat_mock_attempts_live_session_id_fkey"
+            columns: ["live_session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
             referencedColumns: ["session_id"]
           },
           {
@@ -19729,6 +19841,13 @@ export type Database = {
             foreignKeyName: "teaching_documents_session_id_fkey"
             columns: ["session_id"]
             isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "teaching_documents_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
             referencedRelation: "vtutor_operational_session_detail"
             referencedColumns: ["session_id"]
           },
@@ -19898,6 +20017,13 @@ export type Database = {
             columns: ["session_id"]
             isOneToOne: false
             referencedRelation: "vstudent_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "teaching_log_submissions_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
             referencedColumns: ["session_id"]
           },
           {
@@ -20076,6 +20202,13 @@ export type Database = {
             columns: ["session_id"]
             isOneToOne: false
             referencedRelation: "vstudent_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "teaching_workspace_resources_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
             referencedColumns: ["session_id"]
           },
           {
@@ -20723,6 +20856,13 @@ export type Database = {
             columns: ["session_id"]
             isOneToOne: true
             referencedRelation: "vstudent_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "tutor_logs_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_ucat_session_lifecycle"
             referencedColumns: ["session_id"]
           },
           {
@@ -25454,6 +25594,13 @@ export type Database = {
             foreignKeyName: "ucat_live_call_rooms_session_id_fkey"
             columns: ["session_id"]
             isOneToOne: true
+            referencedRelation: "vstudent_ucat_session_lifecycle"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_call_rooms_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: true
             referencedRelation: "vtutor_operational_session_detail"
             referencedColumns: ["session_id"]
           },
@@ -25630,6 +25777,13 @@ export type Database = {
             columns: ["session_id"]
             isOneToOne: true
             referencedRelation: "vstudent_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_legacy_session_archive_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_ucat_session_lifecycle"
             referencedColumns: ["session_id"]
           },
           {
@@ -25872,6 +26026,13 @@ export type Database = {
             foreignKeyName: "ucat_live_session_attachments_session_id_fkey"
             columns: ["session_id"]
             isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_session_attachments_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
             referencedRelation: "vtutor_operational_session_detail"
             referencedColumns: ["session_id"]
           },
@@ -26020,6 +26181,13 @@ export type Database = {
             foreignKeyName: "ucat_live_session_delivery_session_id_fkey"
             columns: ["session_id"]
             isOneToOne: true
+            referencedRelation: "vstudent_ucat_session_lifecycle"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_session_delivery_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: true
             referencedRelation: "vtutor_operational_session_detail"
             referencedColumns: ["session_id"]
           },
@@ -26117,6 +26285,13 @@ export type Database = {
             columns: ["session_id"]
             isOneToOne: false
             referencedRelation: "vstudent_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_session_presence_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
             referencedColumns: ["session_id"]
           },
           {
@@ -26268,6 +26443,13 @@ export type Database = {
             columns: ["session_id"]
             isOneToOne: true
             referencedRelation: "vstudent_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_sessions_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_ucat_session_lifecycle"
             referencedColumns: ["session_id"]
           },
           {
@@ -26607,6 +26789,13 @@ export type Database = {
             foreignKeyName: "ucat_live_student_module_trainer_attempts_session_id_fkey"
             columns: ["session_id"]
             isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_student_module_trainer_attempts_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
             referencedRelation: "vtutor_operational_session_detail"
             referencedColumns: ["session_id"]
           },
@@ -26739,6 +26928,13 @@ export type Database = {
             columns: ["session_id"]
             isOneToOne: false
             referencedRelation: "vstudent_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_student_presence_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
             referencedColumns: ["session_id"]
           },
           {
@@ -27204,6 +27400,13 @@ export type Database = {
             columns: ["session_id"]
             isOneToOne: false
             referencedRelation: "vstudent_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_student_trainer_attempts_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
             referencedColumns: ["session_id"]
           },
           {
@@ -29496,6 +29699,13 @@ export type Database = {
             columns: ["session_id"]
             isOneToOne: false
             referencedRelation: "vstudent_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "ucat_sessions_resources_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
             referencedColumns: ["session_id"]
           },
           {
@@ -32789,6 +32999,13 @@ export type Database = {
             foreignKeyName: "sessions_students_session_id_fkey"
             columns: ["session_id"]
             isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
             referencedRelation: "vtutor_operational_session_detail"
             referencedColumns: ["session_id"]
           },
@@ -33009,6 +33226,13 @@ export type Database = {
             columns: ["session_id"]
             isOneToOne: false
             referencedRelation: "vstudent_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
             referencedColumns: ["session_id"]
           },
           {
@@ -33448,6 +33672,13 @@ export type Database = {
             foreignKeyName: "sessions_students_session_id_fkey"
             columns: ["session_id"]
             isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
             referencedRelation: "vtutor_operational_session_detail"
             referencedColumns: ["session_id"]
           },
@@ -33622,6 +33853,13 @@ export type Database = {
             columns: ["session_id"]
             isOneToOne: true
             referencedRelation: "vstudent_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "tutor_logs_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_ucat_session_lifecycle"
             referencedColumns: ["session_id"]
           },
           {
@@ -34785,6 +35023,13 @@ export type Database = {
             foreignKeyName: "invoice_items_session_id_fkey"
             columns: ["session_id"]
             isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "invoice_items_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
             referencedRelation: "vtutor_operational_session_detail"
             referencedColumns: ["session_id"]
           },
@@ -35089,6 +35334,13 @@ export type Database = {
             columns: ["session_id"]
             isOneToOne: false
             referencedRelation: "vstudent_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "teaching_documents_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
             referencedColumns: ["session_id"]
           },
           {
@@ -36184,6 +36436,13 @@ export type Database = {
             foreignKeyName: "sessions_files_session_id_fkey"
             columns: ["session_id"]
             isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_files_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
             referencedRelation: "vtutor_operational_session_detail"
             referencedColumns: ["session_id"]
           },
@@ -37069,6 +37328,13 @@ export type Database = {
             foreignKeyName: "tutor_logs_session_id_fkey"
             columns: ["session_id"]
             isOneToOne: true
+            referencedRelation: "vstudent_ucat_session_lifecycle"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "tutor_logs_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: true
             referencedRelation: "vtutor_operational_session_detail"
             referencedColumns: ["session_id"]
           },
@@ -37298,6 +37564,13 @@ export type Database = {
             columns: ["session_id"]
             isOneToOne: false
             referencedRelation: "vstudent_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "ucat_sessions_resources_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
             referencedColumns: ["session_id"]
           },
           {
@@ -38112,6 +38385,13 @@ export type Database = {
             columns: ["session_id"]
             isOneToOne: true
             referencedRelation: "vstudent_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_legacy_session_archive_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_ucat_session_lifecycle"
             referencedColumns: ["session_id"]
           },
           {
@@ -41204,6 +41484,14 @@ export type Database = {
           },
         ]
       }
+      vstudent_ucat_session_lifecycle: {
+        Row: {
+          ended_at: string | null
+          session_id: string | null
+          started_at: string | null
+        }
+        Relationships: []
+      }
       vstudent_ucat_session_resource_progress: {
         Row: {
           completed_at: string | null
@@ -41451,6 +41739,13 @@ export type Database = {
             columns: ["session_id"]
             isOneToOne: false
             referencedRelation: "vstudent_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "ucat_sessions_resources_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
             referencedColumns: ["session_id"]
           },
           {
@@ -42448,6 +42743,13 @@ export type Database = {
             foreignKeyName: "sessions_staff_session_id_fkey"
             columns: ["session_id"]
             isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_staff_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
             referencedRelation: "vtutor_operational_session_detail"
             referencedColumns: ["session_id"]
           },
@@ -43228,6 +43530,13 @@ export type Database = {
             foreignKeyName: "teaching_documents_session_id_fkey"
             columns: ["session_id"]
             isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "teaching_documents_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
             referencedRelation: "vtutor_operational_session_detail"
             referencedColumns: ["session_id"]
           },
@@ -43932,6 +44241,13 @@ export type Database = {
             columns: ["session_id"]
             isOneToOne: false
             referencedRelation: "vstudent_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
             referencedColumns: ["session_id"]
           },
           {
@@ -44674,6 +44990,13 @@ export type Database = {
             foreignKeyName: "sessions_files_session_id_fkey"
             columns: ["session_id"]
             isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_files_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
             referencedRelation: "vtutor_operational_session_detail"
             referencedColumns: ["session_id"]
           },
@@ -44798,6 +45121,13 @@ export type Database = {
             columns: ["session_id"]
             isOneToOne: true
             referencedRelation: "vstudent_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "tutor_logs_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_ucat_session_lifecycle"
             referencedColumns: ["session_id"]
           },
           {
@@ -45225,6 +45555,13 @@ export type Database = {
             foreignKeyName: "sessions_students_session_id_fkey"
             columns: ["session_id"]
             isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
             referencedRelation: "vtutor_operational_session_detail"
             referencedColumns: ["session_id"]
           },
@@ -45426,6 +45763,13 @@ export type Database = {
             columns: ["check_in_session_id"]
             isOneToOne: false
             referencedRelation: "vstudent_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "staff_tier_promotions_check_in_session_id_fkey"
+            columns: ["check_in_session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
             referencedColumns: ["session_id"]
           },
           {
@@ -45826,6 +46170,13 @@ export type Database = {
             foreignKeyName: "teaching_documents_session_id_fkey"
             columns: ["session_id"]
             isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "teaching_documents_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
             referencedRelation: "vtutor_operational_session_detail"
             referencedColumns: ["session_id"]
           },
@@ -45916,6 +46267,13 @@ export type Database = {
             columns: ["session_id"]
             isOneToOne: false
             referencedRelation: "vstudent_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "teaching_workspace_resources_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
             referencedColumns: ["session_id"]
           },
           {
@@ -46444,6 +46802,13 @@ export type Database = {
             columns: ["session_id"]
             isOneToOne: true
             referencedRelation: "vstudent_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "tutor_logs_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_ucat_session_lifecycle"
             referencedColumns: ["session_id"]
           },
           {
@@ -48559,6 +48924,13 @@ export type Database = {
             foreignKeyName: "ucat_live_session_attachments_session_id_fkey"
             columns: ["session_id"]
             isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_session_attachments_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
             referencedRelation: "vtutor_operational_session_detail"
             referencedColumns: ["session_id"]
           },
@@ -48704,6 +49076,13 @@ export type Database = {
             columns: ["session_id"]
             isOneToOne: true
             referencedRelation: "vstudent_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_sessions_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_ucat_session_lifecycle"
             referencedColumns: ["session_id"]
           },
           {
@@ -51195,6 +51574,13 @@ export type Database = {
             columns: ["session_id"]
             isOneToOne: false
             referencedRelation: "vstudent_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "ucat_sessions_resources_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
             referencedColumns: ["session_id"]
           },
           {

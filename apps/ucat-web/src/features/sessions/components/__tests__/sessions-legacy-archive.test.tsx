@@ -17,6 +17,7 @@ jest.mock("@/features/layout", () => ({ UcatPageHeader: ({ title }: { title: str
 jest.mock("@/features/sessions/hooks/use-sessions", () => ({
   useStudentUcatSessions: () => ({ data: sessions, isLoading: false, error: null }),
   useStudentLegacySessionIds: () => ({ data: [legacyId], isLoading: false, error: null }),
+  useStudentSessionLifecycle: () => ({ data: [legacyId, liveId, pastLiveId].map((session_id) => ({ session_id, started_at: null, ended_at: null })), isLoading: false, error: null }),
 }));
 
 it("DEV-598 keeps legacy resource-only sessions in the archive rather than the live list", () => {

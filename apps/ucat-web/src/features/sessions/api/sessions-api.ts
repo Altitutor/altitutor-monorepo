@@ -6,6 +6,12 @@ type StudentSessionRow =
 type StudentSessionResourceRow =
   Database["public"]["Views"]["vstudent_ucat_sessions_resources"]["Row"];
 
+export type StudentLiveSessionState = {
+  session_id: string;
+  started_at: string | null;
+  ended_at: string | null;
+};
+
 export type StudentUcatSession = StudentSessionRow & {
   session_id: string;
   subject_name: string;
@@ -116,6 +122,14 @@ export async function getStudentUcatSessions(): Promise<StudentUcatSession[]> {
   sortSessionsChronologicalAsc(sessions);
 
   return sessions;
+}
+
+export async function getStudentSessionLifecycle(): Promise<StudentLiveSessionState[]> {
+  const { data, error } = await getClient()
+    .from("vstudent_ucat_session_lifecycle")
+    .select("session_id, started_at, ended_at");
+  if (error) throw error;
+  return (data ?? []).filter((state): state is StudentLiveSessionState => !!state.session_id);
 }
 
 export async function getStudentUcatSessionResources(
