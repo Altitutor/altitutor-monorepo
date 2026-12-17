@@ -15,6 +15,16 @@ test('DEV-598: an in-person cast shows an uploaded Lesson image and question ink
   const session = 'a5980000-0000-4000-8000-000000000251'
   const tutor = '00000000-0000-0000-0000-000000000010'
   const moduleId = 'f2000000-0000-4000-8000-000000000001'
+  sql(`DELETE FROM public.ucat_live_session_presence WHERE session_id='${session}'; DELETE FROM public.ucat_live_sessions WHERE session_id='${session}'; SELECT set_config('request.jwt.claims','{"sub":"${tutor}","role":"authenticated"}',false); SELECT public.tutor_ucat_replace_learning_module_blocks_with_live_images('${moduleId}',jsonb_build_array(jsonb_build_object('block_type','text','index',0,'content',jsonb_build_object('body',jsonb_build_object('type','doc','content',jsonb_build_array(jsonb_build_object('type','paragraph','content',jsonb_build_array(jsonb_build_object('type','text','text','Cast teaching image'))))))),jsonb_build_object('block_type','question','index',1,'question_id','b6fca339-3b3c-21de-c209-df157db4c55d','content','{}'::jsonb)));`)
+  if (process.env.TUTOR_E2E_BREAK_CAST_INK === '1') {
+    await context.addInitScript(() => {
+      const send = BroadcastChannel.prototype.postMessage
+      BroadcastChannel.prototype.postMessage = function (value: unknown) {
+        if (value && typeof value === 'object' && 'type' in value && value.type === 'ink') return
+        return send.call(this, value)
+      }
+    })
+  }
   const blocked: string[] = []
   await context.route('**/*', (route) => {
     const url = new URL(route.request().url())
@@ -74,7 +84,10 @@ test('DEV-598: an in-person cast shows an uploaded Lesson image and question ink
     await expect(page.getByRole('alert').filter({ hasText: 'Cast unavailable' })).toBeVisible()
     const reselect = page.waitForResponse((response) => response.url().endsWith('/cast/present') && response.request().method() === 'POST')
     await page.getByRole('button', { name: 'Retry cast' }).click()
-    await reselect
+    expect((await reselect).status()).toBe(409)
+    await expect(display.getByRole('status')).toContainText('unavailable', { timeout: 15_000, ignoreCase: true })
+    await expect(canvas).toHaveCount(0)
+    await expect(page.getByRole('alert').filter({ hasText: 'Cast unavailable' })).toBeVisible()
     const questionResponse = display.waitForResponse(async (response) => response.url().includes('/cast/source?') && response.status() === 200 && (await response.json()).sourceKind === 'question')
     await page.getByRole('button', { name: 'Present question' }).click()
     const question = await questionResponse
