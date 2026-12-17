@@ -281,6 +281,20 @@ BEGIN
     IF trainer_key = 'calculator_maths' AND item.content ? 'question' THEN stem := public.ucat_live_cast_rich_document(item.content->'question'); END IF;
   ELSIF trainer_key = 'numpad_speed' THEN
     prompt := item.content->>'label';
+    IF prompt IS NULL OR btrim(prompt) = '' THEN
+      IF jsonb_typeof(item.content->'button_sequence') IS DISTINCT FROM 'array' THEN
+        RAISE EXCEPTION 'Trainer item unavailable' USING ERRCODE = 'PT409';
+      END IF;
+      IF jsonb_array_length(item.content->'button_sequence') = 0 OR EXISTS (
+        SELECT 1 FROM jsonb_array_elements(item.content->'button_sequence') AS key(value)
+        WHERE jsonb_typeof(key.value) IS DISTINCT FROM 'string'
+          OR key.value #>> '{}' NOT IN ('0','1','2','3','4','5','6','7','8','9','.','+','-','×','÷','M+','M-','MR','MC','MRC','√','%','±','C','CE','←')
+      ) THEN
+        RAISE EXCEPTION 'Trainer item unavailable' USING ERRCODE = 'PT409';
+      END IF;
+      SELECT string_agg(key.value #>> '{}', ' ' ORDER BY key.ordinality) INTO prompt
+      FROM jsonb_array_elements(item.content->'button_sequence') WITH ORDINALITY AS key(value, ordinality);
+    END IF;
   ELSE RAISE EXCEPTION 'Trainer item unavailable' USING ERRCODE = 'PT409';
   END IF;
   IF (prompt IS NULL OR prompt = '') AND stem IS NULL THEN RAISE EXCEPTION 'Trainer item unavailable' USING ERRCODE = 'PT409'; END IF;
