@@ -58024,6 +58024,10 @@ export type Database = {
         }
         Returns: Json
       }
+      ucat_live_session_schedule: {
+        Args: { p_actor_user_id: string; p_session_id: string }
+        Returns: Json
+      }
       ucat_live_session_trainer_preview: {
         Args: {
           p_actor_user_id: string
@@ -58610,6 +58614,19 @@ export type Database = {
           p_student_id: string
         }
         Returns: Json
+      }
+      ucat_live_update_session_schedule: {
+        Args: {
+          p_actor_user_id: string
+          p_duration_minutes: number
+          p_expected_end_at: string
+          p_expected_name: string
+          p_expected_start_at: string
+          p_name: string
+          p_session_id: string
+          p_start_at: string
+        }
+        Returns: undefined
       }
       ucat_live_waiting_roster: {
         Args: { p_actor_user_id: string; p_session_id: string }
