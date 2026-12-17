@@ -5,7 +5,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@altitutor/ui'
 import { TutorStudentDetails } from './TutorStudentDetails'
 import { UcatRichContentBlock } from '@/features/ucat/question-engine-preview/UcatRichContentBlock'
-import { useLiveSessionReview } from '../hooks/useLiveTeaching'
+import { useLiveBlocks, useLiveSessionReview } from '../hooks/useLiveTeaching'
 
 type ReviewQuestion = {
   position: number
@@ -24,7 +24,7 @@ function Content({ value }: { value: unknown }) {
 
 export function SetReview({ sessionId, blockId, moduleBlockId, studentId, current = false, kind = 'set' }: { sessionId: string; blockId: string; moduleBlockId?: string; studentId: string; current?: boolean; kind?: 'set' | 'questions' | 'mock' }) {
   const [open, setOpen] = useState(false)
-  const action = moduleBlockId ? 'module-questions-review' : current ? (kind === 'mock' ? 'current-mock-review' : kind === 'questions' ? 'current-questions-review' : 'current-set-review') : kind === 'mock' ? 'mock-review' : kind === 'questions' ? 'questions-review' : 'set-review'
+  const action = moduleBlockId ? (current ? 'current-module-questions-review' : 'module-questions-review') : current ? (kind === 'mock' ? 'current-mock-review' : kind === 'questions' ? 'current-questions-review' : 'current-set-review') : kind === 'mock' ? 'mock-review' : kind === 'questions' ? 'questions-review' : 'set-review'
   const attempt = useQuery({
     queryKey: ['ucat', 'live-session', sessionId, action, studentId, blockId, moduleBlockId], enabled: open,
     refetchInterval: current && open ? 5000 : false,
@@ -50,6 +50,12 @@ export function SetReview({ sessionId, blockId, moduleBlockId, studentId, curren
   </details>
 }
 
+export function NestedTrainerReview({ score, itemsCompleted, completed }: { score: number | null; itemsCompleted?: number | null; completed: boolean | null }) {
+  return <details className="mt-3"><summary className="cursor-pointer font-medium">Review trainer attempt</summary>
+    <div className="space-y-1 pt-3"><p>Score: {score ?? 'Unavailable'}</p><p>Items completed: {itemsCompleted ?? 'Unavailable'}</p><p>{completed === null ? 'Unavailable' : completed ? 'Completed' : 'Partial'}</p></div>
+  </details>
+}
+
 export function TrainerReview({ sessionId, blockId, studentId, current = false }: { sessionId: string; blockId: string; studentId: string; current?: boolean }) {
   const [open, setOpen] = useState(false)
   const attempt = useQuery({
@@ -68,15 +74,16 @@ export function TrainerReview({ sessionId, blockId, studentId, current = false }
   </details>
 }
 
-export function TutorSessionReview({ sessionId }: { sessionId: string }) {
+export function TutorSessionReview({ sessionId, blockTitles = [] }: { sessionId: string; blockTitles?: { id: string; title: string }[] }) {
   const [open, setOpen] = useState(false)
   const [student, setStudent] = useState<{ id: string; name: string } | null>(null)
   const review = useLiveSessionReview(sessionId, open)
+  const blocks = useLiveBlocks(sessionId)
   return <section className="space-y-4"><h2 className="text-lg font-semibold">Session review</h2><p>The session has ended.</p>
     <Button type="button" onClick={() => setOpen(true)}>Review student work</Button>
     <Dialog open={open} onOpenChange={setOpen}><DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl"><DialogHeader><DialogTitle>Session review</DialogTitle><DialogDescription>Review recorded and unstarted student work.</DialogDescription></DialogHeader>
-      {review.isPending ? <p role="status">Loading student work…</p> : review.isError ? <p role="alert">Could not load session review.</p> : review.data.length === 0 ? <p>No students started work in this session.</p> : <ul className="space-y-2">{review.data.map((item) => <li key={`${item.student_id}-${item.block_id}-${item.module_block_id ?? ''}`} className="rounded-lg border p-4"><span className="font-semibold">{item.student_first_name} {item.student_last_name}</span> · Block {item.position + 1}: {item.label} · {item.completed === null ? 'No recorded work' : item.completed ? 'Complete' : 'Partial'}{item.score === null ? '' : ` · ${item.score}${item.total === null ? '' : ` / ${item.total}`} points`}{item.completed !== null && (item.resource_kind === 'set' || item.resource_kind === 'question' || item.resource_kind === 'stem' || item.resource_kind === 'mock') ? <SetReview sessionId={sessionId} blockId={item.block_id} moduleBlockId={item.module_block_id} studentId={item.student_id} kind={item.resource_kind === 'mock' ? 'mock' : item.resource_kind === 'set' ? 'set' : 'questions'} /> : item.completed !== null && item.resource_kind === 'skill-trainer' && item.module_block_id ? <p>Items completed: {item.items_completed ?? 0}</p> : item.completed !== null && item.resource_kind === 'skill-trainer' ? <TrainerReview sessionId={sessionId} blockId={item.block_id} studentId={item.student_id} /> : null}<div className="mt-3"><Button type="button" variant="outline" onClick={() => setStudent({ id: item.student_id, name: `${item.student_first_name} ${item.student_last_name}` })}>Student details</Button></div></li>)}</ul>}
+      {review.isPending || blocks.isPending ? <p role="status">Loading student work…</p> : review.isError || blocks.isError ? <p role="alert">Could not load session review.</p> : blocks.data.length === 0 ? <p>No blocks in this session.</p> : <div className="space-y-4">{[...blocks.data].sort((a, b) => a.position - b.position).map((block) => <section key={block.id} aria-label={`Block ${block.position + 1}`}><h3 className="font-semibold">Block {block.position + 1}: {blockTitles.find((item) => item.id === block.id)?.title ?? `${block.resource_kind} resource`} · {block.visited_at ? 'Visited' : 'Unvisited'}</h3>{review.data.some((item) => item.block_id === block.id) ? <ul className="space-y-2">{review.data.filter((item) => item.block_id === block.id).map((item) => <li key={`${item.student_id}-${item.block_id}-${item.module_block_id ?? ''}`} className="rounded-lg border p-4"><span className="font-semibold">{item.student_first_name} {item.student_last_name}</span> · Block {item.position + 1}: {item.label} · {item.completed === null ? 'No recorded work' : item.completed ? 'Complete' : 'Partial'}{item.score === null ? '' : ` · ${item.score}${item.total === null ? '' : ` / ${item.total}`} points`}{item.completed !== null && (item.resource_kind === 'set' || item.resource_kind === 'question' || item.resource_kind === 'stem' || item.resource_kind === 'mock') ? <SetReview sessionId={sessionId} blockId={item.block_id} moduleBlockId={item.module_block_id} studentId={item.student_id} kind={item.resource_kind === 'mock' ? 'mock' : item.resource_kind === 'set' ? 'set' : 'questions'} /> : item.completed !== null && item.resource_kind === 'skill-trainer' && item.module_block_id ? <NestedTrainerReview score={item.score} itemsCompleted={item.items_completed} completed={item.completed} /> : item.completed !== null && item.resource_kind === 'skill-trainer' ? <TrainerReview sessionId={sessionId} blockId={item.block_id} studentId={item.student_id} /> : null}<div className="mt-3"><Button type="button" variant="outline" onClick={() => setStudent({ id: item.student_id, name: `${item.student_first_name} ${item.student_last_name}` })}>Student details</Button></div></li>)}</ul> : <p>No recorded student work.</p>}</section>)}</div>}
     </DialogContent></Dialog>
-    <TutorStudentDetails sessionId={sessionId} student={student} onClose={() => setStudent(null)}><ul className="space-y-2">{review.data?.filter((item) => item.student_id === student?.id).map((item) => <li key={`${item.block_id}-${item.module_block_id ?? ''}`} className="rounded-lg border p-4">Block {item.position + 1}: {item.label} · {item.completed === null ? 'No recorded work' : item.completed ? 'Complete' : 'Partial'}{item.score === null ? '' : ` · ${item.score}${item.total === null ? '' : ` / ${item.total}`} points`}{item.completed !== null && (item.resource_kind === 'set' || item.resource_kind === 'question' || item.resource_kind === 'stem' || item.resource_kind === 'mock') && student ? <SetReview sessionId={sessionId} blockId={item.block_id} moduleBlockId={item.module_block_id} studentId={student.id} kind={item.resource_kind === 'mock' ? 'mock' : item.resource_kind === 'set' ? 'set' : 'questions'} /> : item.completed !== null && item.resource_kind === 'skill-trainer' && item.module_block_id ? <p>Items completed: {item.items_completed ?? 0}</p> : item.completed !== null && item.resource_kind === 'skill-trainer' && student ? <TrainerReview sessionId={sessionId} blockId={item.block_id} studentId={student.id} /> : null}</li>)}</ul></TutorStudentDetails>
+    <TutorStudentDetails sessionId={sessionId} student={student} onClose={() => setStudent(null)}><ul className="space-y-2">{review.data?.filter((item) => item.student_id === student?.id).map((item) => <li key={`${item.block_id}-${item.module_block_id ?? ''}`} className="rounded-lg border p-4">Block {item.position + 1}: {item.label} · {item.completed === null ? 'No recorded work' : item.completed ? 'Complete' : 'Partial'}{item.score === null ? '' : ` · ${item.score}${item.total === null ? '' : ` / ${item.total}`} points`}{item.completed !== null && (item.resource_kind === 'set' || item.resource_kind === 'question' || item.resource_kind === 'stem' || item.resource_kind === 'mock') && student ? <SetReview sessionId={sessionId} blockId={item.block_id} moduleBlockId={item.module_block_id} studentId={student.id} kind={item.resource_kind === 'mock' ? 'mock' : item.resource_kind === 'set' ? 'set' : 'questions'} /> : item.completed !== null && item.resource_kind === 'skill-trainer' && item.module_block_id ? <NestedTrainerReview score={item.score} itemsCompleted={item.items_completed} completed={item.completed} /> : item.completed !== null && item.resource_kind === 'skill-trainer' && student ? <TrainerReview sessionId={sessionId} blockId={item.block_id} studentId={student.id} /> : null}</li>)}</ul></TutorStudentDetails>
   </section>
 }

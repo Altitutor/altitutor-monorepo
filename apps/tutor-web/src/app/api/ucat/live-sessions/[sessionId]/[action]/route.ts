@@ -88,7 +88,7 @@ type AttemptReviewClient = {
 }
 
 type ModuleQuestionReviewClient = {
-  rpc: (name: 'ucat_live_tutor_module_questions_review', args: { p_actor_user_id: string; p_session_id: string; p_block_id: string; p_module_block_id: string; p_student_id: string }) => Promise<{ data: unknown; error: { code?: string } | null }>
+  rpc: (name: 'ucat_live_tutor_module_questions_review' | 'ucat_live_tutor_current_module_questions', args: { p_actor_user_id: string; p_session_id: string; p_block_id: string; p_module_block_id: string; p_student_id: string }) => Promise<{ data: unknown; error: { code?: string } | null }>
 }
 
 type ModulePreviewClient = {
@@ -141,7 +141,7 @@ export async function GET(
   if (!access.ok) return access.response
 
   const { sessionId, action } = await params
-  if (!sessionIdSchema.safeParse(sessionId).success || (action !== 'blocks' && action !== 'preparation' && action !== 'state' && action !== 'roster' && action !== 'catalog' && action !== 'trainer-preview' && action !== 'question-preview' && action !== 'module-preview' && action !== 'module-questions-review' && action !== 'mock-review' && action !== 'set-review' && action !== 'questions-review' && action !== 'current-questions-review' && action !== 'current-mock-review' && action !== 'current-set-review' && action !== 'trainer-review' && action !== 'student-progress' && action !== 'student-set-detail')) {
+  if (!sessionIdSchema.safeParse(sessionId).success || (action !== 'blocks' && action !== 'preparation' && action !== 'state' && action !== 'roster' && action !== 'catalog' && action !== 'trainer-preview' && action !== 'question-preview' && action !== 'module-preview' && action !== 'module-questions-review' && action !== 'current-module-questions-review' && action !== 'mock-review' && action !== 'set-review' && action !== 'questions-review' && action !== 'current-questions-review' && action !== 'current-mock-review' && action !== 'current-set-review' && action !== 'trainer-review' && action !== 'student-progress' && action !== 'student-set-detail')) {
     return NextResponse.json({ error: 'Invalid live session request' }, { status: 400 })
   }
 
@@ -167,13 +167,13 @@ export async function GET(
     if (error || !data) return NextResponse.json({ error: 'Could not load student progress' }, { status: 500 })
     return NextResponse.json(data, { headers: { 'Cache-Control': 'no-store' } })
   }
-  if (action === 'module-questions-review') {
+  if (action === 'module-questions-review' || action === 'current-module-questions-review') {
     const query = new URL(request.url).searchParams
     const block = sessionIdSchema.safeParse(query.get('blockId'))
     const moduleBlock = sessionIdSchema.safeParse(query.get('moduleBlockId'))
     const student = sessionIdSchema.safeParse(query.get('studentId'))
     if (!block.success || !moduleBlock.success || !student.success) return NextResponse.json({ error: 'Invalid attempt' }, { status: 400 })
-    const { data, error } = await (getServiceRoleClient() as unknown as ModuleQuestionReviewClient).rpc('ucat_live_tutor_module_questions_review', { p_actor_user_id: access.userId, p_session_id: sessionId, p_block_id: block.data, p_module_block_id: moduleBlock.data, p_student_id: student.data })
+    const { data, error } = await (getServiceRoleClient() as unknown as ModuleQuestionReviewClient).rpc(action === 'current-module-questions-review' ? 'ucat_live_tutor_current_module_questions' : 'ucat_live_tutor_module_questions_review', { p_actor_user_id: access.userId, p_session_id: sessionId, p_block_id: block.data, p_module_block_id: moduleBlock.data, p_student_id: student.data })
     if (error?.code === '42501') return NextResponse.json({ error: 'Not assigned to this UCAT session' }, { status: 403 })
     if (error?.code === 'PT409') return NextResponse.json({ error: 'Attempt unavailable' }, { status: 409 })
     if (error) return NextResponse.json({ error: 'Could not load the attempt' }, { status: 500 })

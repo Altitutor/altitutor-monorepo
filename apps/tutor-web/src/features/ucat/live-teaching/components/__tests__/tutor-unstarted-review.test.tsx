@@ -8,7 +8,7 @@ jest.mock('../../hooks/useLiveTeaching', () => ({ useLiveSessionReview: () => ({
   { student_id: '10000000-0000-0000-0000-000000000001', student_first_name: 'Alice', student_last_name: 'Williams', block_id: 'a5980000-0000-4000-8000-000000000007', position: 0, resource_kind: 'set', label: 'Decision making', completed: false, score: null, total: null },
   { student_id: '10000000-0000-0000-0000-000000000002', student_first_name: 'Bob', student_last_name: 'Taylor', block_id: 'a5980000-0000-4000-8000-000000000007', position: 0, resource_kind: 'set', label: 'Decision making', completed: null, score: null, total: null },
   { student_id: '10000000-0000-0000-0000-000000000001', student_first_name: 'Alice', student_last_name: 'Williams', block_id: 'a5980000-0000-4000-8000-000000000008', position: 1, resource_kind: 'question', label: 'Reading comprehension', completed: null, score: null, total: null },
-] }) }))
+] }), useLiveBlocks: () => ({ data: [{ id: 'a5980000-0000-4000-8000-000000000007', position: 0, visited_at: '2026-12-15T00:00:00Z' }, { id: 'a5980000-0000-4000-8000-000000000008', position: 1, visited_at: null }], isPending: false, isError: false }) }))
 jest.mock('@tanstack/react-query', () => ({ useQuery: () => ({ isPending: true, isError: false }) }))
 jest.mock('../TutorStudentProgress', () => ({ TutorStudentProgress: () => null }))
 

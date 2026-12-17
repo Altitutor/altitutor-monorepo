@@ -2,6 +2,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { LiveSessionRoom } from '../LiveSessionRoom'
+import type { LiveTrainerProgress } from '../../hooks/useLiveTeaching'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 const mockMove = jest.fn()
@@ -9,7 +10,7 @@ const mockRefetch = jest.fn()
 const mockFirst = 'a5980000-0000-4000-8000-000000000007'
 const mockSecond = 'a5980000-0000-4000-8000-000000000008'
 let mockRevision = 3
-const mockProgress = [{ block_id: mockFirst, student_id: '10000000-0000-0000-0000-000000000001', student_first_name: 'Alice', student_last_name: 'Williams', started: false, completed: false, item_position: null, item_count: 5, score: null, present: true }]
+const mockProgress: LiveTrainerProgress[] = [{ block_id: mockFirst, student_id: '10000000-0000-0000-0000-000000000001', student_first_name: 'Alice', student_last_name: 'Williams', started: false, completed: false, item_position: null, item_count: 5, answered_count: null, score: null, present: true }]
 jest.mock('next/navigation', () => ({ useRouter: () => ({ push: jest.fn() }) }))
 jest.mock('@altitutor/ui', () => {
   const mockFrame = ({ children }: { children: React.ReactNode }) => <div>{children}</div>
@@ -35,6 +36,19 @@ jest.mock('../../hooks/useLiveTeaching', () => ({
   useLiveBlocks: () => ({ data: [{ id: mockFirst, resource_kind: 'skill-trainer', resource_id: 'f4000000-0000-4000-8000-000000000001', visited_at: null }, { id: mockSecond, resource_kind: 'question', resource_id: 'b6fca339-3b3c-21de-c209-df157db4c55d', visited_at: null }] }),
   useLiveCommand: () => ({ mutate: jest.fn(), isPending: false }), useAppendLiveSession: () => ({}), useEndLiveSession: () => ({}), useMoveLiveSession: () => ({ mutate: mockMove }), useReorderLiveSession: () => ({}),
 }))
+
+it('DEV-598 shows answered visits and distinguishes an unknown legacy count', async () => {
+  const original = mockProgress[0]
+  mockProgress[0] = { ...original, started: true, item_position: 1, answered_count: 3 }
+  const container = document.createElement('div'); document.body.appendChild(container); const root = createRoot(container)
+  try {
+    await act(async () => { root.render(<LiveSessionRoom sessionId="50000000-0000-0000-0000-000000000005" />); await Promise.resolve() })
+    expect(container.querySelector('[aria-label="Student trainer progress"]')?.textContent).toContain('3 answered visits')
+    mockProgress[0] = { ...mockProgress[0], answered_count: null }
+    await act(async () => { root.render(<LiveSessionRoom sessionId="50000000-0000-0000-0000-000000000005" />); await Promise.resolve() })
+    expect(container.querySelector('[aria-label="Student trainer progress"]')?.textContent).toContain('Answered visits unavailable')
+  } finally { mockProgress[0] = original; await act(async () => root.unmount()); container.remove() }
+})
 
 it('DEV-598 warns before moving a present student off an unstarted trainer', async () => {
   mockRefetch.mockResolvedValue({ data: mockProgress, isError: false })

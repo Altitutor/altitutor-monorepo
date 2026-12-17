@@ -7,7 +7,7 @@ import trainerReview from './tutor-trainer-review.json'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 const mockReview = jest.fn()
-jest.mock('../../hooks/useLiveTeaching', () => ({ useLiveSessionReview: () => mockReview() }))
+jest.mock('../../hooks/useLiveTeaching', () => ({ useLiveSessionReview: () => mockReview(), useLiveBlocks: () => ({ data: [{ id: 'a5980000-0000-4000-8000-000000000007', position: 0, visited_at: '2026-12-15T00:00:00Z' }, { id: 'a5980000-0000-4000-8000-000000000008', position: 1, visited_at: null }], isPending: false, isError: false }) }))
 jest.mock('@tanstack/react-query', () => ({ useQuery: ({ enabled, queryKey }: { enabled: boolean; queryKey: string[] }) => enabled ? { data: queryKey.includes('trainer-review') ? trainerReview : partialReview, isPending: false, isError: false } : { data: undefined, isPending: true, isError: false } }))
 jest.mock('../TutorStudentProgress', () => ({ TutorStudentProgress: ({ studentId }: { studentId: string }) => <p>Overall progress for {studentId}</p> }))
 let container: HTMLDivElement
@@ -31,7 +31,7 @@ it('DEV-598 opens an ended session review in a dialog and closes it again', asyn
   await act(async () => button?.click())
   const dialog = document.querySelector('[role="dialog"]')
   expect(dialog?.textContent).toContain('Session review')
-  expect(dialog?.textContent).toContain('No students started work in this session.')
+  expect(dialog?.textContent).toContain('No recorded student work.')
   const close = dialog?.querySelector('button')
   expect(close).not.toBeNull()
   await act(async () => close?.click())

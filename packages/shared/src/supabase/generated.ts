@@ -27362,7 +27362,9 @@ export type Database = {
       }
       ucat_live_student_module_trainer_attempts: {
         Row: {
+          answered_visit_count: number | null
           block_id: string
+          current_visit_answered: boolean | null
           id: string
           module_block_id: string
           session_id: string
@@ -27371,7 +27373,9 @@ export type Database = {
           version: number
         }
         Insert: {
+          answered_visit_count?: number | null
           block_id: string
+          current_visit_answered?: boolean | null
           id?: string
           module_block_id: string
           session_id: string
@@ -27380,7 +27384,9 @@ export type Database = {
           version?: number
         }
         Update: {
+          answered_visit_count?: number | null
           block_id?: string
+          current_visit_answered?: boolean | null
           id?: string
           module_block_id?: string
           session_id?: string
@@ -28006,7 +28012,9 @@ export type Database = {
       }
       ucat_live_student_trainer_attempts: {
         Row: {
+          answered_visit_count: number | null
           block_id: string
+          current_visit_answered: boolean | null
           id: string
           session_id: string
           state: Json
@@ -28014,7 +28022,9 @@ export type Database = {
           version: number
         }
         Insert: {
+          answered_visit_count?: number | null
           block_id: string
+          current_visit_answered?: boolean | null
           id?: string
           session_id: string
           state: Json
@@ -28022,7 +28032,9 @@ export type Database = {
           version?: number
         }
         Update: {
+          answered_visit_count?: number | null
           block_id?: string
+          current_visit_answered?: boolean | null
           id?: string
           session_id?: string
           state?: Json
@@ -49513,6 +49525,7 @@ export type Database = {
           answered_count: number | null
           block_id: string | null
           completed: boolean | null
+          correct_count: number | null
           item_count: number | null
           item_position: number | null
           label: string | null
@@ -49680,6 +49693,24 @@ export type Database = {
         Relationships: []
       }
       vtutor_ucat_live_module_active_work: {
+        Row: {
+          block_id: string | null
+          completed: boolean | null
+          items_completed: number | null
+          label: string | null
+          module_block_id: string | null
+          position: number | null
+          resource_kind: string | null
+          score: number | null
+          session_id: string | null
+          student_first_name: string | null
+          student_id: string | null
+          student_last_name: string | null
+          total: number | null
+        }
+        Relationships: []
+      }
+      vtutor_ucat_live_module_recorded_work: {
         Row: {
           block_id: string | null
           completed: boolean | null
@@ -50044,6 +50075,7 @@ export type Database = {
       }
       vtutor_ucat_live_trainer_progress: {
         Row: {
+          answered_count: number | null
           block_id: string | null
           completed: boolean | null
           item_count: number | null
@@ -58650,6 +58682,15 @@ export type Database = {
         }
         Returns: Json
       }
+      ucat_live_student_module_questions_current_score_input: {
+        Args: {
+          p_actor_user_id: string
+          p_block_id: string
+          p_module_block_id: string
+          p_session_id: string
+        }
+        Returns: Json
+      }
       ucat_live_student_module_questions_feedback: {
         Args: {
           p_actor_user_id: string
@@ -58667,6 +58708,18 @@ export type Database = {
           p_session_id: string
         }
         Returns: Json
+      }
+      ucat_live_student_module_questions_record_current_score: {
+        Args: {
+          p_actor_user_id: string
+          p_block_id: string
+          p_correct_count: number
+          p_module_block_id: string
+          p_responses: Json
+          p_score: number
+          p_session_id: string
+        }
+        Returns: boolean
       }
       ucat_live_student_module_questions_review: {
         Args: {
@@ -58725,6 +58778,18 @@ export type Database = {
       ucat_live_student_module_trainer_save: {
         Args: {
           p_actor_user_id: string
+          p_block_id: string
+          p_expected_version: number
+          p_module_block_id: string
+          p_session_id: string
+          p_state: Json
+        }
+        Returns: Json
+      }
+      ucat_live_student_module_trainer_save_counted: {
+        Args: {
+          p_actor_user_id: string
+          p_answered: boolean
           p_block_id: string
           p_expected_version: number
           p_module_block_id: string
@@ -58947,6 +59012,17 @@ export type Database = {
         }
         Returns: Json
       }
+      ucat_live_student_trainer_save_counted: {
+        Args: {
+          p_actor_user_id: string
+          p_answered: boolean
+          p_block_id: string
+          p_expected_version: number
+          p_session_id: string
+          p_state: Json
+        }
+        Returns: Json
+      }
       ucat_live_student_trainer_start: {
         Args: {
           p_actor_user_id: string
@@ -58973,6 +59049,16 @@ export type Database = {
         Args: {
           p_actor_user_id: string
           p_block_id: string
+          p_session_id: string
+          p_student_id: string
+        }
+        Returns: Json
+      }
+      ucat_live_tutor_current_module_questions: {
+        Args: {
+          p_actor_user_id: string
+          p_block_id: string
+          p_module_block_id: string
           p_session_id: string
           p_student_id: string
         }

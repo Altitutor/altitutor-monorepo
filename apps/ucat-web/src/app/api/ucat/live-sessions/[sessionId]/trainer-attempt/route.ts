@@ -61,7 +61,15 @@ export async function POST(request: Request, { params }: { params: Promise<{ ses
   const next = expired ? expireLocalSkillTrainerSession(state) : body.data.command === "submit" ? submitLocalSkillTrainerAction(state, content.trainer.key, body.data.action, new Map(content.items.map((item) => [item.id, item])), { completeOnQueueEnd: false }) : state;
   const version = state.attempt.version;
   const updated = { ...next, attempt: { ...next.attempt, version: version + 1 } };
-  const saved = await admin.rpc(nested ? "ucat_live_student_module_trainer_save" : "ucat_live_student_trainer_save", { ...args, p_expected_version: version, p_state: updated });
+  const action = body.data.command === "submit" && !expired && !state.isCompleted && state.currentItem ? body.data.action : null;
+  const answered = action !== null && (
+    (content.trainer.key === "find_word" && action.type === "place_word") ||
+    (content.trainer.key === "find_concept" && action.type === "click_occurrence") ||
+    (content.trainer.key === "quick_syllogism" && action.type === "syllogism_answer") ||
+    ((content.trainer.key === "mental_maths" || content.trainer.key === "calculator_maths") && action.type === "numeric_answer") ||
+    (content.trainer.key === "numpad_speed" && action.type === "numpad_sequence" && action.sequence.length > 0)
+  );
+  const saved = await admin.rpc(nested ? "ucat_live_student_module_trainer_save_counted" : "ucat_live_student_trainer_save_counted", { ...args, p_expected_version: version, p_state: updated, p_answered: answered });
   if (saved.error) return NextResponse.json({ error: "Trainer attempt changed" }, { status: 409 });
   const savedState = saved.data as SkillTrainerAttemptState;
   if (!state.isCompleted && savedState.isCompleted) {

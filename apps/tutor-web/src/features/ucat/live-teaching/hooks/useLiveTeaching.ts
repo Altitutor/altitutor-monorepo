@@ -87,10 +87,10 @@ export function useLiveStudentWork(sessionId: string, enabled: boolean, endedOnl
     queryKey: ['ucat', 'live-session', sessionId, endedOnly ? 'review' : 'student-work'], enabled,
     refetchInterval: enabled && !endedOnly ? 5000 : false,
     queryFn: async () => {
-      const client = getSupabaseClient() as unknown as { from: (name: 'vtutor_ucat_live_session_review' | 'vtutor_ucat_live_student_work' | 'vtutor_ucat_live_module_student_work' | 'vtutor_ucat_live_module_active_work') => { select: (columns: string) => { eq: (column: string, value: string) => Promise<{ data: { student_id: string; student_first_name: string; student_last_name: string; block_id: string; module_block_id?: string; position: number; resource_kind: string; label: string; completed: boolean | null; score: number | null; total: number | null; items_completed?: number | null }[] | null; error: Error | null }> } } }
+      const client = getSupabaseClient() as unknown as { from: (name: 'vtutor_ucat_live_session_review' | 'vtutor_ucat_live_student_work' | 'vtutor_ucat_live_module_student_work' | 'vtutor_ucat_live_module_recorded_work') => { select: (columns: string) => { eq: (column: string, value: string) => Promise<{ data: { student_id: string; student_first_name: string; student_last_name: string; block_id: string; module_block_id?: string; position: number; resource_kind: string; label: string; completed: boolean | null; score: number | null; total: number | null; items_completed?: number | null }[] | null; error: Error | null }> } } }
       const { data, error } = await client.from(endedOnly ? 'vtutor_ucat_live_session_review' : 'vtutor_ucat_live_student_work').select('student_id,student_first_name,student_last_name,block_id,position,resource_kind,label,completed,score,total').eq('session_id', sessionId)
       if (error) throw error
-      const nested = await client.from(endedOnly ? 'vtutor_ucat_live_module_student_work' : 'vtutor_ucat_live_module_active_work').select('student_id,student_first_name,student_last_name,block_id,module_block_id,position,resource_kind,label,completed,score,total,items_completed').eq('session_id', sessionId)
+      const nested = await client.from(endedOnly ? 'vtutor_ucat_live_module_student_work' : 'vtutor_ucat_live_module_recorded_work').select('student_id,student_first_name,student_last_name,block_id,module_block_id,position,resource_kind,label,completed,score,total,items_completed').eq('session_id', sessionId)
       if (nested.error) throw nested.error
       return [...data ?? [], ...nested.data ?? []].sort((a, b) => a.position - b.position)
     },
@@ -106,8 +106,8 @@ export function useEndLiveSession(sessionId: string) {
   return useMutation({ retry: false, mutationFn: (revision: number) => liveTeachingApi.end(sessionId, revision), onSettled: () => { void client.invalidateQueries({ queryKey: liveKeys.state(sessionId) }); void client.invalidateQueries({ queryKey: ['ucat', 'live-session', 'states'] }) } })
 }
 
-export type LiveTrainerProgress = { block_id: string; student_id: string; student_first_name: string; student_last_name: string; present: boolean; started: boolean; completed: boolean; item_position: number | null; item_count: number | null; score: number | null }
-export type LiveLessonProgress = LiveTrainerProgress & { module_block_id: string; resource_kind: 'question' | 'skill-trainer'; label: string; answered_count: number | null }
+export type LiveTrainerProgress = { block_id: string; student_id: string; student_first_name: string; student_last_name: string; present: boolean; started: boolean; completed: boolean; item_position: number | null; item_count: number | null; answered_count: number | null; score: number | null }
+export type LiveLessonProgress = LiveTrainerProgress & { module_block_id: string; resource_kind: 'question' | 'skill-trainer'; label: string; correct_count: number | null }
 
 export function useLiveExerciseProgress(sessionId: string, kind: 'trainer' | 'lesson', enabled: boolean) {
   return useQuery({
