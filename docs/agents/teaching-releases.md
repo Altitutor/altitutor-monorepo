@@ -9,8 +9,8 @@ unsigned Simulator validation. A main merge does not submit Teaching to Apple.
 The owner is Matthew. Use existing Apple team `V2A5FZKMZ7`, bundle
 `com.altitutor.teaching`, and App Store Connect app `6829958017`.
 
-The `Teaching release` workflow is **manual only**. It must run its
-trusted workflow code from `main` or `develop` and build an exact source SHA.
+Manual `Teaching release` runs use trusted workflow code from `main` or
+`develop` and build an exact source SHA.
 Production uses `https://tutor.altitutor.com`; QA uses
 `https://tutor.development.altitutor.com`. Backend namespaces keep QA ink separate
 from production ink. A QA build is not a production release candidate.
@@ -79,6 +79,39 @@ dedicated API key, preserving other apps' signing dependencies.
 6. Inspect the source/backend/version/IPA-hash receipt and archive artifact. To
    upload, dispatch with upload enabled after confirming source/backend remain
    current. An archive-only run does not establish an uploaded build.
+
+## Automatic production internal TestFlight
+
+Production mobile delivery can dispatch Teaching using the Actions token after
+the exact current `main` SHA has a successful Supabase Deploy run, Tutor Web
+production deployment and production smoke check. The signing job rechecks the
+deployment and live Tutor API identity. It runs the native tests and exports with
+Xcode's TestFlight Internal Only option. After processing, the job verifies
+Apple reports an internal-only audience and confirms assignment of the exact build
+to the configured internal tester group. An already approved marketing version
+is recorded as skipped before signing. Increment the Teaching marketing version
+for the next build when Apple has closed the current train.
+
+Activation requires a one-time setup by the release owner:
+
+1. Create `teaching-production-testflight` with a custom deployment branch rule
+   for `main` only, administrator bypass disabled, and no required reviewers or
+   wait timer. The manual `teaching-release` environment continues to require
+   owner review for QA and public-release candidates.
+2. Provision the six environment-scoped signing entries listed above, using a
+   dedicated Apple API key for Teaching with the minimum required permissions.
+   Obtain approval for this credential destination before provisioning.
+3. Set `TEACHING_PRODUCTION_TESTFLIGHT_GROUP` in the new environment to the
+   exact name of the internal TestFlight group in App Store Connect. Confirm the
+   accounts that need this build are members.
+4. Once the workflow reaches `main` and production mobile delivery is enabled
+   with `MOBILE_RELEASE_V2=true`, set `TEACHING_AUTO_TESTFLIGHT=true`. Teaching
+   must be selected by the release plan. The **Mobile release → deliver**
+   recovery path checks the current successful deployment again. Review the first eligible run's sanitized
+   receipt for the exact build, internal-only audience and verified assignment.
+   Remove the variable or set it to `false` to return to the reviewed path.
+   Allow any in-flight upload to finish and reconcile its receipt before changing
+   modes for that source.
 
 ## Outcomes and recovery
 
