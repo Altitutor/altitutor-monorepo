@@ -16570,7 +16570,9 @@ export type Database = {
           current_segment_ends_at: string | null
           discarded_at: string | null
           effective_pace_multiplier: number | null
-          effective_timing_mode: Database["public"]["Enums"]["ucat_question_set_timing_mode"]
+          effective_timing_mode:
+            | Database["public"]["Enums"]["ucat_question_set_timing_mode"]
+            | null
           engine_snapshot: Json | null
           expired_at: string | null
           id: string
@@ -16601,7 +16603,9 @@ export type Database = {
           current_segment_ends_at?: string | null
           discarded_at?: string | null
           effective_pace_multiplier?: number | null
-          effective_timing_mode: Database["public"]["Enums"]["ucat_question_set_timing_mode"]
+          effective_timing_mode?:
+            | Database["public"]["Enums"]["ucat_question_set_timing_mode"]
+            | null
           engine_snapshot?: Json | null
           expired_at?: string | null
           id?: string
@@ -16632,7 +16636,9 @@ export type Database = {
           current_segment_ends_at?: string | null
           discarded_at?: string | null
           effective_pace_multiplier?: number | null
-          effective_timing_mode?: Database["public"]["Enums"]["ucat_question_set_timing_mode"]
+          effective_timing_mode?:
+            | Database["public"]["Enums"]["ucat_question_set_timing_mode"]
+            | null
           engine_snapshot?: Json | null
           expired_at?: string | null
           id?: string
@@ -25416,6 +25422,74 @@ export type Database = {
           },
         ]
       }
+      ucat_live_authored_image_links: {
+        Row: {
+          file_id: string
+          source_id: string
+          source_kind: string
+        }
+        Insert: {
+          file_id: string
+          source_id: string
+          source_kind: string
+        }
+        Update: {
+          file_id?: string
+          source_id?: string
+          source_kind?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ucat_live_authored_image_links_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_authored_image_links_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_authored_image_links_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vmarketing_staff_profiles"
+            referencedColumns: ["profile_image_file_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_authored_image_links_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_published_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_authored_image_links_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_subject_images"
+            referencedColumns: ["file_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_authored_image_links_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_authored_image_links_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_subject_images"
+            referencedColumns: ["file_id"]
+          },
+        ]
+      }
       ucat_live_call_candidates: {
         Row: {
           cleanup_completed_at: string | null
@@ -25627,19 +25701,281 @@ export type Database = {
           },
         ]
       }
+      ucat_live_cast_generation_images: {
+        Row: {
+          assets: Json
+          generation: number
+          session_id: string
+        }
+        Insert: {
+          assets: Json
+          generation: number
+          session_id: string
+        }
+        Update: {
+          assets?: Json
+          generation?: number
+          session_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ucat_live_cast_generation_images_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: true
+            referencedRelation: "ucat_live_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_cast_generation_images_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: true
+            referencedRelation: "vtutor_ucat_live_session_state"
+            referencedColumns: ["session_id"]
+          },
+        ]
+      }
+      ucat_live_cast_lesson_file: {
+        Row: {
+          file_hash: string
+          file_id: string
+          generation: number
+          module_block_id: string
+          session_id: string
+        }
+        Insert: {
+          file_hash: string
+          file_id: string
+          generation: number
+          module_block_id: string
+          session_id: string
+        }
+        Update: {
+          file_hash?: string
+          file_id?: string
+          generation?: number
+          module_block_id?: string
+          session_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ucat_live_cast_lesson_file_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_cast_lesson_file_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_cast_lesson_file_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vmarketing_staff_profiles"
+            referencedColumns: ["profile_image_file_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_cast_lesson_file_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_published_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_cast_lesson_file_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_subject_images"
+            referencedColumns: ["file_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_cast_lesson_file_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_cast_lesson_file_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_subject_images"
+            referencedColumns: ["file_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_cast_lesson_file_module_block_id_fkey"
+            columns: ["module_block_id"]
+            isOneToOne: false
+            referencedRelation: "ucat_learning_module_blocks"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_cast_lesson_file_module_block_id_fkey"
+            columns: ["module_block_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_ucat_learning_module_blocks"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_cast_lesson_file_module_block_id_fkey"
+            columns: ["module_block_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_learning_module_blocks"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_cast_lesson_file_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: true
+            referencedRelation: "ucat_live_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_cast_lesson_file_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: true
+            referencedRelation: "vtutor_ucat_live_session_state"
+            referencedColumns: ["session_id"]
+          },
+        ]
+      }
+      ucat_live_cast_lesson_text: {
+        Row: {
+          content_hash: string
+          generation: number
+          module_block_id: string
+          session_id: string
+        }
+        Insert: {
+          content_hash: string
+          generation: number
+          module_block_id: string
+          session_id: string
+        }
+        Update: {
+          content_hash?: string
+          generation?: number
+          module_block_id?: string
+          session_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ucat_live_cast_lesson_text_module_block_id_fkey"
+            columns: ["module_block_id"]
+            isOneToOne: false
+            referencedRelation: "ucat_learning_module_blocks"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_cast_lesson_text_module_block_id_fkey"
+            columns: ["module_block_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_ucat_learning_module_blocks"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_cast_lesson_text_module_block_id_fkey"
+            columns: ["module_block_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_learning_module_blocks"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_cast_lesson_text_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: true
+            referencedRelation: "ucat_live_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_cast_lesson_text_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: true
+            referencedRelation: "vtutor_ucat_live_session_state"
+            referencedColumns: ["session_id"]
+          },
+        ]
+      }
+      ucat_live_cast_lesson_video: {
+        Row: {
+          content_hash: string
+          generation: number
+          module_block_id: string
+          session_id: string
+        }
+        Insert: {
+          content_hash: string
+          generation: number
+          module_block_id: string
+          session_id: string
+        }
+        Update: {
+          content_hash?: string
+          generation?: number
+          module_block_id?: string
+          session_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ucat_live_cast_lesson_video_module_block_id_fkey"
+            columns: ["module_block_id"]
+            isOneToOne: false
+            referencedRelation: "ucat_learning_module_blocks"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_cast_lesson_video_module_block_id_fkey"
+            columns: ["module_block_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_ucat_learning_module_blocks"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_cast_lesson_video_module_block_id_fkey"
+            columns: ["module_block_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_learning_module_blocks"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_cast_lesson_video_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: true
+            referencedRelation: "ucat_live_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_cast_lesson_video_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: true
+            referencedRelation: "vtutor_ucat_live_session_state"
+            referencedColumns: ["session_id"]
+          },
+        ]
+      }
       ucat_live_cast_question: {
         Row: {
           generation: number
+          module_block_id: string | null
+          option_ids: Json
           question_id: string
           session_id: string
         }
         Insert: {
           generation: number
+          module_block_id?: string | null
+          option_ids?: Json
           question_id: string
           session_id: string
         }
         Update: {
           generation?: number
+          module_block_id?: string | null
+          option_ids?: Json
           question_id?: string
           session_id?: string
         }
@@ -25709,6 +26045,230 @@ export type Database = {
             isOneToOne: true
             referencedRelation: "vtutor_ucat_live_session_state"
             referencedColumns: ["session_id"]
+          },
+        ]
+      }
+      ucat_live_cast_trainer_item: {
+        Row: {
+          content_hash: string
+          generation: number
+          module_block_id: string | null
+          option_ids: Json
+          session_id: string
+          source_stem_id: string | null
+          trainer_item_id: string
+        }
+        Insert: {
+          content_hash: string
+          generation: number
+          module_block_id?: string | null
+          option_ids: Json
+          session_id: string
+          source_stem_id?: string | null
+          trainer_item_id: string
+        }
+        Update: {
+          content_hash?: string
+          generation?: number
+          module_block_id?: string | null
+          option_ids?: Json
+          session_id?: string
+          source_stem_id?: string | null
+          trainer_item_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ucat_live_cast_trainer_item_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: true
+            referencedRelation: "ucat_live_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_cast_trainer_item_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: true
+            referencedRelation: "vtutor_ucat_live_session_state"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_cast_trainer_item_source_stem_id_fkey"
+            columns: ["source_stem_id"]
+            isOneToOne: false
+            referencedRelation: "question_stems"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_cast_trainer_item_source_stem_id_fkey"
+            columns: ["source_stem_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_ucat_accessible_question_stems"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_cast_trainer_item_source_stem_id_fkey"
+            columns: ["source_stem_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_ucat_practice_stem_index"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_cast_trainer_item_source_stem_id_fkey"
+            columns: ["source_stem_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_ucat_question_stem_delivery"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_cast_trainer_item_source_stem_id_fkey"
+            columns: ["source_stem_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_ucat_question_stem_detail"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_cast_trainer_item_source_stem_id_fkey"
+            columns: ["source_stem_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_ucat_question_stems"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_cast_trainer_item_source_stem_id_fkey"
+            columns: ["source_stem_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_question_catalog"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_cast_trainer_item_source_stem_id_fkey"
+            columns: ["source_stem_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_question_stem_detail"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_cast_trainer_item_source_stem_id_fkey"
+            columns: ["source_stem_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_question_stems"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_cast_trainer_item_trainer_item_id_fkey"
+            columns: ["trainer_item_id"]
+            isOneToOne: false
+            referencedRelation: "ucat_skill_trainer_items"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_cast_trainer_item_trainer_item_id_fkey"
+            columns: ["trainer_item_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_skill_trainer_items"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      ucat_live_image_upload_receipts: {
+        Row: {
+          claimed_source_id: string | null
+          draft_id: string
+          file_id: string
+          source_kind: string
+          uploader_id: string
+        }
+        Insert: {
+          claimed_source_id?: string | null
+          draft_id: string
+          file_id: string
+          source_kind: string
+          uploader_id: string
+        }
+        Update: {
+          claimed_source_id?: string | null
+          draft_id?: string
+          file_id?: string
+          source_kind?: string
+          uploader_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ucat_live_image_upload_receipts_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: true
+            referencedRelation: "files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_image_upload_receipts_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: true
+            referencedRelation: "vadmin_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_image_upload_receipts_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: true
+            referencedRelation: "vmarketing_staff_profiles"
+            referencedColumns: ["profile_image_file_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_image_upload_receipts_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_published_workspace_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_image_upload_receipts_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: true
+            referencedRelation: "vstudent_subject_images"
+            referencedColumns: ["file_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_image_upload_receipts_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: true
+            referencedRelation: "vtutor_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_image_upload_receipts_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: true
+            referencedRelation: "vtutor_subject_images"
+            referencedColumns: ["file_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_image_upload_receipts_uploader_id_fkey"
+            columns: ["uploader_id"]
+            isOneToOne: false
+            referencedRelation: "staff"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_image_upload_receipts_uploader_id_fkey"
+            columns: ["uploader_id"]
+            isOneToOne: false
+            referencedRelation: "vmarketing_staff_profiles"
+            referencedColumns: ["staff_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_image_upload_receipts_uploader_id_fkey"
+            columns: ["uploader_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_pay_tier_profile"
+            referencedColumns: ["staff_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_image_upload_receipts_uploader_id_fkey"
+            columns: ["uploader_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_profile"
+            referencedColumns: ["id"]
           },
         ]
       }
@@ -48826,6 +49386,24 @@ export type Database = {
         }
         Relationships: []
       }
+      vtutor_ucat_live_module_active_work: {
+        Row: {
+          block_id: string | null
+          completed: boolean | null
+          items_completed: number | null
+          label: string | null
+          module_block_id: string | null
+          position: number | null
+          resource_kind: string | null
+          score: number | null
+          session_id: string | null
+          student_first_name: string | null
+          student_id: string | null
+          student_last_name: string | null
+          total: number | null
+        }
+        Relationships: []
+      }
       vtutor_ucat_live_module_student_work: {
         Row: {
           block_id: string | null
@@ -56707,6 +57285,10 @@ export type Database = {
         Args: { p_blocks: Json; p_module_id: string }
         Returns: undefined
       }
+      tutor_ucat_replace_learning_module_blocks_with_live_images: {
+        Args: { p_blocks: Json; p_module_id: string }
+        Returns: undefined
+      }
       tutor_ucat_replace_sessions_resources: {
         Args: { p_assignments: Json }
         Returns: undefined
@@ -56879,6 +57461,17 @@ export type Database = {
           p_item_id: string
           p_skill_trainer_id: string
           p_source_question_stem_id?: string
+        }
+        Returns: string
+      }
+      tutor_ucat_upsert_skill_trainer_item_with_live_images: {
+        Args: {
+          p_content: Json
+          p_draft_id: string
+          p_is_active: boolean
+          p_item_id: string
+          p_skill_trainer_id: string
+          p_source_question_stem_id: string
         }
         Returns: string
       }
@@ -57063,6 +57656,10 @@ export type Database = {
         }
         Returns: undefined
       }
+      ucat_live_cast_authored_image_assets: {
+        Args: { p_document: Json; p_kind: string; p_source_id: string }
+        Returns: Json
+      }
       ucat_live_cast_begin: {
         Args: {
           p_actor_user_id: string
@@ -57072,7 +57669,116 @@ export type Database = {
         }
         Returns: number
       }
+      ucat_live_cast_lesson_file_asset: {
+        Args: {
+          p_actor_user_id: string
+          p_generation: number
+          p_session_id: string
+        }
+        Returns: Json
+      }
+      ucat_live_cast_lesson_file_begin: {
+        Args: {
+          p_actor_user_id: string
+          p_block_id: string
+          p_module_block_id: string
+          p_session_id: string
+        }
+        Returns: number
+      }
+      ucat_live_cast_lesson_text_begin: {
+        Args: {
+          p_actor_user_id: string
+          p_block_id: string
+          p_module_block_id: string
+          p_session_id: string
+        }
+        Returns: number
+      }
+      ucat_live_cast_lesson_video_begin: {
+        Args: {
+          p_actor_user_id: string
+          p_block_id: string
+          p_module_block_id: string
+          p_session_id: string
+        }
+        Returns: number
+      }
+      ucat_live_cast_module_begin: {
+        Args: {
+          p_actor_user_id: string
+          p_block_id: string
+          p_module_block_id: string
+          p_question_id: string
+          p_session_id: string
+        }
+        Returns: number
+      }
       ucat_live_cast_plain_text: { Args: { p_content: Json }; Returns: string }
+      ucat_live_cast_presented_question_or_trainer_source: {
+        Args: {
+          p_actor_user_id: string
+          p_generation: number
+          p_session_id: string
+        }
+        Returns: Json
+      }
+      ucat_live_cast_presented_question_source: {
+        Args: {
+          p_actor_user_id: string
+          p_generation: number
+          p_session_id: string
+        }
+        Returns: Json
+      }
+      ucat_live_cast_presented_source: {
+        Args: {
+          p_actor_user_id: string
+          p_generation: number
+          p_session_id: string
+        }
+        Returns: Json
+      }
+      ucat_live_cast_presented_source_before_new_image_links: {
+        Args: {
+          p_actor_user_id: string
+          p_generation: number
+          p_session_id: string
+        }
+        Returns: Json
+      }
+      ucat_live_cast_presented_source_before_trainer_images: {
+        Args: {
+          p_actor_user_id: string
+          p_generation: number
+          p_session_id: string
+        }
+        Returns: Json
+      }
+      ucat_live_cast_presented_source_without_lesson_file: {
+        Args: {
+          p_actor_user_id: string
+          p_generation: number
+          p_session_id: string
+        }
+        Returns: Json
+      }
+      ucat_live_cast_presented_source_without_lesson_video: {
+        Args: {
+          p_actor_user_id: string
+          p_generation: number
+          p_session_id: string
+        }
+        Returns: Json
+      }
+      ucat_live_cast_presented_source_without_question_revision: {
+        Args: {
+          p_actor_user_id: string
+          p_generation: number
+          p_session_id: string
+        }
+        Returns: Json
+      }
       ucat_live_cast_presenter_assets: {
         Args: {
           p_actor_user_id: string
@@ -57081,7 +57787,55 @@ export type Database = {
         }
         Returns: Json
       }
+      ucat_live_cast_presenter_assets_before_new_image_links: {
+        Args: {
+          p_actor_user_id: string
+          p_generation: number
+          p_session_id: string
+        }
+        Returns: Json
+      }
+      ucat_live_cast_presenter_assets_before_trainer_images: {
+        Args: {
+          p_actor_user_id: string
+          p_generation: number
+          p_session_id: string
+        }
+        Returns: Json
+      }
+      ucat_live_cast_presenter_assets_without_lesson_file: {
+        Args: {
+          p_actor_user_id: string
+          p_generation: number
+          p_session_id: string
+        }
+        Returns: Json
+      }
+      ucat_live_cast_presenter_assets_without_lesson_video: {
+        Args: {
+          p_actor_user_id: string
+          p_generation: number
+          p_session_id: string
+        }
+        Returns: Json
+      }
       ucat_live_cast_presenter_projection: {
+        Args: {
+          p_actor_user_id: string
+          p_generation: number
+          p_session_id: string
+        }
+        Returns: Json
+      }
+      ucat_live_cast_presenter_question_assets: {
+        Args: {
+          p_actor_user_id: string
+          p_generation: number
+          p_session_id: string
+        }
+        Returns: Json
+      }
+      ucat_live_cast_presenter_question_or_trainer_assets: {
         Args: {
           p_actor_user_id: string
           p_generation: number
@@ -57098,6 +57852,30 @@ export type Database = {
         Returns: Json
       }
       ucat_live_cast_rich_document: { Args: { p_node: Json }; Returns: Json }
+      ucat_live_cast_trainer_begin: {
+        Args: {
+          p_actor_user_id: string
+          p_block_id: string
+          p_item_id: string
+          p_module_block_id: string
+          p_session_id: string
+        }
+        Returns: number
+      }
+      ucat_live_cast_trainer_begin_before_new_image_links: {
+        Args: {
+          p_actor_user_id: string
+          p_block_id: string
+          p_item_id: string
+          p_module_block_id: string
+          p_session_id: string
+        }
+        Returns: number
+      }
+      ucat_live_cast_trainer_image_assets: {
+        Args: { p_document: Json; p_item_id: string }
+        Returns: Json
+      }
       ucat_live_create_online_session: {
         Args: {
           p_actor_user_id: string
@@ -57687,6 +58465,15 @@ export type Database = {
         Args: { p_actor_user_id: string; p_session_id: string }
         Returns: Json
       }
+      ucat_live_sync_authored_image_links: {
+        Args: {
+          p_document: Json
+          p_draft_id: string
+          p_kind: string
+          p_source_id: string
+        }
+        Returns: undefined
+      }
       ucat_live_tutor_current_questions: {
         Args: {
           p_actor_user_id: string
@@ -57930,6 +58717,15 @@ export type Database = {
       ucat_recompute_question_set_timing: {
         Args: { p_question_set_id: string }
         Returns: undefined
+      }
+      ucat_register_live_image_upload: {
+        Args: {
+          p_draft_id: string
+          p_file: Json
+          p_source_kind: string
+          p_staff_id: string
+        }
+        Returns: string
       }
       ucat_rich_text_has_content: { Args: { p_value: Json }; Returns: boolean }
       ucat_section_abbreviation: {
