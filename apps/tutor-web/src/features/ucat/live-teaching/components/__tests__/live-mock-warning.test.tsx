@@ -30,7 +30,7 @@ jest.mock('../TutorStudentDetails', () => ({ TutorStudentDetails: () => null }))
 jest.mock('../LiveResourcePicker', () => ({ LiveResourcePicker: () => null, ResourcePreview: () => null, useLiveResourceOptions: () => ({ options: [], loading: false }) }))
 jest.mock('../../hooks/useLiveTeaching', () => ({
   useLiveSessionState: () => ({ dataUpdatedAt: Date.now(), isFetchedAfterMount: true, data: { active_block_id: mockFirst, ended_at: null, revision: 3 }, isLoading: false, isError: false }),
-  useLiveWaitingRoster: () => ({ data: [] }), useLiveStudentSetProgress: () => ({ data: mockProgress, refetch: mockRefetch }), useLiveStudentWork: () => ({ data: [] }),
+  useLiveWaitingRoster: () => ({ data: [] }), useLiveStudentSetProgress: () => ({ data: mockProgress, refetch: mockRefetch }), useLiveStudentWork: () => ({ data: [] }), useLiveExerciseProgress: () => ({ data: [] }),
   useLiveBlocks: () => ({ data: [{ id: mockFirst, resource_kind: 'mock', resource_id: 'f4000000-0000-4000-8000-000000000001', visited_at: null }, { id: mockSecond, resource_kind: 'question', resource_id: 'b6fca339-3b3c-21de-c209-df157db4c55d', visited_at: null }] }),
   useLiveCommand: () => ({ mutate: jest.fn(), isPending: false }), useAppendLiveSession: () => ({}), useEndLiveSession: () => ({}), useMoveLiveSession: () => ({ mutate: mockMove }), useReorderLiveSession: () => ({}),
 }))

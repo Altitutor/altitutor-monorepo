@@ -106,6 +106,22 @@ export function useEndLiveSession(sessionId: string) {
   return useMutation({ retry: false, mutationFn: (revision: number) => liveTeachingApi.end(sessionId, revision), onSettled: () => { void client.invalidateQueries({ queryKey: liveKeys.state(sessionId) }); void client.invalidateQueries({ queryKey: ['ucat', 'live-session', 'states'] }) } })
 }
 
+export type LiveTrainerProgress = { block_id: string; student_id: string; student_first_name: string; student_last_name: string; present: boolean; started: boolean; completed: boolean; item_position: number | null; item_count: number | null; score: number | null }
+export type LiveLessonProgress = LiveTrainerProgress & { module_block_id: string; resource_kind: 'question' | 'skill-trainer'; label: string; answered_count: number | null }
+
+export function useLiveExerciseProgress(sessionId: string, kind: 'trainer' | 'lesson', enabled: boolean) {
+  return useQuery({
+    queryKey: ['ucat', 'live-session', sessionId, `${kind}-progress`], enabled, retry: false,
+    refetchInterval: enabled ? 5000 : false,
+    queryFn: async () => {
+      const client = getSupabaseClient() as unknown as { from: (name: 'vtutor_ucat_live_trainer_progress' | 'vtutor_ucat_live_lesson_progress') => { select: (columns: string) => { eq: (column: string, value: string) => Promise<{ data: LiveLessonProgress[] | null; error: Error | null }> } } }
+      const { data, error } = await client.from(kind === 'trainer' ? 'vtutor_ucat_live_trainer_progress' : 'vtutor_ucat_live_lesson_progress').select('*').eq('session_id', sessionId)
+      if (error) throw error
+      return data ?? []
+    },
+  })
+}
+
 export function useLiveStudentSetProgress(sessionId: string) {
   return useQuery({
     queryKey: ['ucat', 'live-session', sessionId, 'student-set-progress'],

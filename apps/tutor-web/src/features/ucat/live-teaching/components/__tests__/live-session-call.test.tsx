@@ -34,7 +34,7 @@ jest.mock('../TutorSessionReview', () => ({ TutorSessionReview: () => <div>Sessi
 jest.mock('../TutorStudentDetails', () => ({ TutorStudentDetails: ({ student, children }: { student: { name: string } | null; children: React.ReactNode }) => student ? <section aria-label="Student details">{student.name}{children}</section> : null }))
 jest.mock('../LiveResourcePicker', () => ({ LiveResourcePicker: () => null, ResourcePreview: () => null, useLiveResourceOptions: () => ({ options: [], loading: false }) }))
 jest.mock('../../hooks/useLiveTeaching', () => ({
-  useLiveSessionState: () => ({ dataUpdatedAt: mockStateUpdatedAt, isFetchedAfterMount: true, ...mockState() }), useLiveWaitingRoster: () => ({ data: [{ id: '10000000-0000-0000-0000-000000000001', name: 'Alice Williams', role: 'student', present: true }] }), useLiveStudentSetProgress: () => mockProgress(), useLiveStudentWork: () => mockWork(), useLiveSessionReview: () => ({ data: [] }), useLiveBlocks: () => mockBlocks(),
+  useLiveSessionState: () => ({ dataUpdatedAt: mockStateUpdatedAt, isFetchedAfterMount: true, ...mockState() }), useLiveWaitingRoster: () => ({ data: [{ id: '10000000-0000-0000-0000-000000000001', name: 'Alice Williams', role: 'student', present: true }] }), useLiveStudentSetProgress: () => mockProgress(), useLiveStudentWork: () => mockWork(), useLiveExerciseProgress: () => ({ data: [] }), useLiveSessionReview: () => ({ data: [] }), useLiveBlocks: () => mockBlocks(),
   useLiveCommand: () => ({ mutate: jest.fn(), mutateAsync: mockLeave, isPending: false }),
   useAppendLiveSession: () => ({}), useEndLiveSession: () => ({}), useMoveLiveSession: () => ({}), useReorderLiveSession: () => ({}),
 }))

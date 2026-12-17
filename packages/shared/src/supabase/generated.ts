@@ -15964,8 +15964,22 @@ export type Database = {
             foreignKeyName: "student_practice_sessions_live_block_id_fkey"
             columns: ["live_block_id"]
             isOneToOne: false
+            referencedRelation: "vtutor_ucat_live_lesson_progress"
+            referencedColumns: ["block_id"]
+          },
+          {
+            foreignKeyName: "student_practice_sessions_live_block_id_fkey"
+            columns: ["live_block_id"]
+            isOneToOne: false
             referencedRelation: "vtutor_ucat_live_session_blocks"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "student_practice_sessions_live_block_id_fkey"
+            columns: ["live_block_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_live_trainer_progress"
+            referencedColumns: ["block_id"]
           },
           {
             foreignKeyName: "student_practice_sessions_live_session_id_fkey"
@@ -16354,8 +16368,22 @@ export type Database = {
             foreignKeyName: "student_question_attempts_live_block_id_fkey"
             columns: ["live_block_id"]
             isOneToOne: false
+            referencedRelation: "vtutor_ucat_live_lesson_progress"
+            referencedColumns: ["block_id"]
+          },
+          {
+            foreignKeyName: "student_question_attempts_live_block_id_fkey"
+            columns: ["live_block_id"]
+            isOneToOne: false
             referencedRelation: "vtutor_ucat_live_session_blocks"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "student_question_attempts_live_block_id_fkey"
+            columns: ["live_block_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_live_trainer_progress"
+            referencedColumns: ["block_id"]
           },
           {
             foreignKeyName: "student_question_attempts_live_question_attempt_id_fkey"
@@ -16674,8 +16702,22 @@ export type Database = {
             foreignKeyName: "student_question_set_attempts_live_block_id_fkey"
             columns: ["live_block_id"]
             isOneToOne: false
+            referencedRelation: "vtutor_ucat_live_lesson_progress"
+            referencedColumns: ["block_id"]
+          },
+          {
+            foreignKeyName: "student_question_set_attempts_live_block_id_fkey"
+            columns: ["live_block_id"]
+            isOneToOne: false
             referencedRelation: "vtutor_ucat_live_session_blocks"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "student_question_set_attempts_live_block_id_fkey"
+            columns: ["live_block_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_live_trainer_progress"
+            referencedColumns: ["block_id"]
           },
           {
             foreignKeyName: "student_question_set_attempts_live_session_id_fkey"
@@ -17823,8 +17865,22 @@ export type Database = {
             foreignKeyName: "student_ucat_mock_attempts_live_block_id_fkey"
             columns: ["live_block_id"]
             isOneToOne: false
+            referencedRelation: "vtutor_ucat_live_lesson_progress"
+            referencedColumns: ["block_id"]
+          },
+          {
+            foreignKeyName: "student_ucat_mock_attempts_live_block_id_fkey"
+            columns: ["live_block_id"]
+            isOneToOne: false
             referencedRelation: "vtutor_ucat_live_session_blocks"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "student_ucat_mock_attempts_live_block_id_fkey"
+            columns: ["live_block_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_live_trainer_progress"
+            referencedColumns: ["block_id"]
           },
           {
             foreignKeyName: "student_ucat_mock_attempts_live_session_id_fkey"
@@ -26467,8 +26523,22 @@ export type Database = {
             foreignKeyName: "ucat_live_module_trainer_queues_block_id_fkey"
             columns: ["block_id"]
             isOneToOne: false
+            referencedRelation: "vtutor_ucat_live_lesson_progress"
+            referencedColumns: ["block_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_module_trainer_queues_block_id_fkey"
+            columns: ["block_id"]
+            isOneToOne: false
             referencedRelation: "vtutor_ucat_live_session_blocks"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_module_trainer_queues_block_id_fkey"
+            columns: ["block_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_live_trainer_progress"
+            referencedColumns: ["block_id"]
           },
           {
             foreignKeyName: "ucat_live_module_trainer_queues_trainer_id_fkey"
@@ -26946,8 +27016,22 @@ export type Database = {
             foreignKeyName: "ucat_live_sessions_active_block_fkey"
             columns: ["active_block_id"]
             isOneToOne: false
+            referencedRelation: "vtutor_ucat_live_lesson_progress"
+            referencedColumns: ["block_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_sessions_active_block_fkey"
+            columns: ["active_block_id"]
+            isOneToOne: false
             referencedRelation: "vtutor_ucat_live_session_blocks"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_sessions_active_block_fkey"
+            columns: ["active_block_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_live_trainer_progress"
+            referencedColumns: ["block_id"]
           },
           {
             foreignKeyName: "ucat_live_sessions_session_id_fkey"
@@ -27124,8 +27208,22 @@ export type Database = {
             foreignKeyName: "ucat_live_student_mock_attempts_block_id_fkey"
             columns: ["block_id"]
             isOneToOne: false
+            referencedRelation: "vtutor_ucat_live_lesson_progress"
+            referencedColumns: ["block_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_student_mock_attempts_block_id_fkey"
+            columns: ["block_id"]
+            isOneToOne: false
             referencedRelation: "vtutor_ucat_live_session_blocks"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_student_mock_attempts_block_id_fkey"
+            columns: ["block_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_live_trainer_progress"
+            referencedColumns: ["block_id"]
           },
           {
             foreignKeyName: "ucat_live_student_mock_attempts_current_question_id_fkey"
@@ -27638,8 +27736,22 @@ export type Database = {
             foreignKeyName: "ucat_live_student_question_attempts_block_id_fkey"
             columns: ["block_id"]
             isOneToOne: false
+            referencedRelation: "vtutor_ucat_live_lesson_progress"
+            referencedColumns: ["block_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_student_question_attempts_block_id_fkey"
+            columns: ["block_id"]
+            isOneToOne: false
             referencedRelation: "vtutor_ucat_live_session_blocks"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_student_question_attempts_block_id_fkey"
+            columns: ["block_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_live_trainer_progress"
+            referencedColumns: ["block_id"]
           },
           {
             foreignKeyName: "ucat_live_student_question_attempts_current_question_id_fkey"
@@ -27775,8 +27887,22 @@ export type Database = {
             foreignKeyName: "ucat_live_student_set_attempts_block_id_fkey"
             columns: ["block_id"]
             isOneToOne: false
+            referencedRelation: "vtutor_ucat_live_lesson_progress"
+            referencedColumns: ["block_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_student_set_attempts_block_id_fkey"
+            columns: ["block_id"]
+            isOneToOne: false
             referencedRelation: "vtutor_ucat_live_session_blocks"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_student_set_attempts_block_id_fkey"
+            columns: ["block_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_live_trainer_progress"
+            referencedColumns: ["block_id"]
           },
           {
             foreignKeyName: "ucat_live_student_set_attempts_current_question_id_fkey"
@@ -27915,8 +28041,22 @@ export type Database = {
             foreignKeyName: "ucat_live_student_trainer_attempts_block_id_fkey"
             columns: ["block_id"]
             isOneToOne: false
+            referencedRelation: "vtutor_ucat_live_lesson_progress"
+            referencedColumns: ["block_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_student_trainer_attempts_block_id_fkey"
+            columns: ["block_id"]
+            isOneToOne: false
             referencedRelation: "vtutor_ucat_live_session_blocks"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_student_trainer_attempts_block_id_fkey"
+            columns: ["block_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_live_trainer_progress"
+            referencedColumns: ["block_id"]
           },
           {
             foreignKeyName: "ucat_live_student_trainer_attempts_session_id_fkey"
@@ -49368,6 +49508,153 @@ export type Database = {
           },
         ]
       }
+      vtutor_ucat_live_lesson_progress: {
+        Row: {
+          answered_count: number | null
+          block_id: string | null
+          completed: boolean | null
+          item_count: number | null
+          item_position: number | null
+          label: string | null
+          module_block_id: string | null
+          present: boolean | null
+          resource_kind: string | null
+          score: number | null
+          session_id: string | null
+          started: boolean | null
+          student_first_name: string | null
+          student_id: string | null
+          student_last_name: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "sessions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vadmin_reconciliation_unlogged_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_operational_session_base"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_operational_session_detail"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_operational_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_session_base"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_session_detail"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_operational_session_detail"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_operational_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_session_detail"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "students"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sessions_students_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "vadmin_reconciliation_students_without_payment_method"
+            referencedColumns: ["student_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_profile"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sessions_students_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_students"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sessions_students_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_student_progress_summary"
+            referencedColumns: ["student_id"]
+          },
+        ]
+      }
       vtutor_ucat_live_lessons: {
         Row: {
           id: string | null
@@ -49609,8 +49896,22 @@ export type Database = {
             foreignKeyName: "ucat_live_sessions_active_block_fkey"
             columns: ["active_block_id"]
             isOneToOne: false
+            referencedRelation: "vtutor_ucat_live_lesson_progress"
+            referencedColumns: ["block_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_sessions_active_block_fkey"
+            columns: ["active_block_id"]
+            isOneToOne: false
             referencedRelation: "vtutor_ucat_live_session_blocks"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_sessions_active_block_fkey"
+            columns: ["active_block_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_live_trainer_progress"
+            referencedColumns: ["block_id"]
           },
           {
             foreignKeyName: "ucat_live_sessions_session_id_fkey"
@@ -49740,6 +50041,149 @@ export type Database = {
           total: number | null
         }
         Relationships: []
+      }
+      vtutor_ucat_live_trainer_progress: {
+        Row: {
+          block_id: string | null
+          completed: boolean | null
+          item_count: number | null
+          item_position: number | null
+          present: boolean | null
+          score: number | null
+          session_id: string | null
+          started: boolean | null
+          student_first_name: string | null
+          student_id: string | null
+          student_last_name: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "sessions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vadmin_reconciliation_unlogged_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_operational_session_base"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_operational_session_detail"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_operational_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_session_base"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_session_detail"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_operational_session_detail"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_operational_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_session_detail"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "students"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sessions_students_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "vadmin_reconciliation_students_without_payment_method"
+            referencedColumns: ["student_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_profile"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sessions_students_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_students"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sessions_students_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_student_progress_summary"
+            referencedColumns: ["student_id"]
+          },
+        ]
       }
       vtutor_ucat_mcp_audit_run_targets: {
         Row: {
