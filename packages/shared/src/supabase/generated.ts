@@ -57227,6 +57227,10 @@ export type Database = {
         Args: { p_actor_user_id: string; p_session_id: string }
         Returns: undefined
       }
+      ucat_live_student_block_labels: {
+        Args: { p_actor_user_id: string; p_session_id: string }
+        Returns: Json
+      }
       ucat_live_student_current_score_input: {
         Args: {
           p_actor_user_id: string
