@@ -16,7 +16,7 @@ const response = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("placement"), placements: z.record(id, z.enum(["yes", "no", "most", "least"])) }).strict(),
 ]);
 
-export function scoreLiveSet(markingSnapshot: unknown, savedResponses: unknown) {
+function evaluateLiveSet(markingSnapshot: unknown, savedResponses: unknown) {
   const snapshot = z.array(markingQuestion).min(1).parse(markingSnapshot);
   const responses = z.record(id, response).parse(savedResponses);
   const questions: ScoringQuestion[] = snapshot.map((question) => ({
@@ -33,6 +33,16 @@ export function scoreLiveSet(markingSnapshot: unknown, savedResponses: unknown) 
     throw new Error("Live set marking data does not match its questions");
   }
   const result = computeRawScore({ questions, responses: new Map<string, CandidateResponse>(Object.entries(responses)) });
+  return { questions, responses, result };
+}
+
+export function scoreLiveMarkedAnswers(markingSnapshot: unknown, savedResponses: unknown) {
+  const { responses, result } = evaluateLiveSet(markingSnapshot, savedResponses);
+  return Object.fromEntries([...result.reviews].filter(([id, review]) => id in responses && review.outcome !== "unanswered").map(([id, review]) => [id, review.outcome]));
+}
+
+export function scoreLiveSet(markingSnapshot: unknown, savedResponses: unknown) {
+  const { questions, result } = evaluateLiveSet(markingSnapshot, savedResponses);
   const section = resolveSingleUcatScoringSection(questions.map((question) => question.sectionName));
   const scaledScore = section && result.maximumRawScore > 0 ? estimateUcatSectionScore({ section, rawScore: result.totalRawScore, maxRawScore: result.maximumRawScore }).scaledScore : null;
   return { score: result.totalRawScore, total: result.maximumRawScore, correctCount: [...result.reviews.values()].filter((review) => review.outcome === "correct").length, scaledScore, scoringModelVersion: scaledScore === null ? null : UCAT_SCORING_MODEL.version, questionScores: Object.fromEntries(result.questionScores) };

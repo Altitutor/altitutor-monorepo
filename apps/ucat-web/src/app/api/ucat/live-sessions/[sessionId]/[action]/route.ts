@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
-import { scoreLiveSet } from "@/lib/ucat/live-sessions/score-live-set";
+import { scoreLiveMarkedAnswers, scoreLiveSet } from "@/lib/ucat/live-sessions/score-live-set";
 import { maybeGrantPracticeDayDiscount } from "@/lib/ucat/practice-day-discount";
 import { waitUntil } from "@vercel/functions";
 
@@ -13,7 +13,7 @@ const questionSchema = blockSchema.extend({ questionId: idSchema }).strict();
 const answerSchema = questionSchema.extend({ optionId: idSchema.nullable() }).strict();
 const placementSchema = blockSchema.extend({ questionId: idSchema, placements: z.record(idSchema, z.enum(["yes", "no", "most", "least"])) }).strict();
 const directResponseSchema = questionSchema.extend({ response: z.discriminatedUnion("kind", [z.object({ kind: z.literal("single_select"), selectedOptionId: idSchema.nullable() }).strict(), z.object({ kind: z.literal("placement"), placements: z.record(idSchema, z.enum(["yes", "no", "most", "least"])) }).strict()]) }).strict();
-type StudentRoomCommand = "ucat_live_student_block_labels" | "ucat_live_student_waiting_overview" | "ucat_live_student_mock_review" | "ucat_live_student_mock_marking" | "ucat_live_student_mock_record_score" | "ucat_live_student_mock_state" | "ucat_live_student_start_mock" | "ucat_live_student_mock_transition" | "ucat_live_student_mock_response" | "ucat_live_student_mock_content" | "ucat_live_student_module_review" | "ucat_live_student_module_questions_feedback" | "ucat_live_student_module_questions_review" | "ucat_live_student_module_question_state" | "ucat_live_student_module_start_questions" | "ucat_live_student_module_questions_content" | "ucat_live_student_module_save_question_response" | "ucat_live_student_module_move_direct_question" | "ucat_live_student_module_finish_questions" | "ucat_live_student_module_questions_marking" | "ucat_live_student_module_score_questions" | "ucat_live_student_module_trainer_content" | "ucat_live_student_module_content" | "ucat_live_student_questions_current_score_input" | "ucat_live_student_questions_record_current_score" | "ucat_live_student_questions_review" | "ucat_live_student_start_questions" | "ucat_live_student_questions_content" | "ucat_live_student_save_question_response" | "ucat_live_student_move_direct_question" | "ucat_live_student_finish_questions" | "ucat_live_student_questions_marking" | "ucat_live_student_score_questions" | "ucat_live_student_join" | "ucat_live_student_leave" | "ucat_live_student_state" | "ucat_live_student_start_set" | "ucat_live_student_set_content" | "ucat_live_student_save_single_choice" | "ucat_live_student_save_placement" | "ucat_live_student_move_question" | "ucat_live_student_finish_set" | "ucat_live_student_score_input" | "ucat_live_student_record_score" | "ucat_live_student_current_score_input" | "ucat_live_student_record_current_score" | "ucat_live_student_trainer_content" | "ucat_live_student_review" | "ucat_live_student_set_review";
+type StudentRoomCommand = "ucat_live_student_mock_current_marking" | "ucat_live_student_mock_record_current_marking" | "ucat_live_student_block_labels" | "ucat_live_student_waiting_overview" | "ucat_live_student_mock_review" | "ucat_live_student_mock_marking" | "ucat_live_student_mock_record_score" | "ucat_live_student_mock_state" | "ucat_live_student_start_mock" | "ucat_live_student_mock_transition" | "ucat_live_student_mock_response" | "ucat_live_student_mock_content" | "ucat_live_student_module_review" | "ucat_live_student_module_questions_feedback" | "ucat_live_student_module_questions_review" | "ucat_live_student_module_question_state" | "ucat_live_student_module_start_questions" | "ucat_live_student_module_questions_content" | "ucat_live_student_module_save_question_response" | "ucat_live_student_module_move_direct_question" | "ucat_live_student_module_finish_questions" | "ucat_live_student_module_questions_marking" | "ucat_live_student_module_score_questions" | "ucat_live_student_module_trainer_content" | "ucat_live_student_module_content" | "ucat_live_student_questions_current_score_input" | "ucat_live_student_questions_record_current_score" | "ucat_live_student_questions_review" | "ucat_live_student_start_questions" | "ucat_live_student_questions_content" | "ucat_live_student_save_question_response" | "ucat_live_student_move_direct_question" | "ucat_live_student_finish_questions" | "ucat_live_student_questions_marking" | "ucat_live_student_score_questions" | "ucat_live_student_join" | "ucat_live_student_leave" | "ucat_live_student_state" | "ucat_live_student_start_set" | "ucat_live_student_set_content" | "ucat_live_student_save_single_choice" | "ucat_live_student_save_placement" | "ucat_live_student_move_question" | "ucat_live_student_finish_set" | "ucat_live_student_score_input" | "ucat_live_student_record_score" | "ucat_live_student_current_score_input" | "ucat_live_student_record_current_score" | "ucat_live_student_trainer_content" | "ucat_live_student_review" | "ucat_live_student_set_review";
 type StudentRoomClient = {
   rpc: (name: StudentRoomCommand, args: Record<string, unknown>) => Promise<{ data: unknown; error: { code?: string; message?: string } | null }>;
 };
@@ -142,6 +142,20 @@ async function execute(request: Request, sessionId: string, action: string) {
       console.error("Could not score live mock:", error instanceof Error ? error.message : "unknown error");
       return NextResponse.json({ error: "Could not score live mock" }, { status: 500 });
     }
+  }
+  if (action === "mock-response" && args.p_response !== null) {
+    const admin = supabaseAdmin as unknown as StudentRoomClient;
+    const scoreArgs = { p_actor_user_id: user.id, p_session_id: sessionId, p_block_id: args.p_block_id };
+    try {
+      const input = await admin.rpc("ucat_live_student_mock_current_marking", scoreArgs);
+      const parsed = z.object({ marking_snapshot: z.array(z.object({ set_id: idSchema }).passthrough()), responses: z.record(idSchema, z.record(idSchema, z.unknown())) }).parse(input.data);
+      if (input.error) throw new Error("Live mock marking unavailable");
+      const setIds = new Set(parsed.marking_snapshot.map((question) => question.set_id));
+      if (Object.keys(parsed.responses).some((setId) => !setIds.has(setId))) throw new Error("Unexpected mock section");
+      const outcomes = Object.fromEntries([...setIds].map((setId) => [setId, scoreLiveMarkedAnswers(parsed.marking_snapshot.filter((question) => question.set_id === setId), parsed.responses[setId] ?? {})]));
+      const saved = await admin.rpc("ucat_live_student_mock_record_current_marking", { ...scoreArgs, p_responses: parsed.responses, p_outcomes: outcomes });
+      if (saved.error) throw new Error("Could not record live mock marking");
+    } catch { console.error("Could not update current live mock marking"); }
   }
   const pendingState = action === "state" ? z.object({ active_block_id: idSchema, current_attempt: z.object({ score_pending: z.literal(true), direct_questions: z.boolean().optional() }) }).safeParse(data) : null;
   if (action === "save-choice" || action === "save-placement" || action === "save-question-response" || pendingState?.success) {

@@ -113,10 +113,10 @@ export function useLiveStudentSetProgress(sessionId: string) {
     queryFn: async () => {
       const client = getSupabaseClient() as unknown as {
         from: (name: 'vtutor_ucat_live_student_set_progress') => {
-          select: (columns: string) => { eq: (column: string, value: string) => Promise<{ data: { block_id: string; student_id: string; student_first_name: string; student_last_name: string; present: boolean; started_at: string | null; completed_at: string | null; answered_count: number; question_count: number | null; question_position: number | null; score_points: number | null; correct_count: number | null; total_points: number | null }[] | null; error: Error | null }> }
+          select: (columns: string) => { eq: (column: string, value: string) => Promise<{ data: { block_id: string; student_id: string; student_first_name: string; student_last_name: string; present: boolean; started_at: string | null; completed_at: string | null; answered_count: number; question_count: number | null; question_position: number | null; score_points: number | null; correct_count: number | null; marked_count: number | null; total_points: number | null }[] | null; error: Error | null }> }
         }
       }
-      const { data, error } = await client.from('vtutor_ucat_live_student_set_progress').select('block_id,student_id,student_first_name,student_last_name,present,started_at,completed_at,answered_count,question_count,question_position,score_points,correct_count,total_points').eq('session_id', sessionId)
+      const { data, error } = await client.from('vtutor_ucat_live_student_set_progress').select('block_id,student_id,student_first_name,student_last_name,present,started_at,completed_at,answered_count,question_count,question_position,score_points,correct_count,marked_count,total_points').eq('session_id', sessionId)
       if (error) throw error
       return data ?? []
     },

@@ -9,6 +9,7 @@ import { useLiveSessionReview } from '../hooks/useLiveTeaching'
 
 type ReviewQuestion = {
   position: number
+  outcome?: 'correct' | 'incorrect' | 'partial' | null
   content: {
     stem: { stemText: unknown }
     question: { questionText: unknown; answerExplanation: unknown }
@@ -23,7 +24,7 @@ function Content({ value }: { value: unknown }) {
 
 export function SetReview({ sessionId, blockId, moduleBlockId, studentId, current = false, kind = 'set' }: { sessionId: string; blockId: string; moduleBlockId?: string; studentId: string; current?: boolean; kind?: 'set' | 'questions' | 'mock' }) {
   const [open, setOpen] = useState(false)
-  const action = moduleBlockId ? 'module-questions-review' : current ? (kind === 'questions' ? 'current-questions-review' : 'current-set-review') : kind === 'mock' ? 'mock-review' : kind === 'questions' ? 'questions-review' : 'set-review'
+  const action = moduleBlockId ? 'module-questions-review' : current ? (kind === 'mock' ? 'current-mock-review' : kind === 'questions' ? 'current-questions-review' : 'current-set-review') : kind === 'mock' ? 'mock-review' : kind === 'questions' ? 'questions-review' : 'set-review'
   const attempt = useQuery({
     queryKey: ['ucat', 'live-session', sessionId, action, studentId, blockId, moduleBlockId], enabled: open,
     refetchInterval: current && open ? 5000 : false,
@@ -36,8 +37,8 @@ export function SetReview({ sessionId, blockId, moduleBlockId, studentId, curren
   })
   return <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)} className="mt-3">
     <summary className="cursor-pointer font-medium">Review answers</summary>
-    {attempt.isPending ? <p role="status">Loading attempt…</p> : attempt.isError ? <p role="alert">{attempt.error.message}</p> : <ol className="space-y-4 pt-3">{attempt.data.questions.map(({ content, response, position }) => <li key={position} className="space-y-2 rounded-lg border p-4">
-      <h4 className="font-semibold">Question {position}</h4><Content value={content.stem.stemText} /><Content value={content.question.questionText} />
+    {attempt.isPending ? <p role="status">Loading attempt…</p> : attempt.isError ? <p role="alert">{attempt.error.message}</p> : current && kind === 'mock' && attempt.data.questions.length === 0 ? <p>No marked answers yet.</p> : <ol className="space-y-4 pt-3">{attempt.data.questions.map(({ content, response, position, outcome }) => <li key={position} className="space-y-2 rounded-lg border p-4">
+      <h4 className="font-semibold">Question {position}</h4>{outcome ? <p>Marked: {outcome === 'partial' ? 'Partially correct' : outcome === 'correct' ? 'Correct' : 'Incorrect'}</p> : current && kind === 'mock' ? <p>Not yet marked</p> : null}<Content value={content.stem.stemText} /><Content value={content.question.questionText} />
       <ul className="space-y-2">{content.answerOptions.map((option) => {
         const selected = response?.kind === 'single_select' && response.selectedOptionId === option.id
         const placement = response?.kind === 'placement' ? response.placements[option.id] : undefined
