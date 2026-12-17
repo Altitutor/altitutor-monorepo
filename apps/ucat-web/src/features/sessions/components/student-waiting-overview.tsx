@@ -13,9 +13,10 @@ const waitingOverviewSchema = z.object({
   students: z.array(z.object({ name: z.string(), joined: z.boolean() })),
 });
 
-export function StudentWaitingOverview({ sessionId }: { sessionId: string }) {
-  const overview = useQuery({
+export function useStudentSessionOverview(sessionId: string, enabled = true) {
+  return useQuery({
     queryKey: ["ucat", "live-session", sessionId, "waiting-overview"],
+    enabled,
     queryFn: async () => {
       const response = await fetch(`/api/ucat/live-sessions/${encodeURIComponent(sessionId)}/overview`, { cache: "no-store" });
       if (!response.ok) throw new Error("Could not load session details.");
@@ -26,6 +27,10 @@ export function StudentWaitingOverview({ sessionId }: { sessionId: string }) {
     refetchInterval: 5000,
     retry: false,
   });
+}
+
+export function StudentWaitingOverview({ sessionId }: { sessionId: string }) {
+  const overview = useStudentSessionOverview(sessionId);
   if (overview.isPending) return <p role="status">Loading session details…</p>;
   if (overview.isError) return <p role="alert">{overview.error.message}</p>;
   const { start_at: start, end_at: end, name, online, room, tutors, students } = overview.data;
