@@ -27046,6 +27046,8 @@ export type Database = {
         Row: {
           block_id: string
           completed_at: string | null
+          current_marked_outcomes: Json | null
+          current_marked_responses: Json | null
           current_question_id: string | null
           current_segment: number
           id: string
@@ -27067,6 +27069,8 @@ export type Database = {
         Insert: {
           block_id: string
           completed_at?: string | null
+          current_marked_outcomes?: Json | null
+          current_marked_responses?: Json | null
           current_question_id?: string | null
           current_segment?: number
           id?: string
@@ -27088,6 +27092,8 @@ export type Database = {
         Update: {
           block_id?: string
           completed_at?: string | null
+          current_marked_outcomes?: Json | null
+          current_marked_responses?: Json | null
           current_question_id?: string | null
           current_segment?: number
           id?: string
@@ -49705,6 +49711,7 @@ export type Database = {
           block_id: string | null
           completed_at: string | null
           correct_count: number | null
+          marked_count: number | null
           present: boolean | null
           question_count: number | null
           question_position: number | null
@@ -58056,6 +58063,14 @@ export type Database = {
         }
         Returns: Json
       }
+      ucat_live_student_mock_current_marking: {
+        Args: {
+          p_actor_user_id: string
+          p_block_id: string
+          p_session_id: string
+        }
+        Returns: Json
+      }
       ucat_live_student_mock_marking: {
         Args: {
           p_actor_user_id: string
@@ -58063,6 +58078,16 @@ export type Database = {
           p_session_id: string
         }
         Returns: Json
+      }
+      ucat_live_student_mock_record_current_marking: {
+        Args: {
+          p_actor_user_id: string
+          p_block_id: string
+          p_outcomes: Json
+          p_responses: Json
+          p_session_id: string
+        }
+        Returns: boolean
       }
       ucat_live_student_mock_record_score: {
         Args: {
@@ -58473,6 +58498,15 @@ export type Database = {
           p_source_id: string
         }
         Returns: undefined
+      }
+      ucat_live_tutor_current_mock: {
+        Args: {
+          p_actor_user_id: string
+          p_block_id: string
+          p_session_id: string
+          p_student_id: string
+        }
+        Returns: Json
       }
       ucat_live_tutor_current_questions: {
         Args: {
