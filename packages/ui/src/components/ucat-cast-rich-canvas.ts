@@ -1,4 +1,5 @@
 import type { Json } from "@altitutor/shared";
+import type { UcatCastInkRegion, UcatCastRegionBounds } from "./ucat-cast-ink";
 
 export type UcatCastRichProjection = {
   stem: string;
@@ -174,7 +175,7 @@ async function layoutTable(context: CanvasRenderingContext2D, value: Node, width
   } };
 }
 
-export async function drawUcatRichCast(canvas: HTMLCanvasElement, projection: UcatCastRichProjection, signal?: AbortSignal): Promise<void> {
+export async function drawUcatRichCast(canvas: HTMLCanvasElement, projection: UcatCastRichProjection, signal?: AbortSignal, regions?: { optionIds: readonly string[]; onLayout: (bounds: ReadonlyMap<UcatCastInkRegion, UcatCastRegionBounds>) => void }): Promise<void> {
   const context = canvas.getContext("2d");
   if (!context || canvas.width < 120 || canvas.height < 120) throw new Error("Cast canvas is unavailable");
   const textNode = (text: string): Node => ({ type: "paragraph", content: [{ type: "text", text }] });
@@ -193,9 +194,22 @@ export async function drawUcatRichCast(canvas: HTMLCanvasElement, projection: Uc
     } else parts.unshift(textNode(label));
     docs.push({ type: "doc", content: parts });
   }
-  const margin = 24, layout = await layoutBlocks(context, docs, canvas.width - margin * 2);
+  if (regions && (regions.optionIds.length !== projection.options.length || new Set(regions.optionIds).size !== regions.optionIds.length || regions.optionIds.some((id) => !id))) throw new Error("Cast regions are unavailable");
+  const margin = 24, width = canvas.width - margin * 2;
+  const layouts: Layout[] = [];
+  for (const doc of docs) layouts.push(await layoutBlocks(context, [doc], width));
   if (signal?.aborted) return;
-  const scale = Math.min(1, (canvas.height - margin * 2) / Math.max(layout.height, 1));
+  const height = layouts.reduce((total, layout) => total + layout.height, 0);
+  const scale = Math.min(1, (canvas.height - margin * 2) / Math.max(height, 1));
   context.fillStyle = "#ffffff"; context.fillRect(0, 0, canvas.width, canvas.height);
-  context.save(); context.translate(margin, margin); context.scale(scale, scale); layout.draw(context, 0, 0); context.restore();
+  context.save(); context.translate(margin, margin); context.scale(scale, scale);
+  const bounds = new Map<UcatCastInkRegion, UcatCastRegionBounds>();
+  let top = 0;
+  layouts.forEach((layout, index) => {
+    const region: UcatCastInkRegion = index === 0 ? "stem" : index === 1 ? "prompt" : `option:${regions?.optionIds[index - 2] ?? ""}`;
+    bounds.set(region, { x: margin, y: margin + top * scale, width: width * scale, height: layout.height * scale });
+    layout.draw(context, 0, top); top += layout.height;
+  });
+  context.restore();
+  regions?.onLayout(bounds);
 }

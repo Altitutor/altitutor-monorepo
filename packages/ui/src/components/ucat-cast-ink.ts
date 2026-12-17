@@ -1,0 +1,32 @@
+export type UcatCastSource = {
+  sessionId: string;
+  blockId: string;
+  revision: number;
+  generation: number;
+  questionId: string;
+};
+
+export type UcatCastInkRegion = "stem" | "prompt" | `option:${string}`;
+export type UcatCastInkPoint = { x: number; y: number };
+export type UcatCastInkStroke = {
+  source: UcatCastSource;
+  region: UcatCastInkRegion;
+  points: readonly UcatCastInkPoint[];
+};
+export type UcatCastRegionBounds = { x: number; y: number; width: number; height: number };
+
+export function ucatCastRegionPoint(point: UcatCastInkPoint, bounds: UcatCastRegionBounds): UcatCastInkPoint | null {
+  if (![point.x, point.y, bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite) || bounds.width <= 0 || bounds.height <= 0) return null;
+  const x = (point.x - bounds.x) / bounds.width;
+  const y = (point.y - bounds.y) / bounds.height;
+  if (x < 0 || x > 1 || y < 0 || y > 1) return null;
+  return { x, y };
+}
+
+export function projectUcatCastStroke(stroke: UcatCastInkStroke, source: UcatCastSource, regions: ReadonlyMap<UcatCastInkRegion, UcatCastRegionBounds>): UcatCastInkPoint[] | null {
+  if (stroke.source.sessionId !== source.sessionId || stroke.source.blockId !== source.blockId || stroke.source.revision !== source.revision || stroke.source.generation !== source.generation || stroke.source.questionId !== source.questionId) return null;
+  const bounds = regions.get(stroke.region);
+  if (!bounds || ![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite) || bounds.width <= 0 || bounds.height <= 0 || !stroke.points.length) return null;
+  if (stroke.points.some((point) => !Number.isFinite(point.x) || !Number.isFinite(point.y) || point.x < 0 || point.x > 1 || point.y < 0 || point.y > 1)) return null;
+  return stroke.points.map((point) => ({ x: bounds.x + point.x * bounds.width, y: bounds.y + point.y * bounds.height }));
+}
