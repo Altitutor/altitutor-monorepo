@@ -5,7 +5,7 @@ const source: UcatCastSource = {
   blockId: 'a5980000-0000-4000-8000-000000000034',
   revision: 2,
   generation: 3,
-  questionId: 'b6fca339-3b3c-21de-c209-df157db4c55d',
+  sourceKind: 'question', itemId: 'b6fca339-3b3c-21de-c209-df157db4c55d',
 }
 
 it('DEV-598 maps ink through the same content region rather than the window bounds', () => {
@@ -20,7 +20,8 @@ it('DEV-598 discards ink when the source or content region changes', () => {
   const stroke: UcatCastInkStroke = { source, region: 'stem', points: [{ x: 0.5, y: 0.25 }] }
   const bounds = new Map([['stem' as const, { x: 0, y: 0, width: 600, height: 400 }]])
   expect(projectUcatCastStroke(stroke, { ...source, generation: 4 }, bounds)).toBeNull()
-  expect(projectUcatCastStroke(stroke, { ...source, questionId: 'a5980000-0000-4000-8000-000000000101' }, bounds)).toBeNull()
+  expect(projectUcatCastStroke(stroke, { ...source, itemId: 'a5980000-0000-4000-8000-000000000101' }, bounds)).toBeNull()
+  expect(projectUcatCastStroke(stroke, { ...source, sourceKind: 'trainer' }, bounds)).toBeNull()
   expect(projectUcatCastStroke(stroke, source, new Map())).toBeNull()
   expect(ucatCastRegionPoint({ x: 99, y: 170 }, { x: 100, y: 120, width: 400, height: 200 })).toBeNull()
 })

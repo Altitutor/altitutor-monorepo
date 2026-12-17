@@ -3,7 +3,8 @@ export type UcatCastSource = {
   blockId: string;
   revision: number;
   generation: number;
-  questionId: string;
+  sourceKind: "question" | "trainer";
+  itemId: string;
 };
 
 export type UcatCastInkRegion = "stem" | "prompt" | `option:${string}`;
@@ -24,7 +25,7 @@ export function ucatCastRegionPoint(point: UcatCastInkPoint, bounds: UcatCastReg
 }
 
 export function projectUcatCastStroke(stroke: UcatCastInkStroke, source: UcatCastSource, regions: ReadonlyMap<UcatCastInkRegion, UcatCastRegionBounds>): UcatCastInkPoint[] | null {
-  if (stroke.source.sessionId !== source.sessionId || stroke.source.blockId !== source.blockId || stroke.source.revision !== source.revision || stroke.source.generation !== source.generation || stroke.source.questionId !== source.questionId) return null;
+  if (stroke.source.sessionId !== source.sessionId || stroke.source.blockId !== source.blockId || stroke.source.revision !== source.revision || stroke.source.generation !== source.generation || stroke.source.sourceKind !== source.sourceKind || stroke.source.itemId !== source.itemId) return null;
   const bounds = regions.get(stroke.region);
   if (!bounds || ![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite) || bounds.width <= 0 || bounds.height <= 0 || !stroke.points.length) return null;
   if (stroke.points.some((point) => !Number.isFinite(point.x) || !Number.isFinite(point.y) || point.x < 0 || point.x > 1 || point.y < 0 || point.y > 1)) return null;

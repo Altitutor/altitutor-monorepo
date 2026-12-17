@@ -18,7 +18,7 @@ it('DEV-598 maps a question stroke onto the rendered prompt and rejects a change
       const api = window as unknown as { renderer: { drawUcatRichCast: (canvas: HTMLCanvasElement, projection: object, signal: AbortSignal | undefined, regions: object) => Promise<void> }; ink: { ucatCastRegionPoint: (point: object, bounds: object) => object; projectUcatCastStroke: (stroke: object, source: object, regions: Map<string, object>) => { x: number; y: number }[] | null } }
       const canvas = document.querySelector('canvas')
       if (!canvas) throw new Error('Canvas missing')
-      const source = { sessionId: '50000000-0000-0000-0000-000000000005', blockId: 'a5980000-0000-4000-8000-000000000034', revision: 2, generation: 3, questionId: 'b6fca339-3b3c-21de-c209-df157db4c55d' }
+      const source = { sessionId: '50000000-0000-0000-0000-000000000005', blockId: 'a5980000-0000-4000-8000-000000000034', revision: 2, generation: 3, sourceKind: 'question', itemId: 'b6fca339-3b3c-21de-c209-df157db4c55d' }
       const projection = { stem: 'Every clinician has completed safety training.', prompt: 'Which conclusion follows?', options: ['Every clinician is trained.'], stemRich: null, promptRich: null, optionsRich: [null] }
       let regions = new Map<string, { x: number; y: number; width: number; height: number }>()
       await api.renderer.drawUcatRichCast(canvas, projection, undefined, { optionIds: ['a5980000-0000-4000-8000-000000000025'], onLayout: (value: typeof regions) => { regions = value } })
