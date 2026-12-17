@@ -19,6 +19,9 @@ type StudentRoomClient = {
 };
 
 type Context = { params: Promise<{ sessionId: string; action: string }> };
+function schedulePreparationRefresh(studentId: string) {
+  waitUntil(import("@/features/preparation/server/preparation-refresh-worker").then(({ processPendingPreparationRefreshes }) => processPendingPreparationRefreshes({ studentId, limit: 1 })));
+}
 async function execute(request: Request, sessionId: string, action: string) {
   if (!idSchema.safeParse(sessionId).success) return NextResponse.json({ error: "Invalid live session request" }, { status: 400 });
   const commands: Record<string, StudentRoomCommand> = {
@@ -132,6 +135,7 @@ async function execute(request: Request, sessionId: string, action: string) {
       });
       const recorded = await (supabaseAdmin as unknown as StudentRoomClient).rpc("ucat_live_student_mock_record_score", { ...args, p_sections: sections });
       if (recorded.error) throw new Error(recorded.error.message ?? "Could not record live mock score");
+      schedulePreparationRefresh(input.data.student_id);
       await maybeGrantPracticeDayDiscount(supabaseAdmin, input.data.student_id);
       return NextResponse.json({ result: recorded.data, sections }, { headers: { "Cache-Control": "private, no-store" } });
     } catch (error) {
@@ -165,7 +169,9 @@ async function execute(request: Request, sessionId: string, action: string) {
       const score = scoreLiveSet(input.data.marking_snapshot, input.data.responses);
       const recorded = await admin.rpc(nested ? "ucat_live_student_module_score_questions" : "ucat_live_student_score_questions", { ...args, p_score: score.score, p_total: score.total, p_question_scores: score.questionScores });
       if (recorded.error) return NextResponse.json({ error: "Could not record live question score" }, { status: 500 });
-      await maybeGrantPracticeDayDiscount(supabaseAdmin, idSchema.parse(input.data.student_id));
+      const studentId = idSchema.parse(input.data.student_id);
+      schedulePreparationRefresh(studentId);
+      await maybeGrantPracticeDayDiscount(supabaseAdmin, studentId);
       return NextResponse.json(recorded.data);
     } catch {
       return NextResponse.json({ error: "Could not score live questions" }, { status: 500 });
@@ -182,7 +188,7 @@ async function execute(request: Request, sessionId: string, action: string) {
       const recorded = await admin.rpc("ucat_live_student_record_score", { ...args, p_score: score.score, p_total: score.total, p_question_scores: score.questionScores, p_scaled_score: score.scaledScore, p_scoring_model_version: score.scoringModelVersion });
       if (recorded.error) return NextResponse.json({ error: "Could not record live score" }, { status: 500 });
       const studentId = idSchema.parse(input.data.student_id);
-      waitUntil(import("@/features/preparation/server/preparation-refresh-worker").then(({ processPendingPreparationRefreshes }) => processPendingPreparationRefreshes({ studentId, limit: 1 })));
+      schedulePreparationRefresh(studentId);
       await maybeGrantPracticeDayDiscount(supabaseAdmin, studentId);
       return NextResponse.json(recorded.data);
     } catch {
