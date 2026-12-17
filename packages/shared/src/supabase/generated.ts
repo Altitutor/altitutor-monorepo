@@ -57673,6 +57673,10 @@ export type Database = {
         }
         Returns: Json
       }
+      ucat_live_student_waiting_overview: {
+        Args: { p_actor_user_id: string; p_session_id: string }
+        Returns: Json
+      }
       ucat_live_tutor_current_questions: {
         Args: {
           p_actor_user_id: string
