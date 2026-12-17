@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+signup_label() {
+  case "$1" in
+    login) echo 'existing student' ;;
+    incomplete) echo 'incomplete signup' ;;
+    returning) echo 'returning signup' ;;
+    removed) echo 'removed student' ;;
+    *) return 1 ;;
+  esac
+}
+
+run_signup_phases() {
+  verify
+  sql setup
+  E2E_SIGNUP_BLOCK=$(sql block); export E2E_SIGNUP_BLOCK
+  browser login
+  check_state
+  sql incomplete
+  browser incomplete
+  check_state
+  sql incomplete-again
+  browser returning
+  check_state
+  sql remove
+  browser removed
+  verify
+}

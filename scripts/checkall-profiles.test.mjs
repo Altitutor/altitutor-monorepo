@@ -27,6 +27,7 @@ function harness(t, profile, extra = {}) {
     "process.exitCode=Number(process.env.PREFLIGHT_FAIL||0);",
   );
   writeFileSync(path.join(root, "scripts/verify-ucat-test-inventory.mjs"), "");
+  writeFileSync(path.join(root, "scripts/run-ucat-signup-phases.sh"), 'echo "owned signup journey" >> "$COMMAND_LOG"\n');
   const script = (name, body) =>
     writeFileSync(
       path.join(root, "bin", name),
@@ -35,7 +36,7 @@ function harness(t, profile, extra = {}) {
     );
   script(
     "node",
-    `if [ "\${1:-}" = --test ]; then exit 0; fi\nexec '${process.execPath}' "$@"`,
+    `if [ "\${1:-}" = --test ]; then case "$*" in *ucat-signup-phases.test.mjs*) echo 'signup safety' >> "$COMMAND_LOG"; exit "\${SIGNUP_SAFETY_FAIL:-0}";; esac; exit 0; fi\nexec '${process.execPath}' "$@"`,
   );
   mkdirSync(path.join(root, "node_modules/jest/bin"), { recursive: true });
   writeFileSync(
@@ -115,6 +116,14 @@ test("preflight failure prevents every expensive stage and records remaining sta
   );
 });
 
+test("DEV-598: a failed signup safety check prevents owned database startup", (t) => {
+  const { result, receipt, commands } = harness(t, "database", { SIGNUP_SAFETY_FAIL: "1" });
+  assert.notEqual(result.status, 0);
+  assert.equal(receipt.status, "failed");
+  assert.match(commands, /^signup safety$/mu);
+  assert.doesNotMatch(commands, /python3 scripts\/owned_database.py gate|owned signup journey/u);
+});
+
 test("check profile preserves ordinary unit tests and makes no full-gate claim", (t) => {
   const { result, receipt, commands } = harness(t, "check");
   assert.equal(result.status, 0, result.stderr);
@@ -131,6 +140,8 @@ test("full profile runs UCAT only with coverage and retains unique database suit
   const { result, receipt, commands } = harness(t, "full");
   assert.equal(result.status, 0, result.stderr);
   assert.equal(receipt.status, "complete");
+  assert.match(commands, /^owned signup journey$/mu);
+  assert.ok(commands.indexOf('signup safety') < commands.indexOf('python3 scripts/owned_database.py run'));
   assert.match(commands, /pnpm test --filter=!ucat-web/u);
   assert.match(commands, /pnpm --filter ucat-web test:coverage/u);
   for (const file of [
@@ -157,6 +168,8 @@ test("database subset has a separate complete receipt without pretending to run 
   assert.equal(result.status, 0, result.stderr);
   assert.equal(receipt.profile, "database");
   assert.equal(receipt.status, "complete");
+  assert.match(commands, /^owned signup journey$/mu);
+  assert.ok(commands.indexOf('signup safety') < commands.indexOf('python3 scripts/owned_database.py gate'));
   assert.match(commands, /^node ran owned Study Plan Jest$/mu);
   assert.doesNotMatch(commands, /pnpm lint|pnpm build/u);
 });

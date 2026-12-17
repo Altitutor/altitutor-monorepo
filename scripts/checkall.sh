@@ -116,6 +116,7 @@ fi
 # server lifetime. Only consumers of the same runtime share a lease.
 if [ "${ALTITUTOR_OWNED_DB_INNER:-}" != "1" ]; then
   section owned-startup
+  node --test scripts/ucat-signup-phases.test.mjs
   if [ "$profile" = "database" ]; then
     python3 scripts/owned_database.py gate
   else
@@ -164,6 +165,7 @@ if [ -z "${UCAT_E2E_BASE_URL:-}" ]; then
   ucat_e2e_port="$(node -e 'const net = require("node:net"); const server = net.createServer().listen(0, "127.0.0.1", () => { console.log(server.address().port); server.close(); });')"
   export UCAT_E2E_BASE_URL="http://localhost:${ucat_e2e_port}"
 fi
+bash scripts/run-ucat-signup-phases.sh
 # Always start this checkout's UCAT server. A different local web app may be
 # listening on the default port, which Playwright would otherwise reuse.
 CI=1 pnpm --filter ucat-web test:e2e:critical
