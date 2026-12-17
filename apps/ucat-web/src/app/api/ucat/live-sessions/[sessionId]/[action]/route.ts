@@ -5,6 +5,7 @@ import { supabaseAdmin } from "@/lib/supabase/admin";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { scoreLiveSet } from "@/lib/ucat/live-sessions/score-live-set";
 import { maybeGrantPracticeDayDiscount } from "@/lib/ucat/practice-day-discount";
+import { waitUntil } from "@vercel/functions";
 
 const idSchema = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
 const blockSchema = z.object({ blockId: idSchema }).strict();
@@ -180,7 +181,9 @@ async function execute(request: Request, sessionId: string, action: string) {
       const score = scoreLiveSet(input.data.marking_snapshot, input.data.responses);
       const recorded = await admin.rpc("ucat_live_student_record_score", { ...args, p_score: score.score, p_total: score.total, p_question_scores: score.questionScores, p_scaled_score: score.scaledScore, p_scoring_model_version: score.scoringModelVersion });
       if (recorded.error) return NextResponse.json({ error: "Could not record live score" }, { status: 500 });
-      await maybeGrantPracticeDayDiscount(supabaseAdmin, idSchema.parse(input.data.student_id));
+      const studentId = idSchema.parse(input.data.student_id);
+      waitUntil(import("@/features/preparation/server/preparation-refresh-worker").then(({ processPendingPreparationRefreshes }) => processPendingPreparationRefreshes({ studentId, limit: 1 })));
+      await maybeGrantPracticeDayDiscount(supabaseAdmin, studentId);
       return NextResponse.json(recorded.data);
     } catch {
       return NextResponse.json({ error: "Could not score live set" }, { status: 500 });
