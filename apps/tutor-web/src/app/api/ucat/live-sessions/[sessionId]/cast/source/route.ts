@@ -1,4 +1,4 @@
-import { isJwtIssuedInFutureError, isUnauthenticatedSessionError } from '@altitutor/shared'
+import { isJwtIssuedInFutureError, isUnauthenticatedSessionError, parseExternalVideoEmbed } from '@altitutor/shared'
 import type { Json } from '@altitutor/shared'
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
@@ -15,9 +15,9 @@ const projectionSchema = z.object({ stem: z.string(), prompt: z.string(), option
 type SourceRpcClient = { rpc: (name: 'ucat_live_cast_presented_source', args: { p_actor_user_id: string; p_session_id: string; p_generation: number }) => Promise<{ data: unknown; error: { code?: string } | null }> }
 const sourceSchema = z.object({
   sessionId: id, blockId: id, revision: z.number().int(), generation: z.number().int().positive(),
-  sourceKind: z.enum(['question', 'trainer', 'content', 'file']), itemId: id, moduleBlockId: id.nullable().optional(),
+  sourceKind: z.enum(['question', 'trainer', 'content', 'file', 'video']), itemId: id, moduleBlockId: id.nullable().optional(),
   optionIds: z.array(z.string().min(1)), projection: projectionSchema,
-  fileId: id.optional(), filename: z.string().nullable().optional(), mimeType: z.string().nullable().optional(),
+  fileId: id.optional(), filename: z.string().nullable().optional(), mimeType: z.string().nullable().optional(), videoUrl: z.string().optional(),
 })
 
 export async function GET(request: Request, { params }: { params: Promise<{ sessionId: string }> }) {
@@ -41,6 +41,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ sess
     const found = await sourceClient.rpc('ucat_live_cast_presented_source', args)
     if (found.error) return NextResponse.json({ error: 'Cast unavailable' }, { status: found.error.code === '42501' ? 403 : found.error.code === 'PT409' ? 409 : 500, headers })
     const source = sourceSchema.parse(found.data)
+    const video = source.sourceKind === 'video' && source.videoUrl ? parseExternalVideoEmbed(source.videoUrl) : null
+    if (source.sourceKind === 'video' && !video) return NextResponse.json({ error: 'Cast unavailable' }, { status: 409, headers })
     if (source.sessionId !== sessionId || source.generation !== generation || source.optionIds.length !== source.projection.options.length || source.projection.optionsRich.length !== source.projection.options.length || new Set(source.optionIds).size !== source.optionIds.length || (source.sourceKind === 'file' && !source.fileId)) throw new Error('Invalid cast source')
     const foundAssets = await service.rpc('ucat_live_cast_presenter_assets', args)
     if (foundAssets.error) return NextResponse.json({ error: 'Cast unavailable' }, { status: foundAssets.error.code === '42501' ? 403 : foundAssets.error.code === 'PT409' ? 409 : 500, headers })
@@ -57,7 +59,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ sess
     const current = await sourceClient.rpc('ucat_live_cast_presented_source', args)
     if (current.error) return NextResponse.json({ error: 'Cast unavailable' }, { status: current.error.code === '42501' ? 403 : current.error.code === 'PT409' ? 409 : 500, headers })
     if (JSON.stringify(sourceSchema.parse(current.data)) !== JSON.stringify(source)) return NextResponse.json({ error: 'Cast unavailable' }, { status: 409, headers })
-    return NextResponse.json({ ...source, projection: { ...source.projection, stemRich: images[0], promptRich: images[1], optionsRich: images.slice(2) } }, { headers })
+    return NextResponse.json({ ...source, ...(video ? { videoUrl: video.embedUrl } : {}), projection: { ...source.projection, stemRich: images[0], promptRich: images[1], optionsRich: images.slice(2) } }, { headers })
   } catch {
     return NextResponse.json({ error: 'Cast unavailable' }, { status: 500, headers })
   }

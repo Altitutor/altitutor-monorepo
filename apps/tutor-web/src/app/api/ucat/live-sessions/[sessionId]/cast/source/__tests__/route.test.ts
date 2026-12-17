@@ -37,6 +37,16 @@ it('DEV-598 rejects ambiguous option regions instead of returning them', async (
   expect(await response.json()).toEqual({ error: 'Cast unavailable' })
 })
 
+it('DEV-598 exposes only a supported Lesson video embed and removes unrelated URL parameters', async () => {
+  const video = { ...source, sourceKind: 'video', optionIds: [], videoUrl: 'https://youtu.be/dQw4w9WgXcQ?private=discard', projection: { stem: '', prompt: '', options: [], stemRich: null, promptRich: null, optionsRich: [] } }
+  mockSource.mockResolvedValue({ data: video, error: null })
+  const response = await GET(request(), context)
+  expect(response.status).toBe(200)
+  expect((await response.json()).videoUrl).toBe('https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ')
+  mockSource.mockResolvedValue({ data: { ...video, videoUrl: 'https://untrusted.example/video' }, error: null })
+  expect((await GET(request(), context)).status).toBe(409)
+})
+
 it('DEV-598 rejects a caller-supplied source or a tutor without access', async () => {
   expect((await GET(new Request('http://localhost/cast/source?generation=1&itemId=' + itemId), context)).status).toBe(400)
   mockTutor = false
