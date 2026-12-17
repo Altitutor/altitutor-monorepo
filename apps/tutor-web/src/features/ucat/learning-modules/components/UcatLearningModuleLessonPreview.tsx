@@ -211,6 +211,7 @@ function LinkedQuestionPreview({
   live: boolean
 }) {
   const [showAnswer, setShowAnswer] = useState(false)
+  const [questionIndex, setQuestionIndex] = useState(0)
   const stemLabel =
     stemOptions.find((stem) => stem.id === block.question_stem_id)?.text ??
     block.question_stem_id
@@ -227,7 +228,10 @@ function LinkedQuestionPreview({
   const questionId = block.block_type === 'question' ? block.question_id ?? null : null
   const detailQuery = useUcatQuestionDetail(scopedDetails ? null : stemId)
   const detail = scopedDetails ? scopedDetails.find((item) => item.id === stemId) : detailQuery.data
-  const previewQuestion = detail ? detailQuestionToPreview(detail, questionId) : null
+  const stemQuestions = [...(detail?.questions ?? [])].sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
+  const navigableStem = live && block.block_type === 'question_stem' && stemQuestions.length > 1
+  const selectedIndex = Math.min(questionIndex, Math.max(stemQuestions.length - 1, 0))
+  const previewQuestion = detail ? detailQuestionToPreview(detail, navigableStem ? stemQuestions[selectedIndex]?.id ?? null : questionId) : null
 
   if (!stemId) {
     return (
@@ -253,6 +257,11 @@ function LinkedQuestionPreview({
           Reset
         </Button>
       </div>
+      {navigableStem ? <div className="flex items-center gap-2">
+        <Button type="button" variant="outline" size="sm" disabled={selectedIndex === 0} onClick={() => { setQuestionIndex(selectedIndex - 1); setShowAnswer(false) }}>Previous question</Button>
+        <span className="text-sm text-muted-foreground">Question {selectedIndex + 1} of {stemQuestions.length}</span>
+        <Button type="button" variant="outline" size="sm" disabled={selectedIndex >= stemQuestions.length - 1} onClick={() => { setQuestionIndex(selectedIndex + 1); setShowAnswer(false) }}>Next question</Button>
+      </div> : null}
       <div className={cn('overflow-hidden rounded-lg border bg-background', live ? 'h-[min(50vh,420px)] min-h-[320px]' : 'h-[min(70vh,640px)] min-h-[420px]')}>
         {detailQuery.isLoading ? (
           <div className="flex size-full items-center justify-center p-6 text-sm text-muted-foreground">
