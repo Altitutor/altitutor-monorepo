@@ -100,12 +100,14 @@ test("published SACE guide is discoverable and links students to help @compat", 
     "https://altitutor.com" + path,
   );
 
-  // Direct loads hydrate the article's server-rendered markup.
+  // Use a fresh page for the direct load so prefetches from the listing
+  // navigation cannot be interrupted by the hydration check.
+  const articlePage = await page.context().newPage();
   const errors: Error[] = [];
-  page.on("pageerror", (error) => errors.push(error));
-  await page.reload();
+  articlePage.on("pageerror", (error) => errors.push(error));
+  await articlePage.goto(path);
 
-  const guide = page.locator("article");
+  const guide = articlePage.locator("article");
   const walkthrough = guide.locator("figure");
   await expect(walkthrough.getByRole("listitem")).toHaveCount(3);
   await expect(
@@ -133,13 +135,13 @@ test("published SACE guide is discoverable and links students to help @compat", 
     guide.getByRole("link", { name: "Contact us", exact: true }),
   ).toHaveAttribute("href", "/about/contact/");
   expect(
-    await page.evaluate(
+    await articlePage.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth,
     ),
   ).toBe(true);
 
   await guide.getByRole("link", { name: "Contact us", exact: true }).click();
-  await expect(page).toHaveURL(/\/about\/contact\/$/);
+  await expect(articlePage).toHaveURL(/\/about\/contact\/$/);
   expect(errors).toEqual([]);
 
   const sitemap = await (await request.get("/sitemap.xml")).text();
