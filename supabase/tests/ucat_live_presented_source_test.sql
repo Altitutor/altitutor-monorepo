@@ -40,5 +40,7 @@ SELECT is((SELECT count(*) FROM next_display_question),1::bigint,'DEV-598: the s
 SELECT public.ucat_live_cast_begin('00000000-0000-0000-0000-000000000010','a5980000-0000-4000-8000-000000000031','a5980000-0000-4000-8000-000000000034',(SELECT id FROM next_display_question));
 SELECT throws_ok($$SELECT public.ucat_live_cast_presented_source('00000000-0000-0000-0000-000000000010','a5980000-0000-4000-8000-000000000031',3)$$,'PT409','Cast is no longer current','DEV-598: selecting another set question invalidates the previous source');
 SELECT is(public.ucat_live_cast_presented_source('00000000-0000-0000-0000-000000000010','a5980000-0000-4000-8000-000000000031',4)->>'questionId',(SELECT id::text FROM next_display_question),'DEV-598: the new source identifies the newly presented question');
+DELETE FROM public.question_stems_question_sets WHERE question_set_id=(SELECT set_id FROM display_fixture) AND question_stem_id=(SELECT question_stem_id FROM public.ucat_questions WHERE id=(SELECT id FROM next_display_question));
+SELECT throws_ok($$SELECT public.ucat_live_cast_presented_source('00000000-0000-0000-0000-000000000010','a5980000-0000-4000-8000-000000000031',4)$$,'PT409','Cast is no longer current','DEV-598: removing the selected question from the set revokes the source');
 SELECT * FROM finish();
 ROLLBACK;
