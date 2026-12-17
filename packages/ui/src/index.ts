@@ -119,6 +119,7 @@ export {
 } from './lib/duration-picker';
 
 export * from './components/interview-media';
+export * from './components/manual-meeting-call';
 export { MediaDeviceTest } from './components/media-device-test';
 
 export * from "./components/timed-calendar";

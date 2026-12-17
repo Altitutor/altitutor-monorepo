@@ -160,7 +160,7 @@ Vercel-only runtime secrets such as `OPENROUTER_API_KEY` and `DAILY_API_KEY` are
 - Production: `NEXT_PUBLIC_*` from `.env.production`
 - `NEXT_PUBLIC_POSTHOG_*` only to the public marketing, student, and UCAT apps
 - `OPENROUTER_API_KEY` to `altitutor-tutor-web` only
-- `DAILY_API_KEY` only to `altitutor-tutor-web` and `altitutor-student-web`
+- `DAILY_API_KEY` to `altitutor-admin-web`, `altitutor-tutor-web`, and `altitutor-student-web` for meetings and interviews
 - `RESEND_API_KEY` to all web apps managed by the script
 - Per-app Sentry values are mapped to framework-standard target names:
   `{APP}_SENTRY_DSN` → `NEXT_PUBLIC_SENTRY_DSN` and

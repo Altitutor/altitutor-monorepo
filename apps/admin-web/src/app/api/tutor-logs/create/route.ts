@@ -1,5 +1,6 @@
 import { captureApiError } from '@/lib/sentry/capture-api-error';
 import { NextResponse } from 'next/server';
+import { createManualMeetingProvider, retireManualMeetingRooms } from '@altitutor/shared/manual-meetings/server';
 import { createClient as createServiceClient } from '@supabase/supabase-js';
 import { createClient as createUserClient } from '@/shared/lib/supabase/server-ssr';
 import type { Database } from '@altitutor/shared';
@@ -190,6 +191,15 @@ export async function POST(request: Request) {
       );
     }
 
+    const dailyKey = process.env.DAILY_API_KEY;
+    if (dailyKey) {
+      try {
+        const cleanup = await retireManualMeetingRooms(supabase, createManualMeetingProvider(dailyKey), data.sessionId);
+        if (cleanup.failed) captureApiError(new Error('Meeting room retirement will retry after logging'), '/api/tutor-logs/create');
+      } catch {
+        captureApiError(new Error('Meeting room retirement failed after logging'), '/api/tutor-logs/create');
+      }
+    }
     return NextResponse.json({ success: true, data: result });
   } catch (error) {
     captureApiError(error, "/api/tutor-logs/create");

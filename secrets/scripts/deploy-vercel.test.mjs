@@ -210,13 +210,13 @@ if(args.includes('-X')) {
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 
-test('development-only Daily deployment needs no production file and targets only interview portals', () => {
+test('development-only Daily deployment targets AdminWeb and both interview portals', () => {
   const { result, requests } = interviewDeployment(['--only', 'DAILY_API_KEY', '--environment', 'development']);
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.equal(requests.length, 2);
-  assert.deepEqual(requests.map(r => r.url.match(/projects\/([^/]+)\/env/)[1]).sort(), ['altitutor-student-web', 'altitutor-tutor-web']);
+  assert.equal(requests.length, 3);
+  assert.deepEqual(requests.map(r => r.url.match(/projects\/([^/]+)\/env/)[1]).sort(), ['altitutor-admin-web', 'altitutor-student-web', 'altitutor-tutor-web']);
   assert.ok(requests.every(r => r.payload.key === 'DAILY_API_KEY' && r.payload.type === 'encrypted' && r.payload.value === 'fixture-daily-value'));
-  assert.deepEqual(requests.map(r => r.payload.target), [['preview'], ['preview']]);
+  assert.deepEqual(requests.map(r => r.payload.target), [['preview'], ['preview'], ['preview']]);
 });
 
 test('development cron deployment preserves the existing secret and routes to UCAT and tutor only', () => {
@@ -230,7 +230,7 @@ test('development cron deployment preserves the existing secret and routes to UC
 test('production-only Daily deployment does not update preview', () => {
   const { result, requests } = interviewDeployment(['--only', 'DAILY_API_KEY', '--environment', 'production'], { productionFile: true });
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.deepEqual(requests.map(r => r.payload.target), [['production'], ['production']]);
+  assert.deepEqual(requests.map(r => r.payload.target), [['production'], ['production'], ['production']]);
 });
 
 test('invalid deployment arguments fail before making any requests', () => {
@@ -256,7 +256,7 @@ test('GitHub environment filter excludes the Daily runtime secret', () => {
 test('Daily deployment retains both-environment default for existing automation', () => {
   const { result, requests } = interviewDeployment(['--only', 'DAILY_API_KEY'], { productionFile: true });
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.deepEqual(requests.map(r => r.payload.target), [['preview'], ['preview'], ['production'], ['production']]);
+  assert.deepEqual(requests.map(r => r.payload.target), [['preview'], ['preview'], ['preview'], ['production'], ['production'], ['production']]);
 });
 
 test('GitHub repository deployment excludes Daily even when supplied as a shared value', () => {

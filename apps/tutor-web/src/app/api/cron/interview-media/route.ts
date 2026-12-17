@@ -1,5 +1,6 @@
 import { captureApiError } from "@/lib/sentry/capture-api-error";
 import { maintainInterviewMedia } from "@altitutor/shared/interviews/server";
+import { createManualMeetingProvider, retireManualMeetingRooms } from '@altitutor/shared/manual-meetings/server';
 import {
   createInterviewServiceClient,
   interviewApiError,
@@ -14,9 +15,13 @@ export async function GET(request: Request) {
     return interviewResponse({ error: "Unauthorized" }, 401);
   try {
     const client = createInterviewServiceClient();
+    const key = process.env.DAILY_API_KEY;
+    const meetingCleanup = key ? retireManualMeetingRooms(client, createManualMeetingProvider(key)).then((result) => {
+      if (result.failed) captureApiError(new Error('Some meeting rooms could not be retired'), '/api/cron/interview-media/manual-meetings');
+    }).catch(() => captureApiError(new Error('Manual meeting room cleanup failed'), '/api/cron/interview-media/manual-meetings')) : undefined;
     const result = await maintainInterviewMedia(
       client,
-      process.env.DAILY_API_KEY,
+      key,
       {
         deadlineAt: Date.now() + 50_000,
         onFailure: (failure) =>
@@ -26,6 +31,7 @@ export async function GET(request: Request) {
           ),
       },
     );
+    await meetingCleanup;
     return interviewResponse(result);
   } catch (error) {
     return interviewApiError(error);

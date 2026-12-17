@@ -3,7 +3,10 @@ import type { NextRequest } from "next/server";
 const mockGetUser = jest.fn();
 const mockStaff = jest.fn();
 const mockRpc = jest.fn();
+const mockAfter = jest.fn();
+const mockDeliver = jest.fn();
 jest.mock("next/server", () => ({
+  after: (operation: unknown) => mockAfter(operation),
   NextResponse: {
     json: (body: unknown, init?: { status?: number }) => ({
       status: init?.status ?? 200,
@@ -11,6 +14,8 @@ jest.mock("next/server", () => ({
     }),
   },
 }));
+jest.mock('@/shared/lib/supabase/server/admin', () => ({ supabaseAdmin: {} }));
+jest.mock('@/features/bookings/server/manual-meeting-invitations', () => ({ deliverManualMeetingInvitations: (...args: unknown[]) => mockDeliver(...args) }));
 jest.mock("@/lib/sentry/capture-api-error", () => ({
   captureApiError: jest.fn(),
 }));
@@ -60,6 +65,14 @@ it("rejects non-admin callers before creating a meeting", async () => {
   });
   expect((await POST(request())).status).toBe(403);
   expect(mockRpc).not.toHaveBeenCalled();
+});
+it('saves an online booking before dispatching its invitations', async () => {
+  const response = await POST({ json: async () => ({ ...input, format: 'online' }) } as NextRequest);
+  expect(response.status).toBe(200);
+  expect(mockRpc).toHaveBeenCalledWith('save_manual_meeting', expect.objectContaining({ p_format: 'online' }));
+  expect(mockDeliver).not.toHaveBeenCalled();
+  await mockAfter.mock.calls[0]?.[0]();
+  expect(mockDeliver).toHaveBeenCalledWith({}, 'created', 'staff');
 });
 it("rejects unauthenticated callers before querying staff", async () => {
   mockGetUser.mockResolvedValue({ data: { user: null } });

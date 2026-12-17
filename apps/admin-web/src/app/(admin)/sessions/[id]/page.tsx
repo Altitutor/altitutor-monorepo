@@ -78,6 +78,9 @@ import { SessionFiles } from "@/features/sessions/components/SessionFiles";
 import { RemoveFromSessionConfirmDialog } from "@/features/sessions/components/RemoveFromSessionConfirmDialog";
 import { UndoLogAbsenceConfirmDialog } from "@/features/sessions/components/UndoLogAbsenceConfirmDialog";
 import { IssuePill } from "@/features/issues";
+import { isManualMeetingType } from '@/features/bookings/api/admin-meetings';
+import { updateManualMeeting, useManualMeetingDetails } from '@/features/bookings/api/manual-meeting-details';
+import { ManualMeetingPanel } from '@/features/bookings/components/ManualMeetingPanel';
 
 type UndoTarget =
   | {
@@ -189,6 +192,8 @@ function SessionDetailView({ id }: { id: string }) {
 
   // UI state
   const [activeTab, setActiveTab] = useState("details");
+  const meeting = useManualMeetingDetails(id, isManualMeetingType(sessionData.data?.session.type));
+  const managedMeeting = meeting.data;
 
   // Session helpers
   const helpers = useSessionHelpers({
@@ -202,7 +207,7 @@ function SessionDetailView({ id }: { id: string }) {
   // Centralized action handlers
   const sessionActions = useSessionActions({
     sessionId: id,
-    onLogSession: modals.openLogSessionModal,
+    onLogSession: managedMeeting?.status === 'cancelled' ? undefined : modals.openLogSessionModal,
     onEditTutorLog: modals.openEditTutorLogModal,
     hasTutorLog: helpers.hasTutorLog,
   });
@@ -330,7 +335,10 @@ function SessionDetailView({ id }: { id: string }) {
   );
   const meetingMode = session.type !== "CLASS";
   const adminMeetingMode = session.type === "ADMIN_MEETING";
-  const allowAddParticipants = !helpers.hasTutorLog;
+  const historicalMeetingComplete = helpers.hasTutorLog && isManualMeetingType(session.type);
+  const meetingClosed = managedMeeting?.status === 'cancelled' || managedMeeting?.status === 'complete';
+  const meetingLoading = isManualMeetingType(session.type) && meeting.isPending;
+  const allowAddParticipants = !helpers.hasTutorLog && !meetingClosed;
   const parentsData = sessionsParents.flatMap((row) =>
     row.parent ? [{ parent: row.parent, sessionsParentsId: row.id }] : [],
   );
@@ -360,6 +368,7 @@ function SessionDetailView({ id }: { id: string }) {
     try {
       const undoId = await save();
       await sessionData.refresh();
+      if (managedMeeting) refreshMeetingInvitations();
       toast({
         title: `${kind} added`,
         action: typeof undoId === "string" ? undoSessionMembership(undoId) : undefined,
@@ -412,6 +421,12 @@ function SessionDetailView({ id }: { id: string }) {
       parent,
     );
 
+  const refreshMeetingInvitations = () => {
+    void updateManualMeeting(id, { action: 'sync' }).then(() => meeting.refetch()).catch(() => {
+      toast({ title: 'Could not refresh meeting invitations', variant: 'destructive' });
+    });
+  };
+
   return (
     <div className={isEditing ? "flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden [--detail-page-gutter:1rem]" : "min-w-0 flex-1 overflow-y-auto px-4 pb-4 [--detail-page-gutter:1rem]"}>
       <div className={isEditing ? "min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 pb-4" : "contents"}>
@@ -423,7 +438,7 @@ function SessionDetailView({ id }: { id: string }) {
         <FormResponseCommands record={{ type: "session", id: session.id, title: sessionTitle }} />
         <ActionsMenu
           type="session"
-          onEditDetails={() => openEditSession(id)}
+          onEditDetails={meetingClosed || meetingLoading ? undefined : () => openEditSession(id)}
           entityId={session.id}
           copyTagDisplayText={sessionTitle || session.id}
           {...sessionActions}
@@ -436,7 +451,7 @@ function SessionDetailView({ id }: { id: string }) {
               name: `${d.student.first_name} ${d.student.last_name}`,
             }),
           )}
-          onSendBookingConfirmation={modals.openBookingConfirmationDialog}
+          onSendBookingConfirmation={managedMeeting || meetingLoading ? undefined : modals.openBookingConfirmationDialog}
         />
       </div>
 
@@ -451,6 +466,8 @@ function SessionDetailView({ id }: { id: string }) {
 
         {(activeTab === "details" || isEditing) && (
           <div className={activeTab === "details" ? "space-y-6" : "hidden"}>
+        {managedMeeting && <ManualMeetingPanel sessionId={id} details={managedMeeting} onChanged={sessionData.refresh} />}
+        {!managedMeeting && historicalMeetingComplete && <p className="text-sm text-muted-foreground">Complete</p>}
         <SessionDetailsTab
             key={`session-details-${id}-${isEditing}`}
             session={session}
@@ -576,7 +593,7 @@ function SessionDetailView({ id }: { id: string }) {
             adminMeetingMode={adminMeetingMode}
             parentsData={parentsData}
             isEditing={isEditing}
-            onEdit={() => setIsEditing(true)}
+            onEdit={meetingClosed || meetingLoading ? undefined : managedMeeting ? () => openEditSession(id) : () => setIsEditing(true)}
             onCancelEdit={() => setIsEditing(false)}
             onSubmit={handleSessionFormSubmit}
             isUpdating={updateSessionMutation.isPending || addingParticipant !== null}
@@ -631,7 +648,7 @@ function SessionDetailView({ id }: { id: string }) {
             onAddStudentToSession={allowAddParticipants && !adminMeetingMode ? addStudent : undefined}
             onAddStaffToSession={allowAddParticipants ? addStaff : undefined}
             onMeetingAddParent={
-              meetingMode && !adminMeetingMode ? addParent : undefined
+              allowAddParticipants && meetingMode && !adminMeetingMode ? addParent : undefined
             }
           />
           {meetingMode && <SessionFiles sessionId={id} />}
@@ -754,6 +771,7 @@ function SessionDetailView({ id }: { id: string }) {
                 });
               }
               await sessionData.refresh();
+              if (managedMeeting) refreshMeetingInvitations();
               modals.closeRemoveFromSessionDialog();
               toast({
                 title: `${target.entityType === "student" ? "Student" : target.entityType === "staff" ? "Staff" : "Parent"} removed`,
@@ -838,6 +856,7 @@ function SessionDetailView({ id }: { id: string }) {
               }
 
               await sessionData.refresh();
+              if (managedMeeting) refreshMeetingInvitations();
               setUndoTarget(null);
               toast({
                 title: "Absence undone",
@@ -867,6 +886,7 @@ function SessionDetailView({ id }: { id: string }) {
             onClose={async () => {
               modals.closeLogStudentAbsenceDialog();
               await sessionData.refresh();
+              if (managedMeeting) refreshMeetingInvitations();
             }}
             staffId={currentStaff.id}
             initialStudentId={modals.selectedStudentForAbsence}
@@ -883,6 +903,7 @@ function SessionDetailView({ id }: { id: string }) {
             onClose={async () => {
               modals.closeLogStaffAbsenceDialog();
               await sessionData.refresh();
+              if (managedMeeting) refreshMeetingInvitations();
             }}
             staffId={currentStaff.id}
             initialStaffId={modals.selectedStaffForAbsence}
@@ -910,7 +931,7 @@ function SessionDetailView({ id }: { id: string }) {
       )}
 
       {/* Booking Confirmation Dialog */}
-      {modals.selectedStudentForBookingConfirmation && (
+      {!managedMeeting && modals.selectedStudentForBookingConfirmation && (
         <SendBookingConfirmationDialog
           isOpen={modals.isBookingConfirmationDialogOpen}
           onClose={modals.closeBookingConfirmationDialog}

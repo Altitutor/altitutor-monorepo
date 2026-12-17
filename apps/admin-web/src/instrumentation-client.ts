@@ -42,6 +42,7 @@ Sentry.init({
             maskAllText: true,
             maskAllInputs: true,
             blockAllMedia: true,
+            block: ['.sentry-block', '[data-sentry-block]', 'a[href*="/b/m_"]'],
           }),
         ]
       : []),

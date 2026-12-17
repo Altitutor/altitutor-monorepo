@@ -1,6 +1,13 @@
 /** @jest-environment node */
 import { containsMobileAuthData, filterMobileAuthTelemetry } from "../mobile-auth-telemetry";
 
+it('drops manual meeting invitation capabilities and guest API payloads from telemetry', () => {
+  const token = `m_${'a'.repeat(43)}`;
+  expect(filterMobileAuthTelemetry({ request: { url: `https://student.example.test/b/${token}` } })).toBeNull();
+  expect(filterMobileAuthTelemetry({ request: { data: { token } } })).toBeNull();
+  expect(filterMobileAuthTelemetry({ request: { url: '/api/manual-meetings/guest', data: { action: 'join' } } })).toBeNull();
+});
+
 describe("mobile auth telemetry exclusion", () => {
   it.each([
     "https://student.test/mobile-auth?challenge=secret&state=random",

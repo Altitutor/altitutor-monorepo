@@ -10,6 +10,9 @@ export const MANUAL_MEETING_TYPES = [
   "ADMIN_MEETING",
 ] as const;
 export type ManualMeetingType = (typeof MANUAL_MEETING_TYPES)[number];
+export function isManualMeetingType(type: string | undefined): type is ManualMeetingType {
+  return MANUAL_MEETING_TYPES.some((meetingType) => meetingType === type);
+}
 const ids = z.array(z.string().guid('Invalid uuid')).default([]);
 export const manualMeetingSchema = z
   .object({
@@ -22,6 +25,7 @@ export const manualMeetingSchema = z
     receiverStaffIds: ids,
     subjectId: z.string().guid('Invalid uuid').nullable().optional(),
     originalSessionId: z.string().guid('Invalid uuid').nullable().optional(),
+    format: z.enum(['in_person', 'online']).optional(),
   })
   .refine((value) => new Date(value.endAt) > new Date(value.startAt), {
     message: "Choose a positive duration",

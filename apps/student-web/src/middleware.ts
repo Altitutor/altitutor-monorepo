@@ -185,10 +185,11 @@ export async function handleAuthRequest(request: NextRequest) {
 
   // Browser redemption must be reachable before it creates a cookie session.
   // The ticket stays in the URL fragment and is validated only by the exchange API.
-  if (pathname === "/mobile-browser") {
+  if (pathname === "/mobile-browser" || (pathname.startsWith("/b/m_") && pathname.slice(3).length !== 22)) {
     const response = forwardRequest(request, null);
     response.headers.set("Cache-Control", "private, no-store");
     response.headers.set("Referrer-Policy", "no-referrer");
+    if (pathname !== "/mobile-browser") response.headers.set("X-Robots-Tag", "noindex, nofollow");
     return response;
   }
 
