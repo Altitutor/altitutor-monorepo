@@ -1,4 +1,5 @@
 import { liveSignupAccessFailure } from "@/lib/ucat/live-sessions/signup-access";
+import { isUnauthenticatedUserError } from "@altitutor/shared";
 import { issueUcatCallTicket } from "@altitutor/shared/ucat/live-sessions/server";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -12,7 +13,8 @@ async function handle({ params }: { params: Promise<{ sessionId: string }> }, mo
   if (!sessionIdSchema.safeParse(sessionId).success) return NextResponse.json({ error: "Invalid session" }, { status: 400 });
   const client = await getSupabaseServerClient();
   const { data: { user }, error } = await client.auth.getUser();
-  if (error || !user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (error) return NextResponse.json({ error: isUnauthenticatedUserError(error) ? "Unauthorized" : "Could not verify student access" }, { status: isUnauthenticatedUserError(error) ? 401 : 503 });
+  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const signupFailure = await liveSignupAccessFailure(user.id);
   if (signupFailure) return signupFailure;
   if (modeOnly) {
@@ -20,6 +22,10 @@ async function handle({ params }: { params: Promise<{ sessionId: string }> }, mo
     try {
       const service = supabaseAdmin as unknown as { rpc: (name: string, args: Record<string, string>) => Promise<{ data: unknown; error: unknown }> };
       const { data: online, error: modeError } = await service.rpc("ucat_live_call_mode", { p_actor_user_id: user.id, p_session_id: sessionId, p_role: "student" });
+      if (modeError && typeof modeError === "object" && "code" in modeError) {
+        if (modeError.code === "42501") return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+        if (modeError.code === "PT409") return NextResponse.json({ error: "Session call ended" }, { status: 409 });
+      }
       if (modeError || typeof online !== "boolean") throw new Error("Call mode unavailable");
       return NextResponse.json({ online }, { headers: { "Cache-Control": "no-store" } });
     } catch { return NextResponse.json({ error: "Session call unavailable" }, { status: 503 }); }

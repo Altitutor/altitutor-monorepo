@@ -3,6 +3,7 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { DailyParticipant } from "@daily-co/daily-js";
 import { UcatLiveCall } from "../ucat-live-call";
+import { UcatSessionCall } from "../ucat-session-call";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const listeners = new Map<string, (event?: unknown) => void>();
@@ -94,6 +95,13 @@ it("DEV-598 does not send a meeting token to a non-Daily host", async () => {
   expect(mockCreate).not.toHaveBeenCalled();
 });
 
+it("DEV-598 checks authorization again immediately before joining", async () => {
+  await act(async () => root.render(<UcatLiveCall getTicket={getTicket} canAdmit={() => false} />)); await settle();
+  expect(mockJoin).not.toHaveBeenCalled();
+  expect(mockDestroy).toHaveBeenCalledTimes(1);
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain("Could not connect to the call");
+});
+
 it("DEV-598 reports a failed ticket without joining a call", async () => {
   const rejected = async () => { throw new Error("Ticket denied"); };
   await act(async () => root.render(<UcatLiveCall getTicket={rejected} />)); await settle();
@@ -136,6 +144,45 @@ it("DEV-598 denies reconnect after roster access is removed", async () => {
   expect(container.querySelector('[role="alert"]')?.textContent).toContain("Could not connect to the call");
   expect(container.textContent).not.toContain("Alice Williams");
   expect(mockJoin).toHaveBeenCalledTimes(1);
+});
+
+it("DEV-598 preserves a mounted call through a transient mode failure without stale cast or readmission", async () => {
+  jest.useFakeTimers();
+  const previousFetch = global.fetch;
+  const mode = { ok: true, status: 200, json: async () => ({ online: true }) };
+  const ticket = { ok: true, status: 200, json: async () => ({ url: "https://fixture.daily.co/session", token: "fixture-token" }) };
+  const fetcher = jest.fn().mockResolvedValueOnce(mode).mockResolvedValueOnce(ticket).mockResolvedValueOnce({ ok: false, status: 503 }).mockResolvedValueOnce({ ok: false, status: 403 });
+  global.fetch = fetcher;
+  try {
+    await act(async () => root.render(<UcatSessionCall sessionId="50000000-0000-0000-0000-000000000005" cast={<p>Private cast</p>} />)); await settle();
+    expect(container.textContent).toContain("Alice Williams");
+    expect(container.textContent).toContain("Private cast");
+    await act(async () => jest.advanceTimersByTime(15_000)); await settle();
+    expect(container.textContent).toContain("Alice Williams");
+    expect(container.textContent).not.toContain("Private cast");
+    expect(mockDestroy).not.toHaveBeenCalled();
+    expect(mockJoin).toHaveBeenCalledTimes(1);
+    await act(async () => jest.advanceTimersByTime(15_000)); await settle();
+    expect(container.textContent).not.toContain("Alice Williams");
+    expect(mockDestroy).toHaveBeenCalledTimes(1);
+    expect(mockJoin).toHaveBeenCalledTimes(1);
+  } finally { global.fetch = previousFetch; jest.useRealTimers(); }
+});
+
+it("DEV-598 cannot reconnect a call that disconnects while authorization is stale", async () => {
+  jest.useFakeTimers();
+  const previousFetch = global.fetch;
+  const fetcher = jest.fn().mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ online: true }) }).mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ url: "https://fixture.daily.co/session", token: "fixture-token" }) }).mockResolvedValueOnce({ ok: false, status: 503 });
+  global.fetch = fetcher;
+  try {
+    await act(async () => root.render(<UcatSessionCall sessionId="50000000-0000-0000-0000-000000000005" />)); await settle();
+    await act(async () => jest.advanceTimersByTime(15_000)); await settle();
+    await act(async () => listeners.get("left-meeting")?.()); await settle();
+    expect(container.textContent).not.toContain("Reconnect");
+    expect(container.querySelector('[aria-label="Session call"]')).toBeNull();
+    expect(mockJoin).toHaveBeenCalledTimes(1);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  } finally { global.fetch = previousFetch; jest.useRealTimers(); }
 });
 
 it("DEV-598 refuses a replacement call if the previous call cannot be destroyed", async () => {

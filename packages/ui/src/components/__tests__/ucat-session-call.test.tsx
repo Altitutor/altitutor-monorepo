@@ -5,10 +5,10 @@ import { UcatSessionCall } from "../ucat-session-call";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const mockConnect = jest.fn();
-jest.mock("../ucat-live-call", () => ({ UcatLiveCall: (props: { getTicket: (signal: AbortSignal) => Promise<unknown> }) => {
+jest.mock("../ucat-live-call", () => ({ UcatLiveCall: (props: { getTicket: (signal: AbortSignal) => Promise<unknown>; onJoinedChange: (joined: boolean) => void; allowAdmission: boolean; cast?: React.ReactNode }) => {
   const React = jest.requireActual<typeof import("react")>("react");
-  React.useEffect(() => { const controller = new AbortController(); void props.getTicket(controller.signal).then(mockConnect); return () => controller.abort(); }, [props.getTicket]);
-  return <div>Session call connected</div>;
+  React.useEffect(() => { const controller = new AbortController(); void props.getTicket(controller.signal).then((ticket) => { mockConnect(ticket); props.onJoinedChange(true); }).catch(() => undefined); return () => controller.abort(); }, [props.getTicket, props.onJoinedChange]);
+  return <div>Session call connected{props.allowAdmission ? <span>Admission enabled</span> : null}{props.cast}</div>;
 } }));
 const mockFetch = jest.fn();
 const originalFetch = global.fetch;
@@ -18,7 +18,7 @@ const sessionId = "50000000-0000-0000-0000-000000000005";
 const endpoint = `/api/ucat/live-sessions/${sessionId}/call`;
 const reply = (value: unknown) => ({ ok: true, json: async () => value });
 async function settle() { await act(async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); }); }
-beforeEach(() => { jest.useFakeTimers(); jest.clearAllMocks(); global.fetch = mockFetch; container = document.createElement("div"); document.body.appendChild(container); root = createRoot(container); });
+beforeEach(() => { jest.useFakeTimers(); jest.clearAllMocks(); mockFetch.mockReset(); global.fetch = mockFetch; container = document.createElement("div"); document.body.appendChild(container); root = createRoot(container); });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); global.fetch = originalFetch; jest.useRealTimers(); });
 
 it("DEV-598 does not join a call for an in-person session", async () => {
@@ -29,6 +29,13 @@ it("DEV-598 does not join a call for an in-person session", async () => {
   expect(mockFetch).toHaveBeenCalledWith(endpoint, expect.objectContaining({ cache: "no-store" }));
 });
 
+it("DEV-598 does not admit an initially unverified participant", async () => {
+  mockFetch.mockResolvedValueOnce({ ok: false, status: 503 });
+  await act(async () => root.render(<UcatSessionCall sessionId={sessionId} />)); await settle();
+  expect(container.textContent).not.toContain("Session call connected");
+  expect(mockFetch).toHaveBeenCalledTimes(1);
+});
+
 it("DEV-598 obtains a call ticket only after the session is confirmed online", async () => {
   mockFetch.mockResolvedValueOnce(reply({ online: true })).mockResolvedValueOnce(reply({ url: "https://fixture.daily.co/workshop", token: "fixture-token" }));
   await act(async () => root.render(<UcatSessionCall sessionId={sessionId} />)); await settle();
@@ -37,8 +44,39 @@ it("DEV-598 obtains a call ticket only after the session is confirmed online", a
   expect(mockConnect).toHaveBeenCalledWith({ url: "https://fixture.daily.co/workshop", token: "fixture-token" });
 });
 
-it("DEV-598 removes the call if the mode check can no longer authorize the participant", async () => {
-  mockFetch.mockResolvedValueOnce(reply({ online: true })).mockResolvedValueOnce(reply({ url: "https://fixture.daily.co/workshop", token: "fixture-token" })).mockResolvedValueOnce({ ok: false });
+it("DEV-598 keeps an authorized call mounted through a temporary mode failure", async () => {
+  mockFetch.mockResolvedValueOnce(reply({ online: true })).mockResolvedValueOnce(reply({ url: "https://fixture.daily.co/workshop", token: "fixture-token" })).mockResolvedValueOnce({ ok: false, status: 503 });
+  await act(async () => root.render(<UcatSessionCall sessionId={sessionId} cast={<span>Private cast</span>} />)); await settle();
+  expect(container.textContent).toContain("Session call connected");
+  expect(container.textContent).toContain("Private cast");
+  await act(async () => jest.advanceTimersByTime(15_000)); await settle();
+  expect(container.textContent).toContain("Session call connected");
+  expect(mockConnect).toHaveBeenCalledTimes(1);
+  expect(container.textContent).not.toContain("Admission enabled");
+  expect(container.textContent).not.toContain("Private cast");
+});
+
+it("DEV-598 expires authorization when a suspended tab returns after the window", async () => {
+  mockFetch.mockResolvedValueOnce(reply({ online: true })).mockResolvedValueOnce(reply({ url: "https://fixture.daily.co/workshop", token: "fixture-token" }));
+  await act(async () => root.render(<UcatSessionCall sessionId={sessionId} cast={<span>Private cast</span>} />)); await settle();
+  jest.setSystemTime(Date.now() + 30_001);
+  await act(async () => document.dispatchEvent(new Event("visibilitychange"))); await settle();
+  expect(container.textContent).not.toContain("Session call connected");
+  expect(container.textContent).not.toContain("Private cast");
+});
+
+it("DEV-598 blocks a pending admission if the mode check becomes unavailable", async () => {
+  let resolveTicket: (value: unknown) => void = () => undefined;
+  mockFetch.mockResolvedValueOnce(reply({ online: true })).mockImplementationOnce(() => new Promise((resolve) => { resolveTicket = resolve; })).mockResolvedValueOnce({ ok: false, status: 503 });
+  await act(async () => root.render(<UcatSessionCall sessionId={sessionId} />)); await settle();
+  await act(async () => jest.advanceTimersByTime(15_000)); await settle();
+  expect(container.textContent).not.toContain("Session call connected");
+  await act(async () => resolveTicket(reply({ url: "https://fixture.daily.co/workshop", token: "fixture-token" }))); await settle();
+  expect(mockConnect).not.toHaveBeenCalled();
+});
+
+it("DEV-598 removes the call if the mode check explicitly denies the participant", async () => {
+  mockFetch.mockResolvedValueOnce(reply({ online: true })).mockResolvedValueOnce(reply({ url: "https://fixture.daily.co/workshop", token: "fixture-token" })).mockResolvedValueOnce({ ok: false, status: 403 });
   await act(async () => root.render(<UcatSessionCall sessionId={sessionId} />)); await settle();
   expect(container.textContent).toContain("Session call connected");
   await act(async () => jest.advanceTimersByTime(15_000)); await settle();
@@ -52,6 +90,8 @@ it("DEV-598 removes the call if a mode check stalls", async () => {
   expect(container.textContent).toContain("Session call connected");
   await act(async () => jest.advanceTimersByTime(15_000)); await settle();
   await act(async () => jest.advanceTimersByTime(10_000)); await settle();
+  expect(container.textContent).toContain("Session call connected");
+  await act(async () => jest.advanceTimersByTime(5_000)); await settle();
   expect(container.textContent).not.toContain("Session call connected");
   expect(container.querySelector('[role="alert"]')?.textContent).toContain("Could not check the session call");
 });
@@ -60,10 +100,10 @@ it("DEV-598 retries after a stalled mode check even if the request ignores cance
   mockFetch.mockResolvedValueOnce(reply({ online: true })).mockResolvedValueOnce(reply({ url: "https://fixture.daily.co/workshop", token: "fixture-token" })).mockImplementationOnce(() => new Promise(() => undefined)).mockResolvedValueOnce(reply({ online: true })).mockResolvedValueOnce(reply({ url: "https://fixture.daily.co/workshop", token: "fresh-fixture-token" }));
   await act(async () => root.render(<UcatSessionCall sessionId={sessionId} />)); await settle();
   await act(async () => jest.advanceTimersByTime(25_000)); await settle();
-  expect(container.textContent).not.toContain("Session call connected");
+  expect(container.textContent).toContain("Session call connected");
   await act(async () => jest.advanceTimersByTime(5_000)); await settle();
   expect(container.textContent).toContain("Session call connected");
-  expect(mockConnect).toHaveBeenLastCalledWith({ url: "https://fixture.daily.co/workshop", token: "fresh-fixture-token" });
+  expect(mockConnect).toHaveBeenCalledTimes(1);
 });
 
 it("DEV-598 checks the new session before opening its call", async () => {

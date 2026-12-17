@@ -22,6 +22,10 @@ async function handle({ params }: { params: Promise<{ sessionId: string }> }, mo
     try {
       const service = getServiceRoleClient() as unknown as { rpc: (name: string, args: Record<string, string>) => Promise<{ data: unknown; error: unknown }> }
       const { data: online, error: modeError } = await service.rpc('ucat_live_call_mode', { p_actor_user_id: data.claims.sub, p_session_id: sessionId, p_role: 'tutor' })
+      if (modeError && typeof modeError === 'object' && 'code' in modeError) {
+        if (modeError.code === '42501') return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+        if (modeError.code === 'PT409') return NextResponse.json({ error: 'Session call ended' }, { status: 409 })
+      }
       if (modeError || typeof online !== 'boolean') throw new Error('Call mode unavailable')
       return NextResponse.json({ online }, { headers: { 'Cache-Control': 'no-store' } })
     } catch { return NextResponse.json({ error: 'Session call unavailable' }, { status: 503 }) }
