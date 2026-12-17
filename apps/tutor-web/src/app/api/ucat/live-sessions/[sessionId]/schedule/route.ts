@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { createClient } from '@/shared/lib/supabase/server-ssr'
 import { getServiceRoleClient } from '@/shared/lib/supabase/service-role'
 
-const idSchema = z.string().uuid()
+const idSchema = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)
 const instant = z.string().datetime({ offset: true })
 const schema = z.object({ name: z.string().trim().min(1).max(150), startAt: instant, durationMinutes: z.number().int().min(15).max(180), expectedName: z.string().nullable(), expectedStartAt: instant.nullable(), expectedEndAt: instant.nullable() }).strict()
 type ScheduleClient = { rpc: (name: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: { code?: string } | null }> }
