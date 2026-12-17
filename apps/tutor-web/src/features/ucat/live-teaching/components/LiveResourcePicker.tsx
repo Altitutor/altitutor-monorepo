@@ -7,6 +7,7 @@ import { isUcatSkillTrainerKey, type Json } from '@altitutor/shared'
 import { Eye, Plus } from 'lucide-react'
 import { UcatLearningModuleLessonPreview } from '@/features/ucat/learning-modules/components/UcatLearningModuleLessonPreview'
 import { LiveQuestionInk } from './LiveQuestionInk'
+import { TrainerAnswers } from './TrainerAnswers'
 import { CastQuestionInk } from './CastQuestionInk'
 import { useInPersonCast } from './InPersonCast'
 import { UcatRichContentBlock } from '@/features/ucat/question-engine-preview/UcatRichContentBlock'
@@ -83,7 +84,7 @@ export function ResourcePreview({ item, sessionId, options, live = false, allowI
     return <ScopedModulePreview sessionId={sessionId} module={learningModule.data} options={options} live={live} allowInk={allowInk} blockId={blockId} />
   }
   if (item.tab === 'lessons') return <LessonPreview lesson={item} sessionId={sessionId} options={options} />
-  return <TrainerPreview sessionId={sessionId} trainerId={item.id} trainerKey={item.trainerKey ?? ''} blockId={blockId} allowInk={live && allowInk} />
+  return <TrainerPreview sessionId={sessionId} trainerId={item.id} trainerKey={item.trainerKey ?? ''} blockId={blockId} allowInk={live && allowInk} showAnswers={live} />
 }
 
 function LessonPreview({ lesson, sessionId, options }: { lesson: LiveResourceOption; sessionId: string; options: LiveResourceOption[] }) {
@@ -111,11 +112,11 @@ function ScopedModulePreview({ sessionId, module, options, live, allowInk, block
   const details = questions.flatMap((query) => query.data ?? [])
   return <div className="min-h-0 flex-1 overflow-auto"><UcatLearningModuleLessonPreview live={live} title={module.title} description={module.description ?? ''} blocks={blocks} stemOptions={details.map((detail) => ({ id: detail.id, text: proseMirrorToPlainText(detail.stem_text) }))} scopedDetails={details} renderQuestionSurface={live && allowInk ? (key, render, questionId, moduleBlockId) => <CastQuestionInk questionKey={key} questionId={questionId} blockId={blockId} moduleBlockId={moduleBlockId}>{render}</CastQuestionInk> : undefined} renderCastControl={live && cast?.enabled && blockId ? (block) => block.id && ['text', 'file', 'video'].includes(block.block_type) ? <Button type="button" variant="outline" size="sm" onClick={() => cast.present({ kind: block.block_type === 'text' ? 'content' : block.block_type as 'file' | 'video', blockId, moduleBlockId: block.id! })}>Present {block.block_type}</Button> : null : undefined} renderSkillTrainer={(trainerId, moduleBlockId) => {
     const trainer = options.find((option) => option.tab === 'trainers' && option.id === trainerId)
-    return trainer ? <TrainerPreview sessionId={sessionId} trainerId={trainerId} trainerKey={trainer.trainerKey ?? ''} blockId={live && moduleBlockId ? blockId : undefined} moduleBlockId={live && blockId ? moduleBlockId ?? undefined : undefined} allowInk={live && allowInk} /> : <p role="alert">This skill trainer is unavailable.</p>
+    return trainer ? <TrainerPreview sessionId={sessionId} trainerId={trainerId} trainerKey={trainer.trainerKey ?? ''} blockId={live && moduleBlockId ? blockId : undefined} moduleBlockId={live && blockId ? moduleBlockId ?? undefined : undefined} allowInk={live && allowInk} showAnswers={live} /> : <p role="alert">This skill trainer is unavailable.</p>
   }} /></div>
 }
 
-function TrainerPreview({ sessionId, trainerId, trainerKey, blockId, moduleBlockId, allowInk = false }: { sessionId: string; trainerId: string; trainerKey: string; blockId?: string; moduleBlockId?: string; allowInk?: boolean }) {
+function TrainerPreview({ sessionId, trainerId, trainerKey, blockId, moduleBlockId, allowInk = false, showAnswers = false }: { sessionId: string; trainerId: string; trainerKey: string; blockId?: string; moduleBlockId?: string; allowInk?: boolean; showAnswers?: boolean }) {
   const query = useLiveTrainerPreview(sessionId, trainerId, blockId, moduleBlockId)
   const [index, setIndex] = useState(0)
   const items = query.data ?? []
@@ -136,6 +137,7 @@ function TrainerPreview({ sessionId, trainerId, trainerKey, blockId, moduleBlock
     <p className="text-sm text-muted-foreground">Question {index + 1} of {items.length}</p>
     {enabled && moduleBlockId && blockId ? <Button type="button" variant="outline" size="sm" onClick={() => present?.({ kind: 'trainer', blockId, moduleBlockId, itemId: current.id })}>Present trainer</Button> : null}
     <div className="min-h-0 flex-1 overflow-auto">{allowInk ? <LiveQuestionInk questionKey={current.id}>{(region) => region('Question', content)}</LiveQuestionInk> : content}</div>
+    {showAnswers ? <TrainerAnswers trainerKey={trainerKey} content={current.content} /> : null}
     <div className="flex shrink-0 gap-2"><Button type="button" variant="outline" disabled={index === 0} onClick={() => setIndex(index - 1)}>Previous</Button><Button type="button" variant="outline" disabled={index >= items.length - 1} onClick={() => setIndex(index + 1)}>Next</Button></div>
   </div>
 }
