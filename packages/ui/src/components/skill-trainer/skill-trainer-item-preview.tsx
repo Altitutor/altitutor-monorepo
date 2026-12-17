@@ -10,6 +10,7 @@ import {
   NumpadTrainer,
   QuickSyllogismTrainer,
   type SkillTrainerRichContentComponent,
+  type SkillTrainerInkRegion,
 } from "./trainers";
 
 function noop() {
@@ -104,6 +105,7 @@ export function SkillTrainerItemPreview({
   contentKey,
   RichContent,
   showAnswer = false,
+  renderInkRegion,
 }: {
   trainerKey: UcatSkillTrainerKey;
   content: Record<string, unknown>;
@@ -111,6 +113,7 @@ export function SkillTrainerItemPreview({
   contentKey?: string;
   RichContent?: SkillTrainerRichContentComponent;
   showAnswer?: boolean;
+  renderInkRegion?: SkillTrainerInkRegion;
 }) {
   const [placedIds, setPlacedIds] = useState<string[]>([]);
   const [selectedKeywordId, setSelectedKeywordId] = useState<string | null>(null);
@@ -146,6 +149,7 @@ export function SkillTrainerItemPreview({
       return (
         <FindWordTrainer
           content={findWordContent}
+          renderInkRegion={renderInkRegion}
           shuffleKey={contentKey}
           placedIds={placedIds}
           selectedKeywordId={selectedKeywordId}
@@ -164,6 +168,7 @@ export function SkillTrainerItemPreview({
       return (
         <FindConceptTrainer
           content={findConceptContent}
+          renderInkRegion={renderInkRegion}
           foundIndexes={foundIndexes}
           disabled={previewDisabled}
           onClickOccurrence={(index) => {
@@ -176,6 +181,7 @@ export function SkillTrainerItemPreview({
       return (
         <QuickSyllogismTrainer
           content={syllogismContent}
+          renderInkRegion={renderInkRegion}
           disabled={previewDisabled}
           onAnswer={noop}
         />
@@ -185,6 +191,7 @@ export function SkillTrainerItemPreview({
         <div className="relative">
           <MentalMathsTrainer
             content={mentalMathsContent}
+            renderInkRegion={renderInkRegion}
             value={numericInput}
             inputKey={contentKey ?? "mental"}
             onChange={setNumericInput}
@@ -202,6 +209,7 @@ export function SkillTrainerItemPreview({
       return (
         <NumpadTrainer
           content={numpadContent}
+          renderInkRegion={renderInkRegion}
           sequence={numpadInput}
           onCalcKey={(key) => {
             if (key === "=") return;
@@ -219,6 +227,7 @@ export function SkillTrainerItemPreview({
         <div className="relative">
           <CalculatorMathsTrainer
             content={calculatorMathsContent}
+            renderInkRegion={renderInkRegion}
             value={numericInput}
             calcDisplay={calcDisplay}
             answerFocused={answerFocused}

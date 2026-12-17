@@ -69,13 +69,13 @@ export function InPersonCastWindow({ sessionId, channelId }: { sessionId: string
     void (async () => {
       try {
         let regions: ReadonlyMap<UcatCastInkRegion, UcatCastRegionBounds> = new Map()
-        await drawUcatRichCast(target, source.projection, controller.signal, { optionIds: source.optionIds, onLayout: (value) => { regions = value } })
-        if (controller.signal.aborted || source.sourceKind !== 'question') return
+        await drawUcatRichCast(target, source.projection, controller.signal, { optionIds: source.optionIds, tight: source.sourceKind === 'trainer', onLayout: (value) => { regions = value } })
+        if (controller.signal.aborted || (source.sourceKind !== 'question' && source.sourceKind !== 'trainer')) return
         const context = target.getContext('2d')
         if (!context) throw new Error('Canvas unavailable')
         for (const stroke of ink) {
           if (!stroke || !['pen', 'highlighter', 'laser-dot', 'laser-trail'].includes(stroke.tool) || !['#2563eb', '#e11d48', '#16a34a', '#ef4444'].includes(stroke.colour) || !Array.isArray(stroke.points)) continue
-          const points = projectUcatCastStroke(stroke, { ...source, sourceKind: 'question' }, regions)
+          const points = projectUcatCastStroke(stroke, { ...source, sourceKind: source.sourceKind }, regions)
           if (!points?.length) continue
           context.save(); context.strokeStyle = stroke.colour; context.fillStyle = stroke.colour; context.globalAlpha = stroke.tool === 'highlighter' ? 0.35 : 1; context.lineWidth = stroke.tool === 'highlighter' ? 12 : 3; context.lineCap = 'round'; context.lineJoin = 'round'
           context.beginPath(); context.moveTo(points[0].x, points[0].y); for (const point of points.slice(1)) context.lineTo(point.x, point.y); if (points.length === 1) { context.arc(points[0].x, points[0].y, 3, 0, 2 * Math.PI); context.fill() } else context.stroke(); context.restore()

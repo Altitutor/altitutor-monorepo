@@ -42,6 +42,7 @@ const WORD_HIT_PADDING_PX = 3;
 export type SkillTrainerRichContentComponent =
   React.ComponentType<SkillTrainerRichContentProps>;
 export type SkillTrainerFeedbackOrigin = { x: number; y: number };
+export type SkillTrainerInkRegion = (name: string, content: React.ReactNode) => React.ReactNode;
 
 type PassageSegment = {
   text: string;
@@ -128,8 +129,10 @@ export function FindWordTrainer({
   onDragKeyword,
   disabled,
   onPlace,
+  renderInkRegion,
 }: {
   content: FindWordItemContent;
+  renderInkRegion?: SkillTrainerInkRegion;
   shuffleKey?: string;
   placedIds: string[];
   selectedKeywordId: string | null;
@@ -370,14 +373,14 @@ export function FindWordTrainer({
 
   return (
     <PassageLayout
-      passage={renderPassage()}
+      passage={renderInkRegion ? renderInkRegion("Stem", renderPassage()) : renderPassage()}
       sidebar={
         <>
           <p className="text-sm font-medium text-muted-foreground">Keywords</p>
           <div className="flex flex-wrap gap-2">
             {displayKeywords.map((keyword, shortcutIndex) => {
               const placed = placedIds.includes(keyword.id);
-              return (
+              const button = (
                 <button
                   key={keyword.id}
                   type="button"
@@ -415,6 +418,7 @@ export function FindWordTrainer({
                   {keyword.text}
                 </button>
               );
+              return renderInkRegion ? <div key={keyword.id}>{renderInkRegion(`Option:${keyword.id}`, button)}</div> : button;
             })}
           </div>
           <style>
@@ -525,8 +529,10 @@ export function FindConceptTrainer({
   disabled,
   onClickOccurrence,
   onSkip,
+  renderInkRegion,
 }: {
   content: FindConceptItemContent;
+  renderInkRegion?: SkillTrainerInkRegion;
   foundIndexes: number[];
   disabled: boolean;
   onClickOccurrence: (index: number) => void;
@@ -538,7 +544,7 @@ export function FindConceptTrainer({
 
   return (
     <PassageLayout
-      passage={
+      passage={(renderInkRegion ?? ((_name, content) => content))("Stem",
         <div
           className={disabled ? "" : "cursor-pointer"}
           onClick={() => {
@@ -552,11 +558,11 @@ export function FindConceptTrainer({
             disabled={disabled}
             onClickOccurrence={onClickOccurrence}
           />
-        </div>
-      }
+        </div>,
+      )}
       sidebar={
         <>
-          <p className="text-sm font-medium">Find: {content.concept}</p>
+          {(renderInkRegion ?? ((_name, content) => content))("Prompt", <p className="text-sm font-medium">Find: {content.concept}</p>)}
           <p className="text-xs text-muted-foreground">
             Click every occurrence in the passage.
           </p>
@@ -578,8 +584,10 @@ export function QuickSyllogismTrainer({
   content,
   disabled,
   onAnswer,
+  renderInkRegion,
 }: {
   content: QuickSyllogismItemContent;
+  renderInkRegion?: SkillTrainerInkRegion;
   disabled: boolean;
   onAnswer: (answer: boolean) => void;
 }) {
@@ -626,7 +634,7 @@ export function QuickSyllogismTrainer({
         </div>
       ) : null}
       <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
-        <p className="text-lg font-medium leading-7">{conclusion}</p>
+        {(renderInkRegion ?? ((_name, content) => content))("Prompt", <p className="text-lg font-medium leading-7">{conclusion}</p>)}
         <DndContext
           sensors={sensors}
           onDragStart={(event) =>
@@ -724,8 +732,10 @@ export function NumericTrainer({
   disabled,
   allowDecimal,
   onSubmit,
+  renderInkRegion,
 }: {
   label: string;
+  renderInkRegion?: SkillTrainerInkRegion;
   value: string;
   inputKey: string;
   onChange: (v: string) => void;
@@ -758,7 +768,7 @@ export function NumericTrainer({
 
   return (
     <div className="mx-auto max-w-md space-y-4 py-12 text-center">
-      <p className="text-2xl font-medium">{label}</p>
+      {(renderInkRegion ?? ((_name, content) => content))("Prompt", <p className="text-2xl font-medium">{label}</p>)}
       <div className="flex items-stretch gap-2">
         <Input
           ref={inputRef}
@@ -796,8 +806,10 @@ export function NumpadTrainer({
   onRemoveKey,
   onSubmit,
   disabled,
+  renderInkRegion,
 }: {
   content: NumpadSpeedItemContent;
+  renderInkRegion?: SkillTrainerInkRegion;
   sequence: string[];
   onCalcKey: (key: string) => void;
   onRemoveKey: (index: number) => void;
@@ -812,11 +824,11 @@ export function NumpadTrainer({
       <article className="flex min-w-0 flex-1 flex-col items-center gap-6 overflow-y-auto rounded-lg p-6 text-center">
         <div className="space-y-2">
           <p className="text-sm font-medium">Target sequence</p>
-          <div className="flex flex-wrap justify-center gap-1.5">
+          {(renderInkRegion && content.label === targetSequence.join(' ') ? renderInkRegion : (_name: string, node: React.ReactNode) => node)("Prompt", <div className="flex flex-wrap justify-center gap-1.5">
             {targetSequence.map((label, i) => (
               <CalcKeyDisplay key={`${label}-${i}`} label={label} />
             ))}
-          </div>
+          </div>)}
         </div>
         <div className="space-y-2">
           <p className="text-sm font-medium">Your sequence</p>
@@ -880,8 +892,10 @@ export function CalculatorMathsTrainer({
   disabled,
   onSubmit,
   RichContent = SkillTrainerRichContent,
+  renderInkRegion,
 }: {
   content: CalculatorMathsItemContent;
+  renderInkRegion?: SkillTrainerInkRegion;
   value: string;
   calcDisplay: string;
   answerFocused: boolean;
@@ -936,11 +950,11 @@ export function CalculatorMathsTrainer({
         }}
       >
         <div className="w-full max-w-lg">
-          {hasProseMirrorContent(content.question) ? (
+          {(renderInkRegion ?? ((_name, node) => node))(hasProseMirrorContent(content.question) ? "Stem" : "Prompt", hasProseMirrorContent(content.question) ? (
             <RichContent json={content.question} plainText={plainExpression} />
           ) : (
             <p className="text-2xl font-medium">{plainExpression}</p>
-          )}
+          ))}
         </div>
         <div className="w-full max-w-sm space-y-3">
           <label className="block text-sm font-medium">Your answer</label>
@@ -1005,8 +1019,10 @@ export function MentalMathsTrainer({
   onChange,
   disabled,
   onSubmit,
+  renderInkRegion,
 }: {
   content: MentalMathsItemContent;
+  renderInkRegion?: SkillTrainerInkRegion;
   value: string;
   inputKey: string;
   onChange: (v: string) => void;
@@ -1022,6 +1038,7 @@ export function MentalMathsTrainer({
       disabled={disabled}
       allowDecimal
       onSubmit={onSubmit}
+      renderInkRegion={renderInkRegion}
     />
   );
 }

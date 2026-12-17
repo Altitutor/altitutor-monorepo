@@ -12,7 +12,7 @@ export type UcatCastRichProjection = {
 
 type Node = { type: string; text?: string; attrs?: Record<string, Json | undefined>; marks?: { type: string }[]; content?: Node[] };
 type Draw = (context: CanvasRenderingContext2D, x: number, y: number) => void;
-type Layout = { height: number; draw: Draw };
+type Layout = { height: number; width?: number; draw: Draw };
 type Run = { text?: string; image?: HTMLImageElement; bold?: boolean; italic?: boolean; underline?: boolean; strike?: boolean; code?: boolean; script?: "super" | "sub"; break?: boolean };
 
 function node(value: Json): Node {
@@ -92,7 +92,7 @@ function layoutRuns(context: CanvasRenderingContext2D, runs: Run[], width: numbe
     }
   }
   const height = y + lineHeight;
-  return { height, draw: (target, left, top) => {
+  return { height, width: Math.max(0, ...items.map((item) => item.x + item.width)), draw: (target, left, top) => {
     target.textBaseline = "top";
     for (const item of items) {
       if (item.run.image) { target.drawImage(item.run.image, left + item.x, top + item.y, item.width, item.height); continue; }
@@ -133,7 +133,7 @@ async function layoutBlocks(context: CanvasRenderingContext2D, values: Node[], w
     const layout = layoutRuns(context, await inlineRuns(value), width, value.type === "heading");
     blocks.push({ layout, x: 0, y }); y += layout.height + 6;
   }
-  return { height: y, draw: (target, left, top) => blocks.forEach((block) => block.layout.draw(target, left + block.x, top + block.y)) };
+  return { height: y, width: Math.max(0, ...blocks.map((block) => block.x + (block.layout.width ?? width))), draw: (target, left, top) => blocks.forEach((block) => block.layout.draw(target, left + block.x, top + block.y)) };
 }
 
 async function layoutTable(context: CanvasRenderingContext2D, value: Node, width: number): Promise<Layout> {
@@ -175,7 +175,7 @@ async function layoutTable(context: CanvasRenderingContext2D, value: Node, width
   } };
 }
 
-export async function drawUcatRichCast(canvas: HTMLCanvasElement, projection: UcatCastRichProjection, signal?: AbortSignal, regions?: { optionIds: readonly string[]; onLayout: (bounds: ReadonlyMap<UcatCastInkRegion, UcatCastRegionBounds>) => void }): Promise<void> {
+export async function drawUcatRichCast(canvas: HTMLCanvasElement, projection: UcatCastRichProjection, signal?: AbortSignal, regions?: { optionIds: readonly string[]; tight?: boolean; onLayout: (bounds: ReadonlyMap<UcatCastInkRegion, UcatCastRegionBounds>) => void }): Promise<void> {
   const context = canvas.getContext("2d");
   if (!context || canvas.width < 120 || canvas.height < 120) throw new Error("Cast canvas is unavailable");
   const textNode = (text: string): Node => ({ type: "paragraph", content: [{ type: "text", text }] });
@@ -207,7 +207,7 @@ export async function drawUcatRichCast(canvas: HTMLCanvasElement, projection: Uc
   let top = 0;
   layouts.forEach((layout, index) => {
     const region: UcatCastInkRegion = index === 0 ? "stem" : index === 1 ? "prompt" : `option:${regions?.optionIds[index - 2] ?? ""}`;
-    bounds.set(region, { x: margin, y: margin + top * scale, width: width * scale, height: layout.height * scale });
+    bounds.set(region, { x: margin, y: margin + top * scale, width: (regions?.tight ? Math.max(layout.width ?? width, 1) : width) * scale, height: layout.height * scale });
     layout.draw(context, 0, top); top += layout.height;
   });
   context.restore();

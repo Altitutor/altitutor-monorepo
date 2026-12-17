@@ -6,7 +6,7 @@ import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogH
 import { isUcatSkillTrainerKey, type Json } from '@altitutor/shared'
 import { Eye, Plus } from 'lucide-react'
 import { UcatLearningModuleLessonPreview } from '@/features/ucat/learning-modules/components/UcatLearningModuleLessonPreview'
-import { LiveQuestionInk } from './LiveQuestionInk'
+import { CastTrainerInk } from './CastTrainerInk'
 import { TrainerAnswers } from './TrainerAnswers'
 import { CastQuestionInk } from './CastQuestionInk'
 import { useInPersonCast } from './InPersonCast'
@@ -132,11 +132,11 @@ function TrainerPreview({ sessionId, trainerId, trainerKey, blockId, moduleBlock
   if (query.isError) return <p role="alert">Could not load the skill trainer.</p>
   if (!isUcatSkillTrainerKey(trainerKey)) return <p role="alert">This skill trainer cannot be previewed.</p>
   if (!current) return <p className="min-h-0 flex-1 text-sm text-muted-foreground">No approved active questions are available.</p>
-  const content = <SkillTrainerItemPreview trainerKey={trainerKey} content={current.content} contentKey={current.id} showAnswer={false} RichContent={({ json, plainText, className }) => <UcatRichContentBlock json={json} plainText={plainText} textTone="theme" className={className} />} />
+  const content = (renderInkRegion?: (name: string, content: React.ReactNode) => React.ReactNode) => <SkillTrainerItemPreview trainerKey={trainerKey} content={current.content} contentKey={current.id} showAnswer={false} renderInkRegion={renderInkRegion} RichContent={({ json, plainText, className }) => <UcatRichContentBlock json={json} plainText={plainText} textTone="theme" className={className} />} />
   return <div className={`flex min-h-0 flex-col gap-3 overflow-hidden ${moduleBlockId && allowInk ? 'h-[min(50vh,420px)] flex-none' : 'flex-1'}`}>
     <p className="text-sm text-muted-foreground">Question {index + 1} of {items.length}</p>
     {enabled && moduleBlockId && blockId ? <Button type="button" variant="outline" size="sm" onClick={() => present?.({ kind: 'trainer', blockId, moduleBlockId, itemId: current.id })}>Present trainer</Button> : null}
-    <div className="min-h-0 flex-1 overflow-auto">{allowInk ? <LiveQuestionInk questionKey={current.id}>{(region) => region('Question', content)}</LiveQuestionInk> : content}</div>
+    <div className="min-h-0 flex-1 overflow-auto">{allowInk ? <CastTrainerInk itemId={current.id} moduleBlockId={moduleBlockId}>{(region) => region('Question', content(region))}</CastTrainerInk> : content()}</div>
     {showAnswers ? <TrainerAnswers trainerKey={trainerKey} content={current.content} /> : null}
     <div className="flex shrink-0 gap-2"><Button type="button" variant="outline" disabled={index === 0} onClick={() => setIndex(index - 1)}>Previous</Button><Button type="button" variant="outline" disabled={index >= items.length - 1} onClick={() => setIndex(index + 1)}>Next</Button></div>
   </div>

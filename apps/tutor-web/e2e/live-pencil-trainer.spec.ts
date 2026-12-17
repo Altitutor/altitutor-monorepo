@@ -18,9 +18,10 @@ test('DEV-598: live trainer Pencil marks stay with their question', async ({ pag
   const toolbar = page.getByRole('group', { name: 'Pencil tools' })
   await expect(toolbar).toBeVisible()
   const region = page.locator('svg[aria-label="Question ink"]')
+  await toolbar.getByRole('button', { name: 'Pen', exact: true }).click()
+  await region.scrollIntoViewIfNeeded()
   const bounds = await region.boundingBox()
   if (!bounds) throw new Error('The trainer question has no visible ink bounds')
-  await toolbar.getByRole('button', { name: 'Pen', exact: true }).click()
   const pointer = await page.context().newCDPSession(page)
   const x = bounds.x + 40
   const y = bounds.y + bounds.height / 2

@@ -21,7 +21,7 @@ export function InPersonCast({ sessionId, activeBlockId, revision, allowed, chil
   const channel = useRef<BroadcastChannel | null>(null)
   const popup = useRef<Window | null>(null)
   const generation = useRef<number | null>(null)
-  const source = useRef<{ sessionId: string; blockId: string; revision: number; generation: number; sourceKind: 'question'; itemId: string } | null>(null)
+  const source = useRef<{ sessionId: string; blockId: string; revision: number; generation: number; sourceKind: 'question' | 'trainer'; itemId: string } | null>(null)
   const activeSelection = useRef<Selection | null>(null)
   const failedSelection = useRef<Selection | null>(null)
   const request = useRef(0)
@@ -76,7 +76,7 @@ export function InPersonCast({ sessionId, activeBlockId, revision, allowed, chil
       if (!Number.isSafeInteger(result.generation) || Number(result.generation) < 1) throw new Error('Unavailable')
       if (request.current !== captured) return
       generation.current = Number(result.generation)
-      if (selection.kind === 'question') source.current = { sessionId, blockId: selection.blockId, revision, generation: generation.current, sourceKind: 'question', itemId: selection.itemId }
+      if (selection.kind === 'question' || selection.kind === 'trainer') source.current = { sessionId, blockId: selection.blockId, revision, generation: generation.current, sourceKind: selection.kind, itemId: selection.itemId }
       send({ type: 'source', generation: generation.current }); setSelection(selection); setSourceVersion((value) => value + 1); setError(null)
     }).catch(() => { if (request.current === captured) { clear(); failedSelection.current = selection; setError('Cast unavailable for this content.') } })
   }, [activeBlockId, allowed, clear, enabled, mode, revision, send, sessionId])
@@ -85,7 +85,7 @@ export function InPersonCast({ sessionId, activeBlockId, revision, allowed, chil
     void sourceVersion
     const current = source.current
     const selected = activeSelection.current
-    if (!current || current.itemId !== itemId || current.generation !== generation.current || !selected || selected.kind !== 'question' || selected.moduleBlockId !== moduleBlockId) return
+    if (!current || current.itemId !== itemId || current.generation !== generation.current || !selected || (selected.kind !== 'question' && selected.kind !== 'trainer') || selected.kind !== current.sourceKind || selected.moduleBlockId !== moduleBlockId) return
     strokes.current = next.map((stroke) => ({ ...stroke, source: current }))
     send({ type: 'ink', generation: current.generation, strokes: strokes.current })
   }, [send, sourceVersion])
