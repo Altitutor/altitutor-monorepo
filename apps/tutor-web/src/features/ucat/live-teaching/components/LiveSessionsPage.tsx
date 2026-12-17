@@ -9,14 +9,11 @@ import { useRouter } from 'next/navigation'
 import { useSessions } from '@/features/sessions/hooks/useSessionsQuery'
 import type { sessionsApi } from '@/features/sessions/api/sessions'
 import { UcatPageHeader, UcatPageSkeleton } from '@/features/ucat/shared/components'
-import { UcatDialogShell } from '@/features/ucat/shared/dialog-shell'
 import { UcatRowActions } from '@/features/ucat/shared/row-actions'
 import { tutorTableBodyRow, tutorTableHeaderRow, tutorTableShell, tutorToolbarProps } from '@/shared/lib/tutor-visual'
-import { LiveSessionPreparation } from './LiveSessionPreparation'
-import { LiveResourcePicker, useLiveResourceOptions } from './LiveResourcePicker'
-import type { LiveResourceKind } from '../api/live-teaching'
 import { useLiveSessionStates } from '../hooks/useLiveTeaching'
 import { CreateOnlineSession } from './CreateOnlineSession'
+import { LiveSessionEditor } from './LiveSessionEditor'
 
 export function LiveSessionsPage() {
   const router = useRouter()
@@ -42,7 +39,7 @@ export function LiveSessionsPage() {
       {rows.length === 0 ? <TableRow><TableCell colSpan={visibleColumns.length + 1} className="py-8 text-center text-muted-foreground">No UCAT sessions found.</TableCell></TableRow> : null}
     </TableBody></Table></div>}
     {creating ? <CreateOnlineSession onClose={() => { setCreating(false); void sessions.refetch() }} onCreated={(id) => { setCreating(false); void sessions.refetch(); setEditing(id) }} /> : null}
-    {editing ? <SessionEditor sessionId={editing} onClose={() => setEditing(null)} /> : null}
+    {editing ? <LiveSessionEditor sessionId={editing} onClose={() => setEditing(null)} /> : null}
   </div>
 }
 
@@ -72,22 +69,4 @@ function SessionsCalendar({ rows, dayCount, actions, status }: { rows: Session[]
     <div className="overflow-hidden rounded-xl border"><TimedCalendar dates={days} timezone={timezones.timezone} events={events} renderEvent={(session) => <Popover><PopoverTrigger asChild><button type="button" data-session-id={session.session_id} className="h-full w-full overflow-hidden rounded-lg border bg-card px-1.5 text-left text-xs font-medium shadow-sm" aria-label={`View ${session.long_name ?? session.short_name ?? 'UCAT session'}`}>{session.long_name ?? session.short_name ?? 'UCAT session'}</button></PopoverTrigger><PopoverContent side="right" className="z-[100] w-80 max-w-[calc(100vw-24px)] space-y-3"><h3 className="text-sm font-semibold">{session.long_name ?? session.short_name ?? 'UCAT session'}</h3><p className="text-sm text-muted-foreground">{status(session)}</p>{session.start_at && <CalendarEventTimes start={session.start_at} end={events.find((event) => event.id === session.session_id)!.endAt} timezones={timezones} showDate />}<UcatRowActions actions={actions(session)} /></PopoverContent></Popover>} /></div>
     {unscheduled.length > 0 && <section className="space-y-2"><h2 className="text-sm font-semibold">Not on the calendar</h2><div className="divide-y rounded-xl border">{unscheduled.map((session) => <div key={session.session_id} data-session-id={session.session_id} className="flex items-center justify-between gap-3 px-4 py-3"><p className="font-medium">{session.long_name ?? session.short_name ?? 'UCAT session'}</p><UcatRowActions actions={actions(session)} /></div>)}</div></section>}
   </div>
-}
-
-function SessionEditor({ sessionId, onClose }: { sessionId: string; onClose: () => void }) {
-  const catalog = useLiveResourceOptions(sessionId)
-  const resourceLabel = (kind: LiveResourceKind, id: string) => {
-    const direct = catalog.options.find((item) => 'resource_kind' in item.placement && item.placement.resource_kind === kind && item.id === id)?.label
-    if (direct) return direct
-    for (const lesson of catalog.options) {
-      const index = lesson.resources?.findIndex((resource) => resource.resource_kind === kind && resource.resource_id === id) ?? -1
-      if (index >= 0) return lesson.children[index]
-    }
-    return `${kind} resource`
-  }
-  return <UcatDialogShell open onClose={onClose} title="Edit session" subtitle="Arrange the content for this session" hideCancel defaultExpanded>
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-6">
-      {catalog.loading ? <p role="status">Loading resources…</p> : <LiveSessionPreparation sessionId={sessionId} resourceLabel={resourceLabel} picker={(add) => <LiveResourcePicker catalog={catalog} onAdd={add} />} onClose={onClose} />}
-    </div>
-  </UcatDialogShell>
 }
