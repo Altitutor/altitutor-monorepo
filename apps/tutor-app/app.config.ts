@@ -1,7 +1,6 @@
 import type { ExpoConfig } from 'expo/config';
 
 const projectId = process.env.EXPO_PUBLIC_TUTOR_EAS_PROJECT_ID;
-const googleServicesFile = process.env.TUTOR_GOOGLE_SERVICES_FILE;
 
 const config: ExpoConfig = {
   name: 'Altitutor Tutor',
@@ -21,7 +20,7 @@ const config: ExpoConfig = {
   },
   android: {
     package: 'com.altitutor.tutor',
-    googleServicesFile: googleServicesFile || undefined,
+    googleServicesFile: './google-services.json',
     adaptiveIcon: {
       backgroundColor: '#FFFFFF',
       foregroundImage: './assets/images/android-icon-foreground.png',
