@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Database } from "@altitutor/shared";
 import { UCAT_SCORING_MODEL } from "@altitutor/ucat-marking";
 import {
   completeStudentSetAttempt,
@@ -86,7 +87,7 @@ async function ensureMockSetAttemptForFinalize(
 }
 
 async function completeStudentMockAttempt(
-  admin: AdminClient,
+  admin: SupabaseClient<Database>,
   studentId: string,
   attemptId: string,
   finalAnswers: FinalExamQuestionAttemptInput[],
@@ -132,7 +133,7 @@ async function completeStudentMockAttempt(
   const configuredSetIds = (mockSets ?? [])
     .toSorted(
       (left, right) =>
-        left.section[0].section_number - right.section[0].section_number,
+        left.section.section_number - right.section.section_number,
     )
     .map((row) => row.id)
     .filter((id): id is string => Boolean(id));
