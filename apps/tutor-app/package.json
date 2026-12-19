@@ -1,7 +1,7 @@
 {
   "name": "@altitutor/tutor-app",
   "main": "expo-router/entry",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "dependencies": {
     "@altitutor/native-calendar": "workspace:*",
     "@altitutor/shared": "workspace:*",
