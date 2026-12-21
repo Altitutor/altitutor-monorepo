@@ -1,0 +1,29 @@
+import { NextResponse } from 'next/server';
+import { onlineCastId, onlineCastSnapshot } from '@/lib/ucat/live-sessions/online-cast-contract';
+import { getSupabaseServerClient } from '@/lib/supabase/server';
+import { supabaseAdmin } from '@/lib/supabase/admin';
+import { liveSignupAccessFailure } from '@/lib/ucat/live-sessions/signup-access';
+
+const headers = { 'Cache-Control': 'private, no-store' };
+type SnapshotReader = { rpc: (name: 'ucat_online_cast_student_snapshot', args: { p_actor_user_id: string; p_session_id: string }) => PromiseLike<{ data: unknown; error: { code?: string } | null }> };
+
+export async function GET(_request: Request, { params }: { params: Promise<{ sessionId: string }> }) {
+  const { sessionId } = await params;
+  if (!onlineCastId.safeParse(sessionId).success) return NextResponse.json({ error: 'Invalid session' }, { status: 400, headers });
+  const client = await getSupabaseServerClient();
+  const { data: { user }, error } = await client.auth.getUser();
+  if (error || !user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401, headers });
+  const signupFailure = await liveSignupAccessFailure(user.id);
+  if (signupFailure) {
+    signupFailure.headers.set('Cache-Control', headers['Cache-Control']);
+    return signupFailure;
+  }
+  if (!supabaseAdmin) return NextResponse.json({ error: 'Server not configured' }, { status: 500, headers });
+  const result = await (supabaseAdmin as unknown as SnapshotReader).rpc('ucat_online_cast_student_snapshot', {
+    p_actor_user_id: user.id, p_session_id: sessionId,
+  });
+  if (result.error) return NextResponse.json({ error: 'Cast unavailable' }, { status: result.error.code === '42501' || result.error.code === 'PT409' ? 403 : 500, headers });
+  const parsed = onlineCastSnapshot.safeParse(result.data);
+  if (!parsed.success) return NextResponse.json({ error: 'Cast unavailable' }, { status: 500, headers });
+  return NextResponse.json(parsed.data, { headers });
+}
