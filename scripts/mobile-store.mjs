@@ -192,7 +192,12 @@ export function googleStore(call, app) {
   const prefix = `${appPath}/edits`;
   async function publishedTrack(track, optional = false) {
     try {
-      const releases = (await call(`${appPath}/tracks/${track}/releases`)).releases ?? [];
+      const result = await call(`${appPath}/tracks/${track}/releases`);
+      if (result === null) {
+        if (optional) return [];
+        throw new Error('Incomplete Play release lifecycle evidence');
+      }
+      const releases = result.releases ?? [];
       if (!Array.isArray(releases)) throw new Error('Incomplete Play release lifecycle evidence');
       return releases;
     } catch (error) {
