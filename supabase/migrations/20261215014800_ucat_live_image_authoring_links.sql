@@ -48,8 +48,7 @@ BEGIN
   END LOOP;
 END;
 $$;
-REVOKE ALL ON FUNCTION public.tutor_ucat_replace_learning_module_blocks_with_live_images(uuid,jsonb) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.tutor_ucat_replace_learning_module_blocks_with_live_images(uuid,jsonb) TO authenticated;
+REVOKE ALL ON FUNCTION public.tutor_ucat_replace_learning_module_blocks_with_live_images(uuid,jsonb) FROM PUBLIC, anon, authenticated;
 
 CREATE FUNCTION public.tutor_ucat_upsert_skill_trainer_item_with_live_images(p_item_id uuid,p_skill_trainer_id uuid,p_content jsonb,p_source_question_stem_id uuid,p_is_active boolean,p_draft_id uuid)
 RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
@@ -60,8 +59,7 @@ BEGIN
   RETURN item_id;
 END;
 $$;
-REVOKE ALL ON FUNCTION public.tutor_ucat_upsert_skill_trainer_item_with_live_images(uuid,uuid,jsonb,uuid,boolean,uuid) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.tutor_ucat_upsert_skill_trainer_item_with_live_images(uuid,uuid,jsonb,uuid,boolean,uuid) TO authenticated;
+REVOKE ALL ON FUNCTION public.tutor_ucat_upsert_skill_trainer_item_with_live_images(uuid,uuid,jsonb,uuid,boolean,uuid) FROM PUBLIC, anon, authenticated;
 
 CREATE FUNCTION public.ucat_live_prune_authored_image_links()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$

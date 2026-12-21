@@ -1,6 +1,4 @@
-REVOKE ALL ON FUNCTION public.tutor_ucat_replace_learning_module_blocks(uuid,jsonb) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.tutor_ucat_replace_learning_module_blocks_with_live_images(uuid,jsonb) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION public.tutor_ucat_upsert_skill_trainer_item(uuid,uuid,jsonb,uuid,boolean) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.tutor_ucat_upsert_skill_trainer_item_with_live_images(uuid,uuid,jsonb,uuid,boolean,uuid) FROM PUBLIC, anon, authenticated;
 
 CREATE FUNCTION public.ucat_api_replace_learning_module_blocks(p_actor_user_id uuid,p_module_id uuid,p_blocks jsonb,p_with_image_drafts boolean)

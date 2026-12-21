@@ -6,14 +6,18 @@ CREATE TEMP TABLE boundary_image AS SELECT
  public.ucat_register_live_image_upload('00000000-0000-0000-0000-000000000010','a5980000-0000-4000-8000-000000000192','trainer','{"filename":"trainer.png","mimetype":"image/png","size_bytes":100,"storage_provider":"supabase","bucket":"ucat-images","storage_path":"temp/boundary-trainer.png","created_by":"00000000-0000-0000-0000-000000000010"}'::jsonb) AS trainer,
  public.ucat_register_live_image_upload('00000000-0000-0000-0000-000000000011','a5980000-0000-4000-8000-000000000191','lesson','{"filename":"other.png","mimetype":"image/png","size_bytes":100,"storage_provider":"supabase","bucket":"ucat-images","storage_path":"temp/boundary-other.png","created_by":"00000000-0000-0000-0000-000000000011"}'::jsonb) AS other;
 GRANT SELECT ON boundary_image TO service_role;
-SELECT ok(NOT has_function_privilege('authenticated','public.tutor_ucat_replace_learning_module_blocks(uuid,jsonb)','EXECUTE'),'DEV-598: authenticated callers cannot directly replace blocks');
+SELECT ok(has_function_privilege('authenticated','public.tutor_ucat_replace_learning_module_blocks(uuid,jsonb)','EXECUTE'),'DEV-598: the expand stage preserves legacy authenticated lesson access');
 SELECT ok(NOT has_function_privilege('authenticated','public.tutor_ucat_replace_learning_module_blocks_with_live_images(uuid,jsonb)','EXECUTE'),'DEV-598: authenticated callers cannot directly claim lesson images');
-SELECT ok(NOT has_function_privilege('authenticated','public.tutor_ucat_upsert_skill_trainer_item(uuid,uuid,jsonb,uuid,boolean)','EXECUTE'),'DEV-598: authenticated callers cannot directly save trainer items');
+SELECT ok(has_function_privilege('authenticated','public.tutor_ucat_upsert_skill_trainer_item(uuid,uuid,jsonb,uuid,boolean)','EXECUTE'),'DEV-598: the expand stage preserves legacy authenticated trainer access');
 SELECT ok(NOT has_function_privilege('authenticated','public.tutor_ucat_upsert_skill_trainer_item_with_live_images(uuid,uuid,jsonb,uuid,boolean,uuid)','EXECUTE'),'DEV-598: authenticated callers cannot directly claim trainer images');
 SELECT ok(NOT has_function_privilege('authenticated','public.ucat_api_replace_learning_module_blocks(uuid,uuid,jsonb,boolean)','EXECUTE') AND NOT has_function_privilege('anon','public.ucat_api_replace_learning_module_blocks(uuid,uuid,jsonb,boolean)','EXECUTE'),'DEV-598: the lesson API function is not client callable');
 SELECT ok(NOT has_function_privilege('authenticated','public.ucat_api_upsert_skill_trainer_item(uuid,uuid,uuid,jsonb,uuid,boolean,boolean,uuid)','EXECUTE') AND NOT has_function_privilege('anon','public.ucat_api_upsert_skill_trainer_item(uuid,uuid,uuid,jsonb,uuid,boolean,boolean,uuid)','EXECUTE'),'DEV-598: the trainer API function is not client callable');
+SELECT ok(has_function_privilege('service_role','public.ucat_api_replace_learning_module_blocks(uuid,uuid,jsonb,boolean)','EXECUTE') AND has_function_privilege('service_role','public.ucat_api_upsert_skill_trainer_item(uuid,uuid,uuid,jsonb,uuid,boolean,boolean,uuid)','EXECUTE'),'DEV-598: both new API functions are executable by the service role');
+SELECT ok(NOT has_function_privilege('anon','public.tutor_ucat_replace_learning_module_blocks(uuid,jsonb)','EXECUTE') AND NOT has_function_privilege('anon','public.tutor_ucat_upsert_skill_trainer_item(uuid,uuid,jsonb,uuid,boolean)','EXECUTE'),'DEV-598: the expand stage does not give anonymous callers legacy access');
 SET LOCAL ROLE authenticated;
-SELECT throws_ok($$SELECT public.tutor_ucat_replace_learning_module_blocks('f2000000-0000-4000-8000-000000000001','[]')$$,'42501',NULL,'DEV-598: direct authenticated block writes are denied');
+SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000010',true);
+SELECT set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000010","role":"authenticated"}',true);
+SELECT lives_ok($$SELECT public.tutor_ucat_replace_learning_module_blocks('f2000000-0000-4000-8000-000000000001','[]')$$,'DEV-598: a legacy authenticated tutor can still save blocks during expand');
 SELECT throws_ok($$SELECT public.ucat_api_upsert_skill_trainer_item('00000000-0000-0000-0000-000000000010',NULL,'a1000001-0000-4000-8000-000000000002','{}',NULL,true,false,NULL)$$,'42501',NULL,'DEV-598: authenticated clients cannot impersonate an API actor');
 RESET ROLE;
 SET LOCAL ROLE service_role;

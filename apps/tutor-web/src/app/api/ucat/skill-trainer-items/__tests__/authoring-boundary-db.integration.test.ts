@@ -12,7 +12,7 @@ jest.mock('@/shared/lib/supabase/server-ssr', () => ({ createClient: jest.fn() }
 
 const enabled = process.env.IMAGE_AUTHORING_DB_INTEGRATION === '1'
 ;(enabled ? describe : describe.skip)('DEV-598 image authoring API with the owned database', () => {
-  it('saves both editors for the signed-in tutor and denies direct and anonymous writes', async () => {
+  it('saves both editors while preserving the legacy RPC during expand and denying anonymous writes', async () => {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL
     const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
     if (!url || !anon) throw new Error('Owned database credentials required')
@@ -55,14 +55,14 @@ const enabled = process.env.IMAGE_AUTHORING_DB_INTEGRATION === '1'
     const { data: trainerLinks, error: trainerLinkError } = await service.from('ucat_live_authored_image_links').select('file_id').eq('source_kind', 'trainer').eq('source_id', id)
     if (trainerLinkError) throw trainerLinkError
     expect(trainerLinks).toEqual([{ file_id: trainerImage }])
-    const direct = await user.rpc('tutor_ucat_replace_learning_module_blocks', { p_module_id: lessonId, p_blocks: [] })
-    expect(direct.error).not.toBeNull()
     const directLesson = await user.from('ucat_learning_module_blocks').update({ content: { body: 'unauthorized' } }).eq('id', links[0].source_id).select('id')
     expect(directLesson.data ?? []).toEqual([])
     const directTrainer = await user.from('ucat_skill_trainer_items').update({ content: { concept: 'unauthorized' } }).eq('id', id).select('id')
     expect(directTrainer.data ?? []).toEqual([])
     const stored = await service.from('ucat_skill_trainer_items').select('content').eq('id', id).single()
     expect(stored.data?.content).toEqual({ passage: doc(trainerImage), concept: 'clinical' })
+    const direct = await user.rpc('tutor_ucat_replace_learning_module_blocks', { p_module_id: lessonId, p_blocks: [] })
+    expect(direct.error).toBeNull()
     const anonymous = createSupabaseClient(url, anon, { auth: { persistSession: false, autoRefreshToken: false } })
     jest.mocked(createClient).mockResolvedValue(anonymous as unknown as Awaited<ReturnType<typeof createClient>>)
     expect((await saveLesson(new NextRequest('http://localhost/api/ucat/learning-modules/lesson/blocks', { method: 'POST', body: JSON.stringify(lessonBody) }), { params: Promise.resolve({ id: lessonId }) })).status).toBe(401)
