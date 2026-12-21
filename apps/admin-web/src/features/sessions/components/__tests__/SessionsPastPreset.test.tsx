@@ -1,14 +1,18 @@
 import * as React from "react";
 import { cleanup, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { renderWithProviders } from "@/shared/test-utils";
-import type { SavedView } from "@altitutor/shared";
+import type { SavedView, Tables } from "@altitutor/shared";
 import { ToolbarViewsProvider } from "@altitutor/ui";
 import { ConfiguredViewCount } from "@/features/quick-filters/components/configured-view-count";
 import { SessionsTable } from "../SessionsTable";
 import { sessionsApi } from "../../api/sessions";
+import { ClassSessionsTab } from "@/features/classes/components/modal/tabs/ClassSessionsTab";
+import { resolveSessionRelativeDates } from "../../utils/sessionViewTimezone";
 
 let mockCalendarTimezone = "Australia/Adelaide";
+let testQueryClient: QueryClient;
 const mockCalendarPreferenceRequests = jest.fn();
 jest.mock("@altitutor/ui", () => ({
   ...jest.requireActual("@altitutor/ui"),
@@ -92,12 +96,14 @@ function Attendance({ initialMode = "calendar", onPresetApply, views = [savedPas
   onPresetApply?: jest.Mock;
   views?: SavedView[];
 }) {
+  testQueryClient = useQueryClient();
   const [mode, setMode] = React.useState<"calendar" | "table">(initialMode);
   return <ToolbarViewsProvider value={{
     userId: null, persistedViews: views,
     seedViews: async () => {}, save: async () => savedPast,
   }}>
     <SessionsTable studentId="student-1" attendanceView="student" skipUrlSync
+      initialCalendarDate="2026-12-21"
       renderMode={mode} toolbarView={{
         value: mode,
         options: [{ value: "table", label: "Table" }, { value: "calendar", label: "Calendar" }],
@@ -206,5 +212,153 @@ it.each([
   renderWithProviders(<ConfiguredViewCount view={view} />);
   await waitFor(() => expect(sessionsApi.getAllSessionsWithDetails).toHaveBeenCalledWith(
     expect.objectContaining({ rangeEnd: cutoff, timezone }),
+  ));
+});
+
+const calendarToday = {
+  ...savedPast, id: "calendar-today", name: "Calendar today",
+  config: {
+    $display: [{
+      version: 1, layout: "calendar", sortBy: "start_at", sortDirection: "asc", groupBy: null,
+      filters: { from: ["$TODAY$"], date__relative: [{ fromKey: "from", toKey: "to", token: "$TODAY$", operator: "on_or_after" }] },
+      visibleColumns: ["date", "time", "class"],
+    }],
+  },
+};
+
+it("keeps the selected view and resolves relative dates when the layout is switched manually", async () => {
+  setDeviceTimezone("America/Los_Angeles");
+  const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+  renderWithProviders(<Attendance initialMode="table" />);
+  await user.click(screen.getByRole("button", { name: "Upcoming" }));
+  await waitFor(() => expect(sessionsApi.getAllSessionsWithDetails).toHaveBeenCalledWith(
+    expect.objectContaining({ rangeStart: "2026-12-21", timezone: undefined }),
+  ));
+  await user.click(screen.getByRole("button", { name: "Display options" }));
+  await user.click(screen.getByRole("button", { name: "Calendar" }));
+  await waitFor(() => expect(sessionsApi.getAllSessionsWithDetails).toHaveBeenCalledWith(
+    expect.objectContaining({ rangeStart: "2026-12-22", timezone: "Australia/Adelaide" }),
+  ));
+  expect(screen.getByRole("button", { name: "Upcoming", pressed: true })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Table" }));
+  await waitFor(() => {
+    const keys = testQueryClient.getQueryCache().findAll({ queryKey: ["sessions", "withDetails"], type: "active" })
+      .map((query) => query.queryKey);
+    expect(keys).toContainEqual(expect.arrayContaining(["2026-12-21"]));
+    expect(keys).not.toContainEqual(expect.arrayContaining(["2026-12-22"]));
+  });
+  expect(screen.getByRole("button", { name: "Upcoming", pressed: true })).toBeVisible();
+});
+
+it("re-resolves a selected calendar view when preferences arrive after applying it", async () => {
+  setDeviceTimezone("America/Los_Angeles");
+  const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+  const { rerender } = renderWithProviders(<Attendance initialMode="table" views={[calendarToday]} />);
+  await user.click(screen.getByRole("button", { name: "Calendar today" }));
+  await waitFor(() => expect(sessionsApi.getAllSessionsWithDetails).toHaveBeenCalledWith(
+    expect.objectContaining({ rangeStart: "2026-12-22", timezone: "Australia/Adelaide" }),
+  ));
+  mockCalendarTimezone = "America/Los_Angeles";
+  rerender(<Attendance initialMode="table" views={[calendarToday]} />);
+  await waitFor(() => expect(sessionsApi.getAllSessionsWithDetails).toHaveBeenLastCalledWith(
+    expect.objectContaining({ rangeStart: "2026-12-21", timezone: "America/Los_Angeles" }),
+  ));
+  expect(screen.getByRole("button", { name: "Calendar today", pressed: true })).toBeVisible();
+});
+
+it("uses the displayed class layout when a saved view cannot switch layouts", async () => {
+  setDeviceTimezone("America/Los_Angeles");
+  const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+  renderWithProviders(<ToolbarViewsProvider value={{
+    userId: null, persistedViews: [calendarToday], seedViews: async () => {}, save: async () => calendarToday,
+  }}>
+    <ClassSessionsTab classData={{ id: "class-1" } as Tables<"classes">} />
+  </ToolbarViewsProvider>);
+  await user.click(screen.getByRole("button", { name: "Calendar today" }));
+  await waitFor(() => expect(sessionsApi.getAllSessionsWithDetails).toHaveBeenLastCalledWith(
+    expect.objectContaining({ classId: "class-1", rangeStart: "2026-12-21", timezone: undefined }),
+  ));
+  await user.click(screen.getByRole("button", { name: "Display options" }));
+  expect(screen.getByRole("button", { name: "Table", pressed: true })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Calendar today", pressed: true })).toBeVisible();
+});
+
+it("retains an absolute bound alongside a relative bound when the timezone changes", () => {
+  const filters = {
+    from: ["2026-12-01"], to: ["2026-12-20"],
+    date__relative: [{ fromKey: "from", toKey: "to", token: "$YESTERDAY$", operator: "on_or_before" }],
+    type: ["CLASS"],
+  };
+  expect(resolveSessionRelativeDates(filters, "Australia/Adelaide")).toEqual({
+    ...filters, to: ["2026-12-21"],
+  });
+  expect(resolveSessionRelativeDates(filters, "America/Los_Angeles")).toBe(filters);
+});
+
+it("keeps absolute dates and the selected view across layout changes", async () => {
+  setDeviceTimezone("America/Los_Angeles");
+  const absolute = {
+    ...calendarToday, id: "absolute", name: "Absolute dates",
+    config: { $display: [{
+      ...calendarToday.config.$display[0], layout: "table",
+      filters: { from: ["2026-12-19"], to: ["2026-12-24"] },
+    }] },
+  };
+  const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+  renderWithProviders(<Attendance initialMode="table" views={[absolute]} />);
+  await user.click(screen.getByRole("button", { name: "Absolute dates" }));
+  await user.click(screen.getByRole("button", { name: "Display options" }));
+  await user.click(screen.getByRole("button", { name: "Calendar" }));
+  await waitFor(() => expect(sessionsApi.getAllSessionsWithDetails).toHaveBeenCalledWith(
+    expect.objectContaining({ rangeEnd: "2026-12-24", timezone: "Australia/Adelaide" }),
+  ));
+  expect(screen.getByRole("button", { name: "Absolute dates", pressed: true })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Table" }));
+  await waitFor(() => {
+    const keys = testQueryClient.getQueryCache().findAll({ queryKey: ["sessions", "withDetails"], type: "active" })
+      .map((query) => query.queryKey);
+    expect(keys).toContainEqual(expect.arrayContaining(["2026-12-19", "2026-12-24"]));
+  });
+  expect(screen.getByRole("button", { name: "Absolute dates", pressed: true })).toBeVisible();
+});
+
+it("refreshes legacy relative tokens on a layout change", async () => {
+  setDeviceTimezone("America/Los_Angeles");
+  const legacy = { ...savedPast, id: "legacy-relative", name: "Legacy relative",
+    config: { to: ["$YESTERDAY$"] } };
+  const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+  renderWithProviders(<Attendance initialMode="table" views={[legacy]} />);
+  await user.click(screen.getByRole("button", { name: "Legacy relative" }));
+  await user.click(screen.getByRole("button", { name: "Display options" }));
+  await user.click(screen.getByRole("button", { name: "Calendar" }));
+  await waitFor(() => expect(sessionsApi.getAllSessionsWithDetails).toHaveBeenCalledWith(
+    expect.objectContaining({ rangeEnd: "2026-12-21", timezone: "Australia/Adelaide" }),
+  ));
+  expect(screen.getByRole("button", { name: "Legacy relative", pressed: true })).toBeVisible();
+});
+
+it("passes the displayed layout to badges for layoutless saved views", () => {
+  const settings = { ...savedPast.config.$display[0] };
+  delete (settings as Partial<typeof settings>).layout;
+  const view = { ...savedPast, config: { $display: [settings], $show_badge: [true] } };
+  renderWithProviders(<ToolbarViewsProvider value={{
+    userId: null, persistedViews: [view], seedViews: async () => {}, save: async () => view,
+    ViewBadge: ({ view: badgeView, layout }) => badgeView.id === view.id
+      ? <span data-testid="badge-layout">{layout}</span> : null,
+  }}>
+    <SessionsTable studentId="student-1" attendanceView="student" skipUrlSync renderMode="calendar"
+      toolbarView={{ value: "calendar", options: [], onChange: () => {}, onPresetApply: () => {} }} />
+  </ToolbarViewsProvider>);
+  expect(screen.getByTestId("badge-layout")).toHaveTextContent("calendar");
+});
+
+it("counts layoutless saved views using the displayed layout", async () => {
+  setDeviceTimezone("America/Los_Angeles");
+  const settings = { ...savedPast.config.$display[0] };
+  delete (settings as Partial<typeof settings>).layout;
+  const view = { ...savedPast, config: { $display: [settings] } };
+  renderWithProviders(<ConfiguredViewCount view={view} layout="calendar" />);
+  await waitFor(() => expect(sessionsApi.getAllSessionsWithDetails).toHaveBeenCalledWith(
+    expect.objectContaining({ rangeEnd: "2026-12-21", timezone: "Australia/Adelaide" }),
   ));
 });

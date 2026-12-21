@@ -152,10 +152,11 @@ function MessagesCount({ name, filters, staffId }: { name: string; filters: Filt
   return <ViewCount name={name} count={data?.filter((item) => matchesConversationListItem(item, { filters, search: "", staffId: staffId ?? null })).length} />;
 }
 
-function SessionCount({ name, settings, staffId }: { name: string; settings: DisplaySettings; staffId?: string }) {
-  const calendar = settings.layout === "calendar";
+function SessionCount({ name, settings, staffId, layout }: { name: string; settings: DisplaySettings; staffId?: string; layout?: string }) {
+  const effectiveLayout = layout ?? settings.layout;
+  const calendar = effectiveLayout === "calendar";
   const { timezone } = useCalendarTimezones(calendar);
-  const filters = resolveQuickFilterPlaceholders(settings.filters, staffId, sessionViewTimezone(settings.layout, timezone));
+  const filters = resolveQuickFilterPlaceholders(settings.filters, staffId, sessionViewTimezone(effectiveLayout, timezone));
   const calendarTimezone = calendar ? timezone : undefined;
   const { pathname } = usePaneNavigation();
   const isSidebar = useContext(ViewCountReportContext) !== null;
@@ -208,10 +209,10 @@ function ListCount({ view, filters }: { view: SavedView; filters: Filters }) {
   return <ViewCount name={view.name} count={data ?? undefined} />;
 }
 
-export function ConfiguredViewCount({ view, staffId }: { view: SavedView; staffId?: string }) {
+export function ConfiguredViewCount({ view, staffId, layout }: { view: SavedView; staffId?: string; layout?: string }) {
   const settings = getViewSettings(view.config);
   if (!settings) return null;
-  if (view.target_entity === "sessions") return <SessionCount name={view.name} settings={settings} staffId={staffId} />;
+  if (view.target_entity === "sessions") return <SessionCount name={view.name} settings={settings} staffId={staffId} layout={layout} />;
   const filters = resolveQuickFilterPlaceholders(settings.filters, staffId);
   if (view.target_entity === "messages") return <MessagesCount name={view.name} filters={filters} staffId={staffId} />;
   if (view.target_entity === "classes") return <ClassCount name={view.name} filters={filters} />;

@@ -80,6 +80,8 @@ export interface DataTableToolbarProps {
   editingSavedView?: boolean;
   dateFilterTimezone?: string;
   dateFilterTimezonesByLayout?: Record<string, string>;
+  displayedViewLayout?: string;
+  keepViewLayout?: boolean;
   columnHeading?: string;
   conditionFilters?: ToolbarConditionFilters;
   view?: ToolbarView;
@@ -100,6 +102,7 @@ export interface DataTableToolbarProps {
   onGroupByChange: (field: string | null) => void;
   onVisibleColumnsChange: (columns: string[]) => void;
   onQuickFilterApply: (qf: QuickFilter) => void;
+  onSavedViewSelect?: (view: SavedView, settings: DisplaySettings) => void;
   onSavedViewApply?: (view: SavedView) => void;
   activeViewId?: string;
   onReset: () => void;
@@ -570,13 +573,18 @@ export function DataTableToolbar(props: DataTableToolbarProps) {
     currentSettings,
     defaultsRef.current,
     props.dateFilterTimezone,
+    props.displayedViewLayout,
   );
   const applySavedView = (saved: SavedView) => {
     if (props.onSavedViewApply) return props.onSavedViewApply(saved);
     const savedSettings = getViewSettings(saved.config);
-    const layout = savedSettings ? savedSettings.layout ?? props.view?.value : defaultsRef.current.layout;
+    const layout = props.keepViewLayout
+      ? props.displayedViewLayout
+      : savedSettings ? savedSettings.layout ?? props.view?.value : defaultsRef.current.layout;
     const timezone = (layout && props.dateFilterTimezonesByLayout?.[layout]) || props.dateFilterTimezone;
-    const settings = readViewSettings(saved.config, defaultsRef.current, undefined, timezone);
+    const resolved = readViewSettings(saved.config, defaultsRef.current, undefined, timezone);
+    const settings = props.keepViewLayout && layout ? { ...resolved, layout } : resolved;
+    props.onSavedViewSelect?.(saved, settings);
     onQuickFilterApply({ ...saved, config: encodeViewConfig(settings) });
     conditionFilters?.onChange(settings.conditions ?? []);
     for (const group of columnViewGroups) {
@@ -915,6 +923,8 @@ export function DataTableToolbar(props: DataTableToolbarProps) {
               committedViewHref={state.committedViewHref}
               activeViewId={props.activeViewId}
               dateFilterTimezone={props.dateFilterTimezone}
+              displayedViewLayout={props.displayedViewLayout}
+              keepViewLayout={props.keepViewLayout}
               views={quickFilters}
               target={viewTarget ?? quickFilters[0]?.target_entity}
               seedScope={props.seedScope}

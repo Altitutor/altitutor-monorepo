@@ -54,7 +54,7 @@ function MessageViewCount({ mine, name }: { mine: boolean; name: string }) {
   return <ViewCount count={count} name={name} />;
 }
 
-export function AdminViewBadge({ view, count }: { view: SavedView; count?: number | null }) {
+export function AdminViewBadge({ view, count, layout }: { view: SavedView; count?: number | null; layout?: string }) {
   const { data: staff } = useCurrentStaff();
   if (count !== undefined) return <ViewCount name={view.name} count={count ?? undefined} />;
   const sourceId = String(view.config.$seed_key?.[0] ?? view.id);
@@ -66,7 +66,7 @@ export function AdminViewBadge({ view, count }: { view: SavedView; count?: numbe
   }
   if (sourceId === 'builtin:messages:unread' && settings?.filters.read?.[0] === "unread" && Object.keys(settings.filters).length === 1) return <MessageViewCount mine={false} name={view.name} />;
   if (sourceId === 'builtin:messages:mine' && settings?.filters.assignee?.[0] === "mine" && Object.keys(settings.filters).length === 1) return <MessageViewCount mine name={view.name} />;
-  return savedViewShowsBadge(view.config) ? <ConfiguredViewCount view={view} staffId={staff?.id} /> : null;
+  return savedViewShowsBadge(view.config) ? <ConfiguredViewCount view={view} staffId={staff?.id} layout={layout} /> : null;
 }
 
 export function AdminToolbarViewsProvider({

@@ -44,7 +44,7 @@ export interface ToolbarViewDialogProps {
 
 export interface ToolbarViewsService {
   Dialog?: React.ComponentType<ToolbarViewDialogProps>;
-  ViewBadge?: React.ComponentType<{ view: SavedView; count?: number | null }>;
+  ViewBadge?: React.ComponentType<{ view: SavedView; count?: number | null; layout?: string }>;
   protectFirstView?: boolean;
   seedViews?: (target: string, views: SavedView[]) => Promise<void>;
   persistedViews?: SavedView[];
@@ -138,14 +138,19 @@ export function useMatchingView(
   current: DisplaySettings,
   defaults: DisplaySettings,
   timezone?: string,
+  displayedLayout?: string,
 ) {
   const service = React.useContext(ViewsContext);
-  return views.find((view) =>
-    displaySettingsMatch(
-      current,
-      readViewSettings(view.config, defaults, service?.filterUserId ?? service?.userId ?? undefined, timezone),
-    ),
-  );
+  const settings = views.map((view) => ({
+    view,
+    settings: readViewSettings(view.config, defaults, service?.filterUserId ?? service?.userId ?? undefined, timezone),
+  }));
+  const currentSettings = displayedLayout ? { ...current, layout: displayedLayout } : current;
+  const exact = settings.find((entry) => displaySettingsMatch(currentSettings, entry.settings));
+  if (exact || !displayedLayout) return exact?.view;
+  return settings.find((entry) =>
+    displaySettingsMatch(currentSettings, { ...entry.settings, layout: displayedLayout }),
+  )?.view;
 }
 
 export function ToolbarSavedViews({
@@ -163,6 +168,8 @@ export function ToolbarSavedViews({
   committedViewHref,
   activeViewId,
   dateFilterTimezone,
+  displayedViewLayout,
+  keepViewLayout,
 }: {
   views: SavedView[];
   target?: string;
@@ -173,6 +180,8 @@ export function ToolbarSavedViews({
   committedViewHref?: string;
   activeViewId?: string;
   dateFilterTimezone?: string;
+  displayedViewLayout?: string;
+  keepViewLayout?: boolean;
   current: DisplaySettings;
   defaults: DisplaySettings;
   onApply: (view: SavedView) => void;
@@ -233,8 +242,8 @@ export function ToolbarSavedViews({
     (!seedViews || view.user_id === null || view.user_id === service.userId || view.user_id === service.filterUserId));
 
   const [selectedId, setSelectedId] = React.useState<string>();
-  const match = useMatchingView(combined, current, defaults, dateFilterTimezone);
-  const selected = useMatchingView(combined.filter((view) => view.id === (activeViewId ?? selectedId)), current, defaults, dateFilterTimezone);
+  const match = useMatchingView(combined, current, defaults, dateFilterTimezone, displayedViewLayout);
+  const selected = useMatchingView(combined.filter((view) => view.id === (activeViewId ?? selectedId)), current, defaults, dateFilterTimezone, displayedViewLayout);
   const active = selected ?? match;
   const applyView = (view: SavedView) => {
     if (seedKey) handledInitialView.current = seedKey;
@@ -384,6 +393,9 @@ export function ToolbarSavedViews({
               )}
               {ViewBadge && savedViewShowsBadge(view.config) !== false && <ViewBadge
                 view={view}
+                layout={keepViewLayout || active?.id === view.id
+                  ? displayedViewLayout
+                  : getViewSettings(view.config)?.layout ?? displayedViewLayout}
                 count={countViewMatches && savedViewShowsBadge(view.config)
                   ? countViewMatches(readViewSettings(view.config, defaults, service?.filterUserId))
                   : undefined}
