@@ -23,6 +23,8 @@ import {
 import { ArrowUpDown, Search } from "lucide-react";
 import {
   encodeViewConfig,
+  getViewSettings,
+  readViewSettings,
   Supabase,
   type QuickFilter,
   type DisplaySettings,
@@ -259,6 +261,10 @@ export function SessionsTable({
   }, [savedViews, toolbarView, defaultSort, defaultVisibleColumns, studentId, staffId, parentId]);
 
   const { timezone } = useCalendarTimezones(renderMode === "calendar");
+  // Table dates are displayed in the device timezone. Calendar dates use the
+  // selected calendar timezone.
+  const tableTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const dateFilterTimezone = renderMode === "calendar" ? timezone : tableTimezone;
   const {
     state,
     setSearch,
@@ -270,7 +276,7 @@ export function SessionsTable({
     applyQuickFilter,
     resetFilters,
   } = useDataTable({
-    dateFilterTimezone: timezone,
+    dateFilterTimezone,
     defaultFilters,
     defaultSort,
     defaultVisibleColumns,
@@ -635,7 +641,7 @@ export function SessionsTable({
           className={cn("flex flex-col gap-2", fillHeight && "shrink-0 pt-1.5")}
         >
           <DataTableToolbar
-            dateFilterTimezone={timezone}
+            dateFilterTimezone={dateFilterTimezone}
             state={state}
             view={toolbarView}
             onSearchChange={setSearch}
@@ -644,6 +650,14 @@ export function SessionsTable({
             onGroupByChange={() => {}}
             onVisibleColumnsChange={setVisibleColumns}
             onQuickFilterApply={(qf) => applyQuickFilter(qf, currentStaff?.id)}
+            onSavedViewApply={(view) => {
+              const settings = getViewSettings(view.config);
+              const viewTimezone = settings?.layout === "table" ? tableTimezone : dateFilterTimezone;
+              applyQuickFilter(view, currentStaff?.id, viewTimezone);
+              if (settings) toolbarView?.onPresetApply?.(
+                readViewSettings(view.config, settings, currentStaff?.id, viewTimezone),
+              );
+            }}
             onReset={resetFilters}
             filterDefinitions={availableFilters}
             displayChoiceFilter={toolbarView || renderMode === "calendar"

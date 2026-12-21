@@ -317,13 +317,13 @@ export function useDataTable({
     updateUrl({ visibleColumns: columns, columnsConfigured: true });
   }, [updateUrl]);
 
-  const applyQuickFilter = useCallback((qf: QuickFilter, currentUserId?: string | null) => {
+  const applyQuickFilter = useCallback((qf: QuickFilter, currentUserId?: string | null, timezone = dateFilterTimezone) => {
     const display = getViewSettings(qf.config);
     if (display) {
-      updateUrl({filters: resolveQuickFilterPlaceholders(display.filters,currentUserId ?? undefined,dateFilterTimezone),sortBy:display.sortBy,sortDirection:display.sortDirection,groupBy:display.groupBy,visibleColumns:display.visibleColumns,columnsConfigured:true,...(display.layout ? {view:display.layout} : {}),page:1});
+      updateUrl({filters: resolveQuickFilterPlaceholders(display.filters,currentUserId ?? undefined,timezone),sortBy:display.sortBy,sortDirection:display.sortDirection,groupBy:display.groupBy,visibleColumns:display.visibleColumns,columnsConfigured:true,...(display.layout ? {view:display.layout} : {}),page:1});
       return;
     }
-    const normalizedConfig = readViewSettings(qf.config, {filters:{},sortBy:null,sortDirection:'asc',groupBy:null,visibleColumns:[]},currentUserId ?? undefined,dateFilterTimezone).filters;
+    const normalizedConfig = readViewSettings(qf.config, {filters:{},sortBy:null,sortDirection:'asc',groupBy:null,visibleColumns:[]},currentUserId ?? undefined,timezone).filters;
     setFilters(normalizedConfig);
   }, [setFilters, updateUrl, dateFilterTimezone]);
 

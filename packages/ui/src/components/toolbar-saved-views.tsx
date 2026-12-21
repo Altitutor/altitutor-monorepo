@@ -137,12 +137,13 @@ export function useMatchingView(
   views: SavedView[],
   current: DisplaySettings,
   defaults: DisplaySettings,
+  timezone?: string,
 ) {
   const service = React.useContext(ViewsContext);
   return views.find((view) =>
     displaySettingsMatch(
       current,
-      readViewSettings(view.config, defaults, service?.filterUserId ?? service?.userId ?? undefined),
+      readViewSettings(view.config, defaults, service?.filterUserId ?? service?.userId ?? undefined, timezone),
     ),
   );
 }
@@ -161,6 +162,7 @@ export function ToolbarSavedViews({
   hideShortcutHints = false,
   committedViewHref,
   activeViewId,
+  dateFilterTimezone,
 }: {
   views: SavedView[];
   target?: string;
@@ -170,6 +172,7 @@ export function ToolbarSavedViews({
   hideShortcutHints?: boolean;
   committedViewHref?: string;
   activeViewId?: string;
+  dateFilterTimezone?: string;
   current: DisplaySettings;
   defaults: DisplaySettings;
   onApply: (view: SavedView) => void;
@@ -230,8 +233,8 @@ export function ToolbarSavedViews({
     (!seedViews || view.user_id === null || view.user_id === service.userId || view.user_id === service.filterUserId));
 
   const [selectedId, setSelectedId] = React.useState<string>();
-  const match = useMatchingView(combined, current, defaults);
-  const selected = useMatchingView(combined.filter((view) => view.id === (activeViewId ?? selectedId)), current, defaults);
+  const match = useMatchingView(combined, current, defaults, dateFilterTimezone);
+  const selected = useMatchingView(combined.filter((view) => view.id === (activeViewId ?? selectedId)), current, defaults, dateFilterTimezone);
   const active = selected ?? match;
   const applyView = (view: SavedView) => {
     if (seedKey) handledInitialView.current = seedKey;

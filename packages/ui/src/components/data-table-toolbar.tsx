@@ -567,6 +567,7 @@ export function DataTableToolbar(props: DataTableToolbarProps) {
     quickFilters,
     currentSettings,
     defaultsRef.current,
+    props.dateFilterTimezone,
   );
   const applySavedView = (saved: SavedView) => {
     if (props.onSavedViewApply) return props.onSavedViewApply(saved);
@@ -908,6 +909,7 @@ export function DataTableToolbar(props: DataTableToolbarProps) {
               hideShortcutHints={compact}
               committedViewHref={state.committedViewHref}
               activeViewId={props.activeViewId}
+              dateFilterTimezone={props.dateFilterTimezone}
               views={quickFilters}
               target={viewTarget ?? quickFilters[0]?.target_entity}
               seedScope={props.seedScope}
