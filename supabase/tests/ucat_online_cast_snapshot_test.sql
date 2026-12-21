@@ -1,5 +1,6 @@
 BEGIN;
-SELECT plan(32);
+SELECT plan(34);
+UPDATE public.ucat_online_cast_configuration SET enabled = true WHERE singleton;
 
 CREATE TEMP TABLE online_cast_question AS
 SELECT question.id AS question_id, stem.id AS stem_id
@@ -42,6 +43,12 @@ SELECT is(public.ucat_online_cast_student_snapshot('10000000-0000-0000-0000-0000
 SELECT throws_ok($$SELECT public.ucat_online_cast_write_ink('00000000-0000-0000-0000-000000000010', 'a5980000-0000-4000-8000-000000000072', 'a5980000-0000-4000-8000-000000000073', (SELECT question_id FROM online_cast_question), 1,
   '[{"region":"option:a5980000-0000-4000-8000-000000000099","tool":"pen","colour":"#2563eb","points":[{"x":0.2,"y":0.4}]}]'::jsonb)$$, '22023', NULL, 'DEV-598: an option outside the selected server snapshot cannot be written');
 SELECT ok(EXISTS (SELECT 1 FROM realtime.messages WHERE topic = 'ucat-online-cast:a5980000-0000-4000-8000-000000000072' AND extension = 'broadcast' AND private AND payload::text NOT LIKE '%clinician%' AND payload::text NOT LIKE '%PRIVATE%'), 'DEV-598: selection emits a private non-sensitive invalidation');
+UPDATE public.ucat_online_cast_configuration SET enabled = false WHERE singleton;
+CREATE TEMP TABLE online_cast_disabled_message_count AS SELECT count(*) AS n FROM realtime.messages WHERE topic = 'ucat-online-cast:a5980000-0000-4000-8000-000000000072';
+UPDATE public.ucat_online_cast_state SET ink = ink WHERE session_id = 'a5980000-0000-4000-8000-000000000072';
+SELECT is((SELECT count(*) FROM realtime.messages WHERE topic = 'ucat-online-cast:a5980000-0000-4000-8000-000000000072'), (SELECT n FROM online_cast_disabled_message_count), 'DEV-598: disabled online cast does not broadcast change hints');
+SELECT throws_ok($$SELECT public.ucat_online_cast_student_snapshot('10000000-0000-0000-0000-000000000001', 'a5980000-0000-4000-8000-000000000072')$$, '42501', 'Online cast unavailable', 'DEV-598: disabling denies a previously authorized student snapshot');
+UPDATE public.ucat_online_cast_configuration SET enabled = true WHERE singleton;
 SELECT throws_ok($$SELECT public.ucat_online_cast_student_snapshot('10000000-0000-0000-0000-000000000002', 'a5980000-0000-4000-8000-000000000072')$$, '42501', NULL, 'DEV-598: an unassigned student cannot read the snapshot');
 UPDATE public.students SET ucat_signup_completed_at = NULL WHERE id = '10000000-0000-0000-0000-000000000001';
 SELECT throws_ok($$SELECT public.ucat_online_cast_student_snapshot('10000000-0000-0000-0000-000000000001', 'a5980000-0000-4000-8000-000000000072')$$, '42501', NULL, 'DEV-598: an incomplete signup cannot read the snapshot');

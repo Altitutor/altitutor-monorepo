@@ -7,6 +7,7 @@ DECLARE live public.ucat_live_sessions%ROWTYPE; block public.ucat_live_session_b
   trainer_key text; stem jsonb; prompt text; answers jsonb := '[]'::jsonb; answer_ids jsonb := '[]'::jsonb;
   projection jsonb; next_generation bigint;
 BEGIN
+  IF NOT public.ucat_online_cast_enabled() THEN RAISE EXCEPTION 'Online cast unavailable' USING ERRCODE = '42501'; END IF;
   IF public.ucat_live_call_mode(p_actor_user_id, p_session_id, 'tutor') IS DISTINCT FROM true THEN
     RAISE EXCEPTION 'Online cast unavailable' USING ERRCODE = 'PT409';
   END IF;

@@ -1,7 +1,22 @@
+CREATE TABLE public.ucat_online_cast_configuration (
+  singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+  enabled boolean NOT NULL DEFAULT false
+);
+ALTER TABLE public.ucat_online_cast_configuration ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.ucat_online_cast_configuration FROM PUBLIC, anon, authenticated, service_role;
+INSERT INTO public.ucat_online_cast_configuration (singleton, enabled) VALUES (true, false);
+
+CREATE FUNCTION public.ucat_online_cast_enabled()
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+  SELECT COALESCE((SELECT enabled FROM public.ucat_online_cast_configuration WHERE singleton), false);
+$$;
+REVOKE ALL ON FUNCTION public.ucat_online_cast_enabled() FROM PUBLIC, anon, authenticated, service_role;
+
 CREATE FUNCTION public.ucat_online_cast_can_receive(p_session_id uuid)
 RETURNS boolean LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
 DECLARE actor_id uuid := (SELECT auth.uid()); access jsonb;
 BEGIN
+  IF NOT public.ucat_online_cast_enabled() THEN RETURN false; END IF;
   IF actor_id IS NULL OR NOT EXISTS (
     SELECT 1 FROM public.ucat_live_sessions live
     WHERE live.session_id = p_session_id AND live.ended_at IS NULL

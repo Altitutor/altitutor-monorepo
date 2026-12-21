@@ -11,11 +11,12 @@ CREATE TABLE public.ucat_online_cast_state (
   ink jsonb NOT NULL DEFAULT '[]'::jsonb
 );
 ALTER TABLE public.ucat_online_cast_state ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON public.ucat_online_cast_state FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON public.ucat_online_cast_state FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE FUNCTION public.ucat_online_cast_broadcast() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 BEGIN
+  IF NOT public.ucat_online_cast_enabled() THEN RETURN NULL; END IF;
   PERFORM realtime.send('{}'::jsonb, 'changed', 'ucat-online-cast:' || NEW.session_id, true);
   RETURN NULL;
 END;
@@ -47,6 +48,7 @@ RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 DECLARE live public.ucat_live_sessions%ROWTYPE; block public.ucat_live_session_blocks%ROWTYPE;
   content jsonb; projection jsonb; next_generation bigint;
 BEGIN
+  IF NOT public.ucat_online_cast_enabled() THEN RAISE EXCEPTION 'Online cast unavailable' USING ERRCODE = '42501'; END IF;
   IF public.ucat_live_call_mode(p_actor_user_id, p_session_id, 'tutor') IS DISTINCT FROM true THEN
     RAISE EXCEPTION 'Online cast unavailable' USING ERRCODE = 'PT409';
   END IF;
@@ -95,6 +97,7 @@ CREATE FUNCTION public.ucat_online_cast_student_snapshot(p_actor_user_id uuid, p
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
 DECLARE state public.ucat_online_cast_state%ROWTYPE;
 BEGIN
+  IF NOT public.ucat_online_cast_enabled() THEN RAISE EXCEPTION 'Online cast unavailable' USING ERRCODE = '42501'; END IF;
   IF NOT EXISTS (SELECT 1 FROM public.students student WHERE student.user_id = p_actor_user_id AND student.ucat_signup_completed_at IS NOT NULL)
     OR EXISTS (SELECT 1 FROM public.staff staff WHERE staff.user_id = p_actor_user_id AND staff.role IN ('TUTOR', 'ADMINSTAFF') AND staff.status IN ('ACTIVE', 'TRIAL')) THEN
     RAISE EXCEPTION 'Online cast unavailable' USING ERRCODE = '42501';

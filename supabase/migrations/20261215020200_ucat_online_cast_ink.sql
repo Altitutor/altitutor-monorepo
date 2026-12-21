@@ -5,6 +5,7 @@ CREATE FUNCTION public.ucat_online_cast_write_ink(
 DECLARE live public.ucat_live_sessions%ROWTYPE; state public.ucat_online_cast_state%ROWTYPE;
   stroke jsonb; point jsonb; region text; option_index integer; normalized jsonb := '[]'::jsonb;
 BEGIN
+  IF NOT public.ucat_online_cast_enabled() THEN RAISE EXCEPTION 'Online cast unavailable' USING ERRCODE = '42501'; END IF;
   IF public.ucat_live_call_mode(p_actor_user_id, p_session_id, 'tutor') IS DISTINCT FROM true THEN
     RAISE EXCEPTION 'Online cast unavailable' USING ERRCODE = 'PT409';
   END IF;

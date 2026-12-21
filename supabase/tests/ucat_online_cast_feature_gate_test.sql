@@ -1,0 +1,22 @@
+BEGIN;
+SELECT plan(11);
+
+SELECT ok(NOT has_table_privilege('service_role', 'public.ucat_online_cast_configuration', 'INSERT,UPDATE,DELETE') AND NOT has_table_privilege('service_role', 'public.ucat_online_cast_state', 'SELECT,INSERT,UPDATE,DELETE'), 'DEV-598: service clients cannot switch or bypass the online cast gate through direct table access');
+UPDATE public.ucat_online_cast_configuration SET enabled = false WHERE singleton;
+SET LOCAL ROLE service_role;
+SELECT throws_ok($$SELECT public.ucat_online_cast_present_question(NULL,NULL,NULL,NULL)$$, '42501', 'Online cast unavailable', 'DEV-598: disabled gate denies direct question selection');
+SELECT throws_ok($$SELECT public.ucat_online_cast_present_content(NULL,NULL,NULL,NULL,NULL,NULL)$$, '42501', 'Online cast unavailable', 'DEV-598: disabled gate denies direct Lesson or trainer selection');
+SELECT throws_ok($$SELECT public.ucat_online_cast_write_ink(NULL,NULL,NULL,NULL,NULL,'[]'::jsonb)$$, '42501', 'Online cast unavailable', 'DEV-598: disabled gate denies direct ink writes');
+SELECT throws_ok($$SELECT public.ucat_online_cast_student_snapshot(NULL,NULL)$$, '42501', 'Online cast unavailable', 'DEV-598: disabled gate denies direct student snapshots');
+SELECT is(public.ucat_online_cast_can_receive(NULL), false, 'DEV-598: disabled gate denies subscription admission');
+RESET ROLE;
+DELETE FROM public.ucat_online_cast_configuration WHERE singleton;
+SET LOCAL ROLE service_role;
+SELECT throws_ok($$SELECT public.ucat_online_cast_present_question(NULL,NULL,NULL,NULL)$$, '42501', 'Online cast unavailable', 'DEV-598: missing configuration denies direct question selection');
+SELECT throws_ok($$SELECT public.ucat_online_cast_present_content(NULL,NULL,NULL,NULL,NULL,NULL)$$, '42501', 'Online cast unavailable', 'DEV-598: missing configuration denies direct Lesson or trainer selection');
+SELECT throws_ok($$SELECT public.ucat_online_cast_write_ink(NULL,NULL,NULL,NULL,NULL,'[]'::jsonb)$$, '42501', 'Online cast unavailable', 'DEV-598: missing configuration denies direct ink writes');
+SELECT throws_ok($$SELECT public.ucat_online_cast_student_snapshot(NULL,NULL)$$, '42501', 'Online cast unavailable', 'DEV-598: missing configuration denies direct student snapshots');
+SELECT is(public.ucat_online_cast_can_receive(NULL), false, 'DEV-598: missing configuration denies subscription admission');
+RESET ROLE;
+SELECT * FROM finish();
+ROLLBACK;

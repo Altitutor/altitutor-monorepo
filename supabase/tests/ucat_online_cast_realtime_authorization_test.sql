@@ -1,5 +1,6 @@
 BEGIN;
-SELECT plan(10);
+SELECT plan(12);
+UPDATE public.ucat_online_cast_configuration SET enabled = true WHERE singleton;
 
 INSERT INTO public.sessions (id, class_id, subject_id, type, start_at, end_at, status)
 SELECT 'a5980000-0000-4000-8000-000000000071', class_id, (SELECT id FROM public.subjects WHERE name = 'UCAT'), type,
@@ -20,6 +21,17 @@ SET LOCAL ROLE authenticated;
 SELECT set_config('realtime.topic', 'ucat-online-cast:a5980000-0000-4000-8000-000000000071', true);
 SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-000000000010","role":"authenticated"}', true);
 SELECT is((SELECT count(*) FROM realtime.messages WHERE event = 'ucat-online-cast-authorization-probe'), 1::bigint, 'DEV-598: the present assigned tutor can receive only broadcast hints');
+RESET ROLE;
+UPDATE public.ucat_online_cast_configuration SET enabled = false WHERE singleton;
+SET LOCAL ROLE authenticated;
+SELECT is((SELECT count(*) FROM realtime.messages WHERE event = 'ucat-online-cast-authorization-probe'), 0::bigint, 'DEV-598: disabled configuration denies a new subscription');
+RESET ROLE;
+DELETE FROM public.ucat_online_cast_configuration WHERE singleton;
+SET LOCAL ROLE authenticated;
+SELECT is((SELECT count(*) FROM realtime.messages WHERE event = 'ucat-online-cast-authorization-probe'), 0::bigint, 'DEV-598: missing configuration denies a new subscription');
+RESET ROLE;
+INSERT INTO public.ucat_online_cast_configuration(singleton, enabled) VALUES (true, true);
+SET LOCAL ROLE authenticated;
 SELECT throws_ok($$INSERT INTO realtime.messages(topic,event,payload,extension,private) VALUES ('ucat-online-cast:a5980000-0000-4000-8000-000000000071','forged','{}','broadcast',true)$$, '42501', NULL, 'DEV-598: a tutor cannot publish client-forged hints');
 SELECT set_config('request.jwt.claims', '{"sub":"10000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
 SELECT is((SELECT count(*) FROM realtime.messages WHERE event = 'ucat-online-cast-authorization-probe'), 1::bigint, 'DEV-598: a signed-up rostered present student can receive the hint');
