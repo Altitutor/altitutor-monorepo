@@ -1,9 +1,12 @@
-import { isProfileSetupComplete } from "@/features/auth/lib/signup-profile";
 import {
   loadStudentSignupRow,
   resolveSignupState,
   type ResolvedSignupState,
 } from "@/features/signup-onboarding/lib/resolve-signup-state";
+import {
+  requiresSignupPassword,
+  type SignupIdentity,
+} from "@/features/signup-onboarding/lib/steps";
 import type { SignupOnboardingInitial } from "@/features/signup-onboarding/types";
 
 export interface SignupOnboardingPageData {
@@ -11,17 +14,17 @@ export interface SignupOnboardingPageData {
   state: ResolvedSignupState;
 }
 
-export async function loadSignupOnboardingPageData(user: {
-  id: string;
-  email?: string | null;
-  new_email?: string | null;
-  user_metadata?: Record<string, unknown>;
-}): Promise<SignupOnboardingPageData> {
+export async function loadSignupOnboardingPageData(
+  user: SignupIdentity & {
+    id: string;
+    email?: string | null;
+    new_email?: string | null;
+    user_metadata?: Record<string, unknown>;
+  },
+): Promise<SignupOnboardingPageData> {
   const student = await loadStudentSignupRow(user.id);
-  const state = resolveSignupState(
-    student,
-    isProfileSetupComplete(user.user_metadata),
-  );
+  const passwordRequired = requiresSignupPassword(user);
+  const state = resolveSignupState(student, user);
   const metadata = user.user_metadata;
   const metadataFirstName =
     typeof metadata?.given_name === "string"
@@ -47,6 +50,7 @@ export async function loadSignupOnboardingPageData(user: {
     state,
     initial: {
       userId: user.id,
+      passwordRequired,
       email: user.email ?? "",
       pendingEmail: user.new_email?.trim() ?? "",
       firstName:

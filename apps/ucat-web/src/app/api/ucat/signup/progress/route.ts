@@ -386,10 +386,5 @@ export async function PATCH(request: NextRequest) {
       student.ucat_onboarding_completed_at,
   };
 
-  const profileSetupComplete =
-    user.user_metadata?.profile_setup_complete === true;
-
-  return NextResponse.json(
-    resolveSignupState(nextStudent, profileSetupComplete),
-  );
+  return NextResponse.json(resolveSignupState(nextStudent, user));
 }

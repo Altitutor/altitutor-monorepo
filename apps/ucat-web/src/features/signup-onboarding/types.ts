@@ -10,6 +10,7 @@ export type SignupProgress = {
 
 export type SignupOnboardingInitial = {
   userId: string;
+  passwordRequired: boolean;
   email: string;
   pendingEmail: string;
   firstName: string;

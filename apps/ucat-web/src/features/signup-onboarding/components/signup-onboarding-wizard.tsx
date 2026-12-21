@@ -546,7 +546,9 @@ export function SignupOnboardingWizard({
                   returnTo={returnTo}
                   onComplete={(savedDetails) => {
                     setDetails(savedDetails);
-                    if (passwordAlreadyAuthenticated) {
+                    if (!initial.passwordRequired) {
+                      goToStep(SIGNUP_STEP.ACQUISITION_SOURCE, 1);
+                    } else if (passwordAlreadyAuthenticated) {
                       skipConfirmedPasswordStep();
                     } else {
                       goToStep(SIGNUP_STEP.PASSWORD, 1);

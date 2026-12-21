@@ -3,6 +3,10 @@ import type { Database } from "@altitutor/shared";
 import { validateOptionalPhoneE164 } from "@altitutor/ui";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
+import {
+  requiresSignupPassword,
+  SIGNUP_STEP,
+} from "@/features/signup-onboarding/lib/steps";
 import { isSupportedIanaTimeZone } from "@/lib/supported-timezones";
 import {
   captureUcatReferral,
@@ -181,6 +185,10 @@ export async function POST(request: NextRequest) {
     profileUpdate.timezone = timezone;
   }
 
+  const nextStep = requiresSignupPassword(user)
+    ? SIGNUP_STEP.PASSWORD
+    : SIGNUP_STEP.ACQUISITION_SOURCE;
+
   // Check if a student record already exists for this user
   let studentId: string;
   const { data: existing } = await supabaseAdmin
@@ -192,7 +200,7 @@ export async function POST(request: NextRequest) {
   if (existing) {
     const { error: updateError } = await updateStudentWithSignupStepFallback(
       existing.id,
-      { ...profileUpdate, ucat_signup_step: 2 },
+      { ...profileUpdate, ucat_signup_step: nextStep },
     );
 
     if (updateError) {
@@ -214,7 +222,7 @@ export async function POST(request: NextRequest) {
         {
           user_id: user.id,
           ...profileUpdate,
-          ucat_signup_step: 2,
+          ucat_signup_step: nextStep,
         },
       );
 
@@ -235,7 +243,7 @@ export async function POST(request: NextRequest) {
         // Altitutor UCAT profile creation does not establish an in-person relationship.
         status: null,
         timezone: timezone ?? "Australia/Adelaide",
-        ucat_signup_step: 2,
+        ucat_signup_step: nextStep,
       });
 
       if (insertError) {

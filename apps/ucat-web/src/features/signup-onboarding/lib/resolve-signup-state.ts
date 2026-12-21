@@ -5,6 +5,8 @@ import {
 } from "@/features/auth/lib/signup-profile";
 import {
   isSignupOnboardingStep,
+  requiresSignupPassword,
+  type SignupIdentity,
   SIGNUP_STEP,
 } from "@/features/signup-onboarding/lib/steps";
 import type { SignupOnboardingStep } from "@/features/signup-onboarding/types";
@@ -34,7 +36,7 @@ function clampStep(value: number | null | undefined): SignupOnboardingStep {
 
 export function resolveSignupState(
   student: StudentSignupRow | null,
-  profileSetupComplete: boolean,
+  user: SignupIdentity & { user_metadata?: Record<string, unknown> },
 ): ResolvedSignupState {
   const signupCompleted = Boolean(student?.ucat_signup_completed_at);
   const planChoiceCompleted = Boolean(student?.ucat_onboarding_completed_at);
@@ -47,6 +49,7 @@ export function resolveSignupState(
     };
   }
 
+  const profileSetupComplete = isProfileSetupComplete(user.user_metadata);
   let step = clampStep(student?.ucat_signup_step);
 
   if (planChoiceCompleted) {
@@ -64,6 +67,10 @@ export function resolveSignupState(
     step < SIGNUP_STEP.PASSWORD
   ) {
     step = SIGNUP_STEP.PASSWORD;
+  }
+
+  if (step === SIGNUP_STEP.PASSWORD && !requiresSignupPassword(user)) {
+    step = SIGNUP_STEP.ACQUISITION_SOURCE;
   }
 
   return {
@@ -90,15 +97,14 @@ export async function loadStudentSignupRow(
   return data;
 }
 
-export async function resolveSignupStateForUser(user: {
-  id: string;
-  user_metadata?: Record<string, unknown>;
-}): Promise<ResolvedSignupState> {
+export async function resolveSignupStateForUser(
+  user: SignupIdentity & {
+    id: string;
+    user_metadata?: Record<string, unknown>;
+  },
+): Promise<ResolvedSignupState> {
   const student = await loadStudentSignupRow(user.id);
-  return resolveSignupState(
-    student,
-    isProfileSetupComplete(user.user_metadata),
-  );
+  return resolveSignupState(student, user);
 }
 
 export { PROFILE_SETUP_COMPLETE_KEY };
