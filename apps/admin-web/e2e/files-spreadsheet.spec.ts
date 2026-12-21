@@ -559,6 +559,7 @@ test('staff create and reopen a spreadsheet, edit formulas together, and insert 
   await expect(header.getByRole('status', { name: 'Saved', exact: true })).toBeVisible();
   await editWorkbookCell(page, 'E5', '4');
   await expect(workbookCell(page, 'E5')).toHaveText('4');
+  await expect(savedStatus(page)).toBeVisible();
   await dragCells(page, workbookCell(page, 'E4'), workbookCell(page, 'E5'));
   await dragCells(page, workbookCell(page, 'E5').getByRole('button', { name: 'Fill handle' }), workbookCell(page, 'E7'));
   await expect(workbookCell(page, 'E7')).toHaveText('8');
