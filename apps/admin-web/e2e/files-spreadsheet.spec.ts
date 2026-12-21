@@ -115,8 +115,9 @@ test('rapid Enter edits remain responsive during a stale workbook refetch', asyn
   const snapshotStarted = Promise.withResolvers<void>();
   const releaseSnapshot = Promise.withResolvers<void>();
   const releaseSecondSave = Promise.withResolvers<void>();
+  const staleSnapshotHeader = 'x-test-stale-snapshot';
   let saved = false;
-  let staleRefetch = false;
+  let holdSnapshot = true;
   await page.route('**' + api, async (route) => {
     if (route.request().method() === 'PATCH') {
       if (saved) {
@@ -126,11 +127,14 @@ test('rapid Enter edits remain responsive during a stale workbook refetch', asyn
       const result = await forwardWorkbookPatch(page, route);
       saved = true;
       await route.fulfill({ response: result });
-    } else if (saved && !staleRefetch) {
-      staleRefetch = true;
+    } else if (saved && holdSnapshot) {
+      // Realtime and save invalidation can replace the first read before it settles.
       snapshotStarted.resolve();
       await releaseSnapshot.promise;
-      await route.fulfill({ response: initial });
+      await route.fulfill({
+        response: initial,
+        headers: { ...initial.headers(), [staleSnapshotHeader]: 'true' },
+      });
     } else await route.continue();
   });
 
@@ -149,9 +153,10 @@ test('rapid Enter edits remain responsive during a stale workbook refetch', asyn
     const openDraft = page.getByRole('textbox', { name: 'Edit A3', exact: true });
     await expect(openDraft).toHaveValue('unfinished');
     const staleResponse = page.waitForResponse((response) => new URL(response.url()).pathname === api
-      && response.request().method() === 'GET');
+      && response.request().method() === 'GET' && response.headers()[staleSnapshotHeader] === 'true');
     releaseSnapshot.resolve();
     const response = await staleResponse;
+    holdSnapshot = false;
     expect(await response.json()).toMatchObject({ revision: 1 });
     await expect(workbookCell(page, 'A1')).toHaveText('saved first');
     await expect(workbookCell(page, 'A2')).toHaveText('second');
@@ -159,6 +164,7 @@ test('rapid Enter edits remain responsive during a stale workbook refetch', asyn
     await expect(openDraft).toHaveValue('unfinished');
     await openDraft.press('Escape');
   } finally {
+    holdSnapshot = false;
     releaseSnapshot.resolve();
     releaseSecondSave.resolve();
   }
