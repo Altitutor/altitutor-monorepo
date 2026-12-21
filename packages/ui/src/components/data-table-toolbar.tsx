@@ -3,6 +3,7 @@
 import {
   choiceFilterMatches,
   encodeViewConfig,
+  getViewSettings,
   readViewSettings,
   type DisplaySettings,
   type SavedView,
@@ -78,6 +79,7 @@ export interface DataTableToolbarProps {
   hideViews?: boolean;
   editingSavedView?: boolean;
   dateFilterTimezone?: string;
+  dateFilterTimezonesByLayout?: Record<string, string>;
   columnHeading?: string;
   conditionFilters?: ToolbarConditionFilters;
   view?: ToolbarView;
@@ -571,7 +573,10 @@ export function DataTableToolbar(props: DataTableToolbarProps) {
   );
   const applySavedView = (saved: SavedView) => {
     if (props.onSavedViewApply) return props.onSavedViewApply(saved);
-    const settings = readViewSettings(saved.config, defaultsRef.current, undefined, props.dateFilterTimezone);
+    const savedSettings = getViewSettings(saved.config);
+    const layout = savedSettings ? savedSettings.layout ?? props.view?.value : defaultsRef.current.layout;
+    const timezone = (layout && props.dateFilterTimezonesByLayout?.[layout]) || props.dateFilterTimezone;
+    const settings = readViewSettings(saved.config, defaultsRef.current, undefined, timezone);
     onQuickFilterApply({ ...saved, config: encodeViewConfig(settings) });
     conditionFilters?.onChange(settings.conditions ?? []);
     for (const group of columnViewGroups) {

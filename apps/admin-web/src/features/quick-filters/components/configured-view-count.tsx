@@ -4,9 +4,9 @@ import { createContext, useContext, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   filterQueryCandidates, getViewSettings, isFilterMetadata, resolveQuickFilterPlaceholders,
-  type Enums, type SavedView,
+  type DisplaySettings, type Enums, type SavedView,
 } from "@altitutor/shared";
-import { selectedFilterMatchesValue } from "@altitutor/ui";
+import { selectedFilterMatchesValue, useCalendarTimezones } from "@altitutor/ui";
 import { utcToAdelaideDate } from "@/features/bookings/utils/dateTimeHelpers";
 import { loadBillingCharges } from "@/features/billing/api/workQueues";
 import { countMailboxThreads } from "@/features/email/api/client";
@@ -17,6 +17,7 @@ import { reconciliationApi } from "@/features/reconciliation/api/reconciliation"
 import { useSessionsTable } from "@/features/sessions/hooks/useSessionsTable";
 import { useInterviewRoundEvents } from "@/features/sessions/hooks/useInterviewRoundEvents";
 import { filterInterviewRoundEvents } from "@/features/sessions/utils/interviewRoundEvents";
+import { sessionViewTimezone } from "@/features/sessions/utils/sessionViewTimezone";
 import { adminShiftsApi } from "@/features/admin-shifts/api/admin-shifts";
 import { billingApi } from "@/features/billing/api/billing";
 import type { InvoiceRow } from "@/features/billing/api/billing";
@@ -151,21 +152,27 @@ function MessagesCount({ name, filters, staffId }: { name: string; filters: Filt
   return <ViewCount name={name} count={data?.filter((item) => matchesConversationListItem(item, { filters, search: "", staffId: staffId ?? null })).length} />;
 }
 
-function SessionCount({ name, filters }: { name: string; filters: Filters }) {
+function SessionCount({ name, settings, staffId }: { name: string; settings: DisplaySettings; staffId?: string }) {
+  const calendar = settings.layout === "calendar";
+  const { timezone } = useCalendarTimezones(calendar);
+  const filters = resolveQuickFilterPlaceholders(settings.filters, staffId, sessionViewTimezone(settings.layout, timezone));
+  const calendarTimezone = calendar ? timezone : undefined;
   const { pathname } = usePaneNavigation();
   const isSidebar = useContext(ViewCountReportContext) !== null;
   const [, entity, id] = isSidebar ? [] : pathname.split("/");
   const scope = entity === "students" ? { studentId: id } : entity === "staff" ? { staffId: id } : entity === "parents" ? { parentId: id } : entity === "classes" ? { classId: id } : {};
   const { filteredSessions, isLoading, error } = useSessionsTable({
     ...scope,
+    timezone: calendarTimezone,
     exhaustPages: true,
     state: { filters, search: "", groupBy: null, page: 1, pageSize: 1, sortBy: "start_at", sortDirection: "asc", visibleColumns: [] },
   });
   const { data: rounds, isLoading: roundsLoading, error: roundsError } = useInterviewRoundEvents(
     strings(filters.from)?.[0], strings(filters.to)?.[0], !filters.reconciliation?.length && !scope.parentId && !scope.classId,
+    calendarTimezone,
   );
   const roundFilters = Object.fromEntries(Object.entries(filters).map(([key, values]) => [key, values.map(String)]));
-  const matchingRounds = filters.reconciliation?.length ? [] : filterInterviewRoundEvents(rounds ?? [], roundFilters, "", scope);
+  const matchingRounds = filters.reconciliation?.length ? [] : filterInterviewRoundEvents(rounds ?? [], roundFilters, "", scope, calendarTimezone);
   return <ViewCount name={name} count={isLoading || error || roundsLoading || roundsError ? undefined : filteredSessions.length + matchingRounds.length} />;
 }
 
@@ -204,9 +211,9 @@ function ListCount({ view, filters }: { view: SavedView; filters: Filters }) {
 export function ConfiguredViewCount({ view, staffId }: { view: SavedView; staffId?: string }) {
   const settings = getViewSettings(view.config);
   if (!settings) return null;
+  if (view.target_entity === "sessions") return <SessionCount name={view.name} settings={settings} staffId={staffId} />;
   const filters = resolveQuickFilterPlaceholders(settings.filters, staffId);
   if (view.target_entity === "messages") return <MessagesCount name={view.name} filters={filters} staffId={staffId} />;
-  if (view.target_entity === "sessions") return <SessionCount name={view.name} filters={filters} />;
   if (view.target_entity === "classes") return <ClassCount name={view.name} filters={filters} />;
   if (view.target_entity === "students") return <StudentCount name={view.name} filters={filters} />;
   return <ListCount view={view} filters={filters} />;

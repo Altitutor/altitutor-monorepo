@@ -24,7 +24,6 @@ import { ArrowUpDown, Search } from "lucide-react";
 import {
   encodeViewConfig,
   getViewSettings,
-  readViewSettings,
   Supabase,
   type QuickFilter,
   type DisplaySettings,
@@ -52,6 +51,7 @@ import { useQuickFilters } from "@/features/quick-filters/hooks/useQuickFilters"
 import { LogAbsenceDialog, LogStaffAbsenceDialog } from "./absences";
 import { SessionsTableRow, SessionsTableRowStudentActions } from "./SessionsTableRow";
 import { getShortSessionName } from "../utils/session-helpers";
+import { sessionViewTimezone } from "../utils/sessionViewTimezone";
 import { useUninvoicedSessions } from "@/features/reconciliation/api/queries";
 import { useStudentSessionBillingDetails } from "../hooks/useStudentSessionBillingDetails";
 
@@ -260,11 +260,9 @@ export function SessionsTable({
     return [builtIn("calendar", "Calendar", settings), ...savedViews];
   }, [savedViews, toolbarView, defaultSort, defaultVisibleColumns, studentId, staffId, parentId]);
 
-  const { timezone } = useCalendarTimezones(renderMode === "calendar");
-  // Table dates are displayed in the device timezone. Calendar dates use the
-  // selected calendar timezone.
-  const tableTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const dateFilterTimezone = renderMode === "calendar" ? timezone : tableTimezone;
+  const { timezone } = useCalendarTimezones();
+  const tableTimezone = sessionViewTimezone("table", timezone);
+  const dateFilterTimezone = sessionViewTimezone(renderMode, timezone);
   const {
     state,
     setSearch,
@@ -642,6 +640,7 @@ export function SessionsTable({
         >
           <DataTableToolbar
             dateFilterTimezone={dateFilterTimezone}
+            dateFilterTimezonesByLayout={{ table: tableTimezone, calendar: timezone }}
             state={state}
             view={toolbarView}
             onSearchChange={setSearch}
@@ -649,15 +648,9 @@ export function SessionsTable({
             onSortChange={setSort}
             onGroupByChange={() => {}}
             onVisibleColumnsChange={setVisibleColumns}
-            onQuickFilterApply={(qf) => applyQuickFilter(qf, currentStaff?.id)}
-            onSavedViewApply={(view) => {
-              const settings = getViewSettings(view.config);
-              const viewTimezone = settings?.layout === "table" ? tableTimezone : dateFilterTimezone;
-              applyQuickFilter(view, currentStaff?.id, viewTimezone);
-              if (settings) toolbarView?.onPresetApply?.(
-                readViewSettings(view.config, settings, currentStaff?.id, viewTimezone),
-              );
-            }}
+            onQuickFilterApply={(qf) => applyQuickFilter(
+              qf, currentStaff?.id, sessionViewTimezone(getViewSettings(qf.config)?.layout ?? renderMode, timezone),
+            )}
             onReset={resetFilters}
             filterDefinitions={availableFilters}
             displayChoiceFilter={toolbarView || renderMode === "calendar"
