@@ -11,6 +11,7 @@ const shaPattern = /^[a-f0-9]{40}$/u;
 const deploymentPath = '.github/workflows/supabase-deploy.yml';
 const mobilePath = '.github/workflows/mobile-release.yml';
 const branches = { develop: 'preview', main: 'production' };
+const teachingAPIPath = /^apps\/tutor-web\/src\/(?:app\/api|features)\/teaching\//u;
 
 export function affectedMobileApps(files) {
   if (!files) return [...mobileApps];
@@ -18,7 +19,7 @@ export function affectedMobileApps(files) {
   for (const file of files) {
     const directApp = mobileApps.find((app) => file.startsWith(`apps/${app}/`));
     if (directApp) affected.add(directApp);
-    else if (/^apps\/tutor-web\/src\/(?:app\/api|features)\/teaching\//u.test(file) || /^scripts\/teaching-release/u.test(file)) affected.add('teaching-ipad');
+    else if (teachingAPIPath.test(file) || /^scripts\/teaching-release/u.test(file)) affected.add('teaching-ipad');
     else if (file.startsWith('packages/native-calendar/')) {
       affected.add('student-app').add('tutor-app');
     } else if (/^(?:packages\/|pnpm-(?:lock\.yaml|workspace\.yaml)$|package\.json$|turbo\.json$|tsconfig\.json$|\.nvmrc$)/u.test(file)) {
@@ -28,6 +29,18 @@ export function affectedMobileApps(files) {
     } else if (file === '.github/workflows/teaching-release.yml') affected.add('teaching-ipad');
   }
   return mobileApps.filter((app) => affected.has(app));
+}
+
+export function teachingNeedsDelivery(release, liveSource, cwd, changedFiles = gitChangedFiles) {
+  if (release.profile !== 'production' || !shaPattern.test(liveSource ?? '')) return true;
+
+  try {
+    return changedFiles(liveSource, release.source, cwd).some((file) =>
+      file.startsWith('apps/teaching-ipad/') || teachingAPIPath.test(file));
+  } catch {
+    console.log('Published Teaching source unavailable or divergent. Keeping Teaching delivery eligible.');
+    return true;
+  }
 }
 
 export function verifyDeployment({ run, jobs, repository, branchHead, requireTutorWeb = false }) {
@@ -151,7 +164,12 @@ function main() {
   const apps = affectedMobileApps(files);
   const matrix = apps.filter((app) => expoApps.includes(app)).flatMap((app) =>
     platforms.map((platform) => ({ app, platform, key: app.split('-')[0].toUpperCase() })));
-  appendFileSync(env.GITHUB_OUTPUT, `expo=${JSON.stringify(matrix)}\nhas_expo=${matrix.length > 0}\nteaching=${apps.includes('teaching-ipad')}\n`);
+  const teachingSelected = apps.includes('teaching-ipad');
+  const teaching = teachingSelected && teachingNeedsDelivery(release, env.TEACHING_LIVE_SOURCE_SHA, env.MOBILE_SOURCE_DIR);
+  if (teachingSelected && !teaching) {
+    console.log('Teaching app and Tutor teaching API are unchanged since the verified published build.');
+  }
+  appendFileSync(env.GITHUB_OUTPUT, `expo=${JSON.stringify(matrix)}\nhas_expo=${matrix.length > 0}\nteaching=${teaching}\n`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

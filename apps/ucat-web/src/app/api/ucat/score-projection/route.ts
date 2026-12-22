@@ -188,6 +188,7 @@ export async function GET() {
     const snapshots: ScoreProjectionSnapshot[] = allocatedHistory.map(
       ({ point, sections }) => ({
         modelVersion: preparation.versions.trajectoryModel,
+        scoreModelVersion: point.scoreModelVersion ?? preparation.versions.scoreModel,
         date: point.date,
         currentEstimate: point.currentEstimate,
         confidence: point.confidence ?? "low",

@@ -107,9 +107,19 @@ export function appleStore(call, app, testflightGroup) {
   }
   async function isAssigned(buildID) {
     if (!testflightGroup) throw new Error('Configure the approved internal TestFlight group');
-    const groups = requiredList(await call(`/v1/builds/${buildID}/betaGroups?limit=200`));
-    return groups.some((group) => group.attributes?.isInternalGroup === true &&
-      (group.id === testflightGroup || group.attributes?.name === testflightGroup));
+    // Developer keys can read beta groups included with a build.
+    const result = await call(query(`/v1/builds/${buildID}`, {
+      include: 'betaGroups', 'limit[betaGroups]': 50, 'fields[betaGroups]': 'name,isInternalGroup',
+    }));
+    const relationship = result?.data?.relationships?.betaGroups;
+    const links = relationship?.data;
+    if (result?.data?.id !== buildID || !Array.isArray(links) || relationship.links?.next ||
+        relationship.meta?.paging?.total > links.length || (links.length && !Array.isArray(result.included))) {
+      throw new Error('Incomplete App Store Connect beta group evidence');
+    }
+    const groupIDs = new Set(links.filter((link) => link.type === 'betaGroups').map((link) => link.id));
+    return (result.included ?? []).some((group) => group.type === 'betaGroups' && groupIDs.has(group.id) &&
+      group.attributes?.isInternalGroup === true && (group.id === testflightGroup || group.attributes?.name === testflightGroup));
   }
   return {
     async distributed() {
@@ -276,15 +286,17 @@ export function googleStore(call, app) {
         const internal = tracks.filter((track) => ['internal', 'qa'].includes(track.track)).flatMap((track) => track.releases ?? []);
         const candidate = internal.find((release) => release.status === 'completed' && release.versionCodes?.includes(build.number));
         if (!candidate) throw new Error('Play internal testing does not contain the exact build');
-        const staged = production.some((release) => release.status === 'completed');
-        if (!staged) throw new Error('First public Play release requires store setup');
-        await call(`${path}/tracks/production`, { method: 'PUT', body: { track: 'production', releases: [
-          ...production.filter((release) => release.status === 'completed'),
-          { name: `cd-${build.source}`, versionCodes: [build.number], status: 'inProgress', userFraction: 0.1 },
-        ] } });
+        const publishedReleases = production.filter((release) => release.status === 'completed');
+        if (!publishedReleases.length) throw new Error('First public Play release requires store setup');
+        const fullRollout = app.android === storeApps['tutor-app'].android;
+        const release = {
+          name: `cd-${build.source}`, versionCodes: [build.number], status: fullRollout ? 'completed' : 'inProgress',
+        };
+        const releases = fullRollout ? [release] : [...publishedReleases, { ...release, userFraction: 0.1 }];
+        await call(`${path}/tracks/production`, { method: 'PUT', body: { track: 'production', releases } });
         await verify();
         await commit();
-        return 'production-inProgress';
+        return `production-${release.status}`;
       });
     },
   };

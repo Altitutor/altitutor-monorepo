@@ -332,6 +332,12 @@ export function SectionProgressContent({
                         {score ?? "Pending"}
                       </span>
                     </div>
+                    {score != null && scoreProjection?.confidence === "low" ? (
+                      <p className="text-sm text-muted-foreground">
+                        Low confidence. Complete more timed sets or mocks for a
+                        more reliable estimate.
+                      </p>
+                    ) : null}
                     {supportsScoreTarget ? (
                       <>
                         <div className="flex justify-between gap-4">

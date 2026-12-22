@@ -12,6 +12,7 @@ import {
 } from "@/features/classes/lib/classes-page-tabs";
 import { SessionsCalendarView } from "@/features/sessions/components/SessionsCalendarView";
 import { SessionModal } from "@/features/sessions/components/SessionModal";
+import { useSessionModalSelection } from "@/features/sessions/hooks/useSessionModalSelection";
 import { LogSessionModal, TutorLogsPanel } from "@/features/tutor-logs/components";
 import { useUnloggedSessions } from "@/features/tutor-logs/hooks";
 import { useCurrentStaff } from "@/features/staff/hooks/useStaffQuery";
@@ -24,10 +25,12 @@ import { TutorPageContainer } from "@/shared/components/layouts";
 export default function ClassesPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(
-    null,
-  );
-  const [isSessionModalOpen, setIsSessionModalOpen] = useState(false);
+  const {
+    sessionId: selectedSessionId,
+    isOpen: isSessionModalOpen,
+    open: handleOpenSession,
+    close: handleCloseSessionModal,
+  } = useSessionModalSelection();
   const [isCalendarDialogOpen, setIsCalendarDialogOpen] = useState(false);
   const [isLogSessionModalOpen, setIsLogSessionModalOpen] = useState(false);
   const [logSessionPreselectedId, setLogSessionPreselectedId] = useState<
@@ -59,23 +62,12 @@ export default function ClassesPage() {
     const linkedSessionId = searchParams.get("session");
     if (!linkedSessionId) return;
 
-    setSelectedSessionId(linkedSessionId);
-    setIsSessionModalOpen(true);
+    handleOpenSession(linkedSessionId);
     const params = new URLSearchParams(searchParams.toString());
     params.delete("session");
     const query = params.toString();
     router.replace(query ? `/classes?${query}` : "/classes", { scroll: false });
-  }, [router, searchParams]);
-
-  const handleOpenSession = (sessionId: string) => {
-    setSelectedSessionId(sessionId);
-    setIsSessionModalOpen(true);
-  };
-
-  const handleCloseSessionModal = () => {
-    setIsSessionModalOpen(false);
-    setTimeout(() => setSelectedSessionId(null), 300);
-  };
+  }, [handleOpenSession, router, searchParams]);
 
   const handleOpenLogSession = (preselectedSessionId?: string) => {
     setLogSessionPreselectedId(preselectedSessionId);

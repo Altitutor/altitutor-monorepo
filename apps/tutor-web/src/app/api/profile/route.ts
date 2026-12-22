@@ -1,4 +1,5 @@
 import { captureApiError } from '@/lib/sentry/capture-api-error';
+import { withIsolationScope } from '@sentry/nextjs';
 import { NextRequest, NextResponse } from 'next/server';
 import { getServiceRoleClient } from '@/shared/lib/supabase/service-role';
 import { createClient } from '@/shared/lib/supabase/server-ssr';
@@ -30,10 +31,12 @@ const ALLOWED_UPDATE_FIELDS = [
  * - Can only update whitelisted fields
  */
 export async function PATCH(request: NextRequest) {
+  let operation = 'read request';
   try {
     const body = await request.json();
     
     // Get the authenticated user's supabase client
+    operation = 'authorize Tutor';
     const userClient = await createClient(request);
     
     // Verify user is a tutor
@@ -68,6 +71,7 @@ export async function PATCH(request: NextRequest) {
     }
     
     // Filter body to only include whitelisted fields
+    operation = 'prepare profile update';
     type StaffUpdate = Database['public']['Tables']['staff']['Update'];
     const updates: Partial<StaffUpdate> = {};
     for (const field of ALLOWED_UPDATE_FIELDS) {
@@ -121,16 +125,36 @@ export async function PATCH(request: NextRequest) {
       }
     }
     
-    const { data, error } = await serviceClient
-      .from('staff')
-      .update(updates)
-      .eq('id', tutorId)
-      .select()
-      .single();
+    operation = 'write profile';
+    const { data, error } = await withIsolationScope(async (scope) => {
+      // The Supabase integration captures raw database errors before returning them.
+      // Postgres messages and details can include submitted values or the full row.
+      // Keep those events and the SDK's breadcrumbs inside this update's scope.
+      scope.addEventProcessor(() => null);
+      return await serviceClient
+        .from('staff')
+        .update(updates)
+        .eq('id', tutorId)
+        .select()
+        .single();
+    });
     
     if (error) {
-      console.error('Error updating profile:', error);
-      captureApiError(error, "/api/profile");
+      if (
+        typeof updates.phone_number === 'string' &&
+        ((error.code === 'P0001' && error.message.startsWith('Invalid phone number format. Expected E.164 format')) ||
+          (error.code === '23514' && error.message.includes('"staff_phone_e164_check"')))
+      ) {
+        return NextResponse.json(
+          { error: 'Enter a valid phone number with a country code and no more than 15 digits.' },
+          { status: 400 }
+        );
+      }
+
+      const code = /^(?:[A-Z0-9]{5}|PGRST[0-9]{3})$/.test(error.code) ? error.code : 'unknown';
+      const message = `Tutor profile update failed (${code})`;
+      console.error(message);
+      captureApiError(new Error(message), '/api/profile');
       return NextResponse.json(
         { error: 'Failed to update profile' },
         { status: 500 }
@@ -164,9 +188,10 @@ export async function PATCH(request: NextRequest) {
       message: 'Profile updated successfully',
     });
     
-  } catch (error) {
-    captureApiError(error, "/api/profile");
-    console.error('Error in PATCH /api/profile:', error);
+  } catch {
+    const message = `Unexpected error updating Tutor profile (${operation})`;
+    captureApiError(new Error(message), '/api/profile');
+    console.error(message);
     return NextResponse.json(
       { error: 'Internal server error' },
       { status: 500 }

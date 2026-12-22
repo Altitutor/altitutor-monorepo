@@ -1,9 +1,9 @@
 'use client';
 
-import { useState } from 'react';
 import { Skeleton, SkeletonPageHeader, SkeletonTable } from '@altitutor/ui';
 import { TutorPageContainer } from '@/shared/components/layouts';
 import { SessionModal } from '@/features/sessions/components/SessionModal';
+import { useSessionModalSelection } from '@/features/sessions/hooks/useSessionModalSelection';
 import { useCurrentStaff } from '@/features/staff/hooks/useStaffQuery';
 import { usePayTierProgress } from '../hooks/usePayTierProgress';
 import { PayTierTierCards } from './PayTierTierCards';
@@ -14,18 +14,12 @@ export function PayTierPageContent() {
   const { data: staff } = useCurrentStaff();
   const { data: progress, isLoading, isError, error } = usePayTierProgress();
 
-  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
-  const [isSessionModalOpen, setIsSessionModalOpen] = useState(false);
-
-  const handleOpenSession = (sessionId: string) => {
-    setSelectedSessionId(sessionId);
-    setIsSessionModalOpen(true);
-  };
-
-  const handleCloseSessionModal = () => {
-    setIsSessionModalOpen(false);
-    setTimeout(() => setSelectedSessionId(null), 300);
-  };
+  const {
+    sessionId: selectedSessionId,
+    isOpen: isSessionModalOpen,
+    open: handleOpenSession,
+    close: handleCloseSessionModal,
+  } = useSessionModalSelection();
 
   if (isLoading) {
     return (

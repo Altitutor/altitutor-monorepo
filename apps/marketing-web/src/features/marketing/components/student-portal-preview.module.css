@@ -101,6 +101,10 @@
   animation: portalRippleFile var(--portal-loop) linear infinite;
 }
 
+.stage[data-paused] * {
+  animation-play-state: paused;
+}
+
 @keyframes portalSubject {
   0%,
   17% {

@@ -787,13 +787,13 @@ export function Composer({
             )}
 
             {(contactId || conversationId) && availableSenders && availableSenders.length > 0 && (
-              <ComposerControlTooltip label="Select sender" compact={!canExpand}><ComposerSenderSelector
+              <ComposerSenderSelector
                 availableSenders={groupChatId ? availableSenders.filter((sender) => sender.provider === 'IMESSAGE') : availableSenders}
                 selectedSenderId={selectedSenderId}
                 onSelectSender={setSelectedSenderId}
                 canExpand={canExpand}
                 disabled={send.isPending || (!contactId && !conversationId)}
-              /></ComposerControlTooltip>
+              />
             )}
             <ComposerRecipientSelector
               name={recipientName}

@@ -19,8 +19,8 @@ import {
 } from "lucide-react";
 import portalStyles from "./student-portal-preview.module.css";
 
-const STUDENT_CANVAS_WIDTH = 1040;
-const STUDENT_CANVAS_HEIGHT = 680;
+export const STUDENT_CANVAS_WIDTH = 1040;
+export const STUDENT_CANVAS_HEIGHT = 680;
 const STUDENT_FG = "text-[hsl(212_86%_14%)]";
 const STUDENT_MUTED = "text-[hsl(212_86%_25%)]";
 const STUDENT_CARD =
@@ -483,6 +483,19 @@ function NotesScene() {
   );
 }
 
+export function StudentPortalCanvas({ paused = false }: { paused?: boolean }) {
+  return (
+    <StudentShell>
+      <div className={portalStyles.stage} data-paused={paused || undefined}>
+        <div className={portalStyles.subject}><SubjectScene /></div>
+        <div className={portalStyles.topic}><TopicScene /></div>
+        <div className={portalStyles.files}><FilesScene /></div>
+        <div className={portalStyles.notes}><NotesScene /></div>
+      </div>
+    </StudentShell>
+  );
+}
+
 export function StudentPortalPreview() {
   const viewportRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
@@ -517,22 +530,7 @@ export function StudentPortalPreview() {
           transform: `translate(-50%, -50%) scale(${scale})`,
         }}
       >
-        <StudentShell>
-          <div className={portalStyles.stage}>
-            <div className={portalStyles.subject}>
-              <SubjectScene />
-            </div>
-            <div className={portalStyles.topic}>
-              <TopicScene />
-            </div>
-            <div className={portalStyles.files}>
-              <FilesScene />
-            </div>
-            <div className={portalStyles.notes}>
-              <NotesScene />
-            </div>
-          </div>
-        </StudentShell>
+        <StudentPortalCanvas />
       </div>
     </div>
   );

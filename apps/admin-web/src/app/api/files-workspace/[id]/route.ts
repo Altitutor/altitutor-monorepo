@@ -44,7 +44,7 @@ export async function GET(request: Request, { params }: RouteContext) {
   const [internal, teaching, owner, teachingState] = await Promise.all([
     access.db.from('workspace_file_topics').select(linkFields).eq('file_id', id).is('topics.deleted_at', null),
     access.db.from('topics_files').select(linkFields).eq('file_id', id),
-    access.db.from('files').select('staff(first_name,last_name)').eq('id', id).maybeSingle(),
+    access.db.from('files').select('staff!files_created_by_fkey(first_name,last_name)').eq('id', id).maybeSingle(),
     access.db.from('topics_files').select('id').eq('file_id', id).limit(1),
   ]);
   if (internal.error || teaching.error || teachingState.error) return filesError('Could not load the file’s topics.', 503);

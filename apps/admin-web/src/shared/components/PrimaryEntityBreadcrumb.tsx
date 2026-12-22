@@ -1,13 +1,8 @@
 "use client";
 import { Breadcrumb } from "./Breadcrumb";
-import { useBreadcrumbs } from "@/shared/hooks/useBreadcrumbs";
+import { usePageBreadcrumbs } from "@/shared/hooks/useBreadcrumbs";
 export function PrimaryEntityBreadcrumb({ label }: { label?: string }) {
-  const breadcrumbs = useBreadcrumbs();
-  const items = label
-    ? breadcrumbs.map((item, index) =>
-        index === breadcrumbs.length - 1 ? { ...item, label } : item,
-      )
-    : breadcrumbs;
+  const { items } = usePageBreadcrumbs({ label });
   return (
     <Breadcrumb
       items={items}

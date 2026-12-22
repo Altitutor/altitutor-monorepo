@@ -15,7 +15,7 @@ export interface ProfileImageData {
 }
 
 export interface TutorProfileUpdate {
-  phone_number?: string;
+  phone_number?: string | null;
   birthday?: string | null;
   profile_bio?: string | null;
   profile_image_file_id?: string | null;

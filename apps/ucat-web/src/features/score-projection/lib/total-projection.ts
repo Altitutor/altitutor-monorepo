@@ -3,6 +3,7 @@ import type {
   ProjectionConfidence,
   ProjectionHorizon,
   ProjectionPoint,
+  ScoreProjectionSnapshot,
   SectionScoreProjection,
   TotalScoreProjection,
 } from "@/features/score-projection/types/score-projection";
@@ -14,6 +15,19 @@ const CONFIDENCE_RANK: Record<ProjectionConfidence, number> = {
   medium: 1,
   high: 2,
 };
+
+export function snapshotsFromLatestScoreModel(
+  snapshots: ScoreProjectionSnapshot[],
+): ScoreProjectionSnapshot[] {
+  const latest = snapshots.reduce<ScoreProjectionSnapshot | undefined>(
+    (latest, snapshot) =>
+      latest && latest.date > snapshot.date ? latest : snapshot,
+    undefined,
+  );
+  return snapshots.filter(
+    (snapshot) => snapshot.scoreModelVersion === latest?.scoreModelVersion,
+  );
+}
 
 function lowestConfidence(
   projections: SectionScoreProjection[],

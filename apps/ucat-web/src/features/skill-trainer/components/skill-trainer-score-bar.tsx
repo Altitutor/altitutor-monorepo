@@ -3,8 +3,23 @@
 import type { ComponentType, ReactNode } from "react";
 import { Clock, Flame, LogOut, Trophy } from "lucide-react";
 import { motion } from "motion/react";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@altitutor/ui";
 import { Button } from "@/components/ui/button";
 import { ScoreDeltaFeedback } from "@/features/skill-trainer/components/score-bar-feedback";
+import {
+  SKILL_TRAINER_LEAVE_DESCRIPTION,
+  SKILL_TRAINER_LEAVE_TITLE,
+} from "@/features/skill-trainer/hooks/use-leave-guard";
 import { cn } from "@/lib/utils";
 
 function StatPill({
@@ -43,14 +58,19 @@ export function SkillTrainerScoreBar({
   streak,
   streakEnabled,
   scoreDelta,
-  onExit,
+  exitConfirmation,
 }: {
   remaining: number;
   score: number;
   streak: number;
   streakEnabled: boolean;
   scoreDelta: { id: number; value: number } | null;
-  onExit?: () => void;
+  exitConfirmation?: {
+    open: boolean;
+    pending: boolean;
+    onOpenChange: (open: boolean) => void;
+    onConfirm: () => void;
+  };
 }) {
   const showStreak = streakEnabled && streak >= 2;
   const streakLevel = streak >= 15 ? 4 : streak >= 10 ? 3 : streak >= 5 ? 2 : 1;
@@ -162,17 +182,39 @@ export function SkillTrainerScoreBar({
           ) : null}
         </div>
       </div>
-      {onExit ? (
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="shrink-0 gap-1.5 px-2 text-muted-foreground hover:text-foreground sm:px-3"
-          onClick={onExit}
+      {exitConfirmation ? (
+        <AlertDialog
+          open={exitConfirmation.open}
+          onOpenChange={exitConfirmation.onOpenChange}
         >
-          <LogOut className="h-4 w-4" aria-hidden />
-          <span className="hidden sm:inline">Exit</span>
-        </Button>
+          <AlertDialogTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label="Exit"
+              disabled={exitConfirmation.pending}
+              className="shrink-0 gap-1.5 px-2 text-muted-foreground hover:text-foreground sm:px-3"
+            >
+              <LogOut className="h-4 w-4" aria-hidden />
+              <span className="hidden sm:inline">Exit</span>
+            </Button>
+          </AlertDialogTrigger>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>{SKILL_TRAINER_LEAVE_TITLE}</AlertDialogTitle>
+              <AlertDialogDescription>
+                {SKILL_TRAINER_LEAVE_DESCRIPTION}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Keep playing</AlertDialogCancel>
+              <AlertDialogAction onClick={exitConfirmation.onConfirm}>
+                Discard run
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       ) : null}
     </div>
   );

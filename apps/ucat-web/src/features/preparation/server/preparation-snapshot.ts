@@ -3,6 +3,7 @@ import "server-only";
 import type { Database, Json } from "@altitutor/shared";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabaseAdmin } from "@/lib/supabase/admin";
+import { previousReadableScoreModel } from "@/features/preparation/lib/policy";
 import type { PreparationForecastHistorySnapshot } from "@/features/preparation/lib/forecast-evidence";
 import type { PreparationEngineResult } from "@/features/preparation/model/types";
 
@@ -60,23 +61,32 @@ export async function loadLatestPreparationSnapshot(
   supabase: SupabaseClient<Database>,
   versions: PreparationEngineResult["versions"],
 ): Promise<PreparationProjectionSnapshot | null> {
-  // Study-plan policy changes do not invalidate persisted score projections.
-  const { data, error } = await supabase
-    .from("vstudent_ucat_preparation_snapshots")
-    .select("generated_at, snapshot")
-    .eq("engine_version", versions.engine)
-    .eq("score_model_version", versions.scoreModel)
-    .eq("trajectory_model_version", versions.trajectoryModel)
-    .order("generated_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (error) throw error;
-  if (!data?.generated_at || !data.snapshot) return null;
-  const snapshot = data.snapshot as unknown as Omit<
-    PreparationProjectionSnapshot,
-    "generatedAt"
-  >;
-  return { ...snapshot, generatedAt: data.generated_at };
+  async function loadScoreModel(scoreModel: string) {
+    // Study-plan policy changes do not invalidate persisted score projections.
+    const { data, error } = await supabase
+      .from("vstudent_ucat_preparation_snapshots")
+      .select("generated_at, snapshot")
+      .eq("engine_version", versions.engine)
+      .eq("score_model_version", scoreModel)
+      .eq("trajectory_model_version", versions.trajectoryModel)
+      .order("generated_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (error) throw error;
+    if (!data?.generated_at || !data.snapshot) return null;
+    const snapshot = data.snapshot as unknown as Omit<
+      PreparationProjectionSnapshot,
+      "generatedAt"
+    >;
+    return { ...snapshot, generatedAt: data.generated_at };
+  }
+
+  const current = await loadScoreModel(versions.scoreModel);
+  const previousScoreModel = previousReadableScoreModel(versions.scoreModel);
+  if (current || !previousScoreModel) return current;
+
+  // Keep an already displayed v2 result until the background worker writes v3.
+  return loadScoreModel(previousScoreModel);
 }
 
 export async function loadPreparationEvidenceWatermark(

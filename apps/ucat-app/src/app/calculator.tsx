@@ -1,11 +1,18 @@
 import { View } from "react-native";
-import { Stack } from "expo-router/stack";
+import { isIPad } from "@/features/navigation/ipad-sheet-close";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useColors } from "@/components/ui";
+import { Screen, useColors } from "@/components/ui";
 import { Calculator } from "@/features/skill-trainer/components/calculator";
 export default function CalculatorSheet() {
   const c = useColors();
   const insets = useSafeAreaInsets();
+  if (isIPad)
+    return (
+      <Screen>
+        <Calculator />
+      </Screen>
+    );
+
   return (
     <View
       style={{
@@ -16,7 +23,6 @@ export default function CalculatorSheet() {
         paddingBottom: Math.max(12, insets.bottom),
       }}
     >
-      <Stack.Screen options={{ headerShown: false, title: "" }} />
       <Calculator />
     </View>
   );

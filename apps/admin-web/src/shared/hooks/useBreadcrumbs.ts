@@ -4,6 +4,7 @@ import { usePathname, useSearchParams } from 'next/navigation';
 import { primaryTrail } from '@/shared/utils/primaryOwnership';
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import type { PanePageTitle } from "./usePanePageHeader";
 import type { BreadcrumbItem } from '@/shared/components/Breadcrumb';
 import { studentsApi } from '@/features/students/api';
 import { staffApi } from '@/features/staff/api';
@@ -533,4 +534,24 @@ export function useBreadcrumbs(editorFolderId: string | null = null): Breadcrumb
     issueQueries.data,
     projectQueries.data,
   ]);
+}
+
+/** Compose record and editor headers without exposing title precedence to callers. */
+export function usePageBreadcrumbs({ label, editor }: {
+  label?: string;
+  editor?: PanePageTitle | null;
+} = {}): { items: BreadcrumbItem[]; hasSection: boolean } {
+  const pathname = usePathname();
+  const currentEditor = editor?.pathname === pathname ? editor : null;
+  const breadcrumbs = useBreadcrumbs(currentEditor?.folderId);
+  const title = currentEditor?.title ?? label;
+  const items = title
+    ? breadcrumbs.map((item, index) =>
+        index === breadcrumbs.length - 1 ? { ...item, label: title } : item,
+      )
+    : breadcrumbs;
+  return {
+    items: currentEditor?.section ? [...items, currentEditor.section] : items,
+    hasSection: Boolean(currentEditor?.section),
+  };
 }

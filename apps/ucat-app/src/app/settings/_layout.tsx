@@ -1,5 +1,6 @@
 import { Platform } from "react-native";
 import { Stack } from "expo-router/stack";
+import { iPadSheetCloseOptions } from "@/features/navigation/ipad-sheet-close";
 import { useColors } from "@/components/ui";
 import { useAttemptBannerStackScreenOptions } from "@/features/practice/components/attempt-banner-inset";
 export default function Layout() {
@@ -21,7 +22,10 @@ export default function Layout() {
       }}
     >
       <Stack.Screen name="referrals" options={{ title: "Refer friends" }} />
-      <Stack.Screen name="index" options={{ title: "Menu" }} />
+      <Stack.Screen
+        name="index"
+        options={{ title: "Menu", ...iPadSheetCloseOptions }}
+      />
       <Stack.Screen
         name="app-settings"
         options={{ title: "App settings", headerLargeTitleEnabled: false }}

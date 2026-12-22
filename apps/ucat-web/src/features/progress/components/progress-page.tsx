@@ -4,7 +4,10 @@ import { useMemo } from "react";
 import { motion } from "motion/react";
 import { Card, CardContent, Skeleton } from "@altitutor/ui";
 import { lookupUcatAnzTotalPercentile } from "@altitutor/ucat-percentiles";
-import { deriveTotalScoreProjection } from "@/features/score-projection/lib/total-projection";
+import {
+  deriveTotalScoreProjection,
+  snapshotsFromLatestScoreModel,
+} from "@/features/score-projection/lib/total-projection";
 import { useScoreProjection } from "@/features/score-projection/hooks/use-score-projection";
 import { useStudyPlan } from "@/features/study-plan/hooks/use-study-plan";
 import { todayIso } from "@/features/study-plan/lib/dates";
@@ -229,14 +232,12 @@ export function ProgressPageContent({
 }: ProgressPageContentProps) {
   const { containerVariants, itemVariants } = useUcatStaggerMotion();
   const currentEstimate = totalProjection?.currentEstimate ?? null;
-  const history = snapshots.map((snapshot) => ({
-    date: snapshot.date,
-    value: snapshot.currentEstimate,
-  }));
-  const earliestRecent = history.length > 1 ? history[0] : null;
+  const comparableSnapshots = snapshotsFromLatestScoreModel(snapshots);
+  const earliestRecent =
+    comparableSnapshots.length > 1 ? comparableSnapshots[0] : null;
   const improvement =
     currentEstimate != null && earliestRecent
-      ? Math.round(currentEstimate - earliestRecent.value)
+      ? Math.round(currentEstimate - earliestRecent.currentEstimate)
       : null;
   const futurePoint = totalProjection?.projection.reduce(
     (nearest, point) =>
