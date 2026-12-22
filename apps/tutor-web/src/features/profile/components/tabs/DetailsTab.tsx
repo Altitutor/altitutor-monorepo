@@ -92,7 +92,7 @@ export function DetailsTab({ profile }: DetailsTabProps) {
     setIsSubmitting(true);
     try {
       await updateProfile.mutateAsync({
-        phone_number: formData.phone_number || undefined,
+        phone_number: formData.phone_number || null,
         birthday: formData.birthday || null,
       });
       
