@@ -11,9 +11,11 @@ import type { sessionsApi } from '@/features/sessions/api/sessions'
 import { UcatPageHeader, UcatPageSkeleton } from '@/features/ucat/shared/components'
 import { UcatRowActions } from '@/features/ucat/shared/row-actions'
 import { tutorTableBodyRow, tutorTableHeaderRow, tutorTableShell, tutorToolbarProps } from '@/shared/lib/tutor-visual'
-import { useLiveSessionStates } from '../hooks/useLiveTeaching'
+import { useLiveBlocks, useLiveSessionStates } from '../hooks/useLiveTeaching'
 import { CreateOnlineSession } from './CreateOnlineSession'
 import { LiveSessionEditor } from './LiveSessionEditor'
+import { useLiveResourceOptions } from './LiveResourcePicker'
+import { TutorSessionReview } from './TutorSessionReview'
 
 export function LiveSessionsPage() {
   const router = useRouter()
@@ -25,12 +27,13 @@ export function LiveSessionsPage() {
   const [dayCount, setDayCount] = useState<1 | 3 | 7>(7)
   const [visibleColumns, setVisibleColumns] = useState(['session', 'when', 'status'])
   const [editing, setEditing] = useState<string | null>(null)
+  const [reviewing, setReviewing] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
   const rows = useMemo(() => (sessions.data ?? []).filter((session): session is Session => session.subject_name === 'UCAT' && !!session.session_id && !session.calendar_tombstone_until)
     .filter((session) => [session.long_name, session.short_name, session.start_at].some((value) => value?.toLowerCase().includes(search.toLowerCase().trim())))
     .sort((a, b) => (a.start_at ?? '').localeCompare(b.start_at ?? '')), [search, sessions.data])
   const status = (session: Session) => session.session_status !== 'ACTIVE' ? (session.session_status ?? 'Unknown') : liveStates.isLoading ? 'Loading…' : liveStates.isError ? 'Unavailable' : liveStates.data?.find((state) => state.session_id === session.session_id)?.ended_at ? 'Ended' : liveStates.data?.some((state) => state.session_id === session.session_id) ? 'Live' : 'Scheduled'
-  const actions = (session: Session) => [{ label: 'Edit session', icon: <Pencil className="h-4 w-4" />, onClick: () => setEditing(session.session_id) }, ...(session.session_status === 'ACTIVE' ? [{ label: status(session) === 'Ended' ? 'Review session' : status(session) === 'Live' ? 'Rejoin' : 'Enter session', icon: <DoorOpen className="h-4 w-4" />, onClick: () => router.push(`/ucat/sessions/${session.session_id}`) }] : [])]
+  const actions = (session: Session) => [{ label: 'Edit session', icon: <Pencil className="h-4 w-4" />, onClick: () => setEditing(session.session_id) }, ...(session.session_status === 'ACTIVE' ? [{ label: status(session) === 'Ended' ? 'Review session' : status(session) === 'Live' ? 'Rejoin' : 'Enter session', icon: <DoorOpen className="h-4 w-4" />, onClick: () => { if (status(session) === 'Ended') setReviewing(session.session_id); else router.push(`/ucat/sessions/${session.session_id}`) } }] : [])]
   if (sessions.isLoading) return <UcatPageSkeleton rows={8} />
   return <div className="space-y-6 py-8 md:py-10">
     <UcatPageHeader title="UCAT Sessions" description="Prepare your UCAT sessions" backHref="/ucat" breadcrumbs={[{ label: 'UCAT', href: '/ucat' }, { label: 'Sessions' }]} actions={<Button onClick={() => setCreating(true)}>New online session</Button>} />
@@ -41,9 +44,20 @@ export function LiveSessionsPage() {
     </TableBody></Table></div>}
     {creating ? <CreateOnlineSession onClose={() => { setCreating(false); void sessions.refetch() }} onCreated={(id) => { setCreating(false); void sessions.refetch(); setEditing(id) }} /> : null}
     {editing ? <LiveSessionEditor sessionId={editing} onClose={() => setEditing(null)} /> : null}
+    {reviewing ? <SessionListReview sessionId={reviewing} onClose={() => setReviewing(null)} /> : null}
   </div>
 }
 
+
+function SessionListReview({ sessionId, onClose }: { sessionId: string; onClose: () => void }) {
+  const blocks = useLiveBlocks(sessionId)
+  const catalog = useLiveResourceOptions(sessionId)
+  const blockTitles = (blocks.data ?? []).map((block) => ({
+    id: block.id,
+    title: catalog.options.find((item) => 'resource_kind' in item.placement && item.placement.resource_kind === block.resource_kind && item.id === block.resource_id)?.label ?? `${block.resource_kind} resource`,
+  }))
+  return <TutorSessionReview sessionId={sessionId} blockTitles={blockTitles} onClose={onClose} />
+}
 
 type Session = Awaited<ReturnType<typeof sessionsApi.getAllSessions>>[number] & { session_id: string }
 type SessionActions = React.ComponentProps<typeof UcatRowActions>['actions']
