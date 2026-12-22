@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
@@ -61,4 +61,26 @@ test('DEV-598: signup fixture failures stop a captured block lookup', () => {
   const success = spawnSync('bash', ['-c', 'source "$PHASES"; root=/fixture; verify() { return 0; }; python3() { printf "a5980000-0000-4000-8000-000000000003"; }; block=$(signup_sql block); printf "%s" "$block"'], { cwd: root, env: { ...process.env, PHASES: phases }, encoding: 'utf8' })
   assert.equal(success.status, 0)
   assert.equal(success.stdout, 'a5980000-0000-4000-8000-000000000003')
+})
+
+test('DEV-598: signup browser uses the same tree as the owned source', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'signup-source-test-'))
+  try {
+    const source = join(dir, 'source')
+    const other = join(dir, 'other')
+    const alias = join(dir, 'source-alias')
+    mkdirSync(source)
+    mkdirSync(other)
+    symlinkSync(source, alias)
+    const invoke = (app) => spawnSync('bash', ['-c', 'source "$PHASES"; signup_require_source_root "$SOURCE" "$APP"'], { env: { ...process.env, PHASES: phases, SOURCE: source, APP: app }, encoding: 'utf8' })
+    assert.equal(invoke(source).status, 0)
+    assert.equal(invoke(alias).status, 0)
+    assert.notEqual(invoke(other).status, 0)
+    assert.notEqual(invoke(join(dir, 'missing')).status, 0)
+    const launcher = spawnSync('bash', [resolve(root, 'scripts/run-ucat-signup-phases.sh')], { cwd: root, env: { ...process.env, UCAT_SIGNUP_APP_ROOT: other }, encoding: 'utf8' })
+    assert.notEqual(launcher.status, 0)
+    assert.match(launcher.stderr, /Signup browser tree must match the owned source tree/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

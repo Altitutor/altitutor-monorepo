@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+signup_require_source_root() {
+  [[ -d "$1" && -d "$2" && "$1" -ef "$2" ]] || { echo 'Signup browser tree must match the owned source tree' >&2; return 1; }
+}
+
 signup_sql() {
   verify || return
   python3 "$root/scripts/ucat-signup-fixture.py" "$1" || return

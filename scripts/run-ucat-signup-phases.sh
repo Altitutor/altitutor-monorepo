@@ -3,6 +3,7 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 source "$root/scripts/ucat-signup-phases.sh"
 app="${UCAT_SIGNUP_APP_ROOT:-$root}"
+signup_require_source_root "$root" "$app"
 if env | cut -d= -f1 | grep -q '^PG'; then echo 'Inherited libpq settings are forbidden' >&2; exit 1; fi
 umask 077
 private_dir=$(mktemp -d "${TMPDIR:-/tmp}/ucat-signup-state.XXXXXXXX")
