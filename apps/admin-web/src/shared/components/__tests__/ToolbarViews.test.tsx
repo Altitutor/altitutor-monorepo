@@ -2,6 +2,27 @@ import * as React from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DataTableToolbar } from "@altitutor/ui";
+import { encodeViewConfig, type SavedView } from "@altitutor/shared";
+
+it("keeps the default active-chip reset behavior for other tables", async () => {
+  const settings = {
+    filters: { status: ["active"] }, sortBy: "name", sortDirection: "asc" as const,
+    groupBy: null, visibleColumns: ["name"],
+  };
+  const view = (id: string, name: string, filters: Record<string, unknown[]>): SavedView => ({
+    id, name, target_entity: "tasks", user_id: null, created_at: "", updated_at: "",
+    config: encodeViewConfig({ ...settings, filters }),
+  });
+  const views = [view("builtin:tasks:default", "All tasks", {}), view("active", "Active tasks", settings.filters)];
+  const apply = jest.fn();
+  render(<DataTableToolbar state={{ ...settings, search: "", page: 1, pageSize: 20 }}
+    quickFilters={views} onQuickFilterApply={apply} onSearchChange={() => {}}
+    onFiltersChange={() => {}} onSortChange={() => {}} onGroupByChange={() => {}}
+    onVisibleColumnsChange={() => {}} onReset={() => {}} filterDefinitions={[]}
+    columnDefinitions={[{ key: "name", label: "Name" }]} sortOptions={[]} />);
+  await userEvent.click(screen.getByRole("button", { name: "Active tasks", pressed: true }));
+  expect(apply).toHaveBeenCalledWith(expect.objectContaining({ id: "builtin:tasks:default" }));
+});
 
 beforeAll(() => {
   global.structuredClone = <T,>(value: T): T =>

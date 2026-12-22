@@ -3,6 +3,7 @@
 import {
   choiceFilterMatches,
   encodeViewConfig,
+  getViewSettings,
   readViewSettings,
   type DisplaySettings,
   type SavedView,
@@ -46,7 +47,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "./popover";
 import { ToolbarSelectRow } from "./toolbar-select-row";
 import { SearchableSelectInline } from "./searchable-select-inline";
 export type { ToolbarFilterEditor, ToolbarFilterEditorContext } from "./toolbar-filters";
-import { ToolbarAddFilter, ToolbarFilterPills } from "./toolbar-filters";
+import { ToolbarAddFilter, ToolbarFilterPills, type ToolbarFilterChangeOptions } from "./toolbar-filters";
+export type { ToolbarFilterChangeOptions } from "./toolbar-filters";
 import type { ToolbarConditionFilters } from "./toolbar-filter-pill";
 import {
   toolbarControlSelectedStyles,
@@ -78,6 +80,10 @@ export interface DataTableToolbarProps {
   hideViews?: boolean;
   editingSavedView?: boolean;
   dateFilterTimezone?: string;
+  dateFilterTimezonesByLayout?: Record<string, string>;
+  displayedViewLayout?: string;
+  keepViewLayout?: boolean;
+  reapplySelectedView?: boolean;
   columnHeading?: string;
   conditionFilters?: ToolbarConditionFilters;
   view?: ToolbarView;
@@ -93,11 +99,12 @@ export interface DataTableToolbarProps {
   groupByRequiredForLayout?: (layout: string | undefined) => boolean;
   state: DataTableState & { committedViewHref?: string; defaultViewSettings?: DisplaySettings };
   onSearchChange: (value: string) => void;
-  onFiltersChange: (filters: Record<string, unknown[]>) => void;
+  onFiltersChange: (filters: Record<string, unknown[]>, options?: ToolbarFilterChangeOptions) => void;
   onSortChange: (field: string | null, direction: "asc" | "desc") => void;
   onGroupByChange: (field: string | null) => void;
   onVisibleColumnsChange: (columns: string[]) => void;
   onQuickFilterApply: (qf: QuickFilter) => void;
+  onSavedViewSelect?: (view: SavedView, settings: DisplaySettings) => void;
   onSavedViewApply?: (view: SavedView) => void;
   activeViewId?: string;
   onReset: () => void;
@@ -567,10 +574,20 @@ export function DataTableToolbar(props: DataTableToolbarProps) {
     quickFilters,
     currentSettings,
     defaultsRef.current,
+    props.dateFilterTimezone,
+    props.displayedViewLayout,
+    props.keepViewLayout,
   );
   const applySavedView = (saved: SavedView) => {
     if (props.onSavedViewApply) return props.onSavedViewApply(saved);
-    const settings = readViewSettings(saved.config, defaultsRef.current, undefined, props.dateFilterTimezone);
+    const savedSettings = getViewSettings(saved.config);
+    const layout = props.keepViewLayout
+      ? props.displayedViewLayout
+      : savedSettings ? savedSettings.layout ?? props.view?.value : defaultsRef.current.layout;
+    const timezone = (layout && props.dateFilterTimezonesByLayout?.[layout]) || props.dateFilterTimezone;
+    const resolved = readViewSettings(saved.config, defaultsRef.current, undefined, timezone);
+    const settings = props.keepViewLayout && layout ? { ...resolved, layout } : resolved;
+    props.onSavedViewSelect?.(saved, settings);
     onQuickFilterApply({ ...saved, config: encodeViewConfig(settings) });
     conditionFilters?.onChange(settings.conditions ?? []);
     for (const group of columnViewGroups) {
@@ -908,6 +925,10 @@ export function DataTableToolbar(props: DataTableToolbarProps) {
               hideShortcutHints={compact}
               committedViewHref={state.committedViewHref}
               activeViewId={props.activeViewId}
+              dateFilterTimezone={props.dateFilterTimezone}
+              displayedViewLayout={props.displayedViewLayout}
+              keepViewLayout={props.keepViewLayout}
+              reapplySelectedView={props.reapplySelectedView}
               views={quickFilters}
               target={viewTarget ?? quickFilters[0]?.target_entity}
               seedScope={props.seedScope}

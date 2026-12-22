@@ -87,10 +87,14 @@ export function resolveQuickFilterPlaceholders(
         ...(!range.to ? { operator: "gte" } : !range.from ? { operator: "lte" } : {}),
       }];
     } else {
+      const hasAbsoluteDate = (bound: string) => {
+        const value = config[bound]?.[0];
+        return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
+      };
       if (range.from) resolved[fromKey] = [range.from];
-      else delete resolved[fromKey];
+      else if (!hasAbsoluteDate(fromKey)) delete resolved[fromKey];
       if (range.to) resolved[toKey] = [range.to];
-      else delete resolved[toKey];
+      else if (!hasAbsoluteDate(toKey)) delete resolved[toKey];
     }
   }
   return resolved;

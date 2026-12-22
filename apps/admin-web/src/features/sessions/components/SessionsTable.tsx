@@ -5,7 +5,7 @@ import { useCalendarTimezones } from "@altitutor/ui";
 import { useSessionTopics } from '../hooks/useSessionTopics';
 import { sessionQueueOptions } from '@/features/reconciliation/api/sessionQueues';
 
-import React, { useState, useMemo, useCallback } from "react";
+import React, { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import {
   type ToolbarView,
   Button,
@@ -23,6 +23,8 @@ import {
 import { ArrowUpDown, Search } from "lucide-react";
 import {
   encodeViewConfig,
+  getViewSettings,
+  resolveQuickFilterPlaceholders,
   Supabase,
   type QuickFilter,
   type DisplaySettings,
@@ -50,6 +52,7 @@ import { useQuickFilters } from "@/features/quick-filters/hooks/useQuickFilters"
 import { LogAbsenceDialog, LogStaffAbsenceDialog } from "./absences";
 import { SessionsTableRow, SessionsTableRowStudentActions } from "./SessionsTableRow";
 import { getShortSessionName } from "../utils/session-helpers";
+import { resolveSessionRelativeDates, sessionViewTimezone } from "../utils/sessionViewTimezone";
 import { useUninvoicedSessions } from "@/features/reconciliation/api/queries";
 import { useStudentSessionBillingDetails } from "../hooks/useStudentSessionBillingDetails";
 
@@ -58,6 +61,8 @@ const SESSION_TYPES = ["INTERVIEW", ...Supabase.Constants.public.Enums.session_t
 type SessionsTableProps = {
   renderMode?: "table" | "calendar";
   toolbarView?: ToolbarView;
+  applySavedViewLayout?: boolean;
+  urlBackedLayout?: boolean;
   initialCalendarDate?: string;
   initialCalendarMode?: "day" | "week";
   studentId?: string;
@@ -122,6 +127,8 @@ type SessionsTableProps = {
 export function SessionsTable({
   renderMode = "table",
   toolbarView,
+  applySavedViewLayout = Boolean(toolbarView?.onPresetApply),
+  urlBackedLayout = false,
   initialCalendarDate,
   initialCalendarMode,
   studentId,
@@ -258,19 +265,22 @@ export function SessionsTable({
     return [builtIn("calendar", "Calendar", settings), ...savedViews];
   }, [savedViews, toolbarView, defaultSort, defaultVisibleColumns, studentId, staffId, parentId]);
 
-  const { timezone } = useCalendarTimezones(renderMode === "calendar");
+  const { timezone } = useCalendarTimezones();
+  const tableTimezone = sessionViewTimezone("table", timezone);
+  const dateFilterTimezone = sessionViewTimezone(renderMode, timezone);
   const {
     state,
     setSearch,
     setSort,
     setFilters,
+    setViewLayout,
     setPage,
     setPageSize,
     setVisibleColumns,
     applyQuickFilter,
     resetFilters,
   } = useDataTable({
-    dateFilterTimezone: timezone,
+    dateFilterTimezone,
     defaultFilters,
     defaultSort,
     defaultVisibleColumns,
@@ -286,7 +296,31 @@ export function SessionsTable({
       "to",
     ],
     skipUrlSync,
+    urlAuthoritative: urlBackedLayout,
   });
+
+  const previousTimezone = useRef(dateFilterTimezone);
+  const relativeBounds = useRef<Record<string, { raw: unknown[]; resolved: unknown[] }>>({});
+  const filtersForTimezone = useCallback((current: Record<string, unknown[]>, timezone: string) => {
+    let filters = resolveSessionRelativeDates(current, timezone);
+    for (const [key, bound] of Object.entries(relativeBounds.current)) {
+      if (JSON.stringify(current[key]) !== JSON.stringify(bound.resolved)) {
+        delete relativeBounds.current[key];
+        continue;
+      }
+      const resolved = resolveQuickFilterPlaceholders({ [key]: bound.raw }, undefined, timezone)[key];
+      bound.resolved = resolved;
+      if (JSON.stringify(filters[key]) !== JSON.stringify(resolved)) filters = { ...filters, [key]: resolved };
+    }
+    return filters;
+  }, []);
+  useEffect(() => {
+    if (urlBackedLayout) return;
+    if (previousTimezone.current === dateFilterTimezone) return;
+    previousTimezone.current = dateFilterTimezone;
+    const filters = filtersForTimezone(state.filters, dateFilterTimezone);
+    if (filters !== state.filters) setFilters(filters);
+  }, [dateFilterTimezone, filtersForTimezone, state.filters, setFilters, urlBackedLayout]);
 
   const calendarDays = (filters: Record<string, unknown[]>) => {
     const days = Number(filters.calendar_days?.[0]);
@@ -635,16 +669,67 @@ export function SessionsTable({
           className={cn("flex flex-col gap-2", fillHeight && "shrink-0 pt-1.5")}
         >
           <DataTableToolbar
-            dateFilterTimezone={timezone}
+            dateFilterTimezone={dateFilterTimezone}
+            dateFilterTimezonesByLayout={{ table: tableTimezone, calendar: timezone }}
+            displayedViewLayout={renderMode}
+            keepViewLayout={!applySavedViewLayout}
+            reapplySelectedView
             state={state}
-            view={toolbarView}
+            view={toolbarView && urlBackedLayout ? {
+              ...toolbarView,
+              onChange: (layout) => {
+                if (layout !== "table" && layout !== "calendar") return;
+                setViewLayout(layout, state.filters, sessionViewTimezone(layout, timezone));
+              },
+            } : toolbarView}
             onSearchChange={setSearch}
-            onFiltersChange={setFilters}
+            onFiltersChange={(filters, options) => {
+              for (const [key, bound] of Object.entries(relativeBounds.current)) {
+                if (options?.manualDateKeys?.includes(key) || JSON.stringify(filters[key]) !== JSON.stringify(bound.resolved)) delete relativeBounds.current[key];
+              }
+              setFilters(filters, options);
+            }}
             onSortChange={setSort}
             onGroupByChange={() => {}}
             onVisibleColumnsChange={setVisibleColumns}
-            onQuickFilterApply={(qf) => applyQuickFilter(qf, currentStaff?.id)}
-            onReset={resetFilters}
+            onSavedViewSelect={(view, settings) => {
+              const display = getViewSettings(view.config);
+              const source = { ...(display?.filters ?? view.config) };
+              if (!display) {
+                for (const alias of ["scheduled_at", "date", "created_at", "start_time"]) {
+                  const raw = source[alias];
+                  const token = raw?.[0];
+                  if (typeof token !== "string") continue;
+                  if (["$TODAY$", "$YESTERDAY$", "$TOMORROW$", "$THIS_WEEK$"].includes(token)) {
+                    source.from = raw;
+                    source.to = raw;
+                  } else if (token === "$FUTURE$") source.from = raw;
+                  else if (token === "$PAST$") source.to = raw;
+                }
+              }
+              relativeBounds.current = {};
+              for (const key of ["from", "to"]) {
+                const raw = source[key];
+                const hasMarker = Object.entries(source).some(([name, values]) => {
+                  const marker = values[0];
+                  return name.endsWith("__relative") && marker && typeof marker === "object"
+                    && ((marker as Record<string, unknown>).fromKey === key || (marker as Record<string, unknown>).toKey === key);
+                });
+                if (hasMarker) continue;
+                if (raw?.some((value) => typeof value === "string" && /^\$[A-Z0-9_+-]+\$$/.test(value))) {
+                  const resolved = settings.filters[key];
+                  if (resolved) relativeBounds.current[key] = { raw, resolved };
+                }
+              }
+            }}
+            onQuickFilterApply={(qf) => applyQuickFilter(
+              qf, currentStaff?.id, sessionViewTimezone(getViewSettings(qf.config)?.layout ?? renderMode, timezone),
+              urlBackedLayout ? Object.fromEntries(Object.entries(relativeBounds.current).map(([key, bound]) => [key, bound.raw])) : undefined,
+            )}
+            onReset={() => {
+              relativeBounds.current = {};
+              resetFilters();
+            }}
             filterDefinitions={availableFilters}
             displayChoiceFilter={toolbarView || renderMode === "calendar"
               ? { key: "type", label: "Session type", layout: "calendar" }
