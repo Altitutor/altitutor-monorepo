@@ -1,5 +1,5 @@
 import * as React from "react";
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { renderWithProviders } from "@/shared/test-utils";
@@ -17,13 +17,27 @@ let testQueryClient: QueryClient;
 const mockCalendarPreferenceRequests = jest.fn();
 let mockUrl = "/sessions";
 let mockUrlBacked = false;
+let mockHistory: string[] = [];
+let mockHistoryIndex = 0;
 const mockUrlListeners = new Set<() => void>();
 const mockNavigate = (url: string) => {
   if (!mockUrlBacked) return;
   mockUrl = url;
   mockUrlListeners.forEach((listener) => listener());
 };
-const mockRouter = { replace: mockNavigate, push: mockNavigate };
+const mockRouter = {
+  replace: (url: string) => {
+    if (mockUrlBacked) mockHistory[mockHistoryIndex] = url;
+    mockNavigate(url);
+  },
+  push: (url: string) => {
+    if (mockUrlBacked) {
+      mockHistory = [...mockHistory.slice(0, mockHistoryIndex + 1), url];
+      mockHistoryIndex++;
+    }
+    mockNavigate(url);
+  },
+};
 jest.mock("@altitutor/ui", () => ({
   ...jest.requireActual("@altitutor/ui"),
   useCalendarTimezones: (enabled = true) => {
@@ -138,6 +152,8 @@ beforeEach(() => {
   mockCalendarTimezone = "Australia/Adelaide";
   mockUrl = "/sessions";
   mockUrlBacked = false;
+  mockHistory = [];
+  mockHistoryIndex = 0;
   jest.clearAllMocks();
 });
 
@@ -415,11 +431,21 @@ const globalCalendarView = {
   config: { $display: [{ ...globalTableView.config.$display[0], layout: "calendar" }] },
 };
 
+const globalLegacyView = {
+  ...globalTableView, id: "global-legacy", name: "Legacy window",
+  config: { to: ["$YESTERDAY$"] },
+};
+
+const globalAbsoluteView = {
+  ...globalLegacyView, id: "global-absolute", name: "Absolute window",
+  config: { to: ["2026-12-20"] },
+};
+
 function GlobalSessions() {
   const [view, setView] = useAdminPageViewParam(["table", "calendar"] as const, "calendar");
   testQueryClient = useQueryClient();
   return <ToolbarViewsProvider value={{
-    userId: null, persistedViews: [globalTableView, globalUpperBoundView, globalCalendarView], seedViews: async () => {}, save: async () => globalTableView,
+    userId: null, persistedViews: [globalTableView, globalUpperBoundView, globalCalendarView, globalLegacyView, globalAbsoluteView], seedViews: async () => {}, save: async () => globalTableView,
   }}>
     <SessionsTable renderMode={view} applySavedViewLayout urlBackedLayout toolbarView={{
       value: view, options: [{ value: "table", label: "Table" }, { value: "calendar", label: "Calendar" }],
@@ -432,6 +458,70 @@ function globalCalendarPreset() {
   return screen.getAllByRole("button", { name: "Calendar" })
     .find((button) => button.getAttribute("data-saved-view-id") === "builtin:sessions:calendar")!;
 }
+
+it("keeps legacy relative intent in the URL across reload and external navigation", async () => {
+  setDeviceTimezone("America/Los_Angeles");
+  mockUrlBacked = true;
+  mockUrl = "/sessions?view=table";
+  mockHistory = [mockUrl];
+  const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+  const first = renderWithProviders(<GlobalSessions />);
+  await user.click(screen.getByRole("button", { name: "Legacy window" }));
+  await waitFor(() => expect(new URL(mockUrl, "http://localhost").searchParams.get("to")).toBe("$YESTERDAY$"));
+  first.unmount();
+  jest.setSystemTime(new Date("2026-12-22T22:00:00Z"));
+  const mounted = renderWithProviders(<GlobalSessions />);
+  await waitFor(() => expect(sessionsApi.getAllSessionsWithDetails).toHaveBeenLastCalledWith(
+    expect.objectContaining({ rangeEnd: "2026-12-21", timezone: undefined }),
+  ));
+  const external = "/sessions?view=calendar&from=2026-12-10&to=2026-12-12";
+  mockCalendarTimezone = "America/Los_Angeles";
+  act(() => { mockNavigate(external); mounted.rerender(<GlobalSessions />); });
+  await waitFor(() => expect(sessionsApi.getAllSessionsWithDetails).toHaveBeenCalledWith(
+    expect.objectContaining({ rangeStart: "2026-12-10", rangeEnd: "2026-12-12", timezone: "America/Los_Angeles" }),
+  ));
+  expect(mockUrl).toBe(external);
+});
+
+it("pushes both manual layouts and restores their filters through history", async () => {
+  setDeviceTimezone("America/Los_Angeles");
+  mockUrlBacked = true;
+  mockUrl = "/sessions?view=table";
+  mockHistory = [mockUrl];
+  const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+  renderWithProviders(<GlobalSessions />);
+  await user.click(screen.getByRole("button", { name: "Calendar window" }));
+  const savedUrl = mockUrl;
+  await user.click(screen.getByRole("button", { name: "Display options" }));
+  const layout = within(screen.getByLabelText("View layout"));
+  await user.click(layout.getByRole("button", { name: "Table" }));
+  const tableUrl = mockUrl;
+  await user.click(layout.getByRole("button", { name: "Calendar" }));
+  expect(mockHistory.slice(-3).map((url) => new URL(url, "http://localhost").searchParams.get("view")))
+    .toEqual(["calendar", "table", "calendar"]);
+  act(() => mockNavigate(tableUrl));
+  await waitFor(() => expect(layout.getByRole("button", { name: "Table" })).toHaveAttribute("aria-pressed", "true"));
+  act(() => mockNavigate(savedUrl));
+  await waitFor(() => expect(layout.getByRole("button", { name: "Calendar" })).toHaveAttribute("aria-pressed", "true"));
+  expect(new URL(mockUrl, "http://localhost").searchParams.get("from")).toBe("2026-12-01");
+  expect(new URL(mockUrl, "http://localhost").searchParams.get("to")).toBe("2026-12-21");
+});
+
+it("keeps an explicitly saved date absolute even when it matches the previous relative date", async () => {
+  setDeviceTimezone("America/Los_Angeles");
+  mockUrlBacked = true;
+  mockUrl = "/sessions?view=table";
+  mockHistory = [mockUrl];
+  const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+  renderWithProviders(<GlobalSessions />);
+  await user.click(screen.getByRole("button", { name: "Legacy window" }));
+  expect(new URL(mockUrl, "http://localhost").searchParams.get("to")).toBe("$YESTERDAY$");
+  await user.click(screen.getByRole("button", { name: "Absolute window" }));
+  expect(new URL(mockUrl, "http://localhost").searchParams.get("to")).toBe("2026-12-20");
+  await user.click(screen.getByRole("button", { name: "Display options" }));
+  await user.click(within(screen.getByLabelText("View layout")).getByRole("button", { name: "Calendar" }));
+  expect(new URL(mockUrl, "http://localhost").searchParams.get("to")).toBe("2026-12-20");
+});
 
 it.each([
   ["America/Los_Angeles", "2026-12-20"],

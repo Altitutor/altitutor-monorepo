@@ -172,6 +172,7 @@ export function ToolbarSavedViews({
   dateFilterTimezone,
   displayedViewLayout,
   keepViewLayout,
+  reapplySelectedView = false,
 }: {
   views: SavedView[];
   target?: string;
@@ -184,6 +185,7 @@ export function ToolbarSavedViews({
   dateFilterTimezone?: string;
   displayedViewLayout?: string;
   keepViewLayout?: boolean;
+  reapplySelectedView?: boolean;
   current: DisplaySettings;
   defaults: DisplaySettings;
   onApply: (view: SavedView) => void;
@@ -352,7 +354,7 @@ export function ToolbarSavedViews({
         aria-label="Views"
       >
         {combined.map((view, index) => {
-          const apply = () => applyView(view);
+          const apply = () => applyView(!reapplySelectedView && active?.id === view.id && index > 0 ? combined[0] : view);
           const chip = (
             <button
               data-shortcut-view={keyboardEnabled && index < 9 ? index + 1 : undefined}

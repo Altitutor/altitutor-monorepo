@@ -82,6 +82,7 @@ export interface DataTableToolbarProps {
   dateFilterTimezonesByLayout?: Record<string, string>;
   displayedViewLayout?: string;
   keepViewLayout?: boolean;
+  reapplySelectedView?: boolean;
   columnHeading?: string;
   conditionFilters?: ToolbarConditionFilters;
   view?: ToolbarView;
@@ -926,6 +927,7 @@ export function DataTableToolbar(props: DataTableToolbarProps) {
               dateFilterTimezone={props.dateFilterTimezone}
               displayedViewLayout={props.displayedViewLayout}
               keepViewLayout={props.keepViewLayout}
+              reapplySelectedView={props.reapplySelectedView}
               views={quickFilters}
               target={viewTarget ?? quickFilters[0]?.target_entity}
               seedScope={props.seedScope}

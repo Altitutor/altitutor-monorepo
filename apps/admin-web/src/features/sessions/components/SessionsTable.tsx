@@ -296,6 +296,7 @@ export function SessionsTable({
       "to",
     ],
     skipUrlSync,
+    urlAuthoritative: urlBackedLayout,
   });
 
   const previousTimezone = useRef(dateFilterTimezone);
@@ -314,11 +315,12 @@ export function SessionsTable({
     return filters;
   }, []);
   useEffect(() => {
+    if (urlBackedLayout) return;
     if (previousTimezone.current === dateFilterTimezone) return;
     previousTimezone.current = dateFilterTimezone;
     const filters = filtersForTimezone(state.filters, dateFilterTimezone);
     if (filters !== state.filters) setFilters(filters);
-  }, [dateFilterTimezone, filtersForTimezone, state.filters, setFilters]);
+  }, [dateFilterTimezone, filtersForTimezone, state.filters, setFilters, urlBackedLayout]);
 
   const calendarDays = (filters: Record<string, unknown[]>) => {
     const days = Number(filters.calendar_days?.[0]);
@@ -671,13 +673,13 @@ export function SessionsTable({
             dateFilterTimezonesByLayout={{ table: tableTimezone, calendar: timezone }}
             displayedViewLayout={renderMode}
             keepViewLayout={!applySavedViewLayout}
+            reapplySelectedView
             state={state}
             view={toolbarView && urlBackedLayout ? {
               ...toolbarView,
               onChange: (layout) => {
                 if (layout !== "table" && layout !== "calendar") return;
-                const filters = filtersForTimezone(state.filters, sessionViewTimezone(layout, timezone));
-                setViewLayout(layout, filters);
+                setViewLayout(layout, state.filters, sessionViewTimezone(layout, timezone));
               },
             } : toolbarView}
             onSearchChange={setSearch}
@@ -722,6 +724,7 @@ export function SessionsTable({
             }}
             onQuickFilterApply={(qf) => applyQuickFilter(
               qf, currentStaff?.id, sessionViewTimezone(getViewSettings(qf.config)?.layout ?? renderMode, timezone),
+              urlBackedLayout ? Object.fromEntries(Object.entries(relativeBounds.current).map(([key, bound]) => [key, bound.raw])) : undefined,
             )}
             onReset={() => {
               relativeBounds.current = {};
