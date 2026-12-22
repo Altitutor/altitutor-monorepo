@@ -1,18 +1,36 @@
 import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { promisify, stripVTControlCharacters } from 'node:util';
 
 const execute = promisify(execFile);
 const tokenEndpoint = 'https://api.expo.dev/graphql';
 const uuidPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu;
 const usableBuild = (item) => !['ERRORED', 'CANCELED'].includes(item.status);
 
-export function createEas(cwd) {
+const environmentBanners = [
+  /^Environment variables with visibility "Plain text" and "Sensitive" loaded from the "[^"]+" environment on EAS: .+\.$/u,
+  /^No environment variables with visibility "Plain text" and "Sensitive" found for the "[^"]+" environment on EAS\.$/u,
+];
+
+function withoutFingerprintEnvironmentBanner(stdout) {
+  const text = stdout.trimStart();
+  const endOfFirstLine = text.indexOf('\n');
+  if (endOfFirstLine === -1) return text;
+  const firstLine = stripVTControlCharacters(text.slice(0, endOfFirstLine)).trim();
+  return environmentBanners.some((pattern) => pattern.test(firstLine)) ? text.slice(endOfFirstLine + 1) : text;
+}
+
+export function createEas(cwd, run = execute) {
   return async (command, args, { json = true, timeout = 35_000 } = {}) => {
     try {
-      const { stdout } = await execute('eas', [command, ...args, ...(json ? ['--json'] : [])], {
+      const { stdout } = await run('eas', [command, ...args, ...(json ? ['--json'] : [])], {
         cwd, timeout, maxBuffer: 8 * 1024 * 1024, encoding: 'utf8',
       });
-      return json ? JSON.parse(stdout) : null;
+      if (!json) return null;
+      // EAS 24.9 logs the environment banner before enabling JSON output.
+      const output = command === 'fingerprint:generate' && args.includes('--environment')
+        ? withoutFingerprintEnvironmentBanner(stdout)
+        : stdout;
+      return JSON.parse(output);
     } catch {
       throw new Error(`EAS ${command} did not return confirmed evidence; inspect the provider before retrying`);
     }

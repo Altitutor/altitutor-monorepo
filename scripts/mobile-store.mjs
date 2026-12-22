@@ -107,9 +107,19 @@ export function appleStore(call, app, testflightGroup) {
   }
   async function isAssigned(buildID) {
     if (!testflightGroup) throw new Error('Configure the approved internal TestFlight group');
-    const groups = requiredList(await call(`/v1/builds/${buildID}/betaGroups?limit=200`));
-    return groups.some((group) => group.attributes?.isInternalGroup === true &&
-      (group.id === testflightGroup || group.attributes?.name === testflightGroup));
+    // Developer keys can read beta groups included with a build.
+    const result = await call(query(`/v1/builds/${buildID}`, {
+      include: 'betaGroups', 'limit[betaGroups]': 50, 'fields[betaGroups]': 'name,isInternalGroup',
+    }));
+    const relationship = result?.data?.relationships?.betaGroups;
+    const links = relationship?.data;
+    if (result?.data?.id !== buildID || !Array.isArray(links) || relationship.links?.next ||
+        relationship.meta?.paging?.total > links.length || (links.length && !Array.isArray(result.included))) {
+      throw new Error('Incomplete App Store Connect beta group evidence');
+    }
+    const groupIDs = new Set(links.filter((link) => link.type === 'betaGroups').map((link) => link.id));
+    return (result.included ?? []).some((group) => group.type === 'betaGroups' && groupIDs.has(group.id) &&
+      group.attributes?.isInternalGroup === true && (group.id === testflightGroup || group.attributes?.name === testflightGroup));
   }
   return {
     async distributed() {
