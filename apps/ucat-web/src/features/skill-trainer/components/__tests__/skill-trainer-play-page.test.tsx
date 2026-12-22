@@ -1,6 +1,6 @@
 import React from "react";
 import { captureException } from "@sentry/nextjs";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { SkillTrainerPlayPage } from "../skill-trainer-play-page";
 import type { SkillTrainerAttemptState } from "../../types/attempt";
 
@@ -27,6 +27,10 @@ jest.mock("@altitutor/ui", () => ({
   ...jest.requireActual<typeof import("@altitutor/ui/components/alert-dialog")>(
     "@altitutor/ui/components/alert-dialog",
   ),
+  NumpadTrainer:
+    jest.requireActual<typeof import("@altitutor/ui/components/skill-trainer/trainers")>(
+      "@altitutor/ui/components/skill-trainer/trainers",
+    ).NumpadTrainer,
   Skeleton: () => <div>Loading</div>,
   MentalMathsTrainer: ({
     onChange,
@@ -157,6 +161,8 @@ describe("SkillTrainerPlayPage attempt lifetime", () => {
     jest.spyOn(window, "confirm").mockReturnValue(true);
   });
   afterEach(() => {
+    cleanup();
+    jest.clearAllTimers();
     jest.restoreAllMocks();
     jest.useRealTimers();
   });
@@ -194,6 +200,59 @@ describe("SkillTrainerPlayPage attempt lifetime", () => {
     fireEvent.click(screen.getByRole("button", { name: "Discard run" }));
     await flush();
 
+    expect(discarded).toBe(true);
+    expect(
+      mockFetch.mock.calls.filter(([, init]) => init?.method === "DELETE"),
+    ).toHaveLength(1);
+    expect(mockRouter.push).toHaveBeenCalledTimes(1);
+    expect(mockRouter.push).toHaveBeenCalledWith("/skill-trainer/mental-maths");
+  });
+
+  it("gives the Exit dialog keyboard control during Numpad Speed", async () => {
+    serverState.attempt.config_snapshot.trainer_key = "numpad_speed";
+    serverState.currentItem = {
+      id: "item",
+      content: { button_sequence: ["2"] },
+    };
+    render(<SkillTrainerPlayPage trainerKey="numpad_speed" />);
+    await flush();
+
+    const exit = screen.getByRole("button", { name: "Exit" });
+    fireEvent.click(exit);
+    const keepPlaying = screen.getByRole("button", { name: "Keep playing" });
+    expect(keepPlaying).toHaveFocus();
+    expect(fireEvent.keyDown(keepPlaying, { key: "2" })).toBe(true);
+    expect(fireEvent.keyDown(keepPlaying, { key: "Enter" })).toBe(true);
+    expect(screen.getByText("Press keys on the calculator…")).toBeInTheDocument();
+
+    fireEvent.click(keepPlaying);
+    act(() => jest.runOnlyPendingTimers());
+    expect(exit).toHaveFocus();
+    expect(fireEvent.keyDown(exit, { key: "2" })).toBe(false);
+    expect(
+      screen.queryByText("Press keys on the calculator…"),
+    ).not.toBeInTheDocument();
+    expect(discarded).toBe(false);
+    expect(
+      mockFetch.mock.calls.some(([url]) => String(url).endsWith("/actions")),
+    ).toBe(false);
+  });
+
+  it("shows a failed discard and lets the student retry Exit", async () => {
+    render(<SkillTrainerPlayPage trainerKey="mental_maths" />);
+    await flush();
+    mockFetch.mockRejectedValueOnce(new Error("Network unavailable"));
+
+    confirmExit();
+    await flush();
+
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Network unavailable");
+    expect(discarded).toBe(false);
+    expect(mockRouter.push).not.toHaveBeenCalled();
+
+    confirmExit();
+    await flush();
     expect(discarded).toBe(true);
     expect(mockRouter.push).toHaveBeenCalledWith("/skill-trainer/mental-maths");
   });

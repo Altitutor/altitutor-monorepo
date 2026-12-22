@@ -58,14 +58,19 @@ export function SkillTrainerScoreBar({
   streak,
   streakEnabled,
   scoreDelta,
-  onConfirmExit,
+  exitConfirmation,
 }: {
   remaining: number;
   score: number;
   streak: number;
   streakEnabled: boolean;
   scoreDelta: { id: number; value: number } | null;
-  onConfirmExit?: () => void;
+  exitConfirmation?: {
+    open: boolean;
+    pending: boolean;
+    onOpenChange: (open: boolean) => void;
+    onConfirm: () => void;
+  };
 }) {
   const showStreak = streakEnabled && streak >= 2;
   const streakLevel = streak >= 15 ? 4 : streak >= 10 ? 3 : streak >= 5 ? 2 : 1;
@@ -177,14 +182,18 @@ export function SkillTrainerScoreBar({
           ) : null}
         </div>
       </div>
-      {onConfirmExit ? (
-        <AlertDialog>
+      {exitConfirmation ? (
+        <AlertDialog
+          open={exitConfirmation.open}
+          onOpenChange={exitConfirmation.onOpenChange}
+        >
           <AlertDialogTrigger asChild>
             <Button
               type="button"
               variant="ghost"
               size="sm"
               aria-label="Exit"
+              disabled={exitConfirmation.pending}
               className="shrink-0 gap-1.5 px-2 text-muted-foreground hover:text-foreground sm:px-3"
             >
               <LogOut className="h-4 w-4" aria-hidden />
@@ -200,7 +209,7 @@ export function SkillTrainerScoreBar({
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel>Keep playing</AlertDialogCancel>
-              <AlertDialogAction onClick={onConfirmExit}>
+              <AlertDialogAction onClick={exitConfirmation.onConfirm}>
                 Discard run
               </AlertDialogAction>
             </AlertDialogFooter>

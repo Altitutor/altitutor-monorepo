@@ -404,6 +404,8 @@ export function SkillTrainerPlayPage({
   const [optimisticAdvanced, setOptimisticAdvanced] = useState(false);
   const actionInFlightRef = useRef(false);
   const exitInFlightRef = useRef(false);
+  const [exitDialogOpen, setExitDialogOpen] = useState(false);
+  const [exiting, setExiting] = useState(false);
   const expiryWaitTimeoutRef = useRef<number | null>(null);
   const initialStartPromiseRef =
     useRef<Promise<SkillTrainerAttemptState> | null>(null);
@@ -845,6 +847,8 @@ export function SkillTrainerPlayPage({
   const handleExit = useCallback(async () => {
     if (exitInFlightRef.current) return;
     exitInFlightRef.current = true;
+    setExitDialogOpen(false);
+    setExiting(true);
     setActionError(null);
     try {
       if (await discardActiveAttempt()) {
@@ -863,6 +867,7 @@ export function SkillTrainerPlayPage({
       );
     } finally {
       exitInFlightRef.current = false;
+      setExiting(false);
     }
   }, [applyState, discardActiveAttempt, router, slug]);
 
@@ -932,7 +937,8 @@ export function SkillTrainerPlayPage({
 
   const score = state.attempt.score;
   const streak = state.attempt.streak_count;
-  const disabled = actionInFlight && !optimisticAdvanced;
+  const disabled =
+    exitDialogOpen || exiting || (actionInFlight && !optimisticAdvanced);
 
   return (
     <>
@@ -949,7 +955,16 @@ export function SkillTrainerPlayPage({
             streak={streak}
             streakEnabled={state.attempt.config_snapshot.streak_enabled}
             scoreDelta={scoreDelta}
-            onConfirmExit={embedded ? undefined : () => void handleExit()}
+            exitConfirmation={
+              embedded
+                ? undefined
+                : {
+                    open: exitDialogOpen,
+                    pending: exiting,
+                    onOpenChange: setExitDialogOpen,
+                    onConfirm: () => void handleExit(),
+                  }
+            }
           />
         </div>
 
