@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Button, UcatSessionCall, type UcatCastInkStroke } from '@altitutor/ui'
+import { OnlineCast } from './OnlineCast'
 
 type Selection = { kind: 'question' | 'trainer'; blockId: string; itemId: string; moduleBlockId: string | null } | { kind: 'content' | 'file' | 'video'; blockId: string; moduleBlockId: string }
 type Cast = { enabled: boolean; selection: Selection | null; onModeChange: (mode: 'loading' | 'online' | 'in-person' | 'error') => void; present: (selection: Selection) => void; clear: () => void; clearItem: (itemId: string, moduleBlockId: string | null) => void; publishInk: (itemId: string, moduleBlockId: string | null, strokes: Array<Omit<UcatCastInkStroke, 'source'>>) => void }
@@ -90,5 +91,5 @@ export function InPersonCast({ sessionId, activeBlockId, revision, allowed, chil
     send({ type: 'ink', generation: current.generation, strokes: strokes.current })
   }, [send, sourceVersion])
   const value = useMemo(() => ({ enabled, selection, onModeChange, present, clear, clearItem, publishInk }), [enabled, selection, onModeChange, present, clear, clearItem, publishInk])
-  return <CastContext.Provider value={value}>{mode === 'in-person' && allowed ? <div className="flex items-center gap-2"><Button type="button" variant="outline" onClick={open}>{enabled ? 'Reopen cast window' : 'Open cast window'}</Button>{error ? <><p role="alert">{error}</p>{failedSelection.current ? <Button type="button" variant="outline" onClick={() => { if (failedSelection.current) present(failedSelection.current) }}>Retry cast</Button> : null}</> : null}</div> : null}{children}</CastContext.Provider>
+  return <CastContext.Provider value={value}>{mode === 'in-person' && allowed ? <div className="flex items-center gap-2"><Button type="button" variant="outline" onClick={open}>{enabled ? 'Reopen cast window' : 'Open cast window'}</Button>{error ? <><p role="alert">{error}</p>{failedSelection.current ? <Button type="button" variant="outline" onClick={() => { if (failedSelection.current) present(failedSelection.current) }}>Retry cast</Button> : null}</> : null}</div> : null}<OnlineCast sessionId={sessionId} activeBlockId={activeBlockId} revision={revision} allowed={allowed && mode === 'online'}>{children}</OnlineCast></CastContext.Provider>
 }

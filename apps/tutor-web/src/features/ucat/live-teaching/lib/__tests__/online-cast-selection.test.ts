@@ -30,7 +30,7 @@ it('DEV-598 binds question ink to the generation returned by the authorized sele
 it('DEV-598 serializes changes so an old selection cannot overwrite the latest server selection', async () => {
   const first = deferred<Response>()
   const second = deferred<Response>()
-  const request = jest.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+  const request = jest.fn((_url: Parameters<typeof fetch>[0], init?: RequestInit) => init?.method === 'DELETE' ? Promise.resolve({ ok: true } as Response) : init?.body === JSON.stringify({ blockId, questionId: firstId }) ? first.promise : second.promise)
   const states: OnlineCastSelectionState[] = []
   const controller = createOnlineCastSelectionController((state) => states.push(state), request)
   controller.select(question)
@@ -39,8 +39,9 @@ it('DEV-598 serializes changes so an old selection cannot overwrite the latest s
   first.resolve(response(3))
   await settle()
   expect(states).toEqual([{ status: 'pending', ink: null }, { status: 'pending', ink: null }])
-  expect(request).toHaveBeenCalledTimes(2)
-  expect(request.mock.calls[1]).toEqual([`/api/ucat/live-sessions/${sessionId}/online-cast/content`, {
+  expect(request).toHaveBeenCalledTimes(3)
+  expect(request.mock.calls[1]).toEqual([`/api/ucat/live-sessions/${sessionId}/online-cast`, { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ generation: 3 }), keepalive: true }])
+  expect(request.mock.calls[2]).toEqual([`/api/ucat/live-sessions/${sessionId}/online-cast/content`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'trainer', blockId, itemId: secondId, moduleBlockId }),
   }])
   second.resolve(response(4))
@@ -50,7 +51,7 @@ it('DEV-598 serializes changes so an old selection cannot overwrite the latest s
 
 it('DEV-598 clears old ink immediately and does not publish a stale response after leaving the selection', async () => {
   const pending = deferred<Response>()
-  const request = jest.fn().mockResolvedValueOnce(response(5)).mockReturnValueOnce(pending.promise)
+  const request = jest.fn((_url: Parameters<typeof fetch>[0], init?: RequestInit) => init?.method === 'DELETE' ? Promise.resolve({ ok: true } as Response) : init?.body === JSON.stringify({ blockId, questionId: firstId }) ? Promise.resolve(response(5)) : pending.promise)
   const states: OnlineCastSelectionState[] = []
   const controller = createOnlineCastSelectionController((state) => states.push(state), request)
   controller.select(question)
@@ -61,6 +62,7 @@ it('DEV-598 clears old ink immediately and does not publish a stale response aft
   pending.resolve(response(6))
   await settle()
   expect(states.at(-1)).toEqual({ status: 'idle', ink: null })
+  expect(request.mock.calls.filter(([, init]) => init?.method === 'DELETE').map(([, init]) => JSON.parse(String(init?.body)))).toEqual([{ generation: 5 }, { generation: 6 }])
 })
 
 it.each([401, 403, 409, 500])('DEV-598 clears ink and drops queued selection after HTTP %i', async (status) => {
@@ -77,7 +79,7 @@ it.each([401, 403, 409, 500])('DEV-598 clears ink and drops queued selection aft
 })
 
 it('DEV-598 clears an existing ink generation when the next selection is denied', async () => {
-  const request = jest.fn().mockResolvedValueOnce(response(5)).mockResolvedValueOnce({ ok: false, status: 403 } as Response)
+  const request = jest.fn((_url: Parameters<typeof fetch>[0], init?: RequestInit) => init?.method === 'DELETE' ? Promise.resolve({ ok: true } as Response) : init?.body === JSON.stringify({ blockId, questionId: firstId }) ? Promise.resolve(response(5)) : Promise.resolve({ ok: false, status: 403 } as Response))
   const states: OnlineCastSelectionState[] = []
   const controller = createOnlineCastSelectionController((state) => states.push(state), request)
   controller.select(question)

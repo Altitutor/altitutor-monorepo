@@ -10,6 +10,7 @@ import { CastTrainerInk } from './CastTrainerInk'
 import { TrainerAnswers } from './TrainerAnswers'
 import { CastQuestionInk } from './CastQuestionInk'
 import { useInPersonCast } from './InPersonCast'
+import { useOnlineCast } from './OnlineCast'
 import { UcatRichContentBlock } from '@/features/ucat/question-engine-preview/UcatRichContentBlock'
 import { UcatSetPreviewContent } from '@/features/ucat/sets/components/UcatSetPreviewContent'
 import { UcatRowActions } from '@/features/ucat/shared/row-actions'
@@ -101,6 +102,7 @@ function LessonPreview({ lesson, sessionId, options }: { lesson: LiveResourceOpt
 
 function ScopedModulePreview({ sessionId, module, options, live, allowInk, blockId }: { sessionId: string; module: Awaited<ReturnType<typeof liveTeachingApi.modulePreview>>; options: LiveResourceOption[]; live: boolean; allowInk: boolean; blockId?: string }) {
   const cast = useInPersonCast()
+  const online = useOnlineCast()
   const blocks = module.blocks.map((row) => ({ ...row, clientId: row.id }))
   const stemIds = Array.from(new Set(blocks.flatMap((block) => block.question_stem_id ? [block.question_stem_id] : [])))
   const questions = useQueries({ queries: stemIds.map((id) => ({
@@ -110,7 +112,7 @@ function ScopedModulePreview({ sessionId, module, options, live, allowInk, block
   if (questions.some((query) => query.isLoading)) return <p role="status">Loading learning module questions…</p>
   if (questions.some((query) => query.isError)) return <p role="alert">Could not load the learning module questions.</p>
   const details = questions.flatMap((query) => query.data ?? [])
-  return <div className="min-h-0 flex-1 overflow-auto"><UcatLearningModuleLessonPreview live={live} title={module.title} description={module.description ?? ''} blocks={blocks} stemOptions={details.map((detail) => ({ id: detail.id, text: proseMirrorToPlainText(detail.stem_text) }))} scopedDetails={details} renderQuestionSurface={live && allowInk ? (key, render, questionId, moduleBlockId) => <CastQuestionInk questionKey={key} questionId={questionId} blockId={blockId} moduleBlockId={moduleBlockId}>{render}</CastQuestionInk> : undefined} renderCastControl={live && cast?.enabled && blockId ? (block) => block.id && ['text', 'file', 'video'].includes(block.block_type) ? <Button type="button" variant="outline" size="sm" onClick={() => cast.present({ kind: block.block_type === 'text' ? 'content' : block.block_type as 'file' | 'video', blockId, moduleBlockId: block.id! })}>Present {block.block_type}</Button> : null : undefined} renderSkillTrainer={(trainerId, moduleBlockId) => {
+  return <div className="min-h-0 flex-1 overflow-auto"><UcatLearningModuleLessonPreview live={live} title={module.title} description={module.description ?? ''} blocks={blocks} stemOptions={details.map((detail) => ({ id: detail.id, text: proseMirrorToPlainText(detail.stem_text) }))} scopedDetails={details} renderQuestionSurface={live && allowInk ? (key, render, questionId, moduleBlockId) => <CastQuestionInk questionKey={key} questionId={questionId} blockId={blockId} moduleBlockId={moduleBlockId}>{render}</CastQuestionInk> : undefined} renderCastControl={live && blockId && (cast?.enabled || online?.enabled) ? (block) => block.id && cast?.enabled && ['text', 'file', 'video'].includes(block.block_type) ? <Button type="button" variant="outline" size="sm" onClick={() => cast.present({ kind: block.block_type === 'text' ? 'content' : block.block_type as 'file' | 'video', blockId, moduleBlockId: block.id! })}>Present {block.block_type}</Button> : block.id && online?.enabled && block.block_type === 'text' ? <Button type="button" variant="outline" size="sm" onClick={() => online.select({ kind: 'lesson', sessionId, blockId, itemId: block.id! })}>Present text</Button> : null : undefined} renderSkillTrainer={(trainerId, moduleBlockId) => {
     const trainer = options.find((option) => option.tab === 'trainers' && option.id === trainerId)
     return trainer ? <TrainerPreview sessionId={sessionId} trainerId={trainerId} trainerKey={trainer.trainerKey ?? ''} blockId={live && moduleBlockId ? blockId : undefined} moduleBlockId={live && blockId ? moduleBlockId ?? undefined : undefined} allowInk={live && allowInk} showAnswers={live} /> : <p role="alert">This skill trainer is unavailable.</p>
   }} /></div>
@@ -122,11 +124,19 @@ function TrainerPreview({ sessionId, trainerId, trainerKey, blockId, moduleBlock
   const items = query.data ?? []
   const current = items[index]
   const cast = useInPersonCast()
+  const online = useOnlineCast()
+  const onlineSelect = online?.select
+  const onlineClear = online?.clearItem
+  const onlineEnabled = online?.enabled ?? false
   const present = cast?.present
   const clearItem = cast?.clearItem
   const enabled = cast?.enabled ?? false
   const itemId = current?.id
   useEffect(() => { if (enabled && blockId && !moduleBlockId && itemId) present?.({ kind: 'trainer', blockId, itemId, moduleBlockId: null }) }, [enabled, blockId, moduleBlockId, itemId, present])
+  useEffect(() => {
+    if (onlineEnabled && blockId && !moduleBlockId && itemId) onlineSelect?.({ kind: 'trainer', sessionId, blockId, itemId, moduleBlockId: null })
+    return () => { if (itemId) onlineClear?.(itemId, moduleBlockId) }
+  }, [onlineEnabled, blockId, moduleBlockId, itemId, onlineSelect, onlineClear, sessionId])
   useEffect(() => () => { if (itemId) clearItem?.(itemId, moduleBlockId ?? null) }, [clearItem, itemId, moduleBlockId])
   if (query.isLoading) return <p role="status">Loading skill trainer…</p>
   if (query.isError) return <p role="alert">Could not load the skill trainer.</p>
@@ -135,7 +145,7 @@ function TrainerPreview({ sessionId, trainerId, trainerKey, blockId, moduleBlock
   const content = (renderInkRegion?: (name: string, content: React.ReactNode) => React.ReactNode) => <SkillTrainerItemPreview trainerKey={trainerKey} content={current.content} contentKey={current.id} showAnswer={false} renderInkRegion={renderInkRegion} RichContent={({ json, plainText, className }) => <UcatRichContentBlock json={json} plainText={plainText} textTone="theme" className={className} />} />
   return <div className={`flex min-h-0 flex-col gap-3 overflow-hidden ${moduleBlockId && allowInk ? 'h-[min(50vh,420px)] flex-none' : 'flex-1'}`}>
     <p className="text-sm text-muted-foreground">Question {index + 1} of {items.length}</p>
-    {enabled && moduleBlockId && blockId ? <Button type="button" variant="outline" size="sm" onClick={() => present?.({ kind: 'trainer', blockId, moduleBlockId, itemId: current.id })}>Present trainer</Button> : null}
+    {moduleBlockId && blockId && (enabled || onlineEnabled) ? <Button type="button" variant="outline" size="sm" onClick={() => { if (onlineEnabled) onlineSelect?.({ kind: 'trainer', sessionId, blockId, moduleBlockId, itemId: current.id }); else present?.({ kind: 'trainer', blockId, moduleBlockId, itemId: current.id }) }}>Present trainer</Button> : null}
     <div className="min-h-0 flex-1 overflow-auto">{allowInk ? <CastTrainerInk itemId={current.id} moduleBlockId={moduleBlockId}>{(region) => region('Question', content(region))}</CastTrainerInk> : content()}</div>
     {showAnswers ? <TrainerAnswers trainerKey={trainerKey} content={current.content} /> : null}
     <div className="flex shrink-0 gap-2"><Button type="button" variant="outline" disabled={index === 0} onClick={() => setIndex(index - 1)}>Previous</Button><Button type="button" variant="outline" disabled={index >= items.length - 1} onClick={() => setIndex(index + 1)}>Next</Button></div>

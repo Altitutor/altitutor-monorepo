@@ -1,6 +1,7 @@
 'use client';
 
 import { useOnlineCastSnapshot } from '../hooks/use-online-cast-snapshot';
+import type { OnlineCastSnapshot } from '@/lib/ucat/live-sessions/online-cast-contract';
 import { visibleOnlineCastInk, type OnlineCastInk } from '@/lib/ucat/live-sessions/online-cast-ink-contract';
 import type { OnlineCastRichNode } from '@/lib/ucat/live-sessions/online-cast-rich';
 import { OnlineCastRichContent } from './online-cast-rich-content';
@@ -18,6 +19,10 @@ function Region({ name, text, rich, strokes }: { name: string; text: string; ric
 
 export function OnlineCastAudience({ sessionId }: { sessionId: string | null }) {
   const { access, snapshot } = useOnlineCastSnapshot(sessionId);
+  return <OnlineCastView access={access} snapshot={snapshot} />;
+}
+
+export function OnlineCastView({ access, snapshot }: { access: 'checking' | 'available' | 'unavailable'; snapshot: OnlineCastSnapshot | null }) {
   if (access !== 'available') return <p>{access === 'checking' ? 'Checking cast access' : 'Cast unavailable'}</p>;
   if (snapshot?.status !== 'presented') return <p>Waiting for tutor</p>;
   const strokes = visibleOnlineCastInk(access, snapshot, snapshot.ink);

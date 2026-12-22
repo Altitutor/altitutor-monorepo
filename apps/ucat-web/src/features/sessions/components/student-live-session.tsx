@@ -13,6 +13,8 @@ import { StudentLiveMock } from "./student-live-mock";
 import { StudentSessionSetReview } from "./student-session-set-review";
 import { StudentWaitingOverview, useStudentSessionOverview } from "./student-waiting-overview";
 import { StudentLiveBlockList } from "./student-live-block-list";
+import { OnlineCastView } from "./online-cast-audience";
+import { useOnlineCastSnapshot } from "../hooks/use-online-cast-snapshot";
 
 type LiveBlock = { id: string; position: number; resource_kind: string; resource_id: string; visited_at: string | null };
 type LiveState = { started_at: string | null; ended_at: string | null; active_block_id: string | null; current_attempt: LiveSetAttempt | null; revision: number; blocks: LiveBlock[] };
@@ -35,6 +37,7 @@ export function StudentLiveSession({ sessionId }: { sessionId: string }) {
   const router = useRouter();
   const [exitError, setExitError] = useState<string | null>(null);
   const [exiting, setExiting] = useState(false);
+  const [callMode, setCallMode] = useState<"loading" | "online" | "in-person" | "error">("loading");
   const pendingJoin = useRef<Promise<unknown> | null>(null);
   const room = useQuery({
     queryKey: ["ucat", "live-session", sessionId],
@@ -53,6 +56,7 @@ export function StudentLiveSession({ sessionId }: { sessionId: string }) {
   const denied = room.error instanceof RoomRequestError && [401, 403, 409].includes(room.error.status);
   const roomWithinWindow = useBoundedRoomAccess(room.isError, room.data?.joinedAt ?? 0);
   const preserveCall = room.isError && !denied && roomWithinWindow && room.isFetchedAfterMount && Boolean(room.data && !room.data.ended_at);
+  const cast = useOnlineCastSnapshot(callMode === "online" && !room.isError && room.isFetchedAfterMount && roomWithinWindow && Boolean(room.data?.started_at) && !room.data?.ended_at && !exiting ? sessionId : null);
   const overview = useStudentSessionOverview(sessionId, room.isFetchedAfterMount && !room.isError && Boolean(room.data?.started_at) && !room.data?.ended_at && !exiting);
   const review = useQuery({
     queryKey: ["ucat", "live-session", sessionId, "review"],
@@ -85,7 +89,7 @@ export function StudentLiveSession({ sessionId }: { sessionId: string }) {
   return <main className="space-y-6 p-6">
     <header className="flex items-center justify-between gap-4"><div><h1 className="text-xl font-semibold">{room.data.started_at && !room.data.ended_at ? overview.data?.name ?? "UCAT session" : "UCAT session"}</h1>{room.data.started_at && !room.data.ended_at ? <div className="flex items-center gap-3 text-sm text-muted-foreground"><span>Live</span>{activeIndex >= 0 ? <span>Block {activeIndex + 1} of {room.data.blocks.length}</span> : null}</div> : null}</div><Button variant="destructive" disabled={exiting} onClick={() => void exit()}>Exit</Button></header>
     {exitError ? <p role="alert">{exitError}</p> : null}
-    {!room.data.ended_at && !exiting && room.isFetchedAfterMount && roomWithinWindow ? <UcatSessionCall sessionId={sessionId} roomUncertain={room.isError} /> : null}
+    {!room.data.ended_at && !exiting && room.isFetchedAfterMount && roomWithinWindow ? <UcatSessionCall sessionId={sessionId} roomUncertain={room.isError} onModeChange={setCallMode} cast={cast.access === "available" ? <OnlineCastView access={cast.access} snapshot={cast.snapshot} /> : undefined} /> : null}
     {room.isError ? <p role="alert">{room.error.message}</p> : null}
     {!room.isError && (room.data.ended_at ? <section className="space-y-4"><h2 className="text-lg font-semibold">Session review</h2><p>This session has ended. Review the work you started below.</p>{review.isPending ? <p role="status">Loading your work…</p> : review.isError ? <p role="alert">{review.error.message}</p> : review.data.length === 0 ? <p>You did not start any exercises in this session.</p> : <ol className="space-y-3">{review.data.map((item) => <li key={`${item.block_id}-${item.module_block_id ?? ""}`} className="rounded-lg border p-4"><h3 className="font-semibold">Block {item.position + 1}: {item.label}</h3><p>{item.completed ? "Complete" : "Partial"}{item.score !== null ? ` · Score: ${item.score}${item.total === null ? "" : ` / ${item.total}`}` : ""}{item.answered != null ? ` · ${item.answered} / ${item.question_count} answered` : ""}{item.items_completed != null ? ` · ${item.items_completed} ${item.items_completed === 1 ? "item" : "items"} completed` : ""}</p>{item.resource_kind === "set" || item.resource_kind === "question" || item.resource_kind === "stem" || item.resource_kind === "mock" ? <StudentSessionSetReview sessionId={sessionId} blockId={item.block_id} moduleBlockId={item.module_block_id} kind={item.resource_kind === "mock" ? "mock" : item.resource_kind === "set" ? "set" : "questions"} /> : null}</li>)}</ol>}</section> : room.data.started_at ? <div className="space-y-6"><section className="min-w-0 space-y-4"><h2 className="text-lg font-semibold">Current block</h2>{active?.resource_kind === "set" ? <StudentLiveSet key={active.id} sessionId={sessionId} blockId={active.id} setId={active.resource_id} initialAttempt={room.data.current_attempt} /> : active?.resource_kind === "question" || active?.resource_kind === "stem" ? <StudentLiveSet key={active.id} sessionId={sessionId} blockId={active.id} setId={active.resource_id} initialAttempt={room.data.current_attempt} kind="questions" /> : active?.resource_kind === "skill-trainer" ? <StudentLiveTrainer key={active.id} sessionId={sessionId} blockId={active.id} /> : active?.resource_kind === "learning-module" ? <StudentLiveModule key={active.id} sessionId={sessionId} blockId={active.id} /> : active?.resource_kind === "mock" ? <StudentLiveMock key={active.id} sessionId={sessionId} blockId={active.id} /> : <p>{active ? active.resource_kind.replaceAll("-", " ") : "Waiting for your tutor."}</p>}</section><StudentLiveBlockList sessionId={sessionId} blocks={room.data.blocks} activeBlockId={room.data.active_block_id} /></div> : <section className="space-y-4"><h2 className="text-lg font-semibold">Waiting room</h2><StudentWaitingOverview sessionId={sessionId} /><p>Wait for your tutor to start the session.</p></section>)}
   </main>;
