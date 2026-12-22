@@ -13,7 +13,7 @@
     "icon": "./assets/images/icon.png",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "supportsTablet": false,
+      "supportsTablet": true,
       "bundleIdentifier": "com.altitutor.ucat",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
