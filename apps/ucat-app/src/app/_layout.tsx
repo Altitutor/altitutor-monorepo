@@ -217,11 +217,15 @@ function Navigation() {
             />
             <Stack.Screen
               name="calculator"
-              options={{
-                ...sheetOptions,
-                title: isIPad ? "Calculator" : "",
-                headerShown: isIPad,
-              }}
+              options={
+                isIPad
+                  ? {
+                      ...iPadSheetCloseOptions,
+                      title: "Calculator",
+                      presentation: "modal",
+                    }
+                  : { ...sheetOptions, title: "", headerShown: false }
+              }
             />
             <Stack.Screen
               name="exam-menu"
