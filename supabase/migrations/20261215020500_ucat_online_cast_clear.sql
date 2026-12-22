@@ -83,4 +83,3 @@ END;
 $$;
 REVOKE ALL ON FUNCTION public.ucat_online_cast_present_module_question(uuid,uuid,uuid,uuid,uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ucat_online_cast_present_module_question(uuid,uuid,uuid,uuid,uuid) TO service_role;
-
