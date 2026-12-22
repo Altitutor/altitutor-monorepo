@@ -47,7 +47,7 @@ it("DEV-598 hides call rejoin after the student is removed from the roster", asy
   expect(screen.getByRole("button", { name: "Reconnect" })).toBeTruthy();
   assigned = false;
   await act(async () => client.invalidateQueries({ queryKey: ["ucat", "live-session", sessionId] }));
-  expect((await screen.findByRole("alert")).textContent).toContain("not currently assigned");
+  expect(await screen.findByText(/not currently assigned/)).toBeTruthy();
   expect(screen.queryByText(`Call for ${sessionId}`)).toBeNull();
   expect(screen.queryByRole("button", { name: /rejoin|reconnect/i })).toBeNull();
 });

@@ -19,7 +19,7 @@ for (const [label, setting] of [['missing', null], ['disabled', false]] as const
     expect(response.status).toBe(403);
     expect(response.headers.get('cache-control')).toBe('private, no-store');
     expect(await response.json()).toEqual({ error: 'Cast unavailable' });
-    expect(rpc).toHaveBeenCalledWith('ucat_online_cast_student_snapshot', { p_actor_user_id: '10000000-0000-0000-0000-000000000001', p_session_id: sessionId });
+    expect(rpc).toHaveBeenCalledWith('ucat_online_cast_student_snapshot_with_media', { p_actor_user_id: '10000000-0000-0000-0000-000000000001', p_session_id: sessionId });
   });
 }
 it('DEV-598 forwards the enabled snapshot from the database stand-in', async () => {
