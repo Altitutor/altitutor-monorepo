@@ -35,6 +35,12 @@ SELECT
   'failed'
 FROM generate_series(1, 384) AS n;
 
+INSERT INTO public.ucat_mcp_audit_run_targets (run_id, content_type, content_id, status)
+VALUES (
+  '45630000-0000-4000-8000-000000000001', 'stem',
+  '45620000-0000-4000-8000-000000000001', 'failed'
+);
+
 CREATE FUNCTION pg_temp.catalog_buffers(filters text[]) RETURNS bigint
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -59,6 +65,7 @@ END;
 $$;
 
 SET LOCAL ROLE authenticated;
+SET LOCAL work_mem = '64kB';
 SELECT set_config(
   'request.jwt.claims',
   '{"sub":"00000000-0000-0000-0000-000000000010","role":"authenticated"}',
@@ -83,7 +90,7 @@ SELECT is(
     p_audit_filters => filters
   ),
   '{"total":384,"questionTotal":0,"page":2,"pageSize":2,"items":[{"id":"45620000-0000-4000-8000-000000000003"},{"id":"45620000-0000-4000-8000-000000000004"}]}'::jsonb,
-  'Named audit filters form a union and preserve exact totals and ID pagination'
+  'Overlapping named audit filters count each stem once and preserve ID pagination'
 )
 FROM catalog_audit_filters;
 

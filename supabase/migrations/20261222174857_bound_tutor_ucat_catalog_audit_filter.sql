@@ -1,5 +1,6 @@
--- Resolve audit membership for the selected filters once per catalog request.
--- Reuse the Tutor views for the same access and live-run semantics as the row helper.
+-- Resolve named and unaudited membership as sets of candidate IDs. Set operations
+-- can spill without rescanning an audit membership subplan for every catalog row.
+-- Keep the Tutor views as the access boundary for both membership and catalog data.
 
 CREATE OR REPLACE FUNCTION public.tutor_ucat_list_question_catalog(
   p_status TEXT DEFAULT 'draft',
@@ -124,24 +125,14 @@ BEGIN
     FROM UNNEST(p_audit_filters) filter_value
     WHERE filter_value <> 'not_audited'
   ),
-  matching_audit_stems AS (
-    SELECT target.content_id
-    FROM audit_filters filter
-    JOIN public.vtutor_ucat_mcp_audit_run_targets target ON target.run_id = filter.run_id
-    JOIN public.vtutor_ucat_mcp_audit_runs run ON run.id = target.run_id
-    WHERE target.content_type = 'stem'
-      AND run.status IN ('selecting', 'active', 'completed')
-      AND (filter.target_status IS NULL OR target.status = filter.target_status)
-      AND (filter.target_result IS NULL OR target.result = filter.target_result)
-  ),
-  live_audited_stems AS (
-    SELECT target.content_id
+  live_audit_targets AS NOT MATERIALIZED (
+    SELECT target.run_id, target.content_id, target.status, target.result
     FROM public.vtutor_ucat_mcp_audit_run_targets target
     JOIN public.vtutor_ucat_mcp_audit_runs run ON run.id = target.run_id
     WHERE target.content_type = 'stem'
       AND run.status IN ('selecting', 'active', 'completed')
   ),
-  filtered AS MATERIALIZED (
+  catalog_candidates AS NOT MATERIALIZED (
     SELECT catalog.*
     FROM public.vtutor_ucat_question_catalog catalog
     WHERE
@@ -198,14 +189,41 @@ BEGIN
       AND (p_question_count_min IS NULL OR catalog.question_count >= p_question_count_min)
       AND (p_question_count_max IS NULL OR catalog.question_count <= p_question_count_max)
       AND (p_practice_pool IS NULL OR catalog.is_available_in_question_pool = p_practice_pool)
-      AND (
-        COALESCE(CARDINALITY(p_audit_filters), 0) = 0
-        OR catalog.id IN (SELECT content_id FROM matching_audit_stems)
-        OR (
-          'not_audited' = ANY(p_audit_filters)
-          AND catalog.id NOT IN (SELECT content_id FROM live_audited_stems)
-        )
-      )
+  ),
+  audit_candidate_ids AS MATERIALIZED (
+    SELECT id
+    FROM catalog_candidates
+    WHERE COALESCE(CARDINALITY(p_audit_filters), 0) > 0
+  ),
+  named_audit_ids AS (
+    SELECT id FROM audit_candidate_ids
+    INTERSECT
+    SELECT target.content_id
+    FROM audit_filters filter
+    JOIN live_audit_targets target ON target.run_id = filter.run_id
+    WHERE (filter.target_status IS NULL OR target.status = filter.target_status)
+      AND (filter.target_result IS NULL OR target.result = filter.target_result)
+  ),
+  unaudited_ids AS (
+    SELECT id FROM audit_candidate_ids
+    WHERE 'not_audited' = ANY(p_audit_filters)
+    EXCEPT
+    SELECT content_id FROM live_audit_targets
+    WHERE 'not_audited' = ANY(p_audit_filters)
+  ),
+  matching_audit_ids AS (
+    SELECT id FROM named_audit_ids
+    UNION
+    SELECT id FROM unaudited_ids
+  ),
+  filtered AS MATERIALIZED (
+    SELECT catalog.*
+    FROM catalog_candidates catalog
+    WHERE COALESCE(CARDINALITY(p_audit_filters), 0) = 0
+    UNION ALL
+    SELECT catalog.*
+    FROM matching_audit_ids matched
+    JOIN public.vtutor_ucat_question_catalog catalog ON catalog.id = matched.id
   ),
   ranked AS (
     SELECT
