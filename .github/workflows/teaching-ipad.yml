@@ -44,7 +44,7 @@ jobs:
     name: Run native lesson tests and simulator build
     needs: [plan]
     if: ${{ needs.plan.outputs.selected == 'true' }}
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4

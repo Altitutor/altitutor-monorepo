@@ -4,6 +4,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { runInNewContext } from 'node:vm';
+import YAML from 'yaml';
 import { affectedMobileApps, mobileReceiptSource, verifyDeployment, verifyReleaseEnvironment } from './mobile-release-plan.mjs';
 import { matchingTeachingRun, teachingOutcome } from './mobile-teaching.mjs';
 import { assignTeachingPilot } from './teaching-release-build.mjs';
@@ -16,6 +18,30 @@ const run = {
   repository: { full_name: repository }, head_repository: { full_name: repository },
 };
 const success = (name) => ({ name, status: 'completed', conclusion: 'success' });
+
+test('automatic mobile delivery requires opt-in for preview and staged Play monitoring', () => {
+  const workflow = YAML.parse(readFileSync(new URL('../.github/workflows/mobile-release.yml', import.meta.url), 'utf8'));
+  const condition = workflow.jobs.plan.if;
+  const production = { MOBILE_RELEASE_V2: 'true' };
+  const previewOnly = { MOBILE_RELEASE_V2: 'preview' };
+  const evaluate = ({ event, branch, vars, conclusion = 'success', operation = 'deliver' }) => runInNewContext(condition, {
+    github: { ref: 'refs/heads/main', event_name: event, event: { workflow_run: { head_branch: branch, conclusion } } },
+    vars,
+    inputs: { operation },
+  });
+  const deploy = (branch, vars) => evaluate({ event: 'workflow_run', branch, vars });
+
+  assert.equal(deploy('main', production), true);
+  assert.equal(deploy('main', previewOnly), false);
+  assert.equal(deploy('develop', production), false);
+  assert.equal(deploy('develop', previewOnly), true);
+  assert.equal(deploy('develop', { ...production, MOBILE_PREVIEW_ENABLED: 'true' }), true);
+  assert.equal(evaluate({ event: 'workflow_run', branch: 'main', vars: production, conclusion: 'failure' }), false);
+  assert.equal(evaluate({ event: 'schedule', vars: production }), false);
+  assert.equal(evaluate({ event: 'schedule', vars: { ...production, MOBILE_PLAY_ROLLOUT_ENABLED: 'true' } }), true);
+  assert.equal(evaluate({ event: 'workflow_dispatch', operation: 'promote', vars: production }), true);
+  assert.equal(evaluate({ event: 'workflow_dispatch', vars: previewOnly }), true);
+});
 
 test('mobile path selection includes shared calendar consumers and independently selects Teaching', () => {
   assert.deepEqual(affectedMobileApps(['packages/native-calendar/src/calendar.ts', 'apps/admin-web/src/page.tsx']), [
