@@ -3,10 +3,14 @@
  * Tests breadcrumb generation from pathname
  */
 
-import React, { ReactNode } from 'react';
-import { renderHook, waitFor } from '@testing-library/react';
+import React, { ReactNode, useState } from 'react';
+import { render, screen, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { useBreadcrumbs } from '../useBreadcrumbs';
+import { PrimaryEntityBreadcrumb } from "@/shared/components/PrimaryEntityBreadcrumb";
+import { Breadcrumb } from "@/shared/components/Breadcrumb";
+import { PanePageHeaderTarget, usePanePageHeader, type PanePageTitle } from "../usePanePageHeader";
+import { foldersKeys } from "@/features/notes/api/queryKeys";
+import { useBreadcrumbs, usePageBreadcrumbs } from '../useBreadcrumbs';
 import { studentsApi } from '@/features/students/api';
 import { staffApi } from '@/features/staff/api';
 import { classesApi } from '@/features/classes/api';
@@ -457,4 +461,61 @@ describe('useBreadcrumbs', () => {
     expect(result.current.some(item => item.href?.startsWith('/interviews'))).toBe(false);
   });
 
+});
+
+
+function ComposedHeader({ title, owner, section }: { title: string; owner: string; section?: string }) {
+  const { items } = usePageBreadcrumbs({ editor: { pathname: owner, title, folderId: null, section: section ? { label: section, control: <button>{section}</button> } : undefined } });
+  return <Breadcrumb items={items} />;
+}
+
+it("composes editor names and sections only for the current page", () => {
+  mockUsePathname.mockReturnValue("/files/forms/example");
+  const { rerender } = render(<ComposedHeader owner="/files/forms/example" title="Intake" section="Responses" />, { wrapper: createWrapper() });
+  expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent("FilesIntakeResponses");
+  rerender(<ComposedHeader owner="/files/forms/example" title="Renamed intake" section="Editor" />);
+  expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent("FilesRenamed intakeEditor");
+  mockUsePathname.mockReturnValue("/dashboard");
+  rerender(<ComposedHeader owner="/files/forms/example" title="Renamed intake" section="Editor" />);
+  expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent("Home");
+  expect(screen.queryByRole("button", { name: "Editor" })).not.toBeInTheDocument();
+});
+
+function RegisteredHeader({ title, responses = true }: { title?: string; responses?: boolean }) {
+  const [editor, setTitle] = useState<PanePageTitle | null>(null);
+  const { items } = usePageBreadcrumbs({ editor });
+  return <PanePageHeaderTarget.Provider value={{ setTitle, status: null }}><Breadcrumb items={items} />{title && <RegisteredEditor title={title} responses={responses} />}</PanePageHeaderTarget.Provider>;
+}
+const responseSection = { label: "Responses", control: <button>Responses</button> };
+function RegisteredEditor({ title, responses }: { title: string; responses: boolean }) {
+  return usePanePageHeader({ title, folderId: "child", section: responses ? responseSection : undefined });
+}
+it("renders folder ancestry with registered title and section, then clears editor metadata on exit", () => {
+  mockUsePathname.mockReturnValue("/files/forms/example");
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(foldersKeys.list(), [{ id: "parent", name: "Teaching", parent_id: null }, { id: "child", name: "Intake forms", parent_id: "parent" }]);
+  const { rerender } = render(<RegisteredHeader />, { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
+  expect(screen.getByRole("navigation")).toHaveTextContent("FilesForm");
+  rerender(<RegisteredHeader title="Term intake" />);
+  expect(screen.getByRole("navigation")).toHaveTextContent("FilesTeachingIntake formsTerm intakeResponses");
+  expect(screen.getByRole("navigation")).toHaveAttribute("data-pane-title", "Responses");
+  expect(screen.getByRole("link", { name: "Teaching" })).toHaveAttribute("href", "/files/folders/parent");
+  rerender(<RegisteredHeader title="Renamed intake" />);
+  expect(screen.getByRole("navigation")).toHaveTextContent("Renamed intakeResponses");
+  rerender(<RegisteredHeader title="Renamed intake" responses={false} />);
+  expect(screen.queryByRole("button", { name: "Responses" })).not.toBeInTheDocument();
+  expect(screen.getByRole("navigation")).toHaveAttribute("data-pane-title", "Renamed intake");
+  rerender(<RegisteredHeader />);
+  expect(screen.getByRole("navigation")).toHaveTextContent("FilesForm");
+  expect(screen.queryByRole("button", { name: "Responses" })).not.toBeInTheDocument();
+});
+
+it("uses the current record label while retaining its collection link", () => {
+  mockUsePathname.mockReturnValue("/parents/10000000-0000-4000-8000-000000000001");
+  const { rerender } = render(<PrimaryEntityBreadcrumb label="Alex Parent" />, { wrapper: createWrapper() });
+  expect(screen.getByRole("navigation")).toHaveTextContent("ParentsAlex Parent");
+  expect(screen.getByRole("navigation")).toHaveAttribute("data-pane-title", "Alex Parent");
+  expect(screen.getByRole("link", { name: "Parents" })).toHaveAttribute("href", "/parents");
+  rerender(<PrimaryEntityBreadcrumb label="Alex Renamed" />);
+  expect(screen.getByRole("navigation")).toHaveTextContent("ParentsAlex Renamed");
 });
