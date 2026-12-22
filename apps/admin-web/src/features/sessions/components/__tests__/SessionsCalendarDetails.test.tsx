@@ -145,3 +145,17 @@ it("expands the default hours and dims the student’s session without hiding it
   expect(within(card).getByText("Jo Chan")).toBeVisible();
   client.clear();
 });
+
+it("shows meeting participants on the calendar card like a class", () => {
+  const client = new QueryClient();
+  const student = { id: "student", first_name: "Alice", last_name: "Williams" } as Tables<"students">;
+  const tutor = { id: "tutor", first_name: "Jo", last_name: "Chan" } as Tables<"staff">;
+  render(<QueryClientProvider client={client}><SessionsCalendarView initialDate="2026-11-03" source={{
+    sessions: [{ id: "meeting", long_name: "Check-in", type: "CHECK_IN", start_at: "2026-11-03T00:00:00Z", end_at: "2026-11-03T01:00:00Z" } as Tables<"sessions">],
+    classesById: {}, subjectsById: {}, sessionStudents: { meeting: [student] }, sessionStaff: { meeting: [tutor] }, tutorLogs: {},
+  }} /></QueryClientProvider>);
+  const card = screen.getByLabelText("Check-in details");
+  expect(within(card).getByText(/Alice Williams|AW/)).toBeVisible();
+  expect(within(card).getByText(/Jo Chan|JC/)).toBeVisible();
+  client.clear();
+});
