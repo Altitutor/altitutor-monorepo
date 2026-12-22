@@ -184,12 +184,12 @@ it('zooms the calendar and resets on double click', async () => {
   const client = new QueryClient();
   render(<QueryClientProvider client={client}><SessionsCalendarView initialDate="2026-11-03" source={{ sessions: [], classesById: {}, subjectsById: {}, sessionStudents: {}, sessionStaff: {}, tutorLogs: {} }} /></QueryClientProvider>);
   const zoom = screen.getByRole('slider', { name: 'Calendar vertical zoom' });
-  expect(zoom).toHaveValue('144');
-  expect(screen.getByText('9 AM')).toHaveStyle({ height: '144px' });
-  fireEvent.change(zoom, { target: { value: '150' } });
-  expect(zoom).toHaveValue('150');
-  expect(screen.getByText('9 AM')).toHaveStyle({ height: '150px' });
+  expect(zoom).toHaveValue('132');
+  expect(screen.getByText('9 AM')).toHaveStyle({ height: '132px' });
+  fireEvent.change(zoom, { target: { value: '138' } });
+  expect(zoom).toHaveValue('138');
+  expect(screen.getByText('9 AM')).toHaveStyle({ height: '138px' });
   await userEvent.dblClick(zoom);
-  expect(zoom).toHaveValue('144');
+  expect(zoom).toHaveValue('132');
   client.clear();
 });

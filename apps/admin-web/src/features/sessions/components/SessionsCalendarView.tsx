@@ -18,7 +18,7 @@ import { isStudentAbsentInCalendar, shouldDimSessionInCalendar } from '../utils/
 import { Button } from "@altitutor/ui";
 
 type CalendarSource = Pick<import('../hooks/useSessionsTable').UseSessionsTableReturn,'classesById'|'subjectsById'|'sessionStaff'|'sessionStudents'|'tutorLogs'> & {sessions:Tables<'sessions'>[]};
-const DEFAULT_SLOT_HEIGHT = 144;
+const DEFAULT_SLOT_HEIGHT = 132;
 type Props = {
   source?: CalendarSource;
   compact?: boolean;
