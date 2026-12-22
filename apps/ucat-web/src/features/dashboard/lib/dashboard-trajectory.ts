@@ -37,6 +37,7 @@ export type DashboardTrajectoryChartPoint = {
   date: string;
   day: number;
   actual: number | null;
+  scoreModelVersion?: string;
   pessimistic: number | null;
   realistic: number | null;
   optimistic: number | null;
@@ -242,9 +243,8 @@ export function sectionEstimateSnapshots(
 }
 
 /**
- * Collapse daily snapshots to one point per week using the mean estimate for
- * that week. Keeps daily snapshots as the source of truth (what was shown) and
- * only aggregates for chart density — same idea as progress graph week buckets.
+ * Use the mean estimate per week and score model to keep the chart readable.
+ * Daily snapshots remain the record of what each model originally displayed.
  */
 export function downsampleSnapshotsToWeekly(
   snapshots: ScoreProjectionSnapshot[],
@@ -257,17 +257,16 @@ export function downsampleSnapshotsToWeekly(
     })
     .sort((left, right) => left.date.localeCompare(right.date));
 
-  const byWeek = new Map<string, ScoreProjectionSnapshot[]>();
+  const byWeekAndModel = new Map<string, ScoreProjectionSnapshot[]>();
   for (const snapshot of inWindow) {
-    const weekKey = snapshotWeekKey(snapshot.date);
-    const group = byWeek.get(weekKey) ?? [];
+    const key = `${snapshotWeekKey(snapshot.date)}:${snapshot.scoreModelVersion ?? ""}`;
+    const group = byWeekAndModel.get(key) ?? [];
     group.push(snapshot);
-    byWeek.set(weekKey, group);
+    byWeekAndModel.set(key, group);
   }
 
-  return [...byWeek.entries()]
-    .sort(([left], [right]) => left.localeCompare(right))
-    .map(([, group]) => {
+  return [...byWeekAndModel.values()]
+    .map((group) => {
       const latest = group[group.length - 1]!;
       const averageEstimate = Math.round(
         group.reduce((sum, snapshot) => sum + snapshot.currentEstimate, 0) /
@@ -298,7 +297,8 @@ export function downsampleSnapshotsToWeekly(
         // Confidence: prefer the latest day's label (not averaged).
         confidence: latest.confidence,
       };
-    });
+    })
+    .sort((left, right) => left.date.localeCompare(right.date));
 }
 
 /**
@@ -320,6 +320,7 @@ export function buildDashboardTrajectoryChartData(
       date: snapshot.date,
       day: daysBetween(today, snapshot.date),
       actual: snapshot.currentEstimate,
+      scoreModelVersion: snapshot.scoreModelVersion,
       pessimistic: null,
       realistic: null,
       optimistic: null,

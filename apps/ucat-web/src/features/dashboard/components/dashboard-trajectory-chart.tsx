@@ -222,12 +222,22 @@ export function DashboardTrajectoryChart({
   }
 
   const testDay = testDate ? daysBetween(today, testDate) : null;
-  const mappedData = data.map((point) => ({
-    ...point,
-    displayDay: displayDay(point.day, testDay),
-  }));
+  const latestScoreModel = data.findLast(
+    (point) => point.actual != null && point.scoreModelVersion != null,
+  )?.scoreModelVersion;
+  const mappedData = data.map((point) => {
+    const previousModel =
+      point.scoreModelVersion != null &&
+      point.scoreModelVersion !== latestScoreModel;
+    return {
+      ...point,
+      displayDay: displayDay(point.day, testDay),
+      actual: previousModel ? null : point.actual,
+      previousActual: previousModel ? point.actual : null,
+    };
+  });
   const firstEstimateDay = mappedData.reduce<number | null>((earliest, point) => {
-    if (point.actual == null) return earliest;
+    if (point.actual == null && point.previousActual == null) return earliest;
     if (earliest == null) return point.displayDay;
     return Math.min(earliest, point.displayDay);
   }, null);
@@ -282,11 +292,13 @@ export function DashboardTrajectoryChart({
             const rowLabel =
               key === "actual"
                 ? "Estimate shown"
-                : key === "realistic"
-                  ? "Projected path"
-                  : key === "pessimistic"
-                    ? "Lower range"
-                    : "Upper range";
+                : key === "previousActual"
+                  ? "Estimate shown by previous model"
+                  : key === "realistic"
+                    ? "Projected path"
+                    : key === "pessimistic"
+                      ? "Lower range"
+                      : "Upper range";
             return (
               <p
                 key={key}
@@ -464,18 +476,27 @@ export function DashboardTrajectoryChart({
               animationEasing="ease-out"
               animationBegin={220}
             />
-            <Line
-              type="monotone"
-              dataKey="actual"
-              stroke="hsl(var(--primary))"
-              strokeWidth={3}
-              dot={{ r: 3, fill: "hsl(var(--primary))" }}
-              activeDot={{ r: 5 }}
-              connectNulls
-              isAnimationActive={chartAnimates}
-              animationDuration={900}
-              animationEasing="ease-out"
-            />
+            {(["previousActual", "actual"] as const).map((dataKey) => {
+              const color =
+                dataKey === "previousActual"
+                  ? "hsl(var(--muted-foreground))"
+                  : "hsl(var(--primary))";
+              return (
+                <Line
+                  key={dataKey}
+                  type="monotone"
+                  dataKey={dataKey}
+                  stroke={color}
+                  strokeWidth={3}
+                  dot={{ r: 3, fill: color }}
+                  activeDot={{ r: 5 }}
+                  connectNulls
+                  isAnimationActive={chartAnimates}
+                  animationDuration={900}
+                  animationEasing="ease-out"
+                />
+              );
+            })}
             {currentEstimate != null ? (
               <ReferenceDot
                 x={0}
