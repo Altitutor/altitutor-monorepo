@@ -2,7 +2,7 @@
   "expo": {
     "name": "Altitutor UCAT",
     "slug": "ucat-app",
-    "version": "1.1.6",
+    "version": "1.1.7",
     "runtimeVersion": {
       "policy": "fingerprint"
     },
@@ -13,7 +13,7 @@
     "icon": "./assets/images/icon.png",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "supportsTablet": false,
+      "supportsTablet": true,
       "bundleIdentifier": "com.altitutor.ucat",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
