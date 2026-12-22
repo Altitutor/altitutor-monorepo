@@ -76,7 +76,7 @@ it('DEV-598 opens an answered-only live set attempt from student details', async
   const studentId = '10000000-0000-0000-0000-000000000001'
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   mockState.mockReturnValue({ data: { active_block_id: blockId, ended_at: null, revision: 1 }, isLoading: false, isError: false })
-  mockBlocks.mockReturnValue({ data: [{ id: blockId, resource_kind: 'set', resource_id: 'a5980000-0000-4000-8000-000000000004', visited_at: null }] })
+  mockBlocks.mockReturnValue({ data: [{ id: blockId, position: 0, resource_kind: 'set', resource_id: 'a5980000-0000-4000-8000-000000000004', visited_at: null }] })
   mockProgress.mockReturnValue({ data: [{ block_id: blockId, student_id: studentId, student_first_name: 'Alice', student_last_name: 'Williams', started_at: '2026-12-18T09:00:00Z', completed_at: null, question_position: 36, question_count: 44, answered_count: 1, score_points: null, correct_count: null, present: true }] })
   mockWork.mockReturnValue({ data: [{ block_id: blockId, student_id: studentId, position: 0, resource_kind: 'set', label: 'Decision making', completed: false, score: null, total: null }] })
   const originalFetch = global.fetch
@@ -90,7 +90,8 @@ it('DEV-598 opens an answered-only live set attempt from student details', async
     await act(async () => { if (details instanceof HTMLDetailsElement) { details.open = true; details.dispatchEvent(new Event('toggle')) } }); await settle()
     expect(global.fetch).toHaveBeenCalledWith(`/api/ucat/live-sessions/${sessionId}/current-set-review?studentId=${studentId}&blockId=${blockId}`, { cache: 'no-store' })
     expect(container.textContent).toContain('Student answer: yes')
-    expect(container.querySelectorAll('[aria-label="Student details"] h4')).toHaveLength(1)
+    expect(details?.querySelectorAll('h4')).toHaveLength(1)
+    expect(details?.querySelector('h4')?.textContent).toBe('Question 36')
     await act(async () => { jest.advanceTimersByTime(5000) }); await settle()
     expect(global.fetch).toHaveBeenCalledTimes(2)
   } finally { global.fetch = originalFetch; client.clear() }
