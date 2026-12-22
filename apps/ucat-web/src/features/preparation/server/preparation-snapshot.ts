@@ -3,6 +3,7 @@ import "server-only";
 import type { Database, Json } from "@altitutor/shared";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabaseAdmin } from "@/lib/supabase/admin";
+import { previousReadableScoreModel } from "@/features/preparation/lib/policy";
 import type { PreparationForecastHistorySnapshot } from "@/features/preparation/lib/forecast-evidence";
 import type { PreparationEngineResult } from "@/features/preparation/model/types";
 
@@ -81,15 +82,11 @@ export async function loadLatestPreparationSnapshot(
   }
 
   const current = await loadScoreModel(versions.scoreModel);
-  if (
-    current ||
-    versions.scoreModel !== "pooled-representative-evidence-score-v3"
-  ) {
-    return current;
-  }
+  const previousScoreModel = previousReadableScoreModel(versions.scoreModel);
+  if (current || !previousScoreModel) return current;
 
   // Keep an already displayed v2 result until the background worker writes v3.
-  return loadScoreModel("pooled-representative-evidence-score-v2");
+  return loadScoreModel(previousScoreModel);
 }
 
 export async function loadPreparationEvidenceWatermark(

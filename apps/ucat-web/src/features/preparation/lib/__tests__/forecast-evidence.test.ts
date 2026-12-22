@@ -7,6 +7,7 @@ import { CURRENT_PREPARATION_VERSIONS } from "@/features/preparation/lib/policy"
 describe("preparation forecast evidence", () => {
   it("includes first-load current evidence and replaces an existing same-day point", () => {
     const currentScore = {
+      modelVersion: CURRENT_PREPARATION_VERSIONS.scoreModel,
       status: "available" as const,
       currentEstimate: 1900,
       confidence: "medium" as const,
@@ -55,6 +56,66 @@ describe("preparation forecast evidence", () => {
     ).toEqual([
       expect.objectContaining({ date: "2026-01-20", currentEstimate: 1800 }),
       expect.objectContaining({ date: "2026-01-21", currentEstimate: 1900 }),
+    ]);
+  });
+
+  it("retains recorded v2 scores in v3 charts while discarding old plan targets", () => {
+    const previousScoreModel = "pooled-representative-evidence-score-v2";
+    const currentScoreModel = CURRENT_PREPARATION_VERSIONS.scoreModel;
+    const legacy = {
+      generatedAt: "2026-01-19T10:00:00.000Z",
+      snapshotDate: "2026-01-19",
+      projectionSnapshot: {
+        versions: {
+          ...CURRENT_PREPARATION_VERSIONS,
+          scoreModel: previousScoreModel,
+        },
+        sectionTargets: { vr: 740 },
+        currentScore: {
+          status: "available",
+          currentEstimate: 2060,
+          sections: [{ sectionId: "vr", currentEstimate: 710 }],
+        },
+      },
+    };
+    const result = derivePreparationForecastEvidence({
+      today: "2026-01-20",
+      versions: CURRENT_PREPARATION_VERSIONS,
+      activePlanSnapshot: legacy,
+      historySnapshots: [
+        legacy,
+        {
+          generatedAt: "2026-01-20T10:00:00.000Z",
+          snapshotDate: "2026-01-20",
+          projectionSnapshot: {
+            versions: CURRENT_PREPARATION_VERSIONS,
+            currentScore: { status: "available", currentEstimate: 2120 },
+          },
+        },
+        {
+          ...legacy,
+          generatedAt: "2026-01-20T11:00:00.000Z",
+          snapshotDate: "2026-01-20",
+        },
+      ],
+      recentPlanTaskHistory: [],
+      timingSessions: [],
+      cognitiveSectionIds: new Set(),
+    });
+
+    expect(result.previousSectionTargets).toBeUndefined();
+    expect(result.history).toEqual([
+      expect.objectContaining({
+        date: "2026-01-19",
+        currentEstimate: 2060,
+        scoreModelVersion: previousScoreModel,
+        sections: { vr: expect.objectContaining({ currentEstimate: 710 }) },
+      }),
+      expect.objectContaining({
+        date: "2026-01-20",
+        currentEstimate: 2120,
+        scoreModelVersion: currentScoreModel,
+      }),
     ]);
   });
 

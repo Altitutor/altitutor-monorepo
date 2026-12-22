@@ -8,6 +8,7 @@ import type {
   StudyPlanTaskStatus,
   StudyPlanTimingEvidenceSession,
 } from "@/features/study-plan/model/types";
+import { previousReadableScoreModel } from "@/features/preparation/lib/policy";
 import { addDays, daysBetween } from "@/features/study-plan/lib/dates";
 
 export type PreparationForecastHistorySnapshot = {
@@ -126,11 +127,13 @@ function snapshotVersions(snapshot: SnapshotRecord): SnapshotRecord | null {
 function matchesScoreProjectionVersions(
   stored: SnapshotRecord | null,
   versions: PreparationVersions,
+  previousScoreModel?: string | null,
 ): boolean {
   return (
     stored?.engine === versions.engine &&
     stored.trajectoryModel === versions.trajectoryModel &&
-    stored.scoreModel === versions.scoreModel
+    (stored.scoreModel === versions.scoreModel ||
+      (previousScoreModel != null && stored.scoreModel === previousScoreModel))
   );
 }
 
@@ -149,9 +152,16 @@ function historyPoint(
   versions: PreparationVersions,
 ) {
   const snapshot = record(snapshotEvidence.projectionSnapshot);
+  const storedVersions = snapshot && snapshotVersions(snapshot);
+  const scoreModelVersion = storedVersions?.scoreModel;
   if (
     !snapshot ||
-    !matchesScoreProjectionVersions(snapshotVersions(snapshot), versions)
+    typeof scoreModelVersion !== "string" ||
+    !matchesScoreProjectionVersions(
+      storedVersions,
+      versions,
+      previousReadableScoreModel(versions.scoreModel),
+    )
   ) {
     return null;
   }
@@ -206,6 +216,7 @@ function historyPoint(
       snapshotEvidence.generatedAt.slice(0, 10),
     currentEstimate: currentScore.currentEstimate,
     modelVersion: versions.trajectoryModel,
+    scoreModelVersion,
     confidence,
     uncertainty:
       typeof currentScore.uncertainty === "number"
@@ -223,7 +234,7 @@ export function mergeCurrentPreparationHistory(
   history: PreparationTrajectoryHistoryPoint[],
   currentScore: Pick<
     PreparationCurrentScoreEstimate,
-    "status" | "currentEstimate" | "confidence" | "uncertainty" | "sections"
+    "modelVersion" | "status" | "currentEstimate" | "confidence" | "uncertainty" | "sections"
   >,
   date: string,
   modelVersion: string,
@@ -255,6 +266,7 @@ export function mergeCurrentPreparationHistory(
     date,
     currentEstimate: currentScore.currentEstimate,
     modelVersion,
+    scoreModelVersion: currentScore.modelVersion,
     confidence: currentScore.confidence,
     uncertainty: currentScore.uncertainty,
     effectiveEvidenceWeight: currentScore.sections.reduce(
@@ -326,7 +338,16 @@ export function derivePreparationForecastEvidence(input: {
         )
         .reduce((points, snapshot) => {
           const point = historyPoint(snapshot, input.versions);
-          if (point) points.set(point.date, point);
+          if (point) {
+            // Once the current model has a score for this date, it owns the graph point.
+            const previous = points.get(point.date);
+            if (
+              previous?.scoreModelVersion !== input.versions.scoreModel ||
+              point.scoreModelVersion === input.versions.scoreModel
+            ) {
+              points.set(point.date, point);
+            }
+          }
           return points;
         }, new Map<string, NonNullable<ReturnType<typeof historyPoint>>>())
         .values(),

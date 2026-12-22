@@ -136,6 +136,7 @@ export type PreparationTrajectoryHistoryPoint = {
   date: string;
   currentEstimate: number;
   modelVersion: string;
+  scoreModelVersion?: string;
   confidence?: "low" | "medium" | "high" | null;
   uncertainty?: number | null;
   effectiveEvidenceWeight?: number;
