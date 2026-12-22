@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+signup_sql() {
+  verify || return
+  python3 "$root/scripts/ucat-signup-fixture.py" "$1" || return
+  verify
+}
+
 signup_label() {
   case "$1" in
     login) echo 'existing student' ;;

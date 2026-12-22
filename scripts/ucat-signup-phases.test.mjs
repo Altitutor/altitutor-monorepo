@@ -46,3 +46,19 @@ run_signup_phases`
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('DEV-598: signup fixture failures stop a captured block lookup', () => {
+  const shell = 'source "$PHASES"; root=/fixture; verify() { return 0; }; python3() { return 9; }; block=$(signup_sql block); printf "accepted:%s" "$block"'
+  const result = spawnSync('bash', ['-c', shell], { cwd: root, env: { ...process.env, PHASES: phases }, encoding: 'utf8' })
+  assert.equal(result.status, 9)
+  assert.equal(result.stdout, '')
+  const preFailure = spawnSync('bash', ['-c', 'source "$PHASES"; root=/fixture; verify() { return 8; }; python3() { printf unexpected; }; block=$(signup_sql block); printf "accepted:%s" "$block"'], { cwd: root, env: { ...process.env, PHASES: phases }, encoding: 'utf8' })
+  assert.equal(preFailure.status, 8)
+  assert.equal(preFailure.stdout, '')
+  const postFailure = spawnSync('bash', ['-c', 'source "$PHASES"; root=/fixture; count=0; verify() { count=$((count+1)); if [[ $count -eq 2 ]]; then return 7; fi; }; python3() { printf "a5980000-0000-4000-8000-000000000003"; }; block=$(signup_sql block); printf "accepted:%s" "$block"'], { cwd: root, env: { ...process.env, PHASES: phases }, encoding: 'utf8' })
+  assert.equal(postFailure.status, 7)
+  assert.equal(postFailure.stdout, '')
+  const success = spawnSync('bash', ['-c', 'source "$PHASES"; root=/fixture; verify() { return 0; }; python3() { printf "a5980000-0000-4000-8000-000000000003"; }; block=$(signup_sql block); printf "%s" "$block"'], { cwd: root, env: { ...process.env, PHASES: phases }, encoding: 'utf8' })
+  assert.equal(success.status, 0)
+  assert.equal(success.stdout, 'a5980000-0000-4000-8000-000000000003')
+})
