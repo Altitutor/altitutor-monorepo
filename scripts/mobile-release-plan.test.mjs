@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import YAML from 'yaml';
-import { affectedMobileApps, mobileReceiptSource, verifyDeployment, verifyReleaseEnvironment } from './mobile-release-plan.mjs';
+import { affectedMobileApps, mobileReceiptSource, teachingNeedsDelivery, verifyDeployment, verifyReleaseEnvironment } from './mobile-release-plan.mjs';
 import { matchingTeachingRun, teachingOutcome } from './mobile-teaching.mjs';
 import { assignTeachingPilot } from './teaching-release-build.mjs';
 
@@ -51,6 +51,21 @@ test('mobile path selection includes shared calendar consumers and independently
   assert.deepEqual(affectedMobileApps(['apps/tutor-web/src/app/api/teaching/release/route.ts']), ['teaching-ipad']);
   assert.deepEqual(affectedMobileApps(['docs/agents/mobile-release.md']), []);
   assert.deepEqual(affectedMobileApps(null), ['student-app', 'tutor-app', 'ucat-app', 'teaching-ipad']);
+});
+
+test('only a comparable published Teaching source can exclude unchanged production delivery', () => {
+  const liveSource = 'b'.repeat(40);
+  const release = { profile: 'production', source: sha };
+  assert.equal(teachingNeedsDelivery(release, liveSource, '/checkout', (base, head, cwd) => {
+    assert.deepEqual([base, head, cwd], [liveSource, sha, '/checkout']);
+    return ['.github/workflows/teaching-ipad.yml', 'apps/ucat-app/app.json'];
+  }), false);
+  for (const path of ['apps/teaching-ipad/App/AltitutorTeachingApp.swift', 'apps/tutor-web/src/app/api/teaching/release/route.ts']) {
+    assert.equal(teachingNeedsDelivery(release, liveSource, '/checkout', () => [path]), true);
+  }
+  assert.equal(teachingNeedsDelivery({ ...release, profile: 'preview' }, liveSource, '/checkout', () => []), true);
+  assert.equal(teachingNeedsDelivery(release, undefined, '/checkout', () => []), true);
+  assert.equal(teachingNeedsDelivery(release, liveSource, '/checkout', () => { throw new Error('diverged'); }), true);
 });
 
 test('production delivery requires the successful exact-SHA deployment and smoke check', () => {

@@ -87,6 +87,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           MOBILE_DEPLOYMENT_ID: ${{ steps.identity.outputs.deployment }}
           MOBILE_SOURCE_DIR: release-source
+          TEACHING_LIVE_SOURCE_SHA: ${{ vars.TEACHING_LIVE_SOURCE_SHA }}
         run: node scripts/mobile-release-plan.mjs select
 
   expo:
