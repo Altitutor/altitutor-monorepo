@@ -46,6 +46,7 @@ type ScaleToFitFrameProps = {
   designHeight?: number;
   /** Scale to fit width only (default), or fit within width and height. */
   fitMode?: "width" | "contain";
+  hideUntilMeasured?: boolean;
 };
 
 export function ScaleToFitFrame({
@@ -54,9 +55,11 @@ export function ScaleToFitFrame({
   designWidth = SIMULATOR_CARD_DESIGN_WIDTH,
   designHeight = SIMULATOR_CARD_DESIGN_HEIGHT,
   fitMode = "width",
+  hideUntilMeasured = false,
 }: ScaleToFitFrameProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
-  const [scale, setScale] = useState(1);
+  const [measuredScale, setScale] = useState<number>();
+  const scale = measuredScale ?? 1;
   const [offset, setOffset] = useState({ x: 0, y: 0 });
 
   useLayoutEffect(() => {
@@ -105,6 +108,7 @@ export function ScaleToFitFrame({
           style={{
             width: designWidth,
             height: designHeight,
+            visibility: hideUntilMeasured && measuredScale === undefined ? "hidden" : undefined,
             transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale})`,
           }}
         >
