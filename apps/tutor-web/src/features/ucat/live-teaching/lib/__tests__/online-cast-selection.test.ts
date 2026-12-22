@@ -102,6 +102,18 @@ it('DEV-598 rejects malformed generations and unavailable writes without enablin
   }
 })
 
+it.each(['file', 'video'] as const)('DEV-598 selects a Lesson %s by placement and keeps the returned generation', async (kind) => {
+  const request = jest.fn().mockResolvedValue(response(7))
+  const states: OnlineCastSelectionState[] = []
+  const controller = createOnlineCastSelectionController((state) => states.push(state), request)
+  controller.select({ kind, sessionId, blockId, itemId: firstId })
+  await settle()
+  expect(request).toHaveBeenCalledWith(`/api/ucat/live-sessions/${sessionId}/online-cast/content`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, blockId, itemId: firstId }),
+  })
+  expect(states.at(-1)).toEqual({ status: 'ready', ink: { sessionId, blockId, questionId: firstId, generation: 7 } })
+})
+
 it('DEV-598 uses the Lesson route and does not publish after stop', async () => {
   const pending = deferred<Response>()
   const request = jest.fn().mockReturnValue(pending.promise)

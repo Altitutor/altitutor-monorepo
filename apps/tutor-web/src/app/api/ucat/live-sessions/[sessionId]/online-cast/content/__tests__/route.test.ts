@@ -20,6 +20,15 @@ it('DEV-598 forwards a Lesson text selection with the authenticated actor', asyn
   expect(response.status).toBe(200); expect(response.headers.get('cache-control')).toBe('private, no-store');
   expect(serviceRpc).toHaveBeenCalledWith('ucat_online_cast_present_content', { p_actor_user_id: '00000000-0000-0000-0000-000000000010', p_session_id: sessionId, p_block_id: blockId, p_kind: 'lesson', p_item_id: itemId, p_module_block_id: null });
 });
+it.each(['file', 'video'] as const)('DEV-598 selects the exact Lesson %s placement for the authenticated tutor', async (kind) => {
+  const response = await POST(request({ kind, blockId, itemId }), params);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ generation: 7 });
+  expect(serviceRpc).toHaveBeenCalledWith('ucat_online_cast_present_media', { p_actor_user_id: '00000000-0000-0000-0000-000000000010', p_session_id: sessionId, p_block_id: blockId, p_module_block_id: itemId, p_kind: kind });
+  expect((await POST(request({ kind, blockId, itemId, fileId: moduleBlockId }), params)).status).toBe(400);
+  expect(serviceRpc).toHaveBeenCalledTimes(1);
+});
+
 it('DEV-598 forwards a trainer placement and fails closed on denied selection', async () => {
   const input = { kind: 'trainer', blockId, itemId, moduleBlockId };
   serviceRpc.mockResolvedValueOnce({ data: null, error: { code: '42501' } });

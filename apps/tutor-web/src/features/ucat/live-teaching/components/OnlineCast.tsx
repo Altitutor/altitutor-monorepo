@@ -47,7 +47,7 @@ export function OnlineCast({ sessionId, activeBlockId, revision, allowed, childr
   }, [enabled, sessionId, activeBlockId, entry])
   const clearItem = useCallback((itemId: string, moduleBlockId?: string | null) => {
     const current = selected.current
-    if (current && (current.kind === 'question' ? current.questionId : current.itemId) === itemId && (current.kind === 'lesson' || (current.moduleBlockId ?? null) === (moduleBlockId ?? null))) {
+    if (current && (current.kind === 'question' ? current.questionId : current.itemId) === itemId && (current.kind === 'lesson' || current.kind === 'file' || current.kind === 'video' || (current.moduleBlockId ?? null) === (moduleBlockId ?? null))) {
       selected.current = null
       entry?.controller.select(null)
     }

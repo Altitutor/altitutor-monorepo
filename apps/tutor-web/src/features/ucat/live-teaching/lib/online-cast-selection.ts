@@ -1,6 +1,8 @@
 export type OnlineCastSelection =
   | { kind: 'question'; sessionId: string; blockId: string; questionId: string; moduleBlockId?: string }
   | { kind: 'lesson'; sessionId: string; blockId: string; itemId: string }
+  | { kind: 'file'; sessionId: string; blockId: string; itemId: string }
+  | { kind: 'video'; sessionId: string; blockId: string; itemId: string }
   | { kind: 'trainer'; sessionId: string; blockId: string; itemId: string; moduleBlockId: string | null }
 
 export type OnlineCastInkSelection = { sessionId: string; blockId: string; questionId: string; generation: number }
@@ -40,7 +42,7 @@ export function createOnlineCastSelectionController(
     const { sessionId, blockId } = selection
     const body = selection.kind === 'question'
       ? { blockId, questionId: selection.questionId, ...(selection.moduleBlockId ? { moduleBlockId: selection.moduleBlockId } : {}) }
-      : selection.kind === 'lesson'
+      : selection.kind === 'lesson' || selection.kind === 'file' || selection.kind === 'video'
         ? { kind: selection.kind, blockId, itemId: selection.itemId }
         : { kind: selection.kind, blockId, itemId: selection.itemId, moduleBlockId: selection.moduleBlockId }
     try {

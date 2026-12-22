@@ -19,11 +19,15 @@ function Region({ name, text, rich, strokes }: { name: string; text: string; ric
 
 export function OnlineCastAudience({ sessionId }: { sessionId: string | null }) {
   const { access, snapshot } = useOnlineCastSnapshot(sessionId);
-  return <OnlineCastView access={access} snapshot={snapshot} />;
+  return <OnlineCastView sessionId={sessionId} access={access} snapshot={snapshot} />;
 }
 
-export function OnlineCastView({ access, snapshot }: { access: 'checking' | 'available' | 'unavailable'; snapshot: OnlineCastSnapshot | null }) {
+export function OnlineCastView({ sessionId, access, snapshot }: { sessionId?: string | null; access: 'checking' | 'available' | 'unavailable'; snapshot: OnlineCastSnapshot | null }) {
   if (access !== 'available') return <p>{access === 'checking' ? 'Checking cast access' : 'Cast unavailable'}</p>;
+  if (snapshot?.status === 'media' && sessionId) {
+    const src = snapshot.kind === 'file' ? `/api/ucat/live-sessions/${encodeURIComponent(sessionId)}/online-cast/file?generation=${snapshot.generation}` : snapshot.url;
+    return src ? <section aria-label="Tutor cast" className="h-full"><iframe key={snapshot.generation} src={src} title={snapshot.kind === 'file' ? 'Presented PDF' : 'Presented video'} className="h-full w-full rounded-lg border" allow={snapshot.kind === 'video' ? 'encrypted-media; picture-in-picture' : undefined} /></section> : <p>Cast unavailable</p>;
+  }
   if (snapshot?.status !== 'presented') return <p>Waiting for tutor</p>;
   const strokes = visibleOnlineCastInk(access, snapshot, snapshot.ink);
   return <section aria-label="Tutor cast">

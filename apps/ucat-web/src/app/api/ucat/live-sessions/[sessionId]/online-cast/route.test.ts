@@ -25,6 +25,18 @@ beforeEach(() => {
   rpc.mockResolvedValue({ data: presented, error: null });
 });
 
+it('DEV-598 returns only a supported video embed and refuses an arbitrary source', async () => {
+  const media = { status: 'media', generation: 2, blockId: presented.blockId, revision: 1, itemId: presented.questionId, kind: 'video', url: 'https://vimeo.com/123456' };
+  rpc.mockResolvedValueOnce({ data: media, error: null });
+  const allowed = await GET(request(), params);
+  expect(allowed.status).toBe(200);
+  expect((await allowed.json()).url).toBe('https://player.vimeo.com/video/123456');
+  rpc.mockResolvedValueOnce({ data: { ...media, url: 'https://example.org/private' }, error: null });
+  const rejected = await GET(request(), params);
+  expect(rejected.status).toBe(500);
+  expect(JSON.stringify(await rejected.json())).not.toContain('example.org');
+});
+
 it('DEV-598 returns an answer-free current snapshot without caching', async () => {
   const response = await GET(request(), params);
   expect(response.status).toBe(200);
