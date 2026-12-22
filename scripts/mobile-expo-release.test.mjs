@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { deliverExpo, evaluateRollout } from './mobile-expo-release.mjs';
-import { expoProviders } from './mobile-expo-provider.mjs';
+import { createEas, expoProviders } from './mobile-expo-provider.mjs';
 
 const release = { app: 'tutor-app', platform: 'ios', profile: 'production', source: 'a'.repeat(40), runtime: 'b'.repeat(40) };
 const build = {
@@ -64,6 +64,28 @@ test('canary requires useful startup coverage without fatal events or a startup 
   assert.equal(evaluateRollout({ ...healthy, baselineP90: null }), 'wait');
   assert.equal(evaluateRollout({ ...healthy, fatals: 1 }), 'hold');
   assert.equal(evaluateRollout({ ...healthy, startupP90: 4000 }), 'hold');
+});
+
+test('reads the OTA fingerprint after the EAS 24.9 environment banner', async () => {
+  const fingerprint = { hash: release.runtime };
+  const json = JSON.stringify(fingerprint, null, 2);
+  const banner = 'Environment variables with visibility "Plain text" and "Sensitive" loaded from the "production" environment on EAS: EXPO_PUBLIC_SITE_URL.';
+  const empty = 'No environment variables with visibility "Plain text" and "Sensitive" found for the "production" environment on EAS.';
+  let stdout = `${banner}\n\n${json}\n`;
+  const eas = createEas(process.cwd(), async () => ({ stdout }));
+  const args = ['--environment', 'production', '--platform', 'ios', '--non-interactive'];
+
+  assert.deepEqual(await eas('fingerprint:generate', args), fingerprint);
+  stdout = `${empty}\n\n${json}\n`;
+  assert.deepEqual(await eas('fingerprint:generate', args), fingerprint);
+  stdout = json;
+  assert.deepEqual(await eas('fingerprint:generate', args), fingerprint);
+  stdout = `${banner}\n${json}\nUnexpected output`;
+  await assert.rejects(eas('fingerprint:generate', args), /did not return confirmed evidence/u);
+  stdout = `Unexpected output\n${json}`;
+  await assert.rejects(eas('fingerprint:generate', args), /did not return confirmed evidence/u);
+  stdout = `${banner}\n${json}`;
+  await assert.rejects(eas('update', args), /did not return confirmed evidence/u);
 });
 
 test('recovers an OTA using EAS 24.9 branch and group response formats', async () => {
