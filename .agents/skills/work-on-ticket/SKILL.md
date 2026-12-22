@@ -10,16 +10,17 @@ Run only when the user invokes this skill. Accept one or more Linear IDs or URLs
 for example `$work-on-ticket DEV-123 DEV-124`.
 
 Invocation authorizes work on those tickets: isolated checkout/branch creation,
-owned local database fixtures, commits, pushes, PR publication, Linear updates,
-ticket-owned cleanup, and a `develop` merge after the gates below. It authorizes
-following the routed skills, including user-invoked `grill-with-docs` and
+owned local database fixtures, private review previews, commits, pushes, PR
+publication, Linear updates, ticket-owned cleanup, and a `develop` merge after
+the gates below. It authorizes the routed skills, including `grill-with-docs` and
 `implement`. This is a manual workflow by default. The explicitly authorized
 scheduled bug worker may select an eligible issue under
 [`scheduled-bug-work.md`](../../../docs/agents/scheduled-bug-work.md) and invoke
 this skill with that ID; its narrower scheduled merge policy takes precedence.
 
-On resume, reread the tickets and continue the recorded checkout/checkpoint;
-retain its lease and restart an expired preview rather than acquiring a new one.
+On resume, reread the tickets and continue the recorded checkout/checkpoint.
+Reconcile any interrupted [cleanup](references/cleanup.md) and restore a needed
+preview in its recorded checkout.
 
 ## 1. Select and claim
 
@@ -44,9 +45,9 @@ inspect the current repository, worktrees and available tools. If the host is
 unclear, establish where commands and interactive tools run before provisioning.
 Add the executor and verified checkout identity to the workpad.
 
-Follow [local-preview.md](references/local-preview.md) for checkout ownership,
-isolated runtime setup and human previews on either host. Classify whether the
-change affects user-facing behavior, including through APIs, data or permissions.
+Follow [isolated checkout and runtime setup](references/local-preview.md) on
+either host. Classify whether the change affects user-facing behavior,
+including through APIs, data or permissions.
 Start the required apps and fixtures for user-facing journeys and whenever
 reproduction, integration or human feedback requires them. Follow the status
 protocol in [delivery.md](references/delivery.md).
@@ -67,10 +68,9 @@ Read the relevant code, `CONTEXT.md` and ADRs before asking product questions.
 - **Unresolved product decision:** follow
   [`grill-with-docs`](../grill-with-docs/SKILL.md), including its dependencies.
   Resolve code questions yourself; put only remaining human choices to the user.
-- **UI beyond reuse of existing components/patterns:** use `lavish`/`lavish-axi`
-  for visual alternatives and/or [`prototype`](../prototype/SKILL.md) for runnable
-  options. Show meaningfully different choices and your recommendation. Follow
-  the preview checkpoint below before adopting a direction.
+- **Unresolved UI direction:** use `lavish`/`lavish-axi` for visual alternatives
+  and/or [`prototype`](../prototype/SKILL.md) for runnable options. Use the
+  [human checkpoint](#5-human-checkpoint) before adopting a direction.
 
 Apply both diagnosis and design routing when a bug also requires a new UI
 decision. **Ready:** reproduction evidence and agreed decisions, as applicable,
@@ -92,22 +92,22 @@ and link the available validation evidence when handing it off.
 **Ready:** the agreed behavior is implemented, meaningful checks pass, and the
 commits cover only the selected work.
 
-## 5. Human checkpoint — whenever needed
+## 5. Human checkpoint
 
-Before requesting any visual or functional decision, follow the preview section
-of [local-preview.md](references/local-preview.md). Prepare the correct app,
-owned test data, account/role and exact page; test the flow yourself first.
-Prepare a concise decision or test script, expected result, and clickable deep
-link. Record the candidate/version and evidence in Linear, apply `needs-input`
-and clear `ready-for-agent` while retaining the actual lifecycle stage under
-`docs/agents/triage-labels.md`. Before handing off the checkpoint, follow
-[Cleanup](references/delivery.md#cleanup) and record any retained preview's
-verified lifetime. Share the checkpoint and pause dependent work until the user
-answers.
+Follow [UI review and feedback](references/ui-review.md) for UI beyond reuse of
+an established pattern or a decision or hands-on test that needs human review.
+Run it on the candidate before delivery, or earlier for an unresolved direction.
+Reuse feedback when the reviewed behavior still matches the candidate.
 
-On reply, record the verdict, clear only resolved blockers, and recheck affected
-acceptance criteria. **Ready:** the requested decision is explicit; elapsed time
-or a successful automated test does not answer a human question.
+Record the checkpoint in Linear, apply `needs-input` and clear `ready-for-agent`
+while retaining the actual lifecycle stage under
+[`triage-labels.md`](../../../docs/agents/triage-labels.md). Run
+[cleanup for paused work](references/cleanup.md) before sharing the checkpoint
+in chat. Pause dependent work until the user answers.
+
+On reply, record the verdict, clear resolved blockers, recheck affected
+acceptance criteria and release any preview that is no longer needed.
+**Ready:** the reviewer has explicitly answered the requested decision.
 
 ## 6. Verify and deliver
 
@@ -128,8 +128,8 @@ inclusion and production release remain separate events.
 
 ## 7. Clean up and report
 
-Follow [Cleanup](references/delivery.md#cleanup) before the final report or a
-handoff for review or paused work, and when resuming incomplete cleanup.
+Follow [ticket cleanup](references/cleanup.md) after verified develop delivery,
+before a review or pause handoff, and when resuming interrupted cleanup.
 
-**Done:** the Linear workpad has the cleanup receipt. Report the PR, delivery
-result, remaining QA and any cleanup pending.
+**Done:** Linear has the cleanup receipt. Report the PR, delivery result,
+remaining QA and any cleanup pending.
