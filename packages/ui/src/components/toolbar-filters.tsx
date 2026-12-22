@@ -46,12 +46,16 @@ export type ToolbarFilterEditor =
   | React.ReactNode
   | ((context: ToolbarFilterEditorContext) => React.ReactNode);
 
+export type ToolbarFilterChangeOptions = {
+  manualDateKeys?: string[];
+};
+
 export interface ToolbarFiltersProps {
   openOnMount?: boolean;
   onShortcutHandled?: () => void;
   definitions: DataTableFilterDefinition[];
   filters: Record<string, unknown[]>;
-  onChange: (filters: Record<string, unknown[]>) => void;
+  onChange: (filters: Record<string, unknown[]>, options?: ToolbarFilterChangeOptions) => void;
   conditions?: ToolbarConditionFilters;
   customContent?: Record<string, ToolbarFilterEditor>;
   onSearchChange?: (key: string, value: string) => void;
@@ -184,7 +188,7 @@ function FilterValueEditor({
       else delete next[definition.fromKey!];
       if (to) next[definition.toKey!] = [to];
       else delete next[definition.toKey!];
-      onChange(next);
+      onChange(next, { manualDateKeys: [definition.fromKey!, definition.toKey!] });
     };
     return (
       <>
@@ -345,7 +349,7 @@ function DateFilterSegments({
               if (value) next[`${definition.key}__anchor`] = [value];
               else delete next[`${definition.key}__anchor`];
             }
-            onChange(next);
+            onChange(next, { manualDateKeys: [fromKey, toKey] });
           }}
         >
           <button

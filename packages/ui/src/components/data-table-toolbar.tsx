@@ -47,7 +47,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "./popover";
 import { ToolbarSelectRow } from "./toolbar-select-row";
 import { SearchableSelectInline } from "./searchable-select-inline";
 export type { ToolbarFilterEditor, ToolbarFilterEditorContext } from "./toolbar-filters";
-import { ToolbarAddFilter, ToolbarFilterPills } from "./toolbar-filters";
+import { ToolbarAddFilter, ToolbarFilterPills, type ToolbarFilterChangeOptions } from "./toolbar-filters";
+export type { ToolbarFilterChangeOptions } from "./toolbar-filters";
 import type { ToolbarConditionFilters } from "./toolbar-filter-pill";
 import {
   toolbarControlSelectedStyles,
@@ -98,7 +99,7 @@ export interface DataTableToolbarProps {
   groupByRequiredForLayout?: (layout: string | undefined) => boolean;
   state: DataTableState & { committedViewHref?: string; defaultViewSettings?: DisplaySettings };
   onSearchChange: (value: string) => void;
-  onFiltersChange: (filters: Record<string, unknown[]>) => void;
+  onFiltersChange: (filters: Record<string, unknown[]>, options?: ToolbarFilterChangeOptions) => void;
   onSortChange: (field: string | null, direction: "asc" | "desc") => void;
   onGroupByChange: (field: string | null) => void;
   onVisibleColumnsChange: (columns: string[]) => void;

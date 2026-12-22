@@ -155,12 +155,14 @@ export function useDataTable({
     push?: boolean;
     timezone?: string;
     rawFilters?: Record<string, unknown[]>;
+    manualDateKeys?: string[];
   }) => {
     const params = new URLSearchParams(searchParams.toString());
     let filters = tableState.filters;
     if (urlAuthoritative) {
       const raw = options?.rawFilters ?? parseRawFiltersFromUrl();
       for (const [key, values] of Object.entries(raw)) {
+        if (options?.manualDateKeys?.includes(key)) continue;
         if (!values.some((value) => typeof value === "string" && /^\$[A-Z0-9_+-]+\$$/.test(value))) continue;
         const resolved = resolveQuickFilterPlaceholders({ [key]: values }, undefined, options?.timezone ?? dateFilterTimezone)[key];
         if (isEqual(resolved, tableState.filters[key])) filters = { ...filters, [key]: values };
@@ -287,10 +289,10 @@ export function useDataTable({
 
   // Update URL helper - serialize the full next table state so params never go missing
   const updateUrl = useCallback((updates: Partial<DataTableState>, options?: {
-    push?: boolean; timezone?: string; rawFilters?: Record<string, unknown[]>;
+    push?: boolean; timezone?: string; rawFilters?: Record<string, unknown[]>; manualDateKeys?: string[];
   }) => {
     const next = mergeTableState(stateRef.current, updates);
-    if (isEqual(stateRef.current, next) && !options?.rawFilters) return;
+    if (isEqual(stateRef.current, next) && !options?.rawFilters && !options?.manualDateKeys?.length) return;
 
     stateRef.current = next;
     if (!urlAuthoritative) setState(next);
@@ -311,8 +313,8 @@ export function useDataTable({
     updateUrl({ groupBy: field, page: 1 });
   }, [updateUrl]);
 
-  const setFilters = useCallback((filters: Record<string, unknown[]>) => {
-    updateUrl({ filters, page: 1 });
+  const setFilters = useCallback((filters: Record<string, unknown[]>, options?: { manualDateKeys?: string[] }) => {
+    updateUrl({ filters, page: 1 }, options);
   }, [updateUrl]);
 
   const setViewLayout = useCallback((view: string, filters: Record<string, unknown[]>, timezone?: string) => {

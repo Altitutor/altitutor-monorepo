@@ -441,11 +441,16 @@ const globalAbsoluteView = {
   config: { to: ["2026-12-20"] },
 };
 
+const globalLegacyMixedView = {
+  ...globalLegacyView, id: "global-legacy-mixed", name: "Legacy mixed window",
+  config: { from: ["2026-12-01"], to: ["$YESTERDAY$"] },
+};
+
 function GlobalSessions() {
   const [view, setView] = useAdminPageViewParam(["table", "calendar"] as const, "calendar");
   testQueryClient = useQueryClient();
   return <ToolbarViewsProvider value={{
-    userId: null, persistedViews: [globalTableView, globalUpperBoundView, globalCalendarView, globalLegacyView, globalAbsoluteView], seedViews: async () => {}, save: async () => globalTableView,
+    userId: null, persistedViews: [globalTableView, globalUpperBoundView, globalCalendarView, globalLegacyView, globalAbsoluteView, globalLegacyMixedView], seedViews: async () => {}, save: async () => globalTableView,
   }}>
     <SessionsTable renderMode={view} applySavedViewLayout urlBackedLayout toolbarView={{
       value: view, options: [{ value: "table", label: "Table" }, { value: "calendar", label: "Calendar" }],
@@ -521,6 +526,67 @@ it("keeps an explicitly saved date absolute even when it matches the previous re
   await user.click(screen.getByRole("button", { name: "Display options" }));
   await user.click(within(screen.getByLabelText("View layout")).getByRole("button", { name: "Calendar" }));
   expect(new URL(mockUrl, "http://localhost").searchParams.get("to")).toBe("2026-12-20");
+});
+
+it.each([
+  ["America/Los_Angeles", "2026-12-20", "Sunday, 20 December 2026"],
+  ["Australia/Adelaide", "2026-12-21", "Monday, 21 December 2026"],
+])("keeps manual dates absolute after reload and layout changes in %s", async (device, cutoff, dayLabel) => {
+  setDeviceTimezone(device);
+  mockUrlBacked = true;
+  mockUrl = "/sessions?view=table";
+  const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+  const first = renderWithProviders(<GlobalSessions />);
+  await user.click(screen.getByRole("button", { name: "Legacy mixed window" }));
+  expect(new URL(mockUrl, "http://localhost").searchParams.get("to")).toBe("$YESTERDAY$");
+  await user.click(screen.getByRole("button", { name: "Display options" }));
+  await user.click(screen.getByRole("button", { name: "Change end date for Date" }));
+  await user.click(await screen.findByRole("button", { name: dayLabel }));
+  await waitFor(() => expect(new URL(mockUrl, "http://localhost").searchParams.get("to")).toBe(cutoff));
+  first.unmount();
+  jest.setSystemTime(new Date("2026-12-22T22:00:00Z"));
+  renderWithProviders(<GlobalSessions />);
+  await waitFor(() => expect(sessionsApi.getAllSessionsWithDetails).toHaveBeenLastCalledWith(
+    expect.objectContaining({ rangeStart: "2026-12-01", rangeEnd: cutoff }),
+  ));
+  if (!screen.queryByLabelText("View layout")) await user.click(screen.getByRole("button", { name: "Display options" }));
+  await user.click(within(screen.getByLabelText("View layout")).getByRole("button", { name: "Calendar" }));
+  await waitFor(() => {
+    const params = new URL(mockUrl, "http://localhost").searchParams;
+    expect(params.get("view")).toBe("calendar");
+    expect(params.get("to")).toBe(cutoff);
+  });
+});
+
+it("makes the unchanged relative endpoint absolute when the other date is edited", async () => {
+  setDeviceTimezone("America/Los_Angeles");
+  mockUrlBacked = true;
+  mockUrl = "/sessions?view=table";
+  const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+  const first = renderWithProviders(<GlobalSessions />);
+  await user.click(screen.getByRole("button", { name: "Legacy mixed window" }));
+  await user.click(screen.getByRole("button", { name: "Display options" }));
+  await user.click(screen.getByRole("button", { name: "Change start date for Date" }));
+  await user.click(await screen.findByRole("button", { name: "Wednesday, 2 December 2026" }));
+  await waitFor(() => {
+    const params = new URL(mockUrl, "http://localhost").searchParams;
+    expect(params.get("from")).toBe("2026-12-02");
+    expect(params.get("to")).toBe("2026-12-20");
+  });
+  first.unmount();
+  jest.setSystemTime(new Date("2026-12-22T22:00:00Z"));
+  renderWithProviders(<GlobalSessions />);
+  await waitFor(() => expect(sessionsApi.getAllSessionsWithDetails).toHaveBeenLastCalledWith(
+    expect.objectContaining({ rangeStart: "2026-12-02", rangeEnd: "2026-12-20" }),
+  ));
+  if (!screen.queryByLabelText("View layout")) await user.click(screen.getByRole("button", { name: "Display options" }));
+  await user.click(within(screen.getByLabelText("View layout")).getByRole("button", { name: "Calendar" }));
+  await waitFor(() => {
+    const params = new URL(mockUrl, "http://localhost").searchParams;
+    expect(params.get("view")).toBe("calendar");
+    expect(params.get("from")).toBe("2026-12-02");
+    expect(params.get("to")).toBe("2026-12-20");
+  });
 });
 
 it.each([

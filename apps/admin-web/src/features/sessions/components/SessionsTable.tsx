@@ -683,11 +683,11 @@ export function SessionsTable({
               },
             } : toolbarView}
             onSearchChange={setSearch}
-            onFiltersChange={(filters) => {
+            onFiltersChange={(filters, options) => {
               for (const [key, bound] of Object.entries(relativeBounds.current)) {
-                if (JSON.stringify(filters[key]) !== JSON.stringify(bound.resolved)) delete relativeBounds.current[key];
+                if (options?.manualDateKeys?.includes(key) || JSON.stringify(filters[key]) !== JSON.stringify(bound.resolved)) delete relativeBounds.current[key];
               }
-              setFilters(filters);
+              setFilters(filters, options);
             }}
             onSortChange={setSort}
             onGroupByChange={() => {}}
