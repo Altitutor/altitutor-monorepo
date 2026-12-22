@@ -107,6 +107,7 @@ interface UseDataTableOptions {
   skipUrlSync?: boolean;
   filterKeys?: string[];
   dateFilterTimezone?: string;
+  urlAuthoritative?: boolean;
 }
 
 export function useDataTable({
@@ -118,6 +119,7 @@ export function useDataTable({
   skipUrlSync = false,
   filterKeys,
   dateFilterTimezone,
+  urlAuthoritative = false,
 }: UseDataTableOptions = {}) {
   const { router, searchParams, pathname } = usePaneNavigation();
   const isInitialLoad = useRef(true);
@@ -128,15 +130,7 @@ export function useDataTable({
     return MANAGED_PARAM_KEYS.includes(key) || (filterKeys ? (filterKeys.includes(key) || isFilterMetadata(key)) : !MANAGED_PARAM_KEYS.includes(key));
   }, [filterKeys]);
 
-  const commitTableUrl = useCallback((tableState: DataTableState) => {
-    const params = new URLSearchParams(searchParams.toString());
-    applyTableStateToParams(params, tableState, initialPageSize, defaultVisibleColumns, filterKeys, defaultGroupBy);
-    pendingUrlUpdateRef.current = true;
-    router.replace(buildTableHref(pathname, params), { scroll: false });
-  }, [defaultVisibleColumns, defaultGroupBy, filterKeys, initialPageSize, pathname, router, searchParams]);
-
-  // Parse filters from URL helper
-  const parseFiltersFromUrl = useCallback(() => {
+  const parseRawFiltersFromUrl = useCallback(() => {
     if (skipUrlSync) return {};
     const filters: Record<string, unknown[]> = {};
     searchParams.forEach((value, key) => {
@@ -150,8 +144,36 @@ export function useDataTable({
         });
       }
     });
-    return resolveQuickFilterPlaceholders(filters, undefined, dateFilterTimezone);
-  }, [searchParams, skipUrlSync, filterKeys, dateFilterTimezone]);
+    return filters;
+  }, [searchParams, skipUrlSync, filterKeys]);
+
+  const parseFiltersFromUrl = useCallback(() =>
+    resolveQuickFilterPlaceholders(parseRawFiltersFromUrl(), undefined, dateFilterTimezone),
+  [parseRawFiltersFromUrl, dateFilterTimezone]);
+
+  const commitTableUrl = useCallback((tableState: DataTableState, options?: {
+    push?: boolean;
+    timezone?: string;
+    rawFilters?: Record<string, unknown[]>;
+    manualDateKeys?: string[];
+  }) => {
+    const params = new URLSearchParams(searchParams.toString());
+    let filters = tableState.filters;
+    if (urlAuthoritative) {
+      const raw = options?.rawFilters ?? parseRawFiltersFromUrl();
+      for (const [key, values] of Object.entries(raw)) {
+        if (options?.manualDateKeys?.includes(key)) continue;
+        if (!values.some((value) => typeof value === "string" && /^\$[A-Z0-9_+-]+\$$/.test(value))) continue;
+        const resolved = resolveQuickFilterPlaceholders({ [key]: values }, undefined, options?.timezone ?? dateFilterTimezone)[key];
+        if (isEqual(resolved, tableState.filters[key])) filters = { ...filters, [key]: values };
+      }
+    }
+    applyTableStateToParams(params, { ...tableState, filters }, initialPageSize, defaultVisibleColumns, filterKeys, defaultGroupBy);
+    const href = buildTableHref(pathname, params);
+    if (!urlAuthoritative) pendingUrlUpdateRef.current = true;
+    if (options?.push) router.push(href, { scroll: false });
+    else router.replace(href, { scroll: false });
+  }, [dateFilterTimezone, defaultVisibleColumns, defaultGroupBy, filterKeys, initialPageSize, pathname, router, searchParams, parseRawFiltersFromUrl, urlAuthoritative]);
 
   // Helper to get initial state from URL or defaults
   const getInitialState = useCallback((): DataTableState => {
@@ -217,13 +239,15 @@ export function useDataTable({
     };
   }, [searchParams, defaultFilters, defaultSort, defaultGroupBy, initialPageSize, defaultVisibleColumns, parseFiltersFromUrl, skipUrlSync, isManagedKey]);
 
-  const [state, setState] = useState<DataTableState>(getInitialState);
+  const [localState, setState] = useState<DataTableState>(getInitialState);
+  const urlState = useMemo(() => urlAuthoritative ? getInitialState() : undefined, [getInitialState, urlAuthoritative]);
+  const state = urlState ?? localState;
   const stateRef = useRef(state);
   stateRef.current = state;
 
   // Sync state with URL changes
   useEffect(() => {
-    if (skipUrlSync) return;
+    if (skipUrlSync || urlAuthoritative) return;
 
     const derivedState = getInitialState();
     // Don't overwrite optimistic state with stale URL while our router.replace is in flight
@@ -240,11 +264,11 @@ export function useDataTable({
     if (isInitialLoad.current) {
       isInitialLoad.current = false;
     }
-  }, [getInitialState, state, skipUrlSync]);
+  }, [getInitialState, state, skipUrlSync, urlAuthoritative]);
 
   // Keep defaults visible/removable by writing them to URL once on first load.
   useEffect(() => {
-    if (skipUrlSync || hasSyncedInitialDefaults.current) return;
+    if (skipUrlSync || urlAuthoritative || hasSyncedInitialDefaults.current) return;
     const hasManagedState = Array.from(searchParams.keys()).some((key) => isManagedKey(key));
     if (hasManagedState) {
       hasSyncedInitialDefaults.current = true;
@@ -253,7 +277,7 @@ export function useDataTable({
 
     hasSyncedInitialDefaults.current = true;
     if (!searchParams.has('viewPreset')) commitTableUrl(getInitialState());
-  }, [commitTableUrl, getInitialState, isManagedKey, searchParams, skipUrlSync]);
+  }, [commitTableUrl, getInitialState, isManagedKey, searchParams, skipUrlSync, urlAuthoritative]);
 
   // Update state helper
   const updateState = useCallback((updates: Partial<DataTableState>) => {
@@ -264,16 +288,18 @@ export function useDataTable({
   }, []);
 
   // Update URL helper - serialize the full next table state so params never go missing
-  const updateUrl = useCallback((updates: Partial<DataTableState>) => {
+  const updateUrl = useCallback((updates: Partial<DataTableState>, options?: {
+    push?: boolean; timezone?: string; rawFilters?: Record<string, unknown[]>; manualDateKeys?: string[];
+  }) => {
     const next = mergeTableState(stateRef.current, updates);
-    if (isEqual(stateRef.current, next)) return;
+    if (isEqual(stateRef.current, next) && !options?.rawFilters && !options?.manualDateKeys?.length) return;
 
     stateRef.current = next;
-    setState(next);
+    if (!urlAuthoritative) setState(next);
     if (!skipUrlSync) {
-      commitTableUrl(next);
+      commitTableUrl(next, options);
     }
-  }, [commitTableUrl, skipUrlSync]);
+  }, [commitTableUrl, skipUrlSync, urlAuthoritative]);
 
   const setSearch = useCallback((search: string) => {
     updateUrl({ search, page: 1 });
@@ -287,9 +313,17 @@ export function useDataTable({
     updateUrl({ groupBy: field, page: 1 });
   }, [updateUrl]);
 
-  const setFilters = useCallback((filters: Record<string, unknown[]>) => {
-    updateUrl({ filters, page: 1 });
+  const setFilters = useCallback((filters: Record<string, unknown[]>, options?: { manualDateKeys?: string[] }) => {
+    updateUrl({ filters, page: 1 }, options);
   }, [updateUrl]);
+
+  const setViewLayout = useCallback((view: string, filters: Record<string, unknown[]>, timezone?: string) => {
+    const raw = parseRawFiltersFromUrl();
+    const resolved = urlAuthoritative && timezone
+      ? resolveQuickFilterPlaceholders(raw, undefined, timezone)
+      : filters;
+    updateUrl({ view, filters: resolved, page: 1 }, { push: true, timezone });
+  }, [parseRawFiltersFromUrl, updateUrl, urlAuthoritative]);
 
   const toggleFilter = useCallback((key: string, value: unknown) => {
     const current = state.filters[key] ?? [];
@@ -317,13 +351,13 @@ export function useDataTable({
     updateUrl({ visibleColumns: columns, columnsConfigured: true });
   }, [updateUrl]);
 
-  const applyQuickFilter = useCallback((qf: QuickFilter, currentUserId?: string | null) => {
+  const applyQuickFilter = useCallback((qf: QuickFilter, currentUserId?: string | null, timezone = dateFilterTimezone, rawFilters?: Record<string, unknown[]>) => {
     const display = getViewSettings(qf.config);
     if (display) {
-      updateUrl({filters: resolveQuickFilterPlaceholders(display.filters,currentUserId ?? undefined,dateFilterTimezone),sortBy:display.sortBy,sortDirection:display.sortDirection,groupBy:display.groupBy,visibleColumns:display.visibleColumns,columnsConfigured:true,...(display.layout ? {view:display.layout} : {}),page:1});
+      updateUrl({filters: resolveQuickFilterPlaceholders(display.filters,currentUserId ?? undefined,timezone),sortBy:display.sortBy,sortDirection:display.sortDirection,groupBy:display.groupBy,visibleColumns:display.visibleColumns,columnsConfigured:true,...(display.layout ? {view:display.layout} : {}),page:1}, { timezone, rawFilters });
       return;
     }
-    const normalizedConfig = readViewSettings(qf.config, {filters:{},sortBy:null,sortDirection:'asc',groupBy:null,visibleColumns:[]},currentUserId ?? undefined,dateFilterTimezone).filters;
+    const normalizedConfig = readViewSettings(qf.config, {filters:{},sortBy:null,sortDirection:'asc',groupBy:null,visibleColumns:[]},currentUserId ?? undefined,timezone).filters;
     setFilters(normalizedConfig);
   }, [setFilters, updateUrl, dateFilterTimezone]);
 
@@ -376,6 +410,7 @@ export function useDataTable({
     setSort,
     setGroupBy,
     setFilters,
+    setViewLayout,
     toggleFilter,
     setPage,
     setPageSize,

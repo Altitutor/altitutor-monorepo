@@ -305,7 +305,7 @@ export function monotonicStatus(
   if (incoming === "FAILED") {
     return current === "DELIVERED" || current === "READ" ? current : "FAILED";
   }
-  if (current === "FAILED" && incoming === "SENT") return "FAILED";
+  if (current === "FAILED" && incoming === "SENT") return "SENT";
   return statusRank(incoming) >= statusRank(current) ? incoming : current;
 }
 
@@ -352,6 +352,12 @@ function eventVersionFingerprint(
   eventType: IMessageEventType,
   value: Record<string, unknown>,
 ): string | null {
+  if (eventType === "new-message" || eventType === "reconciliation-message") {
+    return stableEventFingerprint({
+      DeliveryState: value.DeliveryState ?? value.deliveryState,
+      ErrorCode: value.ErrorCode ?? value.errorCode,
+    });
+  }
   if (
     eventType !== "delivery" &&
     eventType !== "read" &&

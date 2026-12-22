@@ -202,6 +202,14 @@ export async function pickStems(
     matchedTagIds: string[];
   };
 
+  const excludeSet = new Set(options?.excludeStemIds ?? []);
+  if (input.recommendation?.excludeStemId) {
+    excludeSet.add(input.recommendation.excludeStemId);
+  }
+  const requireTagMatch = Boolean(
+    input.recommendation && !input.categoryIds?.length,
+  );
+
   let databaseAggregates: Map<string, StemAggregate> | null = null;
   let databaseTotalMatchingQuestions: number | null = null;
 
@@ -231,9 +239,8 @@ export async function pickStems(
         : null,
       p_unanswered_only: input.unansweredOnly,
       p_incorrect_only: input.incorrectOnly,
-      p_exclude_stem_ids: options?.excludeStemIds?.length
-        ? options.excludeStemIds
-        : null,
+      p_exclude_stem_ids: excludeSet.size > 0 ? [...excludeSet] : null,
+      ...(requireTagMatch ? { p_require_tag_match: true } : {}),
       p_deterministic: options?.deterministic ?? false,
       p_candidates_per_tier: 256,
     });
@@ -387,18 +394,13 @@ export async function pickStems(
     });
   }
 
-  let candidateStems: StemAggregate[] = Array.from(
-    aggregatesByStemId.values(),
-  ).filter(
-    (agg) => agg.matchingQuestionsCount > 0 && agg.allQuestionsCount > 0,
+  const candidateStems = Array.from(aggregatesByStemId.values()).filter(
+    (agg) =>
+      agg.matchingQuestionsCount > 0 &&
+      agg.allQuestionsCount > 0 &&
+      !excludeSet.has(agg.stem.id) &&
+      (!requireTagMatch || agg.matchedTagIds.length > 0),
   );
-
-  const excludeSet = new Set(options?.excludeStemIds ?? []);
-  if (excludeSet.size > 0) {
-    candidateStems = candidateStems.filter(
-      (agg) => !excludeSet.has(agg.stem.id),
-    );
-  }
 
   if (candidateStems.length === 0) {
     return {

@@ -7,10 +7,20 @@ export type WorkbookDraft = {
   initial: string;
   value: string;
   version: number;
+  afterRequestId?: string;
   inline: boolean;
 };
 
-export type WorkbookRecovery = { draft: WorkbookDraft | null; request: WorkbookChange | null };
+export type WorkbookQueuedEdit = Pick<WorkbookDraft, 'sheetId' | 'gridRevision' | 'address' | 'value' | 'version' | 'afterRequestId'> & {
+  requestId: string;
+};
+
+export type WorkbookRecovery = {
+  draft: WorkbookDraft | null;
+  request: WorkbookChange | null;
+  edits: WorkbookQueuedEdit[];
+  paused: boolean;
+};
 
 const sessionCopies = new Map<string, WorkbookRecovery>();
 const record = (value: unknown): value is Record<string, unknown> => value != null && typeof value === 'object' && !Array.isArray(value);
@@ -18,10 +28,18 @@ const integer = (value: unknown, minimum: number): value is number => typeof val
 const address = (value: unknown) => record(value) && integer(value.row, 1) && value.row <= workbookLimits.rows
   && integer(value.column, 1) && value.column <= workbookLimits.columns;
 
-function isDraft(value: unknown): value is WorkbookDraft {
+function isCellEdit(value: unknown): value is Omit<WorkbookQueuedEdit, 'requestId'> {
   return record(value) && address(value.address) && typeof value.sheetId === 'string' && integer(value.gridRevision, 1)
-    && integer(value.version, 0) && typeof value.initial === 'string' && typeof value.value === 'string'
-    && typeof value.inline === 'boolean';
+    && integer(value.version, 0) && typeof value.value === 'string'
+    && (value.afterRequestId === undefined || typeof value.afterRequestId === 'string');
+}
+
+function isDraft(value: unknown): value is WorkbookDraft {
+  return record(value) && typeof value.initial === 'string' && typeof value.inline === 'boolean' && isCellEdit(value);
+}
+
+function isQueuedEdit(value: unknown): value is WorkbookQueuedEdit {
+  return record(value) && typeof value.requestId === 'string' && isCellEdit(value);
 }
 
 function isFormulaPatch(value: Record<string, unknown>) {
@@ -62,16 +80,21 @@ export function readWorkbookRecovery(key: string | null): WorkbookRecovery {
     try {
       const saved: unknown = JSON.parse(sessionStorage.getItem(key) ?? 'null');
       if (record(saved)) {
-        return { draft: isDraft(saved.draft) ? saved.draft : null, request: isRequest(saved.request) ? saved.request : null };
+        return {
+          draft: isDraft(saved.draft) ? saved.draft : null,
+          request: isRequest(saved.request) ? saved.request : null,
+          edits: Array.isArray(saved.edits) ? saved.edits.filter(isQueuedEdit) : [],
+          paused: saved.paused === true,
+        };
       }
     } catch { /* The tab retains its in-memory copy when storage is unavailable. */ }
   }
-  return { draft: null, request: null };
+  return { draft: null, request: null, edits: [], paused: false };
 }
 
 export function writeWorkbookRecovery(key: string | null, recovery: WorkbookRecovery) {
   if (!key) return;
-  if (recovery.draft || recovery.request) {
+  if (recovery.draft || recovery.request || recovery.edits.length) {
     sessionCopies.set(key, recovery);
     try { sessionStorage.setItem(key, JSON.stringify(recovery)); } catch { /* Keep the in-memory copy. */ }
   } else {

@@ -2,14 +2,18 @@
 
 ## Acquire a checkout
 
-On Codex Cloud, reuse the task's existing checkout when it is isolated, owned
-by this task and verified against the intended base. Keep the host-managed
-checkout under the host lifecycle. Otherwise, use a dedicated Git worktree from
-current `origin/develop` or Treehouse if available. On a local host, reuse the
-recorded checkout on resume or lease a Treehouse worktree as described below.
-
 Inspect the current repository and worktrees; preserve existing changes and
-claims. Fetch `origin/develop`. When acquiring a Treehouse lease, read
+claims. On resume, reuse the recorded checkout and retain any existing lease.
+On Codex Cloud, reuse the isolated checkout owned by this task and keep it
+under the host lifecycle. If the cloud task lacks such a checkout, create a
+dedicated Git worktree from current `origin/develop`.
+
+For a new local checkout, follow the [Orca default and fallback
+instructions](../../../../docs/agents/worktree-development.md#choose-a-checkout).
+Record the worktree ID and checkout path for Orca. Use the following lease
+procedure when the job is explicitly configured to use Treehouse.
+
+When acquiring a Treehouse lease, read
 `treehouse get --help` for the installed
 version. Reuse the repository's existing durable pool. If access or isolation
 requires another pool, choose a permitted durable location and keep its root
@@ -22,11 +26,14 @@ treehouse get --lease --json --base develop -b codex/dev-123-short-topic --lease
 
 For a coherent group, include each ID in the branch, for example
 `codex/dev-123-dev-124-short-topic`. Keep the pool root, checkout path, branch,
-lease ID and holder in the ownership record. Verify its top level, checked-out
-branch and base SHA against freshly fetched `origin/develop` before
-editing. Run all further tools with that working directory: a `cd` in one shell
-call does not move later tool calls. If Treehouse is unavailable, create an
-ordinary local Git worktree on that base and record its lifecycle instead.
+lease ID and holder in the ownership record. If the configured pool is
+unavailable, use an ordinary Git worktree and record its lifecycle.
+
+For every checkout, verify its top level, branch and base against freshly
+fetched `origin/develop` before editing. On resume, verify the recorded
+ownership and branch and check the current base without resetting task commits.
+Run further tools with the verified checkout as their working directory. A
+`cd` in one shell call applies only to that call.
 
 Keep runtime/control/log paths, tracked process sessions, owned browser
 sessions/profiles, and artifact directories with the existing runtime manifests
@@ -81,8 +88,10 @@ source changes, follow the guide's snapshot restart procedure.
    answer needed. Publish sanitized evidence, candidate version, question and
    verified preview lifetime in Linear.
 
-Keep the server/DB running while the user is reviewing when the harness supports
-it. Verify the supervisor again on resume and recreate the fixture/preview if it
-expired. Awaiting Input retains the checkout, lease and review evidence. After
-interruption, reconcile the recorded resources and use the environment guide's
-owned recovery procedure. On completion, follow [Cleanup](delivery.md#cleanup).
+Apply these retention rules during [Cleanup](delivery.md#cleanup) before a
+checkpoint handoff or final report. Keep a needed live preview available
+through the harness's supported tracked process facility. Verify the supervisor
+again on resume and recreate the fixture/preview if it expired. A needs-input
+hold retains the actual lifecycle stage, checkout, lease and review evidence
+under docs/agents/triage-labels.md. After interruption, reconcile the recorded
+resources and use the environment guide's owned recovery procedure.

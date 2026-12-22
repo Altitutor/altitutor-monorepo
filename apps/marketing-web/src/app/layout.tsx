@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
 import { SITE_NAME, SITE_URL } from "@/lib/site";
+import { ImageRevealScript } from "@/features/marketing/components/reveal-image";
 import { MarketingPostHogProvider } from "@/lib/analytics/posthog-provider";
 
 // Pin font assets locally so CI builds never depend on Google Fonts responses.
@@ -75,8 +76,12 @@ export default function RootLayout({
   return (
     <html
       lang="en-AU"
+      suppressHydrationWarning
       className={`${heading.variable} ${body.variable} ${editorial.variable} ${label.variable}`}
     >
+      <head>
+        <ImageRevealScript />
+      </head>
       <body>
         <MarketingPostHogProvider>{children}</MarketingPostHogProvider>
       </body>

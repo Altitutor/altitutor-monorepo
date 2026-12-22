@@ -23,6 +23,7 @@ import time
 import uuid
 
 import owned_database as db
+from owned_database import process_identity, same_process
 
 WEB_APPS = ('admin-web', 'student-web', 'tutor-web', 'marketing-web', 'ucat-web')
 NATIVE_APPS = {'student-app': 'student-web', 'ucat-app': 'ucat-web', 'tutor-app': 'tutor-web'}
@@ -46,22 +47,6 @@ def control_directory(repository):
     if path.is_symlink() or info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise db.Blocked('Development control directory must be private and owned by this user')
     return path.resolve()
-
-
-def process_identity(pid):
-    # Receipts are compared across callers whose sanitized environments may
-    # have different timezones/locales. Keep ps's birth timestamp canonical.
-    result = subprocess.run(['ps', '-p', str(pid), '-o', 'lstart=,command='],
-                            env=dict(os.environ, TZ='UTC', LC_ALL='C'),
-                            capture_output=True, text=True, check=True)
-    return result.stdout.strip()
-
-
-def same_process(pid, identity):
-    try:
-        return bool(identity) and process_identity(pid) == identity
-    except subprocess.CalledProcessError:
-        return False
 
 
 def load_session(control, repository):
@@ -417,6 +402,26 @@ def stop(control, repository):
             shutil.rmtree(runtime)
 
 
+WAIT_FOR_EXEC_RECEIPT = '''
+import os
+import signal
+import sys
+
+with os.fdopen(int(sys.argv[1]), 'rb') as ready:
+    if ready.read(1) != b'1':
+        sys.exit(1)
+# Python ignores these at startup, undoing Popen's normal restore_signals.
+for name in ('SIGPIPE', 'SIGXFZ', 'SIGXFSZ'):
+    number = getattr(signal, name, None)
+    if number is not None:
+        signal.signal(number, signal.SIG_DFL)
+try:
+    os.execvpe(sys.argv[2], sys.argv[2:], os.environ)
+except OSError as error:
+    sys.exit(f'Isolated development blocked: {error}')
+'''
+
+
 def execute(control, repository, command):
     data = load_session(control, repository)
     runtime = Path(data['runtime'])
@@ -433,25 +438,46 @@ def execute(control, repository, command):
         record = dict(pid=os.getpid(), identity=process_identity(os.getpid()), child=None)
         private_json(receipt, record)
         child = None
+        launch_authorized = False
         def canceled(_number, _frame):
             raise KeyboardInterrupt
         handlers = {number: signal.signal(number, canceled) for number in (signal.SIGTERM, signal.SIGINT)}
-        try:
-            child = subprocess.Popen(command, cwd=repository, env=environment, start_new_session=True)
-            record['child'] = dict(pid=child.pid, identity=group_identity(child.pid))
-            private_json(receipt, record)
-            while child.poll() is None:
-                current = json.loads((control / 'session.json').read_text())
-                if current['phase'] != 'ready' or not same_process(data['pid'], data['identity']):
-                    raise db.Blocked('Development session stopped during exec')
-                time.sleep(.2)
-            return child.returncode
-        finally:
-            if child:
-                stop_group(child)
-            receipt.unlink(missing_ok=True)
-            for number, handler in handlers.items():
-                signal.signal(number, handler)
+        with ExitStack() as pipe_ends:
+            try:
+                read_fd, write_fd = os.pipe()
+                ready = pipe_ends.enter_context(os.fdopen(read_fd, 'rb'))
+                launch = pipe_ends.enter_context(os.fdopen(write_fd, 'wb', buffering=0))
+                # The launcher becomes the command in the same tracked session,
+                # but EOF without our signal must leave the command unstarted.
+                child = subprocess.Popen(
+                    [sys.executable, '-c', WAIT_FOR_EXEC_RECEIPT, str(read_fd), *command],
+                    cwd=repository, env=environment, pass_fds=(read_fd,), start_new_session=True,
+                )
+                ready.close()
+                record['child'] = dict(pid=child.pid, identity=group_identity(child.pid))
+                private_json(receipt, record)
+                launch_authorized = True
+                launch.write(b'1')
+                launch.close()
+                while child.poll() is None:
+                    current = json.loads((control / 'session.json').read_text())
+                    if current['phase'] != 'ready' or not same_process(data['pid'], data['identity']):
+                        raise db.Blocked('Development session stopped during exec')
+                    time.sleep(.2)
+                return child.returncode
+            finally:
+                if child and not launch_authorized:
+                    # EOF releases the blocked launcher without starting the command.
+                    launch.close()
+                    try:
+                        child.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        stop_group(child)
+                elif child:
+                    stop_group(child)
+                receipt.unlink(missing_ok=True)
+                for number, handler in handlers.items():
+                    signal.signal(number, handler)
 
 
 def main():

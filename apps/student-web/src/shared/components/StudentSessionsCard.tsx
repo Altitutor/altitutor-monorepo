@@ -16,6 +16,7 @@ import {
 import type { Database } from '@altitutor/shared';
 import { formatSessionType, cn } from '@/shared/utils';
 import { useElementSize } from '@/shared/hooks/useElementSize';
+import { PLANNED_ABSENCE_LABEL, PlannedAbsenceBadge } from './PlannedAbsenceBadge';
 
 type StudentSession = Database['public']['Views']['vstudent_session_base']['Row'];
 
@@ -127,10 +128,13 @@ export function StudentSessionsCard({
 
   const defaultBorderClass = 'ring-1 ring-black/[0.06] dark:ring-white/10';
 
-  const isGreyedOut = isNotAttending;
-  const isExtraSession = isExtra;
+  const plannedAbsence = isCalendarView && session.planned_absence === true;
+  const [absenceTooltipOpen, setAbsenceTooltipOpen] = useState(false);
+  const absenceDensity = actualWidth >= 116 ? 'full' : actualWidth >= 57 ? 'short' : 'icon';
+  const inlineAbsence = plannedAbsence && (absenceDensity === 'icon' || actualHeight < 58);
+  const absenceBadge = plannedAbsence ? <PlannedAbsenceBadge density={absenceDensity} /> : null;
 
-  return (
+  const card = (
     <div
       ref={cardRef}
       role={onClick ? 'button' : undefined}
@@ -150,8 +154,8 @@ export function StudentSessionsCard({
         isCalendarView && timezones ? 'px-1.5 py-0.5' : shouldUseCompact ? 'p-1.5' : 'p-3',
         defaultBorderClass,
         onClick ? cn('group cursor-pointer hover:bg-muted/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring', clickableCardHoverCn) : '',
-        isGreyedOut && 'opacity-50',
-        isExtraSession && 'ring-2 ring-yellow-400 dark:ring-yellow-500',
+        isNotAttending && !plannedAbsence && 'opacity-50',
+        isExtra && 'ring-2 ring-yellow-400 dark:ring-yellow-500',
       )}
       onClick={onClick}
     >
@@ -164,7 +168,14 @@ export function StudentSessionsCard({
           <div className="flex items-start justify-between gap-2">
             <div className={cn('flex-1 min-w-0', isCalendarView ? 'overflow-visible' : 'overflow-hidden')}>
               <div className={cn('flex items-center gap-2', isCalendarView && 'flex-wrap')}>
-                {shouldUseCompact && !isCalendarView ? (
+                {plannedAbsence ? (
+                  <div className="flex w-full min-w-0 items-start gap-1">
+                    <span className="min-w-0 flex-1 truncate text-xs font-semibold">
+                      {subjectDisplay}
+                    </span>
+                    {inlineAbsence && absenceBadge}
+                  </div>
+                ) : shouldUseCompact && !isCalendarView ? (
                   <span className={cn('font-semibold text-xs', isCalendarView ? 'break-words' : 'truncate')}>
                     {subjectDisplayShort}
                   </span>
@@ -201,6 +212,7 @@ export function StudentSessionsCard({
                   )}
                 </p>
               )}
+              {absenceBadge && !inlineAbsence && <div className="flex">{absenceBadge}</div>}
             </div>
             {onClick && !shouldUseCompact ? <ClickableCardRevealChevron size="sm" /> : null}
           </div>
@@ -217,6 +229,7 @@ export function StudentSessionsCard({
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <span
+                            onPointerMove={plannedAbsence ? (event) => event.stopPropagation() : undefined}
                             className={cn(
                               'rounded bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300',
                               shouldUseCompact
@@ -250,6 +263,7 @@ export function StudentSessionsCard({
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <span
+                            onPointerMove={plannedAbsence ? (event) => event.stopPropagation() : undefined}
                             className={cn(
                               'rounded bg-muted text-muted-foreground',
                               shouldUseCompact
@@ -273,5 +287,19 @@ export function StudentSessionsCard({
         </div>
       </div>
     </div>
+  );
+
+  if (!isCalendarView || !onClick) return card;
+
+  return (
+    <TooltipProvider delayDuration={100}>
+      <Tooltip
+        open={plannedAbsence && absenceTooltipOpen}
+        onOpenChange={plannedAbsence ? setAbsenceTooltipOpen : undefined}
+      >
+        <TooltipTrigger asChild>{card}</TooltipTrigger>
+        {plannedAbsence && <TooltipContent>{subjectDisplay} · {PLANNED_ABSENCE_LABEL}</TooltipContent>}
+      </Tooltip>
+    </TooltipProvider>
   );
 }

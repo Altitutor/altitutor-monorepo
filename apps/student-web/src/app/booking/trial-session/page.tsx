@@ -168,6 +168,9 @@ export default function BookTrialPage() {
   };
 
   const handleContactSubmit = (data: TrialContactFormValues) => {
+    if (data.student_email.toLowerCase() !== contactData?.student_email.toLowerCase()) {
+      setShowStudentExistsError(false);
+    }
     setContactData(data);
     setCurrentStep(3); // Move to subsidy step (step 0 = instructions, step 1 = time, step 2 = contact, step 3 = subsidy, step 4 = confirm)
   };

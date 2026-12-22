@@ -25,6 +25,7 @@ import { useSessionWithDetails } from '../hooks/useSessionWithDetails';
 import { useSessionTutorLogResources } from '../hooks/useSessionTutorLogResources';
 import { TopicFilesList } from '@/features/resources/components/topic-files-list';
 import { cn } from '@/shared/utils';
+import { PlannedAbsenceBadge } from '@/shared/components/PlannedAbsenceBadge';
 import {
   studentBtnOutline,
   studentModalHairline,
@@ -43,7 +44,6 @@ function StudentCard({
   student, 
   isGreyedOut = false,
   showAttendance = false,
-  isAbsent = false,
   isCurrentStudent = false
 }: { 
   student: {
@@ -54,7 +54,6 @@ function StudentCard({
   }; 
   isGreyedOut?: boolean;
   showAttendance?: boolean;
-  isAbsent?: boolean;
   isCurrentStudent?: boolean;
 }) {
   const initials = `${student.first_name?.[0] || ''}${student.last_name?.[0] || ''}`.toUpperCase();
@@ -85,15 +84,9 @@ function StudentCard({
           </div>
           {showAttendance && (
             <div className="flex-shrink-0">
-              {isAbsent ? (
-                <Badge variant="outline" className="bg-gray-50 text-gray-700 dark:bg-gray-900/20 dark:text-gray-400">
-                  Planned Absence
-                </Badge>
-              ) : (
-                <Badge className="bg-green-50 text-green-700 dark:bg-green-900/20 dark:text-green-400">
-                  Attending
-                </Badge>
-              )}
+              <Badge className="bg-green-50 text-green-700 dark:bg-green-900/20 dark:text-green-400">
+                Attending
+              </Badge>
             </div>
           )}
         </div>
@@ -171,7 +164,7 @@ export function SessionModal({ isOpen, sessionId, onClose }: SessionModalProps) 
   }
 
   // The data from vstudent_session_detail is a single row with flattened fields
-  const session = data as unknown as FlattenedSessionDetail & { planned_absence?: boolean };
+  const session = data as unknown as FlattenedSessionDetail & { planned_absence?: boolean | null };
   const students = Array.isArray(session.students) ? (session.students as NonNullable<FlattenedSessionDetail['students']>) : [];
   const staff = Array.isArray(session.staff) ? (session.staff as NonNullable<FlattenedSessionDetail['staff']>) : [];
   const sessionsStudents = students.map((student: { id: string; first_name: string; last_name: string; year_level?: number }) => ({
@@ -200,9 +193,7 @@ export function SessionModal({ isOpen, sessionId, onClose }: SessionModalProps) 
     long_name: flatSession.subject_long_name,
   } as Tables<'subjects'> : null;
 
-  // Check if current student has planned absence (from session.planned_absence)
-  // The vstudent_session_detail view includes planned_absence for the current student
-  const isCurrentStudentAbsent = (session as { planned_absence?: boolean }).planned_absence === true;
+  const isCurrentStudentAbsent = session.planned_absence === true;
 
   return (
     <Sheet open={isOpen} onOpenChange={onClose}>
@@ -220,6 +211,7 @@ export function SessionModal({ isOpen, sessionId, onClose }: SessionModalProps) 
                 <SheetDescription className="text-lg font-medium">
                   {sessionTitle}
                 </SheetDescription>
+                {isCurrentStudentAbsent && <PlannedAbsenceBadge />}
               </div>
             </div>
           </SheetHeader>
@@ -268,8 +260,7 @@ export function SessionModal({ isOpen, sessionId, onClose }: SessionModalProps) 
                         key={ss.student_id}
                         student={ss.student}
                         isGreyedOut={isCurrentStudent && isCurrentStudentAbsent}
-                        showAttendance={isCurrentStudent}
-                        isAbsent={isCurrentStudent && isCurrentStudentAbsent}
+                        showAttendance={isCurrentStudent && !isCurrentStudentAbsent}
                         isCurrentStudent={isCurrentStudent}
                       />
                     );

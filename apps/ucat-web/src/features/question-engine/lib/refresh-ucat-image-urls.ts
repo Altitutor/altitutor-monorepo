@@ -230,6 +230,13 @@ export function docStructureFingerprint(
       return;
     }
 
+    if (node.type === "inlineMath" || node.type === "blockMath") {
+      const attrs = node.attrs;
+      if (attrs && typeof attrs === "object" && "latex" in attrs) {
+        parts.push(`math:${String(attrs.latex ?? "")}`);
+      }
+      return;
+    }
     if (typeof node.text === "string") {
       parts.push(`t:${node.text}`);
     }

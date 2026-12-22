@@ -27,13 +27,26 @@ if name == 'pnpm' and os.environ.get('FIXTURE_CHECK_STAGE_ENV'):
   assert not os.environ.get('ALTITUTOR_OWNED_DB_INNER'), 'unit tests must precede database startup'
 if name == 'node' and args[:1] == ['-e']:
  print('57349')
+if name == 'node' and args[:1] == ['node_modules/jest/bin/jest.js']:
+ assert os.getpgrp() == os.getsid(0)
+ assert os.environ.get('ALTITUTOR_OWNED_DB_INNER') == '1'
+ assert os.environ.get('SUPABASE_URL') == 'http://127.0.0.1:' + data['api_port']
 if name=='docker':
  if args[0]=='inspect':
-  record=data['records'].get(args[1]);
+  record=data['records'].get(args[1])
+  if not record:
+   record=next((item for item in data['records'].values() if item['Id']==args[1]),None)
   if not record:sys.exit(1)
   print(json.dumps([record]))
  elif args[0]=='ps':
-  if data.get('started'):print('owned-db\nowned-api')
+  if data.get('started'):
+   label = 'label=com.supabase.cli.project='
+   project = next((flag[len(label):] for flag in args if flag.startswith(label)), None)
+   identifier = next((flag[3:] for flag in args if flag.startswith('id=')), None)
+   print('\n'.join(dict.fromkeys(record['Id'] for record in data['records'].values()
+                                if ('-a' in args or record['State']['Running'])
+                                and (identifier is None or record['Id']==identifier)
+                                and (project is None or record['Config']['Labels'].get('com.supabase.cli.project')==project))))
  elif args[:2]==['network','ls']:
   print('\n'.join(data.get('networks',{})))
  elif args[:2]==['network','inspect']:
@@ -46,7 +59,9 @@ if name=='docker':
  elif args[:2]==['volume','ls']:
   print('\n'.join(data.get('volumes',[])))
  elif args[0]=='exec':
-  assert args[2]=='owned-db', 'foreign container seed'
+  project=Path(data['workdir']).joinpath('ownership.json')
+  project=json.loads(project.read_text())['project_id']
+  assert args[2]==data['records']['supabase_db_'+project]['Id'], 'write did not target the current owned database'
   sql=sys.stdin.read()
   if 'DEV-287' in sql:
    with open(os.environ['FIXTURE_LOG'],'a') as output:output.write(json.dumps(['storage-policies',[]])+'\n')
@@ -71,6 +86,7 @@ elif name=='supabase':
    record['Config']['Labels']['com.supabase.cli.project']=project
    internal='5432/tcp' if service=='db' else '8000/tcp'
    record['NetworkSettings']['Ports'][internal][0]['HostPort']=data['db_port'] if service=='db' else data['api_port']
+   record['NetworkSettings']['Networks']={'supabase_network_'+project:{'NetworkID':'owned-network'}}
    records[identifier]=record;records['supabase_'+service+'_'+project]=record
   data['records']=records
  assert args[:2]==['--workdir',data['workdir']], 'foreign workdir'
@@ -83,9 +99,24 @@ elif name=='supabase':
   database_url=os.environ.get('FIXTURE_DB_URL_OVERRIDE','postgresql://postgres:postgres@127.0.0.1:'+data['db_port']+'/postgres')
   print('API_URL="http://127.0.0.1:'+data['api_port']+'"\nDB_URL="'+database_url+'"\nANON_KEY="synthetic-public"\nSERVICE_ROLE_KEY="synthetic-service"')
  elif args[:2]==['db','reset'] and os.environ.get('FIXTURE_RESET_REPLACE'):
-  for record in data['records'].values():
-   if record['Id']=='owned-api':record['Id']='reset-api'
+  project=json.loads(Path(data['workdir']).joinpath('ownership.json').read_text())['project_id']
+  replace=os.environ['FIXTURE_RESET_REPLACE'].split(',')
+  for service in replace:
+   original=data['records'].pop('owned-'+service)
+   replacement=data['records']['supabase_'+('db' if service=='db' else 'kong')+'_'+project]
+   replacement['Id']='reset-'+service
+   if service=='db':
+    if os.environ.get('FIXTURE_RESET_RETAIN_OLD_DB'):
+     original['Name']='/renamed-db'
+     original['State']['Running']=False
+     original['Config']['Labels']={}
+     data['records']['owned-db']=original
+    if os.environ.get('FIXTURE_RESET_WRONG_PORT'):
+     replacement['NetworkSettings']['Ports']['5432/tcp'][0]['HostPort']=data['api_port']
+    if os.environ.get('FIXTURE_RESET_WRONG_NETWORK'):
+     replacement['NetworkSettings']['Networks']['supabase_network_'+project]['NetworkID']='other-network'
   state.write_text(json.dumps(data))
+  if os.environ.get('FIXTURE_RESET_FAIL'):sys.exit(9)
  elif args[0]=='gen':
   if os.environ.get('FIXTURE_GEN_FAIL'):sys.exit(9)
   print('// fixture generated types')
@@ -151,7 +182,7 @@ class OwnedDatabaseTests(unittest.TestCase):
         self.manifest = self.runtime / 'ownership.json'
         self.project = json.loads(self.manifest.read_text())['project_id']
         self.bin = self.base / 'bin'; self.bin.mkdir()
-        for name in ['docker', 'supabase', 'pnpm', 'git']:
+        for name in ['docker', 'supabase', 'pnpm', 'git', 'node']:
             path = self.bin / name
             path.write_text('#!' + sys.executable + '\n' + FAKE)
             path.chmod(0o700)
@@ -289,6 +320,8 @@ class OwnedDatabaseTests(unittest.TestCase):
         actions=[(name,args[2:] if name=='supabase' else args) for name,args in self.calls()]
         self.assertIn(('supabase',['db','reset','--local']),actions)
         self.assertIn(('supabase',['test','db']),actions)
+        self.assertIn(('node', ['node_modules/jest/bin/jest.js', '--config', 'apps/ucat-web/jest.config.js',
+                                '--runInBand', '--testMatch', '**/generation-replacement.integration.ts']), actions)
         self.assertIn(('student-registration',[]),actions)
         self.assertIn(('pnpm',['--filter','ucat-web','test:e2e:critical']),actions)
         self.assertIn(('imessage-inbound',[]),actions)
@@ -425,11 +458,63 @@ class OwnedDatabaseTests(unittest.TestCase):
         self.assertFalse(any(name=='supabase' and 'stop' in args for name,args in self.calls()))
 
     def test_guarded_reset_accepts_its_own_service_replacements(self):
-        self.env['FIXTURE_RESET_REPLACE']='1'
+        self.env['FIXTURE_RESET_REPLACE']='api'
         result=self.call('gate','--manifest',str(self.manifest))
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertTrue(json.loads(self.state.read_text())['stopped'])
         self.assertEqual(json.loads(self.state.read_text())['normal_database'],'untouched')
+
+    def test_versioned_reset_refreshes_database_receipt_before_verification_and_cleanup(self):
+        # DEV-639: the upgrade check reset to the last migration before the change.
+        version = '20261213104922'
+        self.env['FIXTURE_RESET_REPLACE'] = 'db'
+        result = self.call('run', '--manifest', str(self.manifest), '--', 'sh', '-ec',
+                           'supabase db reset --local --version "$1" && "$2" "$3" verify-inner',
+                           'versioned-reset', version, sys.executable, str(self.repo / 'scripts/owned_database.py'))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads((self.runtime / 'containers.json').read_text()), ['reset-db', 'owned-api'])
+        self.assertIn(['supabase', ['--workdir', str(self.runtime), 'db', 'reset', '--local', '--version', version]],
+                      self.calls())
+        self.assertIn(['supabase', ['--workdir', str(self.runtime), 'stop', '--project-id', self.project,
+                                    '--no-backup']], self.calls())
+        self.assertTrue(json.loads(self.state.read_text())['stopped'])
+
+    def test_versioned_reset_keeps_old_receipts_on_unproven_replacement(self):
+        # DEV-639: a failed reset or an unrelated change cannot authorize adoption or cleanup.
+        for variable, value, reason in [
+            ('FIXTURE_RESET_FAIL', '1', 'returned non-zero exit status 9'),
+            ('FIXTURE_RESET_WRONG_PORT', '1', 'Exact owned container/project/port verification failed'),
+            ('FIXTURE_RESET_WRONG_NETWORK', '1', 'not attached to the original owned network'),
+            ('FIXTURE_RESET_REPLACE', 'db,api', 'Unexpected service replacement'),
+            ('FIXTURE_RESET_RETAIN_OLD_DB', '1', 'Original owned database still exists'),
+        ]:
+            with self.subTest(variable=variable):
+                fixture = OwnedDatabaseTests()
+                fixture.setUp()
+                try:
+                    fixture.env.update(FIXTURE_RESET_REPLACE='db')
+                    fixture.env[variable] = value
+                    result = fixture.call('run', '--manifest', str(fixture.manifest), '--', 'supabase',
+                                          'db', 'reset', '--local', '--version', '20261213104922')
+                    self.assertNotEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(reason, result.stderr)
+                    self.assertIn('cleanup requires fresh ownership proof', result.stderr)
+                    self.assertEqual(json.loads((fixture.runtime / 'containers.json').read_text()),
+                                     ['owned-db', 'owned-api'])
+                    self.assertEqual(json.loads((fixture.runtime / 'networks.json').read_text()), ['owned-network'])
+                    self.assertEqual(sum(name == 'storage-policies' for name, _ in fixture.calls()), 1)
+                    self.assertFalse(any(name == 'supabase' and 'stop' in args for name, args in fixture.calls()))
+                finally:
+                    fixture.tearDown()
+
+    def test_versioned_reset_rejects_unapproved_options_before_invoking_cli(self):
+        # DEV-639: only the documented local reset forms may advance ownership.
+        result = self.call('run', '--manifest', str(self.manifest), '--', 'supabase',
+                           'db', 'reset', '--local', '--version', '20261213104922', '--linked')
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Unsupported owned database reset', result.stderr)
+        self.assertFalse(any(name == 'supabase' and args[2:4] == ['db', 'reset'] for name, args in self.calls()))
+        self.assertTrue(json.loads(self.state.read_text())['stopped'])
 
     def test_partial_start_failure_cleans_only_the_owned_project(self):
         self.env['FIXTURE_START_FAIL']='1'

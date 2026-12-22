@@ -1,0 +1,15 @@
+@media (prefers-reduced-motion: no-preference) {
+  .image {
+    --image-reveal-transition: opacity 280ms cubic-bezier(0.23, 1, 0.32, 1);
+    transition: var(--image-reveal-transition);
+  }
+
+  :global(html[data-image-reveal]) .image[data-image-pending] {
+    opacity: 0;
+  }
+}
+
+/* Next Image starts with a transparent inline text color. */
+.image[data-image-failed] {
+  color: inherit !important;
+}

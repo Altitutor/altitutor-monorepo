@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type APIResponse, type Locator, type Page, type Route } from '@playwright/test';
+import type { WorkbookChange, WorkbookChangeResult, WorkbookSnapshot } from '../src/features/spreadsheets/types';
 
 test.setTimeout(150_000);
 
@@ -33,6 +34,414 @@ async function dragCells(page: Page, from: Locator, to: Locator) {
   await page.mouse.move(end.x + end.width / 2, end.y + end.height / 2, { steps: 5 });
   await page.mouse.up();
 }
+
+async function openRapidEntryWorkbook(page: Page) {
+  await signInAsAdmin(page);
+  const id = randomUUID();
+  const title = 'Rapid entry ' + id.slice(0, 8);
+  const response = await page.request.post('/api/workbooks', {
+    data: { id, title, folderId: null },
+  });
+  expect(response.status()).toBe(201);
+  const url = '/files/workbooks/' + id;
+  const api = '/api/workbooks/' + id;
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  await expect(workbookCell(page, 'A1')).toBeVisible({ timeout: 20_000 });
+  return { url, api, title };
+}
+
+function savedStatus(page: Page) {
+  return page.getByRole('status', { name: 'Saved', exact: true });
+}
+
+async function forwardWorkbookPatch(page: Page, route: Route) {
+  const request = route.request();
+  expect(new URL(request.url()).origin).toBe(new URL(page.url()).origin);
+  // route.fetch uses Playwright's API client, which can drop Chromium's fetch metadata.
+  const response = await route.fetch({ headers: { ...request.headers(), 'sec-fetch-site': 'same-origin' } });
+  expect(response.ok(), `Forwarded workbook PATCH returned ${response.status()}`).toBe(true);
+  return response;
+}
+
+test('rapid Enter edits save in order while the previous PATCH is pending', async ({ page }) => {
+  const { api } = await openRapidEntryWorkbook(page);
+  const firstSaveStarted = Promise.withResolvers<void>();
+  const releaseFirstSave = Promise.withResolvers<void>();
+  const sent: WorkbookChange[] = [];
+  await page.route('**' + api, async (route) => {
+    if (route.request().method() === 'PATCH') {
+      sent.push(route.request().postDataJSON());
+      if (sent.length === 1) {
+        firstSaveStarted.resolve();
+        await releaseFirstSave.promise;
+      }
+    }
+    await route.continue();
+  });
+
+  try {
+    await editWorkbookCell(page, 'A1', 'first');
+    await firstSaveStarted.promise;
+    await expect(workbookCell(page, 'A2')).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('s');
+    const nextEditor = page.getByRole('textbox', { name: 'Edit A2', exact: true });
+    await expect(nextEditor).toBeFocused({ timeout: 3_000 });
+    await nextEditor.fill('second');
+    await nextEditor.press('Enter');
+    await expect(workbookCell(page, 'A3')).toHaveAttribute('aria-selected', 'true');
+    await editWorkbookCell(page, 'A1', 'latest');
+    expect(sent).toHaveLength(1);
+    await expect(workbookCell(page, 'A1')).toHaveText('latest');
+    await expect(workbookCell(page, 'A2')).toHaveText('second');
+  } finally {
+    releaseFirstSave.resolve();
+  }
+
+  await expect(savedStatus(page)).toBeVisible();
+  expect(sent).toMatchObject([
+    { changes: [{ row: 1, column: 1, input: 'first', expectedVersion: 0 }] },
+    { changes: [{ row: 2, column: 1, input: 'second', expectedVersion: 0 }] },
+    { changes: [{ row: 1, column: 1, input: 'latest', expectedVersion: 2 }] },
+  ]);
+  await page.reload();
+  await expect(workbookCell(page, 'A1')).toHaveText('latest');
+  await expect(workbookCell(page, 'A2')).toHaveText('second');
+});
+
+test('rapid Enter edits remain responsive during a stale workbook refetch', async ({ page }) => {
+  const { api } = await openRapidEntryWorkbook(page);
+  const initial = await page.request.get(api);
+  expect(initial.ok()).toBe(true);
+  const snapshotStarted = Promise.withResolvers<void>();
+  const releaseSnapshot = Promise.withResolvers<void>();
+  const releaseSecondSave = Promise.withResolvers<void>();
+  const staleSnapshotHeader = 'x-test-stale-snapshot';
+  let saved = false;
+  let holdSnapshot = true;
+  await page.route('**' + api, async (route) => {
+    if (route.request().method() === 'PATCH') {
+      if (saved) {
+        await releaseSecondSave.promise;
+        return route.continue();
+      }
+      const result = await forwardWorkbookPatch(page, route);
+      saved = true;
+      await route.fulfill({ response: result });
+    } else if (saved && holdSnapshot) {
+      // Realtime and save invalidation can replace the first read before it settles.
+      snapshotStarted.resolve();
+      await releaseSnapshot.promise;
+      await route.fulfill({
+        response: initial,
+        headers: { ...initial.headers(), [staleSnapshotHeader]: 'true' },
+      });
+    } else await route.continue();
+  });
+
+  await editWorkbookCell(page, 'A1', 'saved first');
+  const nextEditor = page.getByRole('textbox', { name: 'Edit A2', exact: true });
+  try {
+    await snapshotStarted.promise;
+    await expect(workbookCell(page, 'A1')).toHaveText('saved first');
+    await page.keyboard.type('second');
+    await expect(nextEditor).toHaveValue('second');
+    const secondSave = page.waitForRequest((request) => new URL(request.url()).pathname === api
+      && request.method() === 'PATCH', { timeout: 10_000 });
+    await nextEditor.press('Enter');
+    expect((await secondSave).postDataJSON()).toMatchObject({ changes: [{ row: 2, column: 1, input: 'second' }] });
+    await page.keyboard.type('unfinished');
+    const openDraft = page.getByRole('textbox', { name: 'Edit A3', exact: true });
+    await expect(openDraft).toHaveValue('unfinished');
+    const staleResponse = page.waitForResponse((response) => new URL(response.url()).pathname === api
+      && response.request().method() === 'GET' && response.headers()[staleSnapshotHeader] === 'true');
+    releaseSnapshot.resolve();
+    const response = await staleResponse;
+    holdSnapshot = false;
+    expect(await response.json()).toMatchObject({ revision: 1 });
+    await expect(workbookCell(page, 'A1')).toHaveText('saved first');
+    await expect(workbookCell(page, 'A2')).toHaveText('second');
+    await expect(openDraft).toBeFocused();
+    await expect(openDraft).toHaveValue('unfinished');
+    await openDraft.press('Escape');
+  } finally {
+    holdSnapshot = false;
+    releaseSnapshot.resolve();
+    releaseSecondSave.resolve();
+  }
+  await expect(savedStatus(page)).toBeVisible();
+  await page.reload();
+  await expect(workbookCell(page, 'A1')).toHaveText('saved first');
+  await expect(workbookCell(page, 'A2')).toHaveText('second');
+});
+
+for (const navigation of ['refresh', 'Files navigation'] as const) {
+  test(`rapid Enter edits recover after ${navigation} with a save response pending`, async ({ page }) => {
+    const { api, url, title } = await openRapidEntryWorkbook(page);
+    const committed = Promise.withResolvers<void>();
+    const releaseReceipt = Promise.withResolvers<void>();
+    const sent: WorkbookChange[] = [];
+    await page.route('**' + api, async (route) => {
+      if (route.request().method() !== 'PATCH') return route.continue();
+      sent.push(route.request().postDataJSON());
+      if (sent.length !== 1) return route.continue();
+      const result = await forwardWorkbookPatch(page, route);
+      committed.resolve();
+      await releaseReceipt.promise;
+      if (!page.isClosed()) await route.fulfill({ response: result }).catch(() => { /* Navigation may cancel the original request. */ });
+    });
+
+    page.on('dialog', (dialog) => dialog.accept());
+    try {
+      await editWorkbookCell(page, 'A1', 'first');
+      await committed.promise;
+      await editWorkbookCell(page, 'A2', 'neighbor');
+      await editWorkbookCell(page, 'A1', 'latest');
+      expect(sent).toHaveLength(1);
+      if (navigation === 'refresh') {
+        await page.reload({ waitUntil: 'domcontentloaded' });
+      } else {
+        await page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link', { name: 'Files', exact: true }).click();
+        await expect(page).toHaveURL(/\/files(?:\?|$)/, { timeout: 30_000 });
+        await page.getByRole('list', { name: 'Files list', exact: true }).getByText(title, { exact: true }).click();
+        await expect(page).toHaveURL(new RegExp(`${url}(?:\\?|$)`));
+      }
+      await expect(savedStatus(page)).toBeVisible({ timeout: 20_000 });
+      expect(sent).toHaveLength(4);
+      expect(sent[1]).toEqual(sent[0]);
+      expect(sent.slice(2)).toMatchObject([
+        { changes: [{ row: 2, column: 1, input: 'neighbor', expectedVersion: 0 }] },
+        { changes: [{ row: 1, column: 1, input: 'latest', expectedVersion: 2 }] },
+      ]);
+    } finally {
+      releaseReceipt.resolve();
+    }
+    await page.reload();
+    await expect(workbookCell(page, 'A1')).toHaveText('latest');
+    await expect(workbookCell(page, 'A2')).toHaveText('neighbor');
+  });
+}
+
+test('rapid Enter edits retain their order after a failed save and retry', async ({ page }) => {
+  const { api } = await openRapidEntryWorkbook(page);
+  const firstSaveStarted = Promise.withResolvers<void>();
+  const failFirstSave = Promise.withResolvers<void>();
+  const sent: WorkbookChange[] = [];
+  let failing = true;
+  await page.route('**' + api, async (route) => {
+    if (route.request().method() !== 'PATCH') return route.continue();
+    sent.push(route.request().postDataJSON());
+    if (!failing) return route.continue();
+    if (sent.length === 1) {
+      firstSaveStarted.resolve();
+      await failFirstSave.promise;
+    }
+    await route.fulfill({ status: 503, json: { error: 'Synthetic network failure' } });
+  });
+
+  try {
+    await editWorkbookCell(page, 'A1', 'first');
+    await firstSaveStarted.promise;
+    await editWorkbookCell(page, 'A2', 'neighbor');
+    await editWorkbookCell(page, 'A1', 'latest');
+  } finally {
+    failFirstSave.resolve();
+  }
+  await expect(page.getByText('Synthetic network failure', { exact: true })).toBeVisible();
+  expect(sent).toEqual([sent[0], sent[0]]);
+  failing = false;
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect(savedStatus(page)).toBeVisible();
+  expect(sent).toHaveLength(5);
+  expect(sent[2]).toEqual(sent[0]);
+  await page.reload();
+  await expect(workbookCell(page, 'A1')).toHaveText('latest');
+  await expect(workbookCell(page, 'A2')).toHaveText('neighbor');
+});
+
+test('rapid Enter edits keep a peer conflict visible before sending later changes', async ({ page }) => {
+  const { api } = await openRapidEntryWorkbook(page);
+  const first = Promise.withResolvers<WorkbookChangeResult>();
+  const releaseReceipt = Promise.withResolvers<void>();
+  const sent: WorkbookChange[] = [];
+  await page.route('**' + api, async (route) => {
+    if (route.request().method() !== 'PATCH') return route.continue();
+    sent.push(route.request().postDataJSON());
+    if (sent.length !== 1) return route.continue();
+    const result = await forwardWorkbookPatch(page, route);
+    first.resolve(await result.json());
+    await releaseReceipt.promise;
+    await route.fulfill({ response: result });
+  });
+
+  try {
+    await editWorkbookCell(page, 'A1', 'first');
+    const receipt = await first.promise;
+    expect(receipt.status).toBe('saved');
+    await editWorkbookCell(page, 'A1', 'latest');
+    await editWorkbookCell(page, 'A2', 'neighbor');
+    const snapshotResponse = await page.request.get(api);
+    const snapshot: WorkbookSnapshot = await snapshotResponse.json();
+    const peerSave = await page.request.patch(api, { data: {
+      type: 'edit-cells', requestId: randomUUID(), sheetId: snapshot.sheets[0].id,
+      expectedGridRevision: snapshot.sheets[0].gridRevision,
+      changes: [{ row: 1, column: 1, expectedVersion: receipt.revision, input: 'peer', format: { bold: true } }],
+    } });
+    expect(peerSave.ok()).toBe(true);
+  } finally {
+    releaseReceipt.resolve();
+  }
+  const conflict = page.getByRole('region', { name: 'Review cell conflicts' });
+  await expect(conflict.getByRole('cell', { name: 'peer', exact: true })).toBeVisible();
+  await expect(conflict.getByRole('cell', { name: 'latest', exact: true })).toBeVisible();
+  expect(sent).toHaveLength(2);
+  const saveMine = page.getByRole('button', { name: 'Save mine', exact: true });
+  await expect(saveMine).toBeDisabled();
+  await conflict.getByRole('checkbox').check();
+  await saveMine.click();
+  await expect(savedStatus(page)).toBeVisible();
+  expect(sent).toHaveLength(4);
+  expect(sent[2].requestId).not.toBe(sent[1].requestId);
+  await page.reload();
+  await expect(workbookCell(page, 'A1')).toHaveText('latest');
+  await expect(workbookCell(page, 'A1').locator('span')).toHaveCSS('font-weight', '700');
+  await expect(workbookCell(page, 'A2')).toHaveText('neighbor');
+});
+
+test('a full workbook snapshot preserves a peer formula before renaming its source sheet', async ({ page }) => {
+  const { api } = await openRapidEntryWorkbook(page);
+  await editWorkbookCell(page, 'A1', '12');
+  const addSheet = page.getByRole('button', { name: 'Add sheet', exact: true });
+  await addSheet.click();
+  await expect(savedStatus(page)).toBeVisible();
+  const source = page.getByRole('button', { name: 'Sheet 1', exact: true });
+  const destination = page.getByRole('button', { name: 'Sheet 2', exact: true });
+  await source.click();
+  const initial: WorkbookSnapshot = await (await page.request.get(api)).json();
+  const destinationSheet = initial.sheets.find(({ name }) => name === 'Sheet 2');
+  if (!destinationSheet) throw new Error('Expected the fixture to contain Sheet 2.');
+
+  const peerSnapshot = Promise.withResolvers<APIResponse | null>();
+  let usePeerSnapshot = true;
+  await page.route('**' + api, async (route) => {
+    if (route.request().method() === 'GET' && usePeerSnapshot) {
+      const response = await peerSnapshot.promise;
+      if (response) {
+        await route.fulfill({ response }).catch(() => { /* Realtime can supersede an in-flight GET. */ });
+        return;
+      }
+    }
+    await route.continue();
+  });
+
+  try {
+    const peerSave = await page.request.patch(api, { data: {
+      type: 'edit-cells', requestId: randomUUID(), sheetId: destinationSheet.id,
+      expectedGridRevision: destinationSheet.gridRevision,
+      changes: [{ row: 1, column: 1, input: "='Sheet 1'!A1", expectedVersion: 0 }],
+    } });
+    expect(peerSave.ok()).toBe(true);
+    const followingPeerSave = await page.request.get(api);
+    expect(followingPeerSave.ok()).toBe(true);
+    await editWorkbookCell(page, 'A2', 'local edit');
+    await expect(page.getByRole('status', { name: 'Refreshing workbook…', exact: true })).toBeVisible();
+    peerSnapshot.resolve(followingPeerSave);
+
+    await destination.click();
+    await expect(workbookCell(page, 'A1', 'Sheet 2')).toHaveText('12');
+    await source.click({ button: 'right' });
+    const renameAction = page.getByRole('menuitem', { name: 'Rename sheet', exact: true });
+    await expect(renameAction).toBeDisabled();
+    await page.keyboard.press('Escape');
+
+    await source.click();
+    await expect(workbookCell(page, 'A2')).toHaveText('local edit');
+    await expect(page.getByRole('status', { name: 'Workbook refresh needed', exact: true })).toBeVisible();
+    usePeerSnapshot = false;
+    await page.getByRole('button', { name: 'Retry workbook refresh', exact: true }).click();
+    await expect(savedStatus(page)).toBeVisible();
+    await expect(addSheet).toBeEnabled();
+    await source.click({ button: 'right' });
+    await renameAction.click();
+    const rename = page.getByRole('dialog', { name: 'Rename sheet' });
+    await rename.getByRole('textbox', { name: 'Sheet name', exact: true }).fill('Source data');
+    await rename.getByRole('button', { name: 'Save name', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Source data', exact: true })).toBeVisible();
+
+    const final: WorkbookSnapshot = await (await page.request.get(api)).json();
+    expect(final.sheets.find(({ id }) => id === destinationSheet.id)?.cells)
+      .toEqual(expect.arrayContaining([expect.objectContaining({ row: 1, column: 1, input: "='Source data'!A1" })]));
+  } finally {
+    peerSnapshot.resolve(null);
+  }
+});
+
+test('formula copy and Cut wait for a current dependent value', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.addInitScript(() => {
+    const postMessage = Worker.prototype.postMessage;
+    let hold = false;
+    const pending: (() => void)[] = [];
+    window.addEventListener('hold-workbook-calculation', () => { hold = true; });
+    window.addEventListener('release-workbook-calculation', () => {
+      hold = false;
+      pending.splice(0).forEach((send) => send());
+    });
+    Worker.prototype.postMessage = function (this: Worker, message: unknown, options?: Transferable[] | StructuredSerializeOptions) {
+      const send = () => { Reflect.apply(postMessage, this, [message, options]); };
+      if (hold && message && typeof message === 'object' && 'type' in message && message.type === 'calculate') pending.push(send);
+      else send();
+    };
+  });
+  const { api } = await openRapidEntryWorkbook(page);
+  const formulaCell = workbookCell(page, 'A1');
+  const grid = page.getByRole('grid', { name: 'Sheet 1', exact: true });
+  const copySelectedText = () => grid.evaluate((element) => {
+    const clipboardData = new DataTransfer();
+    element.dispatchEvent(new ClipboardEvent('copy', { bubbles: true, clipboardData }));
+    return clipboardData.getData('text/plain');
+  });
+  await editWorkbookCell(page, 'B1', '14');
+  await editWorkbookCell(page, 'A1', '=B1*3');
+  await expect(formulaCell).toHaveText('42');
+  await expect(savedStatus(page)).toBeVisible();
+
+  await page.evaluate(() => { window.dispatchEvent(new Event('hold-workbook-calculation')); });
+  try {
+    await editWorkbookCell(page, 'B1', '20');
+    await expect(savedStatus(page)).toBeVisible();
+    await expect(formulaCell).toHaveText('=B1*3');
+    await formulaCell.click();
+    expect(await copySelectedText()).toBe('');
+    const waitMessage = page.getByText('Wait for workbook formulas to calculate before copying or cutting.', { exact: true });
+    await expect(waitMessage).toBeVisible();
+
+    await page.evaluate(() => navigator.clipboard.writeText('keep clipboard'));
+    await formulaCell.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Cut', exact: true }).click();
+    await expect(waitMessage).toBeVisible();
+    await expect(savedStatus(page)).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('keep clipboard');
+    const persisted: WorkbookSnapshot = await (await page.request.get(api)).json();
+    expect(persisted.sheets[0].cells).toContainEqual(expect.objectContaining({ row: 1, column: 1, input: '=B1*3' }));
+  } finally {
+    await page.evaluate(() => { window.dispatchEvent(new Event('release-workbook-calculation')); });
+  }
+
+  await expect(formulaCell).toHaveText('60');
+  await formulaCell.click();
+  expect(await copySelectedText()).toBe('60');
+  await formulaCell.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Cut', exact: true }).click();
+  await expect(formulaCell).toHaveText('');
+  await expect(savedStatus(page)).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('=B1*3');
+
+  const destination = workbookCell(page, 'C1');
+  await destination.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Paste values only', exact: true }).click();
+  await expect(destination).toHaveText('60');
+  await expect(savedStatus(page)).toBeVisible();
+});
 
 test('staff create and reopen a spreadsheet, edit formulas together, and insert rows and columns', async ({ page, browser, baseURL }) => {
   const originalTitle = 'Workbook ' + randomUUID().slice(0, 8);
@@ -150,6 +559,7 @@ test('staff create and reopen a spreadsheet, edit formulas together, and insert 
   await expect(header.getByRole('status', { name: 'Saved', exact: true })).toBeVisible();
   await editWorkbookCell(page, 'E5', '4');
   await expect(workbookCell(page, 'E5')).toHaveText('4');
+  await expect(savedStatus(page)).toBeVisible();
   await dragCells(page, workbookCell(page, 'E4'), workbookCell(page, 'E5'));
   await dragCells(page, workbookCell(page, 'E5').getByRole('button', { name: 'Fill handle' }), workbookCell(page, 'E7'));
   await expect(workbookCell(page, 'E7')).toHaveText('8');

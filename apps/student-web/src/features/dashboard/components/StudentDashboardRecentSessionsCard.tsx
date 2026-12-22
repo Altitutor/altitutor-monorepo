@@ -10,6 +10,7 @@ import {
   studentClickableCardHoverCn,
 } from '@/shared/lib/student-visual';
 import { cn, formatSessionType } from '@/shared/utils';
+import { PlannedAbsenceBadge } from '@/shared/components/PlannedAbsenceBadge';
 
 function formatTimeRange(startAt: string | null, endAt: string | null): string {
   if (!startAt) return 'Time not set';
@@ -51,7 +52,10 @@ function RecentSessionRow({
         studentClickableCardFocusRingCn,
       )}
     >
-      <span className="truncate text-sm font-medium leading-5">{label}</span>
+      <span className="flex w-full flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="truncate text-sm font-medium leading-5">{label}</span>
+        {session.planned_absence === true && <PlannedAbsenceBadge />}
+      </span>
       {secondary ? (
         <span className="truncate text-xs leading-5 text-muted-foreground">{secondary}</span>
       ) : null}

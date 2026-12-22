@@ -7,14 +7,6 @@ export type CommandPaletteItem =
   | { type: 'page'; id: string; title: string; href: string; icon: LucideIcon }
   | { type: 'entity'; result: TutorCommandPaletteEntityResult };
 
-export type FilterType =
-  | 'page'
-  | 'subject'
-  | 'topic'
-  | 'file'
-  | 'flashcards'
-  | 'class';
-
 export function filterAndSortPages(pages: CommandPalettePage[], query: string): CommandPalettePage[] {
   if (!query.trim()) return pages;
 
@@ -34,23 +26,6 @@ export function filterAndSortPages(pages: CommandPalettePage[], query: string): 
     if (aTitle.startsWith(queryLower) && !bTitle.startsWith(queryLower)) return -1;
     if (bTitle.startsWith(queryLower) && !aTitle.startsWith(queryLower)) return 1;
     return 0;
-  });
-}
-
-export function filterItemsByType(
-  items: CommandPaletteItem[],
-  filterTypes: FilterType[],
-): CommandPaletteItem[] {
-  if (filterTypes.length === 0) {
-    return items;
-  }
-
-  const allowed = new Set(filterTypes);
-
-  return items.filter((item) => {
-    if (item.type === 'page') return allowed.has('page');
-    if (item.type === 'entity') return allowed.has(item.result.type as FilterType);
-    return false;
   });
 }
 

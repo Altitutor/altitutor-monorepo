@@ -9,6 +9,7 @@ import { Badge } from '@altitutor/ui';
 import { Loader2 } from 'lucide-react';
 import { studentBtnOutline, studentBtnPrimary } from '@/shared/lib/student-visual';
 import { cn } from '@/shared/utils';
+import { FlowStepIndicator } from '@/shared/components/FlowStepIndicator';
 
 interface BookingFlowProps {
   title: string;
@@ -74,35 +75,7 @@ export function BookingFlow({
         {description && <p className="text-muted-foreground mt-2">{description}</p>}
       </div>
 
-      {/* Step Indicator - centered when it fits; scroll horizontally on narrow viewports */}
-      <div className="overflow-x-auto overscroll-x-contain">
-        <div className="flex w-max min-w-full items-center justify-center gap-2 px-1">
-        {steps.map((step, index) => (
-          <div key={step.id} className="flex shrink-0 items-center">
-            <div
-              className={cn(
-                'flex items-center justify-center w-8 h-8 rounded-full text-sm font-medium',
-                index === currentStep
-                  ? 'bg-primary text-primary-foreground'
-                  : index < currentStep
-                  ? 'bg-primary/20 text-primary'
-                  : 'bg-muted text-muted-foreground'
-              )}
-            >
-              {index + 1}
-            </div>
-            {index < steps.length - 1 && (
-              <div
-                className={cn(
-                  'mx-2 h-0.5 w-8 sm:w-12',
-                  index < currentStep ? 'bg-primary' : 'bg-muted'
-                )}
-              />
-            )}
-          </div>
-        ))}
-        </div>
-      </div>
+      <FlowStepIndicator steps={steps} currentStep={currentStep} />
 
       {/* Pills for date/time and duration - Show only in details step (step 2) */}
       {selectedSlot && (showSlotSummary ?? currentStep === 2) && (
@@ -118,7 +91,9 @@ export function BookingFlow({
 
       {/* Current Step Content */}
       <div className="space-y-6">
-        {currentStepData.component}
+        <div key={currentStepData.id} className="student-flow-step">
+          {currentStepData.component}
+        </div>
         <div className="flex gap-2 pt-4 border-t">
           {!isFirstStep && (
             <Button

@@ -46,12 +46,16 @@ export type ToolbarFilterEditor =
   | React.ReactNode
   | ((context: ToolbarFilterEditorContext) => React.ReactNode);
 
+export type ToolbarFilterChangeOptions = {
+  manualDateKeys?: string[];
+};
+
 export interface ToolbarFiltersProps {
   openOnMount?: boolean;
   onShortcutHandled?: () => void;
   definitions: DataTableFilterDefinition[];
   filters: Record<string, unknown[]>;
-  onChange: (filters: Record<string, unknown[]>) => void;
+  onChange: (filters: Record<string, unknown[]>, options?: ToolbarFilterChangeOptions) => void;
   conditions?: ToolbarConditionFilters;
   customContent?: Record<string, ToolbarFilterEditor>;
   onSearchChange?: (key: string, value: string) => void;
@@ -184,7 +188,7 @@ function FilterValueEditor({
       else delete next[definition.fromKey!];
       if (to) next[definition.toKey!] = [to];
       else delete next[definition.toKey!];
-      onChange(next);
+      onChange(next, { manualDateKeys: [definition.fromKey!, definition.toKey!] });
     };
     return (
       <>
@@ -203,6 +207,9 @@ function FilterValueEditor({
             const next = { ...filters };
             const operator = String(filters[`${definition.key}__operator`]?.[0] ?? "between");
             delete next[`${definition.key}__anchor`];
+            const bounds = dateFilterBounds(operator, "2000-01-01");
+            if (!bounds.from) delete next[definition.fromKey!];
+            if (!bounds.to) delete next[definition.toKey!];
             next[relativeKey] = [{ token, fromKey: definition.fromKey, toKey: definition.toKey, operator }];
             onChange(resolveQuickFilterPlaceholders(next, undefined, props.dateFilterTimezone));
           }}
@@ -342,7 +349,7 @@ function DateFilterSegments({
               if (value) next[`${definition.key}__anchor`] = [value];
               else delete next[`${definition.key}__anchor`];
             }
-            onChange(next);
+            onChange(next, { manualDateKeys: [fromKey, toKey] });
           }}
         >
           <button
@@ -375,6 +382,9 @@ function changeDateOperator(
   const relativeKey = `${definition.key}__relative`;
   const token = getRelativeDateToken(filters[relativeKey]?.[0]);
   if (token) {
+    const bounds = dateFilterBounds(operator, "2000-01-01");
+    if (!bounds.from) delete next[definition.fromKey!];
+    if (!bounds.to) delete next[definition.toKey!];
     next[relativeKey] = [{ token, fromKey: definition.fromKey, toKey: definition.toKey, operator }];
     return resolveQuickFilterPlaceholders(next, undefined, timezone);
   }

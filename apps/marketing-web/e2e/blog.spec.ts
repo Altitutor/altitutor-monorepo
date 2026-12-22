@@ -6,12 +6,6 @@ test("blog direct access, canonical and draft exclusion", async ({
 }) => {
   await page.goto("/blog/");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Our blog.");
-  await expect(
-    page.locator("header").getByRole("link", { name: "Blog", exact: true }),
-  ).toHaveCount(0);
-  await expect(
-    page.locator("footer").getByRole("link", { name: "Blog", exact: true }),
-  ).toHaveCount(0);
   await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
     "href",
     "https://altitutor.com/blog/",
@@ -29,11 +23,29 @@ test("blog direct access, canonical and draft exclusion", async ({
   expect(image.headers()["content-type"]).toContain("image/png");
 });
 
-test("blog supports direct mobile access without navigation links or horizontal overflow", async ({
+test("desktop navigation and footer link to the blog", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await page.goto("/about/");
+  const primary = page.getByRole("navigation", { name: "Primary navigation" });
+  const blog = primary.getByRole("link", { name: "Blog", exact: true });
+  await expect(blog).toBeVisible();
+  await blog.click();
+  await expect(page).toHaveURL(/\/blog\/$/);
+  await page.setViewportSize({ width: 801, height: 900 });
+  await page.goto("/about/");
+  await expect(blog).toBeHidden();
+  await page
+    .locator("footer")
+    .getByRole("link", { name: "Blog", exact: true })
+    .click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Our blog.");
+});
+
+test("the mobile menu links to the blog without horizontal overflow", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/blog/");
+  await page.goto("/about/");
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth,
@@ -41,11 +53,8 @@ test("blog supports direct mobile access without navigation links or horizontal 
   ).toBe(true);
   await page.getByRole("button", { name: "Open navigation" }).click();
   const menu = page.locator("#mobile-navigation");
-  await expect(
-    menu.getByRole("link", { name: "Blog", exact: true }),
-  ).toHaveCount(0);
-  await menu.getByRole("link", { name: "About us", exact: true }).click();
-  await expect(page).toHaveURL(/\/about\/$/);
+  await menu.getByRole("link", { name: "Blog", exact: true }).click();
+  await expect(page).toHaveURL(/\/blog\/$/);
   await expect(
     page.getByRole("button", { name: "Open navigation" }),
   ).toBeVisible();
@@ -117,7 +126,7 @@ test("published SACE guide is discoverable and links students to help @compat", 
     }),
   ).toHaveAttribute(
     "href",
-    "https://www.satac.edu.au/assets/files/Statistics/ATAR/SACENTCET_UniversityAggregatetoATAR_2026-1.pdf",
+    "/resources/sace-aggregate-to-atar/2026-sace-aggregate-to-atar.pdf",
   );
   await expect(
     guide.getByRole("heading", { name: "Frequently asked questions" }),
@@ -137,4 +146,47 @@ test("published SACE guide is discoverable and links students to help @compat", 
 
   const sitemap = await (await request.get("/sitemap.xml")).text();
   expect(sitemap).toContain("https://altitutor.com" + path);
+});
+
+test("SACE conversion pages link to the original PDFs hosted on Altitutor @compat", async ({
+  page,
+  request,
+}) => {
+  await page.goto("/blog/");
+  const heading = page.getByRole("heading", {
+    name: "Conversion tables",
+    exact: true,
+  });
+  await expect(heading).toBeVisible();
+  await page
+    .getByRole("link", { name: "2023 SACE aggregate to ATAR conversion table" })
+    .click();
+  await expect(page.locator("article time[datetime='2023-12-18']")).toHaveText(
+    "18 December 2023",
+  );
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
+    "href",
+    "https://altitutor.com/blog/2023-sace-aggregate-to-atar-table/",
+  );
+  const pdf = await page
+    .getByRole("link", { name: /Open the 2023 conversion table/ })
+    .getAttribute("href");
+  expect(pdf).toBe(
+    "/resources/sace-aggregate-to-atar/2023-sace-aggregate-to-atar.pdf",
+  );
+  const download = await request.get(pdf!);
+  expect(download.ok()).toBe(true);
+  expect(download.headers()["content-type"]).toContain("application/pdf");
+  expect((await download.body()).subarray(0, 5).toString()).toBe("%PDF-");
+  await expect(
+    page.getByRole("link", {
+      name: "how to check your SACE results and ATAR",
+      exact: true,
+    }),
+  ).toHaveAttribute("href", "/blog/sace-results-and-atar/");
+  await page.getByRole("link", { name: "2012", exact: true }).click();
+  await expect(page.locator("article")).toContainText("75.00 out of 80");
+  expect(
+    (await request.get("/blog/2024-sace-aggregate-to-atar-table/")).status(),
+  ).toBe(404);
 });

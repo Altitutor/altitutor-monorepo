@@ -97,12 +97,15 @@ commits cover only the selected work.
 Before requesting any visual or functional decision, follow the preview section
 of [local-preview.md](references/local-preview.md). Prepare the correct app,
 owned test data, account/role and exact page; test the flow yourself first.
-Provide a concise decision or test script, expected result, and clickable deep
-link. Record the candidate/version and evidence in Linear, set `Awaiting Input`,
-and pause dependent work until the user answers. Keep the preview available via
-the harness's supported tracked process facility; state its actual lifetime.
+Prepare a concise decision or test script, expected result, and clickable deep
+link. Record the candidate/version and evidence in Linear, apply `needs-input`
+and clear `ready-for-agent` while retaining the actual lifecycle stage under
+`docs/agents/triage-labels.md`. Before handing off the checkpoint, follow
+[Cleanup](references/delivery.md#cleanup) and record any retained preview's
+verified lifetime. Share the checkpoint and pause dependent work until the user
+answers.
 
-On reply, record the verdict, restore `In Progress`, and recheck affected
+On reply, record the verdict, clear only resolved blockers, and recheck affected
 acceptance criteria. **Ready:** the requested decision is explicit; elapsed time
 or a successful automated test does not answer a human question.
 
@@ -125,10 +128,8 @@ inclusion and production release remain separate events.
 
 ## 7. Clean up and report
 
-Follow [Cleanup](references/delivery.md#cleanup) before the final delivery report,
-or when resuming this task's incomplete cleanup.
+Follow [Cleanup](references/delivery.md#cleanup) before the final report or a
+handoff for review or paused work, and when resuming incomplete cleanup.
 
-**Done:** every recorded resource has a verified cleanup result or an explicit
-retention reason and next action in Linear. Report the PR, delivery result,
-remaining QA and cleanup outcome; identify any retained resources as cleanup
-pending.
+**Done:** the Linear workpad has the cleanup receipt. Report the PR, delivery
+result, remaining QA and any cleanup pending.

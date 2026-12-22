@@ -44,7 +44,7 @@ export interface ToolbarViewDialogProps {
 
 export interface ToolbarViewsService {
   Dialog?: React.ComponentType<ToolbarViewDialogProps>;
-  ViewBadge?: React.ComponentType<{ view: SavedView; count?: number | null }>;
+  ViewBadge?: React.ComponentType<{ view: SavedView; count?: number | null; layout?: string }>;
   protectFirstView?: boolean;
   seedViews?: (target: string, views: SavedView[]) => Promise<void>;
   persistedViews?: SavedView[];
@@ -137,14 +137,22 @@ export function useMatchingView(
   views: SavedView[],
   current: DisplaySettings,
   defaults: DisplaySettings,
+  timezone?: string,
+  displayedLayout?: string,
+  keepViewLayout = false,
 ) {
   const service = React.useContext(ViewsContext);
-  return views.find((view) =>
-    displaySettingsMatch(
-      current,
-      readViewSettings(view.config, defaults, service?.filterUserId ?? service?.userId ?? undefined),
-    ),
-  );
+  const settings = views.map((view) => ({
+    view,
+    settings: readViewSettings(view.config, defaults, service?.filterUserId ?? service?.userId ?? undefined, timezone),
+  }));
+  const currentSettings = displayedLayout ? { ...current, layout: displayedLayout } : current;
+  const exact = settings.find((entry) => displaySettingsMatch(currentSettings, entry.settings));
+  if (exact || !displayedLayout) return exact?.view;
+  return settings.find((entry) =>
+    (keepViewLayout || !getViewSettings(entry.view.config)?.layout) &&
+    displaySettingsMatch(currentSettings, { ...entry.settings, layout: displayedLayout }),
+  )?.view;
 }
 
 export function ToolbarSavedViews({
@@ -161,6 +169,10 @@ export function ToolbarSavedViews({
   hideShortcutHints = false,
   committedViewHref,
   activeViewId,
+  dateFilterTimezone,
+  displayedViewLayout,
+  keepViewLayout,
+  reapplySelectedView = false,
 }: {
   views: SavedView[];
   target?: string;
@@ -170,6 +182,10 @@ export function ToolbarSavedViews({
   hideShortcutHints?: boolean;
   committedViewHref?: string;
   activeViewId?: string;
+  dateFilterTimezone?: string;
+  displayedViewLayout?: string;
+  keepViewLayout?: boolean;
+  reapplySelectedView?: boolean;
   current: DisplaySettings;
   defaults: DisplaySettings;
   onApply: (view: SavedView) => void;
@@ -230,8 +246,8 @@ export function ToolbarSavedViews({
     (!seedViews || view.user_id === null || view.user_id === service.userId || view.user_id === service.filterUserId));
 
   const [selectedId, setSelectedId] = React.useState<string>();
-  const match = useMatchingView(combined, current, defaults);
-  const selected = useMatchingView(combined.filter((view) => view.id === (activeViewId ?? selectedId)), current, defaults);
+  const match = useMatchingView(combined, current, defaults, dateFilterTimezone, displayedViewLayout, keepViewLayout);
+  const selected = useMatchingView(combined.filter((view) => view.id === (activeViewId ?? selectedId)), current, defaults, dateFilterTimezone, displayedViewLayout, keepViewLayout);
   const active = selected ?? match;
   const applyView = (view: SavedView) => {
     if (seedKey) handledInitialView.current = seedKey;
@@ -338,7 +354,7 @@ export function ToolbarSavedViews({
         aria-label="Views"
       >
         {combined.map((view, index) => {
-          const apply = () => applyView(active?.id === view.id && index > 0 ? combined[0] : view);
+          const apply = () => applyView(!reapplySelectedView && active?.id === view.id && index > 0 ? combined[0] : view);
           const chip = (
             <button
               data-shortcut-view={keyboardEnabled && index < 9 ? index + 1 : undefined}
@@ -381,6 +397,9 @@ export function ToolbarSavedViews({
               )}
               {ViewBadge && savedViewShowsBadge(view.config) !== false && <ViewBadge
                 view={view}
+                layout={keepViewLayout || active?.id === view.id
+                  ? displayedViewLayout
+                  : getViewSettings(view.config)?.layout ?? displayedViewLayout}
                 count={countViewMatches && savedViewShowsBadge(view.config)
                   ? countViewMatches(readViewSettings(view.config, defaults, service?.filterUserId))
                   : undefined}

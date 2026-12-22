@@ -30,10 +30,10 @@ Historical maintenance continuity (original dates, cursor and gaps preserved; no
 - [Part 4 of5](https://linear.app/altitutor/document/historical-production-maintenance-continuity-part-4-of-5-df5743d38251)
 - [Part 5 of5](https://linear.app/altitutor/document/historical-production-maintenance-continuity-part-5-of-5-279cd932edae)
 
-Future dated run state belongs in Linear, linked to these historical snapshots and the
-relevant DEV issues. The previous maintenance automation remains PAUSED until its obsolete
-Obsidian-writing prompt is replaced and phase-two execution/preview architecture is approved.
-Do not treat a historical ledger claim as current ownership or eligibility.
+Finding-specific run state belongs on the relevant DEV issue. Current maintenance
+intake and worker policy lives in the [Agent queue and intake contract](https://linear.app/altitutor/document/agent-queue-and-intake-contract-e0cf64ad1d08);
+read it for scheduled intake, queue selection, or handoff. Setup issues and historical
+ledgers are receipts, not recurring progress logs or current ownership/eligibility.
 
 The old workspace `292385f5-591a-410e-ab2b-ea1194175078`, altitutor-archive, is read-only
 provenance. Its ALTI identifiers and team UUIDs are aliases, never current destination IDs.
@@ -86,13 +86,19 @@ that limitation and retain a reviewable commit/PR/version in Linear.
 
 ## States and eligibility
 
-Verified Dev states are Triage, Icebox (Backlog category), Backlog, Todo, In Progress,
-Awaiting Input, In Review, Merging, In QA, Ready for Release, Done, Canceled and Duplicate.
+Dev lifecycle states are Triage, Icebox (Backlog category), Backlog, Todo,
+In Progress, In Review, Merging, In QA, Done, Canceled and Duplicate. Awaiting Input
+is retired from use; its native workflow entry requires separate settings cleanup
+when the connector cannot delete it. Readiness labels identify human/evidence
+blockers while preserving the actual stage. Intake preserves existing status;
+new assessed work starts in Backlog. Triage means assessment is unfinished.
 Icebox is verified as `f605c1b0-62ce-4129-afc2-768a6613e8f4`. Native Triage now exists;
-triage labels still describe their documented roles. Ready for Release does not
-mean Ready to Merge or authorize deployment. The former Needs Grill state
-maps to Backlog with unresolved questions and `needs-info`; approved ready work
-maps to Todo with the relevant triage role. See `triage-labels.md`.
+triage labels still describe their documented roles. Historical Ready for Release
+references do not authorize merging or deployment. For classification and handoff, follow
+`triage-labels.md` and its current contract, including label/status transitions and
+protected ownership, manual-pause, review, QA and release exceptions. The current
+contract supersedes older Awaiting Input or evidence-wait-to-Triage instructions
+in historical maintenance/Symphony material.
 
 **Icebox is excluded by default from both manual agents and scheduled queues.**
 Agents must not autonomously investigate as active work, implement, or promote
@@ -108,8 +114,8 @@ completion open with specific evidence and the next discriminating check.
 
 The verified branch rules map develop merges to In QA and main merges to Done.
 Merging is the explicit owner-approved handoff for the exact PR/head, not inferred
-approval from an answer or Todo. Ready for Release is currently empty and retained
-pending the status-cleanup recommendation; no executable dependency was observed.
+approval from an answer or Todo. Resolve current workflow states through the
+connector rather than relying on historical Ready for Release references.
 
 Record implementation, develop merge, main inclusion, deployment, client uptake
 and production effectiveness separately. Done does not imply a production release.

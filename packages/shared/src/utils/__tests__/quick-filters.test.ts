@@ -69,6 +69,19 @@ describe('resolveQuickFilterPlaceholders', () => {
     });
   });
 
+  it.each([
+    { operator: 'on_or_before', absolute: 'from', relative: 'to' },
+    { operator: 'on_or_after', absolute: 'to', relative: 'from' },
+  ])('preserves an independent $absolute bound alongside $operator', ({ operator, absolute, relative }) => {
+    const marker = { token: '$TODAY$', fromKey: 'from', toKey: 'to', operator };
+    const saved = { [absolute]: ['2024-01-01'], date__relative: [marker] };
+    const resolved = resolveQuickFilterPlaceholders(saved, undefined, 'America/Los_Angeles');
+    expect(resolved).toMatchObject({ [absolute]: ['2024-01-01'], [relative]: ['2024-01-14'] });
+    expect(resolveQuickFilterPlaceholders(resolved, undefined, 'Australia/Adelaide')).toMatchObject({
+      [absolute]: ['2024-01-01'], [relative]: ['2024-01-15'],
+    });
+  });
+
   it('passes through non-placeholder strings', () => {
     const config = { status: ['ACTIVE', 'INACTIVE'] };
     expect(resolveQuickFilterPlaceholders(config)).toEqual(config);

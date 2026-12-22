@@ -1,5 +1,6 @@
 'use client';
 
+import { BookingChoiceCard } from './BookingChoiceCard';
 import { useForm, type UseFormReturn } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -24,7 +25,7 @@ import { Checkbox } from '@altitutor/ui';
 import { PhoneInput } from '@altitutor/ui';
 import { Plus } from 'lucide-react';
 import type { Tables } from '@altitutor/shared';
-import { studentBtnOutline, studentCardCn } from '@/shared/lib/student-visual';
+import { studentBtnOutline } from '@/shared/lib/student-visual';
 import { formatSubjectDisplay, cn } from '@/shared/utils';
 import {
   SENIOR_CURRICULUMS,
@@ -647,18 +648,12 @@ function SubjectChoiceCard({
   onCheckedChange: (checked: boolean) => void;
 }) {
   return (
-    <label
-      className={cn(
-        studentCardCn('flex cursor-pointer items-center gap-3 p-3'),
-        checked && 'ring-2 ring-foreground/15',
-      )}
-    >
+    <BookingChoiceCard label={label} selected={checked}>
       <Checkbox
         checked={checked}
         onCheckedChange={(value) => onCheckedChange(value === true)}
       />
-      <span className="min-w-0 flex-1 text-sm font-medium">{label}</span>
-    </label>
+    </BookingChoiceCard>
   );
 }
 

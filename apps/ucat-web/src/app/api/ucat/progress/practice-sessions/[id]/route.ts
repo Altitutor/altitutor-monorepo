@@ -9,6 +9,7 @@ import {
   type AttemptReviewQuestionTag,
 } from "@/features/progress/lib/attempt-review-question-metadata";
 import {
+  getRemediationPractice,
   matchRemediationLearningModules,
   questionTagIdsFromMetadata,
   type RemediationLessonLink,
@@ -54,6 +55,7 @@ export type PracticeAttemptDetailResponse = {
     selectedOptionId: string | null;
     answerSnapshot: unknown;
     remediationLessons: RemediationLessonLink[];
+    practiceRecommendation: ReturnType<typeof getRemediationPractice>;
   }[];
 };
 
@@ -201,6 +203,12 @@ export async function GET(_request: Request, props: { params: Promise<{ id: stri
       const timeBurdenSeconds =
         attemptData?.timeBurdenSeconds ?? metadata?.timeBurdenSeconds ?? null;
       const answerScheme = attemptData?.answerScheme ?? question.answerScheme;
+      const remediationQuestion = {
+        result,
+        questionTagIds: questionTagIdsFromMetadata(metadata?.questionTags ?? []),
+        stemCategoryId: attemptData?.questionStemCategoryId ?? null,
+        sectionId: s.ucat_section_id ?? null,
+      };
 
       return {
         questionNumber,
@@ -225,15 +233,17 @@ export async function GET(_request: Request, props: { params: Promise<{ id: stri
         selectedOptionId: attemptData?.selectedOptionId ?? null,
         answerSnapshot: attemptData?.answerSnapshot ?? null,
         remediationLessons: matchRemediationLearningModules(
-          {
-            result,
-            questionTagIds: questionTagIdsFromMetadata(
-              metadata?.questionTags ?? [],
-            ),
-            stemCategoryId: attemptData?.questionStemCategoryId ?? null,
-            sectionId: s.ucat_section_id ?? null,
-          },
+          remediationQuestion,
           remediationCatalog,
+        ),
+        practiceRecommendation: getRemediationPractice(
+          {
+            ...remediationQuestion,
+            section: s.section_key,
+            stemId,
+            categoryName: attemptData?.categoryName ?? null,
+          },
+          remediationCatalog.tagTaxonomy,
         ),
       };
     },

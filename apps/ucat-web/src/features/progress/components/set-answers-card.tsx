@@ -56,6 +56,7 @@ import {
 import { getWrongAnswerInsightItems } from "../lib/question-insight-evidence";
 import type { RemediationLessonLink } from "../lib/remediation-learning-modules";
 import { AttemptInsightCard } from "./attempt-insight-card";
+import type { PracticeRecommendation } from "@/features/practice/lib/practice-recommendation";
 import { ContentRatingControls } from "@/features/content-ratings/components/content-rating-controls";
 import { contentSnapshotVersion } from "@/features/content-ratings/lib";
 
@@ -76,6 +77,7 @@ type QuestionAttemptForCard = {
   categoryDescription?: string | null;
   isFlagged?: boolean;
   remediationLessons?: RemediationLessonLink[];
+  practiceRecommendation?: PracticeRecommendation | null;
 };
 
 type SetAnswersCardProps = {
@@ -645,6 +647,7 @@ export function SetAnswersCard({
                 : null
             }
             remediationLessons={currentAttempt?.remediationLessons ?? []}
+            practiceRecommendation={attemptReview ? currentAttempt?.practiceRecommendation : null}
             ratingContextKey={`${ratingContextKey}:question:${currentQuestion?.id ?? currentAttempt?.questionId ?? viewingIndex}`}
           />
         ) : null}

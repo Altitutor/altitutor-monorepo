@@ -43,8 +43,8 @@ otherwise make the corresponding Linear update yourself and read it back:
 | Observed event | Ticket state |
 | --- | --- |
 | Claimed and actively diagnosing/implementing; draft or failing/pending checks | In Progress |
-| A specific human decision/test answer is needed | Awaiting Input |
-| User answered and work resumed | In Progress |
+| A specific human decision/test answer is needed | Retain actual stage; apply needs-input and clear readiness |
+| User answered and work resumed | Clear resolved input blocker; In Progress only for resumed diagnosis/implementation |
 | Final implementation and review complete, experiential gate disposition recorded, and current-head checks pass | In Review |
 | All merge gates below satisfied; invocation's develop authorization recorded for this PR/head | Merging |
 | Verified merged into develop | In QA |
@@ -110,49 +110,67 @@ delivery remains separate from main, deployment and production verification.
 
 ## Cleanup
 
-Run after verified delivery, including resuming this task's interrupted cleanup.
-For pending feedback, follow the retention rules in
-[local-preview.md](local-preview.md#prepare-each-human-checkpoint). Ownership
-comes from the workpad and runtime receipts; folder age or a matching name is
-insufficient. Use existing lifecycle tools during this ticket run.
+Run before reporting completion, handing off for review or paused work, or
+resuming interrupted cleanup. Use the workpad and runtime receipts to establish
+ownership. Leave shared, foreign and unproven resources alone. For landed
+work, also follow [checkout reclamation](#reclaim-a-delivered-checkout).
 
 1. **Preserve evidence.** Publish required screenshots, reports and diagnostics
-   to Linear before deleting their local copies. Use the verified PR/base/head
-   and merge as proof the work landed on `develop`; a squash merge can have a
-   different SHA. Account for any later checkout changes and unique artifacts
-   separately. Keep unresolved diagnostic evidence and unmerged work.
-2. **Stop owned resources.** Follow the environment guide's stop/recovery path
-   for the recorded local runtime and DB. Close this task's browser sessions and
-   stop its tracked processes through their owning tools. Verify shutdown and
-   capture stopped status while the checkout still exists. Check for remaining
-   processes, open files and Docker bind mounts using it. A foreign or unproven
-   consumer blocks checkout removal; preserve its ownership evidence. Shared
-   browser instances and database resources stay outside this cleanup.
-3. **Reclaim the checkout.** Inspect tracked, untracked and ignored files against
-   the resource record; preserve unique work and delete only verified disposable
-   task artifacts. Release the lease only after the checkout is clean and its
-   commits are verified landed. Run lifecycle commands from a surviving directory.
-   For Treehouse, read the installed `status`, `return` and `destroy` help. Match
-   the exact path and lease to this task, then return only that lease using its
-   identity condition. Returning leaves a warm checkout on disk: inspect the
-   returned slot, dry-run its exact-path destruction and execute only a guarded
-   disposable result. If the slot was acquired or changed, leave it to its new
-   owner. For an ordinary Git worktree, use non-forced exact-path removal; use
-   the host's archive lifecycle for a host-managed checkout. Preserve branches
-   and commits. Bulk operations and overrides of unlanded, lease or in-use
-   protections are outside this workflow.
-4. **Remove remaining artifacts.** After preserving evidence and stopping its
-   consumers, remove the recorded disposable directories outside the checkout,
-   including logs and browser profiles. Retain runtime ownership proofs until
-   scoped shutdown is verified. A temporary pool's small state files may remain
-   if the installed tool has no safe removal operation. Global OS caches and
-   resources belonging to other tasks stay outside this cleanup.
-5. **Verify and record.** Read back worktree registration and pool state; verify
-   recorded resource paths/processes against the captured shutdown receipts.
-   Summarize successful cleanup in the delivery update. For every retained
-   resource, record its path or identifier, reason, owner and next action in the
-   workpad. Link recovery evidence when needed. Treat a guard refusal as a
-   cleanup blocker, keeping the resource and reporting cleanup pending.
-   The repository's Git default can be `main`: a pruning tool's refusal is not
-   permission to bypass its guards for work delivered to `develop`. Retry this
-   task's recorded incomplete cleanup on resume before allocating replacements.
+   to Linear before deleting local copies. Keep unmerged work and evidence
+   needed for review, diagnosis or resumption. For a live human checkpoint,
+   follow the [preview retention rules](local-preview.md#prepare-each-human-checkpoint).
+2. **Stop owned resources.** Shut down task-owned dev servers, disposable DB
+   and container stacks, browser sessions or instances, tunnels and other
+   tracked processes through the tools that started or own them. Keep only
+   resources needed for review or resumption and record them in step 4. Use the
+   [isolated runtime](../../../../docs/agents/worktree-development.md#start-the-isolated-runtime)
+   and [disposable database recovery](../../../../docs/agents/local-database-tests.md#explicit-runtime-and-recovery)
+   procedures where applicable. Verify absence while the checkout and ownership
+   records are available. Match each check to the recorded project, session,
+   process or listener and capture the observed result. Require absence evidence
+   beyond the stop command's exit status.
+3. **Remove temporary resources.** Remove recorded disposable task artifacts,
+   such as logs and browser profiles, once evidence is preserved and their
+   consumers have stopped. Verify the exact paths are absent and keep ownership
+   proofs until shutdown is verified.
+4. **Record the cleanup receipt.** Summarize verified shutdown and removal in
+   the Linear workpad and handoff. For every resource kept or with unverified
+   shutdown, record its exact identity, retention reason, owner and shutdown
+   trigger. If shutdown remains unverified or a lifecycle guard refuses cleanup,
+   mark it as cleanup pending and include the last observed evidence and next
+   action. Reconcile pending cleanup on resume before allocating replacements.
+
+### Reclaim a delivered checkout
+
+After verified develop delivery and runtime cleanup, check for remaining
+processes, open files and Docker bind mounts using the checkout. Preserve it
+when a foreign or unproven consumer remains. Use the verified PR/base/head and
+merge to prove delivery, accounting for squash merges and later checkout
+changes separately.
+
+Inspect tracked, untracked and ignored files against the resource record.
+Preserve unique work and delete only verified disposable task artifacts.
+Reclaim only a clean checkout whose commits have landed. Run lifecycle
+commands from a surviving directory.
+
+For Orca, follow its worktree lifecycle and authorization rules. Assign both
+authorized removal and verification to a named owner in a surviving session
+outside the target worktree. Give that owner the recorded workspace ID and
+delivery and shutdown evidence. The owner targets only that workspace,
+preserves the branch, and records Orca's post-removal readback in the cleanup
+receipt. If no authorized surviving owner is available, retain the workspace
+and record reclamation as pending.
+
+For Treehouse, read the installed `status`, `return` and `destroy` help. Match
+the exact path and lease to this task, then return only that lease using its
+identity condition. Returning leaves a warm checkout on disk: inspect the
+returned slot, dry-run its exact-path destruction and execute only a guarded
+disposable result. If the slot was acquired or changed, leave it to its new
+owner. For an ordinary Git worktree, use non-forced exact-path removal; use
+the host's archive lifecycle for a host-managed checkout. Preserve branches
+and commits. Bulk operations and overrides of unlanded, lease or in-use
+protections are outside this workflow.
+
+Read back worktree registration and pool state and include the result in the
+cleanup receipt. The Git default can be `main`. Follow lifecycle guards even
+when the work has landed on `develop`.

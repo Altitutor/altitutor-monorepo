@@ -6,6 +6,10 @@ GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO authenticated, service_ro
 GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO authenticated, service_role;
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO service_role;
 
+-- Preserve the service-only invoice mapping views for student billing tests.
+REVOKE ALL ON public.vinternal_student_billing_customers, public.vinternal_stripe_invoice_owners
+  FROM PUBLIC, anon, authenticated;
+
 -- The blanket hosted-role emulation above runs after migrations during a local
 -- reset. Re-apply intentional relation-level denials that production receives
 -- from its later migration ordering.

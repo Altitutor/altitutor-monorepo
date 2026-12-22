@@ -139,6 +139,19 @@
   }
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .student-flow-step {
+    animation: student-flow-step-in var(--motion-duration-snappy) var(--motion-ease-standard) both;
+  }
+}
+
+@keyframes student-flow-step-in {
+  from {
+    opacity: 0.65;
+    transform: translateY(4px);
+  }
+}
+
 /*
  * iOS Safari zooms the viewport when focusing a control whose computed font-size is below 16px.
  * Use a real 16px minimum on touch-primary viewports — do not rely on viewport maximum-scale=1

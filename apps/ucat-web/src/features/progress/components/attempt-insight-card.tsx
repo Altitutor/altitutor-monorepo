@@ -6,6 +6,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@altitutor/ui";
 import { BookOpen, Sparkles } from "lucide-react";
 import { UCAT_CARD_CHROME } from "@/lib/ucat-surface-motion";
 import { cn } from "@/lib/utils";
+import { RecommendedPracticeButton } from "@/features/practice/components/recommended-practice-button";
+import type { PracticeRecommendation } from "@/features/practice/lib/practice-recommendation";
 import { AnswerExplanation } from "@/features/question-engine/components/question-content";
 import type { AttemptInsight } from "../lib/attempt-insights";
 import type { RemediationLessonLink } from "../lib/remediation-learning-modules";
@@ -28,6 +30,7 @@ type AttemptInsightCardProps = {
   wrongAnswerItems?: readonly WrongAnswerInsightItem[];
   questionExplanation?: QuestionExplanation | null;
   remediationLessons?: readonly RemediationLessonLink[];
+  practiceRecommendation?: PracticeRecommendation | null;
 };
 
 export function AttemptInsightCard({
@@ -39,6 +42,7 @@ export function AttemptInsightCard({
   wrongAnswerItems = [],
   questionExplanation = null,
   remediationLessons = [],
+  practiceRecommendation,
 }: AttemptInsightCardProps) {
   const showQuestionExplanation = Boolean(
     questionExplanation?.text || questionExplanation?.json,
@@ -121,6 +125,15 @@ export function AttemptInsightCard({
                 </li>
               ))}
             </ul>
+          </div>
+        ) : null}
+        {isQuestionInsight && practiceRecommendation ? (
+          <div className="mt-4">
+            <RecommendedPracticeButton
+              key={ratingContextKey}
+              recommendation={practiceRecommendation}
+              source="question"
+            />
           </div>
         ) : null}
         <ContentRatingControls

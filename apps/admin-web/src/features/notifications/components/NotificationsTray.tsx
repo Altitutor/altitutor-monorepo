@@ -53,6 +53,7 @@ export function NotificationsTray({ staffId }: NotificationsTrayProps) {
           key={notification.id}
           notification={notification}
           onDismiss={() => handleDismiss(notification.id)}
+          onMarkRead={() => handleOpenNotification(notification)}
           onOpen={() => {
             handleOpenNotification(notification);
             if (notification.action_url) {

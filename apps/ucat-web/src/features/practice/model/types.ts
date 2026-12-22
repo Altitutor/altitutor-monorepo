@@ -19,6 +19,8 @@ export type PracticeSelectionInput = {
   questionTagIds?: string[];
   /** Study-plan module loop: keep whole stems within the prescribed dose. */
   linkedLearningPractice?: boolean;
+  /** Stay within the requested dose and exclude the question's original stem. */
+  recommendation?: { excludeStemId?: string };
   /**
    * Time mode for the generated set:
    * - 'off'   → no time limit

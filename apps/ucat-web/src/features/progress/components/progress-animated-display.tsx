@@ -11,21 +11,20 @@ import { cn } from "@/lib/utils";
 
 const EASE = [0.32, 0.72, 0, 1] as const;
 
-type AnimatedIntegerProps = {
+type AnimatedNumberProps = {
   value: number;
   className?: string;
   /** Animation length in seconds */
   duration?: number;
+  decimalPlaces?: number;
 };
 
-/**
- * Counts up (or between values) with eased motion. Respects prefers-reduced-motion.
- */
-export function AnimatedInteger({
+function AnimatedNumber({
   value,
   className,
   duration = 0.75,
-}: AnimatedIntegerProps) {
+  decimalPlaces = 0,
+}: AnimatedNumberProps) {
   const reduceMotion = useReducedMotion();
   const m = useMotionValue(0);
   const [display, setDisplay] = useState(0);
@@ -36,15 +35,23 @@ export function AnimatedInteger({
       setDisplay(value);
       return;
     }
+    const scale = 10 ** decimalPlaces;
     const controls = animate(m, value, {
       duration,
       ease: EASE,
-      onUpdate: (latest) => setDisplay(Math.round(latest)),
+      onUpdate: (latest) => setDisplay(Math.round(latest * scale) / scale),
     });
     return () => controls.stop();
-  }, [value, duration, reduceMotion, m]);
+  }, [value, duration, decimalPlaces, reduceMotion, m]);
 
   return <span className={className}>{display}</span>;
+}
+
+/** Counts up (or between values) with eased motion. Respects prefers-reduced-motion. */
+export function AnimatedInteger(
+  props: Omit<AnimatedNumberProps, "decimalPlaces">,
+) {
+  return <AnimatedNumber {...props} />;
 }
 
 type AnimatedFractionProps = {
@@ -63,7 +70,11 @@ export function AnimatedFraction({
 }: AnimatedFractionProps) {
   return (
     <span className={className}>
-      <AnimatedInteger value={numerator} duration={duration} />
+      <AnimatedNumber
+        value={numerator}
+        duration={duration}
+        decimalPlaces={Number.isInteger(numerator) ? 0 : 2}
+      />
       <span> / </span>
       <span className="tabular-nums">{denominator}</span>
     </span>

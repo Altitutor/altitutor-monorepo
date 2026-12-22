@@ -12,7 +12,7 @@ import {
 import { Button } from "@altitutor/ui";
 import { Form } from "@altitutor/ui";
 import { Loader2 } from "lucide-react";
-import { cn } from "@/shared/utils";
+import { FlowStepIndicator } from "@/shared/components/FlowStepIndicator";
 import { useToast } from "@altitutor/ui";
 import { useSupabaseClient } from "@/shared/lib/supabase/client";
 import { RegistrationStep1StudentDetails } from "./RegistrationStep1StudentDetails";
@@ -211,7 +211,7 @@ export function RegistrationFlow({
             | "IB"
             | "PRESACE"
             | "PRIMARY") || undefined,
-        year_level: initialData.student.year_level || undefined,
+        year_level: initialData.student.year_level ?? undefined,
         subject_ids: initialData.subjects.map((s) => s.id),
       },
       parents:
@@ -570,63 +570,39 @@ export function RegistrationFlow({
           </p>
         </div>
 
-        {/* Step Indicator */}
-        <div className="flex items-center justify-center space-x-2">
-          {steps.map((step, index) => (
-            <div key={step.id} className="flex items-center">
-              <div
-                className={cn(
-                  "flex items-center justify-center w-8 h-8 rounded-full text-sm font-medium",
-                  index === currentStep
-                    ? "bg-primary text-primary-foreground"
-                    : index < currentStep
-                      ? "bg-primary/20 text-primary"
-                      : "bg-muted text-muted-foreground",
-                )}
-              >
-                {index + 1}
-              </div>
-              {index < steps.length - 1 && (
-                <div
-                  className={cn(
-                    "w-12 h-0.5 mx-2",
-                    index < currentStep ? "bg-primary" : "bg-muted",
-                  )}
-                />
-              )}
-            </div>
-          ))}
-        </div>
+        <FlowStepIndicator steps={steps} currentStep={currentStep} />
 
         {/* Current Step Content */}
         <Form {...form}>
           <div className="space-y-6">
-            {currentStep === 0 && (
-              <RegistrationStep1StudentDetails
-                form={form}
-                initialSubjects={initialData.subjects}
-                hasExistingLogin={skipPassword}
-              />
-            )}
-            {currentStep === 1 && (
-              <RegistrationStep2ParentDetails form={form} />
-            )}
-            {currentStep === 2 && <RegistrationStep3Availability form={form} />}
-            {currentStep === 3 && (
-              <RegistrationStep4Password
-                form={form}
-                skipPassword={skipPassword}
-              />
-            )}
-            {currentStep === 4 ? (
-              <RegistrationStep4PaymentMethod
-                form={form}
-                token={token}
-                studentId={initialData.student.id}
-                preloadedClientSecret={preloadedClientSecret}
-              />
-            ) : null}
-            {currentStep === 5 && <RegistrationStep5Confirm form={form} />}
+            <div key={currentStep} className="student-flow-step">
+              {currentStep === 0 && (
+                <RegistrationStep1StudentDetails
+                  form={form}
+                  initialSubjects={initialData.subjects}
+                  hasExistingLogin={skipPassword}
+                />
+              )}
+              {currentStep === 1 && (
+                <RegistrationStep2ParentDetails form={form} />
+              )}
+              {currentStep === 2 && <RegistrationStep3Availability form={form} />}
+              {currentStep === 3 && (
+                <RegistrationStep4Password
+                  form={form}
+                  skipPassword={skipPassword}
+                />
+              )}
+              {currentStep === 4 ? (
+                <RegistrationStep4PaymentMethod
+                  form={form}
+                  token={token}
+                  studentId={initialData.student.id}
+                  preloadedClientSecret={preloadedClientSecret}
+                />
+              ) : null}
+              {currentStep === 5 && <RegistrationStep5Confirm form={form} />}
+            </div>
 
             {/* Navigation Buttons */}
             <div className="flex gap-2 pt-4 border-t">

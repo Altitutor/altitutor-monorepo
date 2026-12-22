@@ -26,6 +26,26 @@ test('Play distinguishes an existing internal candidate from a distributed produ
   assert.deepEqual(await store.testing({ number: '13' }), { status: 'processing' });
 });
 
+test('Play treats no-content optional tracks as empty for Tutor Android', async () => {
+  const tutor = storeApps['tutor-app'];
+  const store = googleStore(async (path) => {
+    if (path.endsWith('/production/releases')) return { releases: [published(7)] };
+    if (path.endsWith('/internal/releases')) return null;
+    if (path.endsWith('/qa/releases')) throw Object.assign(new Error('Track not found'), { status: 404 });
+    throw new Error('Unexpected store request');
+  }, tutor);
+
+  assert.deepEqual(await store.distributed(), [{ number: '7' }]);
+  assert.equal(await store.testing({ version: '1.0.1', number: '11' }), null);
+  assert.deepEqual(await store.testing({ version: '1.0.0', number: '7' }), { status: 'testing-ready' });
+});
+
+test('Play fails closed when the required production track has no content', async () => {
+  const store = googleStore(async () => null, storeApps['tutor-app']);
+
+  await assert.rejects(store.distributed(), /Incomplete Play release lifecycle evidence/u);
+});
+
 test('Play promotion stages the approved bundle at ten percent and skips a duplicate commit', async () => {
   let promoted = false;
   let commits = 0;

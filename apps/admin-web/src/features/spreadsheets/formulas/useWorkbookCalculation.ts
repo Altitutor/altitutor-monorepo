@@ -86,7 +86,7 @@ export function useWorkbookCalculation(workbook: FormulaWorkbook | undefined) {
 
   const current = calculation?.workbook === workbook ? calculation : null;
   return {
-    cells: calculation?.response.status === 'calculated' ? calculation.response.cells : noCells,
+    cells: current?.response.status === 'calculated' ? current.response.cells : noCells,
     status: !workbook ? 'idle' : current?.response.status ?? 'calculating',
     requestCompletion,
   } as const;

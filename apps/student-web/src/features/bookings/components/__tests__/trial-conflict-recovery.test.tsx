@@ -84,20 +84,21 @@ jest.mock("../TrialContactForm", () => ({
   }: {
     onSubmit: (data: TrialContactFormValues) => void;
   }) => (
-    <button
-      onClick={() =>
-        onSubmit({
+    <form onSubmit={(event) => {
+      event.preventDefault();
+      const email = new FormData(event.currentTarget).get("email");
+      onSubmit({
           student_first_name: "Existing",
-          student_email: "existing@student.test",
+          student_email: String(email),
           curriculum: "SACE",
           year_level: "12",
           subject_ids: [],
           skip_parent_details: true,
-        })
-      }
-    >
-      Submit contact details
-    </button>
+        });
+      }}>
+      <input aria-label="Student email" name="email" defaultValue="existing@student.test" />
+      <button type="submit">Submit contact details</button>
+    </form>
   ),
 }));
 
@@ -185,6 +186,46 @@ describe("public trial booking conflict recovery", () => {
       expect(captureApiError).not.toHaveBeenCalled();
     },
   );
+
+  it("revisits confirmation with the edited email after an existing student conflict", async () => {
+    const rpc = jest.fn()
+      .mockResolvedValueOnce({ data: null, error: { code: "P0001", message: "STUDENT_EXISTS" } })
+      .mockResolvedValueOnce({ data: { session_id: "session", student_id: "student" }, error: null })
+      .mockResolvedValueOnce({ data: "booking-token", error: null });
+    jest.mocked(getServerSupabaseAdmin).mockReturnValue(
+      { rpc } as unknown as ReturnType<typeof getServerSupabaseAdmin>,
+    );
+    global.fetch = jest.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (!init?.body) return NextResponse.json({ form: null });
+      const body: unknown = JSON.parse(String(init.body));
+      return POST({
+        json: async () => body,
+        headers: new Headers({ "x-forwarded-for": "127.0.0.3" }),
+      } as NextRequest);
+    });
+
+    renderBooking();
+    fireEvent.click(screen.getByRole("button", { name: "Submit contact details" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm Booking" }));
+    await screen.findByRole("heading", { name: "Already a Student?" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Student email" }), {
+      target: { value: "new@student.test" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Submit contact details" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+
+    expect(screen.queryByRole("heading", { name: "Already a Student?" })).not.toBeInTheDocument();
+    expect(screen.getByText("new@student.test")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm Booking" }));
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/b/booking-token"));
+    expect(rpc).toHaveBeenNthCalledWith(2, "create_public_trial_booking", expect.objectContaining({
+      p_student_email: "new@student.test",
+    }));
+  });
 
   it("refreshes trial availability and retries with the same details after a slot is lost", async () => {
     const rpc = jest.fn()

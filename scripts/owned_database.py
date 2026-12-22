@@ -33,6 +33,22 @@ class Blocked(RuntimeError):
     pass
 
 
+def process_identity(pid):
+    # Receipts are compared across callers whose sanitized environments may
+    # have different timezones/locales. Keep ps's birth timestamp canonical.
+    result = subprocess.run(['ps', '-p', str(pid), '-o', 'lstart=,command='],
+                            env=dict(os.environ, TZ='UTC', LC_ALL='C'),
+                            capture_output=True, text=True, check=True)
+    return result.stdout.strip()
+
+
+def same_process(pid, identity):
+    try:
+        return bool(identity) and process_identity(pid) == identity
+    except subprocess.CalledProcessError:
+        return False
+
+
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -236,17 +252,56 @@ def verify_inner(repository, manifest_path):
     return workdir, project
 
 
-def reset(repository, manifest_path):
-    workdir, project = verify_inner(repository, manifest_path)
-    # Supabase resets legitimately recreate API service containers. Only this
-    # successful, locked reset can advance the identity receipt.
-    executable = os.environ['ALTITUTOR_SUPABASE_EXECUTABLE']
-    subprocess.run([executable, '--workdir', str(workdir), 'db', 'reset', '--local'], check=True,
-                   env=supabase_environment())
-    owned_manifest(manifest_path, repository)
-    identifiers = container(workdir, project)
-    (workdir / 'containers.json').write_text(json.dumps(identifiers))
-    install_resource_storage_policies(repository, workdir, project)
+def verify_versioned_reset_layout(workdir, project, identifiers):
+    networks = [record['Id'] for record in project_networks(project)]
+    if len(networks) != 1 or networks != json.loads((workdir / 'networks.json').read_text()):
+        raise Blocked('Versioned reset requires the original owned network')
+    records = project_containers(project)
+    if len(records) != len(identifiers) or {record.get('Id') for record in records} != set(identifiers):
+        raise Blocked('Versioned reset requires the complete owned service inventory')
+    db = next(record for record in records if record['Id'] == identifiers[0])
+    network = db['NetworkSettings'].get('Networks', {}).get('supabase_network_' + project, {})
+    if network.get('NetworkID') != networks[0]:
+        raise Blocked('Versioned reset database is not attached to the original owned network')
+    return {record['Name']: record['Id'] for record in records if record['Id'] != db['Id']}
+
+
+def reset(repository, manifest_path, options=('--local',)):
+    options = tuple(options)
+    versioned = (len(options) == 3 and options[:2] == ('--local', '--version')
+                 and re.fullmatch(r'[0-9]{14}', options[2]) is not None)
+    if options != ('--local',) and not versioned:
+        raise Blocked('Unsupported owned database reset; use db reset --local [--version MIGRATION_VERSION]')
+    workdir, project = owned_manifest(manifest_path, repository, check_source=False)
+    # Children share the same lifecycle lock descriptor, so resets need their own lock.
+    with exclusive(workdir / 'reset.lock', wait=False):
+        verify_inner(repository, manifest_path)
+        receipt = workdir / 'containers.json'
+        if versioned:
+            previous = tuple(json.loads(receipt.read_text()))
+            services = verify_versioned_reset_layout(workdir, project, previous)
+        executable = os.environ['ALTITUTOR_SUPABASE_EXECUTABLE']
+        subprocess.run([executable, '--workdir', str(workdir), 'db', 'reset', *options], check=True,
+                       env=supabase_environment())
+        owned_manifest(manifest_path, repository)
+        identifiers = container(workdir, project)
+        if versioned:
+            # Supabase replaces Postgres 15, but restarts the other services in place.
+            if verify_versioned_reset_layout(workdir, project, identifiers) != services:
+                raise Blocked('Unexpected service replacement during versioned reset')
+            if identifiers[0] != previous[0] and subprocess.check_output([
+                    'docker', 'ps', '-a', '--no-trunc', '--filter', 'id=' + previous[0],
+                    '--format', '{{.ID}}'], text=True).strip():
+                raise Blocked('Original owned database still exists after versioned reset')
+        with tempfile.NamedTemporaryFile(mode='w', dir=workdir, delete=False) as refreshed:
+            temporary_receipt = Path(refreshed.name)
+            try:
+                json.dump(identifiers, refreshed)
+                refreshed.close()
+                temporary_receipt.replace(receipt)
+            finally:
+                temporary_receipt.unlink(missing_ok=True)
+        install_resource_storage_policies(repository, workdir, project, expected_identifier=identifiers[0])
 
 
 def run_child(command, repository, environment, descriptor, *, quiet=False, stderr=None):
@@ -427,9 +482,10 @@ def consumer(repository, manifest_path, command=None, *, on_ready=None, before_c
         shim.mkdir(exist_ok=True)
         wrapper = shim / 'supabase'
         wrapper.write_text('#!/bin/sh\n'
-                           'if [ "$*" = "db reset --local" ]; then\n'
+                           'if [ "${1-}" = db ] && [ "${2-}" = reset ]; then\n'
+                           '  shift 2\n'
                            '  exec ' + shlex.quote(sys.executable) + ' ' + shlex.quote(str(Path(__file__).resolve())) +
-                           ' reset --repository ' + shlex.quote(str(repository)) + '\nfi\n'
+                           ' reset --repository ' + shlex.quote(str(repository)) + ' -- "$@"\nfi\n'
                            'exec ' + shlex.quote(executable) + ' --workdir ' + shlex.quote(str(workdir)) + ' "$@"\n')
         wrapper.chmod(0o700)
         environment = clean_environment()
@@ -484,7 +540,12 @@ def consumer(repository, manifest_path, command=None, *, on_ready=None, before_c
             if on_ready:
                 on_ready(environment, descriptor, workdir, project)
             else:
-                run_child(command, repository, environment, descriptor)
+                receipt = workdir / 'test-consumer.json'
+                receipt.write_text(json.dumps(dict(pid=os.getpid(), identity=process_identity(os.getpid()))))
+                try:
+                    run_child(command, repository, environment, descriptor)
+                finally:
+                    receipt.unlink(missing_ok=True)
         finally:
             if before_cleanup:
                 before_cleanup()
@@ -499,13 +560,15 @@ def consumer(repository, manifest_path, command=None, *, on_ready=None, before_c
                 stop_owned(repository, workdir, project, executable, environment, descriptor)
 
 
-def install_resource_storage_policies(repository, workdir, project, *, ci=False):
+def install_resource_storage_policies(repository, workdir, project, *, ci=False, expected_identifier=None):
     """Install local resource policy parity only after exact container verification.
 
     The hosted-CI exception is admitted by main() and uses its ephemeral runner
     project. Normal local callers always use an owned disposable snapshot.
     """
     identifier = container(workdir, project, ci=ci)[0]
+    if expected_identifier is not None and identifier != expected_identifier:
+        raise Blocked('Owned database container replaced before Storage policy installation')
     source = (repository if ci else workdir) / 'supabase/local/resource-storage-policies.sql'
     with source.open('rb') as sql:
         subprocess.run(['docker', 'exec', '-i', identifier, 'psql', '-U', 'postgres', '-d', 'postgres',
@@ -560,11 +623,15 @@ def main():
         preview(repository, args.app, args.manifest)
         return
     inner = os.environ.get('ALTITUTOR_OWNED_DB_INNER') == '1'
+    if args.action == 'reset':
+        if not inner:
+            raise Blocked('Reset requires the inherited owned database lock')
+        options = command_arguments if separator < len(argv) else ('--local',)
+        reset(repository, args.manifest, options)
+        return
     if args.action == 'verify-inner' or inner:
         workdir, project = verify_inner(repository, args.manifest)
-        if args.action == 'reset':
-            reset(repository, args.manifest)
-        elif args.action == 'seed':
+        if args.action == 'seed':
             seed(repository, workdir, project)
         elif args.action in {'types', 'committypes'}:
             if args.action == 'committypes':
@@ -580,8 +647,6 @@ def main():
         elif args.action != 'verify-inner':
             raise Blocked('Nested database consumer is not supported')
         return
-    if args.action == 'reset':
-        raise Blocked('Reset requires the inherited owned database lock')
     if args.action in {'seed', 'types'} and ci_owned(repository):
         _, project, _, _ = configuration(repository)
         with exclusive(Path(tempfile.gettempdir()) / ('altitutor-ci-' + project + '.lock')):

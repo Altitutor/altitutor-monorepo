@@ -50488,6 +50488,7 @@ export type Database = {
           p_exclude_stem_ids?: string[]
           p_incorrect_only?: boolean
           p_question_tag_ids?: string[]
+          p_require_tag_match?: boolean
           p_section_id: string
           p_unanswered_only?: boolean
         }

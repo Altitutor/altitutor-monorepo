@@ -90,6 +90,7 @@ export type AggregatedConversation = {
   latestMessage: ConversationLatestMessage | null;
   unreadCount: number;
   unreadConversationIds: string[];
+  hasAllContactRoutes?: boolean;
   conversationIds: string[];
   assignedStaffId: string | null;
 };

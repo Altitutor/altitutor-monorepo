@@ -93,6 +93,44 @@ describe("POST /api/ucat/signup/complete", () => {
   });
 
   it.each([
+    ["apple", 3],
+    ["email", 2],
+  ])(
+    "selects the next onboarding step for verified %s identities",
+    async (provider, step) => {
+      mockedServerClient.mockResolvedValue({
+        auth: {
+          getUser: jest.fn(async () => ({
+            data: {
+              user: {
+                id: "student-user-1",
+                email: "student@example.com",
+                app_metadata: { provider },
+                user_metadata: { provider: "apple" },
+              },
+            },
+            error: null,
+          })),
+        },
+      } as never);
+      const consoleError = jest
+        .spyOn(console, "error")
+        .mockImplementation(() => undefined);
+
+      try {
+        await POST({
+          json: async () => ({ firstName: "Taylor", lastName: "Tester" }),
+        } as unknown as NextRequest);
+
+        expect(insertedStudent).toEqual(
+          expect.objectContaining({ ucat_signup_step: step }),
+        );
+      } finally {
+        consoleError.mockRestore();
+      }
+    },
+  );
+  it.each([
     "Phone number +61491570156 is already associated with another student (ID: synthetic-id)",
     "Phone number [redacted] is already associated with a parent (ID: [redacted])",
     "Phone number [redacted] is already associated with a staff member (ID: [redacted])",

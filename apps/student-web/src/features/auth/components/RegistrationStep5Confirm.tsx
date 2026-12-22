@@ -2,9 +2,10 @@
 
 import { UseFormReturn } from 'react-hook-form';
 import { Badge } from '@altitutor/ui';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, type ReactNode } from 'react';
 import type { Tables } from '@altitutor/shared';
 import { formatSubjectDisplay, getSubjectColorStyle, cn } from '@/shared/utils';
+import { studentCardCn } from '@/shared/lib/student-visual';
 
 import type { RegistrationFormValues } from '../validations';
 
@@ -24,10 +25,22 @@ const AVAILABILITY_LABELS: Record<string, string> = {
   sunday_pm: 'Sunday Afternoon',
 };
 
+function ConfirmationRow({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="grid min-w-0 gap-y-1 sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)] sm:gap-x-4">
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="min-w-0" dir="auto">{children}</dd>
+    </div>
+  );
+}
+
 export function RegistrationStep5Confirm({
   form,
 }: RegistrationStep5ConfirmProps) {
   const formData = form.getValues();
+  const parents = formData.parents.filter(({ first_name, last_name, email, phone }) =>
+    [first_name, last_name, email, phone].some((value) => value.trim()),
+  );
   const selectedAvailability = Object.entries(formData.availability)
     .filter(([_, value]) => value === true)
     .map(([key]) => AVAILABILITY_LABELS[key] || key);
@@ -59,7 +72,7 @@ export function RegistrationStep5Confirm({
   }, [formData.student.subject_ids, selectedSubjects.length]);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 [overflow-wrap:anywhere]">
       <div>
         <h3 className="text-lg font-semibold">Confirm Your Details</h3>
         <p className="text-sm text-muted-foreground mt-1">
@@ -68,102 +81,82 @@ export function RegistrationStep5Confirm({
       </div>
 
       <div className="space-y-4">
-        {/* Student Details */}
-        <div className="border rounded-lg p-4 space-y-3">
-          <h4 className="font-semibold">Student Details</h4>
-          <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
-            <div className="text-muted-foreground">Name:</div>
-            <div>{formData.student.first_name} {formData.student.last_name}</div>
-            
-            <div className="text-muted-foreground">Email:</div>
-            <div>{formData.student.email}</div>
-            
-            {formData.login_email && formData.login_email !== formData.student.email && <>
-              <div className="text-muted-foreground">Login email:</div>
-              <div>{formData.login_email}</div>
-            </>}
-
-            <div className="text-muted-foreground">Phone:</div>
-            <div>{formData.student.phone}</div>
-            
-            {formData.student.school && (
-              <>
-                <div className="text-muted-foreground">School:</div>
-                <div>{formData.student.school}</div>
-              </>
+        <section className={studentCardCn('min-w-0 space-y-3 p-4 sm:p-5')} aria-labelledby="registration-student-details">
+          <h4 id="registration-student-details" className="font-semibold">Student Details</h4>
+          <dl className="space-y-3 text-sm">
+            <ConfirmationRow label="Name">
+              {`${formData.student.first_name} ${formData.student.last_name}`.trim() || 'Not provided'}
+            </ConfirmationRow>
+            <ConfirmationRow label="Email">{formData.student.email || 'Not provided'}</ConfirmationRow>
+            {formData.login_email && formData.login_email !== formData.student.email && (
+              <ConfirmationRow label="Login email">{formData.login_email}</ConfirmationRow>
             )}
-            
-            {formData.student.curriculum && (
-              <>
-                <div className="text-muted-foreground">Curriculum:</div>
-                <div>{formData.student.curriculum}</div>
-              </>
+            <ConfirmationRow label="Phone">{formData.student.phone || 'Not provided'}</ConfirmationRow>
+            {formData.student.school && <ConfirmationRow label="School">{formData.student.school}</ConfirmationRow>}
+            {formData.student.curriculum && <ConfirmationRow label="Curriculum">{formData.student.curriculum}</ConfirmationRow>}
+            {typeof formData.student.year_level === 'number' && (
+              <ConfirmationRow label="Year Level">
+                {formData.student.year_level === 0 ? 'Reception' : `Year ${formData.student.year_level}`}
+              </ConfirmationRow>
             )}
-            
-            {formData.student.year_level !== undefined && (
-              <>
-                <div className="text-muted-foreground">Year Level:</div>
-                <div>{formData.student.year_level === 0 ? 'Reception' : `Year ${formData.student.year_level}`}</div>
-              </>
-            )}
-            
             {formData.student.subject_ids && formData.student.subject_ids.length > 0 && (
-              <>
-                <div className="text-muted-foreground">Subjects:</div>
-                <div>
-                  {isLoadingSubjects ? (
-                    <span className="text-muted-foreground text-sm">Loading subjects...</span>
-                  ) : selectedSubjects.length > 0 ? (
-                    <div className="flex flex-wrap gap-2">
-                      {selectedSubjects.map((subject) => {
-                        const { style, textColorClass } = getSubjectColorStyle(subject);
-                        const defaultClass = !subject.color ? 'bg-gray-100 text-gray-800' : '';
-                        return (
-                          <Badge
-                            key={subject.id}
-                            className={cn(
-                              defaultClass || `${textColorClass} border-0`,
-                              !defaultClass && 'border-0'
-                            )}
-                            style={style.backgroundColor ? style : undefined}
-                          >
-                            {formatSubjectDisplay(subject)}
-                          </Badge>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <span className="text-sm">
-                      {formData.student.subject_ids.length} subject{formData.student.subject_ids.length !== 1 ? 's' : ''} selected
-                    </span>
-                  )}
-                </div>
-              </>
+              <ConfirmationRow label="Subjects">
+                {isLoadingSubjects ? (
+                  <span className="text-muted-foreground">Loading subjects...</span>
+                ) : selectedSubjects.length > 0 ? (
+                  <div className="flex flex-wrap gap-2">
+                    {selectedSubjects.map((subject) => {
+                      const { style, textColorClass } = getSubjectColorStyle(subject);
+                      return (
+                        <Badge
+                          key={subject.id}
+                          className={cn(
+                            'min-w-0 max-w-full whitespace-normal border-0',
+                            subject.color ? textColorClass : 'bg-muted text-foreground',
+                          )}
+                          style={style.backgroundColor ? style : undefined}
+                        >
+                          {formatSubjectDisplay(subject)}
+                        </Badge>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <span>
+                    {formData.student.subject_ids.length} subject{formData.student.subject_ids.length !== 1 ? 's' : ''} selected
+                  </span>
+                )}
+              </ConfirmationRow>
             )}
-          </div>
-        </div>
+          </dl>
+        </section>
 
-        {/* Parents */}
-        <div className="border rounded-lg p-4 space-y-3">
-          <h4 className="font-semibold">Parents ({formData.parents.length})</h4>
-          {formData.parents.map((parent, index) => (
-            <div key={index} className="text-sm">
-              <div className="font-medium">{parent.first_name} {parent.last_name}</div>
-              <div className="text-muted-foreground">{parent.email} • {parent.phone}</div>
-            </div>
-          ))}
-        </div>
+        <section className={studentCardCn('min-w-0 space-y-3 p-4 sm:p-5')} aria-labelledby="registration-parent-details">
+          <h4 id="registration-parent-details" className="font-semibold">Parents ({parents.length})</h4>
+          {parents.length === 0 && <p className="text-sm text-muted-foreground">No parent details added.</p>}
+          {parents.map((parent, index) => {
+            const name = `${parent.first_name} ${parent.last_name}`.trim();
+            return (
+              <div key={parent.id ?? index} className="min-w-0 text-sm">
+                {name && <div className="font-medium" dir="auto">{name}</div>}
+                {parent.email && <div className="text-muted-foreground" dir="auto">{parent.email}</div>}
+                {parent.phone && <div className="text-muted-foreground" dir="auto">{parent.phone}</div>}
+              </div>
+            );
+          })}
+        </section>
 
-        {/* Availability */}
         {selectedAvailability.length > 0 && (
-          <div className="border rounded-lg p-4 space-y-3">
-            <h4 className="font-semibold">Availability</h4>
+          <section className={studentCardCn('min-w-0 space-y-3 p-4 sm:p-5')} aria-labelledby="registration-availability">
+            <h4 id="registration-availability" className="font-semibold">Availability</h4>
             <div className="flex flex-wrap gap-2">
               {selectedAvailability.map((day) => (
-                <Badge key={day} variant="secondary">{day}</Badge>
+                <Badge key={day} variant="secondary" className="min-w-0 max-w-full whitespace-normal">
+                  {day}
+                </Badge>
               ))}
             </div>
-          </div>
+          </section>
         )}
       </div>
     </div>

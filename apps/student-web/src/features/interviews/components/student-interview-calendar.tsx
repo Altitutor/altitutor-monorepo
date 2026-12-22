@@ -172,7 +172,6 @@ export function StudentInterviewCalendar({
               cardHeight={size.height}
               cardWidth={size.width}
               isExtra={entry.session.class_id === null}
-              isNotAttending={entry.session.planned_absence === true}
               onClick={() => {
                 if (entry.session.session_id)
                   onOpenSession?.(entry.session.session_id);

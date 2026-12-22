@@ -24,6 +24,7 @@ import {
   type PlacementValue,
 } from "@altitutor/ucat-response-contract";
 import { placementPresentationForQuestion } from "@/features/question-engine/lib/response-state";
+import { normalizeAnswerExplanationMath } from "@/features/question-engine/lib/answer-explanation-math";
 
 export function hasAnswerExplanation(item: {
   answerExplanation?: string;
@@ -120,7 +121,10 @@ export function AnswerExplanation({
 }) {
   const trimmedText = text?.trim();
   const trimmedJson = useMemo(
-    () => trimTrailingExplanationWhitespace(json),
+    () =>
+      trimTrailingExplanationWhitespace(
+        json ? normalizeAnswerExplanationMath(json) : json,
+      ),
     [json],
   );
 
@@ -631,7 +635,66 @@ function PlacementQuestionContent({
         />
       </div>
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
-        <div className="flex-1 space-y-3">
+        <div className="sticky top-0 z-10 w-full rounded border border-black bg-[#dfdfdf] p-2 sm:order-last sm:mt-1 sm:w-[139px] sm:shrink-0">
+          <div
+            data-placement-token-area
+            className="flex w-full justify-center gap-2 sm:flex-col sm:items-center"
+            onDrop={handleTokenAreaDrop}
+            onDragOver={handleDragOver}
+          >
+            <button
+              type="button"
+              draggable={!readOnly}
+              onPointerDown={(event) =>
+                startTouchDrag(event, positiveToken.value, null)
+              }
+              disabled={
+                readOnly ||
+                (presentation.reuse === "once_each" &&
+                  Object.values(answers).includes(positiveToken.value))
+              }
+              onClick={placementDragOnly ? onPlacementClickAttempt : undefined}
+              onDragStart={(event) => {
+                event.dataTransfer.setData(
+                  "ucat-placement-choice",
+                  positiveToken.value,
+                );
+                event.dataTransfer.setData("ucat-placement-source", "");
+                event.dataTransfer.effectAllowed = "copy";
+                applyPlacementDragImage(event, positiveToken.label);
+              }}
+              className="flex h-9 w-20 touch-none select-none items-center justify-center rounded border border-black bg-white text-[11pt] font-medium text-black"
+            >
+              {positiveToken.label}
+            </button>
+            <button
+              type="button"
+              draggable={!readOnly}
+              onPointerDown={(event) =>
+                startTouchDrag(event, negativeToken.value, null)
+              }
+              disabled={
+                readOnly ||
+                (presentation.reuse === "once_each" &&
+                  Object.values(answers).includes(negativeToken.value))
+              }
+              onClick={placementDragOnly ? onPlacementClickAttempt : undefined}
+              onDragStart={(event) => {
+                event.dataTransfer.setData(
+                  "ucat-placement-choice",
+                  negativeToken.value,
+                );
+                event.dataTransfer.setData("ucat-placement-source", "");
+                event.dataTransfer.effectAllowed = "copy";
+                applyPlacementDragImage(event, negativeToken.label);
+              }}
+              className="flex h-9 w-20 touch-none select-none items-center justify-center rounded border border-black bg-white text-[11pt] font-medium text-black"
+            >
+              {negativeToken.label}
+            </button>
+          </div>
+        </div>
+        <div className="min-w-0 flex-1 space-y-3">
           {question.options.map((option) => {
             const choice = answers[option.id] ?? null;
             const locked = readOnly || lockedOptionIds.has(option.id);
@@ -737,65 +800,6 @@ function PlacementQuestionContent({
               </div>
             );
           })}
-        </div>
-        <div className="mt-1 w-[139px] rounded border border-black bg-[#dfdfdf] px-2 py-2">
-          <div
-            data-placement-token-area
-            className="flex h-full w-full flex-col items-center justify-start gap-2"
-            onDrop={handleTokenAreaDrop}
-            onDragOver={handleDragOver}
-          >
-            <button
-              type="button"
-              draggable={!readOnly}
-              onPointerDown={(event) =>
-                startTouchDrag(event, positiveToken.value, null)
-              }
-              disabled={
-                readOnly ||
-                (presentation.reuse === "once_each" &&
-                  Object.values(answers).includes(positiveToken.value))
-              }
-              onClick={placementDragOnly ? onPlacementClickAttempt : undefined}
-              onDragStart={(event) => {
-                event.dataTransfer.setData(
-                  "ucat-placement-choice",
-                  positiveToken.value,
-                );
-                event.dataTransfer.setData("ucat-placement-source", "");
-                event.dataTransfer.effectAllowed = "copy";
-                applyPlacementDragImage(event, positiveToken.label);
-              }}
-              className="flex h-9 w-20 touch-none select-none items-center justify-center rounded border border-black bg-white text-[11pt] font-medium text-black"
-            >
-              {positiveToken.label}
-            </button>
-            <button
-              type="button"
-              draggable={!readOnly}
-              onPointerDown={(event) =>
-                startTouchDrag(event, negativeToken.value, null)
-              }
-              disabled={
-                readOnly ||
-                (presentation.reuse === "once_each" &&
-                  Object.values(answers).includes(negativeToken.value))
-              }
-              onClick={placementDragOnly ? onPlacementClickAttempt : undefined}
-              onDragStart={(event) => {
-                event.dataTransfer.setData(
-                  "ucat-placement-choice",
-                  negativeToken.value,
-                );
-                event.dataTransfer.setData("ucat-placement-source", "");
-                event.dataTransfer.effectAllowed = "copy";
-                applyPlacementDragImage(event, negativeToken.label);
-              }}
-              className="flex h-9 w-20 touch-none select-none items-center justify-center rounded border border-black bg-white text-[11pt] font-medium text-black"
-            >
-              {negativeToken.label}
-            </button>
-          </div>
         </div>
       </div>
       {showAnswerExplanations && hasAnswerExplanation(question) ? (
