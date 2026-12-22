@@ -74,18 +74,35 @@ test('Play promotion stages the approved bundle at ten percent and skips a dupli
   assert.equal(commits, 1);
 });
 
-test('App Store testing readiness is tied to the configured group', async () => {
-  let groupName = 'Other internal testers';
+test('App Store verifies internal testing from the exact build and its included beta groups', async () => {
+  let linkedGroup = 'other';
+  let internal = false;
+  let total = 1;
   const store = appleStore(async (path) => {
     if (path === `/v1/apps/${student.apple}`) return { data: { attributes: { bundleId: student.ios } } };
     if (path.startsWith('/v1/builds?')) return { data: [{ id: 'candidate', attributes: { processingState: 'VALID' },
       relationships: { preReleaseVersion: { data: { id: 'version' } } } }],
     included: [{ id: 'version', attributes: { version: candidate.version, platform: 'IOS' } }] };
-    return { data: [{ id: 'group', attributes: { name: groupName, isInternalGroup: true } }] };
+    if (path.startsWith('/v1/builds/candidate?') && new URLSearchParams(path.split('?')[1]).get('include') === 'betaGroups') {
+      return {
+        data: { id: 'candidate', relationships: { betaGroups: {
+          data: [{ type: 'betaGroups', id: linkedGroup }], meta: { paging: { total } },
+        } } },
+        included: [
+          { type: 'betaGroups', id: 'other', attributes: { name: 'Other testers', isInternalGroup: true } },
+          { type: 'betaGroups', id: 'group', attributes: { name: 'Release testers', isInternalGroup: internal } },
+        ],
+      };
+    }
+    throw Object.assign(new Error('Developer credentials cannot read the standalone beta groups endpoint'), { status: 403 });
   }, student, 'Release testers');
   assert.deepEqual(await store.testing(candidate), { status: 'processed' });
-  groupName = 'Release testers';
+  linkedGroup = 'group';
+  assert.deepEqual(await store.testing(candidate), { status: 'processed' });
+  internal = true;
   assert.deepEqual(await store.testing(candidate), { status: 'testing-ready' });
+  total = 51;
+  await assert.rejects(store.testing(candidate), /Incomplete App Store Connect beta group evidence/u);
 });
 
 test('App Store production inventory requires a public version tied to the exact build', async () => {
