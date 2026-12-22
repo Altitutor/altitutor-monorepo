@@ -31,3 +31,20 @@ test("the Online Courses and Resources demos fit a phone viewport", async ({ pag
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect(page.getByRole("button", { name: "Pause Student Online walkthrough" })).toBeHidden();
 });
+
+test("UCAT stops running when reduced motion is enabled", async ({ page }) => {
+  await page.goto("/online-courses/");
+  const screen = page.locator('[data-walkthrough-screen="ucat"]');
+  await screen.scrollIntoViewIfNeeded();
+  const timer = screen.getByText(/Time Remaining/);
+  const initial = "Time Remaining 18:42";
+  await expect(timer).not.toHaveText(initial);
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(page.getByRole("button", { name: "Stop UCAT simulator walkthrough" })).toBeHidden();
+  await expect(timer).toHaveText(initial);
+  await expect.poll(async () => {
+    await page.waitForTimeout(1100);
+    return timer.innerText();
+  }).toBe(initial);
+});

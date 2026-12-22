@@ -1,8 +1,8 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Pause, Play } from "lucide-react";
-import { useReducedMotion } from "motion/react";
+import { Pause, Play, Square } from "lucide-react";
+import { useMediaQuery } from "@altitutor/ui";
 import { usePreviewVisibility } from "@/features/product-landing/ucat/preview-activity";
 import {
   PRODUCT_DEMO_DESIGN_HEIGHT,
@@ -39,10 +39,14 @@ export function CourseWalkthrough({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const active = usePreviewVisibility(ref);
-  const reduceMotion = useReducedMotion();
+  const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const [paused, setPaused] = useState(false);
   const demo = demos[product];
-  const isPaused = paused || !active || Boolean(reduceMotion);
+  const isPaused = paused || !active || reduceMotion;
+  const isStudent = product === "student";
+  const activeLabel = isStudent ? "Pause" : "Stop";
+  const inactiveLabel = isStudent ? "Play" : "Replay";
+  const ControlIcon = paused ? Play : isStudent ? Pause : Square;
 
   return (
     <figure className={styles.figure} data-product={product}>
@@ -65,10 +69,10 @@ export function CourseWalkthrough({
         <button
           type="button"
           className={styles.toggle}
-          aria-label={`${paused ? "Play" : "Pause"} ${demo.title}`}
+          aria-label={`${paused ? inactiveLabel : activeLabel} ${demo.title}`}
           onClick={() => setPaused((current) => !current)}
         >
-          {paused ? <Play size={18} aria-hidden="true" /> : <Pause size={18} aria-hidden="true" />}
+          <ControlIcon size={18} aria-hidden="true" />
         </button>
       </figcaption>
     </figure>
