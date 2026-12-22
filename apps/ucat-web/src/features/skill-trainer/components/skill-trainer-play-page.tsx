@@ -581,7 +581,8 @@ export function SkillTrainerPlayPage({
       if (
         !currentState ||
         currentState.isCompleted ||
-        actionInFlightRef.current
+        actionInFlightRef.current ||
+        exitInFlightRef.current
       )
         return;
       actionInFlightRef.current = true;
@@ -937,8 +938,8 @@ export function SkillTrainerPlayPage({
 
   const score = state.attempt.score;
   const streak = state.attempt.streak_count;
-  const disabled =
-    exitDialogOpen || exiting || (actionInFlight && !optimisticAdvanced);
+  const leavingRun = exitDialogOpen || exiting;
+  const disabled = leavingRun || (actionInFlight && !optimisticAdvanced);
 
   return (
     <>
@@ -994,7 +995,7 @@ export function SkillTrainerPlayPage({
           </div>
         ) : null}
 
-        <div id="tour-skill-trainer-workspace">
+        <div id="tour-skill-trainer-workspace" inert={exiting}>
           {trainerKey === "find_word" && findWordContent ? (
             <FindWordTrainer
               content={findWordContent}
@@ -1008,7 +1009,7 @@ export function SkillTrainerPlayPage({
               draggingKeywordId={draggingKeywordId}
               onSelectKeyword={setSelectedKeywordId}
               onDragKeyword={setDraggingKeywordId}
-              disabled={disabled && trainerKey !== "find_word"}
+              disabled={leavingRun}
               onPlace={(keywordId, characterIndex) =>
                 void submit({
                   type: "place_word",
