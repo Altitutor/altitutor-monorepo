@@ -14,16 +14,21 @@ async function openProfile(page: Page) {
   await expect(page.getByRole('heading', { name: 'Personal Information' })).toBeVisible({ timeout: 30_000 });
 }
 
-test('the Tutor profile form explains the database phone format rejection', async ({ page }) => {
-  await openProfile(page);
-  await page.getByRole('button', { name: 'Edit' }).click();
-  await page.locator('input[type="tel"]').fill(overlongPhone);
-
+async function saveDetails(page: Page) {
   const [response] = await Promise.all([
     page.waitForResponse((response) =>
       new URL(response.url()).pathname === '/api/profile' && response.request().method() === 'PATCH'),
     page.getByRole('button', { name: 'Save Changes' }).click(),
   ]);
+  return response;
+}
+
+test('the Tutor profile form explains the database phone format rejection', async ({ page }) => {
+  await openProfile(page);
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await page.locator('input[type="tel"]').fill(overlongPhone);
+
+  const response = await saveDetails(page);
 
   expect(await response.json(), `PATCH status ${response.status()}`).toEqual({ error: formatError });
   expect(response.status()).toBe(400);
@@ -48,18 +53,18 @@ test('a Tutor can save a valid phone and clear it from the form', async ({ page 
   const { data } = await original.json();
 
   try {
-    const saved = await page.request.patch('/api/profile', { data: { phone_number: validPhone } });
+    await page.getByRole('button', { name: 'Edit' }).click();
+    const phoneInput = page.locator('input[type="tel"]');
+    await phoneInput.fill(validPhone);
+    const saved = await saveDetails(page);
     expect(saved.status()).toBe(200);
     expect((await saved.json()).data.phone).toBe(validPhone);
 
     await page.reload();
     await page.getByRole('button', { name: 'Edit' }).click();
-    await page.locator('input[type="tel"]').fill('');
-    const [cleared] = await Promise.all([
-      page.waitForResponse((response) =>
-        new URL(response.url()).pathname === '/api/profile' && response.request().method() === 'PATCH'),
-      page.getByRole('button', { name: 'Save Changes' }).click(),
-    ]);
+    expect((await phoneInput.inputValue()).replace(/\D/g, '')).toBe(validPhone.slice(1));
+    await phoneInput.fill('');
+    const cleared = await saveDetails(page);
     expect(cleared.status()).toBe(200);
     expect((await cleared.json()).data.phone).toBeNull();
     const profile = await page.request.get('/api/profile');

@@ -112,3 +112,21 @@ it('denies writes when Tutor authorization fails', async () => {
   expect(rpc).toHaveBeenCalledWith('is_tutor');
   expect(fetchDatabase).not.toHaveBeenCalled();
 });
+
+it('reports the failing operation when setting up the profile write throws', async () => {
+  jest.mocked(getServiceRoleClient).mockImplementationOnce(() => { throw new Error(privateDetail); });
+  const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const response = await PATCH(request());
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: 'Internal server error' });
+    await Sentry.flush(1000);
+    const safeMessage = 'Unexpected error updating Tutor profile (prepare profile update)';
+    expect(events).toHaveLength(1);
+    expect(events[0].exception?.values?.[0].value).toBe(safeMessage);
+    expect(JSON.stringify(events)).not.toContain(privateDetail);
+    expect(log.mock.calls).toEqual([[safeMessage]]);
+  } finally {
+    log.mockRestore();
+  }
+});

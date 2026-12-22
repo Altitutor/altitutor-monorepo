@@ -31,10 +31,12 @@ const ALLOWED_UPDATE_FIELDS = [
  * - Can only update whitelisted fields
  */
 export async function PATCH(request: NextRequest) {
+  let operation = 'read request';
   try {
     const body = await request.json();
     
     // Get the authenticated user's supabase client
+    operation = 'authorize Tutor';
     const userClient = await createClient(request);
     
     // Verify user is a tutor
@@ -69,6 +71,7 @@ export async function PATCH(request: NextRequest) {
     }
     
     // Filter body to only include whitelisted fields
+    operation = 'prepare profile update';
     type StaffUpdate = Database['public']['Tables']['staff']['Update'];
     const updates: Partial<StaffUpdate> = {};
     for (const field of ALLOWED_UPDATE_FIELDS) {
@@ -122,6 +125,7 @@ export async function PATCH(request: NextRequest) {
       }
     }
     
+    operation = 'write profile';
     const { data, error } = await withIsolationScope(async (scope) => {
       // The Supabase integration captures raw database errors before returning them.
       // Postgres messages and details can include submitted values or the full row.
@@ -185,7 +189,7 @@ export async function PATCH(request: NextRequest) {
     });
     
   } catch {
-    const message = 'Unexpected error updating Tutor profile';
+    const message = `Unexpected error updating Tutor profile (${operation})`;
     captureApiError(new Error(message), '/api/profile');
     console.error(message);
     return NextResponse.json(
