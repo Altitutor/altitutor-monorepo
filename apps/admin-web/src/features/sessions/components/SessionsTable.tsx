@@ -62,6 +62,7 @@ type SessionsTableProps = {
   renderMode?: "table" | "calendar";
   toolbarView?: ToolbarView;
   applySavedViewLayout?: boolean;
+  urlBackedLayout?: boolean;
   initialCalendarDate?: string;
   initialCalendarMode?: "day" | "week";
   studentId?: string;
@@ -127,6 +128,7 @@ export function SessionsTable({
   renderMode = "table",
   toolbarView,
   applySavedViewLayout = Boolean(toolbarView?.onPresetApply),
+  urlBackedLayout = false,
   initialCalendarDate,
   initialCalendarMode,
   studentId,
@@ -271,6 +273,7 @@ export function SessionsTable({
     setSearch,
     setSort,
     setFilters,
+    setViewLayout,
     setPage,
     setPageSize,
     setVisibleColumns,
@@ -297,21 +300,25 @@ export function SessionsTable({
 
   const previousTimezone = useRef(dateFilterTimezone);
   const relativeBounds = useRef<Record<string, { raw: unknown[]; resolved: unknown[] }>>({});
-  useEffect(() => {
-    if (previousTimezone.current === dateFilterTimezone) return;
-    previousTimezone.current = dateFilterTimezone;
-    let filters = resolveSessionRelativeDates(state.filters, dateFilterTimezone);
+  const filtersForTimezone = useCallback((current: Record<string, unknown[]>, timezone: string) => {
+    let filters = resolveSessionRelativeDates(current, timezone);
     for (const [key, bound] of Object.entries(relativeBounds.current)) {
-      if (JSON.stringify(state.filters[key]) !== JSON.stringify(bound.resolved)) {
+      if (JSON.stringify(current[key]) !== JSON.stringify(bound.resolved)) {
         delete relativeBounds.current[key];
         continue;
       }
-      const resolved = resolveQuickFilterPlaceholders({ [key]: bound.raw }, undefined, dateFilterTimezone)[key];
+      const resolved = resolveQuickFilterPlaceholders({ [key]: bound.raw }, undefined, timezone)[key];
       bound.resolved = resolved;
       if (JSON.stringify(filters[key]) !== JSON.stringify(resolved)) filters = { ...filters, [key]: resolved };
     }
+    return filters;
+  }, []);
+  useEffect(() => {
+    if (previousTimezone.current === dateFilterTimezone) return;
+    previousTimezone.current = dateFilterTimezone;
+    const filters = filtersForTimezone(state.filters, dateFilterTimezone);
     if (filters !== state.filters) setFilters(filters);
-  }, [dateFilterTimezone, state.filters, setFilters]);
+  }, [dateFilterTimezone, filtersForTimezone, state.filters, setFilters]);
 
   const calendarDays = (filters: Record<string, unknown[]>) => {
     const days = Number(filters.calendar_days?.[0]);
@@ -665,7 +672,14 @@ export function SessionsTable({
             displayedViewLayout={renderMode}
             keepViewLayout={!applySavedViewLayout}
             state={state}
-            view={toolbarView}
+            view={toolbarView && urlBackedLayout ? {
+              ...toolbarView,
+              onChange: (layout) => {
+                if (layout !== "table" && layout !== "calendar") return;
+                const filters = filtersForTimezone(state.filters, sessionViewTimezone(layout, timezone));
+                setViewLayout(layout, filters);
+              },
+            } : toolbarView}
             onSearchChange={setSearch}
             onFiltersChange={(filters) => {
               for (const [key, bound] of Object.entries(relativeBounds.current)) {

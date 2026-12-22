@@ -291,6 +291,10 @@ export function useDataTable({
     updateUrl({ filters, page: 1 });
   }, [updateUrl]);
 
+  const setViewLayout = useCallback((view: string, filters: Record<string, unknown[]>) => {
+    updateUrl({ view, filters, page: 1 });
+  }, [updateUrl]);
+
   const toggleFilter = useCallback((key: string, value: unknown) => {
     const current = state.filters[key] ?? [];
     const next = current.includes(value)
@@ -376,6 +380,7 @@ export function useDataTable({
     setSort,
     setGroupBy,
     setFilters,
+    setViewLayout,
     toggleFilter,
     setPage,
     setPageSize,

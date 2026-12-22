@@ -121,7 +121,7 @@ export default function SessionsPage() {
       {exportOpen && <QuickBooksExportModal isOpen onClose={() => setExportOpen(false)} />}
 
       <Suspense>
-        <SessionsTable fillHeight={view === "calendar"} renderMode={view} applySavedViewLayout toolbarView={{value:view,options:[{value:'table',label:'Table'},{value:'calendar',label:'Calendar'}],onChange:(next) => {if(next === 'table' || next === 'calendar') setView(next);}}}
+        <SessionsTable fillHeight={view === "calendar"} renderMode={view} applySavedViewLayout urlBackedLayout toolbarView={{value:view,options:[{value:'table',label:'Table'},{value:'calendar',label:'Calendar'}],onChange:(next) => {if(next === 'table' || next === 'calendar') setView(next);}}}
           initialCalendarDate={search.get('date') ?? undefined}
           initialCalendarMode={(search.get('calendarMode') as 'day' | 'week' | null) ?? undefined}
           onOpenSession={(id) => entityModals.openSession(id)} onOpenStudent={(id) => entityModals.openStudent(id)} onOpenStaff={(id) => entityModals.openStaff(id)} />

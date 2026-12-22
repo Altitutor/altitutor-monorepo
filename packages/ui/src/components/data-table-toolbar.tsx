@@ -574,6 +574,7 @@ export function DataTableToolbar(props: DataTableToolbarProps) {
     defaultsRef.current,
     props.dateFilterTimezone,
     props.displayedViewLayout,
+    props.keepViewLayout,
   );
   const applySavedView = (saved: SavedView) => {
     if (props.onSavedViewApply) return props.onSavedViewApply(saved);

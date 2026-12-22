@@ -1,5 +1,5 @@
 import * as React from "react";
-import { cleanup, screen, waitFor } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { renderWithProviders } from "@/shared/test-utils";
@@ -244,7 +244,7 @@ const calendarToday = {
   },
 };
 
-it("keeps the selected view and resolves relative dates when the layout is switched manually", async () => {
+it("resolves relative dates and restores selection when the layout is switched back", async () => {
   setDeviceTimezone("America/Los_Angeles");
   const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
   renderWithProviders(<Attendance initialMode="table" />);
@@ -257,8 +257,8 @@ it("keeps the selected view and resolves relative dates when the layout is switc
   await waitFor(() => expect(sessionsApi.getAllSessionsWithDetails).toHaveBeenCalledWith(
     expect.objectContaining({ rangeStart: "2026-12-22", timezone: "Australia/Adelaide" }),
   ));
-  expect(screen.getByRole("button", { name: "Upcoming", pressed: true })).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Table" }));
+  expect(screen.getByRole("button", { name: "Upcoming", pressed: false })).toBeVisible();
+  await user.click(within(screen.getByLabelText("View layout")).getByRole("button", { name: "Table" }));
   await waitFor(() => {
     const keys = testQueryClient.getQueryCache().findAll({ queryKey: ["sessions", "withDetails"], type: "active" })
       .map((query) => query.queryKey);
@@ -299,6 +299,12 @@ it("uses the displayed class layout when a saved view cannot switch layouts", as
   await user.click(screen.getByRole("button", { name: "Display options" }));
   expect(screen.getByRole("button", { name: "Table", pressed: true })).toBeVisible();
   expect(screen.getByRole("button", { name: "Calendar today", pressed: true })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Display options" }));
+  await user.click(screen.getByRole("button", { name: "Calendar today" }));
+  expect(screen.getByRole("button", { name: "Calendar today", pressed: true })).toBeVisible();
+  await waitFor(() => expect(sessionsApi.getAllSessionsWithDetails).toHaveBeenLastCalledWith(
+    expect.objectContaining({ classId: "class-1", rangeStart: "2026-12-21", timezone: undefined }),
+  ));
 });
 
 it("retains an absolute bound alongside a relative bound when the timezone changes", () => {
@@ -326,11 +332,11 @@ it("keeps absolute dates and the selected view across layout changes", async () 
   renderWithProviders(<Attendance initialMode="table" views={[absolute]} />);
   await user.click(screen.getByRole("button", { name: "Absolute dates" }));
   await user.click(screen.getByRole("button", { name: "Display options" }));
-  await user.click(screen.getByRole("button", { name: "Calendar" }));
+  await user.click(within(screen.getByLabelText("View layout")).getByRole("button", { name: "Calendar" }));
   await waitFor(() => expect(sessionsApi.getAllSessionsWithDetails).toHaveBeenCalledWith(
     expect.objectContaining({ rangeEnd: "2026-12-24", timezone: "Australia/Adelaide" }),
   ));
-  expect(screen.getByRole("button", { name: "Absolute dates", pressed: true })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Absolute dates", pressed: false })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Table" }));
   await waitFor(() => {
     const keys = testQueryClient.getQueryCache().findAll({ queryKey: ["sessions", "withDetails"], type: "active" })
@@ -404,13 +410,18 @@ const globalUpperBoundView = {
   }] },
 };
 
+const globalCalendarView = {
+  ...globalTableView, id: "global-calendar", name: "Calendar window",
+  config: { $display: [{ ...globalTableView.config.$display[0], layout: "calendar" }] },
+};
+
 function GlobalSessions() {
   const [view, setView] = useAdminPageViewParam(["table", "calendar"] as const, "calendar");
   testQueryClient = useQueryClient();
   return <ToolbarViewsProvider value={{
-    userId: null, persistedViews: [globalTableView, globalUpperBoundView], seedViews: async () => {}, save: async () => globalTableView,
+    userId: null, persistedViews: [globalTableView, globalUpperBoundView, globalCalendarView], seedViews: async () => {}, save: async () => globalTableView,
   }}>
-    <SessionsTable renderMode={view} applySavedViewLayout toolbarView={{
+    <SessionsTable renderMode={view} applySavedViewLayout urlBackedLayout toolbarView={{
       value: view, options: [{ value: "table", label: "Table" }, { value: "calendar", label: "Calendar" }],
       onChange: (next) => { if (next === "table" || next === "calendar") setView(next); },
     }} />
@@ -449,4 +460,50 @@ it.each([
     expect.objectContaining({ rangeStart: cutoff, rangeEnd: "2026-12-25", timezone: undefined }),
   ));
   expect(screen.getByRole("button", { name: "Bounded window", pressed: true })).toBeVisible();
+});
+
+it.each([
+  ["America/Los_Angeles", "Australia/Adelaide", "2026-12-20", "2026-12-21"],
+  ["Australia/Adelaide", "America/Los_Angeles", "2026-12-21", "2026-12-20"],
+])("switches the global layout manually and reapplies a custom view in %s", async (device, calendar, tableDay, calendarDay) => {
+  setDeviceTimezone(device);
+  mockCalendarTimezone = calendar;
+  mockUrlBacked = true;
+  mockUrl = "/sessions?view=table";
+  const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+  renderWithProviders(<GlobalSessions />);
+  await user.click(screen.getByRole("button", { name: "Calendar window" }));
+  await waitFor(() => {
+    const params = new URL(mockUrl, "http://localhost").searchParams;
+    expect(params.get("view")).toBe("calendar");
+    expect(params.get("from")).toBe("2026-12-01");
+    expect(params.get("to")).toBe(calendarDay);
+  });
+  await user.click(screen.getByRole("button", { name: "Display options" }));
+  await user.click(within(screen.getByLabelText("View layout")).getByRole("button", { name: "Table" }));
+  await waitFor(() => {
+    const params = new URL(mockUrl, "http://localhost").searchParams;
+    expect(params.get("view")).toBe("table");
+    expect(params.get("from")).toBe("2026-12-01");
+    expect(params.get("to")).toBe(tableDay);
+  });
+  expect(screen.getByRole("button", { name: "Calendar window", pressed: false })).toBeVisible();
+  await user.click(within(screen.getByLabelText("View layout")).getByRole("button", { name: "Calendar" }));
+  await waitFor(() => expect(new URL(mockUrl, "http://localhost").searchParams.get("view")).toBe("calendar"));
+  await user.click(within(screen.getByLabelText("View layout")).getByRole("button", { name: "Table" }));
+  await waitFor(() => expect(new URL(mockUrl, "http://localhost").searchParams.get("view")).toBe("table"));
+  await user.click(screen.getByRole("button", { name: "Calendar window" }));
+  await waitFor(() => {
+    const params = new URL(mockUrl, "http://localhost").searchParams;
+    expect(params.get("view")).toBe("calendar");
+    expect(params.get("from")).toBe("2026-12-01");
+    expect(params.get("to")).toBe(calendarDay);
+  });
+  expect(screen.getByRole("button", { name: "Calendar window", pressed: true })).toBeVisible();
+  await waitFor(() => expect(sessionsApi.getAllSessionsWithDetails).toHaveBeenCalledWith(
+    expect.objectContaining({ rangeStart: "2026-12-01", rangeEnd: "2026-12-06", timezone: calendar }),
+  ));
+  await user.click(screen.getByRole("button", { name: "Calendar window" }));
+  expect(screen.getByRole("button", { name: "Calendar window", pressed: true })).toBeVisible();
+  expect(new URL(mockUrl, "http://localhost").searchParams.get("view")).toBe("calendar");
 });

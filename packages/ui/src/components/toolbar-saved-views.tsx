@@ -139,6 +139,7 @@ export function useMatchingView(
   defaults: DisplaySettings,
   timezone?: string,
   displayedLayout?: string,
+  keepViewLayout = false,
 ) {
   const service = React.useContext(ViewsContext);
   const settings = views.map((view) => ({
@@ -149,6 +150,7 @@ export function useMatchingView(
   const exact = settings.find((entry) => displaySettingsMatch(currentSettings, entry.settings));
   if (exact || !displayedLayout) return exact?.view;
   return settings.find((entry) =>
+    (keepViewLayout || !getViewSettings(entry.view.config)?.layout) &&
     displaySettingsMatch(currentSettings, { ...entry.settings, layout: displayedLayout }),
   )?.view;
 }
@@ -242,8 +244,8 @@ export function ToolbarSavedViews({
     (!seedViews || view.user_id === null || view.user_id === service.userId || view.user_id === service.filterUserId));
 
   const [selectedId, setSelectedId] = React.useState<string>();
-  const match = useMatchingView(combined, current, defaults, dateFilterTimezone, displayedViewLayout);
-  const selected = useMatchingView(combined.filter((view) => view.id === (activeViewId ?? selectedId)), current, defaults, dateFilterTimezone, displayedViewLayout);
+  const match = useMatchingView(combined, current, defaults, dateFilterTimezone, displayedViewLayout, keepViewLayout);
+  const selected = useMatchingView(combined.filter((view) => view.id === (activeViewId ?? selectedId)), current, defaults, dateFilterTimezone, displayedViewLayout, keepViewLayout);
   const active = selected ?? match;
   const applyView = (view: SavedView) => {
     if (seedKey) handledInitialView.current = seedKey;
@@ -350,7 +352,7 @@ export function ToolbarSavedViews({
         aria-label="Views"
       >
         {combined.map((view, index) => {
-          const apply = () => applyView(active?.id === view.id && index > 0 ? combined[0] : view);
+          const apply = () => applyView(view);
           const chip = (
             <button
               data-shortcut-view={keyboardEnabled && index < 9 ? index + 1 : undefined}
