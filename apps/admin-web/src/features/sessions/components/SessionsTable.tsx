@@ -61,6 +61,7 @@ const SESSION_TYPES = ["INTERVIEW", ...Supabase.Constants.public.Enums.session_t
 type SessionsTableProps = {
   renderMode?: "table" | "calendar";
   toolbarView?: ToolbarView;
+  applySavedViewLayout?: boolean;
   initialCalendarDate?: string;
   initialCalendarMode?: "day" | "week";
   studentId?: string;
@@ -125,6 +126,7 @@ type SessionsTableProps = {
 export function SessionsTable({
   renderMode = "table",
   toolbarView,
+  applySavedViewLayout = Boolean(toolbarView?.onPresetApply),
   initialCalendarDate,
   initialCalendarMode,
   studentId,
@@ -661,7 +663,7 @@ export function SessionsTable({
             dateFilterTimezone={dateFilterTimezone}
             dateFilterTimezonesByLayout={{ table: tableTimezone, calendar: timezone }}
             displayedViewLayout={renderMode}
-            keepViewLayout={!toolbarView?.onPresetApply}
+            keepViewLayout={!applySavedViewLayout}
             state={state}
             view={toolbarView}
             onSearchChange={setSearch}

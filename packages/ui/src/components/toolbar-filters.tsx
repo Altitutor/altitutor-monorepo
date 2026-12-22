@@ -203,6 +203,9 @@ function FilterValueEditor({
             const next = { ...filters };
             const operator = String(filters[`${definition.key}__operator`]?.[0] ?? "between");
             delete next[`${definition.key}__anchor`];
+            const bounds = dateFilterBounds(operator, "2000-01-01");
+            if (!bounds.from) delete next[definition.fromKey!];
+            if (!bounds.to) delete next[definition.toKey!];
             next[relativeKey] = [{ token, fromKey: definition.fromKey, toKey: definition.toKey, operator }];
             onChange(resolveQuickFilterPlaceholders(next, undefined, props.dateFilterTimezone));
           }}
@@ -375,6 +378,9 @@ function changeDateOperator(
   const relativeKey = `${definition.key}__relative`;
   const token = getRelativeDateToken(filters[relativeKey]?.[0]);
   if (token) {
+    const bounds = dateFilterBounds(operator, "2000-01-01");
+    if (!bounds.from) delete next[definition.fromKey!];
+    if (!bounds.to) delete next[definition.toKey!];
     next[relativeKey] = [{ token, fromKey: definition.fromKey, toKey: definition.toKey, operator }];
     return resolveQuickFilterPlaceholders(next, undefined, timezone);
   }
