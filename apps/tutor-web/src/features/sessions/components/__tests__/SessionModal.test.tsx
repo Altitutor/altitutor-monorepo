@@ -8,6 +8,7 @@ import type { FlattenedSessionDetail } from '../../utils/session-helpers';
 (globalThis as typeof globalThis & { React: typeof React }).React = React;
 
 const mockUseSessionModalData = jest.fn();
+const mockOnNoteAdded = jest.fn<void, [() => void]>();
 
 jest.mock('../../hooks/useSessionModalData', () => ({
   useSessionModalData: (...args: unknown[]) => mockUseSessionModalData(...args),
@@ -29,7 +30,10 @@ jest.mock('../../hooks/useSessionNotes', () => ({
 }));
 
 jest.mock('../SessionNotes', () => ({
-  SessionNotes: () => null,
+  SessionNotes: ({ onNoteAdded }: { onNoteAdded: () => void }) => {
+    mockOnNoteAdded(onNoteAdded);
+    return null;
+  },
 }));
 
 jest.mock('../SessionLessonPlanEditor', () => ({
@@ -164,6 +168,7 @@ describe('Session detail failure recovery', () => {
       ).useSessionModalData,
     );
     jest.mocked(sessionsApi.getSessionWithDetails).mockReset();
+    mockOnNoteAdded.mockClear();
   });
 
   afterEach(() => {
@@ -217,5 +222,41 @@ describe('Session detail failure recovery', () => {
     expect(screen.getByText('Session Information')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(sessionsApi.getSessionWithDetails).toHaveBeenNthCalledWith(2, 'session-2');
+  });
+
+  it('runs each post-log refresh once and ignores it after switching sessions', async () => {
+    let resolvePreviousRefresh: () => void = () => {
+      throw new Error('Previous detail refresh was never started');
+    };
+    jest.mocked(sessionsApi.getSessionWithDetails)
+      .mockResolvedValueOnce(detailRow)
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        resolvePreviousRefresh = () => resolve(detailRow);
+      }))
+      .mockResolvedValueOnce({
+        ...detailRow,
+        session_id: 'session-2',
+        parents: [{ id: 'p2', first_name: 'Morgan', last_name: 'Parent' }],
+      })
+      .mockImplementation(() => new Promise(() => {}));
+
+    const onClose = jest.fn();
+    const { rerender } = render(<SessionModal isOpen sessionId="session-1" onClose={onClose} refreshTrigger={0} />);
+    expect(await screen.findByText('Pat Parent')).toBeInTheDocument();
+    const previousNoteRefresh = mockOnNoteAdded.mock.lastCall?.[0];
+    if (!previousNoteRefresh) throw new Error('Previous note refresh was not registered');
+    rerender(<SessionModal isOpen sessionId="session-1" onClose={onClose} refreshTrigger={1} />);
+    expect(sessionsApi.getSessionWithDetails).toHaveBeenNthCalledWith(2, 'session-1');
+
+    rerender(<SessionModal isOpen sessionId="session-2" onClose={onClose} refreshTrigger={1} />);
+    expect(await screen.findByText('Morgan Parent')).toBeInTheDocument();
+    await act(async () => {
+      resolvePreviousRefresh();
+      previousNoteRefresh();
+    });
+
+    expect(screen.getByText('Morgan Parent')).toBeInTheDocument();
+    expect(screen.queryByText('Pat Parent')).not.toBeInTheDocument();
+    expect(sessionsApi.getSessionWithDetails).toHaveBeenCalledTimes(3);
   });
 });

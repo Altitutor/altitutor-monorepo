@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
 import { schedulingDateKey } from "@altitutor/shared";
@@ -53,8 +53,13 @@ export function TutorDashboardHome({ firstName, staffId }: TutorDashboardHomePro
 
   const handleCloseSessionModal = () => {
     setIsSessionModalOpen(false);
-    setTimeout(() => setSelectedSessionId(null), 300);
   };
+
+  useEffect(() => {
+    if (isSessionModalOpen || !selectedSessionId) return;
+    const timer = setTimeout(() => setSelectedSessionId(null), 300);
+    return () => clearTimeout(timer);
+  }, [isSessionModalOpen, selectedSessionId]);
 
   const today = useMemo(() => new Date(), []);
   const { timezone } = useCalendarTimezones();

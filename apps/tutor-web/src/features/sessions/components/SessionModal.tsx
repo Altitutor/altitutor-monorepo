@@ -3,7 +3,7 @@
 import { CalendarEventTimes, useCalendarTimezones } from '@altitutor/ui';
 
 import { SessionLessonPlanEditor } from './SessionLessonPlanEditor';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { useSharedLessonDocuments } from '../hooks/useSharedLessonDocuments';
 import {
   Sheet,
@@ -103,12 +103,15 @@ export function SessionModal({
     session, tutorLog, allTopics, studentsData, staffData, parentsData, subject,
     isLoading, hasDetailLoadError, retryLoad, refresh,
   } = useSessionModalData({ isOpen, sessionId });
+  const previousRefreshTrigger = useRef(refreshTrigger);
 
   useEffect(() => {
-    if (refreshTrigger != null && refreshTrigger > 0 && sessionId) {
-      refresh();
+    const changed = previousRefreshTrigger.current !== refreshTrigger;
+    previousRefreshTrigger.current = refreshTrigger;
+    if (changed && refreshTrigger != null && refreshTrigger > 0 && isOpen && sessionId) {
+      void refresh();
     }
-  }, [refreshTrigger, sessionId, refresh]);
+  }, [isOpen, refreshTrigger, sessionId, refresh]);
 
   if (isLoading || !session) {
     const showDetailLoadError = !isLoading && hasDetailLoadError;

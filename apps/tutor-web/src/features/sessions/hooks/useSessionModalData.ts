@@ -99,35 +99,45 @@ export function useSessionModalData({ isOpen, sessionId }: UseSessionModalDataPr
   const [isLoading, setIsLoading] = useState(false);
   const [failedSessionId, setFailedSessionId] = useState<string | null>(null);
   const [allTopics, setAllTopics] = useState<Tables<'topics'>[]>([]);
-  const loadVersion = useRef({ latest: 0 });
+  const versions = useRef<{ load: number; detail: number; sessionId: string | null }>({
+    load: 0,
+    detail: 0,
+    sessionId: null,
+  });
 
-  const load = useCallback(async () => {
-    if (!isOpen || !sessionId) return;
-    const version = ++loadVersion.current.latest;
-    const isCurrentLoad = () => version === loadVersion.current.latest;
-    setIsLoading(true);
-    setFailedSessionId(null);
-    let detailReadCompleted = false;
+  const fetchDetails = useCallback(async (id: string) => {
+    const version = ++versions.current.detail;
     try {
-      const result = await sessionsApi.getSessionWithDetails(sessionId);
-      if (!isCurrentLoad()) return;
-      detailReadCompleted = true;
-      // Transform result to match FlattenedSessionDetail type
-      if (result && result.session_id) {
-        const students = parseSessionStudentsFromJson(result.students);
-        const staff = parseSessionStaffFromJson(result.staff);
-        const parents = parseSessionParentList(result.parents);
-
-        setData({
+      const result = await sessionsApi.getSessionWithDetails(id);
+      if (version === versions.current.detail) {
+        setData(result?.session_id ? {
           ...result,
           session_id: result.session_id,
-          students,
-          staff,
-          parents,
-        } as FlattenedSessionDetail);
-      } else {
-        setData(null);
+          students: parseSessionStudentsFromJson(result.students),
+          staff: parseSessionStaffFromJson(result.staff),
+          parents: parseSessionParentList(result.parents),
+        } as FlattenedSessionDetail : null);
+        setFailedSessionId(null);
       }
+      return result;
+    } catch (error) {
+      if (version === versions.current.detail) {
+        setData((current) => current?.session_id === id ? current : null);
+        setFailedSessionId(id);
+      }
+      throw error;
+    }
+  }, []);
+
+  const load = useCallback(async () => {
+    if (!sessionId || versions.current.sessionId !== sessionId) return;
+    const version = ++versions.current.load;
+    const isCurrentLoad = () => version === versions.current.load;
+    setIsLoading(true);
+    setFailedSessionId(null);
+    try {
+      const result = await fetchDetails(sessionId);
+      if (!isCurrentLoad()) return;
 
       // Fetch tutor log for this session
       const logResult = await sessionsApi.getTutorLogBySessionId(sessionId);
@@ -303,23 +313,21 @@ export function useSessionModalData({ isOpen, sessionId }: UseSessionModalDataPr
         }
       }
     } catch (error) {
-      if (!isCurrentLoad()) return;
-      if (!detailReadCompleted) {
-        setData((current) => current?.session_id === sessionId ? current : null);
-        setFailedSessionId(sessionId);
-      }
-      console.error('Failed to load session:', error);
+      if (isCurrentLoad()) console.error('Failed to load session:', error);
     } finally {
       if (isCurrentLoad()) setIsLoading(false);
     }
-  }, [isOpen, sessionId]);
+  }, [fetchDetails, sessionId]);
 
   useEffect(() => {
     if (isOpen && sessionId) {
-      const versions = loadVersion.current;
+      const activeVersions = versions.current;
+      activeVersions.sessionId = sessionId;
       void load();
       return () => {
-        versions.latest++;
+        activeVersions.sessionId = null;
+        activeVersions.load++;
+        activeVersions.detail++;
       };
     } else if (!isOpen) {
       // Delay state reset to allow exit animation to complete
@@ -333,30 +341,14 @@ export function useSessionModalData({ isOpen, sessionId }: UseSessionModalDataPr
     }
   }, [isOpen, sessionId, load]);
 
-  const refresh = async () => {
-    if (!sessionId) return;
+  const refresh = useCallback(async () => {
+    if (!sessionId || versions.current.sessionId !== sessionId) return;
     try {
-      const result = await sessionsApi.getSessionWithDetails(sessionId);
-      // Transform result to match FlattenedSessionDetail type
-      if (result && result.session_id) {
-        const students = parseSessionStudentsFromJson(result.students);
-        const staff = parseSessionStaffFromJson(result.staff);
-        const parents = parseSessionParentList(result.parents);
-
-        setData({
-          ...result,
-          session_id: result.session_id,
-          students,
-          staff,
-          parents,
-        } as FlattenedSessionDetail);
-      } else {
-        setData(null);
-      }
+      await fetchDetails(sessionId);
     } catch (error) {
       console.error('Failed to refresh session:', error);
     }
-  };
+  }, [fetchDetails, sessionId]);
 
   // Process session data
   const session = data;
@@ -487,7 +479,7 @@ export function useSessionModalData({ isOpen, sessionId }: UseSessionModalDataPr
     staffData,
     parentsData,
     subject,
-    isLoading,
+    isLoading: sessionId !== null && isLoading,
     hasDetailLoadError: failedSessionId !== null && failedSessionId === sessionId,
     retryLoad: load,
     refresh,
