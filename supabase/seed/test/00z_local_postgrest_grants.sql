@@ -13,7 +13,10 @@ REVOKE ALL ON public.vinternal_student_billing_customers, public.vinternal_strip
 -- The blanket hosted-role emulation above runs after migrations during a local
 -- reset. Re-apply intentional relation-level denials that production receives
 -- from its later migration ordering.
-REVOKE ALL ON TABLE public.public_link_revocations
+REVOKE ALL ON TABLE public.public_link_revocations,
+  public.ucat_online_cast_configuration, public.ucat_online_cast_state
+  FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.ucat_online_cast_enabled()
   FROM PUBLIC, anon, authenticated, service_role;
 
 -- Cached quick replies are private to the server, even after fixture-wide grants.

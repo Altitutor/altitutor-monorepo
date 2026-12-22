@@ -171,7 +171,7 @@ SELECT is((SELECT ARRAY[(category->>'correctScore')::numeric, (category->>'maxSc
   WHERE category->>'categoryName' = 'Most/Least Appropriate'), ARRAY[0.75,1]::numeric[],
   'DEV-598 and DEV-466: session-only category progress excludes unrelated self-study work');
 RESET ROLE;
-UPDATE public.student_practice_sessions SET discarded_at = now() WHERE id = 'c4660000-0000-4000-8000-000000000004';
+UPDATE public.student_practice_sessions SET completed_at = NULL, discarded_at = now() WHERE id = 'c4660000-0000-4000-8000-000000000004';
 SET LOCAL ROLE authenticated;
 SELECT is(public.get_student_ucat_section_progress_summary(4), NULL::jsonb,
   'DEV-598: a discarded live attempt does not grant session-only section access');

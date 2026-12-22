@@ -1,7 +1,9 @@
 BEGIN;
-SELECT plan(11);
+SELECT plan(13);
 
-SELECT ok(NOT has_table_privilege('service_role', 'public.ucat_online_cast_configuration', 'INSERT,UPDATE,DELETE') AND NOT has_table_privilege('service_role', 'public.ucat_online_cast_state', 'SELECT,INSERT,UPDATE,DELETE'), 'DEV-598: service clients cannot switch or bypass the online cast gate through direct table access');
+SELECT ok(NOT has_table_privilege('service_role', 'public.ucat_online_cast_configuration', 'SELECT,INSERT,UPDATE,DELETE') AND NOT has_table_privilege('service_role', 'public.ucat_online_cast_state', 'SELECT,INSERT,UPDATE,DELETE'), 'DEV-598: service clients cannot switch or bypass the online cast gate through direct table access');
+SELECT ok(NOT has_table_privilege('authenticated', 'public.ucat_online_cast_configuration', 'SELECT,INSERT,UPDATE,DELETE') AND NOT has_table_privilege('authenticated', 'public.ucat_online_cast_state', 'SELECT,INSERT,UPDATE,DELETE'), 'DEV-598: authenticated clients cannot directly access cast configuration or state');
+SELECT ok(NOT has_function_privilege('service_role', 'public.ucat_online_cast_enabled()', 'EXECUTE'), 'DEV-598: service clients cannot call the internal gate reader');
 UPDATE public.ucat_online_cast_configuration SET enabled = false WHERE singleton;
 SET LOCAL ROLE service_role;
 SELECT throws_ok($$SELECT public.ucat_online_cast_present_question(NULL,NULL,NULL,NULL)$$, '42501', 'Online cast unavailable', 'DEV-598: disabled gate denies direct question selection');

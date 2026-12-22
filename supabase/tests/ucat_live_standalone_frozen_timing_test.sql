@@ -15,7 +15,7 @@ SELECT public.ucat_live_student_finish_set('10000000-0000-0000-0000-000000000001
 SELECT public.ucat_live_student_record_score('10000000-0000-0000-0000-000000000001','50000000-0000-0000-0000-000000000005',(SELECT active_block_id FROM public.ucat_live_sessions WHERE session_id='50000000-0000-0000-0000-000000000005'),0,(SELECT jsonb_array_length(marking_snapshot) FROM public.ucat_live_student_set_attempts WHERE id=((SELECT attempt->>'id' FROM live_fixture)::uuid)),(SELECT jsonb_object_agg(item->>'question_id',0) FROM public.ucat_live_student_set_attempts attempt CROSS JOIN LATERAL jsonb_array_elements(attempt.marking_snapshot) item WHERE attempt.id=((SELECT live_fixture.attempt->>'id' FROM live_fixture)::uuid)),NULL,NULL);
 SELECT is((SELECT set_time_limit_seconds FROM public.student_question_set_attempts WHERE id=((SELECT attempt->>'id' FROM live_fixture)::uuid)),600,'DEV-598: Progress preserves the ten-minute live attempt after a catalog timing change');
 SELECT set_config('request.jwt.claims','{"sub":"10000000-0000-0000-0000-000000000001","role":"authenticated"}',true);
-SELECT is((SELECT set_time_limit_seconds FROM public.vstudent_ucat_live_set_reviews WHERE id=((SELECT attempt->>'id' FROM live_fixture)::uuid)),600,'DEV-598: review preserves the ten-minute live attempt after a catalog timing change');
+SELECT is((SELECT set_time_limit_seconds FROM public.vstudent_ucat_live_set_reviews WHERE id=((SELECT attempt->>'id' FROM live_fixture)::uuid)),NULL::integer,'DEV-598: review remains unavailable before session End');
 SELECT is((SELECT set_time_limit_at_exam_speed_seconds FROM public.student_question_set_attempts WHERE id=((SELECT attempt->>'id' FROM live_fixture)::uuid)),(SELECT seconds::numeric FROM frozen_reference),'DEV-598: publication retains its start-time exam reference');
 SELECT is((SELECT effective_timing_mode::text FROM public.student_question_set_attempts WHERE id=((SELECT attempt->>'id' FROM live_fixture)::uuid)),'fixed','DEV-598: publication retains the fixed timing mode');
 SELECT public.ucat_live_student_join('10000000-0000-0000-0000-000000000002','50000000-0000-0000-0000-000000000005');
@@ -43,5 +43,7 @@ SELECT public.ucat_live_student_record_score('10000000-0000-0000-0000-0000000000
 SELECT is((SELECT set_time_limit_seconds FROM public.student_question_set_attempts WHERE id=((SELECT attempt->>'id' FROM untimed_fixture)::uuid)),NULL::integer,'DEV-598: an untimed live set stays without a limit after the catalog becomes timed');
 SELECT is((SELECT effective_timing_mode::text FROM public.student_question_set_attempts WHERE id=((SELECT attempt->>'id' FROM untimed_fixture)::uuid)),'untimed','DEV-598: an untimed live set retains its mode after the catalog becomes timed');
 SELECT is((SELECT was_timed FROM public.student_question_set_attempts WHERE id=((SELECT attempt->>'id' FROM untimed_fixture)::uuid)),false,'DEV-598: an untimed live set is not marked timed after the catalog changes');
+UPDATE public.ucat_live_sessions SET ended_at = now() WHERE session_id='50000000-0000-0000-0000-000000000005';
+SELECT is((SELECT set_time_limit_seconds FROM public.vstudent_ucat_live_set_reviews WHERE id=((SELECT attempt->>'id' FROM live_fixture)::uuid)),600,'DEV-598: ended review preserves the ten-minute live attempt after a catalog timing change');
 SELECT * FROM finish();
 ROLLBACK;
