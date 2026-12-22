@@ -22,12 +22,11 @@ describe("useLeaveGuard", () => {
     jest.useRealTimers();
   });
 
-  it("discards an active run after the student confirms exit", async () => {
-    jest.spyOn(window, "confirm").mockReturnValue(true);
+  it("discards an active run when the exit is already confirmed", async () => {
     const { result } = renderHook(() => useLeaveGuard(true, "attempt-1"));
 
     await act(async () => {
-      await expect(result.current.confirmDiscard()).resolves.toBe(true);
+      await expect(result.current.discardActiveAttempt()).resolves.toBe(true);
     });
 
     expect(mockDiscardAttempt).toHaveBeenCalledWith("attempt-1", {

@@ -403,6 +403,7 @@ export function SkillTrainerPlayPage({
   const [actionInFlight, setActionInFlight] = useState(false);
   const [optimisticAdvanced, setOptimisticAdvanced] = useState(false);
   const actionInFlightRef = useRef(false);
+  const exitInFlightRef = useRef(false);
   const expiryWaitTimeoutRef = useRef<number | null>(null);
   const initialStartPromiseRef =
     useRef<Promise<SkillTrainerAttemptState> | null>(null);
@@ -424,7 +425,10 @@ export function SkillTrainerPlayPage({
   );
   const localMode = initialState != null;
   const inProgress = Boolean(state && !state.isCompleted && !embedded);
-  const { confirmDiscard } = useLeaveGuard(inProgress, state?.attempt.id);
+  const { discardActiveAttempt } = useLeaveGuard(
+    inProgress,
+    state?.attempt.id,
+  );
 
   const applyState = useCallback((next: SkillTrainerAttemptState | null) => {
     if (next && attemptUnavailableRef.current) return;
@@ -839,9 +843,11 @@ export function SkillTrainerPlayPage({
   }, []);
 
   const handleExit = useCallback(async () => {
+    if (exitInFlightRef.current) return;
+    exitInFlightRef.current = true;
     setActionError(null);
     try {
-      if (await confirmDiscard()) {
+      if (await discardActiveAttempt()) {
         // Navigation may be delayed or the page retained; stop using the discarded run now.
         attemptUnavailableRef.current = true;
         applyState(null);
@@ -855,8 +861,10 @@ export function SkillTrainerPlayPage({
       setActionError(
         error instanceof Error ? error.message : "Failed to discard attempt",
       );
+    } finally {
+      exitInFlightRef.current = false;
     }
-  }, [applyState, confirmDiscard, router, slug]);
+  }, [applyState, discardActiveAttempt, router, slug]);
 
   if (loading) {
     return (
@@ -941,7 +949,7 @@ export function SkillTrainerPlayPage({
             streak={streak}
             streakEnabled={state.attempt.config_snapshot.streak_enabled}
             scoreDelta={scoreDelta}
-            onExit={embedded ? undefined : () => void handleExit()}
+            onConfirmExit={embedded ? undefined : () => void handleExit()}
           />
         </div>
 
