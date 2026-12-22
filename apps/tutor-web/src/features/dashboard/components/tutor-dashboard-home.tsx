@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
 import { schedulingDateKey } from "@altitutor/shared";
@@ -11,6 +11,7 @@ import {
   useTutorSessionsInRange,
 } from '@/features/sessions/hooks/useSessionsQuery';
 import { SessionModal } from '@/features/sessions/components/SessionModal';
+import { useSessionModalSelection } from '@/features/sessions/hooks/useSessionModalSelection';
 import { LogSessionModal, UnloggedSessionsTableSection } from '@/features/tutor-logs/components';
 import { TutorPageContainer } from '@/shared/components/layouts';
 import { tutorBtnOutline, tutorCardCn } from '@/shared/lib/tutor-visual';
@@ -29,8 +30,12 @@ export function TutorDashboardHome({ firstName, staffId }: TutorDashboardHomePro
     undefined,
   );
   const [logSessionCompletedCount, setLogSessionCompletedCount] = useState(0);
-  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
-  const [isSessionModalOpen, setIsSessionModalOpen] = useState(false);
+  const {
+    sessionId: selectedSessionId,
+    isOpen: isSessionModalOpen,
+    open: handleOpenSession,
+    close: handleCloseSessionModal,
+  } = useSessionModalSelection();
 
   const handleOpenLogSession = (preselectedSessionId?: string) => {
     setLogSessionPreselectedId(preselectedSessionId);
@@ -45,21 +50,6 @@ export function TutorDashboardHome({ firstName, staffId }: TutorDashboardHomePro
       setLogSessionCompletedCount((count) => count + 1);
     }
   };
-
-  const handleOpenSession = (sessionId: string) => {
-    setSelectedSessionId(sessionId);
-    setIsSessionModalOpen(true);
-  };
-
-  const handleCloseSessionModal = () => {
-    setIsSessionModalOpen(false);
-  };
-
-  useEffect(() => {
-    if (isSessionModalOpen || !selectedSessionId) return;
-    const timer = setTimeout(() => setSelectedSessionId(null), 300);
-    return () => clearTimeout(timer);
-  }, [isSessionModalOpen, selectedSessionId]);
 
   const today = useMemo(() => new Date(), []);
   const { timezone } = useCalendarTimezones();

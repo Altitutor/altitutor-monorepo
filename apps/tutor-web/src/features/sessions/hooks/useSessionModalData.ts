@@ -99,10 +99,12 @@ export function useSessionModalData({ isOpen, sessionId }: UseSessionModalDataPr
   const [isLoading, setIsLoading] = useState(false);
   const [failedSessionId, setFailedSessionId] = useState<string | null>(null);
   const [allTopics, setAllTopics] = useState<Tables<'topics'>[]>([]);
-  const versions = useRef<{ load: number; detail: number; sessionId: string | null }>({
+  // The opening changes on close/reopen even if the selected session is the same.
+  const opening = useMemo(() => isOpen && sessionId ? { sessionId } : null, [isOpen, sessionId]);
+  const versions = useRef<{ load: number; detail: number; opening: typeof opening }>({
     load: 0,
     detail: 0,
-    sessionId: null,
+    opening: null,
   });
 
   const fetchDetails = useCallback(async (id: string) => {
@@ -130,7 +132,8 @@ export function useSessionModalData({ isOpen, sessionId }: UseSessionModalDataPr
   }, []);
 
   const load = useCallback(async () => {
-    if (!sessionId || versions.current.sessionId !== sessionId) return;
+    if (!opening || versions.current.opening !== opening) return;
+    const { sessionId } = opening;
     const version = ++versions.current.load;
     const isCurrentLoad = () => version === versions.current.load;
     setIsLoading(true);
@@ -317,15 +320,15 @@ export function useSessionModalData({ isOpen, sessionId }: UseSessionModalDataPr
     } finally {
       if (isCurrentLoad()) setIsLoading(false);
     }
-  }, [fetchDetails, sessionId]);
+  }, [fetchDetails, opening]);
 
   useEffect(() => {
-    if (isOpen && sessionId) {
+    if (opening) {
       const activeVersions = versions.current;
-      activeVersions.sessionId = sessionId;
+      activeVersions.opening = opening;
       void load();
       return () => {
-        activeVersions.sessionId = null;
+        activeVersions.opening = null;
         activeVersions.load++;
         activeVersions.detail++;
       };
@@ -339,16 +342,16 @@ export function useSessionModalData({ isOpen, sessionId }: UseSessionModalDataPr
       }, 300); // Match Sheet animation duration
       return () => clearTimeout(timer);
     }
-  }, [isOpen, sessionId, load]);
+  }, [isOpen, opening, load]);
 
   const refresh = useCallback(async () => {
-    if (!sessionId || versions.current.sessionId !== sessionId) return;
+    if (!opening || versions.current.opening !== opening) return;
     try {
-      await fetchDetails(sessionId);
+      await fetchDetails(opening.sessionId);
     } catch (error) {
       console.error('Failed to refresh session:', error);
     }
-  }, [fetchDetails, sessionId]);
+  }, [fetchDetails, opening]);
 
   // Process session data
   const session = data;

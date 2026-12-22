@@ -259,4 +259,28 @@ describe('Session detail failure recovery', () => {
     expect(screen.queryByText('Pat Parent')).not.toBeInTheDocument();
     expect(sessionsApi.getSessionWithDetails).toHaveBeenCalledTimes(3);
   });
+
+  it('ignores a late note completion after reopening the same session', async () => {
+    jest.mocked(sessionsApi.getSessionWithDetails)
+      .mockResolvedValueOnce(detailRow)
+      .mockResolvedValueOnce({
+        ...detailRow,
+        parents: [{ id: 'p2', first_name: 'Morgan', last_name: 'Parent' }],
+      })
+      .mockResolvedValue(detailRow);
+
+    const onClose = jest.fn();
+    const { rerender } = render(<SessionModal isOpen sessionId="session-1" onClose={onClose} />);
+    expect(await screen.findByText('Pat Parent')).toBeInTheDocument();
+    const previousNoteRefresh = mockOnNoteAdded.mock.lastCall?.[0];
+    if (!previousNoteRefresh) throw new Error('Previous note refresh was not registered');
+
+    rerender(<SessionModal isOpen={false} sessionId="session-1" onClose={onClose} />);
+    rerender(<SessionModal isOpen sessionId="session-1" onClose={onClose} />);
+    expect(await screen.findByText('Morgan Parent')).toBeInTheDocument();
+    await act(async () => previousNoteRefresh());
+
+    expect(screen.getByText('Morgan Parent')).toBeInTheDocument();
+    expect(sessionsApi.getSessionWithDetails).toHaveBeenCalledTimes(2);
+  });
 });
