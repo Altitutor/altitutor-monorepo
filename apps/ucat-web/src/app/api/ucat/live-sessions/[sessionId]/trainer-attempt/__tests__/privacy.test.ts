@@ -45,6 +45,33 @@ it('DEV-598 grades a live answer server-side and returns feedback without the ne
   expect(mockRpc).toHaveBeenCalledWith('ucat_live_student_trainer_save_counted', expect.objectContaining({ p_answered: true, p_state: expect.objectContaining({ currentItem: nextItem }) }))
 })
 
+it.each([
+  ['quick_syllogism', { statement: 'All nurses are trained.', answer: true }, { statement: 'All doctors are trained.', answer: false }, { type: 'syllogism_answer', answer: true }, { statement: 'All doctors are trained.' }, 10],
+  ['numpad_speed', { button_sequence: ['1', '2', '+', '3'] }, { button_sequence: ['7', '8', '+', '9'] }, { type: 'numpad_sequence', sequence: ['1', '2', '+', '3'] }, { button_sequence: ['7', '8', '+', '9'] }, 9],
+  ['calculator_maths', { expression: '12 × 5', answer: 60 }, { expression: '21 ÷ 3', answer: 7 }, { type: 'numeric_answer', answer: 60 }, { expression: '21 ÷ 3' }, 10],
+])('DEV-598 grades %s server-side and redacts the next item in standalone and embedded trainers', async (key, currentContent, nextContent, action, projectedContent, expectedScore) => {
+  const current = { id: item.id, content: currentContent }
+  const next = { id: nextItem.id, content: nextContent }
+  const selectedConfig = { ...config, trainer_key: key }
+  const selectedState = { ...state, currentItem: current, nextItem: next, attempt: { ...state.attempt, trainer_key: key, config_snapshot: selectedConfig } }
+  mockRpc.mockImplementation(async (name: string, args: { p_state?: unknown }) => {
+    if (name.endsWith('_content')) return { data: { student_id: state.attempt.student_id, trainer: { id: state.attempt.skill_trainer_id, key }, config: selectedConfig, items: [current, next] }, error: null }
+    if (name.endsWith('_start')) return { data: selectedState, error: null }
+    if (name.endsWith('_save_counted')) return { data: args.p_state, error: null }
+    throw new Error(`Unexpected RPC: ${name}`)
+  })
+  for (const embedded of [false, true]) {
+    const response = await POST(new Request(`https://localhost/api/ucat/live-sessions/${sessionId}/trainer-attempt`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ command: 'submit', blockId, ...(embedded ? { moduleBlockId } : {}), expectedVersion: 0, action }) }), { params: Promise.resolve({ sessionId }) })
+    expect(response.status).toBe(200)
+    const body = await response.json()
+    expect(body).toMatchObject({ feedback: 'correct', attempt: { score: expectedScore, version: 1 }, currentItem: { id: next.id }, nextItem: null })
+    expect(body.currentItem.content).toEqual(projectedContent)
+    expect(body.attempt).not.toHaveProperty('item_queue_snapshot')
+    expect(response.headers.get('cache-control')).toBe('private, no-store')
+    expect(mockRpc).toHaveBeenLastCalledWith(embedded ? 'ucat_live_student_module_trainer_save_counted' : 'ucat_live_student_trainer_save_counted', expect.objectContaining({ p_answered: true, ...(embedded ? { p_module_block_id: moduleBlockId } : {}) }))
+  }
+})
+
 it('DEV-598 returns incorrect feedback even when the configured penalty is zero', async () => {
   const zeroPenaltyState = { ...state, attempt: { ...state.attempt, config_snapshot: { ...config, points_wrong: 0 } } }
   mockRpc.mockImplementation(async (name: string, args: { p_state?: unknown }) => {
