@@ -159,3 +159,23 @@ it("shows meeting participants on the calendar card like a class", () => {
   expect(within(card).getByText(/Jo Chan|JC/)).toBeVisible();
   client.clear();
 });
+
+it("shows a subject's long title when it fits and its short title when it does not", () => {
+  const client = new QueryClient();
+  const width = jest.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(200);
+  const textWidth = jest.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(150);
+  const subject = { id: 'math', name: 'Mathematical Methods', long_name: 'SACE 12 Mathematical Methods', short_name: '12MATH' } as Tables<'subjects'>;
+  const view = (id: string) => <QueryClientProvider client={client}><SessionsCalendarView initialDate="2026-11-03" source={{
+    sessions: [{ id, type: 'CLASS', subject_id: 'math', start_at: '2026-11-03T00:00:00Z', end_at: '2026-11-03T01:00:00Z' } as Tables<'sessions'>],
+    classesById: {}, subjectsById: { math: subject }, sessionStudents: {}, sessionStaff: {}, tutorLogs: {},
+  }} /></QueryClientProvider>;
+  const { unmount } = render(view('wide'));
+  expect(screen.getByTitle('SACE 12 Mathematical Methods').lastChild).toHaveTextContent('SACE 12 Mathematical Methods');
+  unmount();
+  textWidth.mockReturnValue(250);
+  render(view('narrow'));
+  expect(screen.getByTitle('SACE 12 Mathematical Methods').lastChild).toHaveTextContent('12MATH');
+  width.mockRestore();
+  textWidth.mockRestore();
+  client.clear();
+});

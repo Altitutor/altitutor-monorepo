@@ -6,7 +6,7 @@ import { EntityActionChip } from '@/shared/components/EntityActionChip';
 import { openEntityReference } from '@/shared/utils/entityReference';
 
 import { CalendarDetailsTooltip, type CalendarStudent, type CalendarStaff } from '@/shared/components/CalendarDetailsTooltip';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { format } from 'date-fns';
 import { MoreHorizontal, Users } from 'lucide-react';
 import { EntityReferencePreview } from '@/features/entity-references/components/EntityReferenceHovers';
@@ -22,6 +22,28 @@ function getInitials(firstName: string, lastName: string): string {
   const first = firstName?.[0] || '';
   const last = lastName?.[0] || '';
   return `${first}${last}`.toUpperCase();
+}
+
+function CalendarSubjectTitle({ longName, shortName }: { longName: string; shortName?: string }) {
+  const containerRef = useRef<HTMLSpanElement>(null);
+  const measureRef = useRef<HTMLSpanElement>(null);
+  const [useShortName, setUseShortName] = useState(false);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    const measure = measureRef.current;
+    if (!container || !measure) return;
+    const update = () => setUseShortName(Boolean(shortName && container.clientWidth > 0 && measure.scrollWidth > container.clientWidth));
+    const observer = new ResizeObserver(update);
+    observer.observe(container);
+    update();
+    return () => observer.disconnect();
+  }, [longName, shortName]);
+
+  return <span ref={containerRef} className="relative min-w-0 flex-1 truncate text-xs font-semibold" title={longName}>
+    <span ref={measureRef} aria-hidden className="pointer-events-none invisible absolute whitespace-nowrap">{longName}</span>
+    {useShortName ? shortName : longName}
+  </span>;
 }
 
 
@@ -136,7 +158,9 @@ export function SessionsCard({
   // Determine if we should use compact mode overall
   const shouldUseCompact = forceCompact || !iconVisible;
   
-  const subjectDisplay = title ?? (subject?.name?.trim() || subject?.long_name?.trim() || subject?.short_name?.trim() || formatSessionType(session.type));
+  const subjectDisplay = title ?? (isCalendarView
+    ? subject?.long_name?.trim() || subject?.name?.trim() || subject?.short_name?.trim() || formatSessionType(session.type)
+    : subject?.name?.trim() || subject?.long_name?.trim() || subject?.short_name?.trim() || formatSessionType(session.type));
   const persistedSession = /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(session.id);
   const referenceDrag = !isSelecting && persistedSession
     ? { type: "session", id: session.id, label: title || session.short_name || session.long_name || subjectDisplay }
@@ -204,7 +228,9 @@ export function SessionsCard({
           <div className="flex items-start justify-between gap-2">
             <div className="flex-1 min-w-0 overflow-hidden">
               <div className="flex items-center gap-2 min-w-0">
-                {shouldUseCompact || isCalendarView ? (
+                {isCalendarView ? (
+                  <CalendarSubjectTitle longName={subjectDisplay} shortName={!title ? subject?.short_name?.trim() : undefined} />
+                ) : shouldUseCompact ? (
                   <span className={cn('font-semibold truncate', 'text-xs')}>
                     {subjectDisplay}
                   </span>
