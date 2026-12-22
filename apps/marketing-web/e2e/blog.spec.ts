@@ -151,7 +151,7 @@ test("published SACE guide is discoverable and links students to help @compat", 
 test("SACE conversion pages link to the original PDFs hosted on Altitutor @compat", async ({
   page,
   request,
-}) => {
+}, testInfo) => {
   await page.goto("/blog/");
   const heading = page.getByRole("heading", {
     name: "Conversion tables",
@@ -184,7 +184,13 @@ test("SACE conversion pages link to the original PDFs hosted on Altitutor @compa
       exact: true,
     }),
   ).toHaveAttribute("href", "/blog/sace-results-and-atar/");
-  await page.getByRole("link", { name: "2012", exact: true }).click();
+  const previousTable = page.getByRole("link", { name: "2012", exact: true });
+  await previousTable.evaluate((link) =>
+    link.scrollIntoView({ behavior: "instant", block: "center" }),
+  );
+  if (testInfo.project.use.hasTouch) await previousTable.tap();
+  else await previousTable.click();
+  await expect(page).toHaveURL(/\/blog\/2012-sace-aggregate-to-atar-table\/$/);
   await expect(page.locator("article")).toContainText("75.00 out of 80");
   expect(
     (await request.get("/blog/2024-sace-aggregate-to-atar-table/")).status(),

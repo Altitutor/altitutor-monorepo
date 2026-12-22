@@ -1,19 +1,25 @@
 import { expect, test, type Locator } from "@playwright/test";
 
 async function expectContained(screen: Locator) {
-  const canvas = screen.locator(":scope > div > div");
-  await expect(canvas).toBeVisible();
-  const frame = await screen.boundingBox();
-  const bounds = await canvas.boundingBox();
+  const canvasSelector = ":scope > div > div";
+  await expect(screen.locator(canvasSelector)).toBeVisible();
 
-  expect(frame).not.toBeNull();
-  expect(bounds).not.toBeNull();
-  if (!frame || !bounds) return;
+  await expect.poll(
+    () => screen.evaluate((frame, selector) => {
+      const canvas = frame.querySelector(selector);
+      if (!canvas) return Number.POSITIVE_INFINITY;
 
-  expect(bounds.x).toBeGreaterThanOrEqual(frame.x - 1);
-  expect(bounds.y).toBeGreaterThanOrEqual(frame.y - 1);
-  expect(bounds.x + bounds.width).toBeLessThanOrEqual(frame.x + frame.width + 1);
-  expect(bounds.y + bounds.height).toBeLessThanOrEqual(frame.y + frame.height + 1);
+      const outer = frame.getBoundingClientRect();
+      const inner = canvas.getBoundingClientRect();
+      return Math.max(
+        outer.left - inner.left,
+        outer.top - inner.top,
+        inner.right - outer.right,
+        inner.bottom - outer.bottom,
+      );
+    }, canvasSelector),
+    { message: "The demo canvas fits within its frame" },
+  ).toBeLessThanOrEqual(1);
 }
 
 test("the Online Courses and Resources demos fit a phone viewport", async ({ page }) => {
