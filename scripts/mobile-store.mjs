@@ -286,15 +286,17 @@ export function googleStore(call, app) {
         const internal = tracks.filter((track) => ['internal', 'qa'].includes(track.track)).flatMap((track) => track.releases ?? []);
         const candidate = internal.find((release) => release.status === 'completed' && release.versionCodes?.includes(build.number));
         if (!candidate) throw new Error('Play internal testing does not contain the exact build');
-        const staged = production.some((release) => release.status === 'completed');
-        if (!staged) throw new Error('First public Play release requires store setup');
-        await call(`${path}/tracks/production`, { method: 'PUT', body: { track: 'production', releases: [
-          ...production.filter((release) => release.status === 'completed'),
-          { name: `cd-${build.source}`, versionCodes: [build.number], status: 'inProgress', userFraction: 0.1 },
-        ] } });
+        const publishedReleases = production.filter((release) => release.status === 'completed');
+        if (!publishedReleases.length) throw new Error('First public Play release requires store setup');
+        const fullRollout = app.android === storeApps['tutor-app'].android;
+        const release = {
+          name: `cd-${build.source}`, versionCodes: [build.number], status: fullRollout ? 'completed' : 'inProgress',
+        };
+        const releases = fullRollout ? [release] : [...publishedReleases, { ...release, userFraction: 0.1 }];
+        await call(`${path}/tracks/production`, { method: 'PUT', body: { track: 'production', releases } });
         await verify();
         await commit();
-        return 'production-inProgress';
+        return `production-${release.status}`;
       });
     },
   };
