@@ -150,7 +150,7 @@ describe("representative score model", () => {
       representativeMarksAwarded: 12.5,
       representativeMarksAvailable: 47,
     });
-    expect(result.sections[0]!.currentEstimate).toBe(500);
+    expect(result.sections[0]!.currentEstimate).toBe(480);
   });
 
   it("withholds a section estimate below half an equivalent", () => {
@@ -201,17 +201,96 @@ describe("representative score model", () => {
     expect(result.sections[0]!.currentEstimate).toBeLessThan(650);
   });
 
-  it("shrinks a minimum provisional sample toward the neutral prior", () => {
+  it("reports a qualifying perfect half-section as 900 with low confidence", () => {
     const result = estimateRepresentativeScore({
       now: NOW,
-      modelVersion: "representative-score-v1",
+      modelVersion: "representative-score-v3",
       evidence: [
         evidence({ questionCount: 22, marksAwarded: 22, marksAvailable: 22 }),
       ],
     });
 
-    expect(result.sections[0]!.currentEstimate).toBeLessThan(900);
-    expect(result.sections[0]!.currentEstimate).toBeGreaterThan(700);
+    expect(result.sections[0]).toMatchObject({
+      status: "available",
+      currentEstimate: 900,
+      confidence: "low",
+    });
+  });
+
+  it("keeps section and total estimates fixed when only the clock advances", () => {
+    const evidenceRows = [
+      evidence({ evidenceSessionId: "vr", marksAwarded: 5 }),
+      evidence({
+        evidenceSessionId: "dm",
+        sectionId: "dm",
+        sectionNumber: 2,
+        marksAwarded: 5,
+        marksAvailable: 47,
+      }),
+      evidence({
+        evidenceSessionId: "qr",
+        sectionId: "qr",
+        sectionNumber: 3,
+        marksAwarded: 5,
+        marksAvailable: 36,
+      }),
+    ];
+    const first = estimateRepresentativeScore({
+      now: NOW,
+      modelVersion: "representative-score-v3",
+      evidence: evidenceRows,
+    });
+    const later = estimateRepresentativeScore({
+      now: "2026-09-25T00:00:00.000Z",
+      modelVersion: "representative-score-v3",
+      evidence: evidenceRows,
+    });
+
+    expect(first.confidence).toBe("medium");
+    expect(later.confidence).toBe("low");
+    expect(later.currentEstimate).toBe(first.currentEstimate);
+    expect(later.sections.map((section) => section.currentEstimate)).toEqual(
+      first.sections.map((section) => section.currentEstimate),
+    );
+  });
+
+  it("weights newer qualifying attempts by order within the section", () => {
+    const strong = evidence({ evidenceSessionId: "strong", marksAwarded: 40 });
+    const weak = evidence({ evidenceSessionId: "weak", marksAwarded: 10 });
+    const score = (rows: RepresentativeScoreEvidence[]) =>
+      estimateRepresentativeScore({
+        now: NOW,
+        modelVersion: "representative-score-v3",
+        evidence: rows,
+      }).sections.find((section) => section.sectionId === "vr")
+        ?.currentEstimate;
+
+    const olderWeak = { ...weak, completedAt: "2026-06-01T00:00:00.000Z" };
+    const strongLatest = score([strong, olderWeak]);
+    const weakLatest = score([
+      weak,
+      { ...strong, completedAt: olderWeak.completedAt },
+    ]);
+
+    expect(strongLatest).toBeGreaterThan(weakLatest!);
+    expect(strongLatest).toBe(
+      score([
+        strong,
+        { ...olderWeak, completedAt: "2026-08-10T00:00:00.000Z" },
+      ]),
+    );
+    expect(strongLatest).toBe(
+      score([
+        olderWeak,
+        evidence({ evidenceSessionId: "untimed", wasTimed: false }),
+        evidence({
+          evidenceSessionId: "qr",
+          sectionId: "qr",
+          sectionNumber: 3,
+        }),
+        strong,
+      ]),
+    );
   });
 
   it("counts repeated rows from one session only once", () => {

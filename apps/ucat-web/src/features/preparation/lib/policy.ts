@@ -6,7 +6,7 @@ import type {
 export const CURRENT_PREPARATION_VERSIONS: PreparationVersions = Object.freeze({
   engine: "preparation-engine-v1",
   policy: "evidence-driven-preparation-policy-v9",
-  scoreModel: "pooled-representative-evidence-score-v2",
+  scoreModel: "pooled-representative-evidence-score-v3",
   trajectoryModel: "observed-behavior-trajectory-v2",
 });
 
