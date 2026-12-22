@@ -75,7 +75,7 @@ export const notesApi = {
       .from('notes_documents')
       .select('*')
       .eq('id', noteId)
-      .single();
+      .maybeSingle();
 
     if (error) throw error;
     return data as Note | null;
