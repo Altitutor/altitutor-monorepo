@@ -12,7 +12,7 @@ import type { SkillTrainerAttemptState, SubmitActionPayload } from "@/features/s
 const id = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
 const trainerAction = z.discriminatedUnion("type", [
   z.object({ type: z.literal("place_word"), keyword_id: z.string(), character_index: z.number().int().min(-1) }).strict(),
-  z.object({ type: z.literal("click_passage"), character_index: z.number().int().nonnegative() }).strict(),
+  z.object({ type: z.literal("click_passage"), character_index: z.number().int().min(-1) }).strict(),
   z.object({ type: z.literal("skip_concept") }).strict(),
   z.object({ type: z.literal("syllogism_answer"), answer: z.boolean() }).strict(),
   z.object({ type: z.literal("numeric_answer"), answer: z.number().finite() }).strict(),
@@ -70,9 +70,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ ses
     const plain = extractSkillTrainerPlainText(parsed.data.passage);
     if (parsed.data.occurrences.some((range) => range.start >= range.end || range.end > plain.length)) return NextResponse.json({ error: "Trainer item unavailable" }, { status: 422 });
     const index = action.character_index;
-    const token = findFindWordClickableTokens(plain).find((candidate) => candidate.start === index);
-    if (!token) return NextResponse.json({ error: "Invalid trainer action" }, { status: 400 });
-    const matches = parsed.data.occurrences.flatMap((range, i) => token.start < range.end && token.end > range.start ? [i] : []);
+    const token = index === -1 ? null : findFindWordClickableTokens(plain).find((candidate) => candidate.start === index);
+    if (index !== -1 && !token) return NextResponse.json({ error: "Invalid trainer action" }, { status: 400 });
+    const matches = token ? parsed.data.occurrences.flatMap((range, i) => token.start < range.end && token.end > range.start ? [i] : []) : [];
     if (matches.length > 1) return NextResponse.json({ error: "Trainer item unavailable" }, { status: 422 });
     action = { type: "click_occurrence", occurrence_index: matches[0] ?? -1 };
   }

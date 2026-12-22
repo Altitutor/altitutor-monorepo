@@ -72,6 +72,12 @@ it('DEV-598 scores an incorrect live concept selection without revealing target 
   expect(response.status).toBe(200)
   expect(await response.json()).toMatchObject({ feedback: 'incorrect', attempt: { score: -2, version: 1 }, currentItem: { content: { occurrences: [] } } })
   expect(mockRpc).toHaveBeenCalledWith('ucat_live_student_trainer_save_counted', expect.objectContaining({ p_answered: true, p_expected_version: 0 }))
+  const outsideWord = await POST(new Request(`https://localhost/api/ucat/live-sessions/${sessionId}/trainer-attempt`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ command: 'submit', blockId, expectedVersion: 0, action: { type: 'click_passage', character_index: -1 } }) }), { params: Promise.resolve({ sessionId }) })
+  expect(outsideWord.status).toBe(200)
+  expect(await outsideWord.json()).toMatchObject({ feedback: 'incorrect', attempt: { score: -2 }, currentItem: { content: { occurrences: [] } } })
+  expect(mockRpc).toHaveBeenLastCalledWith('ucat_live_student_trainer_save_counted', expect.objectContaining({ p_answered: true, p_expected_version: 0 }))
+  const invalid = await POST(new Request(`https://localhost/api/ucat/live-sessions/${sessionId}/trainer-attempt`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ command: 'submit', blockId, expectedVersion: 0, action: { type: 'click_passage', character_index: -2 } }) }), { params: Promise.resolve({ sessionId }) })
+  expect(invalid.status).toBe(400)
 })
 
 it('DEV-598 grades an incorrect live word drop using the existing wrong-placement sentinel', async () => {
