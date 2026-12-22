@@ -1,6 +1,7 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { SessionModal } from '../SessionModal';
+import { sessionsApi } from '../../api/sessions';
 import type { UseSessionModalDataReturn } from '../../hooks/useSessionModalData';
 import type { FlattenedSessionDetail } from '../../utils/session-helpers';
 
@@ -10,6 +11,13 @@ const mockUseSessionModalData = jest.fn();
 
 jest.mock('../../hooks/useSessionModalData', () => ({
   useSessionModalData: (...args: unknown[]) => mockUseSessionModalData(...args),
+}));
+
+jest.mock('../../api/sessions', () => ({
+  sessionsApi: {
+    getSessionWithDetails: jest.fn(),
+    getTutorLogBySessionId: jest.fn().mockResolvedValue(null),
+  },
 }));
 
 jest.mock('../../hooks/useSharedLessonDocuments', () => ({
@@ -24,6 +32,10 @@ jest.mock('../SessionNotes', () => ({
   SessionNotes: () => null,
 }));
 
+jest.mock('../SessionLessonPlanEditor', () => ({
+  SessionLessonPlanEditor: () => null,
+}));
+
 jest.mock('@altitutor/ui', () => ({
   ...jest.requireActual('@altitutor/ui/components/calendar-event-times'),
   useCalendarTimezones: () => ({ timezone: 'Australia/Adelaide', venueTimezone: 'Australia/Adelaide' }),
@@ -32,7 +44,7 @@ jest.mock('@altitutor/ui', () => ({
   SheetContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   SheetHeader: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   SheetTitle: ({ children }: { children: React.ReactNode }) => <h2>{children}</h2>,
-  SheetDescription: ({ children }: { children: React.ReactNode }) => <p>{children}</p>,
+  SheetDescription: (props: React.HTMLAttributes<HTMLParagraphElement>) => <p {...props} />,
   AccountClassBadge: () => null,
   Button: (props: React.ButtonHTMLAttributes<HTMLButtonElement>) => <button {...props} />,
   SessionInfoGrid: () => <div>session-info</div>,
@@ -92,6 +104,8 @@ function modalData(overrides: Partial<UseSessionModalDataReturn> = {}): UseSessi
     ],
     subject: null,
     isLoading: false,
+    hasDetailLoadError: false,
+    retryLoad: jest.fn(),
     refresh: jest.fn(),
     ...overrides,
   };
@@ -122,5 +136,86 @@ describe('SessionModal parents', () => {
 
     expect(screen.queryByText('Parents (1)')).not.toBeInTheDocument();
     expect(screen.queryByText('Pat Parent')).not.toBeInTheDocument();
+  });
+});
+
+describe('Session detail failure recovery', () => {
+  const detailRow: NonNullable<Awaited<ReturnType<typeof sessionsApi.getSessionWithDetails>>> = {
+    ...checkInSession(),
+    long_name: null,
+    original_end_at: null,
+    original_start_at: null,
+    parents: [{ id: 'p1', first_name: 'Pat', last_name: 'Parent' }],
+    session_created_at: null,
+    session_type: 'CHECK_IN',
+    session_updated_at: null,
+    short_name: null,
+    staff: null,
+    students: null,
+    subject_curriculum: null,
+    subject_discipline: null,
+  };
+  const transportError = { message: 'TypeError: Failed to fetch', code: '', details: '', hint: '' };
+
+  beforeEach(() => {
+    mockUseSessionModalData.mockImplementation(
+      jest.requireActual<typeof import('../../hooks/useSessionModalData')>(
+        '../../hooks/useSessionModalData',
+      ).useSessionModalData,
+    );
+    jest.mocked(sessionsApi.getSessionWithDetails).mockReset();
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    mockUseSessionModalData.mockReset();
+  });
+
+  it('offers an in-place retry after a statusless error from the detail read', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    jest.mocked(sessionsApi.getSessionWithDetails)
+      .mockRejectedValueOnce(transportError)
+      .mockResolvedValueOnce(detailRow);
+
+    render(<SessionModal isOpen sessionId="session-1" onClose={jest.fn()} />);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load session details.');
+    expect(screen.queryByText('Session Information')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+
+    expect(await screen.findByText('Session Information')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(sessionsApi.getSessionWithDetails).toHaveBeenNthCalledWith(1, 'session-1');
+    expect(sessionsApi.getSessionWithDetails).toHaveBeenNthCalledWith(2, 'session-1');
+  });
+
+  it('keeps a successful empty detail response distinct from an error', async () => {
+    jest.mocked(sessionsApi.getSessionWithDetails).mockResolvedValueOnce(null);
+    render(<SessionModal isOpen sessionId="session-1" onClose={jest.fn()} />);
+
+    await waitFor(() => expect(screen.queryByText('Loading session details...')).not.toBeInTheDocument());
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+  });
+
+  it('ignores a failed detail read from an earlier selection', async () => {
+    let failPreviousRead: () => void = () => {
+      throw new Error('Previous detail read was never started');
+    };
+    jest.mocked(sessionsApi.getSessionWithDetails)
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => {
+        failPreviousRead = () => reject(transportError);
+      }))
+      .mockResolvedValueOnce({ ...detailRow, session_id: 'session-2' });
+
+    const onClose = jest.fn();
+    const { rerender } = render(<SessionModal isOpen sessionId="session-1" onClose={onClose} />);
+    rerender(<SessionModal isOpen sessionId="session-2" onClose={onClose} />);
+    expect(await screen.findByText('Session Information')).toBeInTheDocument();
+
+    await act(async () => failPreviousRead());
+    expect(screen.getByText('Session Information')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(sessionsApi.getSessionWithDetails).toHaveBeenNthCalledWith(2, 'session-2');
   });
 });

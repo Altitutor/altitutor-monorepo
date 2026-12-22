@@ -99,11 +99,10 @@ export function SessionModal({
   const sharedDocuments = useSharedLessonDocuments(sessionId, isOpen);
   const { data: notesData } = useSessionNotes(sessionId || '');
 
-  const { session, tutorLog, allTopics, studentsData, staffData, parentsData, subject, isLoading, refresh } =
-    useSessionModalData({
-      isOpen,
-      sessionId,
-    });
+  const {
+    session, tutorLog, allTopics, studentsData, staffData, parentsData, subject,
+    isLoading, hasDetailLoadError, retryLoad, refresh,
+  } = useSessionModalData({ isOpen, sessionId });
 
   useEffect(() => {
     if (refreshTrigger != null && refreshTrigger > 0 && sessionId) {
@@ -112,6 +111,7 @@ export function SessionModal({
   }, [refreshTrigger, sessionId, refresh]);
 
   if (isLoading || !session) {
+    const showDetailLoadError = !isLoading && hasDetailLoadError;
     return (
       <Sheet open={isOpen} onOpenChange={onClose}>
         <SheetContent
@@ -122,9 +122,17 @@ export function SessionModal({
         >
           <div className="flex-1 overflow-y-auto p-6">
             <SheetHeader className="mb-6">
-              <SheetTitle>{isLoading ? 'Loading...' : ''}</SheetTitle>
+              <SheetTitle>{isLoading ? 'Loading...' : showDetailLoadError && 'Session Details'}</SheetTitle>
+              {showDetailLoadError && (
+                <SheetDescription role="alert">Could not load session details.</SheetDescription>
+              )}
             </SheetHeader>
             {isLoading && <div className="py-6 text-center text-muted-foreground">Loading session details...</div>}
+            {showDetailLoadError && (
+              <Button type="button" variant="outline" size="sm" className={tutorBtnOutline} onClick={() => void retryLoad()}>
+                Try again
+              </Button>
+            )}
           </div>
         </SheetContent>
       </Sheet>

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { sessionsApi } from '../api/sessions';
 import type { Tables } from '@altitutor/shared';
 import type { FlattenedSessionDetail, SessionStaff, SessionStudent } from '../utils/session-helpers';
@@ -82,8 +82,10 @@ export interface UseSessionModalDataReturn {
 
   // State
   isLoading: boolean;
+  hasDetailLoadError: boolean;
 
   // Actions
+  retryLoad: () => Promise<void>;
   refresh: () => Promise<void>;
 }
 
@@ -95,14 +97,21 @@ export function useSessionModalData({ isOpen, sessionId }: UseSessionModalDataPr
   const [data, setData] = useState<FlattenedSessionDetail | null>(null);
   const [tutorLog, setTutorLog] = useState<TutorLog | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [failedSessionId, setFailedSessionId] = useState<string | null>(null);
   const [allTopics, setAllTopics] = useState<Tables<'topics'>[]>([]);
+  const loadVersion = useRef({ latest: 0 });
 
   const load = useCallback(async () => {
     if (!isOpen || !sessionId) return;
+    const version = ++loadVersion.current.latest;
+    const isCurrentLoad = () => version === loadVersion.current.latest;
     setIsLoading(true);
+    setFailedSessionId(null);
+    let detailReadCompleted = false;
     try {
-      // Use getSessionWithDetails which returns data from vtutor_session_detail view
       const result = await sessionsApi.getSessionWithDetails(sessionId);
+      if (!isCurrentLoad()) return;
+      detailReadCompleted = true;
       // Transform result to match FlattenedSessionDetail type
       if (result && result.session_id) {
         const students = parseSessionStudentsFromJson(result.students);
@@ -122,6 +131,7 @@ export function useSessionModalData({ isOpen, sessionId }: UseSessionModalDataPr
 
       // Fetch tutor log for this session
       const logResult = await sessionsApi.getTutorLogBySessionId(sessionId);
+      if (!isCurrentLoad()) return;
       // Transform logResult to match TutorLog type
       if (logResult && logResult.tutor_log_id) {
         // Parse JSON arrays with proper type guards
@@ -246,6 +256,7 @@ export function useSessionModalData({ isOpen, sessionId }: UseSessionModalDataPr
       if (subjectId) {
         const { topicsApi } = await import('@/features/topics/api');
         const topicsData = await topicsApi.getTopicsBySubject(subjectId);
+        if (!isCurrentLoad()) return;
         // Filter to ensure valid topics
         const validTopics = (topicsData || []).filter(
           (t): t is Tables<'topics'> =>
@@ -273,6 +284,7 @@ export function useSessionModalData({ isOpen, sessionId }: UseSessionModalDataPr
           // If different subject, fetch those topics too
           const { topicsApi } = await import('@/features/topics/api');
           const topicsData = await topicsApi.getTopicsBySubject(topicSubjectId);
+          if (!isCurrentLoad()) return;
           const validTopics = (topicsData || []).filter(
             (t): t is Tables<'topics'> =>
               t !== null &&
@@ -291,21 +303,31 @@ export function useSessionModalData({ isOpen, sessionId }: UseSessionModalDataPr
         }
       }
     } catch (error) {
+      if (!isCurrentLoad()) return;
+      if (!detailReadCompleted) {
+        setData((current) => current?.session_id === sessionId ? current : null);
+        setFailedSessionId(sessionId);
+      }
       console.error('Failed to load session:', error);
     } finally {
-      setIsLoading(false);
+      if (isCurrentLoad()) setIsLoading(false);
     }
   }, [isOpen, sessionId]);
 
   useEffect(() => {
     if (isOpen && sessionId) {
-      load();
+      const versions = loadVersion.current;
+      void load();
+      return () => {
+        versions.latest++;
+      };
     } else if (!isOpen) {
       // Delay state reset to allow exit animation to complete
       const timer = setTimeout(() => {
         setData(null);
         setTutorLog(null);
         setAllTopics([]);
+        setFailedSessionId(null);
       }, 300); // Match Sheet animation duration
       return () => clearTimeout(timer);
     }
@@ -466,6 +488,8 @@ export function useSessionModalData({ isOpen, sessionId }: UseSessionModalDataPr
     parentsData,
     subject,
     isLoading,
+    hasDetailLoadError: failedSessionId !== null && failedSessionId === sessionId,
+    retryLoad: load,
     refresh,
   };
 }
