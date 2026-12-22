@@ -2,16 +2,17 @@ import { liveSignupAccessFailure } from "@/lib/ucat/live-sessions/signup-access"
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { waitUntil } from "@vercel/functions";
-import { isUcatSkillTrainerKey, type SkillTrainerConfigSnapshot } from "@altitutor/shared";
+import { extractSkillTrainerPlainText, findFindWordClickableTokens, isUcatSkillTrainerKey, type SkillTrainerConfigSnapshot } from "@altitutor/shared";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { expireLocalSkillTrainerSession, submitLocalSkillTrainerAction } from "@/features/skill-trainer/lib/local-session";
-import type { SkillTrainerAttemptState } from "@/features/skill-trainer/types/attempt";
+import { projectLiveTrainerState } from "@/lib/ucat/live-sessions/trainer-projection";
+import type { SkillTrainerAttemptState, SubmitActionPayload } from "@/features/skill-trainer/types/attempt";
 
 const id = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
 const trainerAction = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("place_word"), keyword_id: z.string(), character_index: z.number().int().nonnegative() }).strict(),
-  z.object({ type: z.literal("click_occurrence"), occurrence_index: z.number().int().nonnegative() }).strict(),
+  z.object({ type: z.literal("place_word"), keyword_id: z.string(), character_index: z.number().int().min(-1) }).strict(),
+  z.object({ type: z.literal("click_passage"), character_index: z.number().int().nonnegative() }).strict(),
   z.object({ type: z.literal("skip_concept") }).strict(),
   z.object({ type: z.literal("syllogism_answer"), answer: z.boolean() }).strict(),
   z.object({ type: z.literal("numeric_answer"), answer: z.number().finite() }).strict(),
@@ -54,14 +55,31 @@ export async function POST(request: Request, { params }: { params: Promise<{ ses
   const started = await admin.rpc(nested ? "ucat_live_student_module_trainer_start" : "ucat_live_student_trainer_start", { ...args, p_initial_state: initial });
   if (started.error || !started.data) return NextResponse.json({ error: "Could not start trainer" }, { status: 409 });
   const state = started.data as SkillTrainerAttemptState;
-  if (body.data.command === "start") return NextResponse.json(state);
+  if (body.data.command === "start") {
+    const projection = projectLiveTrainerState(state, content.trainer.key);
+    return projection ? NextResponse.json(projection, { headers: { "Cache-Control": "private, no-store" } }) : NextResponse.json({ error: "Trainer item unavailable" }, { status: 422 });
+  }
   if (state.attempt.version !== body.data.expectedVersion) return NextResponse.json({ error: "Trainer attempt changed" }, { status: 409 });
   const expired = Date.parse(state.attempt.ends_at) <= Date.now();
   if (body.data.command === "expire" && !expired) return NextResponse.json({ error: "Trainer timer has not expired" }, { status: 409 });
-  const next = expired ? expireLocalSkillTrainerSession(state) : body.data.command === "submit" ? submitLocalSkillTrainerAction(state, content.trainer.key, body.data.action, new Map(content.items.map((item) => [item.id, item])), { completeOnQueueEnd: false }) : state;
+  let action: SubmitActionPayload | null = body.data.command === "submit" && !expired && !state.isCompleted && state.currentItem ? body.data.action : null;
+  if (action?.type === "click_passage") {
+    if (content.trainer.key !== "find_concept") return NextResponse.json({ error: "Invalid trainer action" }, { status: 400 });
+    const parsed = z.object({ passage: z.record(z.string(), z.unknown()), occurrences: z.array(z.object({ start: z.number().int().nonnegative(), end: z.number().int().nonnegative() })) }).safeParse(state.currentItem?.content);
+    if (!parsed.success) return NextResponse.json({ error: "Trainer item unavailable" }, { status: 422 });
+    const plain = extractSkillTrainerPlainText(parsed.data.passage);
+    if (parsed.data.occurrences.some((range) => range.start >= range.end || range.end > plain.length)) return NextResponse.json({ error: "Trainer item unavailable" }, { status: 422 });
+    const index = action.character_index;
+    const token = findFindWordClickableTokens(plain).find((candidate) => candidate.start === index);
+    if (!token) return NextResponse.json({ error: "Invalid trainer action" }, { status: 400 });
+    const matches = parsed.data.occurrences.flatMap((range, i) => token.start < range.end && token.end > range.start ? [i] : []);
+    if (matches.length > 1) return NextResponse.json({ error: "Trainer item unavailable" }, { status: 422 });
+    action = { type: "click_occurrence", occurrence_index: matches[0] ?? -1 };
+  }
+  let feedback: "correct" | "incorrect" | null = null;
+  const next = expired ? expireLocalSkillTrainerSession(state) : action ? submitLocalSkillTrainerAction(state, content.trainer.key, action, new Map(content.items.map((item) => [item.id, item])), { completeOnQueueEnd: false, onOutcome: (outcome) => { feedback = outcome; } }) : state;
   const version = state.attempt.version;
   const updated = { ...next, attempt: { ...next.attempt, version: version + 1 } };
-  const action = body.data.command === "submit" && !expired && !state.isCompleted && state.currentItem ? body.data.action : null;
   const answered = action !== null && (
     (content.trainer.key === "find_word" && action.type === "place_word") ||
     (content.trainer.key === "find_concept" && action.type === "click_occurrence") ||
@@ -75,5 +93,6 @@ export async function POST(request: Request, { params }: { params: Promise<{ ses
   if (!state.isCompleted && savedState.isCompleted) {
     waitUntil(import("@/features/preparation/server/preparation-refresh-worker").then(({ processPendingPreparationRefreshes }) => processPendingPreparationRefreshes({ studentId: content.student_id, limit: 1 })));
   }
-  return NextResponse.json(savedState);
+  const projection = projectLiveTrainerState(savedState, content.trainer.key);
+  return projection ? NextResponse.json({ ...projection, feedback }, { headers: { "Cache-Control": "private, no-store" } }) : NextResponse.json({ error: "Trainer item unavailable" }, { status: 422 });
 }

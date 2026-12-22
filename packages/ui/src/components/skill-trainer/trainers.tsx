@@ -586,7 +586,7 @@ export function QuickSyllogismTrainer({
   onAnswer,
   renderInkRegion,
 }: {
-  content: QuickSyllogismItemContent;
+  content: Omit<QuickSyllogismItemContent, "answer">;
   renderInkRegion?: SkillTrainerInkRegion;
   disabled: boolean;
   onAnswer: (answer: boolean) => void;
@@ -894,7 +894,7 @@ export function CalculatorMathsTrainer({
   RichContent = SkillTrainerRichContent,
   renderInkRegion,
 }: {
-  content: CalculatorMathsItemContent;
+  content: Omit<CalculatorMathsItemContent, "answer">;
   renderInkRegion?: SkillTrainerInkRegion;
   value: string;
   calcDisplay: string;
@@ -1021,7 +1021,7 @@ export function MentalMathsTrainer({
   onSubmit,
   renderInkRegion,
 }: {
-  content: MentalMathsItemContent;
+  content: Omit<MentalMathsItemContent, "answer">;
   renderInkRegion?: SkillTrainerInkRegion;
   value: string;
   inputKey: string;
