@@ -67,6 +67,13 @@ export async function releaseRuntime(eas, profile, platform) {
   return result.hash;
 }
 
+function updateGroupMessage(displayMessage) {
+  if (typeof displayMessage !== 'string') return '';
+  // EAS formats list entries for display. The group detail still has the raw message.
+  return displayMessage.match(/^"([^"]+)" \([^\r\n]+\)$/u)?.[1]
+    ?? displayMessage.replace(/^\[[^\r\n]+\] /u, '');
+}
+
 export function expoProviders(release, { eas, store, verify, env = process.env, submissions = exactBuildSubmissions }) {
   const { source, profile, platform, runtime } = release;
   const noninteractive = ['--non-interactive'];
@@ -105,14 +112,15 @@ export function expoProviders(release, { eas, store, verify, env = process.env, 
     if (!branch) return null;
     const known = await eas('update:list', ['--branch', branch, ...platformArgs, '--runtime-version', runtime, '--limit', '20']);
     if (!Array.isArray(known.currentPage)) throw new Error('EAS update list has an unexpected format');
-    const owned = new RegExp(`\\] mobile-cd:([a-f0-9]{40}):${profile}:${platform}$`, 'u');
-    const group = known.currentPage.find((item) => active
-      ? item.rolloutPercentage === 10 && owned.test(item.message ?? '')
-      : item.message?.endsWith(`] ${message}`));
+    const owned = new RegExp(`^mobile-cd:([a-f0-9]{40}):${profile}:${platform}$`, 'u');
+    const group = known.currentPage.find((item) => {
+      const listed = updateGroupMessage(item.message);
+      return active ? item.rolloutPercentage === 10 && owned.test(listed) : listed === message;
+    });
     if (!group) return null;
     const updates = await eas('update:view', [group.group]);
     if (!Array.isArray(updates)) throw new Error('EAS update group evidence is incomplete');
-    const updateSource = active ? group.message.match(owned)?.[1] : source;
+    const updateSource = active ? updateGroupMessage(group.message).match(owned)?.[1] : source;
     const messageForSource = `mobile-cd:${updateSource}:${profile}:${platform}`;
     const item = updates.find((entry) => entry.platform?.toLowerCase() === platform && entry.message === messageForSource &&
       entry.branch === profile && entry.runtimeVersion === runtime && entry.gitCommitHash === updateSource);
