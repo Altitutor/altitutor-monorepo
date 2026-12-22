@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import type { RenderOptions } from "@testing-library/react";
 import { ToastProvider } from "@altitutor/ui";
 import { QuickActionsProvider } from "@/shared/contexts/QuickActionsContext";
-import { render as rtlRender, screen, within } from "@testing-library/react";
+import { fireEvent, render as rtlRender, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Tables } from "@altitutor/shared";
@@ -177,5 +177,19 @@ it("shows a subject's long title when it fits and its short title when it does n
   expect(screen.getByTitle('SACE 12 Mathematical Methods').lastChild).toHaveTextContent('12MATH');
   width.mockRestore();
   textWidth.mockRestore();
+  client.clear();
+});
+
+it('zooms the calendar and resets on double click', async () => {
+  const client = new QueryClient();
+  render(<QueryClientProvider client={client}><SessionsCalendarView initialDate="2026-11-03" source={{ sessions: [], classesById: {}, subjectsById: {}, sessionStudents: {}, sessionStaff: {}, tutorLogs: {} }} /></QueryClientProvider>);
+  const zoom = screen.getByRole('slider', { name: 'Calendar vertical zoom' });
+  expect(zoom).toHaveValue('144');
+  expect(screen.getByText('9 AM')).toHaveStyle({ height: '144px' });
+  fireEvent.change(zoom, { target: { value: '150' } });
+  expect(zoom).toHaveValue('150');
+  expect(screen.getByText('9 AM')).toHaveStyle({ height: '150px' });
+  await userEvent.dblClick(zoom);
+  expect(zoom).toHaveValue('144');
   client.clear();
 });
