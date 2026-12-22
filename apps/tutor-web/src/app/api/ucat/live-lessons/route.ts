@@ -9,7 +9,7 @@ const lessonSchema = z.object({
   name: z.string().trim().min(1),
   resources: z.array(z.object({
     resource_kind: z.enum(['learning-module', 'question', 'stem', 'set', 'mock', 'skill-trainer']),
-    resource_id: z.string().uuid(),
+    resource_id: z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i),
   }).strict()),
 }).strict().refine((lesson) => (lesson.id === null) === (lesson.expected_revision === null))
 
