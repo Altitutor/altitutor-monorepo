@@ -146,11 +146,6 @@ evidence
 where relevant, honest fixture/device limits and meaningful human review. Missing
 or expired remote hosting alone is not a product question or reason to park work.
 
-No review server is started by this policy. For a future local manual review,
-the repository's existing isolated development command can be proposed with
-independent app/database ports, loopback access and an explicit owner/stop
-procedure. A terminal-backed server can remain available until that owner stops
-it, but closing the terminal or machine shutdown may end it. This is a proposal,
-not permission to start a server, keep disposable test resources indefinitely,
-add persistent services or change routes/access. Preserve manual sessions and
-owned test cleanup; never borrow another consumer's database or credentials.
+For manual UI review, follow the [UI review workflow](../../.agents/skills/work-on-ticket/references/ui-review.md).
+Use that ticket's isolated development runtime for the preview. Each disposable
+test stack still follows its own verified cleanup procedure.

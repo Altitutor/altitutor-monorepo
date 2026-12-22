@@ -1,4 +1,4 @@
-# Isolated checkout, runtime and human preview
+# Isolated checkout and runtime
 
 ## Acquire a checkout
 
@@ -36,11 +36,11 @@ Run further tools with the verified checkout as their working directory. A
 `cd` in one shell call applies only to that call.
 
 Keep runtime/control/log paths, tracked process sessions, owned browser
-sessions/profiles, and artifact directories with the existing runtime manifests
-or checkout ownership record. Put recovery details in the workpad only when
-needed to resume or clean up safely. Keep credentials out of Linear. Group
-ad-hoc artifacts in one task-owned directory and record test-generated
-directories separately.
+sessions/profiles, private routes and artifact paths in the runtime manifests
+or checkout ownership record. Group ad-hoc artifacts and caches in a task-owned
+directory and record tool-generated paths elsewhere as they are created. Put
+recovery details in the workpad when needed to resume or clean up safely.
+Keep credentials out of Linear.
 
 ## Isolate the runtime
 
@@ -66,32 +66,3 @@ consult it rather than copying `.env` files or constructing a second stack.
 Check readiness, allocated app/API URLs and ownership. Test the actual page and
 its local DB operation before claiming the environment is ready. When database
 source changes, follow the guide's snapshot restart procedure.
-
-## Prepare each human checkpoint
-
-1. Pin the preview's code version (commit SHA, plus any uncommitted prototype
-   identity) and the exact question. For visual choices, present the alternatives
-   through Lavish or the prototype route before asking for a preference.
-2. Populate the minimum fixture state for the ticket in **this owned local DB**.
-   Follow the environment guide's verified execution path; inspect the target
-   before writes. Set up the required account, role and records. Keep secrets out
-   of logs, URLs, screenshots and Linear. Give credentials privately in chat only
-   when the user actually needs them; prefer opening an authenticated page.
-3. Use the [interactive tool guidance](experiential-verification.md#interactive-tools)
-   to open the exact route and exercise the proposed test. Inspect the rendered
-   result, console/network failures and role-specific behavior.
-4. Provide a clickable deep link to the tested state. In Codex Cloud, use the
-   supported private access path for the app's port and route. For a local
-   runtime, state which host can reach localhost. Verify reviewer access or record
-   the access blocker. Open the preview for the user when requested.
-5. Give the prepared role and state, actions or choice, expected result, and exact
-   answer needed. Publish sanitized evidence, candidate version, question and
-   verified preview lifetime in Linear.
-
-Apply these retention rules during [Cleanup](delivery.md#cleanup) before a
-checkpoint handoff or final report. Keep a needed live preview available
-through the harness's supported tracked process facility. Verify the supervisor
-again on resume and recreate the fixture/preview if it expired. A needs-input
-hold retains the actual lifecycle stage, checkout, lease and review evidence
-under docs/agents/triage-labels.md. After interruption, reconcile the recorded
-resources and use the environment guide's owned recovery procedure.
