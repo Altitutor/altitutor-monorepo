@@ -235,6 +235,8 @@ export function EntityReferenceHovers() {
         if (pointerOpened && !isTypingTarget(document.activeElement)) content.querySelector<HTMLInputElement>('[cmdk-input]')?.focus({preventScroll:true});
       },
       showOnCreate: true,
+      // A passive preview must sit below menus and pickers opened by the user.
+      ...(!contextPoint && { zIndex: 40 }),
       ...(contextPoint && {
         trigger: "manual",
         getReferenceClientRect: () => contextPoint,
