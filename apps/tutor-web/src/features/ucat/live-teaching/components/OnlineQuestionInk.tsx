@@ -4,8 +4,9 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { UcatCastInkStroke } from '@altitutor/ui'
 import { LiveQuestionInk } from './LiveQuestionInk'
 import { isOnlineInkRegion } from '../lib/online-ink-region'
+import type { OnlineCastInkSelection } from '../lib/online-cast-selection'
 
-type Selection = { sessionId: string; blockId: string; questionId: string; generation: number }
+type Selection = OnlineCastInkSelection
 type Tool = 'pen' | 'highlighter' | 'laser-dot' | 'laser-trail'
 type Colour = '#2563eb' | '#e11d48' | '#16a34a' | '#ef4444'
 type LocalStroke = Omit<UcatCastInkStroke, 'source'> & { tool?: string; colour?: string }
