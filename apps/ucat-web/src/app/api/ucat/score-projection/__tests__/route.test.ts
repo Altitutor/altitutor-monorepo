@@ -81,6 +81,7 @@ describe("GET /api/ucat/score-projection", () => {
         date: "2026-01-04",
         currentEstimate: 2200,
         modelVersion: preparation.versions.trajectoryModel,
+        scoreModelVersion: "pooled-representative-evidence-score-v2",
         confidence: "medium",
         uncertainty: 61,
         effectiveEvidenceWeight: 9,
@@ -137,6 +138,7 @@ describe("GET /api/ucat/score-projection", () => {
     expect(payload.modelVersion).toBe(preparation.versions.trajectoryModel);
     expect(payload.snapshots[0]).toMatchObject({
       date: "2026-01-04",
+      scoreModelVersion: "pooled-representative-evidence-score-v2",
       confidence: "medium",
       uncertainty: 61,
       effectiveEvidenceWeight: 9,

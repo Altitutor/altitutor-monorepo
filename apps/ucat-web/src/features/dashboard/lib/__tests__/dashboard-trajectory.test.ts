@@ -6,6 +6,7 @@ import {
 } from "@/features/dashboard/lib/dashboard-trajectory";
 import type {
   ProjectionPoint,
+  ScoreProjectionSnapshot,
   SectionScoreProjection,
   TotalScoreProjection,
 } from "@/features/score-projection/types/score-projection";
@@ -296,6 +297,42 @@ describe("dashboard trajectory", () => {
       { date: "2026-07-19", actual: 994 },
       // Mon–Wed week: mean(978, 978) = 978
       { date: "2026-07-22", actual: 978 },
+    ]);
+  });
+
+  it("keeps different score model estimates distinct within a chart week", () => {
+    function snapshot(
+      date: string,
+      currentEstimate: number,
+      scoreModelVersion: string,
+    ): ScoreProjectionSnapshot {
+      return {
+        date,
+        currentEstimate,
+        scoreModelVersion,
+        confidence: "medium",
+        uncertainty: 100,
+        effectiveEvidenceWeight: 3,
+        sectionEstimates: {},
+      };
+    }
+
+    const chart = buildDashboardTrajectoryChartData(total(), "2026-07-15", null, [
+      snapshot("2026-07-13", 1760, "v2"),
+      snapshot("2026-07-14", 1800, "v2"),
+      snapshot("2026-07-15", 2000, "v3"),
+    ]);
+    expect(chart.filter((point) => point.actual != null)).toEqual([
+      expect.objectContaining({
+        date: "2026-07-14",
+        actual: 1780,
+        scoreModelVersion: "v2",
+      }),
+      expect.objectContaining({
+        date: "2026-07-15",
+        actual: 2000,
+        scoreModelVersion: "v3",
+      }),
     ]);
   });
 

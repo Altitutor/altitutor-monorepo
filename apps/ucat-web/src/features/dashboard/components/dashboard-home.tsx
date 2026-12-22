@@ -54,7 +54,10 @@ import {
 } from "@/features/onboarding/lib/activation-milestones";
 import { type StudentUcatSession } from "@/features/sessions/api/sessions-api";
 import { useStudentUcatSessions } from "@/features/sessions/hooks/use-sessions";
-import { deriveTotalScoreProjection } from "@/features/score-projection/lib/total-projection";
+import {
+  deriveTotalScoreProjection,
+  snapshotsFromLatestScoreModel,
+} from "@/features/score-projection/lib/total-projection";
 import { studentCapacityRiskMessage } from "@/features/study-plan/lib/capacity-risk-copy";
 import { useScoreProjection } from "@/features/score-projection/hooks/use-score-projection";
 import type {
@@ -353,8 +356,9 @@ function recentScoreImprovement(
   snapshots: ScoreProjectionSnapshot[],
   currentEstimate: number | null,
 ): number | null {
-  if (currentEstimate == null || snapshots.length < 2) return null;
-  const ordered = [...snapshots].sort((left, right) =>
+  const comparableSnapshots = snapshotsFromLatestScoreModel(snapshots);
+  if (currentEstimate == null || comparableSnapshots.length < 2) return null;
+  const ordered = comparableSnapshots.sort((left, right) =>
     left.date.localeCompare(right.date),
   );
   const latestDate = ordered.at(-1)?.date;

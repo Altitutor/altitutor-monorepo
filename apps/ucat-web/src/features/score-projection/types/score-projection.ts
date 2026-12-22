@@ -27,6 +27,7 @@ export type HistoricalProjectionPoint = {
 
 export type ScoreProjectionSnapshot = {
   modelVersion?: string;
+  scoreModelVersion?: string;
   date: string;
   currentEstimate: number;
   confidence: ProjectionConfidence;

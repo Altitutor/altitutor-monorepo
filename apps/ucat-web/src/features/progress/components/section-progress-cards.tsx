@@ -297,9 +297,8 @@ export function SectionProgressCards({
         <TooltipProvider delayDuration={200}>
           <div className="divide-y divide-border/60">
             {sections.map((section, index) => {
-              const score =
-                scoreBySectionNumber.get(section.sectionNumber)
-                  ?.currentEstimate ?? null;
+              const projection = scoreBySectionNumber.get(section.sectionNumber);
+              const score = projection?.currentEstimate ?? null;
               const href = `${sectionHrefPrefix}/${section.sectionNumber}`;
               const sectionTarget =
                 section.sectionNumber <= 3
@@ -322,6 +321,9 @@ export function SectionProgressCards({
                     <h3 className="min-w-0 text-sm font-semibold">
                       {section.sectionName}
                     </h3>
+                    {score != null && projection?.confidence === "low" ? (
+                      <p className="text-xs text-muted-foreground">Low confidence</p>
+                    ) : null}
                     <div className="mt-1.5">
                       <ScoreScale
                         score={score}

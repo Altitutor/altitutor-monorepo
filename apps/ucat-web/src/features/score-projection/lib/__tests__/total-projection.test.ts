@@ -1,5 +1,11 @@
-import { deriveTotalScoreProjection } from "../total-projection";
-import type { SectionScoreProjection } from "@/features/score-projection/types/score-projection";
+import {
+  deriveTotalScoreProjection,
+  snapshotsFromLatestScoreModel,
+} from "../total-projection";
+import type {
+  ScoreProjectionSnapshot,
+  SectionScoreProjection,
+} from "@/features/score-projection/types/score-projection";
 
 function section(
   sectionNumber: number,
@@ -181,4 +187,33 @@ describe("deriveTotalScoreProjection", () => {
       expect.objectContaining({ date: "2026-07-16", value: 1960 }),
     ]);
   });
+});
+
+it("keeps improvement comparisons within the model that produced the latest estimate", () => {
+  function snapshot(date: string, scoreModelVersion?: string): ScoreProjectionSnapshot {
+    return {
+      date,
+      scoreModelVersion,
+      currentEstimate: 1800,
+      confidence: "low",
+      uncertainty: 50,
+      effectiveEvidenceWeight: 1,
+      sectionEstimates: {},
+    };
+  }
+  const legacy = snapshot("2026-01-19", "v2");
+  const current = snapshot("2026-01-20", "v3");
+  const latest = snapshot("2026-01-21", "v3");
+  expect(snapshotsFromLatestScoreModel([legacy, latest, current])).toEqual([
+    latest,
+    current,
+  ]);
+
+  const beforeVersionMetadata = [
+    snapshot("2026-01-19"),
+    snapshot("2026-01-20"),
+  ];
+  expect(snapshotsFromLatestScoreModel(beforeVersionMetadata)).toEqual(
+    beforeVersionMetadata,
+  );
 });

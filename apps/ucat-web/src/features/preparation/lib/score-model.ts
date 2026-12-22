@@ -53,9 +53,8 @@ export type RepresentativeScoreEstimate = {
 };
 
 const DAY_MS = 86_400_000;
-const RECENCY_HALF_LIFE_DAYS = 45;
-const PRIOR_MARKS = 8;
-const PRIOR_MEAN = 0.5;
+const CONFIDENCE_HALF_LIFE_DAYS = 45;
+const SCORE_HALF_LIFE_ATTEMPTS = 5;
 const FULL_FORM_MARKS: Record<number, number> = { 1: 44, 2: 47, 3: 36, 4: 69 };
 
 function clamp(value: number, min: number, max: number): number {
@@ -85,11 +84,9 @@ export function classifyScoreEvidence(
   return equivalent > 0 ? "representative_partial" : "learning_only";
 }
 
-function recencyWeight(completedAt: string, now: number): number {
-  const timestamp = new Date(completedAt).getTime();
-  if (!Number.isFinite(timestamp)) return 0;
-  const ageDays = Math.max(0, (now - timestamp) / DAY_MS);
-  return Math.pow(0.5, ageDays / RECENCY_HALF_LIFE_DAYS);
+function confidenceWeight(completedAt: number, now: number): number {
+  const ageDays = Math.max(0, (now - completedAt) / DAY_MS);
+  return Math.pow(0.5, ageDays / CONFIDENCE_HALF_LIFE_DAYS);
 }
 
 function confidenceFor(equivalents: number, inconsistency: number) {
@@ -107,10 +104,17 @@ function estimateSection(
   const qualifying = [
     ...new Map(
       evidence
-        .filter((item) => classifyScoreEvidence(item) !== "learning_only")
+        .filter(
+          (item) =>
+            Number.isFinite(Date.parse(item.completedAt)) &&
+            classifyScoreEvidence(item) !== "learning_only",
+        )
         .map((item) => [item.evidenceSessionId, item]),
     ).values(),
-  ];
+  ].sort(
+    (left, right) =>
+      Date.parse(right.completedAt) - Date.parse(left.completedAt),
+  );
   const pooledEquivalent = qualifying.reduce(
     (sum, item) => sum + item.marksAvailable / FULL_FORM_MARKS[item.sectionNumber]!,
     0,
@@ -130,9 +134,21 @@ function estimateSection(
             2,
         ),
       );
+  let newerAttempts = 0;
+  let previousCompletion = Infinity;
   const totals = qualifying.reduce(
-    (result, item) => {
-      const weight = recencyWeight(item.completedAt, now);
+    (result, item, index) => {
+      const completedAt = Date.parse(item.completedAt);
+      if (completedAt < previousCompletion) {
+        // Attempts stamped at the same instant have equal influence.
+        newerAttempts = index;
+        previousCompletion = completedAt;
+      }
+      const scoreWeight = Math.pow(
+        0.5,
+        newerAttempts / SCORE_HALF_LIFE_ATTEMPTS,
+      );
+      const freshness = confidenceWeight(completedAt, now);
       const equivalent =
         item.marksAvailable / FULL_FORM_MARKS[item.sectionNumber]!;
       const sessionAccuracy = clamp(
@@ -142,11 +158,14 @@ function estimateSection(
       );
       result.rawAwarded += item.marksAwarded;
       result.rawAvailable += item.marksAvailable;
-      result.weightedAwarded += item.marksAwarded * weight;
-      result.weightedAvailable += item.marksAvailable * weight;
-      result.weightedEquivalents += equivalent * weight;
+      result.weightedAwarded += item.marksAwarded * scoreWeight;
+      result.weightedAvailable += item.marksAvailable * scoreWeight;
+      result.weightedEquivalents += equivalent * freshness;
       result.rawEquivalents += equivalent;
-      result.sessionWeights.push({ weight: equivalent * weight, accuracy: sessionAccuracy });
+      result.sessionWeights.push({
+        weight: equivalent * freshness,
+        accuracy: sessionAccuracy,
+      });
       return result;
     },
     {
@@ -181,9 +200,7 @@ function estimateSection(
   const scoringSection = resolveUcatScoringSection(sectionNumber);
   if (!scoringSection) return unavailable();
 
-  const pooledAccuracy =
-    (totals.weightedAwarded + PRIOR_MARKS * PRIOR_MEAN) /
-    (totals.weightedAvailable + PRIOR_MARKS);
+  const pooledAccuracy = totals.weightedAwarded / totals.weightedAvailable;
   const totalSessionWeight = totals.sessionWeights.reduce(
     (sum, item) => sum + item.weight,
     0,
