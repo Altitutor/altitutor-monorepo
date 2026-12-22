@@ -139,7 +139,8 @@ async function execute(request: Request, sessionId: string, action: string) {
       if (recorded.error) throw new Error(recorded.error.message ?? "Could not record live mock score");
       schedulePreparationRefresh(input.data.student_id);
       await maybeGrantPracticeDayDiscount(supabaseAdmin, input.data.student_id);
-      return NextResponse.json({ result: recorded.data, sections }, { headers: { "Cache-Control": "private, no-store" } });
+      const scoredSections = sections.filter((section) => section.section_number !== 4);
+      return NextResponse.json({ score: scoredSections.reduce((sum, section) => sum + section.score, 0), total: scoredSections.reduce((sum, section) => sum + section.total, 0) }, { headers: { "Cache-Control": "private, no-store" } });
     } catch (error) {
       console.error("Could not score live mock:", error instanceof Error ? error.message : "unknown error");
       return NextResponse.json({ error: "Could not score live mock" }, { status: 500 });
@@ -211,6 +212,11 @@ async function execute(request: Request, sessionId: string, action: string) {
     } catch {
       return NextResponse.json({ error: "Could not score live set" }, { status: 500 });
     }
+  }
+  if (action === "trainer-content" || action === "module-trainer-content") {
+    const trainerContent = z.object({ trainer: z.object({ key: z.string(), name: z.string() }), items: z.array(z.unknown()) }).safeParse(data);
+    if (!trainerContent.success) return NextResponse.json({ error: "Could not load this skill trainer" }, { status: 500 });
+    return NextResponse.json({ trainer: trainerContent.data.trainer, hasItems: trainerContent.data.items.length > 0 }, { headers: { "Cache-Control": "private, no-store" } });
   }
   return NextResponse.json(action === "join" || action === "leave" ? { ok: true } : data, (action === "block-labels" || action === "overview" || action === "mock-review" || action === "mock-state" || action === "mock-content" || action === "module-content" || action === "module-trainer-content" || action === "module-questions-content" || action === "module-question-state" || (action === "module-questions-review" || action === "module-questions-feedback") || action === "module-review") ? { headers: { "Cache-Control": "private, no-store" } } : undefined);
 }

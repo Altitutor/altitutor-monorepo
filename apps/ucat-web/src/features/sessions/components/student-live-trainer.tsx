@@ -2,16 +2,14 @@
 
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { isUcatSkillTrainerKey, type SkillTrainerConfigSnapshot } from "@altitutor/shared";
+import { isUcatSkillTrainerKey } from "@altitutor/shared";
 import { Button } from "@/components/ui/button";
 import { SkillTrainerPlayPage } from "@/features/skill-trainer/components/skill-trainer-play-page";
 import type { SkillTrainerAttemptState, SubmitActionPayload } from "@/features/skill-trainer/types/attempt";
 
 type TrainerContent = {
-  student_id: string;
-  trainer: { id: string; key: string; name: string };
-  config: Omit<SkillTrainerConfigSnapshot, "trainer_key" | "streak_enabled">;
-  items: Array<{ id: string; content: Record<string, unknown> }>;
+  trainer: { key: string; name: string };
+  hasItems: boolean;
 };
 
 export function StudentLiveTrainer({ sessionId, blockId, moduleBlockId }: { sessionId: string; blockId: string; moduleBlockId?: string }) {
@@ -52,8 +50,8 @@ export function StudentLiveTrainer({ sessionId, blockId, moduleBlockId }: { sess
 
   if (content.isPending) return <p role="status">Loading skill trainer…</p>;
   if (content.isError) return <p role="alert">{content.error.message}</p>;
-  if (!content.data.items.length || !isUcatSkillTrainerKey(content.data.trainer.key)) return <p role="alert">This trainer has no available items.</p>;
-  if (session && completeScore === null) return <div className="min-h-[520px] rounded-lg border p-4"><SkillTrainerPlayPage trainerKey={session.attempt.config_snapshot.trainer_key} embedded initialState={session} localItems={content.data.items} liveAdapter={liveAdapter} onComplete={setCompleteScore} onRestart={() => void start()} /></div>;
+  if (!content.data.hasItems || !isUcatSkillTrainerKey(content.data.trainer.key)) return <p role="alert">This trainer has no available items.</p>;
+  if (session && completeScore === null) return <div className="min-h-[520px] rounded-lg border p-4"><SkillTrainerPlayPage trainerKey={session.attempt.config_snapshot.trainer_key} embedded initialState={session} liveAdapter={liveAdapter} onComplete={setCompleteScore} onRestart={() => void start()} /></div>;
   if (completeScore !== null) return <section><h3 className="font-semibold">Skill trainer complete</h3><p>Score: {completeScore}</p>{!moduleBlockId ? <p>Wait for your tutor to advance the session.</p> : null}</section>;
   return <section className="space-y-4 rounded-lg border p-6"><h3 className="font-semibold">{content.data.trainer.name}</h3><Button disabled={starting} onClick={() => void start()}>{starting ? "Starting…" : "Start skill trainer"}</Button>{startError ? <p role="alert">{startError}</p> : null}</section>;
 }
