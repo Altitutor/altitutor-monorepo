@@ -16,7 +16,7 @@ final class CastingUITests: XCTestCase {
         let app = XCUIApplication(); app.launchArguments = ["zoom-probe"]; app.launch()
         let result = app.staticTexts["casting-result"]
         XCTAssertTrue(result.waitForExistence(timeout: 15))
-        XCTAssertTrue(result.wait(for: \.label, toEqual: "zoom-during-gesture", timeout: 15), result.label)
+        XCTAssertTrue(result.wait(for: \.label, toEqual: "zoom-during-gesture", timeout: 25), result.label)
     }
 
     @MainActor func testSolutionsStayPrivate() {

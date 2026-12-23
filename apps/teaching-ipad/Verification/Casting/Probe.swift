@@ -33,10 +33,15 @@ struct ProbeHost: UIViewControllerRepresentable {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         self.root = root
         let session = UUID(), store = try LessonStore(root: root, tutorID: UUID())
+        let zoom = ProcessInfo.processInfo.arguments.contains("zoom-probe")
         let bytes = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 600, height: 800)).pdfData { context in
             context.beginPage()
             UIColor.white.setFill(); context.cgContext.fill(CGRect(x: 0, y: 0, width: 600, height: 800))
             ("Classroom worksheet" as NSString).draw(at: CGPoint(x: 40, y: 50), withAttributes: [.font: UIFont.systemFont(ofSize: 32)])
+            if zoom {
+                UIColor.red.setFill()
+                context.cgContext.fill(CGRect(x: 180, y: 200, width: 48, height: 48))
+            }
         }
         let document = try store.addLocalDocument(title: "Worksheet.pdf", to: session, pdf: bytes).resources[0].worksheet
         let pdf = PDFView(frame: CGRect(x: 0, y: 0, width: view.bounds.width, height: view.bounds.height / 2))
@@ -69,9 +74,8 @@ struct ProbeHost: UIViewControllerRepresentable {
         monitor = timer; RunLoop.main.add(timer, forMode: .common)
         if !worksheet {
             result.text = ClassroomState.shared.worksheet == nil ? "solutions-private" : "FAIL: solutions visible"
-        } else if ProcessInfo.processInfo.arguments.contains("zoom-probe") {
-            try await Task.sleep(for: .seconds(0.5))
-            checkZoom(pdf)
+        } else if zoom {
+            try await checkZoom(pdf)
         } else { result.text = "ready-for-ink" }
     }
 
@@ -114,7 +118,17 @@ struct ProbeHost: UIViewControllerRepresentable {
         }
     }
 
-    private func checkZoom(_ pdf: PDFView) {
+    private func checkZoom(_ pdf: PDFView) async throws {
+        // The PDF can appear before SwiftUI mounts and paints the audience worksheet.
+        let readyDeadline = CACurrentMediaTime() + 15
+        while redPixels(in: audience.view) <= 100 {
+            guard CACurrentMediaTime() < readyDeadline else {
+                result.text = "FAIL: initial cast worksheet did not render"
+                return
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+
         let sourceBefore = image(pdf).pngData(), audienceBefore = image(audience.view).pngData()
         pdf.scaleFactor *= 1.5
 
