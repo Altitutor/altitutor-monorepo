@@ -31,7 +31,6 @@ import type {
   DataTableGroupByOption,
   DataTableColumnDefinition,
 } from "@altitutor/shared";
-import { useDebounce } from "@altitutor/shared/hooks";
 import { Button } from "./button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./tooltip";
 import { Input } from "./input";
@@ -244,11 +243,10 @@ export function DataTableToolbar(props: DataTableToolbarProps) {
   const [searchOpen, setSearchOpen] = React.useState(false);
   const searchInputRef = React.useRef<HTMLInputElement>(null);
   const [searchValue, setSearchValue] = React.useState(state.search);
-  const debouncedSearch = useDebounce(searchValue, 300);
-  const prevStateSearchRef = React.useRef(state.search);
-  const isInternalUpdateRef = React.useRef(false);
-  const onSearchChangeRef = React.useRef(onSearchChange);
-  onSearchChangeRef.current = onSearchChange;
+  const searchTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const submittedSearch = React.useRef<string | null>(null);
+  const searchStateRef = React.useRef({ value: state.search, onChange: onSearchChange });
+  searchStateRef.current = { value: state.search, onChange: onSearchChange };
   const filterPersistenceKey = `data-table-toolbar:filters:${viewTarget ?? quickFilters[0]?.target_entity ?? ""}:${displayInline ? "draft" : "live"}:${typeof window === "undefined" ? "" : window.location.pathname}`;
   const [filterOpen, setFilterOpen] = useRemountPersistentState(
     filterPersistenceKey,
@@ -297,31 +295,28 @@ export function DataTableToolbar(props: DataTableToolbarProps) {
   });
 
 
-  // Sync internal search state with prop state (e.g. if cleared from outside)
-  // Only sync when state.search changes externally, not during local typing
+  // A navigation or view change supersedes any pending edit. An acknowledgement
+  // of our last edit can arrive while the user is already typing the next one.
   React.useEffect(() => {
-    // Skip sync if this update came from our own debounced callback
-    if (isInternalUpdateRef.current) {
-      isInternalUpdateRef.current = false;
-      prevStateSearchRef.current = state.search;
-      return;
-    }
-
-    // Only update if state.search changed from an external source
-    if (state.search !== prevStateSearchRef.current) {
-      setSearchValue(state.search);
-      prevStateSearchRef.current = state.search;
-    }
+    const acknowledged = submittedSearch.current === state.search;
+    submittedSearch.current = null;
+    if (acknowledged) return;
+    clearTimeout(searchTimer.current);
+    setSearchValue(state.search);
   }, [state.search]);
 
-  // Push debounced local search to parent. Keep the callback in a ref so URL-driven
-  // parent identity churn (common on tab switches) cannot re-fire this effect and
-  // fight an external reset into an update-depth loop.
-  React.useEffect(() => {
-    if (debouncedSearch === state.search) return;
-    isInternalUpdateRef.current = true;
-    onSearchChangeRef.current(debouncedSearch);
-  }, [debouncedSearch, state.search]);
+  React.useEffect(() => () => clearTimeout(searchTimer.current), []);
+
+  const changeSearch = (value: string) => {
+    setSearchValue(value);
+    clearTimeout(searchTimer.current);
+    searchTimer.current = setTimeout(() => {
+      const search = searchStateRef.current;
+      if (value === search.value) return;
+      submittedSearch.current = value;
+      search.onChange(value);
+    }, 300);
+  };
 
   const effectiveActiveFilterCount =
     filterDefinitions.filter((definition) =>
@@ -1026,9 +1021,9 @@ export function DataTableToolbar(props: DataTableToolbarProps) {
               {searchLeadingContent}
               <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
               <Input aria-label="Search records" placeholder={searchPlaceholder} value={searchValue}
-                onChange={event => setSearchValue(event.target.value)}
+                onChange={event => changeSearch(event.target.value)}
                 className={cn("h-full min-w-0 flex-1 border-0 bg-transparent px-2 shadow-none focus-visible:ring-0", searchInputClassName)} />
-              <button type="button" aria-label="Clear search" onClick={() => setSearchValue('')}><X className="h-4 w-4" /></button>
+              <button type="button" aria-label="Clear search" onClick={() => changeSearch('')}><X className="h-4 w-4" /></button>
               {searchAccessory}
             </div>
           ) : <Popover open={searchOpen} onOpenChange={setSearchOpen}>
@@ -1070,7 +1065,7 @@ export function DataTableToolbar(props: DataTableToolbarProps) {
                   aria-label="Search records"
                   placeholder={searchPlaceholder}
                   value={searchValue}
-                  onChange={(event) => setSearchValue(event.target.value)}
+                  onChange={(event) => changeSearch(event.target.value)}
                   className={cn(
                     "h-full min-w-0 flex-1 border-0 bg-transparent px-2 shadow-none focus-visible:ring-0",
                     searchInputClassName,
@@ -1081,7 +1076,7 @@ export function DataTableToolbar(props: DataTableToolbarProps) {
                     type="button"
                     aria-label="Clear search"
                     title="Clear the search text"
-                    onClick={() => setSearchValue("")}
+                    onClick={() => changeSearch("")}
                     className="shrink-0 text-muted-foreground hover:text-foreground"
                   >
                     <X className="h-4 w-4" />

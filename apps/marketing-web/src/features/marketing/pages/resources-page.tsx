@@ -1,149 +1,82 @@
 import Image from "next/image";
+import Link from "next/link";
+import biologyNotes from "../../../../public/images/marketing/12biol-dna/page-1.jpg";
+import chemistryQuestions from "../../../../public/images/content/2021/11/SACE-Chemistry-PQ-1-722x1024.png";
+import chemistryExam from "../../../../public/images/marketing/chemistry-exam.png";
 import { PRODUCT_LINKS } from "@/lib/site";
-import { content } from "../content";
-import {
-  Button,
-  Copy,
-  Eyebrow,
-  ResourceImage,
-  SectionTitle,
-} from "../components/primitives";
-import { TrialCTA } from "../components/trial-cta-section";
+import { CourseWalkthrough } from "../components/course-walkthrough";
+import { Button, Eyebrow, SectionTitle } from "../components/primitives";
 import styles from "../marketing.module.css";
+import online from "./online-study.module.css";
 
-const resource = (id: string) => content("/resources/", id);
-const materials = [
-  ["0ba09f9", "97992da"],
-  ["0d2b10c", "6321170"],
-  ["72842ac", "dae87de"],
-  ["b6cf2a5", "c41382a"],
-  ["48e413b", "5b4a042"],
+const samples = [
+  {
+    title: "Study notes",
+    description: "Review key ideas and see how they fit together.",
+    image: biologyNotes,
+    alt: "First page of Altitutor’s SACE Biology study notes",
+  },
+  {
+    title: "Practice questions",
+    description: "Work through questions grouped by topic as you revise.",
+    image: chemistryQuestions,
+    alt: "A page of Altitutor SACE Chemistry practice questions",
+  },
+  {
+    title: "Practice tests and exams",
+    description: "Put topics together and practise working under time pressure.",
+    image: chemistryExam,
+    alt: "A sample page from an Altitutor SACE Chemistry practice exam",
+  },
 ];
 
 export function ResourcesPage() {
   return (
     <>
-      <section
-        className={`${styles.container} ${styles.hero} ${styles.split} ${styles.resourceHero}`}
-      >
-        <div>
-          <Eyebrow>Online SACE & IB resources</Eyebrow>
-          <h1>
-            SACE & IB resources.<em>Learn on your terms.</em>
-          </h1>
-          <Copy block={resource("29b2be3")} />
-          <div className={styles.actions}>
-            <Button href={PRODUCT_LINKS.student}>Open student portal</Button>
-            <Button href="#resources" secondary>
-              Explore the resources
-            </Button>
-          </div>
+      <section className={`${styles.container} ${styles.hero} ${styles.editorialHero} ${online.intro}`}>
+        <Eyebrow>Altitutor Student Online</Eyebrow>
+        <h1>SACE &amp; IB study resources.</h1>
+        <p className={styles.lede}>
+          Revisit what you covered in class and practise at home with resources
+          for the subjects you have access to.
+        </p>
+        <div className={`${styles.actions} ${online.centerActions}`}>
+          <Button href={PRODUCT_LINKS.studentLogin}>Student sign in</Button>
+          <Button href="#resources" secondary>See resource samples</Button>
         </div>
-        <ResourceImage
-          src="/images/marketing/resources-devices.png"
-          alt="Altitutor online resources on a tablet and phone"
-          priority
-        />
       </section>
-      <section
-        id="resources"
-        className={`${styles.container} ${styles.section}`}
-      >
-        <SectionTitle eyebrow="Our resources">
-          Everything you need.
-          <br />
-          <em>Ready when you are.</em>
+      <section aria-label="Inside Altitutor Student Online" className={`${styles.container} ${online.resourceWalkthrough}`}>
+        <CourseWalkthrough product="student" />
+      </section>
+      <section className={`${styles.container} ${styles.section}`} id="resources">
+        <SectionTitle eyebrow="Sample materials">
+          See what you can study.
         </SectionTitle>
-        <div className={styles.resourceRows}>
-          {materials.map(([image, copy], i) => (
-            <article key={copy} className={styles.resourceRow}>
-              <ResourceImage
-                src={resource(image).image!}
-                alt={
-                  resource(image).alt || "Sample Altitutor learning resources"
-                }
-              />
-              <div>
-                <span className={styles.number}>
-                  0{i + 1} / YOUR LEARNING TOOLKIT
-                </span>
-                <Copy block={resource(copy)} />
+        <div className={online.samples}>
+          {samples.map(({ title, description, image, alt }) => (
+            <article className={online.sample} key={title}>
+              <div className={online.samplePage}>
+                <Image src={image} alt={alt} sizes="(max-width: 640px) 85vw, (max-width: 960px) 45vw, 28vw" />
+              </div>
+              <div className={online.sampleText}>
+                <h3>{title}</h3>
+                <p>{description}</p>
+                <Link className={online.secondaryLink} href={image.src} aria-label={`Open sample: ${title}`}>
+                  Open sample
+                </Link>
               </div>
             </article>
           ))}
         </div>
       </section>
-      <section className={styles.mission}>
-        <div className={styles.container}>
-          <div className={styles.split}>
-            <SectionTitle eyebrow="Altitutor student dashboard">
-              Your classroom.
-              <br />
-              <em>Wherever you are.</em>
-            </SectionTitle>
-            <div>
-              <Copy block={resource("eb0ab92")} />
-              <div className={styles.actions}>
-                <Button href={PRODUCT_LINKS.student}>
-                  Visit the student portal
-                </Button>
-              </div>
-            </div>
-          </div>
-          <div className={styles.portalFeatures}>
-            {["8715926", "71a3a3a", "580f969"].map((id) => {
-              const block = resource(id);
-              return (
-                <article className={styles.contentCard} key={id}>
-                  {block.image ? (
-                    <Image
-                      src={block.image}
-                      alt={block.title ?? ""}
-                      width={500}
-                      height={300}
-                      sizes="(max-width: 800px) 85vw, 30vw"
-                    />
-                  ) : null}
-                  <h3>{block.title}</h3>
-                  <Copy block={block} />
-                </article>
-              );
-            })}
-          </div>
+      <section className={`${styles.container} ${online.nextStep}`}>
+        <h2>New to Altitutor?</h2>
+        <p>Ask us what’s available for your subjects or try an in-person lesson in Adelaide.</p>
+        <div className={styles.actions}>
+          <Button href="/about/contact/">Contact us</Button>
+          <Button href={PRODUCT_LINKS.trialBooking} secondary>Book a free trial</Button>
         </div>
       </section>
-      <section className={`${styles.container} ${styles.section}`}>
-        <SectionTitle eyebrow="Choose your access">
-          In class or online.
-          <br />
-          <em>There’s a place for you.</em>
-        </SectionTitle>
-        <div className={styles.accessCards}>
-          <article>
-            <Eyebrow>Already learning with us?</Eyebrow>
-            <h2>Current students</h2>
-            {["562dd27", "29e1651", "a95042e"].map((id) => (
-              <Copy key={id} block={resource(id)} />
-            ))}
-            <div className={styles.actions}>
-              <Button href={PRODUCT_LINKS.student}>Student portal</Button>
-            </div>
-          </article>
-          <article>
-            <Eyebrow>Learn in your own time</Eyebrow>
-            <h2>Online-only access</h2>
-            {["36b5fcc", "913e56d", "f9fbad1"].map((id) => (
-              <Copy key={id} block={resource(id)} />
-            ))}
-            <div className={styles.actions}>
-              <Button href={PRODUCT_LINKS.student}>
-                Explore online courses
-              </Button>
-            </div>
-          </article>
-        </div>
-      </section>
-      <TrialCTA />
     </>
   );
 }

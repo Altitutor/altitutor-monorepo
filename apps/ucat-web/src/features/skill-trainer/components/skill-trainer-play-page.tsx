@@ -403,6 +403,9 @@ export function SkillTrainerPlayPage({
   const [actionInFlight, setActionInFlight] = useState(false);
   const [optimisticAdvanced, setOptimisticAdvanced] = useState(false);
   const actionInFlightRef = useRef(false);
+  const exitInFlightRef = useRef(false);
+  const [exitDialogOpen, setExitDialogOpen] = useState(false);
+  const [exiting, setExiting] = useState(false);
   const expiryWaitTimeoutRef = useRef<number | null>(null);
   const initialStartPromiseRef =
     useRef<Promise<SkillTrainerAttemptState> | null>(null);
@@ -424,7 +427,10 @@ export function SkillTrainerPlayPage({
   );
   const localMode = initialState != null;
   const inProgress = Boolean(state && !state.isCompleted && !embedded);
-  const { confirmDiscard } = useLeaveGuard(inProgress, state?.attempt.id);
+  const { discardActiveAttempt } = useLeaveGuard(
+    inProgress,
+    state?.attempt.id,
+  );
 
   const applyState = useCallback((next: SkillTrainerAttemptState | null) => {
     if (next && attemptUnavailableRef.current) return;
@@ -575,7 +581,8 @@ export function SkillTrainerPlayPage({
       if (
         !currentState ||
         currentState.isCompleted ||
-        actionInFlightRef.current
+        actionInFlightRef.current ||
+        exitInFlightRef.current
       )
         return;
       actionInFlightRef.current = true;
@@ -839,9 +846,13 @@ export function SkillTrainerPlayPage({
   }, []);
 
   const handleExit = useCallback(async () => {
+    if (exitInFlightRef.current) return;
+    exitInFlightRef.current = true;
+    setExitDialogOpen(false);
+    setExiting(true);
     setActionError(null);
     try {
-      if (await confirmDiscard()) {
+      if (await discardActiveAttempt()) {
         // Navigation may be delayed or the page retained; stop using the discarded run now.
         attemptUnavailableRef.current = true;
         applyState(null);
@@ -855,8 +866,11 @@ export function SkillTrainerPlayPage({
       setActionError(
         error instanceof Error ? error.message : "Failed to discard attempt",
       );
+    } finally {
+      exitInFlightRef.current = false;
+      setExiting(false);
     }
-  }, [applyState, confirmDiscard, router, slug]);
+  }, [applyState, discardActiveAttempt, router, slug]);
 
   if (loading) {
     return (
@@ -924,7 +938,8 @@ export function SkillTrainerPlayPage({
 
   const score = state.attempt.score;
   const streak = state.attempt.streak_count;
-  const disabled = actionInFlight && !optimisticAdvanced;
+  const leavingRun = exitDialogOpen || exiting;
+  const disabled = leavingRun || (actionInFlight && !optimisticAdvanced);
 
   return (
     <>
@@ -941,7 +956,16 @@ export function SkillTrainerPlayPage({
             streak={streak}
             streakEnabled={state.attempt.config_snapshot.streak_enabled}
             scoreDelta={scoreDelta}
-            onExit={embedded ? undefined : () => void handleExit()}
+            exitConfirmation={
+              embedded
+                ? undefined
+                : {
+                    open: exitDialogOpen,
+                    pending: exiting,
+                    onOpenChange: setExitDialogOpen,
+                    onConfirm: () => void handleExit(),
+                  }
+            }
           />
         </div>
 
@@ -971,7 +995,7 @@ export function SkillTrainerPlayPage({
           </div>
         ) : null}
 
-        <div id="tour-skill-trainer-workspace">
+        <div id="tour-skill-trainer-workspace" inert={exiting}>
           {trainerKey === "find_word" && findWordContent ? (
             <FindWordTrainer
               content={findWordContent}
@@ -985,7 +1009,7 @@ export function SkillTrainerPlayPage({
               draggingKeywordId={draggingKeywordId}
               onSelectKeyword={setSelectedKeywordId}
               onDragKeyword={setDraggingKeywordId}
-              disabled={disabled && trainerKey !== "find_word"}
+              disabled={leavingRun}
               onPlace={(keywordId, characterIndex) =>
                 void submit({
                   type: "place_word",

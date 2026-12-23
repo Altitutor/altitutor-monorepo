@@ -48,7 +48,10 @@ jobs:
       (vars.MOBILE_RELEASE_V2 == 'true' ||
        (vars.MOBILE_RELEASE_V2 == 'preview' &&
         (github.event.workflow_run.head_branch == 'develop' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'deliver')))) &&
-      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        (github.event.workflow_run.head_branch == 'main' || vars.MOBILE_RELEASE_V2 == 'preview' || vars.MOBILE_PREVIEW_ENABLED == 'true'))) &&
+      (github.event_name != 'schedule' || vars.MOBILE_PLAY_ROLLOUT_ENABLED == 'true')
     runs-on: ubuntu-latest
     outputs:
       source: ${{ steps.identity.outputs.source }}
@@ -84,6 +87,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           MOBILE_DEPLOYMENT_ID: ${{ steps.identity.outputs.deployment }}
           MOBILE_SOURCE_DIR: release-source
+          TEACHING_LIVE_SOURCE_SHA: ${{ vars.TEACHING_LIVE_SOURCE_SHA }}
         run: node scripts/mobile-release-plan.mjs select
 
   expo:

@@ -1,5 +1,8 @@
 import "server-only";
-import { ensureMailboxIdentity } from "./identity";
+import {
+  ensureMailboxIdentity,
+  MailboxIdentityUnavailableError,
+} from "./identity";
 import { createClient } from "@/shared/lib/supabase/server-ssr";
 import { getServerSupabaseAdmin } from "@/shared/lib/supabase/server";
 
@@ -25,16 +28,18 @@ export async function emailStaffAccess() {
   return { db, admin, staff: staff.data };
 }
 
-export async function emailAccess() {
+export async function emailAccess({ reportIdentityOutage = false } = {}) {
   const access = await emailStaffAccess();
   if (access.error !== undefined) return { error: access.error, status: access.status };
   try {
     const mailbox = await ensureMailboxIdentity(access.admin);
     return { ...access, mailbox };
-  } catch {
+  } catch (error) {
     return {
       error:
-        "Mailbox configuration does not match this database. Existing mail was preserved.",
+        reportIdentityOutage && error instanceof MailboxIdentityUnavailableError
+          ? "Mailbox verification is temporarily unavailable. Try again shortly."
+          : "Mailbox configuration does not match this database. Existing mail was preserved.",
       status: 503,
     } as const;
   }

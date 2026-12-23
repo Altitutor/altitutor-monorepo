@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useRef } from "react";
 import { skillTrainerApi } from "@/features/skill-trainer/api/skill-trainer-api";
 
-export const SKILL_TRAINER_LEAVE_MESSAGE =
-  "Leave this skill trainer? Your current run will be discarded.";
+export const SKILL_TRAINER_LEAVE_TITLE = "Leave this skill trainer?";
+export const SKILL_TRAINER_LEAVE_DESCRIPTION =
+  "Your current run will be discarded.";
 
 /**
  * Skill trainer runs only live for the current play page. Confirm intentional
@@ -34,11 +35,11 @@ export function useLeaveGuard(active: boolean, attemptId?: string) {
     [attemptId],
   );
 
-  const confirmDiscard = useCallback(async () => {
-    if (!active || !window.confirm(SKILL_TRAINER_LEAVE_MESSAGE)) return false;
+  const discardActiveAttempt = useCallback(async () => {
+    if (!active || !attemptId) return false;
     await discard();
     return true;
-  }, [active, discard]);
+  }, [active, attemptId, discard]);
 
   useEffect(() => {
     if (cleanupTimerRef.current != null) {
@@ -64,7 +65,13 @@ export function useLeaveGuard(active: boolean, attemptId?: string) {
 
       event.preventDefault();
       event.stopPropagation();
-      if (!window.confirm(SKILL_TRAINER_LEAVE_MESSAGE)) return;
+      if (
+        !window.confirm(
+          `${SKILL_TRAINER_LEAVE_TITLE} ${SKILL_TRAINER_LEAVE_DESCRIPTION}`,
+        )
+      ) {
+        return;
+      }
 
       const navigate = () => window.location.assign(nextUrl.href);
       void discard().then(navigate, navigate);
@@ -87,5 +94,5 @@ export function useLeaveGuard(active: boolean, attemptId?: string) {
     };
   }, [active, attemptId, discard]);
 
-  return { confirmDiscard };
+  return { discardActiveAttempt };
 }

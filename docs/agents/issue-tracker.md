@@ -77,12 +77,8 @@ exact commands/results and limits, candidate commit/PR, remaining step and owner
 and resume condition. Attach useful sanitized screenshots and evidence. Local
 paths or collapsed chat history alone are insufficient for a portable handoff.
 
-A human review request needs the concrete question, expected behavior, evidence,
-a pinned commit/version and a usable review/preview link. Record preview URL,
-affected app, exact SHA/version and access/expiry limits. A localhost URL is not a
-portable iPad preview. Do not claim an agent-owned process survives the task.
-Phase two will provide previews independent of agent lifetime; until then, report
-that limitation and retain a reviewable commit/PR/version in Linear.
+For a human review request, follow the [UI review workflow](../../.agents/skills/work-on-ticket/references/ui-review.md)
+for the decision, pinned evidence, access and handoff.
 
 ## States and eligibility
 

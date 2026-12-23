@@ -53,6 +53,25 @@ async function moveViaDrag(page: Page, source: Locator, destination: Locator) {
   }
 }
 
+test('file details show the staff member who uploaded the file', async ({ page }) => {
+  const fileName = `Owner check ${randomUUID().slice(0, 8)}.txt`;
+  await signIn(page);
+  await page.goto('/files', { waitUntil: 'domcontentloaded' });
+  await page.locator('input[type=file][aria-label="Upload files"]').setInputFiles({
+    name: fileName,
+    mimeType: 'text/plain',
+    buffer: Buffer.from('Files owner regression fixture'),
+  });
+
+  await page.getByRole('button', { name: fileName, exact: true }).click({ timeout: 20_000 });
+  const preview = page.getByRole('dialog', { name: fileName, exact: true });
+  await expect(preview.getByRole('region', { name: 'File preview' })).toBeVisible({ timeout: 30_000 });
+  const details = preview.getByRole('complementary', { name: 'Properties' });
+  await expect(details.getByText('Uploaded by', { exact: true })).toBeVisible();
+  await expect(details.getByText('Admin User', { exact: true })).toBeVisible();
+  await expect(details.getByText('Private', { exact: true })).toBeVisible();
+});
+
 test('staff organise a real upload, link a Topic, and download the original bytes', async ({ page }) => {
   const folderName = `Lesson folder ${randomUUID().slice(0, 8)}`;
   const fileName = 'Function planning notes.txt';

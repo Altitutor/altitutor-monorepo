@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo } from 'react';
-import { Button, SearchableSelect } from '@altitutor/ui';
+import { Button, SearchableSelect, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@altitutor/ui';
 import { Phone } from 'lucide-react';
 import type { Sender } from '../api/queries';
 
@@ -78,36 +78,47 @@ export function ComposerSenderSelector({
     </Button>
   );
 
+  const selector = (
+    <SearchableSelect<Sender>
+      items={[]}
+      groups={groups}
+      value={selectedSender ?? null}
+      onValueChange={(sender) => sender && onSelectSender(sender.id)}
+      getItemId={(s) => s.id}
+      getItemLabel={getSenderDisplayName}
+      getItemValue={(s) =>
+        `${getSenderDisplayName(s)} ${s.label ?? ''} ${s.phone_e164 ?? ''}`.trim()
+      }
+      placeholder="Select sender"
+      searchPlaceholder="Search senders..."
+      emptyMessage="No senders found"
+      trigger={canExpand ? trigger : <TooltipTrigger asChild>{trigger}</TooltipTrigger>}
+      disabled={disabled}
+      contentWidth="320px"
+      align="start"
+      renderItem={(sender, isSelected) => (
+        <div className="flex flex-col items-start w-full">
+          <span className={isSelected ? 'font-medium' : ''}>
+            {getSenderDisplayName(sender)}
+          </span>
+          {sender.is_default && (
+            <span className="text-xs text-muted-foreground">Default</span>
+          )}
+        </div>
+      )}
+    />
+  );
+
   return (
     <div className="flex-shrink-0">
-      <SearchableSelect<Sender>
-        items={[]}
-        groups={groups}
-        value={selectedSender ?? null}
-        onValueChange={(sender) => sender && onSelectSender(sender.id)}
-        getItemId={(s) => s.id}
-        getItemLabel={getSenderDisplayName}
-        getItemValue={(s) =>
-          `${getSenderDisplayName(s)} ${s.label ?? ''} ${s.phone_e164 ?? ''}`.trim()
-        }
-        placeholder="Select sender"
-        searchPlaceholder="Search senders..."
-        emptyMessage="No senders found"
-        trigger={trigger}
-        disabled={disabled}
-        contentWidth="320px"
-        align="start"
-        renderItem={(sender, isSelected) => (
-          <div className="flex flex-col items-start w-full">
-            <span className={isSelected ? 'font-medium' : ''}>
-              {getSenderDisplayName(sender)}
-            </span>
-            {sender.is_default && (
-              <span className="text-xs text-muted-foreground">Default</span>
-            )}
-          </div>
-        )}
-      />
+      {canExpand ? selector : (
+        <TooltipProvider delayDuration={150}>
+          <Tooltip>
+            {selector}
+            <TooltipContent side="top">Select sender</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+      )}
     </div>
   );
 }

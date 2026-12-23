@@ -74,6 +74,39 @@ test('Play promotion stages the approved bundle at ten percent and skips a dupli
   assert.equal(commits, 1);
 });
 
+test('Tutor Play promotion publishes the exact approved bundle at 100 percent', async () => {
+  const tutor = storeApps['tutor-app'];
+  const tutorCandidate = { ...candidate, version: '1.0.1' };
+  const expected = { name: `cd-${candidate.source}`, versionCodes: ['12'], status: 'completed' };
+  let productionReleases = [{ versionCodes: ['7'], status: 'completed' }];
+  let verified = false;
+  let commits = 0;
+  const store = googleStore(async (path, options = {}) => {
+    if (path.endsWith('/internal/releases')) return { releases: [published(12)] };
+    if (path.endsWith('/production/releases') || path.endsWith('/qa/releases')) return {};
+    if (path.endsWith('/edits')) return { id: 'edit-1' };
+    if (path.endsWith('/tracks')) return { tracks: [
+      { track: 'internal', releases: [{ versionCodes: ['12'], status: 'completed' }] },
+      { track: 'production', releases: productionReleases },
+    ] };
+    if (path.endsWith('/tracks/production')) {
+      assert.deepEqual(options.body, { track: 'production', releases: [expected] });
+      return {};
+    }
+    if (path.endsWith(':commit')) {
+      assert.equal(verified, true);
+      productionReleases = [expected];
+      commits += 1;
+      return {};
+    }
+    if (path.endsWith('/edits/edit-1') && options.method === 'DELETE') return null;
+    throw new Error('Unexpected store request');
+  }, tutor);
+  assert.equal(await store.promote(tutorCandidate, async () => { verified = true; }), 'production-completed');
+  assert.equal(await store.promote(tutorCandidate, async () => assert.fail('Already promoted')), 'production-completed');
+  assert.equal(commits, 1);
+});
+
 test('App Store verifies internal testing from the exact build and its included beta groups', async () => {
   let linkedGroup = 'other';
   let internal = false;

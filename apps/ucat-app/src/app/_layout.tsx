@@ -2,6 +2,7 @@ import { ApplePurchasesProvider } from "@/features/apple-subscription/purchases"
 import { Sentry } from "@/lib/sentry-client";
 import { requireOptionalNativeModule } from "expo";
 import { channel } from "expo-updates";
+import { iPadSheetCloseOptions, isIPad } from "@/features/navigation/ipad-sheet-close";
 import { sheetDiagnostics } from "@/features/navigation/sheet-diagnostics-client";
 import {
   SheetNavigationProvider,
@@ -24,6 +25,7 @@ import { AppThemeProvider, useAppTheme } from "@/features/settings/theme";
 import { ExamToolsProvider } from "@/features/question-engine/components/exam-tools";
 import { ThemeProvider, DarkTheme, DefaultTheme } from "expo-router";
 import { Stack } from "expo-router/stack";
+import type { NativeStackNavigationOptions } from "expo-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { StatusBar } from "expo-status-bar";
 import { AuthProvider, useAuth } from "@/features/auth/auth-provider";
@@ -32,6 +34,13 @@ import {
   useNotificationNavigation,
   usePushRegistration,
 } from "@/features/notifications/push";
+const sheetOptions = {
+  presentation: "formSheet",
+  sheetGrabberVisible: true,
+  sheetAllowedDetents: [0.5, 1],
+  ...iPadSheetCloseOptions,
+} satisfies NativeStackNavigationOptions;
+
 function Root() {
   return (
     <AppThemeProvider>
@@ -152,28 +161,22 @@ function Navigation() {
             <Stack.Screen
               name="settings"
               options={{
+                ...sheetOptions,
                 headerShown: false,
-                presentation: "formSheet",
-                sheetAllowedDetents: [0.5, 1],
-                sheetGrabberVisible: true,
               }}
             />
             <Stack.Screen
               name="study-orb"
               options={{
                 title: "Your study companion",
-                presentation: "formSheet",
-                sheetAllowedDetents: [0.5, 1],
-                sheetGrabberVisible: true,
+                ...sheetOptions,
               }}
             />
             <Stack.Screen
               name="lesson-navigator"
               options={{
                 title: "Lesson parts",
-                presentation: "formSheet",
-                sheetAllowedDetents: [0.5, 1],
-                sheetGrabberVisible: true,
+                ...sheetOptions,
               }}
             />
             <Stack.Screen
@@ -184,18 +187,14 @@ function Navigation() {
               name="exam-start"
               options={{
                 title: "Your attempt",
-                presentation: "formSheet",
-                sheetAllowedDetents: [0.5, 1],
-                sheetGrabberVisible: true,
+                ...sheetOptions,
               }}
             />
             <Stack.Screen
               name="lesson-start"
               options={{
                 title: "Lesson",
-                presentation: "formSheet",
-                sheetAllowedDetents: [0.5, 1],
-                sheetGrabberVisible: true,
+                ...sheetOptions,
               }}
             />
             <Stack.Screen name="lesson/[id]" options={{ title: "Lesson" }} />
@@ -203,9 +202,7 @@ function Navigation() {
               name="notifications"
               options={{
                 title: "Notifications",
-                presentation: "formSheet",
-                sheetAllowedDetents: [0.5, 1],
-                sheetGrabberVisible: true,
+                ...sheetOptions,
                 headerLargeTitleEnabled: false,
               }}
             />
@@ -220,21 +217,22 @@ function Navigation() {
             />
             <Stack.Screen
               name="calculator"
-              options={{
-                title: "",
-                headerShown: false,
-                presentation: "formSheet",
-                sheetAllowedDetents: [0.5, 1],
-                sheetGrabberVisible: true,
-              }}
+              options={
+                isIPad
+                  ? {
+                      ...iPadSheetCloseOptions,
+                      title: "Calculator",
+                      presentation: "modal",
+                    }
+                  : { ...sheetOptions, title: "", headerShown: false }
+              }
             />
             <Stack.Screen
               name="exam-menu"
               options={{
                 title: "Attempt",
-                presentation: "formSheet",
+                ...sheetOptions,
                 sheetAllowedDetents: [0.5],
-                sheetGrabberVisible: true,
               }}
             />
             <Stack.Screen
@@ -253,27 +251,22 @@ function Navigation() {
               name="trainer-start"
               options={{
                 title: "Skill trainer",
-                presentation: "formSheet",
-                sheetAllowedDetents: [0.5, 1],
-                sheetGrabberVisible: true,
+                ...sheetOptions,
               }}
             />
             <Stack.Screen
               name="question-navigator"
               options={{
                 title: "Questions",
-                presentation: "formSheet",
-                sheetAllowedDetents: [0.5, 1],
-                sheetGrabberVisible: true,
+                ...sheetOptions,
               }}
             />
             <Stack.Screen
               name="trainer-menu"
               options={{
                 title: "Skill trainer",
-                presentation: "formSheet",
+                ...sheetOptions,
                 sheetAllowedDetents: [0.5],
-                sheetGrabberVisible: true,
               }}
             />
             <Stack.Screen
