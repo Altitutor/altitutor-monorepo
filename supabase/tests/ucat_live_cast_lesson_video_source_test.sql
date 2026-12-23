@@ -15,10 +15,11 @@ UPDATE public.ucat_live_sessions SET active_block_id='a5980000-0000-4000-8000-00
 SELECT is(public.ucat_live_cast_lesson_video_begin('00000000-0000-0000-0000-000000000010','a5980000-0000-4000-8000-000000000091','a5980000-0000-4000-8000-000000000092','a5980000-0000-4000-8000-000000000132'),1::bigint,'DEV-598: a Lesson video is selected by its placement');
 SELECT is(public.ucat_live_cast_presented_source('00000000-0000-0000-0000-000000000010','a5980000-0000-4000-8000-000000000091',1)->>'videoUrl','https://youtu.be/dQw4w9WgXcQ','DEV-598: the video source carries its authored URL');
 SELECT ok(position('PRIVATE EXPLANATION' in public.ucat_live_cast_presented_source('00000000-0000-0000-0000-000000000010','a5980000-0000-4000-8000-000000000091',1)::text)=0,'DEV-598: video notes do not reach the cast');
-SELECT throws_ok($$SELECT public.ucat_live_cast_lesson_video_begin('00000000-0000-0000-0000-000000000010','a5980000-0000-4000-8000-000000000091','a5980000-0000-4000-8000-000000000092','a5980000-0000-4000-8000-000000000134')$$,'PT409','Lesson video unavailable','DEV-598: an adjacent question solution video is not presented');
 SELECT throws_ok($$SELECT public.ucat_live_cast_presented_source('00000000-0000-0000-0000-000000000011','a5980000-0000-4000-8000-000000000091',1)$$,'42501','Not present in this UCAT session','DEV-598: an unrelated tutor cannot read a video source');
 UPDATE public.ucat_learning_module_blocks SET content=jsonb_set(content,'{url}',to_jsonb('https://vimeo.com/123456'::text)) WHERE id='a5980000-0000-4000-8000-000000000132';
 SELECT throws_ok($$SELECT public.ucat_live_cast_presented_source('00000000-0000-0000-0000-000000000010','a5980000-0000-4000-8000-000000000091',1)$$,'PT409','Cast is no longer current','DEV-598: editing the video invalidates the prior source');
+SELECT is(public.ucat_live_cast_lesson_video_begin('00000000-0000-0000-0000-000000000010','a5980000-0000-4000-8000-000000000091','a5980000-0000-4000-8000-000000000092','a5980000-0000-4000-8000-000000000134'),2::bigint,'DEV-598: a linked teaching video remains selectable immediately after a question');
+SELECT is(public.ucat_live_cast_presented_source('00000000-0000-0000-0000-000000000010','a5980000-0000-4000-8000-000000000091',2)->>'videoUrl','https://youtu.be/dQw4w9WgXcQ','DEV-598: the presenter resolves the adjacent teaching video');
 SELECT ok(NOT has_function_privilege('authenticated','public.ucat_live_cast_lesson_video_begin(uuid,uuid,uuid,uuid)','EXECUTE'),'DEV-598: video source selection is service-only');
 SELECT * FROM finish();
 ROLLBACK;

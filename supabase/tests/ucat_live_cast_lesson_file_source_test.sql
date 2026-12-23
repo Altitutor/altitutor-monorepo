@@ -2,7 +2,7 @@ BEGIN;
 SELECT no_plan();
 INSERT INTO public.files(id,filename,mimetype,size_bytes,storage_provider,bucket,storage_path) VALUES
 ('a5980000-0000-4000-8000-000000000121','Reading passage.pdf','application/pdf',100,'supabase','ucat-learning','fixture/passage.pdf'),
-('a5980000-0000-4000-8000-000000000122','Worked solution.pdf','application/pdf',100,'supabase','ucat-learning','fixture/solution.pdf');
+('a5980000-0000-4000-8000-000000000122','Teaching diagram.pdf','application/pdf',100,'supabase','ucat-learning','fixture/diagram.pdf');
 INSERT INTO public.ucat_learning_module_blocks(id,learning_module_id,block_type,index,require_completion_before_next,content,file_id,question_id) VALUES
 ('a5980000-0000-4000-8000-000000000123','f2000000-0000-4000-8000-000000000001','video',10000,false,'{"url":"https://example.org/video"}'::jsonb,NULL,NULL),
 ('a5980000-0000-4000-8000-000000000124','f2000000-0000-4000-8000-000000000001','file',10001,false,'{}'::jsonb,'a5980000-0000-4000-8000-000000000121',NULL),
@@ -19,10 +19,12 @@ SELECT is(public.ucat_live_cast_lesson_file_begin('00000000-0000-0000-0000-00000
 SELECT is(public.ucat_live_cast_presented_source('00000000-0000-0000-0000-000000000010','a5980000-0000-4000-8000-000000000081',1)->>'fileId','a5980000-0000-4000-8000-000000000121','DEV-598: the selected source identifies only the linked file');
 SELECT ok(position('fixture/passage.pdf' in public.ucat_live_cast_presented_source('00000000-0000-0000-0000-000000000010','a5980000-0000-4000-8000-000000000081',1)::text)=0,'DEV-598: the presented source does not expose storage paths');
 SELECT is(public.ucat_live_cast_lesson_file_asset('00000000-0000-0000-0000-000000000010','a5980000-0000-4000-8000-000000000081',1),'{"fileId":"a5980000-0000-4000-8000-000000000121","bucket":"ucat-learning","path":"fixture/passage.pdf"}'::jsonb,'DEV-598: the server can resolve only the current linked file for signing');
-SELECT throws_ok($$SELECT public.ucat_live_cast_lesson_file_begin('00000000-0000-0000-0000-000000000010','a5980000-0000-4000-8000-000000000081','a5980000-0000-4000-8000-000000000082','a5980000-0000-4000-8000-000000000126')$$,'PT409','Lesson file unavailable','DEV-598: an adjacent question solution file is not presented');
 SELECT throws_ok($$SELECT public.ucat_live_cast_lesson_file_asset('00000000-0000-0000-0000-000000000011','a5980000-0000-4000-8000-000000000081',1)$$,'42501','Not present in this UCAT session','DEV-598: an unassigned tutor cannot resolve the file');
 UPDATE public.ucat_learning_module_blocks SET file_id='a5980000-0000-4000-8000-000000000122' WHERE id='a5980000-0000-4000-8000-000000000124';
 SELECT throws_ok($$SELECT public.ucat_live_cast_lesson_file_asset('00000000-0000-0000-0000-000000000010','a5980000-0000-4000-8000-000000000081',1)$$,'PT409','Cast is no longer current','DEV-598: replacing the linked file revokes its prior source');
+SELECT is(public.ucat_live_cast_lesson_file_begin('00000000-0000-0000-0000-000000000010','a5980000-0000-4000-8000-000000000081','a5980000-0000-4000-8000-000000000082','a5980000-0000-4000-8000-000000000126'),2::bigint,'DEV-598: a linked teaching file remains selectable immediately after a question');
+SELECT is(public.ucat_live_cast_lesson_file_asset('00000000-0000-0000-0000-000000000010','a5980000-0000-4000-8000-000000000081',2)->>'path','fixture/diagram.pdf','DEV-598: the presenter resolves the adjacent teaching file');
+SELECT throws_ok($$SELECT public.ucat_live_cast_lesson_file_asset('00000000-0000-0000-0000-000000000011','a5980000-0000-4000-8000-000000000081',2)$$,'42501','Not present in this UCAT session','DEV-598: an unassigned tutor cannot resolve the adjacent teaching file');
 SELECT ok(NOT has_function_privilege('authenticated','public.ucat_live_cast_lesson_file_asset(uuid,uuid,bigint)','EXECUTE') AND NOT has_function_privilege('authenticated','public.ucat_live_cast_lesson_file_begin(uuid,uuid,uuid,uuid)','EXECUTE'),'DEV-598: file source and signing lookup are service-only');
 SELECT * FROM finish();
 ROLLBACK;
