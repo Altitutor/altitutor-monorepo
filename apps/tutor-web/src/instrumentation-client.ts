@@ -3,6 +3,7 @@ import { sentryWebCompatibilityOptions } from "@altitutor/shared";
 import { sanitizeInterviewCallEvent, resolveSentryCollection } from "@altitutor/shared";
 import * as Sentry from "@sentry/nextjs";
 import { filterExpectedTutorWebError } from "@/lib/sentry/before-send";
+import { sanitizeStemPickerEvent } from "@/lib/sentry/stem-picker-evidence";
 
 const dsn = process.env.NEXT_PUBLIC_SENTRY_DSN;
 const hostname = typeof window === "undefined" ? undefined : window.location.hostname;
@@ -31,7 +32,8 @@ Sentry.init({
     const filtered = filterExpectedTutorWebError(event, hint);
     const safe = filtered ? sanitizeInterviewCallEvent(filtered) : null;
     const sanitized = safe ? sanitizeSubjectCoverEvent(safe) : null;
-    return sanitized ? sanitizeNotificationRealtimeEvent(sanitized) : null;
+    const notificationSafe = sanitized ? sanitizeNotificationRealtimeEvent(sanitized) : null;
+    return notificationSafe ? sanitizeStemPickerEvent(notificationSafe, hint) : null;
   },
   tracesSampleRate: collection.errors ? 0.1 : 0,
   replaysSessionSampleRate: 0,

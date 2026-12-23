@@ -69,6 +69,30 @@ describe('tutor browser collection', () => {
     });
     expect(JSON.stringify(sent)).not.toMatch(/private|00000000/);
   });
+  it('sends only allowlisted picker timeout evidence and respects collection policy', () => {
+    const event: Sentry.ErrorEvent = {
+      type: undefined, message: 'Tutor UCAT stem picker statement timeout',
+      tags: { 'ucat.stem_picker.stage': 'continuation', 'ucat.stem_picker.published_only': false, private: 'private tag' },
+      extra: { requested_size: 500, elapsed_ms: 8004, cursor: 'private cursor' },
+      release: 'test-release', environment: 'sentry-test',
+      user: { id: 'private tutor' }, request: { url: 'https://private.example' },
+      breadcrumbs: [{ message: 'private request' }], exception: { values: [{ value: 'private details' }] },
+      contexts: { trace: { trace_id: 'private trace', span_id: 'private span' } },
+    };
+    const local = initialize({});
+    expect(local?.beforeSend?.(event, {})).toBeNull();
+
+    const enabled = initialize({ NEXT_PUBLIC_SENTRY_TEST_OPT_IN: 'true' });
+    const sent = enabled?.beforeSend?.(event, {});
+    expect(sent).toMatchObject({
+      release: 'test-release', environment: 'sentry-test', message: event.message,
+      fingerprint: ['tutor-ucat-stem-picker-statement-timeout'],
+      tags: { app: 'tutor-web', 'ucat.stem_picker.stage': 'continuation', 'ucat.stem_picker.published_only': false, 'ucat.stem_picker.outcome': '57014' },
+      extra: { requested_size: 500, elapsed_ms: 8004 },
+    });
+    expect(JSON.stringify(sent)).not.toContain('private');
+    expect(enabled?.beforeSend?.({ ...event, extra: { requested_size: 1001, elapsed_ms: 8004 } }, {})).toBeNull();
+  });
   it('disables even feedback when the E2E/CI kill switch is set', () => {
     const options = initialize({ NEXT_PUBLIC_SENTRY_DISABLED: 'true', NEXT_PUBLIC_SENTRY_TEST_OPT_IN: 'true' });
     expect(options?.enabled).toBe(false);
