@@ -11,6 +11,7 @@ import { createServerClient } from "@supabase/ssr";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { NextResponse, type NextRequest } from "next/server";
 import { authEntryPath } from "@/features/auth/lib/return-intent";
+import { observeNativeAuthIngress } from "@/features/auth/server/native-continue-diagnostics";
 import { instrumentSupabaseClient } from "@/lib/sentry/instrument-supabase-client";
 
 const SESSION_DEADLINE_MS = 10_000;
@@ -311,7 +312,12 @@ export async function handleAuthRequest(request: NextRequest) {
   }
 }
 
-export const middleware = handleAuthRequest;
+export async function middleware(request: NextRequest) {
+  const reportIngress = observeNativeAuthIngress(request);
+  const response = await handleAuthRequest(request);
+  reportIngress?.(response);
+  return response;
+}
 
 export const config = {
   matcher: [
