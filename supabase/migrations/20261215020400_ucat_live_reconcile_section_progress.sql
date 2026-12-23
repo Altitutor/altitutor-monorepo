@@ -361,3 +361,6 @@ BEGIN
   );
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.get_student_ucat_section_progress_summary_entitled(integer)
+  FROM PUBLIC, anon;

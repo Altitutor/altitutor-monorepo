@@ -167,3 +167,8 @@ BEGIN
   RETURN jsonb_build_object('kind', 'file', 'bucket', selected_file.bucket, 'path', selected_file.storage_path, 'filename', selected_file.filename);
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.ucat_live_cast_presented_source_before_trainer_images(uuid, uuid, bigint)
+  FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.ucat_live_cast_presented_source_without_lesson_video(uuid, uuid, bigint)
+  FROM PUBLIC, anon, authenticated, service_role;

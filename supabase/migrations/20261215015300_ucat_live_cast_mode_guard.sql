@@ -313,3 +313,6 @@ BEGIN
   RETURN next_generation;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.ucat_live_cast_trainer_begin_before_new_image_links(uuid, uuid, uuid, uuid, uuid)
+  FROM PUBLIC, anon, authenticated, service_role;
