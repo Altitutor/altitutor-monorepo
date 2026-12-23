@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import type { RenderOptions } from "@testing-library/react";
 import { ToastProvider } from "@altitutor/ui";
 import { QuickActionsProvider } from "@/shared/contexts/QuickActionsContext";
-import { render as rtlRender, screen, within } from "@testing-library/react";
+import { fireEvent, render as rtlRender, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Tables } from "@altitutor/shared";
@@ -143,5 +143,53 @@ it("expands the default hours and dims the student’s session without hiding it
   expect(within(card).getByText("Alice Williams")).toHaveClass("opacity-50");
   expect(within(card).getByText("Bob Taylor")).toBeVisible();
   expect(within(card).getByText("Jo Chan")).toBeVisible();
+  client.clear();
+});
+
+it("shows meeting participants on the calendar card like a class", () => {
+  const client = new QueryClient();
+  const student = { id: "student", first_name: "Alice", last_name: "Williams" } as Tables<"students">;
+  const tutor = { id: "tutor", first_name: "Jo", last_name: "Chan" } as Tables<"staff">;
+  render(<QueryClientProvider client={client}><SessionsCalendarView initialDate="2026-11-03" source={{
+    sessions: [{ id: "meeting", long_name: "Check-in", type: "CHECK_IN", start_at: "2026-11-03T00:00:00Z", end_at: "2026-11-03T01:00:00Z" } as Tables<"sessions">],
+    classesById: {}, subjectsById: {}, sessionStudents: { meeting: [student] }, sessionStaff: { meeting: [tutor] }, tutorLogs: {},
+  }} /></QueryClientProvider>);
+  const card = screen.getByLabelText("Check-in details");
+  expect(within(card).getByText(/Alice Williams|AW/)).toBeVisible();
+  expect(within(card).getByText(/Jo Chan|JC/)).toBeVisible();
+  client.clear();
+});
+
+it("shows a subject's long title when it fits and its short title when it does not", () => {
+  const client = new QueryClient();
+  const width = jest.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(200);
+  const textWidth = jest.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(150);
+  const subject = { id: 'math', name: 'Mathematical Methods', long_name: 'SACE 12 Mathematical Methods', short_name: '12MATH' } as Tables<'subjects'>;
+  const view = (id: string) => <QueryClientProvider client={client}><SessionsCalendarView initialDate="2026-11-03" source={{
+    sessions: [{ id, type: 'CLASS', subject_id: 'math', start_at: '2026-11-03T00:00:00Z', end_at: '2026-11-03T01:00:00Z' } as Tables<'sessions'>],
+    classesById: {}, subjectsById: { math: subject }, sessionStudents: {}, sessionStaff: {}, tutorLogs: {},
+  }} /></QueryClientProvider>;
+  const { unmount } = render(view('wide'));
+  expect(screen.getByTitle('SACE 12 Mathematical Methods').lastChild).toHaveTextContent('SACE 12 Mathematical Methods');
+  unmount();
+  textWidth.mockReturnValue(250);
+  render(view('narrow'));
+  expect(screen.getByTitle('SACE 12 Mathematical Methods').lastChild).toHaveTextContent('12MATH');
+  width.mockRestore();
+  textWidth.mockRestore();
+  client.clear();
+});
+
+it('zooms the calendar and resets on double click', async () => {
+  const client = new QueryClient();
+  render(<QueryClientProvider client={client}><SessionsCalendarView initialDate="2026-11-03" source={{ sessions: [], classesById: {}, subjectsById: {}, sessionStudents: {}, sessionStaff: {}, tutorLogs: {} }} /></QueryClientProvider>);
+  const zoom = screen.getByRole('slider', { name: 'Calendar vertical zoom' });
+  expect(zoom).toHaveValue('132');
+  expect(screen.getByText('9 AM')).toHaveStyle({ height: '132px' });
+  fireEvent.change(zoom, { target: { value: '138' } });
+  expect(zoom).toHaveValue('138');
+  expect(screen.getByText('9 AM')).toHaveStyle({ height: '138px' });
+  await userEvent.dblClick(zoom);
+  expect(zoom).toHaveValue('132');
   client.clear();
 });
