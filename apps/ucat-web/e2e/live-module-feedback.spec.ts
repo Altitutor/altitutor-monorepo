@@ -28,7 +28,8 @@ test('DEV-598: live module feedback is score-only without changing tutor or self
   await expect(student.getByRole('heading', { name: 'Questions complete' })).toBeVisible({ timeout: 90_000 })
   await expect(student.getByText('Score: 1 / 1', { exact: true })).toBeVisible()
   await expect(student.getByText('Review answers', { exact: true })).toHaveCount(0)
-  await expect(student.getByText('Worked solutions are unavailable during the live session.')).toBeVisible()
+  await expect(student.getByText('Wait for tutor to advance session.', { exact: true })).toBeVisible()
+  await expect(student.getByText('Worked solutions are unavailable during the live session.')).toHaveCount(0)
   const responses = await student.evaluate(async ({ session, block, questionBlock }) => {
     const query = new URLSearchParams({ blockId: block!, moduleBlockId: questionBlock! })
     const feedback = await fetch(`/api/ucat/live-sessions/${session}/module-questions-feedback?${query}`)

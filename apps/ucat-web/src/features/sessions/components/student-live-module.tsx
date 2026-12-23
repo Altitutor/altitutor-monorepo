@@ -28,7 +28,7 @@ export function StudentLiveModule({ sessionId, blockId }: { sessionId: string; b
       if (block.block_type === "text") {
         const previous = lessonQuery.data.blocks[index - 1];
         const solution = previous?.block_type === "question" || previous?.block_type === "question_stem";
-        if (solution) return <p key={block.id} className="text-sm text-muted-foreground">Worked solutions are unavailable during the live session.</p>;
+        if (solution) return null;
         return block.content ? <div key={block.id}><LearningTextBlock block={block} onViewed={() => undefined} trackViewing={false} /></div> : null;
       }
       if (block.block_type === "video") {
