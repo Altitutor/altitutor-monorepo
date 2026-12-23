@@ -150,7 +150,9 @@ export const studentSessionsApi = {
    * List all sessions for the current student within a date range
    * Uses vstudent_operational_session_base which includes staff as JSON
    */
-  list: async (rangeStart: string, rangeEnd: string, timezone?: string): Promise<StudentSessionWithStaff[]> => {
+  list: async (
+    rangeStart: string, rangeEnd: string, timezone?: string, observeFailure?: (status: number, error: unknown) => void,
+  ): Promise<StudentSessionWithStaff[]> => {
     const supabase = getSupabaseClient();
 
     const utcStart = timezone ? schedulingDayBounds(rangeStart, timezone).start : dateStringToUtcStart(rangeStart);
@@ -161,11 +163,14 @@ export const studentSessionsApi = {
       .select('*')
 
       .order('start_at', { ascending: true });
-    const { data, error } = await (timezone
+    const { data, error, status } = await (timezone
       ? query.gt('end_at', utcStart).lt('start_at', utcEnd)
       : query.gte('start_at', utcStart).lte('start_at', utcEnd));
 
-    if (error) throw error;
+    if (error) {
+      observeFailure?.(status, error);
+      throw error;
+    }
 
     return (data || []).map((session) => ({
       ...session,

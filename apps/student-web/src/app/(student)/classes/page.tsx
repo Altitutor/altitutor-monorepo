@@ -79,6 +79,7 @@ export default function ClassesPage() {
         <div>
           <h2 className="mb-4 text-2xl font-semibold">Timetable</h2>
           <StudentSessionsCalendarView
+            observeTimetable
             linkedSessionId={linkedSessionId}
             onLinkedSessionHandled={() => setLinkedSessionId(null)}
           />
