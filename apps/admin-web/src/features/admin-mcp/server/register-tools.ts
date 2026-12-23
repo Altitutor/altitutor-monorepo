@@ -63,11 +63,14 @@ const filter = z
   })
   .strict();
 
+export type ReportingFailureStage = "query" | "audit";
+
 type ToolContext = {
   userClient: () => SupabaseClient<Database>;
   signal?: AbortSignal;
   verifiedAt?: unknown;
   includeFileDownloadUrl?: boolean;
+  onReportingFailure?: (stage: ReportingFailureStage) => void;
 };
 
 type ToolAnnotations = {
@@ -89,22 +92,33 @@ export type RegisterAdminTool = <Schema extends z.ZodObject>(
 
 async function runAuditedReportingQuery(sql: string, limit: number, extra: ToolContext) {
   const queryStarted = performance.now();
-  const output = await runReportingQuery(sql, limit, extra.signal);
+  let output: Awaited<ReturnType<typeof runReportingQuery>>;
+  try {
+    output = await runReportingQuery(sql, limit, extra.signal);
+  } catch (error) {
+    extra.onReportingFailure?.("query");
+    throw error;
+  }
   const queryMs = performance.now() - queryStarted;
   const auditStarted = performance.now();
-  const { error } = await extra.userClient().rpc("admin_record_reporting_query", {
-    p_fingerprint: createHash("sha256").update(sql).digest("hex"),
-    p_rows: output.returnedRows,
-    p_truncated: output.truncated,
-  });
-  if (error) {
-    captureReportingAuditDiagnostic({
-      code: error.code,
-      verifiedAt: extra.verifiedAt,
-      queryMs,
-      auditMs: performance.now() - auditStarted,
+  try {
+    const { error } = await extra.userClient().rpc("admin_record_reporting_query", {
+      p_fingerprint: createHash("sha256").update(sql).digest("hex"),
+      p_rows: output.returnedRows,
+      p_truncated: output.truncated,
     });
-    throw new Error("Could not record this reporting request.");
+    if (error) {
+      captureReportingAuditDiagnostic({
+        code: error.code,
+        verifiedAt: extra.verifiedAt,
+        queryMs,
+        auditMs: performance.now() - auditStarted,
+      });
+      throw new Error("Could not record this reporting request.");
+    }
+  } catch (error) {
+    extra.onReportingFailure?.("audit");
+    throw error;
   }
   return output;
 }
