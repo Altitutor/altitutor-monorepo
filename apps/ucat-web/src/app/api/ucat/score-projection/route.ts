@@ -1,3 +1,4 @@
+import { isUnauthenticatedUserError } from "@altitutor/shared";
 import { NextResponse } from "next/server";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import {
@@ -81,7 +82,7 @@ export async function GET() {
     error: authError,
   } = await supabase.auth.getUser();
   timing.mark("auth");
-  if (authError) {
+  if (authError && !isUnauthenticatedUserError(authError)) {
     captureApiError(authError, "/api/ucat/score-projection", {
       stage: "auth",
       ...timing.snapshot(),
@@ -93,7 +94,7 @@ export async function GET() {
       ),
     );
   }
-  if (!user) {
+  if (authError || !user) {
     return timing.apply(
       NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
     );
