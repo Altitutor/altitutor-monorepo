@@ -1,3 +1,4 @@
+import { isUnauthenticatedUserError } from '@altitutor/shared';
 import { NextResponse } from 'next/server';
 import { onlineCastId, onlineCastSnapshot } from '@/lib/ucat/live-sessions/online-cast-contract';
 import { onlineCastVideoEmbed } from '@/lib/ucat/live-sessions/online-cast-video';
@@ -13,7 +14,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ ses
   if (!onlineCastId.safeParse(sessionId).success) return NextResponse.json({ error: 'Invalid session' }, { status: 400, headers });
   const client = await getSupabaseServerClient();
   const { data: { user }, error } = await client.auth.getUser();
-  if (error || !user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401, headers });
+  if (error) return NextResponse.json({ error: isUnauthenticatedUserError(error) ? 'Unauthorized' : 'Could not verify student access' }, { status: isUnauthenticatedUserError(error) ? 401 : 503, headers });
+  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401, headers });
   const signupFailure = await liveSignupAccessFailure(user.id);
   if (signupFailure) {
     signupFailure.headers.set('Cache-Control', headers['Cache-Control']);

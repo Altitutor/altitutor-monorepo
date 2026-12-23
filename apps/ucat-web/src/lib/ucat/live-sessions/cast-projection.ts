@@ -1,3 +1,4 @@
+import { isUnauthenticatedUserError } from "@altitutor/shared";
 import { liveSignupAccessFailure } from "@/lib/ucat/live-sessions/signup-access";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -17,7 +18,8 @@ export async function beginLiveCast(input: unknown) {
   if (!parsed.success) return NextResponse.json({ error: "Invalid cast request" }, { status: 400 });
   const client = await getSupabaseServerClient();
   const { data: { user }, error } = await client.auth.getUser();
-  if (error || !user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (error) return NextResponse.json({ error: isUnauthenticatedUserError(error) ? "Unauthorized" : "Could not verify student access" }, { status: isUnauthenticatedUserError(error) ? 401 : 503 });
+  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!supabaseAdmin) return NextResponse.json({ error: "Server not configured" }, { status: 500 });
   const result = await (supabaseAdmin as unknown as CastBeginner).rpc("ucat_live_cast_begin", {
     p_actor_user_id: user.id,
@@ -36,7 +38,8 @@ export async function readLiveCastProjection(input: unknown) {
   if (!parsed.success) return NextResponse.json({ error: "Invalid cast request" }, { status: 400 });
   const client = await getSupabaseServerClient();
   const { data: { user }, error } = await client.auth.getUser();
-  if (error || !user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (error) return NextResponse.json({ error: isUnauthenticatedUserError(error) ? "Unauthorized" : "Could not verify student access" }, { status: isUnauthenticatedUserError(error) ? 401 : 503 });
+  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const signupFailure = await liveSignupAccessFailure(user.id);
   if (signupFailure) return signupFailure;
   if (!supabaseAdmin) return NextResponse.json({ error: "Server not configured" }, { status: 500 });

@@ -1,3 +1,4 @@
+import { isUnauthenticatedUserError } from "@altitutor/shared";
 import { liveSignupAccessFailure } from "@/lib/ucat/live-sessions/signup-access";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -17,7 +18,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   }
   const client = await getSupabaseServerClient();
   const { data: { user }, error: authError } = await client.auth.getUser();
-  if (authError || !user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (authError) return NextResponse.json({ error: isUnauthenticatedUserError(authError) ? "Unauthorized" : "Could not verify student access" }, { status: isUnauthenticatedUserError(authError) ? 401 : 503 });
+  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const signupFailure = await liveSignupAccessFailure(user.id);
   if (signupFailure) return signupFailure;
   if (!supabaseAdmin) return NextResponse.json({ error: "File signing is not configured" }, { status: 500 });

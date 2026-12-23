@@ -2,7 +2,7 @@ import { liveSignupAccessFailure } from "@/lib/ucat/live-sessions/signup-access"
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { waitUntil } from "@vercel/functions";
-import { extractSkillTrainerPlainText, findFindWordClickableTokens, isUcatSkillTrainerKey, type SkillTrainerConfigSnapshot } from "@altitutor/shared";
+import { extractSkillTrainerPlainText, findFindWordClickableTokens, isUcatSkillTrainerKey, isUnauthenticatedUserError, type SkillTrainerConfigSnapshot } from "@altitutor/shared";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { expireLocalSkillTrainerSession, submitLocalSkillTrainerAction } from "@/features/skill-trainer/lib/local-session";
@@ -32,7 +32,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ ses
   if (!id.safeParse(sessionId).success || !body.success) return NextResponse.json({ error: "Invalid trainer request" }, { status: 400 });
   const userClient = await getSupabaseServerClient();
   const { data: { user }, error } = await userClient.auth.getUser();
-  if (error || !user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (error) return NextResponse.json({ error: isUnauthenticatedUserError(error) ? "Unauthorized" : "Could not verify student access" }, { status: isUnauthenticatedUserError(error) ? 401 : 503 });
+  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const signupFailure = await liveSignupAccessFailure(user.id);
   if (signupFailure) return signupFailure;
   if (!supabaseAdmin) return NextResponse.json({ error: "Server not configured" }, { status: 500 });
