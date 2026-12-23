@@ -83,6 +83,93 @@ describe("UCAT session middleware", () => {
     expect(response.headers.get("referrer-policy")).toBe("no-referrer");
   });
 
+  it("records the native ingress decision with only allowlisted fields", async () => {
+    const previousCookieName = process.env.NEXT_PUBLIC_AUTH_COOKIE_NAME;
+    process.env.NEXT_PUBLIC_AUTH_COOKIE_NAME = "synthetic-namespace";
+    const log = jest.spyOn(console, "info").mockImplementation(() => {});
+    try {
+      mockGetClaims
+        .mockResolvedValueOnce({
+          data: null,
+          error: { name: "AuthSessionMissingError" },
+        })
+        .mockResolvedValueOnce({
+          data: null,
+          error: { name: "AuthUnknownError", code: "upstream" },
+        });
+      const anonymous = await middleware(
+        request("/mobile-auth", {
+          headers: {
+            host: "ucat.altitutor.test",
+            cookie: "other-auth=synthetic-value",
+          },
+        }),
+      );
+      const unavailable = await middleware(
+        request("/mobile-auth", {
+          headers: { host: "synthetic-other-host.test" },
+        }),
+      );
+      const forwarded = await middleware(
+        request("/mobile-auth?state=synthetic-state", {
+          headers: {
+            host: "ucat.altitutor.test",
+            cookie: "synthetic-namespace.0=synthetic-cookie",
+            "x-synthetic-header": "synthetic-header-value",
+          },
+        }),
+      );
+      await middleware(request("/dashboard"));
+      await middleware(request("/mobile-auth", { method: "HEAD" }));
+
+      expect(anonymous.status).toBe(307);
+      expect(unavailable.status).toBe(503);
+      expect(forwarded.headers.get("x-middleware-next")).toBe("1");
+      expect(JSON.parse(JSON.stringify(log.mock.calls))).toEqual([
+        ["[DEBUG-ucat-native-ingress-v1]", {
+          auth_cookie_present: false,
+          request_host_matches_route: true,
+          outcome: "login",
+        }],
+        ["[DEBUG-ucat-native-ingress-v1]", {
+          auth_cookie_present: false,
+          request_host_matches_route: false,
+          outcome: "unavailable",
+        }],
+        ["[DEBUG-ucat-native-ingress-v1]", {
+          auth_cookie_present: true,
+          request_host_matches_route: true,
+          outcome: "forward",
+        }],
+      ]);
+    } finally {
+      log.mockRestore();
+      if (previousCookieName === undefined) delete process.env.NEXT_PUBLIC_AUTH_COOKIE_NAME;
+      else process.env.NEXT_PUBLIC_AUTH_COOKIE_NAME = previousCookieName;
+    }
+  });
+
+  it("preserves the native login redirect when the diagnostic sink fails", async () => {
+    mockGetClaims.mockResolvedValue({
+      data: null,
+      error: { name: "AuthSessionMissingError" },
+    });
+    const log = jest.spyOn(console, "info").mockImplementation(() => {
+      throw new Error("Synthetic diagnostic sink failure");
+    });
+    try {
+      const response = await middleware(request("/mobile-auth"));
+      expect(log).toHaveBeenCalledTimes(1);
+      expect(response.status).toBe(307);
+      expect(response.headers.get("location")).toBe(
+        "https://ucat.altitutor.test/login?redirect=%2Fmobile-auth",
+      );
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it("does not bypass auth for similarly named mobile pages", async () => {
     mockGetClaims.mockResolvedValue({
       data: null,
@@ -254,27 +341,39 @@ describe("UCAT session middleware", () => {
     expect(mockCreateServerClient).not.toHaveBeenCalled();
   });
 
-  it("preserves refreshed cookies and Supabase response headers", async () => {
-    mockGetClaims.mockImplementation(async () => {
-      mockCreateServerClient.mock.calls[0]?.[2]?.cookies?.setAll?.(
-        [
-          {
-            name: "student-auth",
-            value: "rotated",
-            options: { path: "/", httpOnly: true },
-          },
-        ],
-        { Expires: "0" },
-      );
-      return { data: { claims: { sub: "student-1" } }, error: null };
-    });
-    const response = await middleware(request("/dashboard"));
-    expect(response.headers.get("set-cookie")).toContain(
-      "student-auth=rotated",
-    );
-    expect(response.headers.get("expires")).toBe("0");
-    expect(response.headers.get("x-middleware-request-cookie")).toContain(
-      "student-auth=rotated",
-    );
-  });
+  it.each(["/dashboard", "/mobile-auth"])(
+    "preserves refreshed cookies and Supabase response headers for %s even if diagnostics fail",
+    async (path) => {
+      mockGetClaims.mockImplementation(async () => {
+        mockCreateServerClient.mock.calls[0]?.[2]?.cookies?.setAll?.(
+          [
+            {
+              name: "student-auth",
+              value: "rotated",
+              options: { path: "/", httpOnly: true },
+            },
+          ],
+          { Expires: "0" },
+        );
+        return { data: { claims: { sub: "student-1" } }, error: null };
+      });
+      const log = jest.spyOn(console, "info").mockImplementation(() => {
+        throw new Error("Synthetic diagnostic sink failure");
+      });
+      try {
+        const response = await middleware(
+          request(path, { headers: { cookie: "student-auth=synthetic-original" } }),
+        );
+        expect(log).toHaveBeenCalledTimes(path === "/mobile-auth" ? 1 : 0);
+        expect(response.status).toBe(200);
+        expect(response.headers.get("set-cookie")).toContain("student-auth=rotated");
+        expect(response.headers.get("expires")).toBe("0");
+        expect(response.headers.get("x-middleware-request-cookie")).toContain(
+          "student-auth=rotated",
+        );
+      } finally {
+        log.mockRestore();
+      }
+    },
+  );
 });
