@@ -1,5 +1,5 @@
 import { getSupabaseClient } from "@/shared/lib/supabase/client";
-import { reportStemPickerTimeout } from "@/lib/sentry/stem-picker-evidence";
+import { reportStemPickerTimeout, restoreStemPickerTimeoutError } from "@/lib/sentry/stem-picker-evidence";
 import type { Database, Json } from "@altitutor/shared";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type {
@@ -643,10 +643,11 @@ export const ucatQuestionsApi = {
         },
       );
       if (response.error) {
-        if (response.status === 500 && response.error.code === "57014") {
+        const error = restoreStemPickerTimeoutError(response.error);
+        if (response.status === 500 && error.code === "57014") {
           reportStemPickerTimeout(cursor ? "continuation" : "first", publishedOnly, pageSize, started);
         }
-        throw response.error;
+        throw error;
       }
 
       const rpcData: Json = response.data;

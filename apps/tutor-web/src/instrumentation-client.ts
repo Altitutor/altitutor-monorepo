@@ -33,7 +33,7 @@ Sentry.init({
     const safe = filtered ? sanitizeInterviewCallEvent(filtered) : null;
     const sanitized = safe ? sanitizeSubjectCoverEvent(safe) : null;
     const notificationSafe = sanitized ? sanitizeNotificationRealtimeEvent(sanitized) : null;
-    return notificationSafe ? sanitizeStemPickerEvent(notificationSafe) : null;
+    return notificationSafe ? sanitizeStemPickerEvent(notificationSafe, hint) : null;
   },
   tracesSampleRate: collection.errors ? 0.1 : 0,
   replaysSessionSampleRate: 0,
