@@ -151,7 +151,7 @@ export const studentSessionsApi = {
    * Uses vstudent_operational_session_base which includes staff as JSON
    */
   list: async (
-    rangeStart: string, rangeEnd: string, timezone?: string, observeStatus?: (status: number) => void,
+    rangeStart: string, rangeEnd: string, timezone?: string, observeFailure?: (status: number, error: object) => void,
   ): Promise<StudentSessionWithStaff[]> => {
     const supabase = getSupabaseClient();
 
@@ -167,8 +167,10 @@ export const studentSessionsApi = {
       ? query.gt('end_at', utcStart).lt('start_at', utcEnd)
       : query.gte('start_at', utcStart).lte('start_at', utcEnd));
 
-    observeStatus?.(status);
-    if (error) throw error;
+    if (error) {
+      observeFailure?.(status, error);
+      throw error;
+    }
 
     return (data || []).map((session) => ({
       ...session,
