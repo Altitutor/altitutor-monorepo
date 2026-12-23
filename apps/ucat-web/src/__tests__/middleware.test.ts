@@ -3,6 +3,7 @@
 import * as Sentry from "@sentry/nextjs";
 import { createServerClient } from "@supabase/ssr";
 import { NextRequest } from "next/server";
+import { getAuthCookieName } from "../lib/supabase/auth-cookie";
 import { middleware } from "../middleware";
 
 jest.mock("@supabase/ssr", () => ({ createServerClient: jest.fn() }));
@@ -344,11 +345,16 @@ describe("UCAT session middleware", () => {
   it.each(["/dashboard", "/mobile-auth"])(
     "preserves refreshed cookies and Supabase response headers for %s even if diagnostics fail",
     async (path) => {
+      const cookieName = getAuthCookieName();
+      const isNativeIngress = path === "/mobile-auth";
+      const incomingRequest = isNativeIngress
+        ? request(path)
+        : request(path, { headers: { cookie: `${cookieName}=synthetic-original` } });
       mockGetClaims.mockImplementation(async () => {
         mockCreateServerClient.mock.calls[0]?.[2]?.cookies?.setAll?.(
           [
             {
-              name: "student-auth",
+              name: cookieName,
               value: "rotated",
               options: { path: "/", httpOnly: true },
             },
@@ -361,15 +367,19 @@ describe("UCAT session middleware", () => {
         throw new Error("Synthetic diagnostic sink failure");
       });
       try {
-        const response = await middleware(
-          request(path, { headers: { cookie: "student-auth=synthetic-original" } }),
-        );
-        expect(log).toHaveBeenCalledTimes(path === "/mobile-auth" ? 1 : 0);
+        const response = await middleware(incomingRequest);
+        expect(log).toHaveBeenCalledTimes(isNativeIngress ? 1 : 0);
+        if (isNativeIngress) {
+          expect(log).toHaveBeenCalledWith(
+            "[DEBUG-ucat-native-ingress-v1]",
+            expect.objectContaining({ auth_cookie_present: false }),
+          );
+        }
         expect(response.status).toBe(200);
-        expect(response.headers.get("set-cookie")).toContain("student-auth=rotated");
+        expect(response.headers.get("set-cookie")).toContain(`${cookieName}=rotated`);
         expect(response.headers.get("expires")).toBe("0");
         expect(response.headers.get("x-middleware-request-cookie")).toContain(
-          "student-auth=rotated",
+          `${cookieName}=rotated`,
         );
       } finally {
         log.mockRestore();
