@@ -288,7 +288,8 @@ export function googleStore(call, app) {
         if (!candidate) throw new Error('Play internal testing does not contain the exact build');
         const publishedReleases = production.filter((release) => release.status === 'completed');
         if (!publishedReleases.length) throw new Error('First public Play release requires store setup');
-        const fullRollout = app.android === storeApps['tutor-app'].android;
+        const fullRollout = app.android === storeApps['tutor-app'].android ||
+          app.android === storeApps['ucat-app'].android;
         const release = {
           name: `cd-${build.source}`, versionCodes: [build.number], status: fullRollout ? 'completed' : 'inProgress',
         };
