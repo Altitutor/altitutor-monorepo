@@ -1,7 +1,7 @@
 import { sentryWebCompatibilityOptions } from "@altitutor/shared";
 import * as Sentry from "@sentry/nextjs";
 import { resolveSentryCollection } from "@altitutor/shared";
-import { sanitizeReportingTurnEvent } from "./features/admin-ai/server/reporting-turn-diagnostics";
+import { keepReportingTurnsThroughDedupe, sanitizeReportingTurnEvent } from "./features/admin-ai/server/reporting-turn-diagnostics";
 
 const dsn = process.env.NEXT_PUBLIC_SENTRY_DSN;
 const collection = resolveSentryCollection({
@@ -20,5 +20,6 @@ Sentry.init({
   environment: collection.environment,
   ...sentryWebCompatibilityOptions(),
   tracesSampleRate: collection.errors ? 0.1 : 0,
+  integrations: keepReportingTurnsThroughDedupe,
   beforeSend: sanitizeReportingTurnEvent,
 });

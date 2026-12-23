@@ -13,9 +13,26 @@ const reportingTurn = z.object({
 });
 type ReportingTurn = z.infer<typeof reportingTurn>;
 export type ReportingTurnPersistence = ReportingTurn['persistence'];
+type SentryIntegration = ReturnType<typeof Sentry.getDefaultIntegrations>[number];
 
 let windowStarted = 0;
 let captures = 0;
+
+export function keepReportingTurnsThroughDedupe(integrations: SentryIntegration[]) {
+  return integrations.map((integration): SentryIntegration => {
+    const { name, processEvent } = integration;
+    if (name !== 'Dedupe' || !processEvent) return integration;
+
+    return {
+      ...integration,
+      processEvent(event, hint, client) {
+        // Dedupe runs before beforeSend and ignores the evidence when comparing messages.
+        if (event.message === message && reportingTurn.safeParse(event.contexts?.reporting_turn).success) return event;
+        return processEvent.call(integration, event, hint, client);
+      },
+    };
+  });
+}
 
 export function sanitizeReportingTurnEvent(event: Sentry.ErrorEvent, hint: Sentry.EventHint): Sentry.ErrorEvent | null {
   if (event.message !== message) return event;
