@@ -21,6 +21,8 @@ type StudentOption = {
   email: string | null;
 };
 
+const INVALID_PREVIEW_SELECTION = "Select two different existing students";
+
 function StudentPicker({
   label,
   value,
@@ -79,11 +81,13 @@ function MergeReview({
   retainedId,
   sourceId,
   onClose,
+  onInvalidSelection,
   onComplete,
 }: {
   retainedId: string;
   sourceId: string;
   onClose: () => void;
+  onInvalidSelection: () => void;
   onComplete: (id: string) => void;
 }) {
   const [retained, setRetained] = useState(retainedId);
@@ -100,27 +104,48 @@ function MergeReview({
   const [error, setError] = useState("");
   const preview = useQuery({
     queryKey: ["student-merge-preview", retained, source],
-    queryFn: () =>
-      mergeRequest<MergePreview>({ action: "preview", retained, source }),
+    queryFn: async () => {
+      try {
+        const data = await mergeRequest<MergePreview>({
+          action: "preview",
+          retained,
+          source,
+        });
+        return { data, invalidSelection: false };
+      } catch (failure) {
+        // Retrying the same pair cannot recover from the database selection guard.
+        if (
+          failure instanceof Error &&
+          failure.message === INVALID_PREVIEW_SELECTION
+        ) {
+          return { data: null, invalidSelection: true };
+        }
+        throw failure;
+      }
+    },
     staleTime: 0,
     refetchOnWindowFocus: false,
   });
-  const kept = preview.data?.students.find(
-    (student) => student.id === retained,
-  );
-  const removed = preview.data?.students.find(
-    (student) => student.id === source,
-  );
+  const data = preview.data?.data;
+  const invalidSelection = preview.data?.invalidSelection;
+  const kept = data?.students.find((student) => student.id === retained);
+  const removed = data?.students.find((student) => student.id === source);
   if (preview.isPending) return <p role="status">Loading merge preview…</p>;
-  if (preview.error || !kept || !removed || !preview.data)
+  if (preview.error || !kept || !removed || !data)
     return (
       <div>
-        <p role="alert">{preview.error?.message || "Could not load preview"}</p>
-        <Button onClick={onClose}>Back</Button>
+        <p role="alert">
+          {invalidSelection
+            ? INVALID_PREVIEW_SELECTION
+            : preview.error?.message || "Could not load preview"}
+        </p>
+        <Button onClick={invalidSelection ? onInvalidSelection : onClose}>
+          Back
+        </Button>
       </div>
     );
-  const data = preview.data;
   const conflicts = conflictingFields(kept, removed);
+  const { fingerprint } = data;
   const logins = data.students.filter((student) => student.user_id);
   const billingOptions = data.students.filter((student) => student.billing);
   const chosenLogin = login || (logins.length === 1 ? logins[0].user_id : null);
@@ -142,7 +167,7 @@ function MergeReview({
         action: "merge",
         retained,
         source,
-        fingerprint: data.fingerprint,
+        fingerprint,
         choices: {
           fields,
           login_user_id: chosenLogin,
@@ -529,6 +554,15 @@ export function DuplicateStudentsPage({ studentId }: { studentId?: string }) {
           retainedId={pair.retained}
           sourceId={pair.source}
           onClose={() => setPair(null)}
+          onInvalidSelection={() => {
+            setManualA("");
+            setManualB("");
+            void queryClient.resetQueries({ queryKey: ["student-duplicates"] });
+            void queryClient.invalidateQueries({
+              queryKey: ["student-merge-search"],
+            });
+            setPair(null);
+          }}
           onComplete={(id) => {
             setPair(null);
             setSuccess(id);
