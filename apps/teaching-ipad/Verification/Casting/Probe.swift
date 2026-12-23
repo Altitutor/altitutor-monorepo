@@ -120,10 +120,11 @@ struct ProbeHost: UIViewControllerRepresentable {
 
         // A slow simulator may take several frames to render the new scale in both views.
         let deadline = CACurrentMediaTime() + 3
+        let trackingMode = CFRunLoopMode(rawValue: RunLoop.Mode.tracking.rawValue as CFString)
         while true {
             let remaining = deadline - CACurrentMediaTime()
             guard remaining > 0 else { break }
-            CFRunLoopRunInMode(RunLoop.Mode.tracking.rawValue as CFString, min(0.1, remaining), false)
+            CFRunLoopRunInMode(trackingMode, min(0.1, remaining), false)
             if sourceBefore != image(pdf).pngData(), audienceBefore != image(audience.view).pngData() {
                 result.text = "zoom-during-gesture"
                 return
