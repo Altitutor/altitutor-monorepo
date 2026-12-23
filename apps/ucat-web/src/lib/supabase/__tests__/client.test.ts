@@ -2,12 +2,14 @@ const originalGetSession = jest.fn().mockResolvedValue({
   data: { session: null },
   error: null,
 });
+const originalSignOut = jest.fn().mockResolvedValue({ error: null });
 
 const createBrowserClient = jest.fn(
   (_url: string, _key: string, _options: unknown) => ({
     auth: {
       getSession: originalGetSession,
       signInWithPassword: jest.fn(),
+      signOut: originalSignOut,
       onAuthStateChange: jest.fn(),
     },
   }),
@@ -49,7 +51,7 @@ describe("getSupabaseBrowserClient", () => {
     else process.env.NEXT_PUBLIC_SENTRY_DSN = originalSentryDsn;
   });
 
-  it("leaves PKCE callback exchange to the callback route and wires the diagnostic fetch", () => {
+  it("leaves PKCE callback exchange to the callback route and wires browser diagnostics", async () => {
     process.env.NEXT_PUBLIC_SUPABASE_URL = "https://project.supabase.co";
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "anon-key";
     process.env.NEXT_PUBLIC_SENTRY_DSN = "https://public@sentry.invalid/1";
@@ -57,6 +59,11 @@ describe("getSupabaseBrowserClient", () => {
     const client = getSupabaseBrowserClient();
 
     expect(client.auth.getSession).not.toBe(originalGetSession);
+    const signOutOptions = { scope: "local" } as const;
+    await expect(client.auth.signOut(signOutOptions)).resolves.toEqual({
+      error: null,
+    });
+    expect(originalSignOut).toHaveBeenCalledWith(signOutOptions);
 
     expect(createBrowserClient).toHaveBeenCalledWith(
       "https://project.supabase.co",
