@@ -161,3 +161,4 @@ export { InlineActionPanel } from "./components/dropdown-menu-search";
 export * from './components/ucat-cast-rich-canvas';
 export * from './components/ucat-cast-ink';
 export * from './components/ucat-cast-math';
+export * from './ucat-presence-session';

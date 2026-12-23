@@ -182,7 +182,7 @@ export function useLiveCommand(sessionId: string) {
   const client = useQueryClient()
   return useMutation({
     retry: false,
-    mutationFn: (action: 'join' | 'start' | 'leave') => liveTeachingApi.command(sessionId, action),
+    mutationFn: (action: 'start') => liveTeachingApi.command(sessionId, action),
     onSettled: () => {
       void client.invalidateQueries({ queryKey: liveKeys.state(sessionId) })
       void client.invalidateQueries({ queryKey: liveKeys.blocks(sessionId) })

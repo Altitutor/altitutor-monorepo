@@ -11,6 +11,7 @@ import trainerReview from './tutor-trainer-review.json'
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 const mockState = jest.fn()
 const mockJoin = jest.fn()
+const mockVersion = jest.fn()
 const mockLeave = jest.fn()
 const mockPush = jest.fn()
 const mockCallMount = jest.fn()
@@ -24,11 +25,11 @@ jest.mock('@altitutor/ui', () => {
   const frame = ({ children }: { children: React.ReactNode }) => <div>{children}</div>
   const hidden = () => null
   const Call = ({ sessionId, roomUncertain, onModeChange }: { sessionId: string; roomUncertain?: boolean; onModeChange?: (mode: 'in-person') => void }) => { jest.requireActual<typeof import('react')>('react').useEffect(() => { mockCallMount(); if (mockInPerson) onModeChange?.('in-person') }, []); return <div>Call for {sessionId}{roomUncertain ? ' Uncertain' : ''}</div> }
-  return { useBoundedRoomAccess: jest.requireActual<typeof import('@altitutor/ui')>('@altitutor/ui').useBoundedRoomAccess, RichTextEditor: jest.requireActual<typeof import('@altitutor/ui')>('@altitutor/ui').RichTextEditor, Button: (props: React.ButtonHTMLAttributes<HTMLButtonElement>) => <button {...props} />, UcatSessionCall: Call, AlertDialog: hidden, AlertDialogAction: frame, AlertDialogCancel: frame, AlertDialogContent: frame, AlertDialogDescription: frame, AlertDialogFooter: frame, AlertDialogHeader: frame, AlertDialogTitle: frame, Sheet: hidden, SheetContent: frame, SheetDescription: frame, SheetHeader: frame, SheetTitle: frame }
+  return { UcatPresenceSession: jest.requireActual<typeof import('@altitutor/ui')>('@altitutor/ui').UcatPresenceSession, useBoundedRoomAccess: jest.requireActual<typeof import('@altitutor/ui')>('@altitutor/ui').useBoundedRoomAccess, RichTextEditor: jest.requireActual<typeof import('@altitutor/ui')>('@altitutor/ui').RichTextEditor, Button: (props: React.ButtonHTMLAttributes<HTMLButtonElement>) => <button {...props} />, UcatSessionCall: Call, AlertDialog: hidden, AlertDialogAction: frame, AlertDialogCancel: frame, AlertDialogContent: frame, AlertDialogDescription: frame, AlertDialogFooter: frame, AlertDialogHeader: frame, AlertDialogTitle: frame, Sheet: hidden, SheetContent: frame, SheetDescription: frame, SheetHeader: frame, SheetTitle: frame }
 })
 jest.mock('@/features/ucat/shared/drag-list', () => ({ mergeVisibleOrderIntoFull: jest.fn(), UcatSortableList: () => null }))
 jest.mock('@/features/sessions/hooks/useSessionsQuery', () => ({ useSessions: () => ({ data: [] }) }))
-jest.mock('../../api/live-teaching', () => ({ LiveTeachingRequestError: jest.requireActual<typeof import('../../api/live-teaching')>('../../api/live-teaching').LiveTeachingRequestError, liveTeachingApi: { command: (...args: unknown[]) => mockJoin(...args) } }))
+jest.mock('../../api/live-teaching', () => ({ LiveTeachingRequestError: jest.requireActual<typeof import('../../api/live-teaching')>('../../api/live-teaching').LiveTeachingRequestError, liveTeachingApi: { presence: async (_sessionId: string, command: { action: string }) => { if (command.action === 'version') { await mockVersion(); return { revision: 0 } }; if (command.action === 'reserve') return { revision: 1 }; if (command.action === 'leave') return mockLeave(command); await mockJoin(command); return { revision: 1 } } } }))
 jest.mock('../LiveSessionBlocks', () => ({ LiveSessionBlocks: () => <div>Blocks</div> }))
 jest.mock('../TutorSessionReview', () => ({ TutorSessionReview: () => <div>Session review</div>, SetReview: jest.requireActual<typeof import('../TutorSessionReview')>('../TutorSessionReview').SetReview, TrainerReview: jest.requireActual<typeof import('../TutorSessionReview')>('../TutorSessionReview').TrainerReview }))
 jest.mock('../TutorStudentDetails', () => ({ TutorStudentDetails: ({ student, children }: { student: { name: string } | null; children: React.ReactNode }) => student ? <section aria-label="Student details">{student.name}{children}</section> : null }))
@@ -42,7 +43,7 @@ const sessionId = '50000000-0000-0000-0000-000000000005'
 let container: HTMLDivElement
 let root: Root
 async function settle() { await act(async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); jest.advanceTimersByTime(0); for (let i = 0; i < 10; i++) await Promise.resolve() }) }
-beforeEach(() => { jest.useFakeTimers(); mockStateUpdatedAt = Date.now(); mockInPerson = false; jest.clearAllMocks(); mockJoin.mockResolvedValue(undefined); mockBlocks.mockReturnValue({ data: [] }); mockProgress.mockReturnValue({ data: [] }); mockWork.mockReturnValue({ data: [] }); mockState.mockReturnValue({ data: null, isLoading: false, isError: false }); container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container) })
+beforeEach(() => { jest.useFakeTimers(); mockStateUpdatedAt = Date.now(); mockInPerson = false; jest.clearAllMocks(); mockLeave.mockReset(); mockJoin.mockResolvedValue(undefined); mockVersion.mockReset().mockResolvedValue(undefined); mockBlocks.mockReturnValue({ data: [] }); mockProgress.mockReturnValue({ data: [] }); mockWork.mockReturnValue({ data: [] }); mockState.mockReturnValue({ data: null, isLoading: false, isError: false }); container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container) })
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); jest.useRealTimers() })
 
 it('DEV-598 keeps the tutor call in the waiting room and live session', async () => {
@@ -215,13 +216,46 @@ it.each([401, 403, 409])('DEV-598 immediately removes the tutor call on heartbea
   expect(container.textContent).not.toContain(`Call for ${sessionId}`)
 })
 
-it('DEV-598 removes the tutor call before Exit completes', async () => {
+it('DEV-598 retries a transient tutor presence version failure', async () => {
+  mockVersion.mockRejectedValueOnce(new LiveTeachingRequestError('Unavailable', 503))
+  await act(async () => root.render(<LiveSessionRoom sessionId={sessionId} />)); await settle()
+  expect(container.textContent).not.toContain(`Call for ${sessionId}`)
+  await act(async () => jest.advanceTimersByTime(10_000)); await settle()
+  expect(container.textContent).toContain(`Call for ${sessionId}`)
+})
+
+it('DEV-598 returns the tutor to Sessions when leave never settles', async () => {
   mockLeave.mockImplementation(() => new Promise(() => undefined))
   await act(async () => root.render(<LiveSessionRoom sessionId={sessionId} />)); await settle()
   expect(container.textContent).toContain(`Call for ${sessionId}`)
   const exit = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Exit')
   await act(async () => exit?.click()); await settle()
   expect(container.textContent).not.toContain(`Call for ${sessionId}`)
+  expect(mockLeave).toHaveBeenCalledWith({ action: 'leave', revision: 1 })
+  expect(mockPush).toHaveBeenCalledWith('/ucat/classes')
+})
+
+it('DEV-598 exits while a tutor entry response never settles', async () => {
+  mockJoin.mockImplementation(() => new Promise(() => undefined))
+  await act(async () => root.render(<LiveSessionRoom sessionId={sessionId} />)); await settle()
+  const exit = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Exit')
+  await act(async () => exit?.click()); await settle()
+  expect(mockLeave).toHaveBeenCalledWith({ action: 'leave', revision: 1 })
+  expect(mockPush).toHaveBeenCalledWith('/ucat/classes')
+})
+
+it('DEV-598 keeps a rejoined tutor call when an earlier leave finishes late', async () => {
+  let finishLeave: () => void = () => undefined
+  mockLeave.mockImplementationOnce(() => new Promise<void>((resolve) => { finishLeave = resolve }))
+  await act(async () => root.render(<LiveSessionRoom sessionId={sessionId} />)); await settle()
+  const exit = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Exit')
+  await act(async () => exit?.click()); await settle()
+  await act(async () => root.render(null)); await settle()
+  await act(async () => root.render(<LiveSessionRoom sessionId={sessionId} />)); await settle()
+  expect(container.textContent).toContain(`Call for ${sessionId}`)
+  await act(async () => finishLeave()); await settle()
+  expect(container.textContent).toContain(`Call for ${sessionId}`)
+  expect(mockPush).toHaveBeenCalledTimes(1)
 })
 
 it('DEV-598 removes the tutor call for ended-session review', async () => {

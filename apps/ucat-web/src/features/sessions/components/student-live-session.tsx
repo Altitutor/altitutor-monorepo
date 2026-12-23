@@ -1,10 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
-import { UcatSessionCall, useBoundedRoomAccess } from "@altitutor/ui";
+import { UcatPresenceSession, UcatSessionCall, useBoundedRoomAccess, type UcatPresenceCommand } from "@altitutor/ui";
 import { Button } from "@/components/ui/button";
 import { StudentLiveSet, type LiveSetAttempt } from "./student-live-set";
 import { StudentLiveTrainer } from "./student-live-trainer";
@@ -24,10 +24,11 @@ class RoomRequestError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
 }
 
-async function roomRequest(sessionId: string, action: "join" | "leave" | "state") {
+async function roomRequest(sessionId: string, action: "presence" | "state", command?: UcatPresenceCommand) {
   const response = await fetch(`/api/ucat/live-sessions/${encodeURIComponent(sessionId)}/${action}`, {
     method: action === "state" ? "GET" : "POST",
     cache: "no-store",
+    ...(command ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(command), keepalive: command.action === "leave" } : {}),
   });
   if (!response.ok) throw new RoomRequestError(response.status === 403 ? "You are not currently assigned to this session. Please contact AdminStaff." : "Could not connect to this session. Please try again.", response.status);
   return response.json() as Promise<unknown>;
@@ -35,18 +36,21 @@ async function roomRequest(sessionId: string, action: "join" | "leave" | "state"
 
 export function StudentLiveSession({ sessionId }: { sessionId: string }) {
   const router = useRouter();
-  const [exitError, setExitError] = useState<string | null>(null);
   const [exiting, setExiting] = useState(false);
   const [callMode, setCallMode] = useState<"loading" | "online" | "in-person" | "error">("loading");
-  const pendingJoin = useRef<Promise<unknown> | null>(null);
+  const [presence, setPresence] = useState<{ sessionId: string; generation: number; client: UcatPresenceSession } | null>(null);
+  const generation = useRef(0);
+  const instance = useId();
+  useEffect(() => {
+    const client = new UcatPresenceSession(async (command) => await roomRequest(sessionId, "presence", command) as { revision?: number });
+    setPresence({ sessionId, generation: ++generation.current, client });
+    return () => { client.stop(); };
+  }, [sessionId]);
   const room = useQuery({
-    queryKey: ["ucat", "live-session", sessionId],
-    enabled: !exiting,
+    queryKey: ["ucat", "live-session", sessionId, instance, presence?.generation],
+    enabled: !exiting && presence?.sessionId === sessionId,
     queryFn: async () => {
-      const joining = roomRequest(sessionId, "join");
-      pendingJoin.current = joining;
-      try { await joining; }
-      finally { if (pendingJoin.current === joining) pendingJoin.current = null; }
+      if (!presence || !await presence.client.heartbeat()) throw new Error("Presence is no longer active");
       const joinedAt = Date.now();
       return { ...await roomRequest(sessionId, "state") as LiveState, joinedAt };
     },
@@ -69,17 +73,10 @@ export function StudentLiveSession({ sessionId }: { sessionId: string }) {
   });
   const activeIndex = room.data?.blocks.findIndex((block) => block.id === room.data?.active_block_id) ?? -1;
   const active = activeIndex >= 0 ? room.data?.blocks[activeIndex] : undefined;
-  const exit = async () => {
+  const exit = () => {
     setExiting(true);
-    setExitError(null);
-    try {
-      await pendingJoin.current?.catch(() => undefined);
-      await roomRequest(sessionId, "leave");
-      router.push("/sessions");
-    } catch (error) {
-      setExitError(error instanceof Error ? error.message : "Could not leave the session.");
-      setExiting(false);
-    }
+    presence?.client.stop();
+    router.push("/sessions");
   };
 
   if (room.isError && !preserveCall) return <main className="space-y-4 p-6"><p role="alert">{room.error.message}</p><Button asChild variant="outline"><Link href="/sessions">Back to sessions</Link></Button></main>;
@@ -88,7 +85,6 @@ export function StudentLiveSession({ sessionId }: { sessionId: string }) {
 
   return <main className="space-y-6 p-6">
     <header className="flex items-center justify-between gap-4"><div><h1 className="text-xl font-semibold">{room.data.started_at && !room.data.ended_at ? overview.data?.name ?? "UCAT session" : "UCAT session"}</h1>{room.data.started_at && !room.data.ended_at ? <div className="flex items-center gap-3 text-sm text-muted-foreground"><span>Live</span>{activeIndex >= 0 ? <span>Block {activeIndex + 1} of {room.data.blocks.length}</span> : null}</div> : null}</div><Button variant="destructive" disabled={exiting} onClick={() => void exit()}>Exit</Button></header>
-    {exitError ? <p role="alert">{exitError}</p> : null}
     {!room.data.ended_at && !exiting && room.isFetchedAfterMount && roomWithinWindow ? <UcatSessionCall sessionId={sessionId} roomUncertain={room.isError} onModeChange={setCallMode} cast={cast.access === "available" ? <OnlineCastView sessionId={sessionId} access={cast.access} snapshot={cast.snapshot} /> : undefined} /> : null}
     {room.isError ? <p role="alert">{room.error.message}</p> : null}
     {!room.isError && (room.data.ended_at ? <section className="space-y-4"><h2 className="text-lg font-semibold">Session review</h2><p>This session has ended. Review the work you started below.</p>{review.isPending ? <p role="status">Loading your work…</p> : review.isError ? <p role="alert">{review.error.message}</p> : review.data.length === 0 ? <p>You did not start any exercises in this session.</p> : <ol className="space-y-3">{review.data.map((item) => <li key={`${item.block_id}-${item.module_block_id ?? ""}`} className="rounded-lg border p-4"><h3 className="font-semibold">Block {item.position + 1}: {item.label}</h3><p>{item.completed ? "Complete" : "Partial"}{item.score !== null ? ` · Score: ${item.score}${item.total === null ? "" : ` / ${item.total}`}` : ""}{item.answered != null ? ` · ${item.answered} / ${item.question_count} answered` : ""}{item.items_completed != null ? ` · ${item.items_completed} ${item.items_completed === 1 ? "item" : "items"} completed` : ""}</p>{item.resource_kind === "set" || item.resource_kind === "question" || item.resource_kind === "stem" || item.resource_kind === "mock" ? <StudentSessionSetReview sessionId={sessionId} blockId={item.block_id} moduleBlockId={item.module_block_id} kind={item.resource_kind === "mock" ? "mock" : item.resource_kind === "set" ? "set" : "questions"} /> : null}</li>)}</ol>}</section> : room.data.started_at ? <div className="space-y-6"><section className="min-w-0 space-y-4"><h2 className="text-lg font-semibold">Current block</h2>{active?.resource_kind === "set" ? <StudentLiveSet key={active.id} sessionId={sessionId} blockId={active.id} setId={active.resource_id} initialAttempt={room.data.current_attempt} /> : active?.resource_kind === "question" || active?.resource_kind === "stem" ? <StudentLiveSet key={active.id} sessionId={sessionId} blockId={active.id} setId={active.resource_id} initialAttempt={room.data.current_attempt} kind="questions" /> : active?.resource_kind === "skill-trainer" ? <StudentLiveTrainer key={active.id} sessionId={sessionId} blockId={active.id} /> : active?.resource_kind === "learning-module" ? <StudentLiveModule key={active.id} sessionId={sessionId} blockId={active.id} /> : active?.resource_kind === "mock" ? <StudentLiveMock key={active.id} sessionId={sessionId} blockId={active.id} /> : <p>{active ? active.resource_kind.replaceAll("-", " ") : "Waiting for your tutor."}</p>}</section><StudentLiveBlockList sessionId={sessionId} blocks={room.data.blocks} activeBlockId={room.data.active_block_id} /></div> : <section className="space-y-4"><h2 className="text-lg font-semibold">Waiting room</h2><StudentWaitingOverview sessionId={sessionId} /><p>Wait for your tutor to start the session.</p></section>)}

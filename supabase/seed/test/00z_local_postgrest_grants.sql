@@ -19,6 +19,14 @@ REVOKE ALL ON TABLE public.public_link_revocations,
 REVOKE ALL ON FUNCTION public.ucat_online_cast_enabled()
   FROM PUBLIC, anon, authenticated, service_role;
 
+DO $presence_incarnation_grants$
+BEGIN
+  IF pg_catalog.to_regclass('public.ucat_live_presence_incarnations') IS NOT NULL THEN
+    REVOKE ALL ON TABLE public.ucat_live_presence_incarnations FROM PUBLIC, anon, authenticated;
+  END IF;
+END
+$presence_incarnation_grants$;
+
 -- Cached quick replies are private to the server, even after fixture-wide grants.
 REVOKE ALL ON TABLE public.admin_quick_reply_generations, public.admin_quick_reply_follow_through
   FROM PUBLIC, anon, authenticated;

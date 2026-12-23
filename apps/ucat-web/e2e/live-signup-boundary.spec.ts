@@ -63,7 +63,7 @@ test('DEV-598 signup gate: returning signup resumes the assigned live room', asy
 
 test('DEV-598 signup gate: removed student cannot rejoin', async ({ page }) => {
   test.skip(phase !== 'removed', 'Different signup phase')
-  const status = (await page.request.post(`/api/ucat/live-sessions/${session}/join`)).status()
+  const status = (await page.request.post(`/api/ucat/live-sessions/${session}/presence`, { data: { action: 'version' } })).status()
   expect(status).toBe(403)
   console.info('Removed student join status:', status)
 })

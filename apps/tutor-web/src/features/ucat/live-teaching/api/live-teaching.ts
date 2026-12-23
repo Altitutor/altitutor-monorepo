@@ -116,7 +116,10 @@ export const liveTeachingApi = {
   async reorder(sessionId: string, blockIds: string[], expectedRevision: number): Promise<void> {
     await request(`/api/ucat/live-sessions/${sessionId}/reorder`, json('POST', { block_ids: blockIds, expected_revision: expectedRevision }))
   },
-  async command(sessionId: string, action: 'join' | 'start' | 'leave'): Promise<void> {
+  async command(sessionId: string, action: 'start'): Promise<void> {
     await request(`/api/ucat/live-sessions/${sessionId}/${action}`, { method: 'POST' })
+  },
+  async presence(sessionId: string, command: import('@altitutor/ui').UcatPresenceCommand): Promise<{ revision?: number }> {
+    return request(`/api/ucat/live-sessions/${sessionId}/presence`, { ...json('POST', command), keepalive: command.action === 'leave' })
   },
 }

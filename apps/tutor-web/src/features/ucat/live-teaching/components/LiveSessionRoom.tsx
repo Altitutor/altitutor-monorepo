@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, useBoundedRoomAccess } from '@altitutor/ui'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, UcatPresenceSession, useBoundedRoomAccess } from '@altitutor/ui'
 import { mergeVisibleOrderIntoFull, UcatSortableList } from '@/features/ucat/shared/drag-list'
 import { useSessions } from '@/features/sessions/hooks/useSessionsQuery'
 import { LiveTeachingRequestError, liveTeachingApi } from '../api/live-teaching'
@@ -33,7 +33,7 @@ export function LiveSessionRoom({ sessionId }: { sessionId: string }) {
   const adding = useRef(false)
   const checkingProgress = useRef(false)
   const leaving = useRef(false)
-  const pendingHeartbeat = useRef<{ sessionId: string; promise: Promise<{ message: string; denied: boolean } | null> } | null>(null)
+  const presenceSession = useRef<UcatPresenceSession | null>(null)
   const sessions = useSessions()
   const state = useLiveSessionState(sessionId)
   const presenceVerifiedAt = presenceVerification?.sessionId === sessionId ? presenceVerification.at : 0
@@ -57,25 +57,19 @@ export function LiveSessionRoom({ sessionId }: { sessionId: string }) {
 
   useEffect(() => {
     let active = true
-    const heartbeat = async (): Promise<{ message: string; denied: boolean } | null> => {
-      try {
-        await liveTeachingApi.command(sessionId, 'join')
-        return null
-      } catch (error) {
-        return { message: error instanceof Error ? error.message : 'Could not join this session', denied: error instanceof LiveTeachingRequestError && [401, 403, 409].includes(error.status) }
-      }
-    }
+    const presence = new UcatPresenceSession((request) => liveTeachingApi.presence(sessionId, request))
+    presenceSession.current = presence
     const refresh = () => {
       if (leaving.current) return
-      const pending = pendingHeartbeat.current?.sessionId === sessionId ? pendingHeartbeat.current.promise : heartbeat()
-      pendingHeartbeat.current = { sessionId, promise: pending }
-      void pending.then((error) => {
-        if (active) { setJoined(error === null); setPresenceError(error?.message ?? null); setPresenceDenied(error?.denied ?? false); if (!error) setPresenceVerification({ sessionId, at: Date.now() }) }
-      }).finally(() => { if (pendingHeartbeat.current?.promise === pending) pendingHeartbeat.current = null })
+      void presence.heartbeat().then((verified) => {
+        if (active && verified) { setJoined(true); setPresenceError(null); setPresenceDenied(false); setPresenceVerification({ sessionId, at: Date.now() }) }
+      }).catch((error: unknown) => {
+        if (active) { setJoined(false); setPresenceError(error instanceof Error ? error.message : 'Could not join this session'); setPresenceDenied(error instanceof LiveTeachingRequestError && [401, 403, 409].includes(error.status)) }
+      })
     }
     refresh()
     const timer = window.setInterval(refresh, 10000)
-    return () => { active = false; window.clearInterval(timer) }
+    return () => { active = false; window.clearInterval(timer); presence.stop(); if (presenceSession.current === presence) presenceSession.current = null }
   }, [sessionId])
 
   useEffect(() => {
@@ -129,17 +123,11 @@ export function LiveSessionRoom({ sessionId }: { sessionId: string }) {
       move.mutate({ blockId, expectedRevision: state.data.revision })
     } finally { checkingProgress.current = false }
   }
-  const leave = async () => {
+  const leave = () => {
     leaving.current = true
     setExiting(true)
-    try {
-      await pendingHeartbeat.current?.promise
-      await command.mutateAsync('leave')
-      router.push('/ucat/classes')
-    } catch {
-      leaving.current = false
-      setExiting(false)
-    }
+    presenceSession.current?.stop()
+    router.push('/ucat/classes')
   }
 
   return <main className="flex min-h-screen flex-col bg-background">

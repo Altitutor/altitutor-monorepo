@@ -11,7 +11,7 @@ test('DEV-598: a tutor can annotate only the current question with Pencil tools'
     const url = new URL(route.request().url())
     if (!['localhost', '127.0.0.1'].includes(url.hostname)) return route.abort()
     if (url.pathname.endsWith('/call')) return route.fulfill({ status: 403, contentType: 'application/json', body: '{}' })
-    if (url.pathname === `/api/ucat/live-sessions/${session}/join`) {
+    if (url.pathname === `/api/ucat/live-sessions/${session}/presence` && route.request().postDataJSON()?.action === 'enter') {
       const response = await route.fetch()
       joinReceived()
       await joinGate

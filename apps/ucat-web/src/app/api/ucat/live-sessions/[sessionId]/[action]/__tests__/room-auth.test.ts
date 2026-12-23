@@ -11,9 +11,9 @@ jest.mock('@/lib/ucat/practice-day-discount', () => ({ maybeGrantPracticeDayDisc
 const sessionId = '50000000-0000-0000-0000-000000000005'
 const context = (action: string) => ({ params: Promise.resolve({ sessionId, action }) })
 
-it.each(['join', 'state'])('DEV-598 distinguishes unavailable authentication from denied access on %s', async (action) => {
-  const request = new Request(`https://localhost/api/ucat/live-sessions/${sessionId}/${action}`, { method: action === 'join' ? 'POST' : 'GET' })
-  const handle = action === 'join' ? POST : GET
+it.each(['presence', 'state'])('DEV-598 distinguishes unavailable authentication from denied access on %s', async (action) => {
+  const request = new Request(`https://localhost/api/ucat/live-sessions/${sessionId}/${action}`, { method: action === 'presence' ? 'POST' : 'GET' })
+  const handle = action === 'presence' ? POST : GET
   mockUser.mockResolvedValueOnce({ data: { user: null }, error: { name: 'AuthRetryableFetchError' } }).mockResolvedValueOnce({ data: { user: null }, error: null })
   expect((await handle(request, context(action))).status).toBe(503)
   expect((await handle(request, context(action))).status).toBe(401)
