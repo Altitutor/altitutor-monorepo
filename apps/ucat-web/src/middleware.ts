@@ -25,8 +25,12 @@ type CookieToSet = {
 };
 
 function forwardRequest(request: NextRequest, userId: string | null) {
+  const forwardedHeaders = headersWithVerifiedUser(request.headers, userId);
+  const livePath = request.nextUrl.pathname.match(/^\/sessions\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/live$/i)?.[0];
+  if (livePath) forwardedHeaders.set("x-ucat-signup-return", livePath);
+  else forwardedHeaders.delete("x-ucat-signup-return");
   const response = NextResponse.next({
-    request: { headers: headersWithVerifiedUser(request.headers, userId) },
+    request: { headers: forwardedHeaders },
   });
   if (containsMobileAuthData(request.url)) {
     response.headers.set("Cache-Control", "private, no-store");

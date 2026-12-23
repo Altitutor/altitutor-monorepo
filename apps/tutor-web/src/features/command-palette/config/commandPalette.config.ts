@@ -111,7 +111,7 @@ export const ucatPages: CommandPalettePage[] = [
   { id: 'ucat-sets', title: 'UCAT sets', href: '/ucat/sets', icon: Layers },
   { id: 'ucat-mocks', title: 'UCAT mocks', href: '/ucat/mocks', icon: ScrollText },
   { id: 'ucat-students', title: 'UCAT students', href: '/ucat/students', icon: Users },
-  { id: 'ucat-classes', title: 'UCAT classes', href: '/ucat/classes', icon: School },
+  { id: 'ucat-classes', title: 'UCAT sessions', href: '/ucat/classes', icon: School },
   { id: 'ucat-reconciliation', title: 'UCAT reconciliation', href: '/ucat/reconciliation', icon: GitMerge },
   { id: 'ucat-question-tags', title: 'UCAT question tags', href: '/ucat/question-tags', icon: Tag },
   {

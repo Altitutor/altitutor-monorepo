@@ -6,6 +6,7 @@ import type {
 export type SubmitActionPayload =
   | { type: "place_word"; keyword_id: string; character_index: number }
   | { type: "click_occurrence"; occurrence_index: number }
+  | { type: "click_passage"; character_index: number }
   | { type: "skip_concept" }
   | { type: "syllogism_answer"; answer: boolean }
   | { type: "numeric_answer"; answer: number }

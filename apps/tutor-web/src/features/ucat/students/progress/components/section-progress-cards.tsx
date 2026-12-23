@@ -11,6 +11,7 @@ import type { ProgressMode } from '../lib/progress-mode'
 type SectionProgressCardsProps = {
   sections: SectionProgress[]
   linkToSection?: boolean
+  onSelectSection?: (section: SectionProgress) => void
   basePath?: string
   mode: ProgressMode
   timeFrameDays: string
@@ -20,6 +21,7 @@ type SectionProgressCardsProps = {
 export function SectionProgressCards({
   sections,
   linkToSection = false,
+  onSelectSection,
   basePath = '',
   mode,
   timeFrameDays: _timeFrameDays,
@@ -48,17 +50,17 @@ export function SectionProgressCards({
           <Card
             className={cn(
               'h-full rounded-2xl border-0 shadow-sm ring-1 ring-black/[0.06] dark:ring-white/10',
-              linkToSection &&
+              (linkToSection || onSelectSection) &&
                 'transition-all duration-300 hover:-translate-y-0.5 hover:shadow-md',
             )}
           >
             <CardHeader
-              className={cn('pb-2', linkToSection && 'relative pr-12')}
+              className={cn('pb-2', (linkToSection || onSelectSection) && 'relative pr-12')}
             >
               <CardTitle className="text-base font-medium">
                 {section.sectionName}
               </CardTitle>
-              {linkToSection ? (
+              {linkToSection || onSelectSection ? (
                 <ChevronRight className="absolute right-4 top-6 size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
               ) : null}
             </CardHeader>
@@ -106,7 +108,11 @@ export function SectionProgressCards({
         const sectionHref = basePath
           ? `${basePath}/sections/${section.sectionId}`
           : null
-        return linkToSection && sectionHref ? (
+        return onSelectSection ? (
+          <button key={section.sectionId} type="button" onClick={() => onSelectSection(section)} className="group block text-left" aria-label={`View ${section.sectionName} section progress`}>
+            {card}
+          </button>
+        ) : linkToSection && sectionHref ? (
           <Link
             key={section.sectionId}
             href={sectionHref}
@@ -140,6 +146,11 @@ export function SectionProgressCards({
             </CardContent>
           </Card>
         </Link>
+      ) : onSelectSection ? (
+        <Card className="col-span-2 rounded-2xl border-0 shadow-sm ring-1 ring-black/[0.06] dark:ring-white/10">
+          <CardHeader><CardTitle className="text-base font-medium">Mocks</CardTitle></CardHeader>
+          <CardContent><p className="text-xs font-medium text-muted-foreground">Recent-weighted average</p><p className="text-3xl font-bold tabular-nums">{mockRecentWeightedAverage ?? '—'}</p></CardContent>
+        </Card>
       ) : null}
     </div>
   )

@@ -53,6 +53,7 @@ export * from "./utils/tutor-saved-views";
 
 export * from "./utils/filter-operators";
 export * from "./ucat/learning-module-placement";
+export * from "./ucat/live-session-sequence";
 export * from './interviews';
 export * from './interviews/media';
 

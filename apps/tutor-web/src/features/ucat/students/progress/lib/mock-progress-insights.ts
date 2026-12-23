@@ -2,12 +2,14 @@ import type { MockAttemptRow } from '@altitutor/shared'
 
 const RECENCY_HALF_LIFE_DAYS = 60
 
-function attemptDate(attempt: MockAttemptRow) {
+type MockScoreAttempt = Pick<MockAttemptRow, 'completedAt' | 'attemptedAt' | 'scaledScore'>
+
+function attemptDate(attempt: MockScoreAttempt) {
   return attempt.completedAt ?? attempt.attemptedAt
 }
 
 export function calculateRecentWeightedMockScore(
-  attempts: MockAttemptRow[]
+  attempts: MockScoreAttempt[]
 ): number | null {
   const scored = attempts.filter((attempt) => attempt.scaledScore != null)
   if (!scored.length) return null

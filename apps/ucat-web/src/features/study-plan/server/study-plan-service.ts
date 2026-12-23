@@ -1779,9 +1779,8 @@ async function reconcileTasks(
         .gte("attempted_at", evidenceSince)
         .order("attempted_at"),
       admin
-        .from("student_skill_trainer_attempts")
+        .rpc("ucat_preparation_skill_trainer_activities", { p_student_id: studentId })
         .select("id, skill_trainer_id, started_at, completed_at")
-        .eq("student_id", studentId)
         .gte("started_at", evidenceSince)
         .order("started_at"),
     ]);
@@ -2389,9 +2388,8 @@ async function latestGuidanceActivity(
       .limit(1)
       .maybeSingle(),
     admin
-      .from("student_skill_trainer_attempts")
+      .rpc("ucat_preparation_skill_trainer_activities", { p_student_id: studentId })
       .select("id, completed_at")
-      .eq("student_id", studentId)
       .not("completed_at", "is", null)
       .order("completed_at", { ascending: false })
       .limit(1)
@@ -2536,9 +2534,8 @@ async function loadNextStepBuildInput(
   const [inputs, trainerAttempts, planning] = await Promise.all([
     loadGenerationInputs(supabase, studentId, profile.test_year),
     admin
-      .from("student_skill_trainer_attempts")
+      .rpc("ucat_preparation_skill_trainer_activities", { p_student_id: studentId })
       .select("skill_trainer_id")
-      .eq("student_id", studentId)
       .not("completed_at", "is", null),
     planningDateFor(requireAdmin(), profile),
   ]);

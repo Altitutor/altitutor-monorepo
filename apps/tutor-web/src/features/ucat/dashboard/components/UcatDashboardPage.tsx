@@ -72,6 +72,17 @@ const sections: { heading: string; cards: UcatNavCard[] }[] = [
     ],
   },
   {
+    heading: 'Session content',
+    cards: [
+      {
+        title: 'Lessons',
+        description: 'Build reusable ordered content for UCAT sessions',
+        href: '/ucat/lessons',
+        icon: BookOpen,
+      },
+    ],
+  },
+  {
     heading: 'Students',
     cards: [
       {
@@ -81,8 +92,8 @@ const sections: { heading: string; cards: UcatNavCard[] }[] = [
         icon: Users,
       },
       {
-        title: 'Classes',
-        description: 'View UCAT classes and assign sets and mocks to sessions',
+        title: 'Sessions',
+        description: 'Prepare UCAT sessions and manage their resources',
         href: '/ucat/classes',
         icon: School,
       },

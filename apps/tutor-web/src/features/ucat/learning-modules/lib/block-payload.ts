@@ -22,6 +22,7 @@ function sanitizeBlockPayload(block: DraftBlock, index: number): UcatLearningMod
     case 'text':
       return {
         ...base,
+        ...(block.liveImageDraftId ? { live_image_draft_id: block.liveImageDraftId } : {}),
         content: {
           ...block.content,
           body: block.content.body ?? plainTextToProseMirror(''),

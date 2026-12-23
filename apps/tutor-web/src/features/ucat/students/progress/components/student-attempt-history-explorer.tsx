@@ -85,12 +85,14 @@ export function StudentAttemptHistoryExplorer({
   description,
   attempts,
   basePath,
+  onSelectSet,
 }: {
   source: 'practice' | 'set'
   title: string
   description: string
   attempts: Attempt[]
-  basePath: string
+  basePath?: string
+  onSelectSet?: (attemptId: string) => void
 }) {
   const options: MetricOption[] =
     source === 'practice'
@@ -127,7 +129,7 @@ export function StudentAttemptHistoryExplorer({
   )
   const paginated = sortedAttempts.slice((page - 1) * pageSize, page * pageSize)
   const hrefFor = (attempt: Attempt) =>
-    isPractice(attempt) ? null : `${basePath}/sets/${attempt.id}`
+    isPractice(attempt) || !basePath ? null : `${basePath}/sets/${attempt.id}`
 
   return (
     <section
@@ -176,6 +178,7 @@ export function StudentAttemptHistoryExplorer({
             {sortedAttempts.length ? (
               sortedAttempts.slice(0, 6).map((attempt) => {
                 const href = hrefFor(attempt)
+                const selectable = !isPractice(attempt) && Boolean(onSelectSet)
                 const content = (
                   <>
                     <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground">
@@ -190,7 +193,7 @@ export function StudentAttemptHistoryExplorer({
                         {format(new Date(dateOf(attempt)), 'd MMM')}
                       </span>
                     </span>
-                    {href ? (
+                    {href || selectable ? (
                       <ArrowRight
                         className="size-4 shrink-0 text-muted-foreground"
                         aria-hidden
@@ -214,6 +217,8 @@ export function StudentAttemptHistoryExplorer({
                   >
                     {content}
                   </Link>
+                ) : selectable ? (
+                  <button key={attempt.id} type="button" className="flex w-full items-center gap-3 py-3 text-left first:pt-0 last:pb-0" onClick={() => onSelectSet?.(attempt.id)}>{content}</button>
                 ) : (
                   <div
                     key={attempt.id}
@@ -277,6 +282,7 @@ export function StudentAttemptHistoryExplorer({
                 {paginated.length ? (
                   paginated.map((attempt) => {
                     const href = hrefFor(attempt)
+                    const selectable = !isPractice(attempt) && Boolean(onSelectSet)
                     const action = href ? (
                       <Button asChild size="sm" variant="ghost">
                         <Link
@@ -294,7 +300,7 @@ export function StudentAttemptHistoryExplorer({
                           ) : null}
                         </Link>
                       </Button>
-                    ) : null
+                    ) : selectable ? <Button type="button" size="sm" variant="ghost" onClick={() => { setDialogOpen(false); onSelectSet?.(attempt.id) }}>View attempt</Button> : null
                     return (
                       <TableRow key={attempt.id} className={tutorTableBodyRow}>
                         <TableCell>
@@ -307,7 +313,7 @@ export function StudentAttemptHistoryExplorer({
                           {formattedMetric(attempt, metric)}
                         </TableCell>
                         <TableCell>
-                          {href ? (
+                          {href || selectable ? (
                             attempt.reviewCompletedAt == null ? (
                               <UnreviewedAttemptTooltip>
                                 {action!}

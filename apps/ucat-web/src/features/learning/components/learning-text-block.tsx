@@ -27,7 +27,7 @@ export function LearningTextBlock({
   onViewed,
   trackViewing = true,
 }: {
-  block: LearningModuleBlockRow;
+  block: Pick<LearningModuleBlockRow, "id" | "content">;
   onViewed: () => void;
   trackViewing?: boolean;
 }) {

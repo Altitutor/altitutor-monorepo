@@ -70,7 +70,14 @@ repo CLI is preferred; the ordinary PATH CLI is the fallback.
 before taking its runtime lock. App builds and Expo exports then receive the
 verified local settings inside the owned lifetime; unit preview tests remain
 unconfigured. Startup, builds, reset, seed, database contracts, browser server/tests
-and cleanup share one lock. The post-build reset remains: build-time data purity
+and cleanup share one lock. The provisioned browser stage also runs TutorWeb's
+Chromium canvas tests, which ordinary browserless unit tests exclude. The full and database profiles first check signup
+phase safety, then run the signup-to-live authorization journey inside the owned
+runtime. Its fixed SQL phases stay in the lease-holding launcher; browser workers
+do not open database connections. The ordinary unowned CI browser run does not
+enable this owned-only journey. The image-authoring integration fixture verifies its
+API target and tracked consumer before constructing a service client; run it only
+inside the owned consumer session. The post-build reset remains: build-time data purity
 has not been established. Typechecking budgets two workspace tasks. Full validation
 runs the UCAT unit inventory once, through coverage; real Jest discovery must
 prove the unit and coverage scripts select identical nonempty inventories before

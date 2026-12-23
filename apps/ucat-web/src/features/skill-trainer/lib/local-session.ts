@@ -79,7 +79,7 @@ export function submitLocalSkillTrainerAction(
   trainerKey: UcatSkillTrainerKey,
   payload: SubmitActionPayload,
   itemsById: Map<string, { id: string; content: Record<string, unknown> }>,
-  options: { completeOnQueueEnd?: boolean } = {},
+  options: { completeOnQueueEnd?: boolean; onOutcome?: (outcome: 'correct' | 'incorrect') => void } = {},
 ): SkillTrainerAttemptState {
   const currentItem = state.currentItem;
   if (!currentItem || state.isCompleted) return state;
@@ -108,6 +108,7 @@ export function submitLocalSkillTrainerAction(
           )
         : false;
 
+      options.onOutcome?.(keyword && validTarget ? 'correct' : 'incorrect');
       if (!keyword || !validTarget) {
         newStreak = 0;
         scoreDelta = normalizeScoreDelta(trainerKey, applyWrongScore(config));
@@ -135,6 +136,7 @@ export function submitLocalSkillTrainerAction(
         progress.type === "find_concept" ? progress.found_occurrence_indexes : [];
 
       if (payload.type === "skip_concept") {
+        options.onOutcome?.('incorrect');
         const missingCount = Math.max(0, occurrences.length - found.length);
         newStreak = 0;
         scoreDelta = normalizeScoreDelta(trainerKey, applyWrongScore(config)) * missingCount;
@@ -148,6 +150,7 @@ export function submitLocalSkillTrainerAction(
           payload.occurrence_index >= 0 &&
           payload.occurrence_index < occurrences.length &&
           !found.includes(payload.occurrence_index);
+        options.onOutcome?.(valid ? 'correct' : 'incorrect');
         if (!valid) {
           newStreak = 0;
           scoreDelta = normalizeScoreDelta(trainerKey, applyWrongScore(config));
@@ -176,6 +179,7 @@ export function submitLocalSkillTrainerAction(
       if (payload.type !== "syllogism_answer") return state;
       const content = currentItem.content as unknown as QuickSyllogismItemContent;
       const correct = payload.answer === content.answer;
+      options.onOutcome?.(correct ? 'correct' : 'incorrect');
       if (correct) {
         newStreak += 1;
         scoreDelta = normalizeScoreDelta(
@@ -194,6 +198,7 @@ export function submitLocalSkillTrainerAction(
       if (payload.type !== "numeric_answer") return state;
       const content = currentItem.content as unknown as MentalMathsItemContent;
       const correct = Math.abs(payload.answer - content.answer) < 0.001;
+      options.onOutcome?.(correct ? 'correct' : 'incorrect');
       if (correct) {
         newStreak += 1;
         scoreDelta = normalizeScoreDelta(
@@ -215,6 +220,7 @@ export function submitLocalSkillTrainerAction(
       const correct =
         submitted.length === expected.length &&
         submitted.every((btn, index) => btn === expected[index]);
+      options.onOutcome?.(correct ? 'correct' : 'incorrect');
       if (correct) {
         newStreak += 1;
         scoreDelta = normalizeScoreDelta(
@@ -233,6 +239,7 @@ export function submitLocalSkillTrainerAction(
       if (payload.type !== "numeric_answer") return state;
       const content = currentItem.content as unknown as CalculatorMathsItemContent;
       const correct = Math.abs(payload.answer - content.answer) < 0.001;
+      options.onOutcome?.(correct ? 'correct' : 'incorrect');
       if (correct) {
         newStreak += 1;
         scoreDelta = normalizeScoreDelta(

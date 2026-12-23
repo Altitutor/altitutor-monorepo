@@ -180,20 +180,29 @@ export function InterviewVideoStage({
 }
 
 /** Every participant remains mounted when focus changes, keeping remote audio continuous. */
-export function InterviewGroupVideoStage({ participants, activeSpeakerId, grid, children }: {
+export function InterviewGroupVideoStage({ participants, activeSpeakerId, grid, children, label, aspectVideo = false }: {
   participants: { id: string; content: React.ReactNode }[];
   activeSpeakerId: string | null;
   grid: boolean;
   children?: React.ReactNode;
+  label?: string;
+  aspectVideo?: boolean;
 }) {
   const focus = participants.some((person) => person.id === activeSpeakerId)
     ? activeSpeakerId : participants[0]?.id;
+  const videoColumns = participants.length <= 1
+    ? "grid-cols-1" : participants.length <= 4 ? "grid-cols-2" : "grid-cols-3";
+  const layout = aspectVideo
+    ? grid
+      ? cn("mx-auto w-[calc(100%-2rem)]", videoColumns, participants.length <= 9 ? "content-center" : "content-start")
+      : "grid-cols-4 content-start"
+    : grid ? "grid-cols-2 sm:grid-cols-3 auto-rows-[minmax(8rem,1fr)]" : "grid-cols-3 auto-rows-[5rem]";
   return (
-    <div className="relative w-full bg-slate-950" role="group" aria-label={grid ? "Waiting-room grid" : "Waiting-room speaker focus"}>
-      <div className={cn("grid max-h-[65dvh] min-h-72 gap-2 overflow-y-auto p-2", grid ? "grid-cols-2 sm:grid-cols-3 auto-rows-[minmax(8rem,1fr)]" : "grid-cols-3 auto-rows-[5rem]")}>
+    <div className={cn("relative w-full bg-slate-950", aspectVideo && "aspect-video overflow-hidden")} role="group" aria-label={label ?? (grid ? "Waiting-room grid" : "Waiting-room speaker focus")}>
+      <div className={cn("grid gap-2 overflow-y-auto p-2", aspectVideo ? "h-full min-h-0 auto-rows-min" : "max-h-[65dvh] min-h-72", layout)}>
         {participants.length ? participants.map((person) => (
           <div key={person.id} data-focused={!grid && person.id === focus ? "true" : undefined}
-            className={cn("min-h-0 min-w-0 overflow-hidden rounded-lg border border-slate-700", !grid && person.id === focus && "order-first col-span-3 row-span-3 border-sky-300")}>
+            className={cn("min-h-0 min-w-0 overflow-hidden rounded-lg border border-slate-700", aspectVideo && "aspect-video", !grid && person.id === focus && "order-first col-span-3 row-span-3 border-sky-300")}>
             {person.content}
           </div>
         )) : <div className="col-span-full flex items-center justify-center text-sm text-slate-300">Waiting for participants…</div>}

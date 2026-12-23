@@ -1,11 +1,13 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Button } from '@altitutor/ui'
 import { ChevronRight } from 'lucide-react'
 import type { UcatStemCatalogItem } from '@/features/ucat/questions/hooks/useUcatQuestions'
+import type { StemDetailRow } from '@/features/ucat/questions/api/questions'
 import { useUcatQuestionDetail } from '@/features/ucat/questions/hooks/useUcatQuestions'
 import { UcatQuestionEnginePreview } from '@/features/ucat/question-engine-preview/UcatQuestionEnginePreview'
+import { UcatQuestionAnswerPanel } from '@/features/ucat/question-engine-preview/UcatQuestionAnswerPanel'
 import { UcatTutorStemPreviewExamChrome } from '@/features/ucat/question-engine-preview/UcatTutorStemPreviewExamChrome'
 import {
   resolveSectionDisplayColumns,
@@ -39,14 +41,22 @@ export function UcatSetPreviewContent({
   emptyMessage = 'Add a question stem to preview this set.',
   navigatorGroups,
   showDistribution = false,
+  scopedDetails,
+  interactive = false,
+  showAnswerPanel = false,
+  renderQuestionSurface,
 }: {
   stemIds: string[]
-  stemCatalog: UcatStemCatalogItem[]
+  stemCatalog: Pick<UcatStemCatalogItem, 'id' | 'text' | 'questionsCount'>[]
   showAnswer: boolean
   isLoading?: boolean
   emptyMessage?: string
   navigatorGroups?: UcatPreviewNavigatorGroup[]
   showDistribution?: boolean
+  scopedDetails?: StemDetailRow[]
+  interactive?: boolean
+  showAnswerPanel?: boolean
+  renderQuestionSurface?: (key: string, render: (region?: (name: string, content: ReactNode) => ReactNode) => ReactNode, questionId: string) => ReactNode
 }) {
   const positions = useMemo<PreviewPosition[]>(
     () => stemIds.flatMap((stemId, stemIndex) => {
@@ -64,7 +74,7 @@ export function UcatSetPreviewContent({
   const [sidebarView, setSidebarView] = useState<'navigator' | 'distribution'>('navigator')
   const safePositionIndex = positions.length > 0 ? Math.min(positionIndex, positions.length - 1) : 0
   const position = positions[safePositionIndex] ?? null
-  const detailQuery = useUcatQuestionDetail(position?.stemId ?? null)
+  const detailQuery = useUcatQuestionDetail(scopedDetails ? null : position?.stemId ?? null)
   const { isLoading: distributionLoading, distributions } = useUcatSetQuestionDistributions(
     stemIds,
     showDistribution,
@@ -86,12 +96,16 @@ export function UcatSetPreviewContent({
   }, [positions.length])
 
   const preview = useMemo(() => {
-    const detail = detailQuery.data
+    const detail = scopedDetails ? scopedDetails.find((item) => item.id === position?.stemId) : detailQuery.data
     if (!detail || !position) return null
     const values = stemDetailToFormValues(detail, detail.section_id ?? '')
     const displayColumns = resolveSectionDisplayColumns(detail.display_columns, detail)
-    return stemFormValuesToEnginePreviewQuestion(values, position.questionIndex, displayColumns)
-  }, [detailQuery.data, position])
+    const result = stemFormValuesToEnginePreviewQuestion(values, position.questionIndex, displayColumns)
+    if (!result || !scopedDetails) return result
+    const question = values.questions[position.questionIndex]
+    if (!question?.id) return null
+    return { ...result, id: question.id, options: result.options?.map((option, index) => ({ ...option, id: question.options?.[index]?.id ?? option.id })) }
+  }, [detailQuery.data, position, scopedDetails])
 
   if (isLoading) return <UcatStemEditorLoadingSkeleton />
 
@@ -126,17 +140,17 @@ export function UcatSetPreviewContent({
           <UcatStemEditorLoadingSkeleton />
         ) : (
           <UcatTutorStemPreviewExamChrome
-            sectionTitle={detailQuery.data?.section_name?.trim() || 'UCAT'}
+            sectionTitle={(scopedDetails?.find((item) => item.id === position?.stemId) ?? detailQuery.data)?.section_name?.trim() || 'UCAT'}
             questionCount={positions.length}
             currentQuestionIndex={safePositionIndex}
             onQuestionIndexChange={setPositionIndex}
             showNavigator={false}
           >
-            <UcatQuestionEnginePreview
-              question={preview}
-              showAnswerExplanations={showAnswer}
-              interactive={false}
-            />
+            {(() => {
+              const key = `${position?.stemId}:${position?.questionIndex}`
+              const render = (region?: (name: string, content: ReactNode) => ReactNode) => <UcatQuestionEnginePreview key={key} question={preview} showAnswerExplanations={showAnswer} interactive={interactive} renderInkRegion={region} />
+              return renderQuestionSurface ? renderQuestionSurface(key, render, preview.id) : render()
+            })()}
           </UcatTutorStemPreviewExamChrome>
         )}
       </section>
@@ -162,7 +176,6 @@ export function UcatSetPreviewContent({
         {sidebarView === 'navigator' && navigatorGroups && navigatorGroups.length > 0 ? (
           <div className="mb-3 shrink-0 overflow-x-auto">
             <SegmentedControl
-              fullWidth
               value={activeNavigatorGroup?.id ?? navigatorGroups[0]?.id ?? ''}
               onValueChange={handleNavigatorGroupChange}
               options={navigatorGroups.map((group) => ({
@@ -223,6 +236,7 @@ export function UcatSetPreviewContent({
         )}
       </aside>
       </div>
+      {showAnswerPanel && preview ? <UcatQuestionAnswerPanel key={`${position?.stemId}:${position?.questionIndex}`} question={preview} /> : null}
     </div>
   )
 }

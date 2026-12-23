@@ -190,6 +190,16 @@ describe("UCAT session middleware", () => {
     expect(mockRpc).not.toHaveBeenCalled();
   });
 
+  it("preserves the DEV-598 live signup return without trusting a supplied header", async () => {
+    const livePath = "/sessions/50000000-0000-0000-0000-000000000005/live";
+    const headers = { "x-ucat-signup-return": "/forged" };
+    const live = await middleware(request(livePath, { headers }));
+    expect(live.headers.get("x-middleware-request-x-ucat-signup-return")).toBe(livePath);
+    expect(live.headers.get("x-middleware-request-x-altitutor-verified-user-id")).toBe("student-1");
+    const other = await middleware(request("/dashboard", { headers }));
+    expect(other.headers.get("x-middleware-request-x-ucat-signup-return")).toBeNull();
+  });
+
   it("strips an unverified identity header from anonymous requests", async () => {
     mockGetClaims.mockResolvedValue({
       data: null,

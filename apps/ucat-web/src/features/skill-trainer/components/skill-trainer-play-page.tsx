@@ -33,12 +33,16 @@ import type {
 } from "@/features/skill-trainer/types/attempt";
 import {
   asCalculatorMathsContent,
+  asCalculatorMathsPrompt,
   asFindConceptContent,
   asFindWordContent,
   asMentalMathsContent,
+  asMentalMathsPrompt,
   asNumpadSpeedContent,
   asQuickSyllogismContent,
+  asQuickSyllogismPrompt,
 } from "@/features/skill-trainer/lib/content-guards";
+import { LiveConceptTrainer } from "@/features/skill-trainer/components/live-concept-trainer";
 import { useLeaveGuard } from "@/features/skill-trainer/hooks/use-leave-guard";
 import { createCalculatorEngine } from "@/features/skill-trainer/lib/calculator-engine";
 import { applyNumpadKey } from "@/features/skill-trainer/lib/numpad-input";
@@ -366,6 +370,7 @@ export function SkillTrainerPlayPage({
   embedded = false,
   initialState,
   localItems,
+  liveAdapter,
   onComplete,
   onRestart,
 }: {
@@ -375,7 +380,8 @@ export function SkillTrainerPlayPage({
   embedded?: boolean;
   initialState?: SkillTrainerAttemptState;
   localItems?: Array<{ id: string; content: Record<string, unknown> }>;
-  onComplete?: () => void;
+  liveAdapter?: { submit: (action: SubmitActionPayload, version: number) => Promise<SkillTrainerAttemptState & { feedback?: ActionFeedback | null }>; expire: (version: number) => Promise<SkillTrainerAttemptState> };
+  onComplete?: (score: number) => void;
   onRestart?: () => void;
 }) {
   const router = useRouter();
@@ -526,6 +532,15 @@ export function SkillTrainerPlayPage({
   }, [refresh]);
 
   const onExpire = useCallback(() => {
+    if (liveAdapter) {
+      const finish = () => {
+        if (actionInFlightRef.current) { expiryWaitTimeoutRef.current = window.setTimeout(finish, 100); return; }
+        const current = stateRef.current;
+        if (current && !current.isCompleted) void liveAdapter.expire(current.attempt.version).then(applyState).catch(() => setActionError("Could not save trainer completion. Rejoin to try again."));
+      };
+      finish();
+      return;
+    }
     if (localMode) {
       setState((current) => {
         const next =
@@ -549,7 +564,7 @@ export function SkillTrainerPlayPage({
       void refresh().catch(handleAttemptLoadFailure);
     };
     refreshWhenActionSettles();
-  }, [handleAttemptLoadFailure, localMode, refresh]);
+  }, [applyState, handleAttemptLoadFailure, liveAdapter, localMode, refresh]);
 
   useEffect(() => {
     return () => {
@@ -590,7 +605,7 @@ export function SkillTrainerPlayPage({
       setOptimisticAdvanced(false);
       setActionError(null);
       const prev = currentState;
-      const localFeedback = getLocalActionFeedback(
+      const localFeedback = liveAdapter ? null : getLocalActionFeedback(
         trainerKey,
         currentState,
         payload,
@@ -663,14 +678,17 @@ export function SkillTrainerPlayPage({
       }
       try {
         if (localMode) {
-          const next = submitLocalSkillTrainerAction(
+          const next = liveAdapter ? await liveAdapter.submit(payload, prev.attempt.version) : submitLocalSkillTrainerAction(
             prev,
             trainerKey,
             payload,
             localItemsById,
             { completeOnQueueEnd: false },
           );
-          trackResult(next, prev, localFeedback, actionOrigin);
+          const liveFeedback = "feedback" in next && (next.feedback === "correct" || next.feedback === "incorrect") ? next.feedback : null;
+          const resultFeedback = liveAdapter ? liveFeedback : localFeedback;
+          if (liveAdapter && resultFeedback) showFeedback(resultFeedback, actionOrigin);
+          trackResult(next, prev, resultFeedback, actionOrigin);
           applyState(next);
           return;
         }
@@ -728,6 +746,7 @@ export function SkillTrainerPlayPage({
       applyState,
       handleAttemptLoadFailure,
       localItemsById,
+      liveAdapter,
       localMode,
       resetActionInputs,
       showFeedback,
@@ -747,12 +766,10 @@ export function SkillTrainerPlayPage({
   const currentItemId = state?.currentItem?.id;
   const findWordContent = asFindWordContent(state?.currentItem?.content);
   const findConceptContent = asFindConceptContent(state?.currentItem?.content);
-  const syllogismContent = asQuickSyllogismContent(state?.currentItem?.content);
-  const mentalMathsContent = asMentalMathsContent(state?.currentItem?.content);
+  const syllogismContent = liveAdapter ? asQuickSyllogismPrompt(state?.currentItem?.content) : asQuickSyllogismContent(state?.currentItem?.content);
+  const mentalMathsContent = liveAdapter ? asMentalMathsPrompt(state?.currentItem?.content) : asMentalMathsContent(state?.currentItem?.content);
   const numpadContent = asNumpadSpeedContent(state?.currentItem?.content);
-  const calculatorMathsContent = asCalculatorMathsContent(
-    state?.currentItem?.content,
-  );
+  const calculatorMathsContent = liveAdapter ? asCalculatorMathsPrompt(state?.currentItem?.content) : asCalculatorMathsContent(state?.currentItem?.content);
   const completedAttemptId = state?.isCompleted ? state.attempt.id : null;
   const hasRenderableContent =
     (trainerKey === "find_word" && Boolean(findWordContent)) ||
@@ -799,7 +816,7 @@ export function SkillTrainerPlayPage({
         });
       }
       if (embedded || localMode) {
-        onComplete?.();
+        onComplete?.(state?.attempt.score ?? 0);
       } else {
         router.replace(`/skill-trainer/${slug}/results/${completedAttemptId}`);
       }
@@ -1020,7 +1037,10 @@ export function SkillTrainerPlayPage({
             />
           ) : null}
 
-          {trainerKey === "find_concept" && findConceptContent ? (
+          {trainerKey === "find_concept" && findConceptContent && liveAdapter ? (
+            <LiveConceptTrainer content={findConceptContent} disabled={disabled} onSelect={(index) => void submit({ type: "click_passage", character_index: index })} onSkip={() => void submit({ type: "skip_concept" })} />
+          ) : null}
+          {trainerKey === "find_concept" && findConceptContent && !liveAdapter ? (
             <FindConceptTrainer
               content={findConceptContent}
               foundIndexes={

@@ -1,0 +1,27 @@
+{
+  "attempts": [
+    {
+      "source": "mock",
+      "id": "4e70b68b-4cb1-4d36-8687-35190be919b4",
+      "liveSessionId": "50000000-0000-0000-0000-000000000005",
+      "attemptedAt": "2026-12-15T20:47:19.468993+00:00",
+      "completedAt": "2026-12-15T20:42:33.951941+00:00",
+      "ucatMockId": "f4000000-0000-4000-8000-000000000001",
+      "mockName": "Mock 1",
+      "scorePoints": 1,
+      "totalPoints": 115,
+      "rawScoreBreakdown": [],
+      "scaledScore": 910,
+      "scaledScoreMax": 2700,
+      "timeTakenSeconds": 0,
+      "setTimeLimitSeconds": null,
+      "studentSetSpeed": null,
+      "studentExamSpeed": null,
+      "wasTimed": false,
+      "reviewCompletedAt": null
+    }
+  ],
+  "page": 1,
+  "pageSize": 8,
+  "total": 1
+}

@@ -33,6 +33,7 @@ import { LearningLessonPageSkeleton } from "@/features/learning/components/learn
 import { LearningTextBlock } from "@/features/learning/components/learning-text-block";
 import { LearningWorkedSolution } from "@/features/learning/components/learning-worked-solution";
 import { formatBlockLabel } from "@/features/learning/lib/format-block-label";
+import { getVideoEmbedUrl } from "@/features/learning/lib/video-embed-url";
 import {
   hasSubmittedLessonQuestion,
   isWorkedSolutionAfterQuestion,
@@ -52,28 +53,6 @@ type LearningLessonPageProps = {
   sectionNumber: number | null;
   studyPlanTaskId: string | null;
 };
-
-function getVideoEmbedUrl(url: string): string | null {
-  try {
-    const parsed = new URL(url);
-    if (
-      parsed.hostname.includes("youtube.com") ||
-      parsed.hostname.includes("youtu.be")
-    ) {
-      const videoId = parsed.hostname.includes("youtu.be")
-        ? parsed.pathname.slice(1)
-        : parsed.searchParams.get("v");
-      return videoId ? `https://www.youtube.com/embed/${videoId}` : null;
-    }
-    if (parsed.hostname.includes("vimeo.com")) {
-      const id = parsed.pathname.split("/").filter(Boolean).pop();
-      return id ? `https://player.vimeo.com/video/${id}` : null;
-    }
-    return url;
-  } catch {
-    return null;
-  }
-}
 
 function VideoBlock({
   block,

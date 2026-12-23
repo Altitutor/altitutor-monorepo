@@ -1,12 +1,15 @@
 'use client'
 
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, Check, RotateCcw } from 'lucide-react'
 import { Button } from '@altitutor/ui'
 import type { Json } from '@altitutor/shared'
+import { ResourceFileViewer } from '@/features/resources/components/resource-file-viewer'
 import { UcatRichContentBlock } from '@/features/ucat/question-engine-preview/UcatRichContentBlock'
 import { UcatQuestionEnginePreview } from '@/features/ucat/question-engine-preview/UcatQuestionEnginePreview'
+import { UcatQuestionAnswerPanel } from '@/features/ucat/question-engine-preview/UcatQuestionAnswerPanel'
 import type { UcatEnginePreviewQuestion } from '@/features/ucat/question-engine-preview/UcatQuestionEnginePreview'
+import type { StemDetailRow } from '@/features/ucat/questions/api/questions'
 import {
   useUcatQuestionDetail,
   type UcatQuestionCatalogItem,
@@ -19,6 +22,7 @@ import { proseMirrorToPlainText } from '@/features/ucat/shared/lib/rich-text'
 import { cn } from '@/shared/utils'
 
 type StemOption = { id: string; text: string }
+type QuestionSurface = (key: string, render: (region: (name: string, content: ReactNode) => ReactNode) => ReactNode, questionId: string, moduleBlockId: string | null) => ReactNode
 
 type UcatLearningModuleLessonPreviewProps = {
   title: string
@@ -27,6 +31,11 @@ type UcatLearningModuleLessonPreviewProps = {
   stemOptions?: StemOption[]
   questionOptions?: UcatQuestionCatalogItem[]
   skillTrainers?: SkillTrainerOption[]
+  scopedDetails?: StemDetailRow[]
+  renderSkillTrainer?: (trainerId: string, moduleBlockId: string | null) => ReactNode
+  renderQuestionSurface?: QuestionSurface
+  renderCastControl?: (block: DraftBlock) => ReactNode
+  live?: boolean
 }
 
 type SkillTrainerOption = {
@@ -99,7 +108,7 @@ function TextBlock({ block }: { block: DraftBlock }) {
   )
 }
 
-function VideoBlock({ block }: { block: DraftBlock }) {
+function VideoBlock({ block, live }: { block: DraftBlock; live: boolean }) {
   const content = (block.content ?? {}) as { url?: string }
   const embedUrl = content.url ? getVideoEmbedUrl(content.url) : null
 
@@ -108,24 +117,29 @@ function VideoBlock({ block }: { block: DraftBlock }) {
   }
 
   return (
-    <div className="aspect-video w-full overflow-hidden rounded-lg border">
-      <iframe
-        src={embedUrl}
-        title="Lesson video"
-        className="size-full"
-        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-      />
+    <div className="space-y-2">
+      <div className="aspect-video w-full overflow-hidden rounded-lg border">
+        <iframe
+          src={embedUrl}
+          title="Lesson video"
+          className="size-full"
+          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+        />
+      </div>
+      {live ? <p className="text-sm text-muted-foreground">If the video does not play, check your connection and try again.</p> : null}
     </div>
   )
 }
 
 function FileBlock({ block }: { block: DraftBlock }) {
-  const content = (block.content ?? {}) as { url?: string; label?: string }
+  const content = (block.content ?? {}) as { url?: string; label?: string; mimeType?: string }
   const label = content.label ?? 'Open file'
 
   return (
     <div className="space-y-3">
-      {content.url ? (
+      {content.url ? content.mimeType ? (
+        <ResourceFileViewer filename={label} mimetype={content.mimeType} resourceType="FILE" externalUrl={null} signedUrl={content.url} frameClassName="h-[50vh]" />
+      ) : (
         <iframe src={content.url} title={label} className="h-[50vh] w-full rounded-lg border" />
       ) : null}
       {content.url ? (
@@ -186,12 +200,19 @@ function LinkedQuestionPreview({
   block,
   stemOptions,
   questionOptions,
+  scopedDetails,
+  renderQuestionSurface,
+  live,
 }: {
   block: DraftBlock
   stemOptions: StemOption[]
   questionOptions: UcatQuestionCatalogItem[]
+  scopedDetails?: StemDetailRow[]
+  renderQuestionSurface?: QuestionSurface
+  live: boolean
 }) {
   const [showAnswer, setShowAnswer] = useState(false)
+  const [questionIndex, setQuestionIndex] = useState(0)
   const stemLabel =
     stemOptions.find((stem) => stem.id === block.question_stem_id)?.text ??
     block.question_stem_id
@@ -199,13 +220,19 @@ function LinkedQuestionPreview({
     block.block_type === 'question' && block.question_id
       ? questionOptions.find((question) => question.id === block.question_id)
       : null
+  const scopedQuestion = scopedDetails?.flatMap((item) => item.questions).find((question) => question.id === block.question_id)
   const questionLabel =
     selectedQuestion?.label ??
+    (scopedQuestion ? proseMirrorToPlainText(scopedQuestion.question_text) : null) ??
     block.question_id
-  const stemId = block.block_type === 'question' ? selectedQuestion?.stemId ?? null : block.question_stem_id
+  const stemId = block.block_type === 'question' ? selectedQuestion?.stemId ?? block.question_stem_id : block.question_stem_id
   const questionId = block.block_type === 'question' ? block.question_id ?? null : null
-  const detailQuery = useUcatQuestionDetail(stemId)
-  const previewQuestion = detailQuery.data ? detailQuestionToPreview(detailQuery.data, questionId) : null
+  const detailQuery = useUcatQuestionDetail(scopedDetails ? null : stemId)
+  const detail = scopedDetails ? scopedDetails.find((item) => item.id === stemId) : detailQuery.data
+  const stemQuestions = [...(detail?.questions ?? [])].sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
+  const navigableStem = live && block.block_type === 'question_stem' && stemQuestions.length > 1
+  const selectedIndex = Math.min(questionIndex, Math.max(stemQuestions.length - 1, 0))
+  const previewQuestion = detail ? detailQuestionToPreview(detail, navigableStem ? stemQuestions[selectedIndex]?.id ?? null : questionId) : null
 
   if (!stemId) {
     return (
@@ -231,23 +258,25 @@ function LinkedQuestionPreview({
           Reset
         </Button>
       </div>
-      <div className="h-[min(70vh,640px)] min-h-[420px] overflow-hidden rounded-lg border bg-background">
+      {navigableStem ? <div className="flex items-center gap-2">
+        <Button type="button" variant="outline" size="sm" disabled={selectedIndex === 0} onClick={() => { setQuestionIndex(selectedIndex - 1); setShowAnswer(false) }}>Previous question</Button>
+        <span className="text-sm text-muted-foreground">Question {selectedIndex + 1} of {stemQuestions.length}</span>
+        <Button type="button" variant="outline" size="sm" disabled={selectedIndex >= stemQuestions.length - 1} onClick={() => { setQuestionIndex(selectedIndex + 1); setShowAnswer(false) }}>Next question</Button>
+      </div> : null}
+      <div className={cn('overflow-hidden rounded-lg border bg-background', live ? 'h-[min(50vh,420px)] min-h-[320px]' : 'h-[min(70vh,640px)] min-h-[420px]')}>
         {detailQuery.isLoading ? (
           <div className="flex size-full items-center justify-center p-6 text-sm text-muted-foreground">
             Loading question preview...
           </div>
         ) : previewQuestion ? (
-          <UcatQuestionEnginePreview
-            question={previewQuestion}
-            showAnswerExplanations={showAnswer}
-            interactive={false}
-          />
+          renderQuestionSurface ? renderQuestionSurface(`${block.clientId}:${previewQuestion.id}`, (region) => <UcatQuestionEnginePreview question={previewQuestion} showAnswerExplanations={!live && showAnswer} interactive={false} renderInkRegion={region} />, previewQuestion.id, block.id) : <UcatQuestionEnginePreview question={previewQuestion} showAnswerExplanations={!live && showAnswer} interactive={false} />
         ) : (
           <div className="flex size-full items-center justify-center p-6 text-sm text-muted-foreground">
             Could not preview this question.
           </div>
         )}
       </div>
+      {live && showAnswer && previewQuestion ? <UcatQuestionAnswerPanel question={previewQuestion} includeAllOptionExplanations /> : null}
     </div>
   )
 }
@@ -284,14 +313,22 @@ function LessonBlockContent({
   stemOptions,
   questionOptions,
   skillTrainers,
+  scopedDetails,
+  renderSkillTrainer,
+  renderQuestionSurface,
+  live,
 }: {
   block: DraftBlock
   stemOptions: StemOption[]
   questionOptions: UcatQuestionCatalogItem[]
   skillTrainers: SkillTrainerOption[]
+  scopedDetails?: StemDetailRow[]
+  renderSkillTrainer?: (trainerId: string, moduleBlockId: string | null) => ReactNode
+  renderQuestionSurface?: QuestionSurface
+  live: boolean
 }) {
   if (block.block_type === 'text') return <TextBlock block={block} />
-  if (block.block_type === 'video') return <VideoBlock block={block} />
+  if (block.block_type === 'video') return <VideoBlock block={block} live={live} />
   if (block.block_type === 'file') return <FileBlock block={block} />
   if (block.block_type === 'question_stem' || block.block_type === 'question') {
     return (
@@ -299,10 +336,14 @@ function LessonBlockContent({
         block={block}
         stemOptions={stemOptions}
         questionOptions={questionOptions}
+        scopedDetails={scopedDetails}
+        renderQuestionSurface={renderQuestionSurface}
+        live={live}
       />
     )
   }
   if (block.block_type === 'skill_trainer') {
+    if (renderSkillTrainer && block.skill_trainer_id) return renderSkillTrainer(block.skill_trainer_id, block.id)
     return <SkillTrainerPreview block={block} skillTrainers={skillTrainers} />
   }
   return null
@@ -383,6 +424,11 @@ export function UcatLearningModuleLessonPreview({
   stemOptions = [],
   questionOptions = [],
   skillTrainers = [],
+  scopedDetails,
+  renderSkillTrainer,
+  renderQuestionSurface,
+  renderCastControl,
+  live = false,
 }: UcatLearningModuleLessonPreviewProps) {
   const [activeIndex, setActiveIndex] = useState(0)
   const blockRefs = useRef(new Map<string, HTMLDivElement>())
@@ -414,10 +460,10 @@ export function UcatLearningModuleLessonPreview({
         <div className="flex flex-col gap-6 lg:flex-row">
           <div className="min-w-0 flex-1 space-y-6">
             <header className="space-y-2">
-              <Button type="button" variant="ghost" size="sm" className="-ml-2" disabled>
+              {!live ? <Button type="button" variant="ghost" size="sm" className="-ml-2" disabled>
                 <ArrowLeft className="mr-2 h-4 w-4" />
                 All modules
-              </Button>
+              </Button> : null}
               <div>
                 <h1 className="text-3xl font-bold tracking-tight">{titleText}</h1>
                 {descriptionText ? (
@@ -436,11 +482,16 @@ export function UcatLearningModuleLessonPreview({
                     ref={(element) => setBlockRef(block.clientId, element)}
                     className="scroll-mt-24"
                   >
+                    {renderCastControl?.(block)}
                     <LessonBlockContent
                       block={block}
                       stemOptions={stemOptions}
                       questionOptions={questionOptions}
                       skillTrainers={skillTrainers}
+                      scopedDetails={scopedDetails}
+                      renderSkillTrainer={renderSkillTrainer}
+                      renderQuestionSurface={renderQuestionSurface}
+                      live={live}
                     />
                   </div>
                 ))}
@@ -448,11 +499,11 @@ export function UcatLearningModuleLessonPreview({
             )}
           </div>
 
-          <LessonContentsSidebar
+          {!live ? <LessonContentsSidebar
             blocks={blocks}
             activeIndex={activeIndex}
             onSelectBlock={goToBlock}
-          />
+          /> : null}
         </div>
       </div>
     </div>

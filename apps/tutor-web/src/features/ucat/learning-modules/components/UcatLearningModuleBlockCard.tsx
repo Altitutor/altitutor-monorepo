@@ -194,6 +194,7 @@ export const UcatLearningModuleBlockCard = forwardRef<
         {block.block_type === 'text' ? (
           <UcatRichTextEditor
             value={(block.content.body as Json) ?? plainTextToProseMirror('')}
+            liveImageDraft={block.liveImageDraftId ? { id: block.liveImageDraftId, kind: 'lesson' } : undefined}
             onChange={(body) => onUpdate({ content: { ...block.content, body } })}
             minHeight="120px"
             onEditorReady={(editor) => bindRichTextToolbarFocus(editor, onTextEditorActive)}

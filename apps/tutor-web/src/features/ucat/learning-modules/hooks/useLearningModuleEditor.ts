@@ -102,6 +102,7 @@ export function useLearningModuleEditor(moduleId: string | null) {
     const draft = rows.map((row) => ({
       id: row.id,
       clientId: row.id,
+      liveImageDraftId: crypto.randomUUID(),
       block_type: row.block_type,
       require_completion_before_next: row.require_completion_before_next,
       content: (row.content ?? {}) as Record<string, unknown>,

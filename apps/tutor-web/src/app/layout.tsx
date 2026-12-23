@@ -1,9 +1,9 @@
 import type { Metadata } from 'next'
 import { Inter } from 'next/font/google'
 import './styles/globals.css'
-import { ThemeProvider, Navbar, MainContent } from '@/shared/components'
+import { ThemeProvider } from '@/shared/components'
 import { AuthGuard } from '@/features/auth/components/AuthGuard'
-import { CommandPaletteHost } from '@/shared/components/CommandPaletteHost'
+import { CastAwareShell } from '@/shared/components/CastAwareShell'
 // Legacy DbProvider removed under migration
 import { AuthProvider } from '@/features/auth/providers'
 import { ReactQueryProvider } from '@/shared/lib/react-query/provider'
@@ -11,7 +11,6 @@ import { MobileMenuProvider } from '@/shared/contexts/MobileMenuContext'
 import { CommandPaletteProvider } from '@/shared/contexts/CommandPaletteContext'
 import { ToastProviderWrapper } from '@/shared/components/toast-provider-wrapper'
 import { HapticFeedbackProvider } from '@/shared/components/HapticFeedbackProvider'
-import { UcatGenerationRunReviewHost } from '@/features/ucat/questions/components/generated/UcatGenerationRunReviewHost'
 
 const inter = Inter({ subsets: ['latin'] })
 
@@ -48,12 +47,7 @@ export default function RootLayout({
                 <ToastProviderWrapper>
                   <MobileMenuProvider>
                     <CommandPaletteProvider>
-                      <CommandPaletteHost />
-                      <div className="flex flex-col min-h-dvh bg-background dark:bg-brand-dark-bg">
-                        <Navbar />
-                        <MainContent>{children}</MainContent>
-                        <UcatGenerationRunReviewHost />
-                      </div>
+                      <CastAwareShell>{children}</CastAwareShell>
                     </CommandPaletteProvider>
                   </MobileMenuProvider>
                 </ToastProviderWrapper>

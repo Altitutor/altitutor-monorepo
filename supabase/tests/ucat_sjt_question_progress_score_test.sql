@@ -1,6 +1,6 @@
 BEGIN;
 
-SELECT plan(5);
+SELECT plan(11);
 
 CREATE TEMP TABLE sjt_progress_fixture AS
 SELECT
@@ -99,6 +99,38 @@ SELECT is(
 
 RESET ROLE;
 
+CREATE TEMP TABLE live_sjt_progress_fixture AS
+SELECT gen_random_uuid() AS stem_id, gen_random_uuid() AS question_id, category.id AS category_id, category.ucat_section_id AS section_id
+FROM public.question_stem_categories category
+JOIN public.ucat_sections section ON section.id = category.ucat_section_id
+WHERE section.section_number = 4 AND category.name = 'Most/Least Appropriate';
+INSERT INTO public.question_stems (id, section_id, question_stem_category_id, stem_text, status, access_scope)
+SELECT stem_id, section_id, category_id, '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"A student considers a clinical scenario."}]}]}'::jsonb, 'published', 'private'
+FROM live_sjt_progress_fixture;
+INSERT INTO public.ucat_questions (id, question_stem_id, index, question_text, response_type, answer_scheme)
+SELECT question_id, stem_id, 1, '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"What is the most and least appropriate response?"}]}]}'::jsonb, 'drag_and_drop', 'situational_judgement_most_least'
+FROM live_sjt_progress_fixture;
+INSERT INTO public.sessions (id, class_id, subject_id, type, start_at, end_at, status)
+SELECT 'c4660000-0000-4000-8000-000000000003', class_id, (SELECT id FROM public.subjects WHERE name = 'UCAT'), type, start_at + interval '400 days', end_at + interval '400 days', 'ACTIVE'
+FROM public.sessions WHERE id = '50000000-0000-0000-0000-000000000005';
+INSERT INTO public.ucat_live_sessions (session_id, started_at, ended_at)
+VALUES ('c4660000-0000-4000-8000-000000000003', now() - interval '1 hour', now());
+INSERT INTO public.student_practice_sessions (id, student_id, ucat_section_id, section_key, live_session_id, completed_at, score_points, total_points, stems_snapshot)
+SELECT 'c4660000-0000-4000-8000-000000000004', '10000000-0000-0000-0000-000000000001', section_id, 'situational-judgement', 'c4660000-0000-4000-8000-000000000003', now(), 6, 8, jsonb_build_array(public.ucat_question_content_snapshot(question_id))
+FROM live_sjt_progress_fixture;
+INSERT INTO public.student_question_attempts (student_id, student_practice_session_id, question_id, live_session_id, is_submitted, score, content_snapshot)
+SELECT '10000000-0000-0000-0000-000000000001', 'c4660000-0000-4000-8000-000000000004', question_id, 'c4660000-0000-4000-8000-000000000003', true, 6, public.ucat_question_content_snapshot(question_id)
+FROM live_sjt_progress_fixture;
+SET LOCAL ROLE authenticated;
+SELECT is(ARRAY[(summary #>> '{section,correctScore}')::numeric, (summary #>> '{section,maxScore}')::numeric], ARRAY[3,5]::numeric[],
+  'DEV-598 and DEV-466: online section progress combines fractional self-study and private live scores once')
+FROM (SELECT public.get_student_ucat_section_progress_summary(4) AS summary) AS result;
+SELECT is((SELECT ARRAY[(category->>'correctScore')::numeric, (category->>'maxScore')::numeric]
+  FROM jsonb_array_elements(public.get_student_ucat_section_progress_summary(4)->'categoryProgress') category
+  WHERE category->>'categoryName' = 'Most/Least Appropriate'), ARRAY[2.5,4]::numeric[],
+  'DEV-598 and DEV-466: online category progress combines normalized Most/Least marks');
+RESET ROLE;
+
 INSERT INTO public.classes (
   id, subject_id, status, session_start_date, session_end_date, day_of_week, start_time, end_time
 )
@@ -121,10 +153,28 @@ SELECT is(
     (summary -> 'section' ->> 'correctScore')::NUMERIC,
     (summary -> 'section' ->> 'maxScore')::NUMERIC
   ],
-  ARRAY[2.25, 4]::NUMERIC[],
-  'the section summary reports the same public SJT progress for students also enrolled in-person'
+  ARRAY[3, 5]::NUMERIC[],
+  'DEV-598 and DEV-466: in-person section progress keeps fractional self-study and private live credit'
 )
 FROM (SELECT public.get_student_ucat_section_progress_summary(4) AS summary) AS result;
+RESET ROLE;
+DELETE FROM public.classes_students WHERE id = 'c4660000-0000-4000-8000-000000000002';
+DELETE FROM public.students_online_access_manual WHERE student_id = '10000000-0000-0000-0000-000000000001' AND subject_id = (SELECT id FROM public.subjects WHERE name = 'UCAT');
+UPDATE public.student_online_product_relationships SET closed_at = now() WHERE student_id = '10000000-0000-0000-0000-000000000001' AND product = 'UCAT_WEB' AND closed_at IS NULL;
+SET LOCAL ROLE authenticated;
+SELECT ok(NOT public.is_ucat_student() AND NOT public.is_ucat_online_student(), 'DEV-598: the partial-credit fixture has only live-session access');
+SELECT is(ARRAY[(summary #>> '{section,correctScore}')::numeric, (summary #>> '{section,maxScore}')::numeric], ARRAY[0.75,1]::numeric[],
+  'DEV-598 and DEV-466: session-only fallback preserves fractional Most/Least progress')
+FROM (SELECT public.get_student_ucat_section_progress_summary(4) AS summary) AS result;
+SELECT is((SELECT ARRAY[(category->>'correctScore')::numeric, (category->>'maxScore')::numeric]
+  FROM jsonb_array_elements(public.get_student_ucat_section_progress_summary(4)->'categoryProgress') category
+  WHERE category->>'categoryName' = 'Most/Least Appropriate'), ARRAY[0.75,1]::numeric[],
+  'DEV-598 and DEV-466: session-only category progress excludes unrelated self-study work');
+RESET ROLE;
+UPDATE public.student_practice_sessions SET completed_at = NULL, discarded_at = now() WHERE id = 'c4660000-0000-4000-8000-000000000004';
+SET LOCAL ROLE authenticated;
+SELECT is(public.get_student_ucat_section_progress_summary(4), NULL::jsonb,
+  'DEV-598: a discarded live attempt does not grant session-only section access');
 
 SELECT * FROM finish();
 ROLLBACK;

@@ -33,6 +33,10 @@
       "schedule": "* * * * *"
     },
     {
+      "path": "/api/cron/ucat-live-call",
+      "schedule": "* * * * *"
+    },
+    {
       "path": "/api/cron/teaching-documents",
       "schedule": "*/10 * * * *"
     }

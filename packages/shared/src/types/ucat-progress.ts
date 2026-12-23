@@ -27,6 +27,7 @@ export type SetAttemptRow = {
   questionSetId: string
   questionSetName: string | null
   studentUcatMockAttemptId: string | null
+  liveSessionId?: string | null
   scorePoints: number | null
   totalPoints: number | null
   scaledScore: number | null
@@ -45,6 +46,7 @@ export type SetAttemptRow = {
 
 export type MockAttemptRow = {
   id: string
+  liveSessionId?: string | null
   attemptedAt: string
   completedAt: string | null
   ucatMockId: string
@@ -71,6 +73,7 @@ export type MockAttemptRow = {
 
 export type PracticeAttemptRow = {
   id: string
+  liveSessionId?: string | null
   attemptedAt: string
   completedAt: string | null
   ucatSectionId: string

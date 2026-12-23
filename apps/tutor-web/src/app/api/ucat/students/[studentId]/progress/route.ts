@@ -8,6 +8,7 @@ import {
   toProgressQuestionRef,
 } from '@altitutor/shared'
 import { requireUcatTutor } from '@/features/ucat/shared/server/guard'
+import { computeEma } from '@/features/ucat/students/progress/lib/progress-ema'
 import { supabaseAdmin } from '@/shared/lib/supabase/server/admin'
 import { extractTextFromRichJson } from '@/features/ucat/shared/lib/rich-text'
 import type { JsonLike } from '@/features/ucat/shared/lib/rich-text'
@@ -28,17 +29,7 @@ type CategoryRow =
   Database['public']['Views']['vtutor_ucat_question_stem_categories']['Row']
 type MockRow = Database['public']['Views']['vtutor_ucat_mocks']['Row']
 
-const EMA_ALPHA = 0.5
 const SCALED_MAX_PER_SECTION = 900
-
-function computeEma(scores: number[]): number | null {
-  if (scores.length === 0) return null
-  let ema = scores[0]
-  for (let i = 1; i < scores.length; i++) {
-    ema = EMA_ALPHA * scores[i] + (1 - EMA_ALPHA) * ema
-  }
-  return ema
-}
 
 type PublicCountRow = {
   section_id: string

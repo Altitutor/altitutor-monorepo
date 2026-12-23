@@ -52,6 +52,7 @@ type Props = {
     content: Record<string, unknown>
     isActive: boolean
     approvalStatus?: UcatSkillTrainerApprovalStatus
+    liveImageDraftId?: string
   }) => Promise<string>
   trainers: TrainerOption[]
   trainerKey: UcatSkillTrainerKey
@@ -98,6 +99,11 @@ export function UcatSkillTrainerItemDialog({
     resolver: zodResolver(ucatSkillTrainerItemFormSchema),
     defaultValues,
   })
+
+  const [liveImageDraftId, setLiveImageDraftId] = useState(() => crypto.randomUUID())
+  useEffect(() => {
+    if (open) setLiveImageDraftId(crypto.randomUUID())
+  }, [open, initial?.id])
 
   const [baseline, setBaseline] = useState('')
   const [approvalStatus, setApprovalStatus] = useState<UcatSkillTrainerApprovalStatus>('pending')
@@ -148,6 +154,7 @@ export function UcatSkillTrainerItemDialog({
             skillTrainerId: valuesCopy.skillTrainerId,
             content: mapFormValuesToContent(valuesCopy),
             isActive: valuesCopy.isActive,
+            liveImageDraftId,
             approvalStatus: initial ? approvalStatus : undefined,
           })
           setBaseline(snapshotSkillTrainerItemFormValues(valuesCopy))
@@ -209,6 +216,7 @@ export function UcatSkillTrainerItemDialog({
     >
       <UcatSkillTrainerEditorShell
         form={form}
+        liveImageDraftId={liveImageDraftId}
         trainers={trainerOptions}
         approvalStatus={initial ? approvalStatus : undefined}
         onApprovalChange={initial ? setApprovalStatus : undefined}
