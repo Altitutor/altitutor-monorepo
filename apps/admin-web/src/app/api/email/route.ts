@@ -5,7 +5,7 @@ import { mailboxConfigured } from "@/features/email/server/connection";
 import { listScheduledMail } from "@/features/email/server/scheduled-list";
 import { getInboxReplyTimes } from "@/features/email/server/inbox-replies";
 export async function GET(request: NextRequest) {
-  const access = await emailAccess();
+  const access = await emailAccess({ reportIdentityOutage: true });
   if ("error" in access)
     return NextResponse.json(
       { error: access.error },
