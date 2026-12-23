@@ -2,6 +2,7 @@
 import * as Sentry from "@sentry/nextjs";
 import { sentryWebCompatibilityOptions } from "@altitutor/shared";
 import { createClient } from "@supabase/supabase-js";
+import type { AuthChangeEvent, Session } from "@supabase/supabase-js";
 import type { Database } from "@altitutor/shared";
 import { createBrowserAuthDiagnostics } from "../browser-auth-diagnostics";
 import { filterExpectedUcatWebError } from "@/lib/sentry/before-send";
@@ -11,11 +12,7 @@ const origin = "https://project.supabase.co";
 const credential = "private-fixture-password@example.com";
 const anonymousKey = "private-fixture-anonymous-key";
 let events: Sentry.Event[];
-type Envelope = Parameters<
-  ReturnType<
-    NonNullable<Parameters<typeof Sentry.init>[0]["transport"]>
-  >["send"]
->[0];
+let wireBodies: string[];
 
 beforeAll(() => {
   Sentry.init({
@@ -23,19 +20,26 @@ beforeAll(() => {
     defaultIntegrations: false,
     ...sentryWebCompatibilityOptions(),
     beforeSend: filterExpectedUcatWebError,
-    transport: () => ({
-      send: async (envelope: Envelope) => {
-        for (const [header, payload] of envelope[1]) {
-          if (header.type === "event") events.push(payload as Sentry.Event);
+    transport: (options: Parameters<typeof Sentry.createTransport>[0]) =>
+      Sentry.createTransport(options, async ({ body }) => {
+        const wire =
+          typeof body === "string" ? body : new TextDecoder().decode(body);
+        wireBodies.push(wire);
+        const [, ...items] = wire.split("\n");
+        for (let index = 0; index + 1 < items.length; index += 2) {
+          const header = JSON.parse(items[index]!);
+          if (header.type === "event")
+            events.push(JSON.parse(items[index + 1]!));
         }
         return { statusCode: 200 };
-      },
-      flush: async () => true,
-    }),
+      }),
   });
 });
 beforeEach(() => {
   events = [];
+  wireBodies = [];
+  Sentry.getIsolationScope().clearBreadcrumbs();
+  Sentry.getCurrentScope().clearBreadcrumbs();
 });
 afterAll(async () => {
   await Sentry.close(2000);
@@ -64,11 +68,323 @@ function boundaries(event: Sentry.Event) {
 }
 
 function expectPrivateFieldsAbsent() {
-  const serialized = JSON.stringify(events);
+  const serialized = wireBodies.join("\n");
   expect(serialized).not.toContain(credential);
   expect(serialized).not.toContain(anonymousKey);
   expect(serialized).not.toContain("grant_type=");
 }
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: Error) => void;
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
+function observedReadFixture() {
+  const requests = new Map<string, ReturnType<typeof deferred<Response>>>();
+  const started = new Map<string, ReturnType<typeof deferred<void>>>();
+  let refreshStatus = 503;
+  let refreshResponse: Promise<Response> | undefined;
+  let emit!: (event: AuthChangeEvent, session: Session | null) => void;
+  const diagnostics = createBrowserAuthDiagnostics(
+    origin,
+    anonymousKey,
+    async (input) => {
+      const { pathname } = new URL(String(input));
+      if (pathname === "/auth/v1/token")
+        return (
+          refreshResponse ??
+          new Response(null, {
+            status: refreshStatus,
+            headers: { "x-request-id": credential },
+          })
+        );
+      started.get(pathname)!.resolve();
+      return requests.get(pathname)!.promise;
+    },
+  );
+  const client = createClient<Database>(origin, anonymousKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { fetch: diagnostics.fetch },
+  });
+  // Drive the auth observation callbacks without issuing or storing credentials.
+  const getSession = jest
+    .spyOn(client.auth, "getSession")
+    .mockResolvedValue({ data: { session: null }, error: null });
+  jest
+    .spyOn(client.auth, "onAuthStateChange")
+    .mockImplementation((callback) => {
+      emit = callback;
+      return {
+        data: { subscription: { id: "fixture", callback, unsubscribe() {} } },
+      };
+    });
+  diagnostics.observeClient(client);
+  Sentry.instrumentSupabaseClient(client);
+  return {
+    client,
+    getSession,
+    changeIdentity(event: AuthChangeEvent, id?: string) {
+      emit(
+        event,
+        id === undefined
+          ? null
+          : {
+              access_token: credential,
+              refresh_token: credential,
+              expires_in: 120,
+              token_type: "bearer",
+              user: {
+                id,
+                aud: "authenticated",
+                created_at: "",
+                app_metadata: {},
+                user_metadata: {},
+              },
+            },
+      );
+    },
+    recover(phase: "start" | "end") {
+      diagnostics.observeRecovery({
+        phase,
+        trigger: "missing-session",
+        attempt_count: phase === "end" ? 1 : 0,
+        elapsed_ms: 0,
+        ...(phase === "end" ? { outcome: "missing" } : {}),
+      });
+    },
+    async refresh(status: number, pending?: Promise<Response>) {
+      refreshStatus = status;
+      refreshResponse = pending;
+      return diagnostics.fetch(
+        `${origin}/auth/v1/token?grant_type=refresh_token`,
+        {
+          method: "POST",
+          body: credential,
+          headers: { Authorization: `Bearer ${credential}` },
+        },
+      );
+    },
+    read(
+      view:
+        | "vstudent_ucat_my_access"
+        | "vstudent_profile"
+        | "vstudent_operational_sessions",
+    ) {
+      const pathname = `/rest/v1/${view}`;
+      const response = deferred<Response>();
+      const requestStarted = deferred<void>();
+      started.set(pathname, requestStarted);
+      requests.set(pathname, response);
+      const result = client
+        .from(view)
+        .select("id")
+        .filter("id", "eq", credential)
+        .retry(false)
+        .then((value) => value);
+      return { response, result, started: requestStarted.promise };
+    },
+  };
+}
+
+function httpFailure(message: string) {
+  return new Response(JSON.stringify({ code: "42501", message }), {
+    status: 401,
+    headers: { "Content-Type": "application/json", "x-request-id": credential },
+  });
+}
+
+function serializedFailure(message: string, requestSequence: number) {
+  const event = events.find((candidate) =>
+    candidate.exception?.values?.[0]?.value?.includes(message),
+  );
+  expect(event).toBeDefined();
+  expect(event?.contexts).not.toHaveProperty("ucat_auth_boundary");
+  const matches = event?.breadcrumbs?.filter(
+    ({ category, data }) =>
+      category === "ucat.auth.boundary" &&
+      data?.request_sequence === requestSequence,
+  );
+  expect(matches).toHaveLength(1);
+  return matches![0]!.data!;
+}
+
+it("serializes each concurrent read's own prior client window when custom context is absent", async () => {
+  const wallClock = jest.spyOn(Date, "now").mockReturnValue(100_000);
+  const monotonic = jest.spyOn(performance, "now").mockReturnValue(10);
+  try {
+    const fixture = observedReadFixture();
+    fixture.changeIdentity("SIGNED_IN", "private-fixture-identity-a");
+    await fixture.refresh(503);
+    const access = fixture.read("vstudent_ucat_my_access");
+    await access.started;
+
+    const pending =
+      deferred<Awaited<ReturnType<typeof fixture.client.auth.getSession>>>();
+    fixture.getSession.mockReturnValueOnce(pending.promise);
+    const sessionResult = fixture.client.auth.getSession();
+    fixture.recover("start");
+    fixture.recover("end");
+    await fixture.refresh(200);
+    const profile = fixture.read("vstudent_profile");
+    await profile.started;
+    pending.resolve({ data: { session: null }, error: null });
+    await sessionResult;
+
+    profile.response.reject(new TypeError("fixture transport rejection"));
+    await profile.result;
+    access.response.resolve(httpFailure("fixture access rejection"));
+    await access.result;
+    await Sentry.flush(2000);
+
+    const accessFailure = serializedFailure("fixture access rejection", 2);
+    expect(accessFailure).toMatchObject({
+      operation: "access",
+      response_received: true,
+      response_status: 401,
+      client_window: {
+        pending_get_sessions: 0,
+        prior_refresh: { response_received: true, response_status: 503 },
+        prior_auth_event: { auth_event: "SIGNED_IN", session_present: true },
+      },
+    });
+    expect(accessFailure.client_window).not.toHaveProperty("prior_recovery");
+    const profileFailure = serializedFailure("fixture transport rejection", 4);
+    expect(profileFailure).toMatchObject({
+      operation: "profile",
+      response_received: false,
+      response_status: null,
+      client_window: {
+        pending_get_sessions: 1,
+        prior_refresh: { response_received: true, response_status: 200 },
+        prior_auth_event: { auth_event: "SIGNED_IN", session_present: true },
+        prior_recovery: { phase: "end", outcome: "missing" },
+      },
+    });
+    const earlier = accessFailure.client_window;
+    const later = profileFailure.client_window;
+    expect(earlier.start_sequence).toBeLessThan(later.prior_recovery.sequence);
+    expect(later.prior_auth_event.sequence).toBeLessThan(
+      earlier.prior_refresh.sequence,
+    );
+    expect(later.prior_recovery.sequence).toBeLessThan(
+      later.prior_refresh.sequence,
+    );
+    expect(later.prior_refresh.sequence).toBeLessThan(
+      later.prior_session.sequence,
+    );
+    expect(later.prior_session.sequence).toBeLessThan(later.start_sequence);
+    expect(later.start_sequence).toBeLessThan(profileFailure.sequence);
+    expect(profileFailure.sequence).toBeLessThan(accessFailure.sequence);
+    expect(profileFailure.time_ms).toBe(accessFailure.time_ms);
+    expectPrivateFieldsAbsent();
+    expect(wireBodies.join("\n")).not.toContain("private-fixture-identity");
+
+    const slow = fixture.read("vstudent_operational_sessions");
+    await slow.started;
+    monotonic.mockReturnValue(30_011);
+    slow.response.resolve(httpFailure("fixture slow rejection"));
+    await slow.result;
+    await Sentry.flush(2000);
+    expect(serializedFailure("fixture slow rejection", 5)).not.toHaveProperty(
+      "client_window",
+    );
+    expect(serializedFailure("fixture slow rejection", 2)).not.toHaveProperty(
+      "client_window",
+    );
+    expect(serializedFailure("fixture slow rejection", 4)).not.toHaveProperty(
+      "client_window",
+    );
+  } finally {
+    monotonic.mockRestore();
+    wallClock.mockRestore();
+  }
+});
+
+it("fences retained and in-flight read windows at sign-out and a direct identity change", async () => {
+  const fixture = observedReadFixture();
+  fixture.changeIdentity("SIGNED_IN", "private-fixture-identity-a");
+  await fixture.refresh(503);
+  const first = fixture.read("vstudent_ucat_my_access");
+  await first.started;
+  first.response.resolve(httpFailure("fixture first rejection"));
+  await first.result;
+  await Sentry.flush(2000);
+  expect(serializedFailure("fixture first rejection", 2)).toHaveProperty(
+    "client_window",
+  );
+
+  const pending =
+    deferred<Awaited<ReturnType<typeof fixture.client.auth.getSession>>>();
+  fixture.getSession.mockReturnValueOnce(pending.promise);
+  const sessionResult = fixture.client.auth.getSession();
+  const pendingRefresh = deferred<Response>();
+  const oldRefresh = fixture.refresh(200, pendingRefresh.promise);
+  fixture.recover("start");
+  const pendingRead = fixture.read("vstudent_profile");
+  await pendingRead.started;
+  fixture.changeIdentity("SIGNED_OUT");
+  pending.resolve({ data: { session: null }, error: null });
+  pendingRefresh.resolve(new Response(null, { status: 200 }));
+  await sessionResult;
+  await oldRefresh;
+  fixture.recover("end");
+  pendingRead.response.reject(new TypeError("fixture crossed sign-out"));
+  await pendingRead.result;
+  await Sentry.flush(2000);
+  expect(serializedFailure("fixture crossed sign-out", 2)).not.toHaveProperty(
+    "client_window",
+  );
+  expect(serializedFailure("fixture crossed sign-out", 4)).not.toHaveProperty(
+    "client_window",
+  );
+
+  const anonymous = fixture.read("vstudent_profile");
+  await anonymous.started;
+  anonymous.response.resolve(httpFailure("fixture signed-out rejection"));
+  await anonymous.result;
+  await Sentry.flush(2000);
+  const signedOut = serializedFailure(
+    "fixture signed-out rejection",
+    5,
+  ).client_window;
+  expect(signedOut).toMatchObject({
+    pending_get_sessions: 0,
+    prior_auth_event: { auth_event: "SIGNED_OUT", session_present: false },
+  });
+  expect(signedOut).not.toHaveProperty("prior_recovery");
+  expect(signedOut).not.toHaveProperty("prior_refresh");
+
+  fixture.changeIdentity("SIGNED_IN", "private-fixture-identity-a");
+  await fixture.refresh(200);
+  fixture.changeIdentity("SIGNED_IN", "private-fixture-identity-b");
+  const replacement = fixture.read("vstudent_operational_sessions");
+  await replacement.started;
+  replacement.response.resolve(httpFailure("fixture new identity rejection"));
+  await replacement.result;
+  await Sentry.flush(2000);
+  const switched = serializedFailure(
+    "fixture new identity rejection",
+    7,
+  ).client_window;
+  expect(switched).toMatchObject({
+    prior_auth_event: {
+      auth_event: "SIGNED_IN",
+      previous_session_present: true,
+      session_present: true,
+    },
+  });
+  expect(switched).not.toHaveProperty("prior_refresh");
+  expect(
+    serializedFailure("fixture new identity rejection", 5),
+  ).not.toHaveProperty("client_window");
+  expectPrivateFieldsAbsent();
+  expect(wireBodies.join("\n")).not.toContain("private-fixture-identity");
+});
 
 it("preserves the existing invalid-credentials filter through the real SDK capture pipeline", async () => {
   const fetcher = jest
@@ -346,13 +662,17 @@ it.each([
             category: "ucat.auth.boundary",
             data: expect.objectContaining({
               response_status: 401,
-              prior_refresh: expect.objectContaining({ response_status: 200 }),
-              prior_session: expect.objectContaining({
-                session_present: restoreSession,
-              }),
-              prior_recovery: expect.objectContaining({
-                phase: "end",
-                outcome: restoreSession ? "restored" : "missing",
+              client_window: expect.objectContaining({
+                prior_refresh: expect.objectContaining({
+                  response_status: 200,
+                }),
+                prior_session: expect.objectContaining({
+                  session_present: restoreSession,
+                }),
+                prior_recovery: expect.objectContaining({
+                  phase: "end",
+                  outcome: restoreSession ? "restored" : "missing",
+                }),
               }),
             }),
           }),

@@ -3,6 +3,7 @@ import * as Sentry from "@sentry/nextjs";
 import type { Database } from "@altitutor/shared";
 import {
   isAuthRefreshDiscardedError,
+  type Session,
   type SupabaseClient,
 } from "@supabase/supabase-js";
 import { isMobileAuthBrowserContext } from "@/lib/privacy/mobile-auth-telemetry";
@@ -56,6 +57,15 @@ const VIEW_OPERATIONS: Record<string, Operation> = {
 
 const MAX_HISTORY = 20;
 const MAX_AGE_MS = 30_000;
+
+function sessionUserId(session: Session | null) {
+  try {
+    return session?.user?.id;
+  } catch {
+    // Auth can return a session whose user storage is unavailable.
+    return undefined;
+  }
+}
 
 function providerRequestId(response: Response): string | undefined {
   // Cross-origin exposure varies. Only the two provider correlation headers,
@@ -116,7 +126,8 @@ export function createBrowserAuthDiagnostics(
   let sequence = 0;
   let requestSequence = 0;
   let sessionSequence = 0;
-  let pendingSessions = 0;
+  let episode = { pendingSessions: 0 };
+  let userId: string | undefined;
   let previousSessionPresent = false;
   let droppedEntries = 0;
   let expiredEntries = 0;
@@ -125,8 +136,10 @@ export function createBrowserAuthDiagnostics(
   let lastAuthEvent: Boundary | undefined;
   let lastPresentSession: number | undefined;
   let lastRecovery:
-    | (SessionRecoveryObservation & { time_ms: number })
+    | (SessionRecoveryObservation & { sequence: number; time_ms: number })
     | undefined;
+  let recoveryEpisode: typeof episode | undefined;
+  const observedAt = new WeakMap<object, number>();
   let cookieGap:
     | {
         first: number;
@@ -136,7 +149,11 @@ export function createBrowserAuthDiagnostics(
         truncated: boolean;
       }
     | undefined;
-  type Snapshot = { time: number; context: Record<string, unknown> };
+  type Snapshot = {
+    time: number;
+    episode: typeof episode;
+    context: Record<string, unknown>;
+  };
   const authErrors = new WeakMap<object, Snapshot>();
   const viewFailures = new Map<Operation, Snapshot>();
   function snapshot(
@@ -155,7 +172,7 @@ export function createBrowserAuthDiagnostics(
         dropped_entries: droppedEntries,
         expired_entries: expiredEntries,
       },
-      pending_get_sessions: pendingSessions,
+      pending_get_sessions: episode.pendingSessions,
     };
     if (lastRefresh && now - lastRefresh.time_ms <= MAX_AGE_MS)
       context.last_refresh = {
@@ -209,7 +226,7 @@ export function createBrowserAuthDiagnostics(
       .forEach((entry, index) => {
         context[`event_${String(index + 1).padStart(2, "0")}`] = { ...entry };
       });
-    return { time: now, context };
+    return { time: now, episode, context };
   }
   function rememberAuthError(error: object | null, began: number) {
     if (
@@ -227,59 +244,85 @@ export function createBrowserAuthDiagnostics(
   }
   const observed = new WeakSet<SupabaseClient<Database>>();
 
-  function protectedReadFailureData(entry: Boundary) {
-    const earliest = entry.time_ms - MAX_AGE_MS;
-    return {
-      ...entry,
-      pending_get_sessions: pendingSessions,
-      ...(lastRefresh && lastRefresh.time_ms >= earliest
+  function resetEpisode(nextUserId: string | undefined) {
+    episode = { pendingSessions: 0 };
+    userId = nextUserId;
+    lastRefresh = undefined;
+    lastSession = undefined;
+    lastAuthEvent = undefined;
+    lastPresentSession = undefined;
+    lastRecovery = undefined;
+    cookieGap = undefined;
+    recent.length = 0;
+    viewFailures.clear();
+  }
+
+  function protectedReadWindow(start: Boundary) {
+    const now = performance.now();
+    let expiresAt = now + MAX_AGE_MS;
+    function prior<T extends object>(observation: T | undefined) {
+      const time = observation && observedAt.get(observation);
+      if (time === undefined || now - time > MAX_AGE_MS) return undefined;
+      expiresAt = Math.min(expiresAt, time + MAX_AGE_MS);
+      return observation;
+    }
+    const refresh = prior(lastRefresh);
+    const session = prior(lastSession);
+    const authEvent = prior(lastAuthEvent);
+    const recovery = prior(lastRecovery);
+    const data = {
+      start_sequence: start.sequence,
+      pending_get_sessions: episode.pendingSessions,
+      ...(refresh
         ? {
             prior_refresh: {
-              sequence: lastRefresh.sequence,
-              request_sequence: lastRefresh.request_sequence,
-              response_received: lastRefresh.response_received,
-              response_status: lastRefresh.response_status,
+              sequence: refresh.sequence,
+              response_received: refresh.response_received,
+              response_status: refresh.response_status,
             },
           }
         : {}),
-      ...(lastSession && lastSession.time_ms >= earliest
+      ...(session
         ? {
             prior_session: {
-              sequence: lastSession.sequence,
-              session_sequence: lastSession.session_sequence,
-              session_present: lastSession.session_present,
-              session_error: lastSession.session_error,
-              session_threw: lastSession.session_threw,
+              sequence: session.sequence,
+              session_present: session.session_present,
+              session_error: session.session_error,
+              session_threw: session.session_threw,
             },
           }
         : {}),
-      ...(lastAuthEvent && lastAuthEvent.time_ms >= earliest
+      ...(authEvent
         ? {
             prior_auth_event: {
-              sequence: lastAuthEvent.sequence,
-              auth_event: lastAuthEvent.auth_event,
-              session_present: lastAuthEvent.session_present,
+              sequence: authEvent.sequence,
+              auth_event: authEvent.auth_event,
+              previous_session_present: authEvent.previous_session_present,
+              session_present: authEvent.session_present,
             },
           }
         : {}),
-      ...(lastRecovery && lastRecovery.time_ms >= earliest
+      ...(recovery
         ? {
             prior_recovery: {
-              time_ms: lastRecovery.time_ms,
-              phase: lastRecovery.phase,
-              outcome: lastRecovery.outcome,
+              sequence: recovery.sequence,
+              phase: recovery.phase,
+              outcome: recovery.outcome,
             },
           }
         : {}),
     };
+    return { data, expiresAt, episode };
   }
+  type ReadWindow = ReturnType<typeof protectedReadWindow>;
+  const failureWindows = new WeakMap<object, ReadWindow>();
 
   function record(
     fields: Omit<
       Boundary,
       "sequence" | "time_ms" | "cookie_present" | "online" | "visibility"
     >,
-    failed = false,
+    currentEpisode = true,
   ) {
     if (isMobileAuthBrowserContext()) return;
     const entry: Boundary = {
@@ -288,6 +331,8 @@ export function createBrowserAuthDiagnostics(
       ...environment(),
       ...fields,
     };
+    if (!currentEpisode) return entry;
+    observedAt.set(entry, performance.now());
     if (entry.kind === "request-end" && entry.operation === "refresh")
       lastRefresh = entry;
     if (entry.kind === "session-end") lastSession = entry;
@@ -326,34 +371,42 @@ export function createBrowserAuthDiagnostics(
       recent.shift();
       droppedEntries = Math.min(65_535, droppedEntries + 1);
     }
-    if (failed) {
-      let breadcrumbData = entry;
-      if (
-        fields.operation &&
-        fields.operation !== "password" &&
-        fields.operation !== "refresh"
-      ) {
-        viewFailures.set(
-          fields.operation,
-          snapshot("operation-window", fields.operation),
-        );
-        // The failure breadcrumb can survive when the error has no auth context.
-        breadcrumbData = protectedReadFailureData(entry);
-      }
-      try {
-        Sentry.addBreadcrumb({
-          category: "ucat.auth.boundary",
-          level: "info",
-          data: breadcrumbData,
-        });
-      } catch {
-        /* Diagnostic transport must not change an auth result. */
-      }
+    return entry;
+  }
+
+  function recordFailure(entry: Boundary, window: ReadWindow | undefined) {
+    if (window?.episode === episode && entry.operation) {
+      viewFailures.set(
+        entry.operation,
+        snapshot("operation-window", entry.operation),
+      );
+      if (performance.now() <= window.expiresAt)
+        failureWindows.set(entry, window);
+    }
+    try {
+      Sentry.addBreadcrumb({
+        category: "ucat.auth.boundary",
+        level: "info",
+        data: entry,
+      });
+    } catch {
+      /* Diagnostic transport must not change an auth result. */
     }
   }
 
   Sentry.addEventProcessor((event, hint) => {
     if (isMobileAuthBrowserContext()) return event;
+    // Enrich the event's copy only. The scope and Replay retain the basic
+    // breadcrumb, so an old breadcrumb cannot carry an expired auth window.
+    const now = performance.now();
+    const breadcrumbs = event.breadcrumbs?.map((breadcrumb) => {
+      const data = breadcrumb.data;
+      const window = data && failureWindows.get(data);
+      return window && window.episode === episode && now <= window.expiresAt
+        ? { ...breadcrumb, data: { ...data, client_window: window.data } }
+        : breadcrumb;
+    });
+    if (breadcrumbs) event = { ...event, breadcrumbs };
     const mechanisms =
       event.exception?.values?.map((value) => value.mechanism?.type) ?? [];
     const original = hint.originalException;
@@ -377,7 +430,12 @@ export function createBrowserAuthDiagnostics(
       );
       if (path) evidence = viewFailures.get(VIEW_OPERATIONS[path]!);
     }
-    if (!evidence || Date.now() - evidence.time > MAX_AGE_MS) return event;
+    if (
+      !evidence ||
+      evidence.episode !== episode ||
+      Date.now() - evidence.time > MAX_AGE_MS
+    )
+      return event;
     return {
       ...event,
       contexts: { ...event.contexts, ucat_auth_boundary: evidence.context },
@@ -423,10 +481,15 @@ export function createBrowserAuthDiagnostics(
         init?.credentials ?? request?.credentials ?? ("same-origin" as const),
     };
     const began = performance.now();
-    record({ kind: "request-start", ...fields });
+    const startedIn = episode;
+    const start = record({ kind: "request-start", ...fields });
+    const window =
+      start && operation !== "password" && operation !== "refresh"
+        ? protectedReadWindow(start)
+        : undefined;
     try {
       const response = await fetcher(input, init);
-      record(
+      const end = record(
         {
           kind: "request-end",
           ...fields,
@@ -436,11 +499,12 @@ export function createBrowserAuthDiagnostics(
           provider_request_id: providerRequestId(response),
           aborted: Boolean((init?.signal ?? request?.signal)?.aborted),
         },
-        response.status >= 400,
+        startedIn === episode,
       );
+      if (end && response.status >= 400) recordFailure(end, window);
       return response;
     } catch (error) {
-      record(
+      const end = record(
         {
           kind: "request-end",
           ...fields,
@@ -451,8 +515,9 @@ export function createBrowserAuthDiagnostics(
             Boolean((init?.signal ?? request?.signal)?.aborted) ||
             (error instanceof Error && error.name === "AbortError"),
         },
-        true,
+        startedIn === episode,
       );
+      if (end) recordFailure(end, window);
       throw error;
     }
   };
@@ -472,6 +537,9 @@ export function createBrowserAuthDiagnostics(
       ] as const;
       const authEvent =
         allowedEvents.find((allowed) => allowed === event) ?? "other";
+      const nextUserId = sessionUserId(session);
+      if (event === "SIGNED_OUT" || nextUserId !== userId)
+        resetEpisode(nextUserId);
       record({
         kind: "auth-event",
         auth_event: authEvent,
@@ -485,8 +553,9 @@ export function createBrowserAuthDiagnostics(
       ...args
     ) {
       const began = sequence;
+      const startedIn = episode;
       const result = await signIn(...args);
-      rememberAuthError(result.error, began);
+      if (startedIn === episode) rememberAuthError(result.error, began);
       return result;
     };
     const getSession = client.auth.getSession.bind(client.auth);
@@ -494,7 +563,8 @@ export function createBrowserAuthDiagnostics(
       const began = sequence;
       const beganAt = performance.now();
       const currentSessionSequence = ++sessionSequence;
-      pendingSessions += 1;
+      const startedIn = episode;
+      startedIn.pendingSessions += 1;
       record({
         kind: "session-start",
         session_sequence: currentSessionSequence,
@@ -504,17 +574,24 @@ export function createBrowserAuthDiagnostics(
       try {
         result = await getSession();
       } catch (error) {
-        pendingSessions -= 1;
-        record({
-          kind: "session-end",
-          session_sequence: currentSessionSequence,
-          elapsed_ms: Math.round(performance.now() - beganAt),
-          session_error: "other",
-          session_threw: true,
-        });
+        startedIn.pendingSessions -= 1;
+        record(
+          {
+            kind: "session-end",
+            session_sequence: currentSessionSequence,
+            elapsed_ms: Math.round(performance.now() - beganAt),
+            session_error: "other",
+            session_threw: true,
+          },
+          startedIn === episode,
+        );
         throw error;
       }
-      pendingSessions -= 1;
+      startedIn.pendingSessions -= 1;
+      if (startedIn !== episode) return result;
+      const session = result.data.session;
+      const nextUserId = sessionUserId(session);
+      if (session && nextUserId !== userId) resetEpisode(nextUserId);
       record({
         kind: "session-end",
         session_sequence: currentSessionSequence,
@@ -528,7 +605,7 @@ export function createBrowserAuthDiagnostics(
             : "other",
       });
       previousSessionPresent = Boolean(result.data.session);
-      rememberAuthError(result.error, began);
+      if (startedIn === episode) rememberAuthError(result.error, began);
       return result;
     };
     return client;
@@ -536,7 +613,16 @@ export function createBrowserAuthDiagnostics(
 
   function observeRecovery(observation: SessionRecoveryObservation) {
     if (isMobileAuthBrowserContext()) return;
-    lastRecovery = { ...observation, time_ms: Date.now() };
+    if (observation.phase === "start") recoveryEpisode = episode;
+    const current = recoveryEpisode === episode;
+    if (observation.phase === "end") recoveryEpisode = undefined;
+    if (!current) return;
+    lastRecovery = {
+      ...observation,
+      sequence: ++sequence,
+      time_ms: Date.now(),
+    };
+    observedAt.set(lastRecovery, performance.now());
   }
 
   return { fetch: diagnosticFetch, observeClient, observeRecovery };
