@@ -263,6 +263,9 @@ describe("concurrent server cookie refresh", () => {
         .mock.calls.at(-1)?.[0];
       const event = await processor?.(
         {
+          breadcrumbs: jest
+            .mocked(Sentry.addBreadcrumb)
+            .mock.calls.map(([breadcrumb]) => breadcrumb),
           exception: {
             values: [
               {
@@ -275,32 +278,26 @@ describe("concurrent server cookie refresh", () => {
         },
         {},
       );
+      expect(event).not.toHaveProperty("contexts.ucat_auth_boundary");
       if (expectedErrors) {
         expect(Sentry.addBreadcrumb).toHaveBeenCalledTimes(3);
-        const recent = Object.values(event?.contexts?.ucat_auth_boundary ?? {});
-        expect(recent).toEqual(
-          expect.arrayContaining([
-            expect.objectContaining({
-              kind: "session-end",
-              session_present: false,
-              cookie_present: false,
-            }),
-            expect.objectContaining({
-              kind: "request-end",
-              operation: "sessions",
-              credential_mode: "anonymous-key",
-              response_status: 401,
-            }),
-          ]),
-        );
-        const serialized = JSON.stringify(event?.contexts?.ucat_auth_boundary);
+        const sessions = event?.breadcrumbs?.find(
+          ({ data }) => data?.operation === "sessions",
+        )?.data;
+        expect(sessions).toMatchObject({
+          kind: "request-end",
+          credential_mode: "anonymous-key",
+          cookie_present: false,
+          response_status: 401,
+          client_window: { prior_session: { session_present: false } },
+        });
+        const serialized = JSON.stringify(event?.breadcrumbs);
         expect(serialized).not.toMatch(
           /student-1|refresh-1|browser-refreshed|server-refreshed|student-auth-/,
         );
         expect(serialized).not.toContain(accessToken);
         expect(serialized).not.toContain(anonKey);
       } else {
-        expect(event).not.toHaveProperty("contexts.ucat_auth_boundary");
         expect(Sentry.addBreadcrumb).not.toHaveBeenCalled();
       }
       expect(Sentry.captureException).not.toHaveBeenCalled();

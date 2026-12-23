@@ -47,6 +47,22 @@ function eventContext(mechanism: string, originalException?: unknown) {
   );
 }
 
+async function captureLoginError(
+  diagnostics: ReturnType<typeof createBrowserAuthDiagnostics>,
+) {
+  const client = diagnostics.observeClient(
+    createClient<Database>(origin, anonymousKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: { fetch: diagnostics.fetch },
+    }),
+  );
+  const { error } = await client.auth.signInWithPassword({
+    email: secret,
+    password: secret,
+  });
+  return eventContext("auto.db.supabase.auth", error);
+}
+
 describe("targeted browser auth diagnostics", () => {
   beforeEach(() => jest.clearAllMocks());
 
@@ -215,7 +231,7 @@ describe("targeted browser auth diagnostics", () => {
       await diagnostics.fetch(
         `${origin}/rest/v1/vstudent_profile?secret=${secret}`,
       );
-    const event = await eventContext("auto.db.supabase.postgres");
+    const event = await captureLoginError(diagnostics);
     expect(
       Object.keys(event?.contexts?.ucat_auth_boundary ?? {}).filter((key) =>
         key.startsWith("event_"),
@@ -336,7 +352,7 @@ describe("targeted browser auth diagnostics", () => {
         await diagnostics.fetch(`${origin}/rest/v1/vstudent_profile`);
       failed = true;
       await diagnostics.fetch(`${origin}/rest/v1/vstudent_profile`);
-      const event = await eventContext("auto.db.supabase.postgres");
+      const event = await captureLoginError(diagnostics);
       expect(event?.contexts?.ucat_auth_boundary?.cookie_gap).toMatchObject({
         sampling: "boundary-observations",
         observed_span_ms: 250,
@@ -392,7 +408,7 @@ describe("targeted browser auth diagnostics", () => {
     await expect(client.auth.getSession()).rejects.toThrow(secret);
     storageUnavailable = false;
     await diagnostics.fetch(`${origin}/rest/v1/vstudent_profile`);
-    const event = await eventContext("auto.db.supabase.postgres");
+    const event = await captureLoginError(diagnostics);
     expect(event?.contexts?.ucat_auth_boundary?.pending_get_sessions).toBe(0);
     expect(event?.contexts?.ucat_auth_boundary?.last_session).toMatchObject({
       result: "threw",
@@ -441,7 +457,10 @@ describe("targeted browser auth diagnostics", () => {
       now.mockReturnValue(32001);
       monotonic.mockReturnValue(32001);
       await diagnostics.fetch(`${origin}/rest/v1/vstudent_profile`);
-      const event = await eventContext("auto.db.supabase.postgres");
+      const breadcrumb = jest
+        .mocked(Sentry.addBreadcrumb)
+        .mock.calls.at(-1)![0];
+      const event = await captureLoginError(diagnostics);
       expect(event?.contexts?.ucat_auth_boundary).toMatchObject({
         snapshot_time_ms: 32001,
         cookie_gap: {
@@ -452,9 +471,6 @@ describe("targeted browser auth diagnostics", () => {
       });
       for (const key of ["last_refresh", "last_session", "recovery"])
         expect(event?.contexts?.ucat_auth_boundary).not.toHaveProperty(key);
-      const breadcrumb = jest
-        .mocked(Sentry.addBreadcrumb)
-        .mock.calls.at(-1)![0];
       const processor = jest
         .mocked(Sentry.addEventProcessor)
         .mock.calls.at(-1)![0];
@@ -479,8 +495,7 @@ describe("targeted browser auth diagnostics", () => {
       now.mockReturnValue(64002);
       await diagnostics.fetch(`${origin}/rest/v1/vstudent_profile`);
       expect(
-        (await eventContext("auto.db.supabase.postgres"))?.contexts
-          ?.ucat_auth_boundary,
+        (await captureLoginError(diagnostics))?.contexts?.ucat_auth_boundary,
       ).not.toHaveProperty("cookie_gap");
     } finally {
       Reflect.deleteProperty(globalThis, "document");

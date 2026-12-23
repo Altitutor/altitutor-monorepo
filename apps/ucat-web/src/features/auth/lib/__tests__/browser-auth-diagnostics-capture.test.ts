@@ -213,6 +213,175 @@ function serializedFailure(message: string, requestSequence: number) {
   return matches![0]!.data!;
 }
 
+async function sdkSessionFixture(mode: "success" | "rejected" | "manual") {
+  const values = new Map<string, string>();
+  const session = {
+    access_token: credential,
+    refresh_token: "private-fixture-refresh",
+    token_type: "bearer",
+    expires_in: 120,
+    user: { id: "private-fixture-user", aud: "authenticated" },
+  };
+  const fetcher: typeof fetch = async (input) => {
+    const url = new URL(String(input));
+    if (url.pathname === "/auth/v1/logout")
+      return new Response(null, { status: 204 });
+    if (url.pathname === "/auth/v1/token") {
+      if (
+        url.searchParams.get("grant_type") === "refresh_token" &&
+        mode === "rejected"
+      )
+        return Response.json(
+          {
+            code: "refresh_token_not_found",
+            message: "fixture refresh rejected",
+          },
+          {
+            status: 400,
+            headers: { "X-Supabase-Api-Version": "2024-01-01" },
+          },
+        );
+      return Response.json(session);
+    }
+    return httpFailure("permission denied for view vstudent_profile");
+  };
+  const auth = {
+    autoRefreshToken: false,
+    persistSession: true,
+    storage: {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        values.set(key, value);
+      },
+      removeItem: (key: string) => {
+        values.delete(key);
+      },
+    },
+  };
+  const issuer = createClient<Database>(origin, anonymousKey, {
+    auth,
+    global: { fetch: fetcher },
+  });
+  const login = await issuer.auth.signInWithPassword({
+    email: credential,
+    password: credential,
+  });
+  expect(login.error).toBeNull();
+  const clock = jest
+    .spyOn(Date, "now")
+    .mockReturnValue(Date.now() + (mode === "manual" ? 0 : 121_000));
+  const diagnostics = createBrowserAuthDiagnostics(
+    origin,
+    anonymousKey,
+    fetcher,
+  );
+  const client = diagnostics.observeClient(
+    createClient<Database>(origin, anonymousKey, {
+      auth,
+      global: { fetch: diagnostics.fetch },
+    }),
+  );
+  Sentry.instrumentSupabaseClient(client);
+  return { client, clock };
+}
+
+it.each(["success", "rejected", "manual"] as const)(
+  "serializes only the installed SDK's observed session outcome for %s",
+  async (mode) => {
+    const { client, clock } = await sdkSessionFixture(mode);
+    try {
+      if (mode === "manual") {
+        expect((await client.auth.getSession()).data.session).not.toBeNull();
+        expect((await client.auth.signOut()).error).toBeNull();
+      } else {
+        const result = await client.auth.getSession();
+        if (mode === "success") {
+          expect(result.error).toBeNull();
+          expect(result.data.session).not.toBeNull();
+        } else {
+          expect(result.error).toMatchObject({
+            code: "refresh_token_not_found",
+            status: 400,
+          });
+          expect(result.data.session).toBeNull();
+        }
+      }
+      await client.from("vstudent_profile").select("id");
+      await Sentry.flush(2000);
+      const window = serializedFailure(
+        "permission denied for view vstudent_profile",
+        mode === "manual" ? 1 : 2,
+      ).client_window;
+      if (mode === "success") {
+        expect(window.refresh_session_outcome).toMatchObject({
+          source: "auth-event",
+          outcome: "refreshed",
+        });
+        expect(window.prior_session).toMatchObject({ session_present: true });
+      } else if (mode === "rejected") {
+        expect(window.refresh_session_outcome).toMatchObject({
+          source: "get-session",
+          outcome: "rejected",
+          sdk_status: 400,
+        });
+        expect(
+          window.refresh_session_outcome.preceding_sign_out_sequence,
+        ).toBeLessThan(window.refresh_session_outcome.sequence);
+      } else {
+        expect(window.prior_auth_event).toMatchObject({
+          auth_event: "SIGNED_OUT",
+          local_sign_out_requested: true,
+        });
+        expect(window).not.toHaveProperty("refresh_session_outcome");
+      }
+      expect(window).not.toHaveProperty("prior_refresh");
+      expectPrivateFieldsAbsent();
+      expect(wireBodies.join("\n")).not.toMatch(
+        /private-fixture-(refresh|user)/,
+      );
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
+
+it("keeps a late same-view denial from borrowing the new episode context", async () => {
+  const fixture = observedReadFixture();
+  const message = "permission denied for view vstudent_profile";
+  fixture.changeIdentity("SIGNED_IN", "private-fixture-identity-a");
+  fixture.changeIdentity("TOKEN_REFRESHED", "private-fixture-identity-a");
+  const old = fixture.read("vstudent_profile");
+  await old.started;
+  fixture.changeIdentity("SIGNED_IN", "private-fixture-identity-b");
+  const next = fixture.read("vstudent_profile");
+  await next.started;
+  next.response.resolve(httpFailure(message));
+  await next.result;
+  await Sentry.flush(2000);
+  old.response.resolve(httpFailure(message));
+  await old.result;
+  await Sentry.flush(2000);
+  expect(events).toHaveLength(2);
+  const late = events.at(-1)!;
+  expect(late.contexts).not.toHaveProperty("ucat_auth_boundary");
+  const byRequest = late.breadcrumbs?.filter(
+    ({ category }) => category === "ucat.auth.boundary",
+  );
+  expect(
+    byRequest?.find(({ data }) => data?.request_sequence === 1)?.data,
+  ).toMatchObject({ response_status: 401 });
+  expect(
+    byRequest?.find(({ data }) => data?.request_sequence === 1)?.data,
+  ).not.toHaveProperty("client_window");
+  const newWindow = byRequest?.find(({ data }) => data?.request_sequence === 2)
+    ?.data?.client_window;
+  expect(newWindow).toMatchObject({
+    prior_auth_event: { auth_event: "SIGNED_IN" },
+  });
+  expect(newWindow).not.toHaveProperty("refresh_session_outcome");
+  expectPrivateFieldsAbsent();
+});
+
 it("serializes each concurrent read's own prior client window when custom context is absent", async () => {
   const wallClock = jest.spyOn(Date, "now").mockReturnValue(100_000);
   const monotonic = jest.spyOn(performance, "now").mockReturnValue(10);
@@ -497,7 +666,7 @@ it("keeps immutable snapshots on concurrent SDK auth errors and never enriches a
   expectPrivateFieldsAbsent();
 });
 
-it("attaches bounded operation history to the three concurrent SDK view captures only", async () => {
+it("keeps per-read breadcrumbs without assigning a context to SDK view captures", async () => {
   const fetcher = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>(
     async (input) => {
       const view = new URL(String(input)).pathname.slice("/rest/v1/".length);
@@ -527,25 +696,19 @@ it("attaches bounded operation history to the three concurrent SDK view captures
       "auto.db.supabase.postgres",
   );
   expect(captured).toHaveLength(3);
+  for (const event of captured) {
+    expect(event.contexts).not.toHaveProperty("ucat_auth_boundary");
+  }
   expect(
-    captured
-      .map((event) => event.contexts?.ucat_auth_boundary?.trigger_operation)
+    events
+      .at(-1)
+      ?.breadcrumbs?.filter(
+        ({ category, data }) =>
+          category === "ucat.auth.boundary" && data?.response_status === 401,
+      )
+      .map(({ data }) => data?.operation)
       .sort(),
   ).toEqual(["access", "profile", "sessions"]);
-  for (const event of captured) {
-    const operation = event.contexts?.ucat_auth_boundary?.trigger_operation;
-    expect(event.contexts?.ucat_auth_boundary?.association).toBe(
-      "operation-window",
-    );
-    expect(boundaries(event)).toContainEqual(
-      expect.objectContaining({
-        kind: "request-end",
-        operation,
-        response_status: 401,
-        credential_mode: "anonymous-key",
-      }),
-    );
-  }
   expect(
     events.find(
       (event) => event.exception?.values?.[0]?.value === "unrelated fixture",
@@ -678,25 +841,7 @@ it.each([
           }),
         ]),
       );
-      expect(event.contexts?.ucat_auth_boundary?.last_refresh).toMatchObject({
-        response_status: 200,
-        response_received: true,
-        request_sequence: 1,
-      });
-      expect(event.contexts?.ucat_auth_boundary?.last_session).toMatchObject({
-        result: restoreSession ? "present" : "missing",
-        session_sequence: expect.any(Number),
-        elapsed_ms: expect.any(Number),
-      });
-      expect(event.contexts?.ucat_auth_boundary?.recovery).toMatchObject({
-        phase: "end",
-        trigger: "missing-session",
-        outcome: restoreSession ? "restored" : "missing",
-        attempt_count: restoreSession ? expect.any(Number) : 5,
-      });
-      expect(event.contexts?.ucat_auth_boundary?.history).toMatchObject({
-        dropped_entries: expect.any(Number),
-      });
+      expect(event.contexts).not.toHaveProperty("ucat_auth_boundary");
     }
     const serialized = JSON.stringify(events);
     expect(serialized).not.toContain(token);

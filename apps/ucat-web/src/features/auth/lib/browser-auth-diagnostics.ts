@@ -2,6 +2,7 @@ import { isAuthCookie } from "@/lib/supabase/auth-cookie";
 import * as Sentry from "@sentry/nextjs";
 import type { Database } from "@altitutor/shared";
 import {
+  isAuthApiError,
   isAuthRefreshDiscardedError,
   type Session,
   type SupabaseClient,
@@ -46,6 +47,7 @@ type Boundary = {
   previous_session_present?: boolean;
   session_error?: "none" | "refresh-discarded" | "other";
   session_threw?: boolean;
+  local_sign_out_requested?: true;
 };
 
 const VIEW_OPERATIONS: Record<string, Operation> = {
@@ -127,6 +129,12 @@ export function createBrowserAuthDiagnostics(
   let requestSequence = 0;
   let sessionSequence = 0;
   let episode = { pendingSessions: 0 };
+  let retiredEpisode: typeof episode | undefined;
+  let retiredAt = 0;
+  let retirementEvent: Boundary | undefined;
+  const refreshedSessions = new WeakMap<Session, typeof episode>();
+  let signOutCalls = 0;
+  let pendingSignOutCalls = 0;
   let userId: string | undefined;
   let previousSessionPresent = false;
   let droppedEntries = 0;
@@ -134,6 +142,16 @@ export function createBrowserAuthDiagnostics(
   let lastRefresh: Boundary | undefined;
   let lastSession: Boundary | undefined;
   let lastAuthEvent: Boundary | undefined;
+  let lastRefreshOutcome:
+    | { sequence: number; source: "auth-event"; outcome: "refreshed" }
+    | {
+        sequence: number;
+        source: "get-session";
+        outcome: "rejected";
+        sdk_status: number;
+        preceding_sign_out_sequence: number;
+      }
+    | undefined;
   let lastPresentSession: number | undefined;
   let lastRecovery:
     | (SessionRecoveryObservation & { sequence: number; time_ms: number })
@@ -155,17 +173,12 @@ export function createBrowserAuthDiagnostics(
     context: Record<string, unknown>;
   };
   const authErrors = new WeakMap<object, Snapshot>();
-  const viewFailures = new Map<Operation, Snapshot>();
-  function snapshot(
-    association: "sdk-error" | "operation-window",
-    operation?: Operation,
-  ): Snapshot {
+  function snapshot(): Snapshot {
     const now = Date.now();
     const context: Record<string, unknown> = {
       version: 1,
       snapshot_time_ms: now,
-      association,
-      ...(operation ? { trigger_operation: operation } : {}),
+      association: "sdk-error",
       history: {
         max_entries: MAX_HISTORY,
         max_age_ms: MAX_AGE_MS,
@@ -239,22 +252,25 @@ export function createBrowserAuthDiagnostics(
           (!entry.response_received || (entry.response_status ?? 0) >= 400),
       )
     ) {
-      authErrors.set(error, snapshot("sdk-error"));
+      authErrors.set(error, snapshot());
     }
   }
   const observed = new WeakSet<SupabaseClient<Database>>();
 
   function resetEpisode(nextUserId: string | undefined) {
+    retiredEpisode = episode;
+    retiredAt = performance.now();
+    retirementEvent = undefined;
     episode = { pendingSessions: 0 };
     userId = nextUserId;
     lastRefresh = undefined;
     lastSession = undefined;
     lastAuthEvent = undefined;
+    lastRefreshOutcome = undefined;
     lastPresentSession = undefined;
     lastRecovery = undefined;
     cookieGap = undefined;
     recent.length = 0;
-    viewFailures.clear();
   }
 
   function protectedReadWindow(start: Boundary) {
@@ -270,6 +286,7 @@ export function createBrowserAuthDiagnostics(
     const session = prior(lastSession);
     const authEvent = prior(lastAuthEvent);
     const recovery = prior(lastRecovery);
+    const refreshOutcome = prior(lastRefreshOutcome);
     const data = {
       start_sequence: start.sequence,
       pending_get_sessions: episode.pendingSessions,
@@ -299,6 +316,7 @@ export function createBrowserAuthDiagnostics(
               auth_event: authEvent.auth_event,
               previous_session_present: authEvent.previous_session_present,
               session_present: authEvent.session_present,
+              local_sign_out_requested: authEvent.local_sign_out_requested,
             },
           }
         : {}),
@@ -311,6 +329,7 @@ export function createBrowserAuthDiagnostics(
             },
           }
         : {}),
+      ...(refreshOutcome ? { refresh_session_outcome: refreshOutcome } : {}),
     };
     return { data, expiresAt, episode };
   }
@@ -375,14 +394,8 @@ export function createBrowserAuthDiagnostics(
   }
 
   function recordFailure(entry: Boundary, window: ReadWindow | undefined) {
-    if (window?.episode === episode && entry.operation) {
-      viewFailures.set(
-        entry.operation,
-        snapshot("operation-window", entry.operation),
-      );
-      if (performance.now() <= window.expiresAt)
-        failureWindows.set(entry, window);
-    }
+    if (window?.episode === episode && performance.now() <= window.expiresAt)
+      failureWindows.set(entry, window);
     try {
       Sentry.addBreadcrumb({
         category: "ucat.auth.boundary",
@@ -410,26 +423,14 @@ export function createBrowserAuthDiagnostics(
     const mechanisms =
       event.exception?.values?.map((value) => value.mechanism?.type) ?? [];
     const original = hint.originalException;
-    let evidence =
-      typeof original === "object" && original !== null
+    // PostgREST capture supplies no emitting request identity. Its breadcrumbs
+    // carry observations keyed to each read, without an event-wide view match.
+    const evidence =
+      mechanisms.includes("auto.db.supabase.auth") &&
+      typeof original === "object" &&
+      original !== null
         ? authErrors.get(original)
         : undefined;
-    if (!mechanisms.includes("auto.db.supabase.auth")) evidence = undefined;
-    if (
-      mechanisms.includes("auto.db.supabase.postgres") ||
-      event.contexts?.supabase
-    ) {
-      const message =
-        original instanceof Error
-          ? original.message
-          : event.exception?.values?.[0]?.value;
-      const path = Object.keys(VIEW_OPERATIONS).find(
-        (path) =>
-          message ===
-          `permission denied for view ${path.slice("/rest/v1/".length)}`,
-      );
-      if (path) evidence = viewFailures.get(VIEW_OPERATIONS[path]!);
-    }
     if (
       !evidence ||
       evidence.episode !== episode ||
@@ -526,6 +527,7 @@ export function createBrowserAuthDiagnostics(
     if (observed.has(client)) return client;
     observed.add(client);
     client.auth.onAuthStateChange((event, session) => {
+      if (isMobileAuthBrowserContext()) return;
       const allowedEvents = [
         "INITIAL_SESSION",
         "SIGNED_IN",
@@ -538,16 +540,41 @@ export function createBrowserAuthDiagnostics(
       const authEvent =
         allowedEvents.find((allowed) => allowed === event) ?? "other";
       const nextUserId = sessionUserId(session);
+      const discoversIdentity =
+        userId === undefined && nextUserId !== undefined;
       if (event === "SIGNED_OUT" || nextUserId !== userId)
         resetEpisode(nextUserId);
-      record({
+      const transition = record({
         kind: "auth-event",
         auth_event: authEvent,
         session_present: Boolean(session),
         previous_session_present: previousSessionPresent,
+        ...(event === "SIGNED_OUT" && pendingSignOutCalls > 0
+          ? { local_sign_out_requested: true }
+          : {}),
       });
       previousSessionPresent = Boolean(session);
+      if (event === "SIGNED_OUT") retirementEvent = transition;
+      if (event === "TOKEN_REFRESHED" && session && transition) {
+        if (discoversIdentity) refreshedSessions.set(session, episode);
+        lastRefreshOutcome = {
+          sequence: transition.sequence,
+          source: "auth-event",
+          outcome: "refreshed",
+        };
+        observedAt.set(lastRefreshOutcome, performance.now());
+      }
     });
+    const signOut = client.auth.signOut.bind(client.auth);
+    client.auth.signOut = async (...args) => {
+      signOutCalls += 1;
+      pendingSignOutCalls += 1;
+      try {
+        return await signOut(...args);
+      } finally {
+        pendingSignOutCalls -= 1;
+      }
+    };
     const signIn = client.auth.signInWithPassword.bind(client.auth);
     client.auth.signInWithPassword = async function signInWithPassword(
       ...args
@@ -564,6 +591,7 @@ export function createBrowserAuthDiagnostics(
       const beganAt = performance.now();
       const currentSessionSequence = ++sessionSequence;
       const startedIn = episode;
+      const signOutCallsAtStart = signOutCalls;
       startedIn.pendingSessions += 1;
       record({
         kind: "session-start",
@@ -588,11 +616,41 @@ export function createBrowserAuthDiagnostics(
         throw error;
       }
       startedIn.pendingSessions -= 1;
-      if (startedIn !== episode) return result;
       const session = result.data.session;
+      const error = result.error;
+      const signOutEvent = retirementEvent;
+      const crossedRecentBoundary =
+        startedIn === retiredEpisode &&
+        performance.now() - retiredAt <= MAX_AGE_MS;
+      // Keep only this SDK call's own outcome across the immediately adjacent
+      // transition. Neither outcome assigns a network request to the event.
+      const refreshRejected =
+        !session &&
+        crossedRecentBoundary &&
+        signOutEvent &&
+        !signOutEvent.local_sign_out_requested &&
+        signOutCallsAtStart === signOutCalls &&
+        isAuthApiError(error) &&
+        (error.code === "refresh_token_not_found" ||
+          error.code === "refresh_token_already_used") &&
+        typeof error.status === "number" &&
+        error.status >= 400 &&
+        error.status < 500
+          ? error.status
+          : undefined;
+      const completedRefresh =
+        session &&
+        crossedRecentBoundary &&
+        refreshedSessions.get(session) === episode;
+      if (
+        startedIn !== episode &&
+        !completedRefresh &&
+        refreshRejected === undefined
+      )
+        return result;
       const nextUserId = sessionUserId(session);
       if (session && nextUserId !== userId) resetEpisode(nextUserId);
-      record({
+      const completion = record({
         kind: "session-end",
         session_sequence: currentSessionSequence,
         elapsed_ms: Math.round(performance.now() - beganAt),
@@ -604,6 +662,16 @@ export function createBrowserAuthDiagnostics(
             ? "refresh-discarded"
             : "other",
       });
+      if (completion && signOutEvent && refreshRejected !== undefined) {
+        lastRefreshOutcome = {
+          sequence: completion.sequence,
+          source: "get-session",
+          outcome: "rejected",
+          sdk_status: refreshRejected,
+          preceding_sign_out_sequence: signOutEvent.sequence,
+        };
+        observedAt.set(lastRefreshOutcome, retiredAt);
+      }
       previousSessionPresent = Boolean(result.data.session);
       if (startedIn === episode) rememberAuthError(result.error, began);
       return result;
