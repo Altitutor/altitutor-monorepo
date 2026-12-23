@@ -1,7 +1,7 @@
 'use client'
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { createOnlineCastSelectionController, type OnlineCastInkSelection, type OnlineCastSelection } from '../lib/online-cast-selection'
+import { createOnlineCastSelectionController, type OnlineCastInkSelection, type OnlineCastSelection, type OnlineCastSelectionState } from '../lib/online-cast-selection'
 
 type Cast = { sessionId: string; enabled: boolean; ink: OnlineCastInkSelection | null; selection: OnlineCastSelection | null; select: (selection: OnlineCastSelection | null) => void; clearItem: (itemId: string, moduleBlockId?: string | null) => void }
 const OnlineCastContext = createContext<Cast | null>(null)
@@ -9,7 +9,8 @@ export function useOnlineCast() { return useContext(OnlineCastContext) }
 
 export function OnlineCast({ sessionId, activeBlockId, revision, allowed, children }: { sessionId: string; activeBlockId: string | null; revision: number; allowed: boolean; children: ReactNode }) {
   const [available, setAvailable] = useState(false)
-  const [ink, setInk] = useState<OnlineCastInkSelection | null>(null)
+  const [selectionState, setSelectionState] = useState<OnlineCastSelectionState>({ status: 'idle', ink: null })
+  const ink = selectionState.ink
   const [entry, setEntry] = useState<{ scope: string; controller: ReturnType<typeof createOnlineCastSelectionController> } | null>(null)
   const selected = useRef<OnlineCastSelection | null>(null)
   useEffect(() => {
@@ -33,9 +34,9 @@ export function OnlineCast({ sessionId, activeBlockId, revision, allowed, childr
   const scope = JSON.stringify([sessionId, activeBlockId, revision])
   const eligible = allowed && available && Boolean(activeBlockId)
   useEffect(() => {
-    if (!eligible) { setInk(null); setEntry(null); return }
-    setInk(null)
-    const next = createOnlineCastSelectionController((state) => setInk(state.ink))
+    if (!eligible) { setSelectionState({ status: 'idle', ink: null }); setEntry(null); return }
+    setSelectionState({ status: 'idle', ink: null })
+    const next = createOnlineCastSelectionController(setSelectionState)
     setEntry({ scope, controller: next })
     return () => { next.stop(); selected.current = null }
   }, [eligible, scope])
@@ -53,5 +54,5 @@ export function OnlineCast({ sessionId, activeBlockId, revision, allowed, childr
     }
   }, [entry])
   const value = useMemo(() => ({ sessionId, enabled, ink, selection: selected.current, select, clearItem }), [sessionId, enabled, ink, select, clearItem])
-  return <OnlineCastContext.Provider value={value}>{enabled && ink ? <button type="button" className="rounded border px-2 py-1 text-sm" onClick={() => select(null)}>Stop presenting</button> : null}{children}</OnlineCastContext.Provider>
+  return <OnlineCastContext.Provider value={value}>{enabled && selectionState.status === 'unavailable' ? <p role="alert" className="text-sm text-destructive">Cast update could not be confirmed. Check what participants see before trying again.</p> : null}{enabled && ink ? <button type="button" className="rounded border px-2 py-1 text-sm" onClick={() => select(null)}>Stop presenting</button> : null}{children}</OnlineCastContext.Provider>
 }
