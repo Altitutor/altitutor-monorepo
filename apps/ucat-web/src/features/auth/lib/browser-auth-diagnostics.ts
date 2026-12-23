@@ -129,6 +129,7 @@ export function createBrowserAuthDiagnostics(
   let requestSequence = 0;
   let sessionSequence = 0;
   let episode = { pendingSessions: 0 };
+  const initialEpisode = episode;
   let retiredEpisode: typeof episode | undefined;
   let retiredAt = 0;
   let retirementEvent: Boundary | undefined;
@@ -142,6 +143,13 @@ export function createBrowserAuthDiagnostics(
   let lastRefresh: Boundary | undefined;
   let lastSession: Boundary | undefined;
   let lastAuthEvent: Boundary | undefined;
+  let startupRefreshBeforeSignOut:
+    | {
+        refresh_sequence: number;
+        response_status: number;
+        sign_out_sequence: number;
+      }
+    | undefined;
   let lastRefreshOutcome:
     | { sequence: number; source: "auth-event"; outcome: "refreshed" }
     | {
@@ -266,6 +274,7 @@ export function createBrowserAuthDiagnostics(
     lastRefresh = undefined;
     lastSession = undefined;
     lastAuthEvent = undefined;
+    startupRefreshBeforeSignOut = undefined;
     lastRefreshOutcome = undefined;
     lastPresentSession = undefined;
     lastRecovery = undefined;
@@ -287,6 +296,7 @@ export function createBrowserAuthDiagnostics(
     const authEvent = prior(lastAuthEvent);
     const recovery = prior(lastRecovery);
     const refreshOutcome = prior(lastRefreshOutcome);
+    const startup = prior(startupRefreshBeforeSignOut);
     const data = {
       start_sequence: start.sequence,
       pending_get_sessions: episode.pendingSessions,
@@ -330,6 +340,7 @@ export function createBrowserAuthDiagnostics(
           }
         : {}),
       ...(refreshOutcome ? { refresh_session_outcome: refreshOutcome } : {}),
+      ...(startup ? { startup_refresh_before_sign_out: startup } : {}),
     };
     return { data, expiresAt, episode };
   }
@@ -542,6 +553,17 @@ export function createBrowserAuthDiagnostics(
       const nextUserId = sessionUserId(session);
       const discoversIdentity =
         userId === undefined && nextUserId !== undefined;
+      // At startup the SDK can clear storage before getSession sees an error.
+      // Keep only two ordered observations, with no causal or identity join.
+      const startupRefresh =
+        event === "SIGNED_OUT" &&
+        !session &&
+        episode === initialEpisode &&
+        !lastAuthEvent &&
+        !previousSessionPresent &&
+        signOutCalls === 0
+          ? lastRefresh
+          : undefined;
       if (event === "SIGNED_OUT" || nextUserId !== userId)
         resetEpisode(nextUserId);
       const transition = record({
@@ -555,6 +577,24 @@ export function createBrowserAuthDiagnostics(
       });
       previousSessionPresent = Boolean(session);
       if (event === "SIGNED_OUT") retirementEvent = transition;
+      const refreshTime = startupRefresh && observedAt.get(startupRefresh);
+      const refreshStatus = startupRefresh?.response_status;
+      if (
+        transition &&
+        startupRefresh &&
+        refreshTime !== undefined &&
+        performance.now() - refreshTime <= MAX_AGE_MS &&
+        refreshStatus != null &&
+        refreshStatus >= 400 &&
+        refreshStatus < 500
+      ) {
+        startupRefreshBeforeSignOut = {
+          refresh_sequence: startupRefresh.sequence,
+          response_status: refreshStatus,
+          sign_out_sequence: transition.sequence,
+        };
+        observedAt.set(startupRefreshBeforeSignOut, refreshTime);
+      }
       if (event === "TOKEN_REFRESHED" && session && transition) {
         if (discoversIdentity) refreshedSessions.set(session, episode);
         lastRefreshOutcome = {

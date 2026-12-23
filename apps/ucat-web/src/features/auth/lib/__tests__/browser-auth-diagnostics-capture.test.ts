@@ -1,6 +1,7 @@
 /** @jest-environment node */
 import * as Sentry from "@sentry/nextjs";
 import { sentryWebCompatibilityOptions } from "@altitutor/shared";
+import { createBrowserClient } from "@supabase/ssr";
 import { createClient } from "@supabase/supabase-js";
 import type { AuthChangeEvent, Session } from "@supabase/supabase-js";
 import type { Database } from "@altitutor/shared";
@@ -340,6 +341,214 @@ it.each(["success", "rejected", "manual"] as const)(
         /private-fixture-(refresh|user)/,
       );
     } finally {
+      clock.mockRestore();
+    }
+  },
+);
+
+it.each(["expired", "valid", "replacement"] as const)(
+  "serializes browser-default startup refresh in the %s fixture",
+  async (mode) => {
+    const cookieName = `student-auth-startup-fixture-${mode}`;
+    const cookies = new Map<string, string>();
+    const cookieAdapter = {
+      getAll: () => [...cookies].map(([name, value]) => ({ name, value })),
+      setAll: (changes: Array<{ name: string; value: string }>) => {
+        for (const { name, value } of changes) {
+          if (value) cookies.set(name, value);
+          else cookies.delete(name);
+        }
+      },
+    };
+    let passwordCalls = 0;
+    let refreshCalls = 0;
+    const startupSteps: string[] = [];
+    const fetcher: typeof fetch = async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/auth/v1/token") {
+        if (url.searchParams.get("grant_type") === "refresh_token") {
+          refreshCalls += 1;
+          startupSteps.push("refresh");
+          return Response.json(
+            {
+              error_code: "refresh_token_not_found",
+              message: "fixture startup refresh rejected",
+            },
+            { status: 400 },
+          );
+        }
+        passwordCalls += 1;
+        return Response.json({
+          access_token: credential,
+          refresh_token: "private-fixture-startup-refresh",
+          token_type: "bearer",
+          expires_in: 120,
+          user: {
+            id: `private-fixture-startup-user-${passwordCalls}`,
+            aud: "authenticated",
+          },
+        });
+      }
+      if (url.pathname === "/auth/v1/logout")
+        return new Response(null, { status: 204 });
+      return httpFailure(
+        passwordCalls > 1
+          ? "fixture replacement view denied"
+          : "permission denied for view vstudent_profile",
+      );
+    };
+    const options = {
+      cookies: cookieAdapter,
+      cookieOptions: { name: cookieName },
+      isSingleton: false,
+    };
+    const issuer = createBrowserClient<Database>(origin, anonymousKey, {
+      ...options,
+      cookieOptions: { name: `${cookieName}-issuer` },
+      global: { fetch: fetcher },
+    });
+    const credentials = { email: credential, password: credential };
+    expect(
+      (await issuer.auth.signInWithPassword(credentials)).error,
+    ).toBeNull();
+    expect(cookies.size).toBeGreaterThan(0);
+    for (const [name, value] of [...cookies]) {
+      cookies.delete(name);
+      cookies.set(name.replace(`${cookieName}-issuer`, cookieName), value);
+    }
+    const clock = jest
+      .spyOn(Date, "now")
+      .mockReturnValue(Date.now() + (mode === "valid" ? 60_000 : 121_000));
+    const monotonic = jest.spyOn(performance, "now").mockReturnValue(10);
+    const browserDocument = {
+      visibilityState: "hidden",
+      get cookie() {
+        return cookieAdapter
+          .getAll()
+          .map(({ name, value }) => `${name}=${value}`)
+          .join("; ");
+      },
+    };
+    const browserGlobals = {
+      window: {
+        document: browserDocument,
+        location: new URL("https://ucat.example/dashboard"),
+        addEventListener: (name: string) => {
+          if (name === "visibilitychange")
+            startupSteps.push("visibility-listener");
+        },
+        removeEventListener: jest.fn(),
+      },
+      document: browserDocument,
+      BroadcastChannel: undefined,
+    };
+    const previousGlobals = Object.keys(browserGlobals).map(
+      (key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const,
+    );
+    for (const [key, value] of Object.entries(browserGlobals))
+      Object.defineProperty(globalThis, key, { configurable: true, value });
+
+    const diagnostics = createBrowserAuthDiagnostics(
+      origin,
+      anonymousKey,
+      fetcher,
+    );
+    // The SSR factory enables auto-refresh by default when browser globals are
+    // present. A hidden document keeps the recurring timer out of this test.
+    const client = diagnostics.observeClient(
+      createBrowserClient<Database>(origin, anonymousKey, {
+        ...options,
+        global: { fetch: diagnostics.fetch },
+      }),
+    );
+    Sentry.instrumentSupabaseClient(client);
+    const initialized = deferred<void>();
+    const notifications: AuthChangeEvent[] = [];
+    const {
+      data: { subscription },
+    } = client.auth.onAuthStateChange((event) => {
+      notifications.push(event);
+      if (event === "INITIAL_SESSION") initialized.resolve();
+    });
+    try {
+      await initialized.promise;
+      expect(refreshCalls).toBe(1);
+      expect(startupSteps).toEqual(["refresh", "visibility-listener"]);
+      const result = await client.auth.getSession();
+      if (mode !== "valid") {
+        expect(notifications).toEqual(["SIGNED_OUT", "INITIAL_SESSION"]);
+        expect(result).toEqual({ data: { session: null }, error: null });
+        expect(cookies.size).toBe(0);
+      } else {
+        expect(notifications).toEqual(["INITIAL_SESSION"]);
+        expect(result.data.session).not.toBeNull();
+        expect((await client.auth.signOut()).error).toBeNull();
+      }
+      await client.from("vstudent_profile").select("id");
+      await Sentry.flush(2000);
+      const failure = serializedFailure(
+        "permission denied for view vstudent_profile",
+        2,
+      );
+      const clientWindow = failure.client_window;
+      expect(clientWindow).not.toHaveProperty("refresh_session_outcome");
+      expect(clientWindow).not.toHaveProperty("prior_refresh");
+      if (mode !== "valid") {
+        const startup = clientWindow.startup_refresh_before_sign_out;
+        expect(startup).toMatchObject({ response_status: 400 });
+        expect(startup.refresh_sequence).toBeLessThan(
+          startup.sign_out_sequence,
+        );
+        expect(startup.sign_out_sequence).toBeLessThan(
+          clientWindow.start_sequence,
+        );
+
+        if (mode === "replacement") {
+          expect(
+            (await client.auth.signInWithPassword(credentials)).error,
+          ).toBeNull();
+          await client.from("vstudent_profile").select("id");
+          await Sentry.flush(2000);
+          const next = serializedFailure(
+            "fixture replacement view denied",
+            4,
+          ).client_window;
+          expect(next.prior_auth_event).toMatchObject({
+            auth_event: "SIGNED_IN",
+          });
+          expect(next).not.toHaveProperty("startup_refresh_before_sign_out");
+          expect(
+            serializedFailure("fixture replacement view denied", 2),
+          ).not.toHaveProperty("client_window");
+        } else {
+          monotonic.mockReturnValue(30_011);
+          Sentry.captureException(new Error("fixture later capture"));
+          await Sentry.flush(2000);
+          expect(
+            serializedFailure("fixture later capture", 2),
+          ).not.toHaveProperty("client_window");
+        }
+      } else {
+        expect(clientWindow.prior_auth_event).toMatchObject({
+          auth_event: "SIGNED_OUT",
+          local_sign_out_requested: true,
+        });
+        expect(clientWindow).not.toHaveProperty(
+          "startup_refresh_before_sign_out",
+        );
+      }
+      expectPrivateFieldsAbsent();
+      expect(wireBodies.join("\n")).not.toMatch(
+        /private-fixture-startup|student-auth-startup-fixture/,
+      );
+    } finally {
+      subscription.unsubscribe();
+      await client.auth.stopAutoRefresh();
+      for (const [key, descriptor] of previousGlobals) {
+        if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+        else Reflect.deleteProperty(globalThis, key);
+      }
+      monotonic.mockRestore();
       clock.mockRestore();
     }
   },
