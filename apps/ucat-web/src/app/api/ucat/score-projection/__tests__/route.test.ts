@@ -1,3 +1,9 @@
+/** @jest-environment node */
+
+import {
+  AuthRetryableFetchError,
+  AuthSessionMissingError,
+} from "@supabase/supabase-js";
 import { GET } from "@/app/api/ucat/score-projection/route";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { loadLatestPreparationSnapshot } from "@/features/preparation/server/preparation-snapshot";
@@ -10,14 +16,8 @@ import { buildPreparationTrajectory } from "@/features/preparation/lib/trajector
 jest.mock("@/lib/supabase/server", () => ({
   getSupabaseServerClient: jest.fn(),
 }));
-jest.mock("next/server", () => ({
-  NextResponse: {
-    json: (body: unknown, init?: { status?: number }) => ({
-      status: init?.status ?? 200,
-      headers: new Headers(),
-      json: async () => body,
-    }),
-  },
+jest.mock("@/lib/sentry/capture-api-error", () => ({
+  captureApiError: jest.fn(),
 }));
 jest.mock("@/features/preparation/server/preparation-snapshot", () => ({
   loadLatestPreparationSnapshot: jest.fn(),
@@ -32,6 +32,44 @@ describe("GET /api/ucat/score-projection", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockLoadLatestPreparationSnapshot.mockResolvedValue(null);
+  });
+
+  it.each([
+    ["missing session reported by Supabase", new AuthSessionMissingError()],
+    ["missing user with no error", null],
+  ])("returns the established 401 for %s", async (_outcome, error) => {
+    mockGetSupabaseServerClient.mockResolvedValue({
+      auth: {
+        getUser: jest.fn().mockResolvedValue({ data: { user: null }, error }),
+      },
+    } as never);
+
+    const response = await GET();
+
+    expect(mockLoadLatestPreparationSnapshot).not.toHaveBeenCalled();
+    expect(response.status).toBe(401);
+    expect(response.headers.get("Retry-After")).toBeNull();
+    expect(await response.json()).toEqual({ error: "Unauthorized" });
+  });
+
+  it("returns the configured 503 for an upstream Auth failure", async () => {
+    mockGetSupabaseServerClient.mockResolvedValue({
+      auth: {
+        getUser: jest.fn().mockResolvedValue({
+          data: { user: null },
+          error: new AuthRetryableFetchError("Auth unavailable", 503),
+        }),
+      },
+    } as never);
+
+    const response = await GET();
+
+    expect(mockLoadLatestPreparationSnapshot).not.toHaveBeenCalled();
+    expect(response.status).toBe(503);
+    expect(response.headers.get("Retry-After")).toBe("5");
+    expect(await response.json()).toEqual({
+      error: "Account service is temporarily unavailable",
+    });
   });
 
   it("does not run the Preparation engine during a read when no snapshot exists", async () => {
