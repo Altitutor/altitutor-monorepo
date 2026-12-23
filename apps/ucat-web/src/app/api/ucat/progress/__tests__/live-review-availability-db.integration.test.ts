@@ -40,10 +40,13 @@ const enabled = process.env.LIVE_PROGRESS_REVIEW_DB_INTEGRATION === '1'
     }
     for (const [id, getReview] of [[liveIds[0], getMockReview], [liveIds[1], getSetReview], [liveIds[2], getPracticeReview]] as const) {
       const detail = await getReview(new Request(`http://localhost/api/ucat/progress/review/${id}`), { params: Promise.resolve({ id }) })
-      if (phase === 'ended') expect(detail.status).toBe(200)
-      else {
+      const body = await detail.json() as { stemsSnapshot?: unknown[]; questionAttempts?: { score: number | null }[] }
+      if (phase === 'ended') {
+        expect(detail.status).toBe(200)
+        expect(body.questionAttempts).toHaveLength(1)
+        expect(body.questionAttempts?.[0].score).toBe(1)
+      } else {
         expect([200, 404]).toContain(detail.status)
-        const body = await detail.json() as { stemsSnapshot?: unknown[]; questionAttempts?: unknown[] }
         expect(body.stemsSnapshot ?? []).toEqual([])
         expect(body.questionAttempts ?? []).toEqual([])
       }
