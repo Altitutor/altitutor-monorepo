@@ -227,6 +227,53 @@ export function createBrowserAuthDiagnostics(
   }
   const observed = new WeakSet<SupabaseClient<Database>>();
 
+  function protectedReadFailureData(entry: Boundary) {
+    const earliest = entry.time_ms - MAX_AGE_MS;
+    return {
+      ...entry,
+      pending_get_sessions: pendingSessions,
+      ...(lastRefresh && lastRefresh.time_ms >= earliest
+        ? {
+            prior_refresh: {
+              sequence: lastRefresh.sequence,
+              request_sequence: lastRefresh.request_sequence,
+              response_received: lastRefresh.response_received,
+              response_status: lastRefresh.response_status,
+            },
+          }
+        : {}),
+      ...(lastSession && lastSession.time_ms >= earliest
+        ? {
+            prior_session: {
+              sequence: lastSession.sequence,
+              session_sequence: lastSession.session_sequence,
+              session_present: lastSession.session_present,
+              session_error: lastSession.session_error,
+              session_threw: lastSession.session_threw,
+            },
+          }
+        : {}),
+      ...(lastAuthEvent && lastAuthEvent.time_ms >= earliest
+        ? {
+            prior_auth_event: {
+              sequence: lastAuthEvent.sequence,
+              auth_event: lastAuthEvent.auth_event,
+              session_present: lastAuthEvent.session_present,
+            },
+          }
+        : {}),
+      ...(lastRecovery && lastRecovery.time_ms >= earliest
+        ? {
+            prior_recovery: {
+              time_ms: lastRecovery.time_ms,
+              phase: lastRecovery.phase,
+              outcome: lastRecovery.outcome,
+            },
+          }
+        : {}),
+    };
+  }
+
   function record(
     fields: Omit<
       Boundary,
@@ -280,6 +327,7 @@ export function createBrowserAuthDiagnostics(
       droppedEntries = Math.min(65_535, droppedEntries + 1);
     }
     if (failed) {
+      let breadcrumbData = entry;
       if (
         fields.operation &&
         fields.operation !== "password" &&
@@ -289,12 +337,14 @@ export function createBrowserAuthDiagnostics(
           fields.operation,
           snapshot("operation-window", fields.operation),
         );
+        // The failure breadcrumb can survive when the error has no auth context.
+        breadcrumbData = protectedReadFailureData(entry);
       }
       try {
         Sentry.addBreadcrumb({
           category: "ucat.auth.boundary",
           level: "info",
-          data: entry,
+          data: breadcrumbData,
         });
       } catch {
         /* Diagnostic transport must not change an auth result. */

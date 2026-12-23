@@ -228,6 +228,66 @@ describe("targeted browser auth diagnostics", () => {
     expect(Sentry.captureException).not.toHaveBeenCalled();
   });
 
+  it("keeps prior session observations on a protected-read transport breadcrumb", async () => {
+    const fetcher = jest
+      .fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>()
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockRejectedValueOnce(new TypeError(secret));
+    const diagnostics = createBrowserAuthDiagnostics(
+      origin,
+      anonymousKey,
+      fetcher,
+    );
+    const client = diagnostics.observeClient(
+      createClient<Database>(origin, anonymousKey, {
+        auth: { persistSession: false, autoRefreshToken: false },
+        global: { fetch: diagnostics.fetch },
+      }),
+    );
+
+    await diagnostics.fetch(`${origin}/auth/v1/token?grant_type=refresh_token`, {
+      method: "POST",
+    });
+    await client.auth.getSession();
+    diagnostics.observeRecovery({
+      phase: "end",
+      trigger: "missing-session",
+      outcome: "missing",
+      attempt_count: 5,
+      elapsed_ms: 200,
+    });
+    await expect(
+      diagnostics.fetch(`${origin}/rest/v1/vstudent_profile?fixture=${secret}`),
+    ).rejects.toThrow(secret);
+
+    const data = jest.mocked(Sentry.addBreadcrumb).mock.calls.at(-1)?.[0].data;
+    expect(data).toMatchObject({
+      operation: "profile",
+      response_received: false,
+      response_status: null,
+      pending_get_sessions: 0,
+      prior_refresh: {
+        sequence: expect.any(Number),
+        request_sequence: 1,
+        response_received: true,
+        response_status: 503,
+      },
+      prior_session: {
+        sequence: expect.any(Number),
+        session_sequence: 1,
+        session_present: false,
+      },
+      prior_auth_event: {
+        sequence: expect.any(Number),
+        auth_event: "INITIAL_SESSION",
+        session_present: false,
+      },
+      prior_recovery: { phase: "end", outcome: "missing" },
+    });
+    expect(JSON.stringify(data)).not.toContain(secret);
+    expect(Sentry.captureException).not.toHaveBeenCalled();
+  });
+
   it("preserves a sampled cookie-gap summary after timeline rollover without claiming continuous absence", async () => {
     const now = jest.spyOn(Date, "now").mockReturnValue(1000);
     const documentState = {
@@ -365,6 +425,14 @@ describe("targeted browser auth diagnostics", () => {
       });
       for (const key of ["last_refresh", "last_session", "recovery"])
         expect(event?.contexts?.ucat_auth_boundary).not.toHaveProperty(key);
+      const data = jest.mocked(Sentry.addBreadcrumb).mock.calls.at(-1)?.[0].data;
+      for (const key of [
+        "prior_refresh",
+        "prior_session",
+        "prior_auth_event",
+        "prior_recovery",
+      ])
+        expect(data).not.toHaveProperty(key);
       expect(
         (
           event?.contexts?.ucat_auth_boundary?.history as {

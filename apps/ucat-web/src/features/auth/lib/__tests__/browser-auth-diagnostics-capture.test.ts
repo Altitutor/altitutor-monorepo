@@ -340,6 +340,24 @@ it.each([
     await Sentry.flush(2000);
     expect(events).toHaveLength(3);
     for (const event of events) {
+      expect(event.breadcrumbs).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            category: "ucat.auth.boundary",
+            data: expect.objectContaining({
+              response_status: 401,
+              prior_refresh: expect.objectContaining({ response_status: 200 }),
+              prior_session: expect.objectContaining({
+                session_present: restoreSession,
+              }),
+              prior_recovery: expect.objectContaining({
+                phase: "end",
+                outcome: restoreSession ? "restored" : "missing",
+              }),
+            }),
+          }),
+        ]),
+      );
       expect(event.contexts?.ucat_auth_boundary?.last_refresh).toMatchObject({
         response_status: 200,
         response_received: true,
