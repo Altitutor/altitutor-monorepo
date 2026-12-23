@@ -1,3 +1,4 @@
+import CoreFoundation
 import SwiftUI
 import PDFKit
 import PencilKit
@@ -116,10 +117,19 @@ struct ProbeHost: UIViewControllerRepresentable {
     private func checkZoom(_ pdf: PDFView) {
         let sourceBefore = image(pdf).pngData(), audienceBefore = image(audience.view).pngData()
         pdf.scaleFactor *= 1.5
-        let until = Date().addingTimeInterval(0.6)
-        while Date() < until { RunLoop.current.run(mode: .tracking, before: until) }
-        let changed = sourceBefore != image(pdf).pngData() && audienceBefore != image(audience.view).pngData()
-        result.text = changed ? "zoom-during-gesture" : "FAIL: cast froze during gesture"
+
+        // A slow simulator may take several frames to render the new scale in both views.
+        let deadline = CACurrentMediaTime() + 3
+        while true {
+            let remaining = deadline - CACurrentMediaTime()
+            guard remaining > 0 else { break }
+            CFRunLoopRunInMode(RunLoop.Mode.tracking.rawValue as CFString, min(0.1, remaining), false)
+            if sourceBefore != image(pdf).pngData(), audienceBefore != image(audience.view).pngData() {
+                result.text = "zoom-during-gesture"
+                return
+            }
+        }
+        result.text = "FAIL: cast froze during gesture"
     }
 
     override func viewDidDisappear(_ animated: Bool) {
