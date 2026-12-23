@@ -29,7 +29,7 @@ it('DEV-598 marks completed session mocks in the general attempt history', async
   const container = document.createElement('div')
   document.body.appendChild(container)
   const root = createRoot(container)
-  await act(async () => root.render(<AttemptHistoryExplorer source="mock" title="Mock attempts" defaultMetric="scaled_score" metricOptions={[{ value: 'scaled_score', label: 'Scaled score' }]} previewData={{ series: [], attempts: completedMock.attempts as ProgressAttemptRow[] }} />))
+  await act(async () => root.render(<AttemptHistoryExplorer source="mock" title="Mock attempts" defaultMetric="scaled_score" metricOptions={[{ value: 'scaled_score', label: 'Scaled score' }]} previewData={{ series: [], attempts: completedMock.attempts.map((attempt) => ({ ...attempt, source: 'mock', reviewAvailable: true } as ProgressAttemptRow)) }} />))
   expect(container.textContent).toContain('Mock 1')
   expect(container.textContent).toContain('Session')
   await act(async () => root.unmount())

@@ -25,7 +25,7 @@ it('DEV-598 marks a completed session attempt in the ordinary Progress set list'
 })
 
 it('DEV-598 keeps the Session badge beside the attempt in Progress history', async () => {
-  await act(async () => root.render(<AttemptHistoryExplorer source="set" title="Set attempts" defaultMetric="scaled_score" metricOptions={[{ value: 'scaled_score', label: 'Scaled score' }]} previewData={{ series: [], attempts: completedAttempt.attempts as ProgressAttemptRow[] }} />))
+  await act(async () => root.render(<AttemptHistoryExplorer source="set" title="Set attempts" defaultMetric="scaled_score" metricOptions={[{ value: 'scaled_score', label: 'Scaled score' }]} previewData={{ series: [], attempts: completedAttempt.attempts.map((attempt) => ({ ...attempt, source: 'set', reviewAvailable: true } as ProgressAttemptRow)) }} />))
   const recentLabel = [...container.querySelectorAll('*')].find((element) => element.textContent === 'Session')
   expect(recentLabel).toBeDefined()
   expect(container.textContent).toContain('Verbal Reasoning Full Set 1')

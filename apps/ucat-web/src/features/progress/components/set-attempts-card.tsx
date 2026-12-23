@@ -17,6 +17,7 @@ import {
 import { AttemptMetricColumnHeader } from "./attempt-metric-column-header";
 import { ProgressTablePagination } from "./progress-table-pagination";
 import { UcatTableRowActionLink } from "./ucat-table-row-action-link";
+import { LiveReviewUnavailable } from "./live-review-unavailable";
 import { format } from "date-fns";
 import { ProgressGraph, type GraphDataType } from "./progress-graph";
 import {
@@ -24,7 +25,7 @@ import {
   getAttemptTableMetricColumn,
   type AttemptTableMetric,
 } from "../lib/attempt-table-metric";
-import type { SetAttemptRow } from "@altitutor/shared";
+import type { ProgressAttemptRow } from "@/app/api/ucat/progress/attempts/route";
 import {
   UCAT_CARD_CHROME,
   UCAT_CARD_CONTENT_AFTER_HEADER,
@@ -78,8 +79,9 @@ export function SetAttemptsCard({ sectionNumber }: SetAttemptsCardProps) {
     dateRange,
     sectionNumber,
   });
-  const standaloneAttempts = (attemptsQuery.data?.attempts ??
-    []) as SetAttemptRow[];
+  const standaloneAttempts = (attemptsQuery.data?.attempts ?? []).filter(
+    (attempt): attempt is Extract<ProgressAttemptRow, { source: "set" }> => attempt.source === "set",
+  );
   const metricOptions = GRAPH_DATA_TYPES;
 
   const handleDateRangeChange = (nextRange: GraphDateRange) => {
@@ -193,11 +195,13 @@ export function SetAttemptsCard({ sectionNumber }: SetAttemptsCardProps) {
                         )}
                       </TableCell>
                       <TableCell>
-                        <UcatTableRowActionLink
-                          href={setAttemptHref(a.id)}
-                          label="View attempt"
-                          unreviewed={a.reviewCompletedAt == null}
-                        />
+                        {a.reviewAvailable === false ? <LiveReviewUnavailable /> : (
+                          <UcatTableRowActionLink
+                            href={setAttemptHref(a.id)}
+                            label="View attempt"
+                            unreviewed={a.reviewCompletedAt == null}
+                          />
+                        )}
                       </TableCell>
                     </TableRow>
                   );

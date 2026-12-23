@@ -15,10 +15,11 @@ import {
   TableRow,
 } from "@altitutor/ui";
 import { lookupUcatAnzTotalPercentile } from "@altitutor/ucat-percentiles";
-import type { MockAttemptRow } from "@altitutor/shared";
+import type { ProgressAttemptRow } from "@/app/api/ucat/progress/attempts/route";
 import { AttemptMetricColumnHeader } from "./attempt-metric-column-header";
 import { ProgressTablePagination } from "./progress-table-pagination";
 import { UcatTableRowActionLink } from "./ucat-table-row-action-link";
+import { LiveReviewUnavailable } from "./live-review-unavailable";
 import { ProgressGraph, type GraphDataType } from "./progress-graph";
 import {
   formatAttemptTableMetricValue,
@@ -82,8 +83,9 @@ export function MockAttemptsCard({
     pageSize: MOCK_ATTEMPTS_PAGE_SIZE,
     dateRange,
   });
-  const filteredAttempts = (attemptsQuery.data?.attempts ??
-    []) as MockAttemptRow[];
+  const filteredAttempts = (attemptsQuery.data?.attempts ?? []).filter(
+    (attempt): attempt is Extract<ProgressAttemptRow, { source: "mock" }> => attempt.source === "mock",
+  );
   const mockYAxisMax = Math.max(
     ...filteredAttempts.map((attempt) =>
       Math.max(attempt.scaledScoreMax ?? 0, attempt.scaledScore ?? 0),
@@ -294,11 +296,13 @@ export function MockAttemptsCard({
                         )}
                       </TableCell>
                       <TableCell>
-                        <UcatTableRowActionLink
-                          href={`/progress/mocks/mock-attempts/${attempt.id}`}
-                          label="View attempt"
-                          unreviewed={attempt.reviewCompletedAt == null}
-                        />
+                        {attempt.reviewAvailable === false ? <LiveReviewUnavailable /> : (
+                          <UcatTableRowActionLink
+                            href={`/progress/mocks/mock-attempts/${attempt.id}`}
+                            label="View attempt"
+                            unreviewed={attempt.reviewCompletedAt == null}
+                          />
+                        )}
                       </TableCell>
                     </TableRow>
                   );

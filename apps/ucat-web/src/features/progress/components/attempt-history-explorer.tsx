@@ -28,6 +28,7 @@ import { ProgressGraph, type GraphDataType } from "./progress-graph";
 import { AttemptMetricColumnHeader } from "./attempt-metric-column-header";
 import { ProgressTablePagination } from "./progress-table-pagination";
 import { UcatTableRowActionLink } from "./ucat-table-row-action-link";
+import { LiveReviewUnavailable } from "./live-review-unavailable";
 import {
   UnreviewedAttemptDot,
   UnreviewedAttemptTooltip,
@@ -358,6 +359,18 @@ export function AttemptHistoryExplorer({
             {recentAttempts.length > 0 ? (
               recentAttempts.map((attempt) => {
                 const date = attemptDate(attempt);
+                if (attempt.reviewAvailable === false) {
+                  return (
+                    <div key={`${attempt.source}-${attempt.id}`} className="flex items-center gap-3 rounded-xl px-2 py-2.5">
+                      <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground"><CalendarDays className="size-4" aria-hidden /></span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-medium">{attemptName(attempt)} {attempt.liveSessionId ? <Badge variant="secondary">Session</Badge> : null}</span>
+                        <span className="block text-xs text-muted-foreground">{attemptMetricValue(attempt, recentTableMetric)}{date ? ` · ${format(new Date(date), "d MMM")}` : ""}</span>
+                        <LiveReviewUnavailable />
+                      </span>
+                    </div>
+                  );
+                }
                 const attemptLink = (
                   <Link
                     key={`${attempt.source}-${attempt.id}`}
@@ -492,11 +505,13 @@ export function AttemptHistoryExplorer({
                         {attemptMetricValue(attempt, tableMetric)}
                       </TableCell>
                       <TableCell>
-                        <UcatTableRowActionLink
-                          href={attemptHref(attempt, sectionNumber)}
-                          label="View attempt"
-                          unreviewed={attempt.reviewCompletedAt == null}
-                        />
+                        {attempt.reviewAvailable === false ? <LiveReviewUnavailable /> : (
+                          <UcatTableRowActionLink
+                            href={attemptHref(attempt, sectionNumber)}
+                            label="View attempt"
+                            unreviewed={attempt.reviewCompletedAt == null}
+                          />
+                        )}
                       </TableCell>
                     </TableRow>
                   );
