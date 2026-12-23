@@ -1,4 +1,3 @@
-import CoreFoundation
 import SwiftUI
 import PDFKit
 import PencilKit
@@ -14,7 +13,7 @@ struct ProbeHost: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: ProbeController, context: Context) {}
 }
 
-@MainActor final class ProbeController: UIViewController {
+@MainActor final class ProbeController: UIViewController, UIGestureRecognizerDelegate {
     private var coordinator: PDFDocumentSurface.Coordinator?
     private let audience = UIHostingController(rootView: ClassroomView())
     private let result = UILabel()
@@ -23,6 +22,9 @@ struct ProbeHost: UIViewControllerRepresentable {
     private var pdf: PDFView?
     private var liveInkSeen = false
     private var beganAt: CFTimeInterval?
+    private weak var zoomGesture: UIPinchGestureRecognizer?
+    private var zoomBaseline: (source: Int, audience: Int)?
+    private var liveZoomSeen = false
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
@@ -62,10 +64,12 @@ struct ProbeHost: UIViewControllerRepresentable {
             laserMode: .off, navigation: PDFPageNavigation(), onEdit: {}, onError: { [weak self] error in self?.result.text = "ERROR: \(error)" })
         let coordinator = surface.makeCoordinator(); self.coordinator = coordinator; coordinator.attach(pdf)
         try await Task.sleep(for: .seconds(1))
-        for canvas in coordinator.canvases.values {
-            canvas.drawingPolicy = .anyInput
-            canvas.tool = PKInkingTool(.pen, color: .red, width: 12)
-            canvas.drawingGestureRecognizer.addTarget(self, action: #selector(ink(_:)))
+        if !zoom {
+            for canvas in coordinator.canvases.values {
+                canvas.drawingPolicy = .anyInput
+                canvas.tool = PKInkingTool(.pen, color: .red, width: 12)
+                canvas.drawingGestureRecognizer.addTarget(self, action: #selector(ink(_:)))
+            }
         }
         let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] timer in
             guard let self else { timer.invalidate(); return }
@@ -75,7 +79,7 @@ struct ProbeHost: UIViewControllerRepresentable {
         if !worksheet {
             result.text = ClassroomState.shared.worksheet == nil ? "solutions-private" : "FAIL: solutions visible"
         } else if zoom {
-            if try await waitForCast() { checkZoom(pdf) }
+            if try await prepareZoom(pdf) { result.text = "ready-for-zoom" }
         } else { result.text = "ready-for-ink" }
     }
 
@@ -89,6 +93,14 @@ struct ProbeHost: UIViewControllerRepresentable {
     }
 
     private func sample() {
+        if let pdf, let baseline = zoomBaseline, zoomGesture?.state == .changed {
+            // Sample the marker while PDFKit is still handling the real pinch.
+            if !liveZoomSeen, redPixels(in: pdf, scale: 0.25) > baseline.source * 5 / 4,
+               redPixels(in: audience.view, scale: 0.25) > baseline.audience * 5 / 4 {
+                liveZoomSeen = true
+            }
+            return
+        }
         guard let beganAt, CACurrentMediaTime() - beganAt > 0.3,
               coordinator?.canvases.values.contains(where: { $0.drawingGestureRecognizer.state == .changed }) == true,
               let pdf else { return }
@@ -96,15 +108,15 @@ struct ProbeHost: UIViewControllerRepresentable {
         if redPixels(in: pdf) > 100, redPixels(in: audience.view) > 100 { liveInkSeen = true }
     }
 
-    private func image(_ target: UIView) -> UIImage {
-        let format = UIGraphicsImageRendererFormat(); format.scale = 1
+    private func image(_ target: UIView, scale: CGFloat) -> UIImage {
+        let format = UIGraphicsImageRendererFormat(); format.scale = scale
         return UIGraphicsImageRenderer(size: target.bounds.size, format: format).image { _ in
             target.drawHierarchy(in: target.bounds, afterScreenUpdates: false)
         }
     }
 
-    private func redPixels(in target: UIView) -> Int {
-        guard let image = image(target).cgImage else { return 0 }
+    private func redPixels(in target: UIView, scale: CGFloat = 1) -> Int {
+        guard let image = image(target, scale: scale).cgImage else { return 0 }
         let width = image.width, height = image.height
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
         return pixels.withUnsafeMutableBytes { buffer in
@@ -118,36 +130,38 @@ struct ProbeHost: UIViewControllerRepresentable {
         }
     }
 
-    private func waitForCast() async throws -> Bool {
+    private func prepareZoom(_ pdf: PDFView) async throws -> Bool {
         // The PDF can appear before SwiftUI mounts and paints the audience worksheet.
-        let readyDeadline = CACurrentMediaTime() + 15
-        while redPixels(in: audience.view) <= 100 {
-            guard CACurrentMediaTime() < readyDeadline else {
-                result.text = "FAIL: initial cast worksheet did not render"
-                return false
+        let deadline = CACurrentMediaTime() + 15
+        while CACurrentMediaTime() < deadline {
+            let audiencePixels = redPixels(in: audience.view, scale: 0.25)
+            if audiencePixels > 25 {
+                let sourcePixels = redPixels(in: pdf, scale: 0.25)
+                if sourcePixels > 25 {
+                    zoomBaseline = (sourcePixels, audiencePixels)
+                    let pinch = UIPinchGestureRecognizer(target: self, action: #selector(finishZoom(_:)))
+                    pinch.delegate = self
+                    pdf.addGestureRecognizer(pinch)
+                    zoomGesture = pinch
+                    return true
+                }
             }
             try await Task.sleep(for: .milliseconds(100))
         }
-        return true
+        result.text = "FAIL: initial cast worksheet did not render"
+        return false
     }
 
-    private func checkZoom(_ pdf: PDFView) {
-        let sourceBefore = image(pdf).pngData(), audienceBefore = image(audience.view).pngData()
-        pdf.scaleFactor *= 1.5
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        // Observe the pinch without competing with PDFKit's zoom recognizer.
+        gestureRecognizer === zoomGesture
+    }
 
-        // A slow simulator may take several frames to render the new scale in both views.
-        let deadline = CACurrentMediaTime() + 3
-        let trackingMode = CFRunLoopMode(rawValue: RunLoop.Mode.tracking.rawValue as CFString)
-        while true {
-            let remaining = deadline - CACurrentMediaTime()
-            guard remaining > 0 else { break }
-            CFRunLoopRunInMode(trackingMode, min(0.1, remaining), false)
-            if sourceBefore != image(pdf).pngData(), audienceBefore != image(audience.view).pngData() {
-                result.text = "zoom-during-gesture"
-                return
-            }
+    @objc private func finishZoom(_ gesture: UIPinchGestureRecognizer) {
+        if gesture.state == .ended || gesture.state == .cancelled {
+            result.text = liveZoomSeen ? "zoom-during-gesture" : "FAIL: cast froze during gesture"
         }
-        result.text = "FAIL: cast froze during gesture"
     }
 
     override func viewDidDisappear(_ animated: Bool) {
