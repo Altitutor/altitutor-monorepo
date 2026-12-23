@@ -155,6 +155,30 @@ it("refreshes candidates when leaving a rejected selection", async () => {
   expect(screen.queryByRole("button", { name: "Review" })).not.toBeInTheDocument();
 });
 
+it("uses the current error and ordinary Back when reopening a cached rejected preview", async () => {
+  const user = userEvent.setup();
+  const currentError = "Temporary connection failure";
+  request
+    .mockRejectedValueOnce(new Error(invalidSelection))
+    .mockRejectedValueOnce(new Error(currentError));
+  mount();
+
+  await user.click(await screen.findByRole("button", { name: "Review" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(invalidSelection);
+  await user.click(screen.getByRole("button", { name: "Back" }));
+
+  const review = await screen.findByRole("button", { name: "Review" });
+  const readsAfterSelectionRecovery = read.mock.calls.length;
+  await user.click(review);
+
+  expect(await screen.findByText(currentError)).toHaveAttribute("role", "alert");
+  expect(request).toHaveBeenCalledTimes(2);
+  await user.click(screen.getByRole("button", { name: "Back" }));
+
+  expect(screen.getByRole("button", { name: "Review" })).toBeInTheDocument();
+  expect(read).toHaveBeenCalledTimes(readsAfterSelectionRecovery);
+});
+
 it("retries a transient preview failure and opens the review", async () => {
   const user = userEvent.setup();
   request.mockRejectedValueOnce(new Error("Temporary connection failure"));

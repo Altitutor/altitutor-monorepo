@@ -127,7 +127,7 @@ function MergeReview({
     refetchOnWindowFocus: false,
   });
   const data = preview.data?.data;
-  const invalidSelection = preview.data?.invalidSelection;
+  const invalidSelection = !preview.error && preview.data?.invalidSelection;
   const kept = data?.students.find((student) => student.id === retained);
   const removed = data?.students.find((student) => student.id === source);
   if (preview.isPending) return <p role="status">Loading merge preview…</p>;
@@ -135,9 +135,10 @@ function MergeReview({
     return (
       <div>
         <p role="alert">
-          {invalidSelection
-            ? INVALID_PREVIEW_SELECTION
-            : preview.error?.message || "Could not load preview"}
+          {preview.error?.message ||
+            (invalidSelection
+              ? INVALID_PREVIEW_SELECTION
+              : "Could not load preview")}
         </p>
         <Button onClick={invalidSelection ? onInvalidSelection : onClose}>
           Back
