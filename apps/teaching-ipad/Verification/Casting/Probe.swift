@@ -75,7 +75,7 @@ struct ProbeHost: UIViewControllerRepresentable {
         if !worksheet {
             result.text = ClassroomState.shared.worksheet == nil ? "solutions-private" : "FAIL: solutions visible"
         } else if zoom {
-            try await checkZoom(pdf)
+            if try await waitForCast() { checkZoom(pdf) }
         } else { result.text = "ready-for-ink" }
     }
 
@@ -118,17 +118,20 @@ struct ProbeHost: UIViewControllerRepresentable {
         }
     }
 
-    private func checkZoom(_ pdf: PDFView) async throws {
+    private func waitForCast() async throws -> Bool {
         // The PDF can appear before SwiftUI mounts and paints the audience worksheet.
         let readyDeadline = CACurrentMediaTime() + 15
         while redPixels(in: audience.view) <= 100 {
             guard CACurrentMediaTime() < readyDeadline else {
                 result.text = "FAIL: initial cast worksheet did not render"
-                return
+                return false
             }
             try await Task.sleep(for: .milliseconds(100))
         }
+        return true
+    }
 
+    private func checkZoom(_ pdf: PDFView) {
         let sourceBefore = image(pdf).pngData(), audienceBefore = image(audience.view).pngData()
         pdf.scaleFactor *= 1.5
 
