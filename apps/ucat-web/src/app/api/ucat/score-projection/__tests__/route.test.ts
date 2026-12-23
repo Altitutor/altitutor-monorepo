@@ -1,6 +1,7 @@
 /** @jest-environment node */
 
 import {
+  AuthApiError,
   AuthRetryableFetchError,
   AuthSessionMissingError,
 } from "@supabase/supabase-js";
@@ -12,6 +13,7 @@ import {
   runPreparationSandboxCase,
 } from "@/features/preparation/testing/sandbox";
 import { buildPreparationTrajectory } from "@/features/preparation/lib/trajectory";
+import { captureApiError } from "@/lib/sentry/capture-api-error";
 
 jest.mock("@/lib/supabase/server", () => ({
   getSupabaseServerClient: jest.fn(),
@@ -36,6 +38,10 @@ describe("GET /api/ucat/score-projection", () => {
 
   it.each([
     ["missing session reported by Supabase", new AuthSessionMissingError()],
+    [
+      "expired session",
+      new AuthApiError("Session expired", 401, "session_expired"),
+    ],
     ["missing user with no error", null],
   ])("returns the established 401 for %s", async (_outcome, error) => {
     mockGetSupabaseServerClient.mockResolvedValue({
@@ -50,14 +56,16 @@ describe("GET /api/ucat/score-projection", () => {
     expect(response.status).toBe(401);
     expect(response.headers.get("Retry-After")).toBeNull();
     expect(await response.json()).toEqual({ error: "Unauthorized" });
+    expect(captureApiError).not.toHaveBeenCalled();
   });
 
   it("returns the configured 503 for an upstream Auth failure", async () => {
+    const error = new AuthRetryableFetchError("Auth unavailable", 503);
     mockGetSupabaseServerClient.mockResolvedValue({
       auth: {
         getUser: jest.fn().mockResolvedValue({
           data: { user: null },
-          error: new AuthRetryableFetchError("Auth unavailable", 503),
+          error,
         }),
       },
     } as never);
@@ -70,6 +78,12 @@ describe("GET /api/ucat/score-projection", () => {
     expect(await response.json()).toEqual({
       error: "Account service is temporarily unavailable",
     });
+    expect(captureApiError).toHaveBeenCalledTimes(1);
+    expect(captureApiError).toHaveBeenCalledWith(
+      error,
+      "/api/ucat/score-projection",
+      expect.objectContaining({ stage: "auth" }),
+    );
   });
 
   it("does not run the Preparation engine during a read when no snapshot exists", async () => {

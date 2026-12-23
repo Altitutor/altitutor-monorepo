@@ -1,4 +1,4 @@
-import { isAuthSessionMissingError } from "@supabase/supabase-js";
+import { isUnauthenticatedUserError } from "@altitutor/shared";
 import { NextResponse } from "next/server";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import {
@@ -82,7 +82,7 @@ export async function GET() {
     error: authError,
   } = await supabase.auth.getUser();
   timing.mark("auth");
-  if (authError && !isAuthSessionMissingError(authError)) {
+  if (authError && !isUnauthenticatedUserError(authError)) {
     captureApiError(authError, "/api/ucat/score-projection", {
       stage: "auth",
       ...timing.snapshot(),

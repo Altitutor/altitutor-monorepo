@@ -13,22 +13,30 @@ afterEach(() => {
 it.each([
   {
     status: 401,
+    body: { error: "Unauthorized" },
     message: "Unauthorized",
     retryAfter: null,
   },
   {
     status: 503,
+    body: { error: "Account service is temporarily unavailable" },
     message: "Account service is temporarily unavailable",
     retryAfter: "5",
   },
+  {
+    status: 503,
+    body: null,
+    message: "Failed to load score projection",
+    retryAfter: "5",
+  },
 ])(
-  "passes HTTP $status to the query and retains its configured retry",
-  async ({ status, message, retryAfter }) => {
+  "passes HTTP $status with message '$message' to the query and retains its retry",
+  async ({ status, body, message, retryAfter }) => {
     const request = jest.fn().mockResolvedValue({
       ok: false,
       status,
       headers: new Headers(retryAfter ? { "Retry-After": retryAfter } : {}),
-      json: async () => ({ error: message }),
+      json: async () => body,
     });
     globalThis.fetch = request;
 

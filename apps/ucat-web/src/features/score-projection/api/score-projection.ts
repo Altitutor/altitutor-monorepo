@@ -14,9 +14,16 @@ class ScoreProjectionRequestError extends Error {
 export async function getScoreProjection(): Promise<ScoreProjectionResponse> {
   const res = await fetch("/api/ucat/score-projection");
   if (!res.ok) {
-    const err = (await res.json().catch(() => ({}))) as { error?: string };
+    const body: unknown = await res.json().catch(() => null);
+    const message =
+      typeof body === "object" &&
+      body !== null &&
+      "error" in body &&
+      typeof body.error === "string"
+        ? body.error
+        : "Failed to load score projection";
     throw new ScoreProjectionRequestError(
-      err.error ?? "Failed to load score projection",
+      message,
       res.status,
       res.headers.get("Retry-After"),
     );
