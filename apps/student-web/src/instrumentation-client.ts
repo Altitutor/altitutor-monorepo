@@ -8,6 +8,8 @@ import {
 } from "@/lib/privacy/mobile-auth-telemetry";
 import { sanitizeStudentAnalyticsUrl } from "@/shared/lib/analytics/posthog";
 
+import { isTimetableDiagnostic, sanitizeTimetableDiagnostic, timetableDiagnosticsEnabled } from '@/lib/sentry/timetable-diagnostic';
+
 const dsn = process.env.NEXT_PUBLIC_SENTRY_DSN;
 const hostname = typeof window === "undefined" ? undefined : window.location.hostname;
 const collection = resolveSentryCollection({
@@ -66,6 +68,10 @@ Sentry.init({
     if (!collection.errors && event.type !== "feedback") return null;
     const filtered = filterMobileAuthTelemetry(event);
     if (!filtered) return null;
+    if (isTimetableDiagnostic(filtered)) {
+      hint.attachments = [];
+      return timetableDiagnosticsEnabled ? sanitizeTimetableDiagnostic(filtered) : null;
+    }
     if (filtered.request?.url) {
       filtered.request.url = sanitizeStudentAnalyticsUrl(filtered.request.url);
     }
@@ -85,6 +91,7 @@ Sentry.init({
             maskAllText: true,
             maskAllInputs: true,
             blockAllMedia: true,
+            beforeErrorSampling: (event) => !isTimetableDiagnostic(event),
           }),
         ]
       : []),

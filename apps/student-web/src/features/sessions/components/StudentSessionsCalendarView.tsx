@@ -12,12 +12,14 @@ import { studentBtnOutline } from "@/shared/lib/student-visual";
 
 type StudentSessionsCalendarViewProps = {
   interviewsOnly?: boolean;
+  observeTimetable?: boolean;
   linkedSessionId?: string | null;
   onLinkedSessionHandled?: () => void;
 };
 
 export function StudentSessionsCalendarView({
   interviewsOnly = false,
+  observeTimetable = false,
   linkedSessionId = null,
   onLinkedSessionHandled,
 }: StudentSessionsCalendarViewProps = {}) {
@@ -49,6 +51,7 @@ export function StudentSessionsCalendarView({
     format(weekStart, "yyyy-MM-dd"),
     format(weekEnd, "yyyy-MM-dd"),
     timezone,
+    observeTimetable,
   );
 
   const days = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));

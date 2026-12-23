@@ -6,6 +6,7 @@ import { Session } from '@supabase/supabase-js';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSupabaseClient } from '@/shared/lib/supabase/client';
 import { useAuthStore } from '@/shared/lib/supabase/auth';
+import { observeTimetableAuth, timetableDiagnosticsEnabled } from '@/lib/sentry/timetable-diagnostic';
 
 // Create context
 type AuthContextType = {
@@ -33,6 +34,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [session]);
 
   useEffect(() => {
+    // Compare the existing SDK callback's account only within this subscription.
+    // The diagnostic receives the classification and presence, never the account.
+    let observedAccount: string | undefined;
     // Get initial session (already validated by middleware)
     supabase.auth.getSession().then(({ data: { session }, error }) => {
       if (error) {
@@ -53,6 +57,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // Listen for auth changes
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       (_event, session) => {
+        if (timetableDiagnosticsEnabled) {
+          const account = session?.user.id;
+          const sameAccount = account !== undefined && account === observedAccount;
+          observedAccount = account;
+          observeTimetableAuth(Boolean(session), _event === 'TOKEN_REFRESHED' && sameAccount ?
+            'same_session_refresh' : 'boundary');
+        }
         // For SIGNED_OUT events, set user to null immediately
         if (_event === 'SIGNED_OUT') {
           queryClient.removeQueries({ queryKey: ['student'] });
@@ -102,6 +113,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // Cleanup subscription on unmount
     return () => {
       subscription.unsubscribe();
+      if (timetableDiagnosticsEnabled) observeTimetableAuth(undefined, 'boundary');
     };
   }, [supabase.auth, setUser, setLoading, queryClient]);
 
