@@ -110,6 +110,50 @@ subprocesses can close inherited descriptors. Nested seed/type commands verify
 the inherited lock and container identities; do not run a second outer gate
 from inside `run`.
 
+## Isolated SQL-only contracts (macOS Docker Desktop)
+
+Use `scripts/isolated_sql.py` for SQL ordering, locking, and other database
+assertions that can run against an explicit fixture. It is separate from the
+ordinary Supabase runtime: no Auth, Storage, Realtime, REST, Edge, portal,
+versioned reset, or full-profile parity is implied. In particular, the cached
+Postgres image does not contain the service-initialized `auth.jwt()` and
+Realtime tables needed by the full migration chain. Do not silently replace
+those objects with stand-ins and call it a full database pass.
+
+1. Put `run.sh`, the exact fixture/migration SQL, and the contract files in a
+   dedicated directory outside the checkout. Include only explicit disposable
+   inputs; do not copy environment files, credentials, remote data, or prior
+   runtime files. Record the checkout and fixture versions alongside the run.
+2. Run `python3 scripts/isolated_sql.py /absolute/path/to/contract-directory`.
+   `run.sh` executes as the container's `postgres` user, from the copied
+   directory. Run `psql -Xw -v ON_ERROR_STOP=1` there (or open multiple `psql`
+   processes for a race); `PGHOST`, `PGUSER`, and `PGDATABASE` already select
+   its private PostgreSQL Unix socket. The script must return nonzero for a
+   failed assertion, including failed TAP assertions if it runs pgTAP.
+3. Check the contract result and the exact container-removal result separately.
+   The runner logs the copied bundle's SHA-256, cached image ID and container
+   ID. If interrupted without a verified removal, use those exact identifiers
+   and the run's `com.altitutor.isolated-sql` label to prove ownership before
+   any recovery. Do not stop another SQL run, the ordinary shared stack, or
+   any retained Supabase project.
+
+The trusted host launcher runs each Docker CLI call under a macOS network-deny
+policy with one exception: the user-owned Docker Desktop Unix socket. It ignores
+ambient Docker context and client settings and does not run external fixture
+code on the host. The exact cached Supabase Postgres 15 image must already be
+present; the runner never pulls. The container starts on Docker's built-in
+`none` network and has no published ports, mounts, host socket, or Docker
+logging driver. It runs PostgreSQL without TCP listeners. The fixture and its
+subprocesses stay inside that namespace; the Docker socket is not a permission
+boundary for software on the host. This relies on a trusted local Docker
+Desktop Engine and does not limit unrelated containers or daemon traffic.
+
+`python3 scripts/isolated_sql.test.py` exercises the route on macOS Docker
+Desktop. It checks denial against controlled local TCP and Unix listeners,
+uses independent SQL connections against a repository migration, and reads
+back cleanup directly from the Engine. This is a targeted live check, not
+part of the ordinary local profile or hosted integration gates.
+
 ## Explicit runtime and recovery
 
 An optional manifest supports an explicitly targeted foreground runtime:
