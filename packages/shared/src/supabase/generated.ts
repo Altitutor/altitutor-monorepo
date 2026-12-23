@@ -26556,6 +26556,122 @@ export type Database = {
           },
         ]
       }
+      ucat_live_presence_incarnations: {
+        Row: {
+          actor_role: string
+          actor_user_id: string
+          revision: number
+          session_id: string
+          state: string
+        }
+        Insert: {
+          actor_role: string
+          actor_user_id: string
+          revision: number
+          session_id: string
+          state: string
+        }
+        Update: {
+          actor_role?: string
+          actor_user_id?: string
+          revision?: number
+          session_id?: string
+          state?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ucat_live_presence_incarnations_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "sessions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_presence_incarnations_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vadmin_reconciliation_unlogged_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_presence_incarnations_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_operational_session_base"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_presence_incarnations_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_operational_session_detail"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_presence_incarnations_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_operational_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_presence_incarnations_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_session_base"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_presence_incarnations_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_session_detail"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_presence_incarnations_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_presence_incarnations_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_presence_incarnations_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_operational_session_detail"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_presence_incarnations_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_operational_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_presence_incarnations_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_session_detail"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_presence_incarnations_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_sessions"
+            referencedColumns: ["session_id"]
+          },
+        ]
+      }
       ucat_live_session_attachments: {
         Row: {
           id: string
@@ -58620,6 +58736,16 @@ export type Database = {
           p_session_id: string
         }
         Returns: undefined
+      }
+      ucat_live_presence_command: {
+        Args: {
+          p_action: string
+          p_actor_role: string
+          p_actor_user_id: string
+          p_revision?: number
+          p_session_id: string
+        }
+        Returns: Json
       }
       ucat_live_question_review_payload: {
         Args: { p_block_id: string; p_session_id: string; p_student_id: string }
