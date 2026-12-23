@@ -13,11 +13,25 @@ REVOKE ALL ON public.vinternal_student_billing_customers, public.vinternal_strip
 -- The blanket hosted-role emulation above runs after migrations during a local
 -- reset. Re-apply intentional relation-level denials that production receives
 -- from its later migration ordering.
-REVOKE ALL ON TABLE public.public_link_revocations,
-  public.ucat_online_cast_configuration, public.ucat_online_cast_state, public.ucat_online_cast_lesson_media
+REVOKE ALL ON TABLE public.public_link_revocations
   FROM PUBLIC, anon, authenticated, service_role;
-REVOKE ALL ON FUNCTION public.ucat_online_cast_enabled()
-  FROM PUBLIC, anon, authenticated, service_role;
+
+DO $online_cast_grants$
+BEGIN
+  IF pg_catalog.to_regclass('public.ucat_online_cast_configuration') IS NOT NULL THEN
+    REVOKE ALL ON TABLE public.ucat_online_cast_configuration FROM PUBLIC, anon, authenticated, service_role;
+  END IF;
+  IF pg_catalog.to_regclass('public.ucat_online_cast_state') IS NOT NULL THEN
+    REVOKE ALL ON TABLE public.ucat_online_cast_state FROM PUBLIC, anon, authenticated, service_role;
+  END IF;
+  IF pg_catalog.to_regclass('public.ucat_online_cast_lesson_media') IS NOT NULL THEN
+    REVOKE ALL ON TABLE public.ucat_online_cast_lesson_media FROM PUBLIC, anon, authenticated, service_role;
+  END IF;
+  IF pg_catalog.to_regprocedure('public.ucat_online_cast_enabled()') IS NOT NULL THEN
+    REVOKE ALL ON FUNCTION public.ucat_online_cast_enabled() FROM PUBLIC, anon, authenticated, service_role;
+  END IF;
+END
+$online_cast_grants$;
 
 DO $presence_incarnation_grants$
 BEGIN
