@@ -170,7 +170,7 @@ export function SessionsCalendarView({ expandToSessions = true, focusedStudentId
         className="relative min-h-0 min-w-0 flex-1 overflow-auto"
       >
         <div
-          className="grid gap-0 min-h-full relative bg-background"
+          className="grid content-start gap-0 min-h-full relative bg-background"
           style={{ gridTemplateColumns: compact
             ? `60px repeat(${days.length}, minmax(105px, 1fr))`
             : `minmax(80px, 100px) repeat(${days.length}, minmax(150px, 1fr))` }}
