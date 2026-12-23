@@ -33,6 +33,14 @@ BEGIN
 END
 $online_cast_grants$;
 
+DO $authored_image_link_grants$
+BEGIN
+  IF pg_catalog.to_regclass('public.ucat_live_authored_image_links') IS NOT NULL THEN
+    REVOKE ALL ON TABLE public.ucat_live_authored_image_links FROM PUBLIC, anon, authenticated, service_role;
+  END IF;
+END
+$authored_image_link_grants$;
+
 DO $presence_incarnation_grants$
 BEGIN
   IF pg_catalog.to_regclass('public.ucat_live_presence_incarnations') IS NOT NULL THEN

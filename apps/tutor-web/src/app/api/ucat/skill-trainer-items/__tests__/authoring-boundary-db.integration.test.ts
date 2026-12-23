@@ -1,5 +1,6 @@
 /** @jest-environment node */
 import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import { createClient as createSupabaseClient } from '@supabase/supabase-js'
 import { NextRequest } from 'next/server'
@@ -28,10 +29,10 @@ const enabled = process.env.IMAGE_AUTHORING_DB_INTEGRATION === '1'
     if (login.error) throw login.error
     expect(login.data.user.id).toBe(tutor)
     jest.mocked(createClient).mockResolvedValue(user as unknown as Awaited<ReturnType<typeof createClient>>)
-    const lessonDraft = 'a5980000-0000-4000-8000-000000000194'
-    const trainerDraft = 'a5980000-0000-4000-8000-000000000195'
+    const lessonDraft = randomUUID()
+    const trainerDraft = randomUUID()
     const upload = async (kind: 'lesson' | 'trainer', draft: string) => {
-      const { data, error } = await service.rpc('ucat_register_live_image_upload', { p_staff_id: tutor, p_draft_id: draft, p_source_kind: kind, p_file: { filename: `${kind}.png`, mimetype: 'image/png', size_bytes: 100, storage_provider: 'supabase', bucket: 'ucat-images', storage_path: `temp/${kind}-api-integration.png`, created_by: tutor } })
+      const { data, error } = await service.rpc('ucat_register_live_image_upload', { p_staff_id: tutor, p_draft_id: draft, p_source_kind: kind, p_file: { filename: `${kind}.png`, mimetype: 'image/png', size_bytes: 100, storage_provider: 'supabase', bucket: 'ucat-images', storage_path: `temp/${kind}-${draft}-api-integration.png`, created_by: tutor } })
       if (error) throw error
       return data
     }
@@ -42,9 +43,12 @@ const enabled = process.env.IMAGE_AUTHORING_DB_INTEGRATION === '1'
     const lessonBody = { blocks: [{ block_type: 'text', index: 0, live_image_draft_id: lessonDraft, content: { body: doc(lessonImage) } }] }
     const lesson = await saveLesson(new NextRequest('http://localhost/api/ucat/learning-modules/lesson/blocks', { method: 'POST', body: JSON.stringify(lessonBody) }), { params: Promise.resolve({ id: lessonId }) })
     expect(lesson.status).toBe(200)
-    const { data: links, error: linkError } = await service.from('ucat_live_authored_image_links').select('source_id,file_id').eq('source_kind', 'lesson').eq('file_id', lessonImage)
-    if (linkError) throw linkError
-    expect(links).toHaveLength(1)
+    const { data: blocks, error: blockError } = await user.from('vtutor_ucat_learning_module_blocks').select('id,content').eq('learning_module_id', lessonId)
+    if (blockError) throw blockError
+    expect(blocks).toHaveLength(1)
+    expect(blocks![0].content).toEqual({ body: doc(lessonImage) })
+    const directLinks = await service.from('ucat_live_authored_image_links').select('source_id')
+    expect(directLinks.error).not.toBeNull()
     const trainer = await saveTrainer(new NextRequest('http://localhost/api/ucat/skill-trainer-items', { method: 'POST', body: JSON.stringify({ skillTrainerId: 'a1000001-0000-4000-8000-000000000002', content: { passage: doc(trainerImage), concept: 'clinical' }, liveImageDraftId: trainerDraft }) }))
     expect(trainer.status).toBe(200)
     const { id } = await trainer.json() as { id: string }
@@ -52,10 +56,7 @@ const enabled = process.env.IMAGE_AUTHORING_DB_INTEGRATION === '1'
     if (itemError) throw itemError
     expect(item.created_by).toBe(tutor)
     expect(item.content).toEqual({ passage: doc(trainerImage), concept: 'clinical' })
-    const { data: trainerLinks, error: trainerLinkError } = await service.from('ucat_live_authored_image_links').select('file_id').eq('source_kind', 'trainer').eq('source_id', id)
-    if (trainerLinkError) throw trainerLinkError
-    expect(trainerLinks).toEqual([{ file_id: trainerImage }])
-    const directLesson = await user.from('ucat_learning_module_blocks').update({ content: { body: 'unauthorized' } }).eq('id', links[0].source_id).select('id')
+    const directLesson = await user.from('ucat_learning_module_blocks').update({ content: { body: 'unauthorized' } }).eq('id', blocks![0].id!).select('id')
     expect(directLesson.data ?? []).toEqual([])
     const directTrainer = await user.from('ucat_skill_trainer_items').update({ content: { concept: 'unauthorized' } }).eq('id', id).select('id')
     expect(directTrainer.data ?? []).toEqual([])

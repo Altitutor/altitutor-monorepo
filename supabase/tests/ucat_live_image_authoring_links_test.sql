@@ -1,5 +1,8 @@
 BEGIN;
 SELECT no_plan();
+SELECT ok(NOT has_table_privilege('anon','public.ucat_live_authored_image_links','SELECT,INSERT,UPDATE,DELETE'),'DEV-598: anonymous callers cannot access verified image links');
+SELECT ok(NOT has_table_privilege('authenticated','public.ucat_live_authored_image_links','SELECT,INSERT,UPDATE,DELETE'),'DEV-598: authenticated callers cannot access verified image links');
+SELECT ok(NOT has_table_privilege('service_role','public.ucat_live_authored_image_links','SELECT,INSERT,UPDATE,DELETE'),'DEV-598: service-role callers cannot access verified image links directly');
 INSERT INTO public.staff_subjects(staff_id,subject_id) SELECT '00000000-0000-0000-0000-000000000010',id FROM public.subjects WHERE name='UCAT' ON CONFLICT DO NOTHING;
 SELECT set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000010","role":"authenticated"}',true);
 CREATE TEMP TABLE image_authoring_fixture AS SELECT
