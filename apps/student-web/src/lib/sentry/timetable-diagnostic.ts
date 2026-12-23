@@ -107,7 +107,8 @@ export function createTimetableDiagnostic() {
     const deadline = startedAt + lifetimeMs;
     const startingAuth = auth;
     expiry = setTimeout(clear, lifetimeMs);
-    return (status: number, error: object) => {
+    return (status: number, error: unknown) => {
+      if (typeof error !== 'object' || error === null) return;
       if (attempt !== read || startingAuth.epoch !== auth.epoch || performance.now() >= deadline || !failedStatus(status)) return;
       const refresh = auth.refreshedAt;
       failures.set(error, { epoch: startingAuth.epoch, deadline, evidence: {

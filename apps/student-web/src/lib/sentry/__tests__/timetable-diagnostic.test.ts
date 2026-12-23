@@ -1,11 +1,17 @@
 import { randomUUID } from 'node:crypto';
+import type { Database } from '@altitutor/shared';
+import { createClient } from '@supabase/supabase-js';
 import { QueryClient } from '@tanstack/react-query';
+import { studentSessionsApi } from '@/shared/api/sessions';
+import { getSupabaseClient } from '@/shared/lib/supabase/client';
 import {
   createTimetableDiagnostic,
   observeTimetableAuth,
   sendTimetableDiagnostic,
   setTimetableDiagnosticSink,
 } from '../timetable-diagnostic';
+
+jest.mock('@/shared/lib/supabase/client', () => ({ getSupabaseClient: jest.fn() }));
 
 const queryKey = ['student', 'sessions', 'synthetic-week'];
 const syntheticFailure = new Error('synthetic error excluded from evidence');
@@ -132,4 +138,33 @@ it('does not donate a canceled warm-cache failure to its successful replacement'
   expect(capture).not.toHaveBeenCalled();
   detach();
   client.clear();
+});
+
+it.each(['synthetic failure', 42, true])('preserves a scalar JSON rejection (%p) at the sessions API seam', async scalar => {
+  const fetch = jest.fn().mockResolvedValue({
+    ok: false, status: 400, statusText: 'Bad Request', text: async () => JSON.stringify(scalar),
+  });
+  jest.mocked(getSupabaseClient).mockReturnValue(createClient<Database>(
+    'http://127.0.0.1:54321', 'synthetic-key', {
+      auth: {
+        storageKey: `timetable-scalar-${typeof scalar}`,
+        autoRefreshToken: false,
+        persistSession: false,
+        detectSessionInUrl: false,
+      },
+      global: { fetch },
+    },
+  ));
+  const diagnostic = createTimetableDiagnostic();
+  const detach = diagnostic.attach();
+  try {
+    const request = studentSessionsApi.list('2026-12-21', '2026-12-27', undefined, diagnostic.begin());
+    await expect(request).rejects.toBe(scalar);
+    diagnostic.rendered(await request.catch(error => error));
+    expect(capture).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  } finally {
+    detach();
+    jest.mocked(getSupabaseClient).mockReset();
+  }
 });

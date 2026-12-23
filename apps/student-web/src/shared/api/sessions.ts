@@ -151,7 +151,7 @@ export const studentSessionsApi = {
    * Uses vstudent_operational_session_base which includes staff as JSON
    */
   list: async (
-    rangeStart: string, rangeEnd: string, timezone?: string, observeFailure?: (status: number, error: object) => void,
+    rangeStart: string, rangeEnd: string, timezone?: string, observeFailure?: (status: number, error: unknown) => void,
   ): Promise<StudentSessionWithStaff[]> => {
     const supabase = getSupabaseClient();
 
