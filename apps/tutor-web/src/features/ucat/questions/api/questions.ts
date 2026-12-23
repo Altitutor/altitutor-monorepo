@@ -1,4 +1,5 @@
 import { getSupabaseClient } from "@/shared/lib/supabase/client";
+import { reportStemPickerTimeout } from "@/lib/sentry/stem-picker-evidence";
 import type { Database, Json } from "@altitutor/shared";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type {
@@ -627,19 +628,26 @@ export const ucatQuestionsApi = {
   ): Promise<UcatStemPickerCatalogRow[]> {
     const supabase = getSupabaseClient() as SupabaseClient<Database>;
     const publishedOnly = options?.publishedOnly ?? false;
+    const pageSize = 500;
     const rows: UcatStemPickerCatalogRow[] = [];
     let cursor: string | null = null;
 
     do {
+      const started = performance.now();
       const response = await supabase.rpc(
         "tutor_ucat_list_stem_picker_catalog",
         {
-          p_limit: 500,
+          p_limit: pageSize,
           p_published_only: publishedOnly,
           ...(cursor ? { p_after_id: cursor } : {}),
         },
       );
-      if (response.error) throw response.error;
+      if (response.error) {
+        if (response.status === 500 && response.error.code === "57014") {
+          reportStemPickerTimeout(cursor ? "continuation" : "first", publishedOnly, pageSize, started);
+        }
+        throw response.error;
+      }
 
       const rpcData: Json = response.data;
       const payload: Record<string, unknown> =
