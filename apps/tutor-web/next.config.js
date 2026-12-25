@@ -3,6 +3,9 @@ const path = require("path");
 const { withSentryConfig } = require("@sentry/nextjs/config");
 const { getLocalDevOrigins } = require("../../scripts/next-dev-origins.cjs");
 
+const deploymentEnvironment =
+  process.env.VERCEL_TARGET_ENV || process.env.VERCEL_ENV || "local";
+
 const isSentrySourceMapUploadConfigured = Boolean(
   process.env.SENTRY_AUTH_TOKEN &&
     process.env.SENTRY_ORG &&
@@ -43,13 +46,17 @@ const nextConfig = {
     ],
   },
   env: {
-    NEXT_PUBLIC_SENTRY_DEPLOYMENT_ENVIRONMENT:
-      process.env.VERCEL_TARGET_ENV || process.env.VERCEL_ENV || "local",
+    NEXT_PUBLIC_SENTRY_DEPLOYMENT_ENVIRONMENT: deploymentEnvironment,
   },
   typescript: {
     ignoreBuildErrors:
       process.env.ALTITUTOR_CI_BUILD === "true" ||
       process.env.ALTITUTOR_TYPECHECK_VERIFIED === "true",
+  },
+  experimental: {
+    // Release each Webpack compiler's memory before starting the next one on Preview.
+    webpackBuildWorker: deploymentEnvironment === "preview" ? true : undefined,
+    webpackMemoryOptimizations: deploymentEnvironment === "preview",
   },
   reactStrictMode: true,
   distDir: process.env.NEXT_DIST_DIR || ".next",

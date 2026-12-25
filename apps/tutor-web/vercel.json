@@ -1,6 +1,6 @@
 {
   "installCommand": "cd ../.. && pnpm install --frozen-lockfile",
-  "buildCommand": "cd ../.. && pnpm exec turbo run build --filter=tutor-web^... && pnpm --filter=tutor-web run build",
+  "buildCommand": "cd ../.. && pnpm exec turbo run build --filter=tutor-web^... && if [ \"$VERCEL_ENV\" = preview ]; then pnpm --filter=tutor-web run build:preview; else pnpm --filter=tutor-web run build; fi",
   "devCommand": "cd ../.. && pnpm turbo run dev --filter=tutor-web",
   "git": {
     "deploymentEnabled": false
