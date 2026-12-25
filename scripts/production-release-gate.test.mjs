@@ -114,19 +114,22 @@ test("Vercel caches workspace dependencies through Turbo and builds each Next.js
     const config = JSON.parse(await readFile(new URL(`../apps/${app}/vercel.json`, import.meta.url), "utf8"));
     const dependencies = `cd ../.. && pnpm exec turbo run build --filter=${app}^...`;
     const build = `pnpm --filter=${app} run build`;
-    const appBuild = app === "admin-web"
+    const appBuild = ["admin-web", "tutor-web"].includes(app)
       ? `if [ "$VERCEL_ENV" = preview ]; then ${build}:preview; else ${build}; fi`
       : build;
     assert.equal(config.buildCommand, `${dependencies} && ${appBuild}`, app);
   }
 });
 
-test("AdminWeb preview builds require standalone typechecking before compilation", async () => {
-  const manifest = JSON.parse(await readFile(new URL("../apps/admin-web/package.json", import.meta.url), "utf8"));
-  assert.equal(
-    manifest.scripts["build:preview"],
-    "pnpm run typecheck && ALTITUTOR_TYPECHECK_VERIFIED=true pnpm run build",
-  );
+test("Admin and Tutor previews require standalone typechecking before compilation", async () => {
+  for (const app of ["admin-web", "tutor-web"]) {
+    const manifest = JSON.parse(await readFile(new URL(`../apps/${app}/package.json`, import.meta.url), "utf8"));
+    assert.equal(
+      manifest.scripts["build:preview"],
+      "pnpm run typecheck && ALTITUTOR_TYPECHECK_VERIFIED=true pnpm run build",
+      app,
+    );
+  }
 });
 
 test("every main push runs the migration gate before Vercel production deploys", async () => {
