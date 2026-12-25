@@ -1,15 +1,20 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { LogAbsenceDialog } from '../LogAbsenceDialog';
 
 const mockMutate = jest.fn();
 const mockStudent = { id: 'student-1', first_name: 'Alex', last_name: 'Student' };
-const mockSession = { id: 'session-1', sessionsStudentsId: 'assignment-1', assignmentUpdatedAt: '2026-12-01T12:00:00Z' };
+const mockSession = {
+  id: 'session-1', sessionsStudentsId: 'assignment-1', assignmentUpdatedAt: '2026-12-01T12:00:00Z',
+  type: 'CLASS', billing_type: 'CLASS', long_name: 'Current class',
+};
 const mockHomework = { id: 'homework-1', type: 'HOMEWORK_HELP', long_name: 'Homework Help' };
+const mockOtherClass = { id: 'session-2', type: 'CLASS', long_name: 'Other class' };
 const mockSavedSession = {
   ...mockSession, originalBillingTreatment: 'charge', plannedAbsence: true, replacement: mockHomework,
 };
 let mockExisting = false;
+let mockSelfLinked = false;
 
 jest.mock('../../../hooks/useAbsences', () => ({
   useStudentFutureSessions: () => ({ data: mockExisting ? [] : [mockSession], isLoading: false }),
@@ -19,12 +24,31 @@ jest.mock('../../../hooks/useSessionsQuery', () => ({
   useSessionsWithDetails: () => ({ data: { sessionStudents: {} }, isSuccess: true }),
 }));
 jest.mock('../../../hooks/useAbsenceInitialData', () => ({
-  useMissingStudentSession: () => ({ data: mockExisting ? mockSavedSession : null }),
+  useMissingStudentSession: () => ({
+    data: mockExisting ? {
+      ...mockSavedSession,
+      replacement: mockSelfLinked ? mockSession : mockHomework,
+      replacementAssignmentId: mockSelfLinked ? mockSession.sessionsStudentsId : 'homework-assignment',
+    } : null,
+  }),
   useInitialStudentForAbsence: () => ({ data: mockStudent }),
 }));
 jest.mock('../../../hooks/useIndependentAbsenceData', () => ({
-  useAbsenceFinancialEvidence: () => ({ data: { 'assignment-1': {} }, isSuccess: true }),
-  useAbsenceReplacementOptions: () => ({ sessions: [mockHomework], loading: false, error: null }),
+  useAbsenceFinancialEvidence: () => ({
+    data: {
+      'assignment-1': {
+        treatment: 'credit',
+        invoice: { id: 'invoice-1', stripe_invoice_number: 'INV-001', status: 'paid', currency: 'AUD' },
+        line: { amount_cents: 7000 },
+        credit: { amount_cents: 7000 },
+      },
+      'homework-assignment': { treatment: undefined },
+    },
+    isSuccess: true,
+  }),
+  useAbsenceReplacementOptions: () => ({
+    sessions: [mockSession, mockHomework, mockOtherClass], loading: false, error: null,
+  }),
 }));
 jest.mock('@/features/students/hooks', () => ({
   useStudentsSearchForAbsence: () => ({ data: { students: [mockStudent] } }),
@@ -45,12 +69,21 @@ jest.mock('@/shared/components/EntityActionChip', () => ({
 }));
 jest.mock('../../SessionsCard', () => ({ SessionsCard: ({ title }: { title: string }) => <span>{title}</span> }));
 jest.mock('../../SessionSelect', () => ({
-  SessionSelect: ({ onValueChange }: { onValueChange(value: typeof mockHomework): void }) => (
-    <button type="button" onClick={() => onValueChange(mockHomework)}>Choose Homework Help</button>
+  SessionSelect: ({ items, value, onValueChange }: {
+    items: (typeof mockHomework)[];
+    value: typeof mockHomework | null;
+    onValueChange(value: typeof mockHomework): void;
+  }) => (
+    <div>
+      {value && <span>Selected replacement: {value.long_name}</span>}
+      {items.map((item) => (
+        <button key={item.id} type="button" onClick={() => onValueChange(item)}>Choose {item.long_name}</button>
+      ))}
+    </div>
   ),
 }));
-jest.mock('../../AbsenceInvoiceEffect', () => ({ AbsenceInvoiceEffect: () => <p>Recorded outcome</p> }));
-jest.mock('../AbsenceReview', () => ({ AbsenceReview: () => <p>Calendar and invoice review</p> }));
+jest.mock('@tanstack/react-query', () => ({ useQuery: () => ({}) }));
+jest.mock('../../SessionsCalendarView', () => ({ SessionsCalendarView: () => null }));
 jest.mock('../AbsenceMessageScreen', () => ({
   AbsenceMessageScreen: ({ billingWarning }: { billingWarning?: string }) => <p>{billingWarning ?? 'Absence saved'}</p>,
 }));
@@ -73,12 +106,64 @@ function pickHomeworkAndReview() {
   const billing = screen.getAllByRole('combobox')[1];
   fireEvent.change(billing, { target: { value: 'charge' } });
   fireEvent.click(screen.getByRole('button', { name: 'Next' }));
-  expect(screen.getByText('Calendar and invoice review')).toBeInTheDocument();
+  expect(screen.getByRole('region', { name: 'Expected session and invoice effects' })).toBeInTheDocument();
 }
 
 beforeEach(() => {
   mockExisting = false;
+  mockSelfLinked = false;
   mockMutate.mockReset().mockResolvedValue({ success: true });
+});
+
+it.each([
+  { link: 'historical self-link', selfLinked: true, hasPrevious: false },
+  { link: 'distinct previous assignment', selfLinked: false, hasPrevious: true },
+])('shows the original charge once when correcting a $link', async ({
+  selfLinked, hasPrevious,
+}) => {
+  mockExisting = true;
+  mockSelfLinked = selfLinked;
+  open();
+  fireEvent.click(screen.getByRole('button', { name: 'Choose Other class' }));
+  fireEvent.change(screen.getByLabelText('Reason for change or override'), { target: { value: 'Book a different class' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+  const review = within(screen.getByRole('region', { name: 'Expected session and invoice effects' }));
+  const reviewInvoices = review.queryAllByText('INV-001').length;
+  const reviewPrevious = review.queryAllByText('Previous replacement').length;
+
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+  const recorded = within(await screen.findByRole('region', { name: 'Recorded invoice effects' }));
+  expect({
+    reviewInvoices,
+    reviewPrevious,
+    recordedCredits: recorded.queryAllByText('View credit note').length,
+    recordedAmounts: recorded.queryAllByText('$70.00').length,
+    recordedPrevious: recorded.queryAllByText(/^Previous replacement · /).length,
+  }).toEqual({
+    reviewInvoices: 1,
+    reviewPrevious: Number(hasPrevious),
+    recordedCredits: 1,
+    recordedAmounts: 1,
+    recordedPrevious: Number(hasPrevious),
+  });
+});
+
+it('keeps a historical same-session replacement out of the picker and requires a new choice', async () => {
+  mockExisting = true;
+  mockSelfLinked = true;
+  open();
+  expect(screen.queryByRole('button', { name: 'Choose Current class' })).not.toBeInTheDocument();
+  expect(screen.queryByText('Selected replacement: Current class')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled();
+  expect(mockMutate).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Choose Other class' }));
+  fireEvent.change(screen.getByLabelText('Reason for change or override'), { target: { value: 'Choose a valid class' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+  await waitFor(() => expect(mockMutate).toHaveBeenCalledWith(expect.objectContaining({
+    operations: [expect.objectContaining({ mode: 'edit', target_session_id: 'session-2', billing_treatment: 'credit' })],
+  })));
 });
 
 it('requires review and sends a Homework Help replacement independently of the original charge', async () => {

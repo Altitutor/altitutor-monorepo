@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(25);
+SELECT plan(30);
 
 CREATE TEMP TABLE absence_case AS
 SELECT assignment.id, assignment.student_id
@@ -156,6 +156,19 @@ SELECT jsonb_build_array(jsonb_build_object(
 FROM billed_absence_case;
 
 SELECT is((public.save_student_absence_decisions(
+  (SELECT jsonb_set(book_first, '{0,target_session_id}', to_jsonb(original_session))
+   FROM billed_absence_requests CROSS JOIN billed_absence_case),
+  '00000000-0000-0000-0000-000000000001', 'admin_discretion'
+)->>'error'), 'Choose a different replacement session', 'a new same-session reschedule is rejected');
+
+SELECT is((public.log_student_absences_with_billing(
+  (SELECT jsonb_build_array(((book_first->0) - 'mode' - 'billing_treatment') ||
+      jsonb_build_object('action', 'reschedule', 'target_session_id', original_session))
+   FROM billed_absence_requests CROSS JOIN billed_absence_case),
+  '00000000-0000-0000-0000-000000000001', 'admin_discretion'
+)->>'success')::boolean, false, 'the legacy Admin billing command also rejects the same session');
+
+SELECT is((public.save_student_absence_decisions(
   (SELECT book_first FROM billed_absence_requests), '00000000-0000-0000-0000-000000000001', 'admin_discretion'
 )->>'success')::boolean, true, 'the first regular replacement can be booked');
 
@@ -265,6 +278,40 @@ SELECT ok((SELECT status = 'pending' AND attempt_count = 0 AND depends_on_adjust
   FROM public.session_billing_adjustments
   WHERE sessions_students_id = (SELECT original_assignment FROM billed_absence_case) AND kind = 'credit_note'
 ), 'the already recorded credit reopens without resetting an old dependency or duplicating the obligation');
+
+-- A retained self-link from historical data must not take the idempotent retry path.
+UPDATE public.sessions_students
+SET rescheduled_sessions_students_id = id, is_rescheduled = true,
+  is_credited = false, credited_at = NULL, credited_by = NULL
+WHERE id = (SELECT original_assignment FROM billed_absence_case);
+
+CREATE TEMP VIEW same_session_state AS
+SELECT
+  (SELECT jsonb_agg(to_jsonb(ss) ORDER BY ss.id) FROM public.sessions_students ss
+   WHERE ss.student_id = fixture.student_id
+     AND ss.session_id IN (fixture.original_session, fixture.first_replacement, fixture.latest_replacement)) AS assignments,
+  (SELECT jsonb_agg(to_jsonb(adjustment) ORDER BY adjustment.id)
+   FROM public.session_billing_adjustments adjustment
+   JOIN public.sessions_students ss ON ss.id = adjustment.sessions_students_id
+   WHERE ss.student_id = fixture.student_id
+     AND ss.session_id IN (fixture.original_session, fixture.first_replacement, fixture.latest_replacement)) AS adjustments,
+  (SELECT count(*) FROM public.domain_events event WHERE event.subject_id = fixture.original_session) AS event_count
+FROM billed_absence_case fixture;
+
+CREATE TEMP TABLE same_session_before AS SELECT * FROM same_session_state;
+CREATE TEMP TABLE same_session_reply AS
+SELECT public.save_student_absence_decisions(
+  jsonb_set(detach, '{0,target_session_id}', to_jsonb(original_session)),
+  '00000000-0000-0000-0000-000000000001', 'admin_discretion'
+) AS result
+FROM billed_absence_requests CROSS JOIN billed_absence_case;
+
+SELECT is((SELECT result->>'error' FROM same_session_reply),
+  'Choose a different replacement session', 'a historical self-link cannot be resubmitted as a retry');
+SELECT ok((SELECT NOT (result ? 'billing_adjustment_ids') FROM same_session_reply),
+  'a rejected reschedule cannot dispatch pending billing adjustments');
+SELECT results_eq('SELECT * FROM same_session_state', 'SELECT * FROM same_session_before',
+  'rejection preserves assignments, billing adjustments and event count');
 
 SELECT * FROM finish();
 ROLLBACK;

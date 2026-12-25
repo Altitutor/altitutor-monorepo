@@ -19,7 +19,7 @@ export type AbsenceDraft = {
 
 export const draftForSession = (session: StudentSession): AbsenceDraft => ({
   replacement: session.plannedAbsence && !session.replacement ? 'none' : 'book',
-  target: session.replacement ?? null,
+  target: session.replacement?.id === session.id ? null : session.replacement ?? null,
   treatment: session.plannedAbsence ? session.originalBillingTreatment ?? '' : '',
   reason: '',
 });
