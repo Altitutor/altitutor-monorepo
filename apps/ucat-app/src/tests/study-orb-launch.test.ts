@@ -11,7 +11,10 @@ function renderStudyOrb(initialDetails?: string, unfinishedAttempt = false, plat
   let hookIndex = 0;
   let details = initialDetails;
   const requests: ReturnType<typeof Promise.withResolvers<{ id: string }>>[] = [];
-  const replacements: unknown[] = [];
+  const replacements: { params: { details: string } }[] = [];
+  let appliedReplacements = 0;
+  let replacementFailure: Error | undefined;
+  const expansionRequests: string[] = [];
   const destinations: unknown[] = [];
   const prompts: { text: string; onPress: () => void }[][] = [];
   let active = unfinishedAttempt
@@ -47,13 +50,16 @@ function renderStudyOrb(initialDetails?: string, unfinishedAttempt = false, plat
       }),
       useRouter: () => ({
         replace: (href: { params: { details: string } }) => {
+          if (replacementFailure) {
+            const error = replacementFailure;
+            replacementFailure = undefined;
+            throw error;
+          }
           replacements.push(href);
-          details = href.params.details;
-          slots.length = 0;
         },
       }),
     },
-    "expo-router/stack": { Stack: { Screen: "StackScreen" } },
+    "expo-router/stack": { Stack: { Screen: "StackScreen", Toolbar: { Button: "ToolbarButton" } } },
     "@/components/ui": { Action: "Action", Failure: "Failure", useColors: () => ({}) },
     "@/features/study-plan/components/study-orb": {
       useStudyCompanion: () => ({
@@ -64,9 +70,14 @@ function renderStudyOrb(initialDetails?: string, unfinishedAttempt = false, plat
     "@/features/study-plan/components/study-calendar": {},
     "@/features/study-plan/components/study-goal": {},
     "@/features/settings/open-web-settings": {},
-    "@/lib/haptics": {},
+    "@/lib/haptics": { withHaptic: (press: unknown) => press },
     "@/features/navigation/sheet-diagnostics-client": {
-      sheetDiagnostics: { requestFullHeight: (_route: string, update: () => void) => update() },
+      sheetDiagnostics: {
+        requestFullHeight: (route: string, update: () => void) => {
+          expansionRequests.push(route);
+          update();
+        },
+      },
     },
     "@/features/navigation/use-open-screen": {
       useOpenScreen: () => (href: unknown) => destinations.push(href),
@@ -122,7 +133,18 @@ function renderStudyOrb(initialDetails?: string, unfinishedAttempt = false, plat
   const button = (title: string) =>
     find(render(), (element) => element.type === "Action" && element.props.title === title);
   const failure = () => find(render(), (element) => element.type === "Failure");
-  return { button, failure, requests, replacements, destinations, prompts };
+  const applyReplacement = () => {
+    // Expo Router drains its queue after replace() has returned.
+    const replacement = replacements[appliedReplacements++];
+    assert.ok(replacement);
+    details = replacement.params.details;
+    slots.length = 0;
+  };
+  return {
+    button, failure, requests, replacements, destinations, prompts, expansionRequests,
+    applyReplacement,
+    rejectNextReplacement: (error: Error) => { replacementFailure = error; },
+  };
 }
 
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -137,6 +159,7 @@ test("a pending Study launch blocks replacement and reentry, then failure permit
   await settle();
 
   assert.equal(screen.replacements.length, 0);
+  assert.deepEqual(screen.expansionRequests, []);
   assert.equal(screen.requests.length, 1);
   assert.equal(screen.button("Opening…")?.props.disabled, true);
   assert.equal(screen.button("View study plan")?.props.disabled, true);
@@ -149,6 +172,7 @@ test("a pending Study launch blocks replacement and reentry, then failure permit
   assert.equal(screen.button("View study plan")?.props.disabled, false);
   (screen.button("View study plan")?.props.onPress as () => void)();
   assert.equal(screen.replacements.length, 1);
+  screen.applyReplacement();
   assert.equal(screen.button("View study plan"), undefined);
   (screen.button("Start activity")?.props.onPress as () => void)();
   await settle();
@@ -158,6 +182,64 @@ test("a pending Study launch blocks replacement and reentry, then failure permit
   assert.deepEqual(screen.destinations, [
     { pathname: "/exam-start", params: { id: "synthetic-attempt", kind: "practice", taskId: undefined } },
   ]);
+});
+
+test("a queued Study replacement blocks launch until the new sheet mounts", async () => {
+  const screen = renderStudyOrb();
+  const start = screen.button("Start activity")?.props.onPress as () => void;
+  const expand = screen.button("View study plan")?.props.onPress as () => void;
+  expand();
+  start();
+  expand();
+  await settle();
+
+  assert.equal(screen.requests.length, 0);
+  assert.equal(screen.replacements.length, 1);
+  assert.deepEqual(screen.expansionRequests, ["study-orb"]);
+  assert.equal(screen.button("Start activity")?.props.disabled, true);
+  assert.equal(screen.button("View study plan")?.props.disabled, true);
+
+  screen.applyReplacement();
+  assert.equal(screen.button("View study plan"), undefined);
+  assert.equal(screen.button("Start activity")?.props.disabled, false);
+  start();
+  (screen.button("Start activity")?.props.onPress as () => void)();
+  await settle();
+  assert.equal(screen.requests.length, 1);
+  screen.requests[0].resolve({ id: "synthetic-attempt" });
+  await settle();
+  assert.deepEqual(screen.destinations, [
+    { pathname: "/exam-start", params: { id: "synthetic-attempt", kind: "practice", taskId: undefined } },
+  ]);
+});
+
+test("a failed replacement releases both Study actions and permits a retry", () => {
+  const screen = renderStudyOrb();
+  const error = new Error("Synthetic replacement failed");
+  screen.rejectNextReplacement(error);
+  (screen.button("View study plan")?.props.onPress as () => void)();
+  assert.equal(screen.failure()?.props.error, error);
+  assert.equal(screen.button("Start activity")?.props.disabled, false);
+  assert.equal(screen.button("View study plan")?.props.disabled, false);
+
+  (screen.button("View study plan")?.props.onPress as () => void)();
+  assert.equal(screen.replacements.length, 1);
+  assert.equal(screen.failure(), undefined);
+  screen.applyReplacement();
+  assert.equal(screen.button("Start activity")?.props.disabled, false);
+});
+
+test("iOS can still expand the same Study sheet while an activity is pending", async () => {
+  const screen = renderStudyOrb(undefined, false, "ios");
+  (screen.button("Start activity")?.props.onPress as () => void)();
+  (screen.button("View study plan")?.props.onPress as () => void)();
+  await settle();
+  assert.equal(screen.replacements.length, 0);
+  assert.equal(screen.button("View study plan"), undefined);
+  assert.equal(screen.requests.length, 1);
+  screen.requests[0].resolve({ id: "synthetic-attempt" });
+  await settle();
+  assert.equal(screen.destinations.length, 1);
 });
 
 test("the Study screen uses the navigator's raw details parameter before one decoding pass", () => {
