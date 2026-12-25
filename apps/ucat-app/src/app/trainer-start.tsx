@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams, useRoute, useRouter } from "expo-router";
 import { Stack } from "expo-router/stack";
 import { useQuery } from "@tanstack/react-query";
 import { isUcatSkillTrainerKey } from "@altitutor/shared";
@@ -12,16 +12,17 @@ import type { SkillTrainerAttemptState } from "@/features/skill-trainer/types/at
 import { sheetDiagnostics } from "@/features/navigation/sheet-diagnostics-client";
 import { getInitialAndroidSheetDetents } from "@/features/navigation/expandable-sheet";
 export default function TrainerStart() {
-  const { details, ...params } = useLocalSearchParams<{
-    details?: string;
+  const { trainerKey, taskId, blockId } = useLocalSearchParams<{
     trainerKey?: string;
     taskId?: string;
     blockId?: string;
   }>();
+  const params = { trainerKey, taskId, blockId };
+  const route = useRoute();
   const router = useRouter();
   const query = useTrainers();
   const open = useOpenScreen();
-  const androidDetents = getInitialAndroidSheetDetents("trainer-start", details);
+  const androidDetents = getInitialAndroidSheetDetents(route);
   const [showDetails, setShowDetails] = useState(false);
   const howToPlay = androidDetents === "full" || showDetails;
   const block = useQuery({

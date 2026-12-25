@@ -1,4 +1,4 @@
-import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useRoute, useRouter } from "expo-router";
 import { Stack } from "expo-router/stack";
 import { useCallback, useState } from "react";
 import { Pressable, Text } from "react-native";
@@ -22,13 +22,10 @@ import { getInitialAndroidSheetDetents } from "@/features/navigation/expandable-
 
 export default function StudyCompanion() {
   const { query, next } = useStudyCompanion();
-  const { launch, busy, error } = useLaunchActivity();
-  const params = useLocalSearchParams<{ details?: string }>();
+  const { launch, busy, error, isLaunching } = useLaunchActivity();
+  const route = useRoute();
   const router = useRouter();
-  const androidDetents = getInitialAndroidSheetDetents(
-    "study-orb",
-    params.details,
-  );
+  const androidDetents = getInitialAndroidSheetDetents(route);
   const [showDetails, setShowDetails] = useState(false);
   const expanded = androidDetents === "full" || showDetails;
   const [selected, setSelected] = useState<string | null>(null);
@@ -117,7 +114,9 @@ export default function StudyCompanion() {
             <Action
               secondary
               title="View study plan"
-              onPress={() =>
+              disabled={androidDetents === "half_full" && busy}
+              onPress={() => {
+                if (androidDetents && isLaunching()) return;
                 sheetDiagnostics.requestFullHeight("study-orb", () => {
                   if (androidDetents) {
                     router.replace({
@@ -127,8 +126,8 @@ export default function StudyCompanion() {
                   } else {
                     setShowDetails(true);
                   }
-                })
-              }
+                });
+              }}
             />
           )}
           {expanded && query.data && (

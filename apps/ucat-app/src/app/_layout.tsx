@@ -42,20 +42,12 @@ const sheetOptions = {
   ...iPadSheetCloseOptions,
 } satisfies NativeStackNavigationOptions;
 
-function getRouteSheetDetents(route: { name: string; params?: object }) {
-  const params = route.params;
-  return getInitialAndroidSheetDetents(
-    route.name,
-    params && "details" in params ? params.details : undefined,
-  );
-}
-
 function expandableSheetOptions({
   route,
 }: {
   route: { name: string; params?: object };
 }) {
-  return getRouteSheetDetents(route) === "full"
+  return getInitialAndroidSheetDetents(route) === "full"
     ? { ...sheetOptions, sheetAllowedDetents: [1] }
     : sheetOptions;
 }
@@ -148,7 +140,7 @@ function Navigation() {
         {ready && <AttemptBanner />}
         <Stack
           screenListeners={({ route }) =>
-            sheetDiagnostics.listeners(route.name, getRouteSheetDetents(route))
+            sheetDiagnostics.listeners(route.name, getInitialAndroidSheetDetents(route))
           }
           unstable_nativeProps={{
             onFinishTransitioning: finishSheetTransition,
