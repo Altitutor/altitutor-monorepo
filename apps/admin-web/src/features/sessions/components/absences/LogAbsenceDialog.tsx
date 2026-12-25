@@ -24,7 +24,7 @@ import { AbsenceInvoiceEffect } from '../AbsenceInvoiceEffect';
 import { SessionSelect } from '../SessionSelect';
 import { AbsenceDecisionCard, absenceSessionLabel, draftForSession, type AbsenceDraft } from './AbsenceDecisionCard';
 import { AbsenceMessageScreen } from './AbsenceMessageScreen';
-import { AbsenceReview, describeAbsenceInvoice, findAbsenceAttendance, PreviousReplacementEffect } from './AbsenceReview';
+import { AbsenceReview, describeAbsenceInvoice, findAbsenceAttendance, getPreviousReplacement, PreviousReplacementEffect } from './AbsenceReview';
 
 type Step = 'sessions' | 'decisions' | 'review' | 'message';
 type Notice = 'unspecified' | 'extended' | 'late' | 'declined';
@@ -381,6 +381,7 @@ function ActiveAbsenceDialog({
               {saved.sessions.map((session) => {
                 const targetId = saved.decisions.find(({ sessionId }) => sessionId === session.id)?.targetSessionId;
                 const target = !saved.cleared && targetId ? saved.replacements.get(targetId) : undefined;
+                const previous = getPreviousReplacement(session);
                 return <div key={session.id} className="space-y-1 rounded-md border p-3 text-sm">
                   <p>{absenceSessionLabel(session)}</p>
                   <AbsenceInvoiceEffect assignmentId={session.sessionsStudentsId} cleared={saved.cleared}
@@ -390,11 +391,11 @@ function ActiveAbsenceDialog({
                     {target.type === 'HOMEWORK_HELP' ? <p className="text-xs text-muted-foreground">Free Homework Help</p> :
                       <RecordedReplacementEffect originalAssignmentId={session.sessionsStudentsId} />}
                   </div>}
-                  {session.replacement && session.replacementAssignmentId && (saved.cleared || session.replacement.id !== targetId) && (
+                  {previous && session.replacementAssignmentId && (saved.cleared || previous.id !== targetId) && (
                     <div className="space-y-1 border-t pt-2">
-                      <p>Previous replacement · {absenceSessionLabel(session.replacement)}</p>
+                      <p>Previous replacement · {absenceSessionLabel(previous)}</p>
                       <AbsenceInvoiceEffect assignmentId={session.replacementAssignmentId} previousReplacement
-                        attended={saved.attendedSessionIds.has(session.replacement.id)} />
+                        attended={saved.attendedSessionIds.has(previous.id)} />
                     </div>
                   )}
                 </div>;

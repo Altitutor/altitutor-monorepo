@@ -49,6 +49,10 @@ export function findAbsenceAttendance(
   return attendance[id]?.find((attendee) => attendee.id === studentId);
 }
 
+export function getPreviousReplacement(session: StudentSession) {
+  return session.replacementAssignmentId === session.sessionsStudentsId ? null : session.replacement;
+}
+
 export function PreviousReplacementEffect({
   session, evidence, attendance, studentId,
 }: {
@@ -57,7 +61,7 @@ export function PreviousReplacementEffect({
   attendance: AttendanceBySession;
   studentId: string;
 }) {
-  const previous = session.replacement;
+  const previous = getPreviousReplacement(session);
   const assignmentId = session.replacementAssignmentId;
   if (!previous || !assignmentId) return null;
   const prior = evidence[assignmentId];
@@ -113,7 +117,7 @@ export function AbsenceReview({
   const absenceIds = new Set(sessions.map(({ id }) => id));
   const targetIds = new Set(targets.map(({ id }) => id));
   const removed = new Set(sessions.flatMap((session) => {
-    const previous = session.replacement;
+    const previous = getPreviousReplacement(session);
     return previous && previous.id !== decisions[session.id]?.target?.id && !session.replacementPlannedAbsence
       && findAbsenceAttendance(attendance, previous.id, studentId)?.actual_attended !== true ? [previous.id] : [];
   }));
