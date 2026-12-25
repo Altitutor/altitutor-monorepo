@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useLocalSearchParams, useRoute, useRouter } from "expo-router";
+import { useLocalSearchParams, useRoute } from "expo-router";
 import { Stack } from "expo-router/stack";
 import { useQuery } from "@tanstack/react-query";
 import { isUcatSkillTrainerKey } from "@altitutor/shared";
@@ -11,6 +11,7 @@ import { api } from "@/lib/api";
 import type { SkillTrainerAttemptState } from "@/features/skill-trainer/types/attempt";
 import { sheetDiagnostics } from "@/features/navigation/sheet-diagnostics-client";
 import { getInitialAndroidSheetDetents } from "@/features/navigation/expandable-sheet";
+import { useReplaceWithFullHeightSheet } from "@/features/navigation/use-replace-with-full-height-sheet";
 export default function TrainerStart() {
   const { trainerKey, taskId, blockId } = useLocalSearchParams<{
     trainerKey?: string;
@@ -19,7 +20,7 @@ export default function TrainerStart() {
   }>();
   const params = { trainerKey, taskId, blockId };
   const route = useRoute();
-  const router = useRouter();
+  const replaceSheet = useReplaceWithFullHeightSheet(route);
   const query = useTrainers();
   const open = useOpenScreen();
   const androidDetents = getInitialAndroidSheetDetents(route);
@@ -85,10 +86,7 @@ export default function TrainerStart() {
               onPress={() =>
                 sheetDiagnostics.requestFullHeight("trainer-start", () => {
                   if (androidDetents) {
-                    router.replace({
-                      pathname: "/trainer-start",
-                      params: { ...params, details: "1" },
-                    });
+                    replaceSheet(params);
                   } else {
                     setShowDetails(true);
                   }

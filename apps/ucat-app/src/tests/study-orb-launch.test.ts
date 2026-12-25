@@ -1,17 +1,41 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { Script } from "node:vm";
 import { JsxEmit, ModuleKind, transpileModule } from "typescript";
 
 type Element = { type: unknown; props: Record<string, unknown> };
+const requireFromApp = createRequire(import.meta.url);
+const expoRouterDirectory = dirname(requireFromApp.resolve("expo-router/react-navigation"));
+// Use Expo Router's actual stack reducer without loading the native bridge.
+const { StackActions, StackRouter } = requireFromApp(
+  join(expoRouterDirectory, "build/react-navigation/routers/StackRouter.js"),
+) as Pick<typeof import("expo-router/react-navigation"), "StackActions" | "StackRouter">;
+type Replacement = ReturnType<typeof StackActions.replace> & { source?: string; target?: string };
 
-function renderStudyOrb(initialDetails?: string, unfinishedAttempt = false, platform = "android") {
+function renderStudyOrb(
+  initialDetails?: string,
+  unfinishedAttempt = false,
+  platform = "android",
+  sheet: "study-orb" | "trainer-start" = "study-orb",
+) {
   const slots: { current: unknown }[] = [];
   let hookIndex = 0;
-  let details = initialDetails;
+  const stack = StackRouter({ initialRouteName: "origin" });
+  const config = {
+    routeNames: ["origin", "study-orb", "trainer-start"],
+    routeParamList: {},
+    routeGetIdList: {},
+  };
+  const params = sheet === "study-orb"
+    ? { details: initialDetails }
+    : { trainerKey: "find_word", taskId: "synthetic-task", blockId: "synthetic-block" };
+  let state = stack.getInitialState(config);
+  const activeRoute = () => state.routes[state.index];
   const requests: ReturnType<typeof Promise.withResolvers<{ id: string }>>[] = [];
-  const replacements: { params: { details: string } }[] = [];
+  const replacements: Replacement[] = [];
   let appliedReplacements = 0;
   let replacementFailure: Error | undefined;
   const expansionRequests: string[] = [];
@@ -24,6 +48,25 @@ function renderStudyOrb(initialDetails?: string, unfinishedAttempt = false, plat
   const hookSlot = (value: unknown) => {
     const index = hookIndex++;
     return (slots[index] ??= { current: value });
+  };
+  const applyToStack = (action: Replacement | ReturnType<typeof StackActions.push | typeof StackActions.pop>) => {
+    const next = stack.getStateForAction(state, action, config);
+    // A targeted, unhandled action is consumed with unchanged state by useOnAction.
+    if (!next || next === state) return;
+    assert.equal(next.stale, false);
+    const outgoingKey = activeRoute().key;
+    state = next;
+    if (activeRoute().key !== outgoingKey) slots.length = 0;
+  };
+  applyToStack(StackActions.push(sheet, params));
+  const dismissSource = () => applyToStack(StackActions.pop());
+  const enqueue = (action: Replacement) => {
+    if (replacementFailure) {
+      const error = replacementFailure;
+      replacementFailure = undefined;
+      throw error;
+    }
+    replacements.push(action);
   };
   const mocks: Record<string, unknown> = {
     "react/jsx-runtime": { jsx, jsxs: jsx },
@@ -39,26 +82,25 @@ function renderStudyOrb(initialDetails?: string, unfinishedAttempt = false, plat
       Alert: { alert: (_title: string, _message: string, buttons: typeof prompts[number]) => prompts.push(buttons) },
     },
     "@tanstack/react-query": {
-      useQuery: () => ({}),
+      useQuery: () => ({ isPending: false }),
       useQueryClient: () => ({ invalidateQueries: async () => undefined, setQueryData: () => undefined }),
     },
     "expo-router": {
       useFocusEffect: () => undefined,
-      useRoute: () => ({ name: "study-orb", params: { details } }),
-      useLocalSearchParams: () => ({
-        details: details == null ? undefined : decodeURIComponent(details),
-      }),
+      useRoute: activeRoute,
+      useNavigation: () => ({ getState: () => state, dispatch: enqueue }),
+      useLocalSearchParams: () => Object.fromEntries(
+        Object.entries(activeRoute().params ?? {}).map(([key, value]) => [
+          key,
+          typeof value === "string" ? decodeURIComponent(value) : value,
+        ]),
+      ),
       useRouter: () => ({
-        replace: (href: { params: { details: string } }) => {
-          if (replacementFailure) {
-            const error = replacementFailure;
-            replacementFailure = undefined;
-            throw error;
-          }
-          replacements.push(href);
-        },
+        replace: (href: { pathname: string; params: object }) =>
+          enqueue(StackActions.replace(href.pathname.slice(1), href.params)),
       }),
     },
+    "expo-router/react-navigation": { StackActions },
     "expo-router/stack": { Stack: { Screen: "StackScreen", Toolbar: { Button: "ToolbarButton" } } },
     "@/components/ui": { Action: "Action", Failure: "Failure", useColors: () => ({}) },
     "@/features/study-plan/components/study-orb": {
@@ -69,6 +111,11 @@ function renderStudyOrb(initialDetails?: string, unfinishedAttempt = false, plat
     },
     "@/features/study-plan/components/study-calendar": {},
     "@/features/study-plan/components/study-goal": {},
+    "@/features/skill-trainer/catalogue": {
+      useTrainers: () => ({ data: { trainers: [{ key: "find_word", name: "Find the word" }] } }),
+    },
+    "@/features/skill-trainer/components/trainer-demo": { TrainerDemo: "TrainerDemo" },
+    "@altitutor/shared": { isUcatSkillTrainerKey: (key: string) => key === "find_word" },
     "@/features/settings/open-web-settings": {},
     "@/lib/haptics": { withHaptic: (press: unknown) => press },
     "@/features/navigation/sheet-diagnostics-client": {
@@ -80,7 +127,10 @@ function renderStudyOrb(initialDetails?: string, unfinishedAttempt = false, plat
       },
     },
     "@/features/navigation/use-open-screen": {
-      useOpenScreen: () => (href: unknown) => destinations.push(href),
+      useOpenScreen: () => (href: unknown) => {
+        destinations.push(href);
+        if (sheet === "trainer-start") dismissSource();
+      },
     },
     "@/lib/api": {
       api: (path: string, options: { method: string }) => {
@@ -112,7 +162,7 @@ function renderStudyOrb(initialDetails?: string, unfinishedAttempt = false, plat
     }, module, module.exports, { env: { EXPO_OS: platform } });
     return module.exports;
   };
-  const screen = load("src/app/study-orb.tsx").default as () => Element;
+  const screen = load(`src/app/${sheet}.tsx`).default as () => Element;
   function find(node: unknown, matches: (element: Element) => boolean): Element | undefined {
     if (Array.isArray(node)) {
       for (const child of node) {
@@ -137,12 +187,11 @@ function renderStudyOrb(initialDetails?: string, unfinishedAttempt = false, plat
     // Expo Router drains its queue after replace() has returned.
     const replacement = replacements[appliedReplacements++];
     assert.ok(replacement);
-    details = replacement.params.details;
-    slots.length = 0;
+    applyToStack(replacement);
   };
   return {
     button, failure, requests, replacements, destinations, prompts, expansionRequests,
-    applyReplacement,
+    applyReplacement, dismissSource, activeRoute, stackKey: state.key,
     rejectNextReplacement: (error: Error) => { replacementFailure = error; },
   };
 }
@@ -182,6 +231,48 @@ test("a pending Study launch blocks replacement and reentry, then failure permit
   assert.deepEqual(screen.destinations, [
     { pathname: "/exam-start", params: { id: "synthetic-attempt", kind: "practice", taskId: undefined } },
   ]);
+});
+
+test("Study Back or drag dismissal leaves the underlying route when replacement arrives later", () => {
+  const screen = renderStudyOrb();
+  (screen.button("View study plan")?.props.onPress as () => void)();
+  screen.dismissSource();
+  const origin = screen.activeRoute();
+  assert.equal(origin.name, "origin");
+  screen.applyReplacement();
+  assert.equal(screen.activeRoute(), origin);
+});
+
+test("Trainer Start can dismiss its source before How to play replacement reaches the stack", () => {
+  const screen = renderStudyOrb(undefined, false, "android", "trainer-start");
+  const start = screen.button("Start trainer")?.props.onPress as () => void;
+  (screen.button("How to play")?.props.onPress as () => void)();
+  start();
+  const origin = screen.activeRoute();
+  assert.equal(origin.name, "origin");
+  screen.applyReplacement();
+  assert.equal(screen.activeRoute(), origin);
+  assert.deepEqual(screen.destinations, [{
+    pathname: "/trainer-play",
+    params: { trainerKey: "find_word", taskId: "synthetic-task", blockId: "synthetic-block" },
+  }]);
+});
+
+test("both mounted sheets replace their own route and keep the underlying route and trainer params", () => {
+  for (const [sheet, button] of [["study-orb", "View study plan"], ["trainer-start", "How to play"]] as const) {
+    const screen = renderStudyOrb(undefined, false, "android", sheet);
+    const original = screen.activeRoute();
+    (screen.button(button)?.props.onPress as () => void)();
+    assert.equal(screen.replacements[0].target, screen.stackKey);
+    assert.equal(screen.replacements[0].source, original.key);
+    screen.applyReplacement();
+    assert.equal(screen.activeRoute().name, sheet);
+    assert.notEqual(screen.activeRoute().key, original.key);
+    assert.deepEqual(screen.activeRoute().params, { ...original.params, details: "1" });
+    assert.equal(screen.button(button), undefined);
+    screen.dismissSource();
+    assert.equal(screen.activeRoute().name, "origin");
+  }
 });
 
 test("a queued Study replacement blocks launch until the new sheet mounts", async () => {

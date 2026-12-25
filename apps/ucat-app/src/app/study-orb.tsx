@@ -1,4 +1,4 @@
-import { useFocusEffect, useRoute, useRouter } from "expo-router";
+import { useFocusEffect, useRoute } from "expo-router";
 import { Stack } from "expo-router/stack";
 import { useCallback, useRef, useState } from "react";
 import { Pressable, Text } from "react-native";
@@ -22,12 +22,13 @@ import { openWebSettings } from "@/features/settings/open-web-settings";
 import { withHaptic } from "@/lib/haptics";
 import { sheetDiagnostics } from "@/features/navigation/sheet-diagnostics-client";
 import { getInitialAndroidSheetDetents } from "@/features/navigation/expandable-sheet";
+import { useReplaceWithFullHeightSheet } from "@/features/navigation/use-replace-with-full-height-sheet";
 
 export default function StudyCompanion() {
   const { query, next } = useStudyCompanion();
   const { launch, busy, error, isLaunching } = useLaunchActivity();
   const route = useRoute();
-  const router = useRouter();
+  const replaceSheet = useReplaceWithFullHeightSheet(route);
   const androidDetents = getInitialAndroidSheetDetents(route);
   const [showDetails, setShowDetails] = useState(false);
   const expanded = androidDetents === "full" || showDetails;
@@ -55,15 +56,15 @@ export default function StudyCompanion() {
     }
     if (replacementPending.current || isLaunching()) return;
 
-    // Expo Router queues replace. Keep this sheet guarded until it unmounts.
+    // Keep the outgoing sheet guarded until the replacement commits.
     replacementPending.current = true;
     setReplacement("pending");
     try {
       sheetDiagnostics.requestFullHeight("study-orb", () => {
-        router.replace({
-          pathname: "/study-orb",
-          params: { details: "1" },
-        });
+        if (!replaceSheet()) {
+          replacementPending.current = false;
+          setReplacement(null);
+        }
       });
     } catch (error) {
       replacementPending.current = false;
