@@ -1,4 +1,4 @@
-import { useFocusEffect } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { Stack } from "expo-router/stack";
 import { useCallback, useState } from "react";
 import { Pressable, Text } from "react-native";
@@ -18,11 +18,19 @@ import { useLaunchActivity } from "@/features/study-plan/use-launch-activity";
 import { openWebSettings } from "@/features/settings/open-web-settings";
 import { withHaptic } from "@/lib/haptics";
 import { sheetDiagnostics } from "@/features/navigation/sheet-diagnostics-client";
+import { getInitialAndroidSheetDetents } from "@/features/navigation/expandable-sheet";
 
 export default function StudyCompanion() {
   const { query, next } = useStudyCompanion();
   const { launch, busy, error } = useLaunchActivity();
-  const [expanded, setExpanded] = useState(false);
+  const params = useLocalSearchParams<{ details?: string }>();
+  const router = useRouter();
+  const androidDetents = getInitialAndroidSheetDetents(
+    "study-orb",
+    params.details,
+  );
+  const [showDetails, setShowDetails] = useState(false);
+  const expanded = androidDetents === "full" || showDetails;
   const [selected, setSelected] = useState<string | null>(null);
   const c = useColors();
   const { refetch } = query;
@@ -46,8 +54,9 @@ export default function StudyCompanion() {
       <Stack.Screen
         options={{
           title: expanded ? "Study plan" : "Your next step",
-          sheetAllowedDetents: expanded ? [1] : [0.5, 1],
-          sheetInitialDetentIndex: 0,
+          ...(androidDetents
+            ? {}
+            : { sheetAllowedDetents: expanded ? [1] : [0.5, 1] }),
           ...(process.env.EXPO_OS === "ios"
             ? {}
             : {
@@ -109,7 +118,16 @@ export default function StudyCompanion() {
               secondary
               title="View study plan"
               onPress={() =>
-                sheetDiagnostics.requestFullHeight("study-orb", () => setExpanded(true))
+                sheetDiagnostics.requestFullHeight("study-orb", () => {
+                  if (androidDetents) {
+                    router.replace({
+                      pathname: "/study-orb",
+                      params: { details: "1" },
+                    });
+                  } else {
+                    setShowDetails(true);
+                  }
+                })
               }
             />
           )}
