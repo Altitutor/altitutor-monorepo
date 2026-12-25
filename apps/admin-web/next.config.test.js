@@ -59,3 +59,19 @@ it.each([
     });
   },
 );
+
+it.each([
+  ["preview", false, false],
+  ["production", false, false],
+  ["production", true, "filesystem"],
+  ["local", false, "filesystem"],
+])("sets the Webpack cache for %s (dev=%s)", async (target, dev, expected) => {
+  process.env = { ...originalEnv, VERCEL_TARGET_ENV: target };
+
+  await jest.isolateModulesAsync(async () => {
+    const { default: config } = await import("./next.config.js");
+    const webpackConfig = { cache: "filesystem" };
+    const configured = config.webpack?.(webpackConfig, { dev }) ?? webpackConfig;
+    expect(configured.cache).toBe(expected);
+  });
+});
