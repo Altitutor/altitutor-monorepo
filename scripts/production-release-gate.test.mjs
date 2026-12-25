@@ -114,22 +114,57 @@ test("Vercel caches workspace dependencies through Turbo and builds each Next.js
     const config = JSON.parse(await readFile(new URL(`../apps/${app}/vercel.json`, import.meta.url), "utf8"));
     const dependencies = `cd ../.. && pnpm exec turbo run build --filter=${app}^...`;
     const build = `pnpm --filter=${app} run build`;
-    const appBuild = ["admin-web", "tutor-web"].includes(app)
-      ? `if [ "$VERCEL_ENV" = preview ]; then ${build}:preview; else ${build}; fi`
-      : build;
+    let appBuild = build;
+    if (app === "admin-web") {
+      appBuild = `${build}:vercel`;
+    } else if (app === "tutor-web") {
+      appBuild = `if [ "$VERCEL_ENV" = preview ]; then ${build}:preview; else ${build}; fi`;
+    }
     assert.equal(config.buildCommand, `${dependencies} && ${appBuild}`, app);
   }
 });
 
-test("Admin and Tutor previews require standalone typechecking before compilation", async () => {
-  for (const app of ["admin-web", "tutor-web"]) {
-    const manifest = JSON.parse(await readFile(new URL(`../apps/${app}/package.json`, import.meta.url), "utf8"));
-    assert.equal(
-      manifest.scripts["build:preview"],
-      "pnpm run typecheck && ALTITUTOR_TYPECHECK_VERIFIED=true pnpm run build",
-      app,
-    );
+test("Admin Vercel checks types before compiling unless production CI already checked them", async () => {
+  const manifest = JSON.parse(await readFile(new URL("../apps/admin-web/package.json", import.meta.url), "utf8"));
+  const command = manifest.scripts["build:vercel"];
+  assert.ok(command);
+
+  const stub = `
+pnpm() {
+  if [ "$2" = typecheck ]; then
+    printf 'typecheck\\n'
+    return "$TYPECHECK_STATUS"
+  fi
+  printf '%s:%s\\n' "$2" "$ALTITUTOR_TYPECHECK_VERIFIED"
+}
+`;
+  const cases = [
+    { target: "preview", verified: "true", typecheckStatus: "0", status: 0, stdout: "typecheck\nbuild:true\n" },
+    { target: "production", verified: "", typecheckStatus: "0", status: 0, stdout: "typecheck\nbuild:true\n" },
+    { target: "production", verified: "true", typecheckStatus: "42", status: 0, stdout: "build:true\n" },
+    { target: "production", verified: "", typecheckStatus: "42", status: 42, stdout: "typecheck\n" },
+  ];
+  for (const { target, verified, typecheckStatus, status, stdout } of cases) {
+    const result = spawnSync("sh", ["-c", stub + command], {
+      env: {
+        ...process.env,
+        VERCEL_ENV: target,
+        ALTITUTOR_TYPECHECK_VERIFIED: verified,
+        TYPECHECK_STATUS: typecheckStatus,
+      },
+      encoding: "utf8",
+    });
+    assert.equal(result.status, status, result.stderr);
+    assert.equal(result.stdout, stdout);
   }
+});
+
+test("Tutor preview builds require standalone typechecking before compilation", async () => {
+  const manifest = JSON.parse(await readFile(new URL("../apps/tutor-web/package.json", import.meta.url), "utf8"));
+  assert.equal(
+    manifest.scripts["build:preview"],
+    "pnpm run typecheck && ALTITUTOR_TYPECHECK_VERIFIED=true pnpm run build",
+  );
 });
 
 test("every main push runs the migration gate before Vercel production deploys", async () => {

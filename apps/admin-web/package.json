@@ -11,7 +11,7 @@
     "switch:local": "node ../../scripts/switch-env.js local",
     "switch:remote": "node ../../scripts/switch-env.js remote",
     "build": "next build --webpack",
-    "build:preview": "pnpm run typecheck && ALTITUTOR_TYPECHECK_VERIFIED=true pnpm run build",
+    "build:vercel": "if [ \"$VERCEL_ENV\" = production ] && [ \"$ALTITUTOR_TYPECHECK_VERIFIED\" = true ]; then pnpm run build; else pnpm run typecheck && ALTITUTOR_TYPECHECK_VERIFIED=true pnpm run build; fi",
     "postbuild": "node ../../scripts/cleanup-ci-next-cache.mjs",
     "start": "next start",
     "lint": "eslint . --max-warnings=0",
