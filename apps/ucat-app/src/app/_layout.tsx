@@ -4,6 +4,7 @@ import { requireOptionalNativeModule } from "expo";
 import { channel } from "expo-updates";
 import { iPadSheetCloseOptions, isIPad } from "@/features/navigation/ipad-sheet-close";
 import { sheetDiagnostics } from "@/features/navigation/sheet-diagnostics-client";
+import { getInitialAndroidSheetDetents } from "@/features/navigation/expandable-sheet";
 import {
   SheetNavigationProvider,
   useSheetTransition,
@@ -40,6 +41,16 @@ const sheetOptions = {
   sheetAllowedDetents: [0.5, 1],
   ...iPadSheetCloseOptions,
 } satisfies NativeStackNavigationOptions;
+
+function expandableSheetOptions({
+  route,
+}: {
+  route: { name: string; params?: object };
+}) {
+  return getInitialAndroidSheetDetents(route) === "full"
+    ? { ...sheetOptions, sheetAllowedDetents: [1] }
+    : sheetOptions;
+}
 
 function Root() {
   return (
@@ -129,7 +140,7 @@ function Navigation() {
         {ready && <AttemptBanner />}
         <Stack
           screenListeners={({ route }) =>
-            sheetDiagnostics.listeners(route.name)
+            sheetDiagnostics.listeners(route.name, getInitialAndroidSheetDetents(route))
           }
           unstable_nativeProps={{
             onFinishTransitioning: finishSheetTransition,
@@ -167,10 +178,10 @@ function Navigation() {
             />
             <Stack.Screen
               name="study-orb"
-              options={{
+              options={(props) => ({
+                ...expandableSheetOptions(props),
                 title: "Your study companion",
-                ...sheetOptions,
-              }}
+              })}
             />
             <Stack.Screen
               name="lesson-navigator"
@@ -249,10 +260,10 @@ function Navigation() {
             />
             <Stack.Screen
               name="trainer-start"
-              options={{
+              options={(props) => ({
+                ...expandableSheetOptions(props),
                 title: "Skill trainer",
-                ...sheetOptions,
-              }}
+              })}
             />
             <Stack.Screen
               name="question-navigator"

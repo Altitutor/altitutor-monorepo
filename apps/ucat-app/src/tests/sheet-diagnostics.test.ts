@@ -121,6 +121,26 @@ test("fixed single-detent menus retain distinct baseline evidence", () => {
   });
 });
 
+test("replacement observations record the detents of the new native sheet", () => {
+  const events: SheetBreadcrumb[] = [];
+  const diagnostic = createSheetDiagnostics(true, (event) => events.push(event));
+
+  for (const route of ["study-orb", "trainer-start"] as const) {
+    diagnostic.requestFullHeight(route, () => {
+      diagnostic.listeners(route, "full").sheetDetentChange({
+        data: { index: 0, stable: true },
+      });
+    });
+    const [request, observation] = events.splice(0);
+    assert.equal(request?.data.route, route);
+    assert.equal(request?.data.initial_detents, "half_full");
+    assert.equal(request?.data.requested_detents, "full");
+    assert.equal(observation?.data.route, route);
+    assert.equal(observation?.data.initial_detents, "full");
+    assert.equal(observation?.data.index, 0);
+  }
+});
+
 test("allowlists exclude arbitrary routes and callback properties", () => {
   const events: SheetBreadcrumb[] = [];
   const diagnostic = createSheetDiagnostics(true, (event) =>
