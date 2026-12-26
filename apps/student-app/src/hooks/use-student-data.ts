@@ -1,4 +1,4 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { applyNotificationPatch } from '@/features/notifications/inbox';
 import { studentApi, type NotificationPatch, type StudentNotification } from '@/lib/student-api';
@@ -66,8 +66,14 @@ export function useResourceTopics(subjectId: string) {
   return useQuery({ queryKey: ['student', 'resources', subjectId, 'topics'], queryFn: () => studentApi.listTopics(subjectId) });
 }
 
-export function useResourceFiles(topicId: string) {
-  return useQuery({ queryKey: ['student', 'resources', topicId, 'files'], queryFn: () => studentApi.listFiles(topicId) });
+const topicIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
+export function useResourceFiles(topicId?: string) {
+  const validTopicId = typeof topicId === 'string' && topicId.length === 36 && topicIdPattern.test(topicId);
+  return useQuery({
+    queryKey: ['student', 'resources', topicId, 'files'],
+    queryFn: validTopicId ? () => studentApi.listFiles(topicId) : skipToken,
+  });
 }
 
 export function useResourceSubjectFiles(subjectId: string, topicIds: string[]) {

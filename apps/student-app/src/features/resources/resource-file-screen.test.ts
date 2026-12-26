@@ -18,6 +18,7 @@ const file: ResourceFile = {
 
 type FilesQuery = {
   data?: ResourceFile[];
+  isEnabled?: boolean;
   isPending: boolean;
   isError: boolean;
   error?: Error;
@@ -43,7 +44,7 @@ function renderResourceFile(query: FilesQuery) {
     '@/features/resources/resource-navigation': { useFileNavigation: () => ({ current: null }) },
     '@/features/resources/resource-player': { ResourcePlayer: () => createElement('iframe', { title: 'Resource' }) },
     '@/features/resources/resource-toolbar': {},
-    '@/hooks/use-student-data': { useResourceFiles: () => query },
+    '@/hooks/use-student-data': { useResourceFiles: () => ({ isEnabled: true, ...query }) },
     '@/hooks/use-theme': { useTheme: () => ({}) },
     '@/lib/student-api': {},
   };
@@ -67,6 +68,12 @@ test('opening a resource before its files load renders a loading indicator', () 
 
 test('opening an unavailable resource renders the recovery message', () => {
   assert.match(renderResourceFile({ data: [], isPending: false, isError: false }), /This file is no longer available/);
+});
+
+test('opening a resource without an enabled files query renders recovery without a spinner', () => {
+  const markup = renderResourceFile({ isEnabled: false, isPending: true, isError: false });
+  assert.match(markup, /This file is no longer available/);
+  assert.doesNotMatch(markup, /<progress/);
 });
 
 test('a failed resource query displays its error without crashing', () => {
