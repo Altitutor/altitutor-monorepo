@@ -74,7 +74,7 @@ export default function ResourceTopicScreen() {
     <>
       <Stack.Screen options={{ title: title ?? 'Topic', headerLargeTitleEnabled: false }} />
       <StudentScreen title={title ?? 'Resources'} largeTitle={false} contentPaddingBottom={120}>
-        {files.isPending ? <LoadingBlock label="Loading files..." /> : null}
+        {files.isEnabled && files.isPending ? <LoadingBlock label="Loading files..." /> : null}
         {files.isError ? <ErrorBlock message={files.error.message} /> : null}
         {topics.isError ? <ErrorBlock message={topics.error.message} /> : null}
         {breadcrumb.length > 1 ? (

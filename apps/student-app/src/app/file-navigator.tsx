@@ -23,7 +23,7 @@ export default function FileNavigatorScreen() {
     setJump(() => current?.jump ?? null);
   }, [navigationRef]);
 
-  const files = useResourceFiles(nav?.topicId ?? '');
+  const files = useResourceFiles(nav?.topicId);
   const grouped = useMemo(
     () => Object.entries(groupFilesByType(files.data ?? [])).map(([type, entries]) => ({
       type,

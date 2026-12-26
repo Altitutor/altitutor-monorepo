@@ -22,6 +22,7 @@ export default function ResourceFileScreen() {
   const { fileId, topicId, singleFile } = useLocalSearchParams<{ fileId: string; topicId: string; singleFile?: string }>();
   const isSingleFile = singleFile === '1';
   const files = useResourceFiles(topicId);
+  const filesPending = files.isEnabled && files.isPending;
   const ordered = useMemo(() => flattenTopicFilesForNav(files.data ?? []), [files.data]);
   const index = ordered.findIndex((file) => file.id === fileId);
   const file = ordered[index] ?? files.data?.find((candidate) => candidate.id === fileId) ?? null;
@@ -73,12 +74,12 @@ export default function ResourceFileScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: theme.background, paddingBottom: process.env.EXPO_OS === 'ios' ? 0 : isSingleFile ? insets.bottom : 56 + Math.max(insets.bottom, 12) }}>
       <Stack.Screen options={{ title: file?.filename || 'Resource', headerLargeTitleEnabled: false }} />
-      {files.isPending || (file && !file.externalUrl && !url && !error) ? (
+      {filesPending || (file && !file.externalUrl && !url && !error) ? (
         <ActivityIndicator color={theme.primary} style={{ marginTop: 24 }} />
       ) : null}
       {files.isError ? <ErrorBlock message={files.error.message} /> : null}
       {error ? <Text selectable style={{ color: theme.danger, padding: 20 }}>{error}</Text> : null}
-      {!file && !files.isPending ? <Text style={{ color: theme.textSecondary, padding: 20 }}>This file is no longer available.</Text> : null}
+      {!file && !filesPending ? <Text style={{ color: theme.textSecondary, padding: 20 }}>This file is no longer available.</Text> : null}
       {file && (url || file.externalUrl) ? <ResourcePlayer key={file.id} file={file} url={url} /> : null}
       {!isSingleFile ? <ResourceToolbar
         previous={() => previous && openFile(previous.id)}
