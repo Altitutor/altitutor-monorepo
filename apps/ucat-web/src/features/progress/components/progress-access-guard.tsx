@@ -19,7 +19,7 @@ import { UCAT_DIALOG_PRIMARY_ACTION } from "@/lib/ucat-surface-motion";
 
 export function ProgressAccessGuard({ children }: { children: ReactNode }) {
   const router = useRouter();
-  const progress = useProgressSummary();
+  const progress = useProgressSummary({ refetchOnMount: "always" });
 
   if (progress.isLoading) {
     return <AppPageSkeleton />;
@@ -31,8 +31,12 @@ export function ProgressAccessGuard({ children }: { children: ReactNode }) {
     return <>{children}</>;
   }
 
-  if (hasCompletedQuestion(progress.data.sectionProgress)) {
+  if (progress.data.hasPartialSessionWork || hasCompletedQuestion(progress.data.sectionProgress)) {
     return <>{children}</>;
+  }
+
+  if (progress.isFetching) {
+    return <AppPageSkeleton />;
   }
 
   return (

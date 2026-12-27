@@ -1,5 +1,9 @@
 import { UcatPresenceSession, type UcatPresenceCommand } from './ucat-presence-session'
 
+function reserveAt(revision: number) {
+  return expect.objectContaining({ action: 'reserve', revision, requestId: expect.any(String) })
+}
+
 function deferred<T>() {
   let resolve!: (value: T) => void
   const promise = new Promise<T>((done) => { resolve = done })
@@ -18,7 +22,7 @@ it('DEV-598 exits without waiting for a pending refresh and cannot reactivate it
   expect(await session.heartbeat()).toBe(true)
   const refresh = session.heartbeat()
   session.stop()
-  expect(sent).toEqual([{ action: 'version' }, { action: 'reserve', revision: 4 }, { action: 'enter', revision: 5 }, { action: 'refresh', revision: 5 }, { action: 'leave', revision: 5 }])
+  expect(sent).toEqual([{ action: 'version' }, reserveAt(4), { action: 'enter', revision: 5 }, { action: 'refresh', revision: 5 }, { action: 'leave', revision: 5 }])
   waiting.resolve({ revision: 5 })
   expect(await refresh).toBe(false)
   expect(await session.heartbeat()).toBe(false)
@@ -41,7 +45,7 @@ it('DEV-598 closes a known reservation without waiting for entry', async () => {
   const entry = session.heartbeat()
   await entryStarted.promise
   session.stop()
-  expect(sent).toEqual([{ action: 'version' }, { action: 'reserve', revision: 8 }, { action: 'enter', revision: 9 }, { action: 'leave', revision: 9 }])
+  expect(sent).toEqual([{ action: 'version' }, reserveAt(8), { action: 'enter', revision: 9 }, { action: 'leave', revision: 9 }])
   waiting.resolve({ revision: 9 })
   expect(await entry).toBe(false)
 })
@@ -60,7 +64,7 @@ it('DEV-598 closes a reservation that returns after Exit without activating it',
   session.stop()
   waiting.resolve({ revision: 9 })
   expect(await entry).toBe(false)
-  expect(sent).toEqual([{ action: 'version' }, { action: 'reserve', revision: 8 }, { action: 'leave', revision: 9 }])
+  expect(sent).toEqual([{ action: 'version' }, reserveAt(8), { action: 'leave', revision: 9 }])
 })
 
 it('DEV-598 does not start an old reservation after Exit while its version is pending', async () => {
@@ -85,7 +89,7 @@ it('DEV-598 recovers from a transient version read failure before reserving pres
   })
   await expect(session.heartbeat()).rejects.toBe(unavailable)
   expect(await session.heartbeat()).toBe(true)
-  expect(sent).toEqual([{ action: 'version' }, { action: 'version' }, { action: 'reserve', revision: 2 }, { action: 'enter', revision: 3 }])
+  expect(sent).toEqual([{ action: 'version' }, { action: 'version' }, reserveAt(2), { action: 'enter', revision: 3 }])
 })
 
 it('DEV-598 does not retry a stale reservation over a newer entry', async () => {
@@ -98,7 +102,7 @@ it('DEV-598 does not retry a stale reservation over a newer entry', async () => 
   })
   await expect(session.heartbeat()).rejects.toBe(conflict)
   expect(await session.heartbeat()).toBe(false)
-  expect(sent).toEqual([{ action: 'version' }, { action: 'reserve', revision: 2 }])
+  expect(sent).toEqual([{ action: 'version' }, reserveAt(2)])
 })
 
 it('retries a failed reservation using the same expected revision', async () => {
@@ -112,10 +116,11 @@ it('retries a failed reservation using the same expected revision', async () => 
   })
   await expect(session.heartbeat()).rejects.toBe(unavailable)
   await expect(session.heartbeat()).resolves.toBe(true)
+  expect(sent[1]).toEqual(sent[2])
   expect(sent).toEqual([
     { action: 'version' },
-    { action: 'reserve', revision: 2 },
-    { action: 'reserve', revision: 2 },
+    reserveAt(2),
+    reserveAt(2),
     { action: 'enter', revision: 3 },
   ])
 })
@@ -134,7 +139,7 @@ it('recovers when entry was accepted and the response was lost', async () => {
   await expect(session.heartbeat()).resolves.toBe(true)
   expect(sent).toEqual([
     { action: 'version' },
-    { action: 'reserve', revision: 2 },
+    reserveAt(2),
     { action: 'enter', revision: 3 },
     { action: 'enter', revision: 3 },
     { action: 'refresh', revision: 3 },

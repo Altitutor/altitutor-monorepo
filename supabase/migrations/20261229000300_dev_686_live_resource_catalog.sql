@@ -135,8 +135,10 @@ BEGIN
     JOIN public.question_stems stem ON stem.id = question.question_stem_id
     LEFT JOIN public.ucat_question_catalog_projection projection ON projection.stem_id = stem.id
     WHERE p_kind = 'questions' AND stem.status = 'published' AND stem.deleted_at IS NULL AND question.deleted_at IS NULL
-      AND (v_search = '' OR projection.question_search_text LIKE v_pattern ESCAPE '!'
-        OR projection.stem_search_text LIKE v_pattern ESCAPE '!')
+      AND (v_search = '' OR projection.stem_search_text LIKE v_pattern ESCAPE '!'
+        OR (projection.question_search_text LIKE v_pattern ESCAPE '!'
+          AND public.normalize_ucat_catalog_text(public.extract_text_from_prosemirror_json(question.question_text))
+            LIKE v_pattern ESCAPE '!'))
   ), windowed AS (
     SELECT kind, id, ordering FROM candidates ORDER BY ordering, kind, id
     LIMIT (p_limit + 1) OFFSET p_offset

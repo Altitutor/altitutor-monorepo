@@ -16,7 +16,7 @@ const placementSchema = blockSchema.extend({ questionId: idSchema, placements: z
 const directResponseSchema = questionSchema.extend({ response: z.discriminatedUnion("kind", [z.object({ kind: z.literal("single_select"), selectedOptionId: idSchema.nullable() }).strict(), z.object({ kind: z.literal("placement"), placements: z.record(idSchema, z.enum(["yes", "no", "most", "least"])) }).strict()]) }).strict();
 type StudentRoomCommand = "ucat_live_student_module_questions_current_score_input" | "ucat_live_student_module_questions_record_current_score" | "ucat_live_student_mock_current_marking" | "ucat_live_student_mock_record_current_marking" | "ucat_live_student_block_labels" | "ucat_live_student_waiting_overview" | "ucat_live_student_mock_review" | "ucat_live_student_mock_marking" | "ucat_live_student_mock_record_score" | "ucat_live_student_mock_state" | "ucat_live_student_start_mock" | "ucat_live_student_mock_transition" | "ucat_live_student_mock_response" | "ucat_live_student_mock_content" | "ucat_live_student_module_review" | "ucat_live_student_module_questions_feedback" | "ucat_live_student_module_questions_review" | "ucat_live_student_module_question_state" | "ucat_live_student_module_start_questions" | "ucat_live_student_module_questions_content" | "ucat_live_student_module_save_question_response" | "ucat_live_student_module_move_direct_question" | "ucat_live_student_module_finish_questions" | "ucat_live_student_module_questions_marking" | "ucat_live_student_module_score_questions" | "ucat_live_student_module_trainer_content" | "ucat_live_student_module_content" | "ucat_live_student_questions_current_score_input" | "ucat_live_student_questions_record_current_score" | "ucat_live_student_questions_review" | "ucat_live_student_start_questions" | "ucat_live_student_questions_content" | "ucat_live_student_save_question_response" | "ucat_live_student_move_direct_question" | "ucat_live_student_finish_questions" | "ucat_live_student_questions_marking" | "ucat_live_student_score_questions" | "ucat_live_student_state" | "ucat_live_student_start_set" | "ucat_live_student_set_content" | "ucat_live_student_save_single_choice" | "ucat_live_student_save_placement" | "ucat_live_student_move_question" | "ucat_live_student_finish_set" | "ucat_live_student_score_input" | "ucat_live_student_record_score" | "ucat_live_student_current_score_input" | "ucat_live_student_record_current_score" | "ucat_live_student_trainer_content" | "ucat_live_student_review" | "ucat_live_student_set_review";
 type StudentRoomClient = {
-  rpc: (name: StudentRoomCommand | "ucat_live_presence_command" | "ucat_live_practice_day_candidate", args: Record<string, unknown>) => Promise<{ data: unknown; error: { code?: string; message?: string } | null }>;
+  rpc: (name: StudentRoomCommand | "ucat_live_presence_command" | "ucat_live_reserve_presence" | "ucat_live_practice_day_candidate", args: Record<string, unknown>) => Promise<{ data: unknown; error: { code?: string; message?: string } | null }>;
 };
 
 type Context = { params: Promise<{ sessionId: string; action: string }> };
@@ -58,14 +58,21 @@ async function execute(request: Request, sessionId: string, action: string) {
   if (!supabaseAdmin) return NextResponse.json({ error: "Server not configured" }, { status: 500 });
   const args: Record<string, unknown> = { p_actor_user_id: user.id, p_session_id: sessionId };
   let savedAnswer = false;
+  let replayableReservation = false;
   if (action === "presence") {
     const parsed = z.discriminatedUnion("action", [
       z.object({ action: z.literal("version") }).strict(),
-      z.object({ action: z.enum(["reserve", "enter", "refresh", "leave"]), revision: z.number().int().min(0).max(2147483647) }).strict(),
+      z.object({ action: z.literal("reserve"), revision: z.number().int().min(0).max(2147483646), requestId: z.string().uuid().optional() }).strict(),
+      z.object({ action: z.enum(["enter", "refresh", "leave"]), revision: z.number().int().min(0).max(2147483647) }).strict(),
     ]).safeParse(await request.json().catch(() => null));
     if (!parsed.success) return NextResponse.json({ error: "Invalid presence command" }, { status: 400 });
     args.p_actor_role = "student";
-    args.p_action = parsed.data.action;
+    if (parsed.data.action === "reserve" && parsed.data.requestId) {
+      replayableReservation = true;
+      args.p_request_id = parsed.data.requestId;
+    } else {
+      args.p_action = parsed.data.action;
+    }
     args.p_revision = "revision" in parsed.data ? parsed.data.revision : null;
   } else if (action === "mock-state") {
     const parsed = blockSchema.safeParse({ blockId: new URL(request.url).searchParams.get("blockId") });
@@ -150,7 +157,8 @@ async function execute(request: Request, sessionId: string, action: string) {
       savedAnswer = answer.data.optionId !== null;
     }
   }
-  const { data, error } = await (supabaseAdmin as unknown as StudentRoomClient).rpc(command, args);
+  const { data, error } = await (supabaseAdmin as unknown as StudentRoomClient)
+    .rpc(replayableReservation ? "ucat_live_reserve_presence" : command, args);
   if (error) {
     const status = error.code === "42501" ? 403 : error.code === "PT409" ? 409 : error.code === "22023" ? 400 : 500;
     return NextResponse.json({ error: status === 500 ? "Could not access live session" : error.message ?? "Could not access live session" }, { status });

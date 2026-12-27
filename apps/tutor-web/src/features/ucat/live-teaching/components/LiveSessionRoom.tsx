@@ -3,10 +3,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { LogOut, Plus, Square } from 'lucide-react'
 import { useRouter } from 'next/navigation'
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, UcatPresenceSession, UcatRoomColumns, UcatRoomHeader, useBoundedRoomAccess } from '@altitutor/ui'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, PortalJoinLinks, Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, UcatPresenceSession, UcatRoomColumns, UcatRoomHeader, useBoundedRoomAccess } from '@altitutor/ui'
 import { mergeVisibleOrderIntoFull, UcatSortableList } from '@/features/ucat/shared/drag-list'
 import { useSession } from '@/features/sessions/hooks/useSessionsQuery'
-import { LiveTeachingRequestError, liveTeachingApi } from '../api/live-teaching'
+import { LiveTeachingRequestError, liveTeachingApi, type LiveSessionParticipant } from '../api/live-teaching'
 import { useAppendLiveSession, useEndLiveSession, useLiveBlocks, useLiveCommand, useLiveExerciseProgress, useLiveSessionState, useLiveStudentSetProgress, useLiveStudentWork, useLiveWaitingRoster, useMoveLiveSession, useReorderLiveSession } from '../hooks/useLiveTeaching'
 import { LiveSessionBlocks } from './LiveSessionBlocks'
 import { TutorSessionReview } from './TutorSessionReview'
@@ -44,7 +44,7 @@ export function LiveSessionRoom({ sessionId }: { sessionId: string }) {
   const roomUncertain = presenceError !== null || state.isError
   const roomDenied = presenceDenied || (state.error instanceof LiveTeachingRequestError && [401, 403, 409].includes(state.error.status))
   const roomWithinWindow = useBoundedRoomAccess(roomUncertain, Math.min(presenceVerifiedAt, state.dataUpdatedAt))
-  const joining = !exiting && !presenceVerifiedAt && !roomUncertain && !roomDenied
+  const joining = !exiting && (!presenceVerifiedAt || !state.isFetchedAfterMount) && !roomUncertain && !roomDenied
   const preserveCall = roomUncertain && !roomDenied && roomWithinWindow && presenceVerifiedAt > 0 && state.dataUpdatedAt > 0 && state.isFetchedAfterMount
   const waitingRoster = useLiveWaitingRoster(sessionId, joined && !exiting && !state.data?.ended_at && !state.isLoading && !state.isError)
   const studentProgress = useLiveStudentSetProgress(sessionId)
@@ -134,7 +134,7 @@ export function LiveSessionRoom({ sessionId }: { sessionId: string }) {
     router.push('/ucat/classes')
   }
 
-  const readable = !exiting && roomWithinWindow && !roomUncertain && !roomDenied
+  const readable = !exiting && state.isFetchedAfterMount && roomWithinWindow && !roomUncertain && !roomDenied
   const waiting = !state.isLoading && readable && !state.data
   const live = readable && !!state.data && !state.data.ended_at
   const phase = state.data?.ended_at ? 'Review' : state.data ? 'Live' : waiting ? 'Waiting' : null
@@ -219,15 +219,8 @@ export function LiveSessionRoom({ sessionId }: { sessionId: string }) {
             {callMode === 'in-person' && session?.class_room ? <p className="text-sm text-muted-foreground">{session.class_room}</p> : null}
             {!joined || waitingRoster.isPending ? <p role="status">Loading participants…</p> :
               waitingRoster.isError ? <p role="alert">Could not load participants.</p> :
-              waitingRoster.data?.length ? <ul aria-label="Session participants" className="divide-y">
-                {waitingRoster.data.map((participant) => <li key={participant.role + '-' + participant.id}
-                  className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-                  <span className="break-words">{participant.name} <span className="text-muted-foreground">· {participant.role === 'tutor' ? 'Tutor' : 'Student'}</span></span>
-                  <span className={participant.present ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground'}>
-                    {participant.present ? 'Joined' : 'Not joined'}
-                  </span>
-                </li>)}
-              </ul> : <p>No participants assigned.</p>}
+              <WaitingRoster participants={waitingRoster.data ?? []} />}
+            <WaitingJoinLinks sessionId={sessionId} />
             <div className="flex flex-wrap justify-end gap-2">
               <Button type="button" variant="outline" disabled={!joined || exiting} onClick={() => setEditingSession(true)}>Edit session</Button>
               <Button type="button" disabled={!joined || command.isPending} onClick={() => setConfirmStart(true)}>Start session</Button>
@@ -258,4 +251,45 @@ export function LiveSessionRoom({ sessionId }: { sessionId: string }) {
     </div>
     </InPersonCast>
   </main>
+}
+
+function WaitingJoinLinks({ sessionId }: { sessionId: string }) {
+  const studentOrigin = (process.env.NEXT_PUBLIC_UCAT_URL || process.env.NEXT_PUBLIC_UCAT_APP_ORIGIN ||
+    (process.env.NODE_ENV === 'development' ? 'http://localhost:3004' : 'https://ucat.altitutor.com')).replace(/\/+$/, '')
+  const id = encodeURIComponent(sessionId)
+  return (
+    <PortalJoinLinks
+      tutorJoinUrl={`${window.location.origin}/ucat/sessions/${id}`}
+      studentJoinUrl={`${studentOrigin}/sessions/${id}`}
+      description="Share these links with people assigned to this session. They sign in before entering."
+    />
+  )
+}
+
+function WaitingRoster({ participants }: { participants: LiveSessionParticipant[] }) {
+  return (
+    <div className="grid items-start gap-3 sm:grid-cols-2">
+      {(['tutor', 'student'] as const).map((role) => {
+        const label = role === 'tutor' ? 'Tutors' : 'Students'
+        const roster = participants.filter((participant) => participant.role === role)
+        return (
+          <section key={role} className="space-y-2">
+            <h3 className="text-sm font-medium">{label}</h3>
+            {roster.length ? (
+              <ul aria-label={label} className="space-y-2">
+                {roster.map((participant) => (
+                  <li key={participant.id} className="flex flex-wrap justify-between gap-2 rounded-lg bg-muted/40 px-3 py-2 text-sm">
+                    <span className="break-words">{participant.name}</span>
+                    <span className={participant.present ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground'}>
+                      {participant.present ? 'Joined' : 'Not joined'}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="text-sm text-muted-foreground">No {label.toLowerCase()} assigned.</p>}
+          </section>
+        )
+      })}
+    </div>
+  )
 }

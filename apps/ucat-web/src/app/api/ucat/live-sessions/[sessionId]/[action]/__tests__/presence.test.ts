@@ -23,3 +23,18 @@ it.each([['42501', 403], ['PT409', 409]])('DEV-598 preserves student presence de
   mockRpc.mockResolvedValue({ data: null, error: { code } })
   expect((await send({ action: 'refresh', revision: 5 })).status).toBe(status)
 })
+
+it('binds a replayable student reservation to the signed-in actor', async () => {
+  const requestId = 'a6860000-0000-4000-8000-000000000081'
+  mockRpc.mockResolvedValue({ data: { revision: 1, active: false }, error: null })
+  const response = await send({ action: 'reserve', revision: 0, requestId })
+  expect(response.status).toBe(200)
+  expect(mockRpc).toHaveBeenCalledWith('ucat_live_reserve_presence', {
+    p_actor_user_id: actor,
+    p_session_id: sessionId,
+    p_actor_role: 'student',
+    p_revision: 0,
+    p_request_id: requestId,
+  })
+  expect((await send({ action: 'refresh', revision: 1, requestId })).status).toBe(400)
+})

@@ -36,7 +36,12 @@ describe("maybeGrantPracticeDayDiscount", () => {
         "does not send legacy wording while Stripe is processing the key",
       retry: "in-flight",
     },
-  ])("$scenario", async ({ retry }) => {
+    {
+      scenario: "does not credit a replacement subscription for the original subscription's answers",
+      retry: null,
+      subscriptionReplaced: true,
+    },
+  ])("$scenario", async ({ retry, subscriptionReplaced }) => {
     jest.useFakeTimers({ doNotFake: ["setTimeout", "clearTimeout"] });
     jest.setSystemTime(new Date("2026-12-16T03:00:00Z"));
     jest.replaceProperty(process, "env", {
@@ -59,24 +64,31 @@ describe("maybeGrantPracticeDayDiscount", () => {
       ucat_subscription_config: [{ min_questions_per_day: 10 }],
       student_ucat_practice_day_credits: [],
       subjects: [{ id: "ucat" }],
-      student_subscriptions: [
-        {
-          stripe_subscription_id: "sub_ucat",
-          billing_interval: "week",
-          current_period_start: "2026-12-11T00:00:00Z",
-          current_period_end: "2026-12-18T00:00:00Z",
-        },
-      ],
       ucat_practice_day_discount_config: [
         { discount_per_day_cents: 200, max_discounts_per_period: 3 },
       ],
       students_billing: [{ stripe_customer_id: "cus_student" }],
     };
+    let currentSubscription = "sub_ucat";
     const mockFetch = jest.fn(
       async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
         const resource = new URL(String(input)).pathname.split("/").at(-1);
         if (resource === "count_submitted_attempts_today") {
+          if (subscriptionReplaced) currentSubscription = "sub_replacement";
           return Response.json(10);
+        }
+        if (resource === "count_submitted_attempts_for_practice_subscription") {
+          if (subscriptionReplaced) currentSubscription = "sub_replacement";
+          const request = JSON.parse(String(init?.body));
+          return Response.json(request.p_stripe_subscription_id === currentSubscription ? 10 : null);
+        }
+        if (resource === "student_subscriptions") {
+          return Response.json([{
+            stripe_subscription_id: currentSubscription,
+            billing_interval: "week",
+            current_period_start: "2026-12-11T00:00:00Z",
+            current_period_end: "2026-12-18T00:00:00Z",
+          }]);
         }
         if (
           init?.method === "POST" ||
@@ -100,7 +112,7 @@ describe("maybeGrantPracticeDayDiscount", () => {
       },
     );
 
-    const didEarn = retry !== "in-flight";
+    const didEarn = retry !== "in-flight" && !subscriptionReplaced;
     await expect(
       maybeGrantPracticeDayDiscount(supabase, "student"),
     ).resolves.toEqual({
@@ -108,11 +120,30 @@ describe("maybeGrantPracticeDayDiscount", () => {
       discountCents: didEarn ? 200 : 0,
     });
 
+    const subscriptionLookup = mockFetch.mock.calls.find(
+      ([url]) => new URL(String(url)).pathname.endsWith("/student_subscriptions"),
+    );
+    expect(new URL(String(subscriptionLookup?.[0])).searchParams.get("status")).toContain("past_due");
+
+    const countRequest = mockFetch.mock.calls.find(
+      ([url]) => new URL(String(url)).pathname.endsWith("/count_submitted_attempts_for_practice_subscription"),
+    );
+    expect(JSON.parse(String(countRequest?.[1]?.body))).toEqual({
+      p_student_id: "student",
+      p_timezone: "America/Los_Angeles",
+      p_stripe_subscription_id: "sub_ucat",
+    });
+
     const creditInsert = mockFetch.mock.calls.find(
       ([url, init]) =>
         String(url).includes("/student_ucat_practice_day_credits") &&
         init?.method === "POST",
     );
+    if (subscriptionReplaced) {
+      expect(creditInsert).toBeUndefined();
+      expect(mockCreateInvoiceItem).not.toHaveBeenCalled();
+      return;
+    }
     expect(JSON.parse(String(creditInsert?.[1]?.body))).toMatchObject({
       credit_date: "2026-12-15",
     });

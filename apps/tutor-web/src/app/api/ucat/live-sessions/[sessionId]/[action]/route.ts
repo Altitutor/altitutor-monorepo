@@ -313,14 +313,19 @@ export async function POST(
   if (action === 'presence') {
     const parsed = z.discriminatedUnion('action', [
       z.object({ action: z.literal('version') }).strict(),
-      z.object({ action: z.enum(['reserve', 'enter', 'refresh', 'leave']), revision: z.number().int().min(0).max(2147483647) }).strict(),
+      z.object({ action: z.literal('reserve'), revision: z.number().int().min(0).max(2147483646), requestId: z.string().uuid().optional() }).strict(),
+      z.object({ action: z.enum(['enter', 'refresh', 'leave']), revision: z.number().int().min(0).max(2147483647) }).strict(),
     ]).safeParse(await request.json().catch(() => null))
     if (!parsed.success) return NextResponse.json({ error: 'Invalid presence command' }, { status: 400 })
-    const service = getServiceRoleClient() as unknown as { rpc: (name: 'ucat_live_presence_command', args: Record<string, unknown>) => Promise<{ data: unknown; error: { code?: string } | null }> }
-    const { data, error } = await service.rpc('ucat_live_presence_command', {
-      p_actor_user_id: access.userId, p_session_id: sessionId, p_actor_role: 'tutor',
-      p_action: parsed.data.action, p_revision: 'revision' in parsed.data ? parsed.data.revision : null,
-    })
+    const service = getServiceRoleClient() as unknown as { rpc: (name: 'ucat_live_presence_command' | 'ucat_live_reserve_presence', args: Record<string, unknown>) => Promise<{ data: unknown; error: { code?: string } | null }> }
+    const actor = { p_actor_user_id: access.userId, p_session_id: sessionId, p_actor_role: 'tutor' }
+    const { data, error } = parsed.data.action === 'reserve' && parsed.data.requestId
+      ? await service.rpc('ucat_live_reserve_presence', {
+        ...actor, p_revision: parsed.data.revision, p_request_id: parsed.data.requestId,
+      })
+      : await service.rpc('ucat_live_presence_command', {
+        ...actor, p_action: parsed.data.action, p_revision: 'revision' in parsed.data ? parsed.data.revision : null,
+      })
     if (error?.code === '42501') return NextResponse.json({ error: 'Not assigned to this UCAT session' }, { status: 403 })
     if (error?.code === 'PT409') return NextResponse.json({ error: 'Presence has changed' }, { status: 409 })
     if (error?.code === '22023') return NextResponse.json({ error: 'Invalid presence command' }, { status: 400 })

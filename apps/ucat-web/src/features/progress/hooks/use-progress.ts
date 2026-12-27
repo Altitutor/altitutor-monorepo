@@ -37,10 +37,11 @@ export function useMockProgress() {
   });
 }
 
-export function useProgressSummary() {
+export function useProgressSummary({ refetchOnMount }: { refetchOnMount?: "always" } = {}) {
   return useQuery({
     queryKey: ["ucat", "progress", "summary"],
     queryFn: fetchProgressSummary,
+    refetchOnMount,
   });
 }
 

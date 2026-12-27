@@ -158,7 +158,9 @@ export function SessionsListPage() {
     const legacyIds = new Set(archive.data ?? []);
     const states = new Map((lifecycle.data ?? []).map((state) => [state.session_id, state]));
     let hasPast = false;
-    const withStatus = sessions.filter((session) => !legacyIds.has(session.session_id) && states.has(session.session_id)).map((session) => {
+    const withStatus = sessions.filter(({ session_id }) =>
+      states.has(session_id) && (!legacyIds.has(session_id) || states.get(session_id)?.started_at),
+    ).map((session) => {
       const dayStatus = getUcatSessionAdelaideDayStatus(session.start_at);
       const liveState = states.get(session.session_id);
       const isLive = !!liveState?.started_at && !liveState.ended_at;
@@ -243,7 +245,7 @@ export function SessionsListPage() {
           ))}
         </motion.div>
       )}
-      {archive.data?.length ? <section className="space-y-4"><h2 className="text-lg font-semibold">Legacy session resources</h2><p className="text-sm text-muted-foreground">Resources from sessions before live teaching.</p><div className="flex flex-col gap-4">{sessions.filter((session) => archive.data.includes(session.session_id)).map((session) => <SessionCard key={`legacy-${session.session_id}`} session={session} legacy />)}</div></section> : null}
+      {archive.data?.length ? <section className="space-y-4"><h2 className="text-lg font-semibold">Legacy session resources</h2><p className="text-sm text-muted-foreground">Resources from sessions before live teaching.</p><div className="flex flex-col gap-4">{sessions.filter((session) => archive.data.includes(session.session_id) && (getUcatSessionAdelaideDayStatus(session.start_at) === "past" || !lifecycle.data?.some((state) => state.session_id === session.session_id && state.started_at))).map((session) => <SessionCard key={`legacy-${session.session_id}`} session={session} legacy />)}</div></section> : null}
     </div>
   );
 }

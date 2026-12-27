@@ -16276,6 +16276,7 @@ export type Database = {
           is_submitted: boolean
           learning_module_block_id: string | null
           live_block_id: string | null
+          live_practice_subscription_id: string | null
           live_question_attempt_id: string | null
           live_session_id: string | null
           mode: string | null
@@ -16299,6 +16300,7 @@ export type Database = {
           is_submitted?: boolean
           learning_module_block_id?: string | null
           live_block_id?: string | null
+          live_practice_subscription_id?: string | null
           live_question_attempt_id?: string | null
           live_session_id?: string | null
           mode?: string | null
@@ -16322,6 +16324,7 @@ export type Database = {
           is_submitted?: boolean
           learning_module_block_id?: string | null
           live_block_id?: string | null
+          live_practice_subscription_id?: string | null
           live_question_attempt_id?: string | null
           live_session_id?: string | null
           mode?: string | null
@@ -26563,6 +26566,7 @@ export type Database = {
         Row: {
           actor_role: string
           actor_user_id: string
+          reservation_request_id: string | null
           revision: number
           session_id: string
           state: string
@@ -26570,6 +26574,7 @@ export type Database = {
         Insert: {
           actor_role: string
           actor_user_id: string
+          reservation_request_id?: string | null
           revision: number
           session_id: string
           state: string
@@ -26577,6 +26582,7 @@ export type Database = {
         Update: {
           actor_role?: string
           actor_user_id?: string
+          reservation_request_id?: string | null
           revision?: number
           session_id?: string
           state?: string
@@ -27250,7 +27256,7 @@ export type Database = {
       }
       ucat_live_student_mock_attempts: {
         Row: {
-          answer_times: Json
+          answer_activity: Json
           block_id: string
           completed_at: string | null
           current_marked_outcomes: Json | null
@@ -27275,7 +27281,7 @@ export type Database = {
           student_id: string
         }
         Insert: {
-          answer_times?: Json
+          answer_activity?: Json
           block_id: string
           completed_at?: string | null
           current_marked_outcomes?: Json | null
@@ -27300,7 +27306,7 @@ export type Database = {
           student_id: string
         }
         Update: {
-          answer_times?: Json
+          answer_activity?: Json
           block_id?: string
           completed_at?: string | null
           current_marked_outcomes?: Json | null
@@ -27805,7 +27811,7 @@ export type Database = {
       }
       ucat_live_student_question_attempts: {
         Row: {
-          answer_times: Json
+          answer_activity: Json
           block_id: string
           completed_at: string | null
           current_correct_count: number | null
@@ -27825,7 +27831,7 @@ export type Database = {
           total_points: number | null
         }
         Insert: {
-          answer_times?: Json
+          answer_activity?: Json
           block_id: string
           completed_at?: string | null
           current_correct_count?: number | null
@@ -27845,7 +27851,7 @@ export type Database = {
           total_points?: number | null
         }
         Update: {
-          answer_times?: Json
+          answer_activity?: Json
           block_id?: string
           completed_at?: string | null
           current_correct_count?: number | null
@@ -27953,7 +27959,7 @@ export type Database = {
       }
       ucat_live_student_set_attempts: {
         Row: {
-          answer_times: Json
+          answer_activity: Json
           block_id: string
           completed_at: string | null
           current_correct_count: number | null
@@ -27976,7 +27982,7 @@ export type Database = {
           total_points: number | null
         }
         Insert: {
-          answer_times?: Json
+          answer_activity?: Json
           block_id: string
           completed_at?: string | null
           current_correct_count?: number | null
@@ -27999,7 +28005,7 @@ export type Database = {
           total_points?: number | null
         }
         Update: {
-          answer_times?: Json
+          answer_activity?: Json
           block_id?: string
           completed_at?: string | null
           current_correct_count?: number | null
@@ -55035,6 +55041,14 @@ export type Database = {
         }
         Returns: number
       }
+      count_submitted_attempts_for_practice_subscription: {
+        Args: {
+          p_stripe_subscription_id: string
+          p_student_id: string
+          p_timezone: string
+        }
+        Returns: number
+      }
       count_submitted_attempts_today: {
         Args: { p_student_id: string; p_timezone?: string }
         Returns: number
@@ -58781,11 +58795,11 @@ export type Database = {
       }
       ucat_live_count_answers_between: {
         Args: {
-          p_answer_times: Json
+          p_answer_activity: Json
           p_from: string
           p_mock: boolean
           p_responses: Json
-          p_started_at: string
+          p_subscription_id: string
           p_until: string
         }
         Returns: number
@@ -58856,6 +58870,10 @@ export type Database = {
         Args: { p_actor_user_id: string }
         Returns: string
       }
+      ucat_live_practice_subscription_id: {
+        Args: { p_student_id: string }
+        Returns: string
+      }
       ucat_live_presence_command: {
         Args: {
           p_action: string
@@ -58904,6 +58922,16 @@ export type Database = {
           p_student_ids: string[]
         }
         Returns: undefined
+      }
+      ucat_live_reserve_presence: {
+        Args: {
+          p_actor_role: string
+          p_actor_user_id: string
+          p_request_id: string
+          p_revision: number
+          p_session_id: string
+        }
+        Returns: Json
       }
       ucat_live_resource_catalog_access: {
         Args: { p_actor_user_id: string; p_session_id: string }

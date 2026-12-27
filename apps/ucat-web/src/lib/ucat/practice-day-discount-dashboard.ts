@@ -145,6 +145,7 @@ export function buildPracticeProgress(
   earnedCreditDates: Set<string>,
   windowDays: number,
   billingDate: string | null,
+  todayQuestionCount?: number,
 ): Pick<
   PracticeDiscountDashboardStatus,
   "today" | "recentDays" | "recentDaysWindowDays"
@@ -162,16 +163,16 @@ export function buildPracticeProgress(
     attemptsByDate.set(dateStr, (attemptsByDate.get(dateStr) ?? 0) + 1);
   }
 
-  const todayQuestions = attemptsByDate.get(todayStr) ?? 0;
+  const todayQuestions = todayQuestionCount ?? attemptsByDate.get(todayStr) ?? 0;
   const todayEarned = earnedCreditDates.has(todayStr);
   const todayRemaining = todayEarned
     ? 0
     : Math.max(0, minQuestions - todayQuestions);
 
   const recentDays: PracticeDiscountDayEntry[] = recentDates.map((date) => {
-    const questionsDone = attemptsByDate.get(date) ?? 0;
-    const earnedCredit = earnedCreditDates.has(date);
     const isToday = date === todayStr;
+    const questionsDone = isToday ? todayQuestions : attemptsByDate.get(date) ?? 0;
+    const earnedCredit = earnedCreditDates.has(date);
     return {
       date,
       weekdayLabel: weekdayShort(date, tz),
@@ -279,7 +280,7 @@ export async function getPracticeDiscountDashboardStatus(
     Date.now() - windowDays * 86_400_000,
   ).toISOString();
 
-  const [{ data: attemptRows }, { data: creditRows }] = await Promise.all([
+  const [{ data: attemptRows }, { data: creditRows }, todayCount] = await Promise.all([
     supabase
       .from("student_question_attempts")
       .select("attempted_at")
@@ -293,7 +294,13 @@ export async function getPracticeDiscountDashboardStatus(
       .select("credit_date, discount_cents")
       .eq("student_id", studentId)
       .is("forfeited_at", null),
+    supabase.rpc("count_submitted_attempts_today", { p_student_id: studentId, p_timezone: tz }),
   ]);
+
+  const todayQuestions = Number(todayCount.data);
+  if (todayCount.error || todayCount.data == null || !Number.isSafeInteger(todayQuestions)) {
+    throw new Error("Could not load today's practice-day progress");
+  }
 
   const earnedCreditDates = new Set<string>();
   for (const credit of creditRows ?? []) {
@@ -316,6 +323,7 @@ export async function getPracticeDiscountDashboardStatus(
     earnedCreditDates,
     windowDays,
     billingDate,
+    todayQuestions,
   );
 
   if (!billingInterval) {

@@ -38,6 +38,7 @@ export function useProgressAttempts(params: {
       return response.json();
     },
     placeholderData: keepPreviousData,
+    refetchOnMount: params.source === "all" ? undefined : "always",
     enabled: params.enabled ?? true,
   });
 }

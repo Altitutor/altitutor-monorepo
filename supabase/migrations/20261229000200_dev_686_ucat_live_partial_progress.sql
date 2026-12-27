@@ -41,10 +41,10 @@ CREATE VIEW public.vstudent_ucat_partial_session_attempts
 WITH (security_barrier = true, security_invoker = false) AS
 WITH departed_blocks AS (
   SELECT assignment.student_id, live.session_id, block.id AS block_id,
-    CASE
-      WHEN block.id = live.active_block_id THEN live.ended_at
-      ELSE coalesce(block.last_departed_at, block.visited_at)
-    END AS activity_at,
+    coalesce(
+      block.last_departed_at,
+      CASE WHEN block.id = live.active_block_id THEN live.ended_at ELSE block.visited_at END
+    ) AS activity_at,
     live.ended_at IS NOT NULL AS review_available
   FROM public.students student
   JOIN public.sessions_students assignment ON assignment.student_id = student.id
@@ -53,7 +53,8 @@ WITH departed_blocks AS (
   JOIN public.ucat_live_session_blocks block ON block.session_id = live.session_id
   WHERE student.user_id = (SELECT auth.uid())
     AND block.visited_at IS NOT NULL
-    AND (live.ended_at IS NOT NULL OR block.id IS DISTINCT FROM live.active_block_id)
+    AND (live.ended_at IS NOT NULL OR block.last_departed_at IS NOT NULL
+      OR block.id IS DISTINCT FROM live.active_block_id)
     AND session.status = 'ACTIVE'
     AND session.calendar_tombstone_until IS NULL
 )
@@ -133,11 +134,11 @@ REVOKE ALL ON public.vstudent_ucat_session_progress_sections FROM PUBLIC, anon, 
 GRANT SELECT ON public.vstudent_ucat_session_progress_sections TO authenticated, service_role;
 
 ALTER TABLE public.ucat_live_student_set_attempts
-  ADD COLUMN answer_times jsonb NOT NULL DEFAULT '{}', ADD COLUMN last_response_at timestamptz;
+  ADD COLUMN answer_activity jsonb NOT NULL DEFAULT '{}', ADD COLUMN last_response_at timestamptz;
 ALTER TABLE public.ucat_live_student_question_attempts
-  ADD COLUMN answer_times jsonb NOT NULL DEFAULT '{}', ADD COLUMN last_response_at timestamptz;
+  ADD COLUMN answer_activity jsonb NOT NULL DEFAULT '{}', ADD COLUMN last_response_at timestamptz;
 ALTER TABLE public.ucat_live_student_mock_attempts
-  ADD COLUMN answer_times jsonb NOT NULL DEFAULT '{}', ADD COLUMN last_response_at timestamptz;
+  ADD COLUMN answer_activity jsonb NOT NULL DEFAULT '{}', ADD COLUMN last_response_at timestamptz;
 
 CREATE FUNCTION public.ucat_live_nonblank_answer_keys(p_responses jsonb, p_mock boolean)
 RETURNS TABLE (answer_key text)
@@ -158,6 +159,24 @@ $$;
 REVOKE ALL ON FUNCTION public.ucat_live_nonblank_answer_keys(jsonb, boolean) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ucat_live_nonblank_answer_keys(jsonb, boolean) TO service_role;
 
+ALTER TABLE public.student_question_attempts ADD COLUMN live_practice_subscription_id text;
+
+CREATE FUNCTION public.ucat_live_practice_subscription_id(p_student_id uuid)
+RETURNS text
+LANGUAGE sql STABLE SECURITY INVOKER SET search_path = ''
+AS $$
+  SELECT subscription.stripe_subscription_id
+  FROM public.student_subscriptions subscription
+  JOIN public.students student ON student.id = subscription.student_id
+  WHERE subscription.student_id = p_student_id
+    AND subscription.subject_id = public.get_ucat_subject_id()
+    AND subscription.status IN ('active', 'trialing', 'past_due')
+    AND student.deleted_at IS NULL
+    AND student.ucat_online_tier_override IS DISTINCT FROM 'force_free';
+$$;
+REVOKE ALL ON FUNCTION public.ucat_live_practice_subscription_id(uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ucat_live_practice_subscription_id(uuid) TO service_role;
+
 CREATE FUNCTION public.ucat_live_stamp_answer_times()
 RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''
@@ -165,14 +184,18 @@ AS $$
 DECLARE
   saved_at timestamptz := clock_timestamp();
   is_mock boolean := TG_TABLE_NAME = 'ucat_live_student_mock_attempts';
+  practice_subscription_id text := public.ucat_live_practice_subscription_id(NEW.student_id);
 BEGIN
-  -- Older answers have no recoverable save time. Keep their original attempt
-  -- start date, and retain the first date even if an answer is edited or cleared.
-  NEW.answer_times := OLD.answer_times || coalesce((
-    SELECT jsonb_object_agg(next.answer_key, CASE WHEN previous.answer_key IS NULL THEN saved_at ELSE OLD.started_at END)
-    FROM public.ucat_live_nonblank_answer_keys(NEW.responses, is_mock) next
+  -- Keep the first answer's date and Stripe subscription when edited or cleared.
+  -- Legacy answers keep the attempt date and have no proven paid eligibility.
+  NEW.answer_activity := OLD.answer_activity || coalesce((
+    SELECT jsonb_object_agg(current_answer.answer_key, jsonb_build_object(
+      'saved_at', CASE WHEN previous.answer_key IS NULL THEN saved_at ELSE OLD.started_at END,
+      'subscription_id', CASE WHEN previous.answer_key IS NULL THEN practice_subscription_id END
+    ))
+    FROM public.ucat_live_nonblank_answer_keys(NEW.responses, is_mock) current_answer
     LEFT JOIN public.ucat_live_nonblank_answer_keys(OLD.responses, is_mock) previous USING (answer_key)
-    WHERE NOT OLD.answer_times ? next.answer_key
+    WHERE NOT OLD.answer_activity ? current_answer.answer_key
   ), '{}'::jsonb);
   NEW.last_response_at := saved_at;
   RETURN NEW;
@@ -191,7 +214,7 @@ BEFORE UPDATE OF responses ON public.ucat_live_student_mock_attempts
 FOR EACH ROW WHEN (OLD.responses IS DISTINCT FROM NEW.responses) EXECUTE FUNCTION public.ucat_live_stamp_answer_times();
 
 CREATE FUNCTION public.ucat_live_count_answers_between(
-  p_responses jsonb, p_answer_times jsonb, p_started_at timestamptz,
+  p_responses jsonb, p_answer_activity jsonb, p_subscription_id text,
   p_from timestamptz, p_until timestamptz, p_mock boolean
 )
 RETURNS bigint
@@ -199,38 +222,41 @@ LANGUAGE sql STABLE STRICT SET search_path = ''
 AS $$
   SELECT count(*)
   FROM public.ucat_live_nonblank_answer_keys(p_responses, p_mock) answer
-  CROSS JOIN LATERAL (SELECT coalesce((p_answer_times->>answer.answer_key)::timestamptz, p_started_at) AS saved_at) clock
-  WHERE clock.saved_at >= p_from AND clock.saved_at < p_until;
+  CROSS JOIN LATERAL (SELECT p_answer_activity->answer.answer_key AS activity) saved
+  WHERE saved.activity->>'subscription_id' = p_subscription_id
+    AND (saved.activity->>'saved_at')::timestamptz >= p_from
+    AND (saved.activity->>'saved_at')::timestamptz < p_until;
 $$;
-REVOKE ALL ON FUNCTION public.ucat_live_count_answers_between(jsonb, jsonb, timestamptz, timestamptz, timestamptz, boolean)
+REVOKE ALL ON FUNCTION public.ucat_live_count_answers_between(jsonb, jsonb, text, timestamptz, timestamptz, boolean)
   FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.ucat_live_count_answers_between(jsonb, jsonb, timestamptz, timestamptz, timestamptz, boolean) TO service_role;
+GRANT EXECUTE ON FUNCTION public.ucat_live_count_answers_between(jsonb, jsonb, text, timestamptz, timestamptz, boolean) TO service_role;
 
 CREATE FUNCTION public.ucat_live_keep_published_answer_time()
 RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''
 AS $$
 DECLARE
-  saved_at timestamptz;
+  activity jsonb;
 BEGIN
   -- Preserve the date across publication so a response stays allocated to the
   -- same practice day as its live copy.
   IF NEW.student_practice_session_id IS NOT NULL THEN
-    SELECT (attempt.answer_times->>NEW.question_id::text)::timestamptz INTO saved_at
+    SELECT attempt.answer_activity->NEW.question_id::text INTO activity
     FROM public.ucat_live_student_question_attempts attempt
     WHERE attempt.id = NEW.student_practice_session_id AND attempt.student_id = NEW.student_id;
   ELSIF NEW.student_question_set_attempt_id IS NOT NULL THEN
     SELECT coalesce(
-      standalone.answer_times->>NEW.question_id::text,
-      mock.answer_times->>(published.question_set_id::text || ':' || NEW.question_id::text)
-    )::timestamptz INTO saved_at
+      standalone.answer_activity->NEW.question_id::text,
+      mock.answer_activity->(published.question_set_id::text || ':' || NEW.question_id::text)
+    ) INTO activity
     FROM public.student_question_set_attempts published
     LEFT JOIN public.ucat_live_student_set_attempts standalone ON standalone.id = published.id
     LEFT JOIN public.ucat_live_student_mock_attempts mock ON mock.id = published.student_ucat_mock_attempt_id
     WHERE published.id = NEW.student_question_set_attempt_id AND published.student_id = NEW.student_id
       AND published.live_session_id IS NOT NULL;
   END IF;
-  NEW.attempted_at := coalesce(saved_at, NEW.attempted_at);
+  NEW.attempted_at := coalesce((activity->>'saved_at')::timestamptz, NEW.attempted_at);
+  NEW.live_practice_subscription_id := activity->>'subscription_id';
   RETURN NEW;
 END;
 $$;
@@ -253,7 +279,8 @@ AS $$
   ),
   today AS (
     SELECT start_at AT TIME ZONE p_timezone AS start_at,
-      (start_at + interval '1 day') AT TIME ZONE p_timezone AS end_at
+      (start_at + interval '1 day') AT TIME ZONE p_timezone AS end_at,
+      public.ucat_live_practice_subscription_id(p_student_id) AS subscription_id
     FROM local_day
   ),
   saved_answers AS (
@@ -263,26 +290,35 @@ AS $$
       AND attempt.is_submitted
       AND attempt.attempted_at >= today.start_at AND attempt.attempted_at < today.end_at
       AND (
+        attempt.live_practice_subscription_id = today.subscription_id
+        OR (
+          attempt.live_session_id IS NULL AND NOT EXISTS (
+            SELECT 1 FROM public.student_question_set_attempts parent
+            WHERE parent.id = attempt.student_question_set_attempt_id AND parent.live_session_id IS NOT NULL
+          )
+        )
+      )
+      AND (
         jsonb_typeof(attempt.answer_snapshot #> '{response,selectedOptionId}') = 'string'
         OR (jsonb_typeof(attempt.answer_snapshot #> '{response,placements}') = 'object'
           AND attempt.answer_snapshot #> '{response,placements}' <> '{}'::jsonb)
       )
     UNION ALL
-    SELECT public.ucat_live_count_answers_between(attempt.responses, attempt.answer_times, attempt.started_at, today.start_at, today.end_at, false)
+    SELECT public.ucat_live_count_answers_between(attempt.responses, attempt.answer_activity, today.subscription_id, today.start_at, today.end_at, false)
     FROM public.ucat_live_student_set_attempts attempt CROSS JOIN today
     WHERE attempt.student_id = p_student_id
       AND greatest(attempt.started_at, attempt.last_response_at) >= today.start_at
       AND attempt.started_at < today.end_at
       AND NOT EXISTS (SELECT 1 FROM public.student_question_set_attempts published WHERE published.id = attempt.id)
     UNION ALL
-    SELECT public.ucat_live_count_answers_between(attempt.responses, attempt.answer_times, attempt.started_at, today.start_at, today.end_at, false)
+    SELECT public.ucat_live_count_answers_between(attempt.responses, attempt.answer_activity, today.subscription_id, today.start_at, today.end_at, false)
     FROM public.ucat_live_student_question_attempts attempt CROSS JOIN today
     WHERE attempt.student_id = p_student_id
       AND greatest(attempt.started_at, attempt.last_response_at) >= today.start_at
       AND attempt.started_at < today.end_at
       AND NOT EXISTS (SELECT 1 FROM public.student_practice_sessions published WHERE published.id = attempt.id)
     UNION ALL
-    SELECT public.ucat_live_count_answers_between(attempt.responses, attempt.answer_times, attempt.started_at, today.start_at, today.end_at, true)
+    SELECT public.ucat_live_count_answers_between(attempt.responses, attempt.answer_activity, today.subscription_id, today.start_at, today.end_at, true)
     FROM public.ucat_live_student_mock_attempts attempt CROSS JOIN today
     WHERE attempt.student_id = p_student_id
       AND greatest(attempt.started_at, attempt.last_response_at) >= today.start_at
@@ -295,6 +331,25 @@ $$;
 COMMENT ON FUNCTION public.count_submitted_attempts_today(uuid, text) IS
   'Count nonblank submitted self-study answers and saved live answers once each for practice-day discounts.';
 
+-- A grant consumes the answers eligible for the same Stripe subscription that
+-- will receive its invoice item. Both reads share this statement's snapshot.
+CREATE FUNCTION public.count_submitted_attempts_for_practice_subscription(
+  p_student_id uuid,
+  p_timezone text,
+  p_stripe_subscription_id text
+)
+RETURNS bigint
+LANGUAGE sql STABLE SECURITY INVOKER SET search_path = ''
+AS $$
+  SELECT CASE
+    WHEN public.ucat_live_practice_subscription_id(p_student_id) = p_stripe_subscription_id
+    THEN public.count_submitted_attempts_today(p_student_id, p_timezone)
+  END;
+$$;
+REVOKE ALL ON FUNCTION public.count_submitted_attempts_for_practice_subscription(uuid, text, text)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.count_submitted_attempts_for_practice_subscription(uuid, text, text) TO service_role;
+
 -- Fast-path answer saves that do not yet qualify or have already earned credit.
 CREATE FUNCTION public.ucat_live_practice_day_candidate(p_actor_user_id uuid)
 RETURNS uuid
@@ -304,13 +359,7 @@ AS $$
   FROM public.students student
   CROSS JOIN LATERAL (SELECT coalesce(nullif(student.timezone, ''), 'Australia/Adelaide') AS timezone) local
   WHERE student.user_id = p_actor_user_id
-    AND EXISTS (
-      SELECT 1 FROM public.student_subscriptions subscription
-      JOIN public.subjects subject ON subject.id = subscription.subject_id
-      WHERE subscription.student_id = student.id AND subject.name = 'UCAT'
-        AND subscription.status IN ('active', 'trialing')
-        AND subscription.stripe_subscription_id IS NOT NULL
-    )
+    AND public.ucat_live_practice_subscription_id(student.id) IS NOT NULL
     AND NOT EXISTS (
       SELECT 1 FROM public.student_ucat_practice_day_credits credit
       WHERE credit.student_id = student.id
@@ -381,9 +430,10 @@ AS $$
         jsonb_build_object('id', section.id)
       )
   )
-  SELECT jsonb_set(
-    base.summary, '{sectionProgress}',
-    coalesce((SELECT jsonb_agg(value ORDER BY (value->>'sectionNumber')::integer) FROM sections), '[]'::jsonb)
+  SELECT base.summary || jsonb_build_object(
+    'sectionProgress',
+      coalesce((SELECT jsonb_agg(value ORDER BY (value->>'sectionNumber')::integer) FROM sections), '[]'::jsonb),
+    'hasPartialSessionWork', EXISTS (SELECT 1 FROM public.vstudent_ucat_partial_session_attempts)
   )
   FROM base;
 $$;

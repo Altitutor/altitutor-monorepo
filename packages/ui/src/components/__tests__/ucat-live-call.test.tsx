@@ -33,7 +33,7 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); });
 
 it("DEV-598 opens a group call with camera and microphone off, permits focus, and destroys it on exit", async () => {
-  await act(async () => root.render(<UcatLiveCall getTicket={getTicket} />)); await settle();
+  await act(async () => root.render(<UcatLiveCall getTicket={getTicket} waiting />)); await settle();
   expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ startAudioOff: true, startVideoOff: true }));
   expect(mockJoin).toHaveBeenCalledWith(expect.objectContaining({ startAudioOff: true, startVideoOff: true }));
   expect(container.textContent).toContain("Alice Williams");
@@ -49,6 +49,52 @@ it("DEV-598 opens a group call with camera and microphone off, permits focus, an
   await act(async () => root.unmount());
   expect(mockDestroy).toHaveBeenCalledTimes(1);
   root = createRoot(container);
+});
+
+it("DEV-686 uses the movable interview preview for live pairs without rejoining", async () => {
+  mockParticipants.mockReturnValue({ local: person("local", "Tutor", true), alice: person("alice", "Student") });
+  const names = new Map([["alice", "Alice Williams"]]);
+  await act(async () => root.render(<UcatLiveCall getTicket={getTicket} participantNames={names} waiting />));
+  await settle();
+  expect(container.querySelector('[aria-label="Session call focus"]')).not.toBeNull();
+
+  await act(async () => root.render(<UcatLiveCall getTicket={getTicket} participantNames={names} />));
+  const pair = container.querySelector('[aria-label="Interview video"]');
+  expect(pair?.textContent).toContain("Alice Williams");
+  const preview = button("Move your video preview (bottom right)");
+  await act(async () => preview.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true })));
+  expect(button("Move your video preview (top right)")).toBe(preview);
+  const remoteAudio = pair?.querySelector("audio");
+  expect(remoteAudio).toBeTruthy();
+
+  await act(async () => button("Switch to side by side").click());
+  expect(container.querySelector('[aria-label^="Move your video preview"]')).toBeNull();
+  expect(pair?.querySelector("audio")).toBe(remoteAudio);
+  await act(async () => button("Switch to picture in picture").click());
+  expect(button("Move your video preview (top right)")).toBeTruthy();
+  expect(mockJoin).toHaveBeenCalledTimes(1);
+  expect(mockDestroy).not.toHaveBeenCalled();
+});
+
+it("DEV-686 switches between pair, group and cast stages on the same call", async () => {
+  const pair = { local: person("local", "Tutor", true), alice: person("alice", "Alice Williams") };
+  await act(async () => root.render(<UcatLiveCall getTicket={getTicket} />));
+  await settle();
+  expect(container.querySelector('[aria-label="Interview video"]')).not.toBeNull();
+
+  mockParticipants.mockReturnValue({ ...pair, bob: person("bob", "Bob Taylor") });
+  await act(async () => listeners.get("participant-joined")?.());
+  expect(container.querySelector('[aria-label="Session call focus"]')?.textContent).toContain("Bob Taylor");
+  mockParticipants.mockReturnValue(pair);
+  await act(async () => listeners.get("participant-left")?.());
+  expect(container.querySelector('[aria-label="Interview video"]')).not.toBeNull();
+
+  await act(async () => root.render(<UcatLiveCall getTicket={getTicket} cast={<p>Shared question</p>} />));
+  expect(container.querySelector('[aria-label="Session call focus"]')?.textContent).toContain("Shared question");
+  await act(async () => root.render(<UcatLiveCall getTicket={getTicket} />));
+  expect(container.querySelector('[aria-label="Interview video"]')).not.toBeNull();
+  expect(mockJoin).toHaveBeenCalledTimes(1);
+  expect(mockDestroy).not.toHaveBeenCalled();
 });
 
 it("DEV-598 lets a student focus the separately supplied tutor cast", async () => {

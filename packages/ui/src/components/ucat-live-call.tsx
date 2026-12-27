@@ -10,7 +10,11 @@ import { captureDevices } from "../lib/interview-media-devices";
 import { InterviewDeviceSettings } from "./interview-device-settings";
 import { MediaControl, ParticipantMedia } from "./interview-media-controls";
 import { WaitingRoomMedia } from "./interview-waiting-media";
-import { InterviewGroupVideoStage } from "./interview-video-stage";
+import {
+  InterviewGroupVideoStage,
+  InterviewVideoStage,
+  type InterviewVideoView,
+} from "./interview-video-stage";
 
 export type UcatLiveCallTicket = { url: string; token: string };
 
@@ -37,6 +41,7 @@ export function UcatLiveCall({ getTicket, cast, waiting = false, participantName
   const [focus, setFocus] = useState<string | null>(null);
   const [speaker, setSpeaker] = useState<string | null>(null);
   const [grid, setGrid] = useState(false);
+  const [pairView, setPairView] = useState<InterviewVideoView>("pip");
   const inputSelection = useRef({ audio: "", video: "" });
   const [audio, setAudio] = useState(false);
   const [video, setVideo] = useState(false);
@@ -113,21 +118,27 @@ export function UcatLiveCall({ getTicket, cast, waiting = false, participantName
   const focused = focus && (focus === "tutor-cast" ? !!cast : participants.some(({ session_id }) => session_id === focus));
   const activeSpeaker = focused ? focus : speaker ?? participants.find(({ local }) => !local)?.session_id ?? null;
   const aliases = { Student: 0, Tutor: 0 };
-  const tiles = participants.map((participant) => {
+  const namedParticipants = participants.map((participant) => {
     const providerName = participant.user_name;
     const name = participantNames?.get(participant.user_id) || (
       !participant.local && (providerName === "Student" || providerName === "Tutor")
         ? providerName + " " + ++aliases[providerName]
         : providerName
     );
-    return {
-      id: participant.session_id,
-      content: <ParticipantMedia participant={participant} name={name} onFocus={() => {
-        setFocus(participant.session_id);
-        setGrid(false);
-      }} />,
-    };
+    return { participant, name };
   });
+  const local = namedParticipants.find(({ participant }) => participant.local);
+  const remote = namedParticipants.find(({ participant }) => !participant.local);
+  const pair = !waiting && !cast && namedParticipants.length === 2 && local && remote
+    ? { local, remote }
+    : null;
+  const tiles = pair ? [] : namedParticipants.map(({ participant, name }) => ({
+    id: participant.session_id,
+    content: <ParticipantMedia participant={participant} name={name} onFocus={() => {
+      setFocus(participant.session_id);
+      setGrid(false);
+    }} />,
+  }));
   if (cast) {
     tiles.push({
       id: "tutor-cast",
@@ -140,6 +151,24 @@ export function UcatLiveCall({ getTicket, cast, waiting = false, participantName
       </div>,
     });
   }
+
+  const notice = (status || error || deviceError) && (
+    <div className="pointer-events-none absolute inset-x-3 bottom-3 z-20 space-y-2">
+      {status && <p role="status" className="text-xs text-white/80">{status}</p>}
+      {(error || deviceError) && (
+        <div role="alert" className="pointer-events-auto space-y-2 rounded-md bg-black/80 p-3 text-sm text-white">
+          <p>{error || deviceError}</p>
+          {error && allowAdmission && (
+            <Button type="button" variant="outline" size="sm" onClick={() => {
+              setError(null);
+              setStatus("Connecting to the call…");
+              setConnectionAttempt((value) => value + 1);
+            }}>Reconnect</Button>
+          )}
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <WaitingRoomMedia available={waiting && allowAdmission}
@@ -162,26 +191,20 @@ export function UcatLiveCall({ getTicket, cast, waiting = false, participantName
             <span className="text-xs text-slate-300">Not recorded</span>
           </div>
         )}
-        <InterviewGroupVideoStage aspectVideo={!waiting} label={grid ? "Session call grid" : "Session call focus"}
-          grid={grid} activeSpeakerId={activeSpeaker} participants={tiles}>
-          {(status || error || deviceError) && (
-            <div className="pointer-events-none absolute inset-x-3 bottom-3 z-20 space-y-2">
-              {status && <p role="status" className="text-xs text-white/80">{status}</p>}
-              {(error || deviceError) && (
-                <div role="alert" className="pointer-events-auto space-y-2 rounded-md bg-black/80 p-3 text-sm text-white">
-                  <p>{error || deviceError}</p>
-                  {error && allowAdmission && (
-                    <Button type="button" variant="outline" size="sm" onClick={() => {
-                      setError(null);
-                      setStatus("Connecting to the call…");
-                      setConnectionAttempt((value) => value + 1);
-                    }}>Reconnect</Button>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-        </InterviewGroupVideoStage>
+        {pair ? (
+          <InterviewVideoStage
+            localVideo={<ParticipantMedia {...pair.local} />}
+            remoteVideo={<ParticipantMedia {...pair.remote} />}
+            view={pairView}
+          >
+            {notice}
+          </InterviewVideoStage>
+        ) : (
+          <InterviewGroupVideoStage aspectVideo={!waiting} label={grid ? "Session call grid" : "Session call focus"}
+            grid={grid} activeSpeakerId={activeSpeaker} participants={tiles}>
+            {notice}
+          </InterviewGroupVideoStage>
+        )}
         <TooltipProvider delayDuration={200}>
           <div className="flex justify-center p-3">
             <div className="flex items-center gap-2 rounded-full bg-black/70 px-3 py-2">
@@ -193,12 +216,19 @@ export function UcatLiveCall({ getTicket, cast, waiting = false, participantName
                 disabled={blocked || (!allowAdmission && !video)} onClick={() => void toggle("video")}>
                 {video ? <Camera aria-hidden /> : <CameraOff aria-hidden />}
               </MediaControl>
-              <MediaControl label={grid || focused ? "Switch to speaker focus" : "Switch to grid"} onClick={() => {
-                setFocus(null);
-                setGrid(!grid && !focused);
-              }}>
-                {grid || focused ? <PictureInPicture aria-hidden /> : <Columns aria-hidden />}
-              </MediaControl>
+              {pair ? (
+                <MediaControl label={pairView === "pip" ? "Switch to side by side" : "Switch to picture in picture"}
+                  onClick={() => setPairView(pairView === "pip" ? "side-by-side" : "pip")}>
+                  {pairView === "pip" ? <Columns aria-hidden /> : <PictureInPicture aria-hidden />}
+                </MediaControl>
+              ) : (
+                <MediaControl label={grid || focused ? "Switch to speaker focus" : "Switch to grid"} onClick={() => {
+                  setFocus(null);
+                  setGrid(!grid && !focused);
+                }}>
+                  {grid || focused ? <PictureInPicture aria-hidden /> : <Columns aria-hidden />}
+                </MediaControl>
+              )}
               <InterviewDeviceSettings call={call.current} callRef={call} selection={inputSelection}
                 disabled={blocked || !allowAdmission} canSend={allowAdmission}
                 micOn={audio} cameraOn={video} />

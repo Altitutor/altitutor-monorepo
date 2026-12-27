@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(8);
+SELECT plan(11);
 
 UPDATE public.sessions SET subject_id = (SELECT id FROM public.subjects WHERE name = 'UCAT')
 WHERE id = '50000000-0000-0000-0000-000000000005';
@@ -42,6 +42,58 @@ SELECT throws_ok($$SELECT public.ucat_live_resource_metadata(
 SELECT ok(NOT has_function_privilege('authenticated',
   'public.ucat_live_resource_catalog_page(uuid,uuid,text,text,integer,integer)', 'EXECUTE'),
   'DEV-686: browsers cannot invoke the service-only catalog');
+
+CREATE TEMP TABLE search_fixture AS
+SELECT stem.id AS stem_id, question.id AS matching_question_id, sibling.id AS sibling_question_id
+FROM public.question_stems stem
+JOIN public.ucat_questions question ON question.question_stem_id = stem.id
+CROSS JOIN LATERAL (
+  SELECT extra.id
+  FROM public.question_stems other_stem
+  JOIN public.ucat_questions extra ON extra.question_stem_id = other_stem.id
+  WHERE other_stem.section_id = stem.section_id AND other_stem.id <> stem.id
+    AND other_stem.status = 'published' AND other_stem.deleted_at IS NULL AND extra.deleted_at IS NULL
+  ORDER BY extra.id
+  LIMIT 1
+) sibling
+WHERE stem.status = 'published' AND stem.deleted_at IS NULL AND question.deleted_at IS NULL
+ORDER BY stem.id, question.id
+LIMIT 1;
+
+UPDATE public.ucat_questions
+SET question_stem_id = (SELECT stem_id FROM search_fixture), index = 999
+WHERE id = (SELECT sibling_question_id FROM search_fixture);
+
+UPDATE public.ucat_questions
+SET question_text = '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Catalog sibling fixture child token"}]}]}'
+WHERE id = (SELECT matching_question_id FROM search_fixture);
+
+UPDATE public.question_stems
+SET stem_text = '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Catalog sibling fixture common passage token"}]}]}'
+WHERE id = (SELECT stem_id FROM search_fixture);
+
+CREATE TEMP TABLE search_results AS
+SELECT search, public.ucat_live_resource_catalog_page(
+  '00000000-0000-0000-0000-000000000010',
+  '50000000-0000-0000-0000-000000000005', 'questions', search, 0, 25
+)->'items' AS items
+FROM (VALUES ('Catalog sibling fixture child token'), ('Catalog sibling fixture common passage token')) AS searches(search);
+
+SELECT is(
+  (SELECT array_agg((item->>'id')::uuid) FROM search_results, jsonb_array_elements(items) AS item
+    WHERE search = 'Catalog sibling fixture child token' AND item->>'kind' = 'question'),
+  ARRAY[(SELECT matching_question_id FROM search_fixture)],
+  'DEV-686: a question-text search includes the matching question and excludes its siblings');
+SELECT ok(
+  (SELECT items @> jsonb_build_array(jsonb_build_object('kind', 'stem', 'id', stem_id))
+    FROM search_results, search_fixture WHERE search = 'Catalog sibling fixture child token'),
+  'DEV-686: a question-text search can also show the matching stem');
+SELECT ok(
+  (SELECT items @> jsonb_build_array(
+    jsonb_build_object('kind', 'question', 'id', matching_question_id),
+    jsonb_build_object('kind', 'question', 'id', sibling_question_id)
+  ) FROM search_results, search_fixture WHERE search = 'Catalog sibling fixture common passage token'),
+  'DEV-686: individual questions can match their shared stem text');
 
 SELECT * FROM finish();
 ROLLBACK;

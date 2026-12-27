@@ -1,6 +1,9 @@
+import { randomUuid } from './lib/random-uuid'
+
 export type UcatPresenceCommand =
   | { action: 'version' }
-  | { action: 'reserve' | 'enter' | 'refresh' | 'leave'; revision: number }
+  | { action: 'reserve'; revision: number; requestId: string }
+  | { action: 'enter' | 'refresh' | 'leave'; revision: number }
 
 type PresenceResponse = { revision?: number }
 type SendPresence = (command: UcatPresenceCommand) => Promise<PresenceResponse>
@@ -10,6 +13,7 @@ function statusOf(error: unknown) {
 }
 
 export class UcatPresenceSession {
+  private readonly requestId = randomUuid()
   private expectedRevision: number | null = null
   private revision: number | null = null
   private entered = false
@@ -50,7 +54,7 @@ export class UcatPresenceSession {
 
     // Retry against the same version. A later tab can acquire a new version
     // without this tab's delayed request displacing it.
-    const { revision } = await this.send({ action: 'reserve', revision: this.expectedRevision })
+    const { revision } = await this.send({ action: 'reserve', revision: this.expectedRevision, requestId: this.requestId })
     if (revision !== this.expectedRevision + 1) {
       throw new Error('Could not verify presence reservation')
     }
