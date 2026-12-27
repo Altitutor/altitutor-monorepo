@@ -20,12 +20,13 @@ it('DEV-598 keeps the UCAT call stage at 16:9 at desktop and narrow widths witho
   const browser = await chromium.launch({ headless: true })
   try {
     const page = await browser.newPage({ viewport: { width: 1000, height: 1000 } })
+    page.setDefaultTimeout(5_000)
     await page.setContent(`<style>${css.css}</style>${html}`)
     for (const width of [800, 320]) {
       await page.locator('#call, #focus, #grid, #interview').evaluateAll((elements, value) => elements.forEach((element) => { (element as HTMLElement).style.width = `${value}px` }), width)
       const interviewBounds = await page.getByRole('group', { name: 'Interview grid' }).boundingBox()
       expect(interviewBounds?.height).toBe(288)
-      for (const label of ['Session call grid', 'Focused session call', 'Participant grid']) {
+      for (const label of ['Session call focus', 'Focused session call', 'Participant grid']) {
         const bounds = await page.getByRole('group', { name: label }).boundingBox()
         expect(bounds).not.toBeNull()
         expect(bounds!.width / bounds!.height).toBeCloseTo(16 / 9, 2)

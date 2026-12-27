@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type Dispatch, type SetStateAction } from 'react'
 import { Button } from '@altitutor/ui'
 import { randomUuid } from '@altitutor/ui/lib/random-uuid'
 import { UcatSortableList } from '@/features/ucat/shared/drag-list'
@@ -9,7 +9,7 @@ import { LiveTeachingRequestError, type LiveAttachment, type LivePreparationPlac
 import { LiveResourcePicker, useLiveResourceOptions } from './LiveResourcePicker'
 import { PreparationPanels } from './PreparationPanels'
 
-type DraftAttachment = {
+export type DraftAttachment = {
   id: string
   placement: LivePreparationPlacement
   label?: string
@@ -61,53 +61,9 @@ function PreparationDraft({ sessionId, active, initial, onClose, onReload }: {
   const [reloading, setReloading] = useState(false)
   const save = useSaveLivePreparation(sessionId)
   const conflict = save.error instanceof LiveTeachingRequestError && save.error.status === 409
-  const placements = useMemo(() => draft.flatMap((item) => 'resource_kind' in item.placement ? [item.placement] : item.lessonResources), [draft])
-  const { options } = useLiveResourceOptions(sessionId, placements)
-  const byId = new Map(draft.map((item) => [item.id, item]))
-  const labelFor = (placement: LiveResourcePlacement) => options.find((option) => 'resource_kind' in option.placement && option.placement.resource_kind === placement.resource_kind && option.id === placement.resource_id)?.label ?? 'Resource'
-  const add = (placement: LivePreparationPlacement, label: string, children: string[] = []) => {
-    setDraft((items) => [...items, { id: randomUuid(), placement, label, lessonResources: [], addedChildLabels: children }])
-  }
-
   return (
     <>
-      <PreparationPanels id="ucat-session-content-panels" primary={(
-        <section aria-label="Session content" className="flex h-full min-h-0 flex-col overflow-hidden p-4">
-          <h3 className="mb-3 shrink-0 font-semibold">Session blocks</h3>
-          {draft.length === 0 ? <p className="text-sm text-muted-foreground">Add content to prepare this session.</p> : null}
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-            <UcatSortableList
-              ids={draft.map((item) => item.id)}
-              onChange={(ids) => setDraft(ids.flatMap((id) => {
-                const item = byId.get(id)
-                return item ? [item] : []
-              }))}
-              onRemove={(id) => setDraft((items) => items.filter((item) => item.id !== id))}
-              showMoveButtons
-              renderLabel={(id) => {
-                const item = byId.get(id)
-                if (!item) return null
-                const children = item.addedChildLabels ?? item.lessonResources.map(labelFor)
-                const label = item.label ?? ('resource_kind' in item.placement ? labelFor(item.placement) : 'Lesson')
-                return (
-                  <div>
-                    <p className="font-medium">{label}</p>
-                    {children.length > 0 ? (
-                      <ul className="mt-1 list-inside list-disc text-muted-foreground">
-                        {children.map((child, index) => <li key={`${index}-${child}`}>{child}</li>)}
-                      </ul>
-                    ) : null}
-                  </div>
-                )
-              }}
-            />
-          </div>
-        </section>
-      )} secondary={(
-        <aside aria-label="Add session content" className="h-full min-h-0 overflow-hidden p-4">
-          <LiveResourcePicker sessionId={sessionId} active={active} onAdd={add} />
-        </aside>
-      )} />
+      <SessionPreparationWorkspace sessionId={sessionId} active={active} draft={draft} setDraft={setDraft} />
       {reloadFailed ? <p role="alert" className="shrink-0 px-6 text-sm text-destructive">Could not reload session content.</p> : null}
       {save.error ? <p role="alert" className="shrink-0 px-6 text-sm text-destructive">{save.error.message}</p> : null}
       <div className="flex shrink-0 justify-end gap-2 border-t px-6 py-4">
@@ -126,5 +82,63 @@ function PreparationDraft({ sessionId, active, initial, onClose, onReload }: {
         </Button>
       </div>
     </>
+  )
+}
+
+export function SessionPreparationWorkspace({ sessionId, active, draft, setDraft }: {
+  sessionId: string | null
+  active: boolean
+  draft: DraftAttachment[]
+  setDraft: Dispatch<SetStateAction<DraftAttachment[]>>
+}) {
+  const placements = useMemo(() => draft.flatMap((item) => {
+    if ('resource_kind' in item.placement) return item.label ? [] : [item.placement]
+    return item.addedChildLabels ? [] : item.lessonResources
+  }), [draft])
+  const { options } = useLiveResourceOptions(sessionId, placements)
+  const byId = new Map(draft.map((item) => [item.id, item]))
+  const labelFor = (placement: LiveResourcePlacement) => options.find((option) => 'resource_kind' in option.placement && option.placement.resource_kind === placement.resource_kind && option.id === placement.resource_id)?.label ?? 'Resource'
+  const add = (placement: LivePreparationPlacement, label: string, children: string[] = []) => {
+    setDraft((items) => [...items, { id: randomUuid(), placement, label, lessonResources: [], addedChildLabels: children }])
+  }
+
+  return (
+    <PreparationPanels id="ucat-session-content-panels" primary={(
+      <section aria-label="Session content" className="flex h-full min-h-0 flex-col overflow-hidden p-4">
+        <h3 className="mb-3 shrink-0 font-semibold">Session blocks</h3>
+        {draft.length === 0 ? <p className="text-sm text-muted-foreground">Add content to prepare this session.</p> : null}
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          <UcatSortableList
+            ids={draft.map((item) => item.id)}
+            onChange={(ids) => setDraft(ids.flatMap((id) => {
+              const item = byId.get(id)
+              return item ? [item] : []
+            }))}
+            onRemove={(id) => setDraft((items) => items.filter((item) => item.id !== id))}
+            showMoveButtons
+            renderLabel={(id) => {
+              const item = byId.get(id)
+              if (!item) return null
+              const children = item.addedChildLabels ?? item.lessonResources.map(labelFor)
+              const label = item.label ?? ('resource_kind' in item.placement ? labelFor(item.placement) : 'Lesson')
+              return (
+                <div>
+                  <p className="font-medium">{label}</p>
+                  {children.length > 0 ? (
+                    <ul className="mt-1 list-inside list-disc text-muted-foreground">
+                      {children.map((child, index) => <li key={`${index}-${child}`}>{child}</li>)}
+                    </ul>
+                  ) : null}
+                </div>
+              )
+            }}
+          />
+        </div>
+      </section>
+    )} secondary={(
+      <aside aria-label="Add session content" className="h-full min-h-0 overflow-hidden p-4">
+        <LiveResourcePicker sessionId={sessionId} active={active} includeLessons onAdd={add} />
+      </aside>
+    )} />
   )
 }

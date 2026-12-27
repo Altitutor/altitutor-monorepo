@@ -91,5 +91,40 @@ SELECT throws_ok($$SELECT public.ucat_live_replace_standalone_roster('00000000-0
 SELECT ok(NOT has_function_privilege('authenticated',
   'public.ucat_live_replace_standalone_roster(uuid,uuid,uuid[],uuid[])', 'EXECUTE'), 'Roster writes only run through the authenticated tutor API');
 
+
+INSERT INTO public.staff_subjects (staff_id, subject_id)
+SELECT '00000000-0000-0000-0000-000000000010', id FROM public.subjects WHERE name = 'UCAT'
+ON CONFLICT DO NOTHING;
+
+SELECT ok(public.ucat_live_online_session_candidates('00000000-0000-0000-0000-000000000010', 'Alice')
+  @> '[{"id":"10000000-0000-0000-0000-000000000001"}]'::jsonb,
+  'An active UCAT tutor can find eligible students before creating a standalone session');
+SELECT throws_ok($$SELECT public.ucat_live_online_session_candidates('10000000-0000-0000-0000-000000000001', 'Alice')$$,
+  '42501', 'UCAT resource access required', 'An unauthorized actor cannot search the roster directory before creation');
+SELECT ok(NOT has_function_privilege('authenticated',
+  'public.ucat_live_online_session_candidates(uuid,text)', 'EXECUTE'), 'Setup roster search is service-only');
+SELECT ok(NOT has_function_privilege('authenticated',
+  'public.ucat_live_create_prepared_online_session(uuid,text,timestamptz,integer,uuid[],jsonb)', 'EXECUTE'),
+  'Prepared creation is service-only');
+
+SELECT public.ucat_live_create_prepared_online_session('00000000-0000-0000-0000-000000000010',
+  'DEV-686 prepared standalone', now() + interval '4 days', 60,
+  ARRAY['10000000-0000-0000-0000-000000000001']::uuid[],
+  '[{"resource_kind":"set","resource_id":"f3000000-0000-4000-8000-000000000002"},
+    {"resource_kind":"learning-module","resource_id":"f2000000-0000-4000-8000-000000000001"}]'
+) AS prepared_session \gset
+SELECT is((SELECT count(*) FROM public.sessions_students WHERE session_id = :'prepared_session'
+  AND student_id = '10000000-0000-0000-0000-000000000001'), 1::bigint, 'Create saves the roster with the schedule');
+SELECT is((SELECT array_agg(resource_kind ORDER BY position) FROM public.ucat_live_session_attachments
+  WHERE session_id = :'prepared_session'), ARRAY['set', 'learning-module'], 'Create saves content in the chosen order');
+
+SELECT throws_ok($$SELECT public.ucat_live_create_prepared_online_session('00000000-0000-0000-0000-000000000010',
+  'DEV-686 rejected standalone', now() + interval '4 days', 60,
+  ARRAY['10000000-0000-0000-0000-000000000001']::uuid[],
+  '[{"resource_kind":"set","resource_id":"a6860000-0000-4000-8000-000000009999"}]')$$,
+  '22023', 'Invalid session preparation', 'Create rejects a resource that is no longer available');
+SELECT is((SELECT count(*) FROM public.sessions WHERE long_name = 'DEV-686 rejected standalone'), 0::bigint,
+  'An invalid attachment rolls back the schedule and roster');
+
 SELECT * FROM finish();
 ROLLBACK;

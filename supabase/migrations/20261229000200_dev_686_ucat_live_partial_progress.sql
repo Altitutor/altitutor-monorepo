@@ -380,25 +380,30 @@ ALTER FUNCTION public.get_student_ucat_section_progress_summary(integer)
 
 CREATE FUNCTION public.get_student_ucat_section_progress_summary(p_section_number integer)
 RETURNS jsonb
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path = ''
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = ''
 AS $$
-  SELECT coalesce(
-    public.get_student_ucat_section_progress_summary_before_partial(p_section_number),
-    (
-      SELECT jsonb_build_object(
-        'section', jsonb_build_object(
-          'sectionId', section.id, 'sectionName', section.name, 'sectionNumber', section.section_number,
-          'correctScore', 0, 'maxScore', 0, 'percentage', 0
-        ),
-        'categoryProgress', '[]'::jsonb
-      )
-      FROM public.ucat_sections section
-      WHERE section.section_number = p_section_number
-        AND EXISTS (
-          SELECT 1 FROM public.vstudent_ucat_partial_session_attempts partial WHERE partial.section_id = section.id
-        )
+DECLARE
+  v_summary jsonb := public.get_student_ucat_section_progress_summary_before_partial(p_section_number);
+BEGIN
+  IF v_summary IS NOT NULL THEN
+    RETURN v_summary;
+  END IF;
+
+  RETURN (
+    SELECT jsonb_build_object(
+      'section', jsonb_build_object(
+        'sectionId', section.id, 'sectionName', section.name, 'sectionNumber', section.section_number,
+        'correctScore', 0, 'maxScore', 0, 'percentage', 0
+      ),
+      'categoryProgress', '[]'::jsonb
     )
+    FROM public.ucat_sections section
+    WHERE section.section_number = p_section_number
+      AND EXISTS (
+        SELECT 1 FROM public.vstudent_ucat_partial_session_attempts partial WHERE partial.section_id = section.id
+      )
   );
+END;
 $$;
 REVOKE ALL ON FUNCTION public.get_student_ucat_section_progress_summary_before_partial(integer) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.get_student_ucat_section_progress_summary(integer) FROM PUBLIC, anon;

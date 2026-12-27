@@ -29,6 +29,7 @@ export type LivePreparationPlacement = { lesson_id: string } | LiveResourcePlace
 export type LiveBlock = LiveResourcePlacement & { id: string; position: number; visited_at: string | null }
 export type LiveSessionState = { started_at: string; ended_at: string | null; active_block_id: string | null; revision: number }
 export type LiveSessionParticipant = { id: string; name: string; role: 'student' | 'tutor'; present: boolean }
+export type LiveCatalogFilters = Record<string, unknown[]>
 export type LiveCatalogKind = 'lesson' | 'learning-module' | 'skill-trainer' | 'questions' | 'set' | 'mock'
 
 export type LiveResourceMetadata = {
@@ -70,9 +71,10 @@ export const liveTeachingApi = {
   async roster(sessionId: string): Promise<LiveSessionParticipant[]> {
     return (await request<{ participants: LiveSessionParticipant[] }>(`/api/ucat/live-sessions/${sessionId}/roster`, { cache: 'no-store' })).participants
   },
-  async catalogPage(sessionId: string | null, kind: LiveCatalogKind, search: string, page: number) {
+  async catalogPage(sessionId: string | null, kind: LiveCatalogKind, search: string, page: number, filters: LiveCatalogFilters) {
     const params = new URLSearchParams({ kind, search, page: String(page) })
     if (sessionId) params.set('sessionId', sessionId)
+    if (Object.keys(filters).length !== 0) params.set('filters', JSON.stringify(filters))
     return request<{ items: LiveCatalogItem[]; hasMore: boolean }>(`/api/ucat/live-resources?${params}`)
   },
   async resourceMetadata(sessionId: string | null, resources: { id: string; kind: LiveResourceKind }[]) {

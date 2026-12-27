@@ -3,6 +3,10 @@ import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { createClient } from '@/shared/lib/supabase/server-ssr'
 import { getServiceRoleClient } from '@/shared/lib/supabase/service-role'
+import {
+  UCAT_FILTER_NOT_IN_ANY_MOCK, UCAT_FILTER_NOT_IN_ANY_SET, UCAT_FILTER_NOT_IN_PRACTICE_POOL,
+  UCAT_FILTER_NO_CATEGORY, UCAT_FILTER_PRACTICE_POOL,
+} from '@/features/ucat/shared/lib/table-filter-sentinel'
 
 const resourceKind = z.enum(['learning-module', 'skill-trainer', 'question', 'stem', 'set', 'mock'])
 const catalogKind = z.enum(['lesson', 'learning-module', 'skill-trainer', 'questions', 'set', 'mock'])
@@ -15,10 +19,53 @@ const catalogInput = z.object({
   page: z.coerce.number().int().min(1).max(10000),
 })
 
+const visibility = z.array(z.enum(['public', 'private'])).max(2).optional()
+const sectionIds = z.array(resourceId).max(100).optional()
+const rangeBound = z.tuple([z.number().finite()]).optional()
+const questionCount = { question_count_min: rangeBound, question_count_max: rangeBound }
+const catalogFilters = {
+  lesson: z.object({}).strict(),
+  'learning-module': z.object({
+    section_id: z.array(z.union([resourceId, z.literal('__none__')])).max(100).optional(),
+    visibility,
+  }).strict(),
+  'skill-trainer': z.object({ section_id: sectionIds }).strict(),
+  questions: z.object({
+    section_id: sectionIds,
+    question_stem_category_id: z.array(z.union([resourceId, z.literal(UCAT_FILTER_NO_CATEGORY)])).max(100).optional(),
+    question_tag_id: z.array(resourceId).max(100).optional(),
+    question_set_id: z.array(z.union([resourceId, z.literal(UCAT_FILTER_NOT_IN_ANY_SET)])).max(100).optional(),
+    visibility: z.array(z.enum(['public', 'private', UCAT_FILTER_PRACTICE_POOL, UCAT_FILTER_NOT_IN_PRACTICE_POOL])).max(4).optional(),
+    ...questionCount,
+  }).strict(),
+  set: z.object({
+    section: z.array(z.string().regex(/^\d+$/)).max(100).optional(),
+    ucat_mock_id: z.array(z.union([resourceId, z.literal(UCAT_FILTER_NOT_IN_ANY_MOCK)])).max(100).optional(),
+    visibility,
+    time_limit: z.tuple([z.literal('__null__')]).optional(),
+    time_limit_min: rangeBound,
+    time_limit_max: rangeBound,
+    stem_count_min: rangeBound,
+    stem_count_max: rangeBound,
+    ...questionCount,
+  }).strict(),
+  mock: z.object({ visibility }).strict(),
+}
+
+function decodeFilters(raw: string | null): unknown {
+  if (raw === null) return {}
+  if (raw.length > 9000) return null
+  try {
+    return JSON.parse(raw) as unknown
+  } catch {
+    return null
+  }
+}
+
 type CatalogRpc = {
   rpc: (
     name: 'ucat_live_resource_catalog_page',
-    args: { p_actor_user_id: string; p_session_id: string | null; p_kind: string; p_search: string; p_offset: number; p_limit: number },
+    args: { p_actor_user_id: string; p_session_id: string | null; p_kind: string; p_search: string; p_offset: number; p_limit: number; p_filters: Record<string, unknown[] | undefined> },
   ) => Promise<{ data: unknown; error: { code?: string } | null }>
 }
 
@@ -54,8 +101,12 @@ export async function GET(request: Request) {
     search: params.get('search') ?? '',
     page: params.get('page') ?? '1',
   })
-  if (!input.success || (input.data.kind === 'lesson' && !input.data.sessionId)) {
+  if (!input.success) {
     return NextResponse.json({ error: 'Invalid resource catalog request' }, { status: 400 })
+  }
+  const filters = catalogFilters[input.data.kind].safeParse(decodeFilters(params.get('filters')))
+  if (!filters.success) {
+    return NextResponse.json({ error: 'Invalid resource catalog filters' }, { status: 400 })
   }
   const service = getServiceRoleClient() as unknown as CatalogRpc
   const { data, error } = await service.rpc('ucat_live_resource_catalog_page', {
@@ -65,6 +116,7 @@ export async function GET(request: Request) {
     p_search: input.data.search,
     p_offset: (input.data.page - 1) * PAGE_SIZE,
     p_limit: PAGE_SIZE,
+    p_filters: filters.data,
   })
   if (error?.code === '42501') return NextResponse.json({ error: 'UCAT resource access required' }, { status: 403 })
   if (error) return NextResponse.json({ error: 'Could not load this resource page' }, { status: 500 })

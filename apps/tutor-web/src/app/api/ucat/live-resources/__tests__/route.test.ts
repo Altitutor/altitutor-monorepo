@@ -27,7 +27,45 @@ it('requests only the selected resource type and searched page', async () => {
     p_search: 'Reasoning',
     p_offset: 25,
     p_limit: 25,
+    p_filters: {},
   })
+})
+
+it('passes question taxonomy filters to the bounded catalog', async () => {
+  const filters = { section_id: [resourceId], question_stem_category_id: ['__ucat_no_category__'] }
+  const params = new URLSearchParams({ kind: 'questions', sessionId, filters: JSON.stringify(filters) })
+  const response = await GET(new Request(`https://local.test/api/ucat/live-resources?${params}`))
+  expect(response.status).toBe(200)
+  expect(rpc).toHaveBeenCalledWith('ucat_live_resource_catalog_page', expect.objectContaining({
+    p_kind: 'questions', p_offset: 0, p_limit: 25, p_filters: filters,
+  }))
+})
+
+it.each([
+  ['questions', { question_set_id: [resourceId, '__ucat_not_in_set__'], visibility: ['__ucat_practice_pool__'] }],
+  ['set', { ucat_mock_id: [resourceId, '__ucat_not_in_mock__'] }],
+])('passes membership filters for %s to the catalog', async (kind, filters) => {
+  const params = new URLSearchParams({ kind, sessionId, filters: JSON.stringify(filters) })
+  const response = await GET(new Request(`https://local.test/api/ucat/live-resources?${params}`))
+  expect(response.status).toBe(200)
+  expect(rpc).toHaveBeenCalledWith('ucat_live_resource_catalog_page', expect.objectContaining({
+    p_kind: kind, p_offset: 0, p_limit: 25, p_filters: filters,
+  }))
+})
+
+it('rejects filters for another resource type', async () => {
+  const params = new URLSearchParams({ kind: 'mock', filters: JSON.stringify({ section_id: [resourceId] }) })
+  const response = await GET(new Request(`https://local.test/api/ucat/live-resources?${params}`))
+  expect(response.status).toBe(400)
+  expect(rpc).not.toHaveBeenCalled()
+})
+
+it('browses Lessons before the standalone session is created', async () => {
+  const response = await GET(new Request('https://local.test/api/ucat/live-resources?kind=lesson'))
+  expect(response.status).toBe(200)
+  expect(rpc).toHaveBeenCalledWith('ucat_live_resource_catalog_page', expect.objectContaining({
+    p_session_id: null, p_kind: 'lesson',
+  }))
 })
 
 it('resolves attached metadata without browsing the catalog', async () => {

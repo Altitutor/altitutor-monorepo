@@ -159,11 +159,16 @@ export function UcatLiveCall({ getTicket, cast, waiting = false, participantName
         <div role="alert" className="pointer-events-auto space-y-2 rounded-md bg-black/80 p-3 text-sm text-white">
           <p>{error || deviceError}</p>
           {error && allowAdmission && (
-            <Button type="button" variant="outline" size="sm" onClick={() => {
-              setError(null);
-              setStatus("Connecting to the call…");
-              setConnectionAttempt((value) => value + 1);
-            }}>Reconnect</Button>
+            <Button type="button" variant="outline" size="sm"
+              className="border-white/40 bg-transparent text-white hover:bg-white/10 hover:text-white"
+              onClick={() => {
+                setError(null);
+                setStatus("Connecting to the call…");
+                setConnectionAttempt((value) => value + 1);
+              }}
+            >
+              Reconnect
+            </Button>
           )}
         </div>
       )}

@@ -1,6 +1,7 @@
 import { isJwtIssuedInFutureError, isUnauthenticatedSessionError } from '@altitutor/shared'
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
+import { placementSchema } from '@/features/ucat/live-teaching/server/preparation-schema'
 import { createClient } from '@/shared/lib/supabase/server-ssr'
 import { getServiceRoleClient } from '@/shared/lib/supabase/service-role'
 
@@ -10,13 +11,6 @@ const modulePreviewSchema = z.object({ blocks: z.array(z.object({ block_type: z.
 const endSchema = z.object({ expected_revision: z.number().int().nonnegative() }).strict()
 const moveSchema = z.object({ block_id: z.string().uuid(), expected_revision: z.number().int().nonnegative() }).strict()
 const reorderSchema = z.object({ block_ids: z.array(z.string().uuid()), expected_revision: z.number().int().nonnegative() }).strict()
-const placementSchema = z.union([
-  z.object({ lesson_id: z.string().uuid() }).strict(),
-  z.object({
-    resource_kind: z.enum(['learning-module', 'question', 'stem', 'set', 'mock', 'skill-trainer']),
-    resource_id: resourceIdSchema,
-  }).strict(),
-])
 const preparationSchema = z.object({
   attachments: z.array(placementSchema),
   expected_attachment_ids: z.array(resourceIdSchema),

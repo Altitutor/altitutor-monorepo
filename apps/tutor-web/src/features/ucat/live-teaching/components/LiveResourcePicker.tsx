@@ -3,16 +3,24 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useQueries } from '@tanstack/react-query'
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, ListToolbar, SkillTrainerItemPreview, Table, TableBody, TableCell, TableHead, TableHeader, TablePagination, TableRow } from '@altitutor/ui'
-import { isUcatSkillTrainerKey } from '@altitutor/shared'
+import { isUcatSkillTrainerKey, type DataTableFilterDefinition } from '@altitutor/shared'
+import { useDebounce } from '@altitutor/shared/hooks'
 import { Eye, Plus } from 'lucide-react'
 import { UcatLearningModuleLessonPreview } from '@/features/ucat/learning-modules/components/UcatLearningModuleLessonPreview'
+import { useUcatCategories, useUcatSections, useUcatTags } from '@/features/ucat/questions/hooks/useUcatQuestions'
+import { buildSetCatalogFilterDefinitions } from '@/features/ucat/shared/lib/set-catalog-filters'
+import { buildStemCatalogFilterDefinitions } from '@/features/ucat/shared/lib/stem-catalog-filters'
+import {
+  UCAT_FILTER_NOT_IN_ANY_MOCK, UCAT_FILTER_NOT_IN_ANY_SET, UCAT_FILTER_NOT_IN_PRACTICE_POOL, UCAT_FILTER_PRACTICE_POOL,
+} from '@/features/ucat/shared/lib/table-filter-sentinel'
+import { UCAT_LEARNING_MODULE_SECTION_NONE } from '@/features/ucat/learning-modules/hooks/useUcatLearningModulesTable'
 import { UcatRichContentBlock } from '@/features/ucat/question-engine-preview/UcatRichContentBlock'
 import { UcatSetPreviewContent } from '@/features/ucat/sets/components/UcatSetPreviewContent'
 import { UcatRowActions } from '@/features/ucat/shared/row-actions'
 import { proseMirrorToPlainText } from '@/features/ucat/shared/lib/rich-text'
 import { tutorTableBodyRow, tutorTableHeaderRow, tutorTableShell, tutorToolbarProps } from '@/shared/lib/tutor-visual'
 import { useLiveCatalogPage, useLiveModulePreview, useLiveQuestionPreview, useLiveResourceMetadata, useLiveTrainerPreview } from '../hooks/useLiveTeaching'
-import { liveTeachingApi, type LiveCatalogItem, type LiveCatalogKind, type LivePreparationPlacement, type LiveResourceKind, type LiveResourceMetadata, type LiveResourcePlacement } from '../api/live-teaching'
+import { liveTeachingApi, type LiveCatalogFilters, type LiveCatalogItem, type LiveCatalogKind, type LivePreparationPlacement, type LiveResourceKind, type LiveResourceMetadata, type LiveResourcePlacement } from '../api/live-teaching'
 import { CastTrainerInk } from './CastTrainerInk'
 import { TrainerAnswers } from './TrainerAnswers'
 import { CastQuestionInk } from './CastQuestionInk'
@@ -50,6 +58,94 @@ const tabs: { kind: LiveCatalogKind; label: string }[] = [
   { kind: 'mock', label: 'Mocks' },
 ]
 
+const visibility: DataTableFilterDefinition = {
+  key: 'visibility',
+  label: 'Visibility',
+  options: [{ label: 'Public', value: 'public' }, { label: 'Private', value: 'private' }],
+}
+
+const numberOfQuestions: DataTableFilterDefinition = {
+  key: 'question_count',
+  label: 'Questions',
+  type: 'number-range',
+  minKey: 'question_count_min',
+  maxKey: 'question_count_max',
+}
+
+const questionVisibility: DataTableFilterDefinition = {
+  ...visibility,
+  options: [
+    ...visibility.options ?? [],
+    { label: 'Practice pool', value: UCAT_FILTER_PRACTICE_POOL },
+    { label: 'Not in practice pool', value: UCAT_FILTER_NOT_IN_PRACTICE_POOL },
+  ],
+}
+
+const membershipByTab = {
+  questions: { relatedKind: 'set', key: 'question_set_id', label: 'Set', emptyValue: UCAT_FILTER_NOT_IN_ANY_SET },
+  set: { relatedKind: 'mock', key: 'ucat_mock_id', label: 'Mock', emptyValue: UCAT_FILTER_NOT_IN_ANY_MOCK },
+} as const
+
+function useLiveCatalogMembership(sessionId: string | null, kind: LiveCatalogKind, active: boolean, filters: LiveCatalogFilters, search: string): DataTableFilterDefinition | null {
+  const membership = kind === 'questions' || kind === 'set' ? membershipByTab[kind] : null
+  const relatedKind = membership?.relatedKind ?? 'set'
+  const debouncedSearch = useDebounce(search.trim(), 250)
+  const choices = useLiveCatalogPage(sessionId, relatedKind, debouncedSearch, 1, {}, active && membership !== null)
+  const selection = useLiveResourceMetadata(sessionId, active && membership
+    ? (filters[membership.key] ?? []).flatMap((id): LiveResourcePlacement[] =>
+        typeof id === 'string' && id !== membership.emptyValue ? [{ resource_id: id, resource_kind: relatedKind }] : [])
+    : [])
+  if (!membership) return null
+
+  const options = new Map<string, string>()
+  options.set(membership.emptyValue, `Not in any ${membership.label.toLowerCase()}`)
+  for (const item of [...choices.data?.items ?? [], ...selection.data ?? []]) {
+    options.set(item.id, item.label ?? 'Untitled')
+  }
+
+  return {
+    key: membership.key,
+    label: membership.label,
+    options: Array.from(options, ([value, label]) => ({ value, label })),
+    searchable: true,
+    searchPlaceholder: `Search ${membership.label.toLowerCase()}s...`,
+  }
+}
+
+function useLiveCatalogFilterDefinitions(kind: LiveCatalogKind, active: boolean, filters: LiveCatalogFilters, membership: DataTableFilterDefinition | null) {
+  const sections = useUcatSections(active && (kind === 'questions' || kind === 'set' || kind === 'learning-module' || kind === 'skill-trainer'))
+  const categories = useUcatCategories(active && kind === 'questions')
+  const tags = useUcatTags(active && kind === 'questions')
+  const sectionOptions = (sections.data ?? []).flatMap((section) => section.id
+    ? [{ label: section.name ?? `Section ${section.section_number ?? ''}`, value: section.id }]
+    : [])
+
+  switch (kind) {
+    case 'questions':
+      return [
+        ...buildStemCatalogFilterDefinitions(sections.data ?? [], categories.data ?? [], tags.data ?? [], filters)
+          .filter((definition) => definition.key !== 'status' && definition.key !== 'visibility'),
+        questionVisibility,
+        numberOfQuestions,
+        ...(membership ? [membership] : []),
+      ]
+    case 'set':
+      return [...buildSetCatalogFilterDefinitions(sections.data), ...(membership ? [membership] : [])]
+    case 'learning-module':
+      return [visibility, {
+        key: 'section_id',
+        label: 'Section',
+        options: [{ label: 'No section', value: UCAT_LEARNING_MODULE_SECTION_NONE }, ...sectionOptions],
+      }]
+    case 'skill-trainer':
+      return [{ key: 'section_id', label: 'Section', options: sectionOptions }]
+    case 'mock':
+      return [visibility]
+    case 'lesson':
+      return []
+  }
+}
+
 function resourceOption(placement: LiveResourcePlacement, metadata?: LiveResourceMetadata): LiveResourceOption {
   const resource = resourceKinds[placement.resource_kind]
   return {
@@ -81,20 +177,26 @@ export function useLiveResourceOptions(sessionId: string | null, placements: rea
 export function LiveResourcePicker({
   sessionId,
   active = true,
+  includeLessons = Boolean(sessionId),
   onAdd,
 }: {
   sessionId: string | null
   active?: boolean
+  includeLessons?: boolean
   onAdd: (placement: LivePreparationPlacement, label: string, children?: string[]) => void
 }) {
   const [kind, setKind] = useState<LiveCatalogKind>('set')
   const [search, setSearch] = useState('')
   const [debounced, setDebounced] = useState('')
+  const [filters, setFilters] = useState<LiveCatalogFilters>({})
+  const [membershipSearch, setMembershipSearch] = useState('')
   const [page, setPage] = useState(1)
   const [preview, setPreview] = useState<LiveResourceOption | null>(null)
   const [visibleColumns, setVisibleColumns] = useState(['name', 'type'])
   const awaitingSearch = search.trim() !== debounced
-  const catalog = useLiveCatalogPage(sessionId, kind, debounced, page, active && !awaitingSearch)
+  const catalog = useLiveCatalogPage(sessionId, kind, debounced, page, filters, active && !awaitingSearch)
+  const membership = useLiveCatalogMembership(sessionId, kind, active, filters, membershipSearch)
+  const filterDefinitions = useLiveCatalogFilterDefinitions(kind, active, filters, membership)
   const rows = (catalog.data?.items ?? []).map(toResourceOption)
 
   useEffect(() => {
@@ -109,13 +211,36 @@ export function LiveResourcePicker({
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
       <div aria-label="Resource type" className="flex shrink-0 flex-wrap gap-2">
-        {tabs.filter((tab) => sessionId || tab.kind !== 'lesson').map((tab) => (
-          <Button key={tab.kind} type="button" size="sm" variant={tab.kind === kind ? 'default' : 'outline'} aria-pressed={tab.kind === kind} onClick={() => { setKind(tab.kind); setPage(1) }}>
+        {tabs.filter((tab) => includeLessons || tab.kind !== 'lesson').map((tab) => (
+          <Button key={tab.kind} type="button" size="sm" variant={tab.kind === kind ? 'default' : 'outline'} aria-pressed={tab.kind === kind} onClick={() => {
+            if (kind === tab.kind) return
+            setKind(tab.kind)
+            setFilters({})
+            setMembershipSearch('')
+            setPage(1)
+          }}>
             {tab.label}
           </Button>
         ))}
       </div>
-      <ListToolbar search={search} onSearchChange={(value) => { setSearch(value.slice(0, 200)); setPage(1) }} searchPlaceholder="Search resources" columnDefinitions={[{ key: 'name', label: 'Name', visibleByDefault: true }, { key: 'type', label: 'Type', visibleByDefault: true }]} visibleColumns={visibleColumns} onVisibleColumnsChange={setVisibleColumns} {...tutorToolbarProps} />
+      <ListToolbar
+        search={search}
+        onSearchChange={(value) => { setSearch(value.slice(0, 200)); setPage(1) }}
+        searchPlaceholder="Search resources"
+        filterDefinitions={filterDefinitions}
+        filters={filters}
+        onFiltersChange={(next) => { setFilters(next); setPage(1) }}
+        onFilterSearchChange={(key, value) => {
+          if (key === membership?.key) setMembershipSearch(value.slice(0, 200))
+        }}
+        columnDefinitions={[
+          { key: 'name', label: 'Name', visibleByDefault: true },
+          { key: 'type', label: 'Type', visibleByDefault: true },
+        ]}
+        visibleColumns={visibleColumns}
+        onVisibleColumnsChange={setVisibleColumns}
+        {...tutorToolbarProps}
+      />
       <div className="min-h-0 flex-1 overflow-auto">
         {awaitingSearch || catalog.isPending ? <p role="status">Loading resources…</p> : catalog.isError ? (
           <div className="flex items-center justify-between gap-2">
@@ -166,7 +291,9 @@ export function ResourcePreviewDialog({ item, sessionId, onClose, onAdd }: {
           <DialogTitle>{item.label}</DialogTitle>
           <DialogDescription>Resource preview</DialogDescription>
         </DialogHeader>
-        {sessionId ? <ResourcePreview item={item} sessionId={sessionId} /> : <LessonResourcePreview item={item} />}
+        {item.tab === 'lessons' ? <LessonPreview lesson={item} sessionId={sessionId} /> : (
+          sessionId ? <ResourcePreview item={item} sessionId={sessionId} /> : <LessonResourcePreview item={item} />
+        )}
         <DialogFooter>
           <Button type="button" variant="outline" onClick={onClose}>Close</Button>
           {onAdd ? <Button type="button" onClick={onAdd}>Add</Button> : null}
@@ -199,7 +326,7 @@ export function ResourcePreview({ item, sessionId, live = false, allowInk = fals
   return <TrainerPreview sessionId={sessionId} trainerId={item.id} trainerKey={item.trainerKey ?? trainerMetadata.data?.[0]?.trainerKey ?? ''} blockId={blockId} allowInk={live && allowInk} showAnswers={live} />
 }
 
-function LessonPreview({ lesson, sessionId }: { lesson: LiveResourceOption; sessionId: string }) {
+function LessonPreview({ lesson, sessionId }: { lesson: LiveResourceOption; sessionId: string | null }) {
   const [index, setIndex] = useState(0)
   const resources = lesson.resources ?? []
   const current = resources[index]
@@ -207,7 +334,11 @@ function LessonPreview({ lesson, sessionId }: { lesson: LiveResourceOption; sess
   if (resources.length === 0) return <p className="min-h-0 flex-1 text-sm text-muted-foreground">This Lesson has no content.</p>
   return <div className="flex min-h-0 flex-1 flex-col gap-3">
     <div className="flex flex-wrap items-center justify-between gap-2"><p className="font-medium">{index + 1} of {resources.length}: {option?.label ?? lesson.children[index]}</p><div className="flex gap-2"><Button type="button" variant="outline" disabled={index === 0} onClick={() => setIndex(index - 1)}>Previous block</Button><Button type="button" variant="outline" disabled={index === resources.length - 1} onClick={() => setIndex(index + 1)}>Next block</Button></div></div>
-    {option ? <ResourcePreview key={`${index}-${option.id}`} item={option} sessionId={sessionId} /> : <p role="alert">This Lesson resource is unavailable.</p>}
+    {option ? (
+      sessionId
+        ? <ResourcePreview key={`${index}-${option.id}`} item={option} sessionId={sessionId} />
+        : <LessonResourcePreview key={`${index}-${option.id}`} item={option} />
+    ) : <p role="alert">This Lesson resource is unavailable.</p>}
   </div>
 }
 

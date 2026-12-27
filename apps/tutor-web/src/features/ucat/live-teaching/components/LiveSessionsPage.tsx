@@ -56,7 +56,7 @@ export function LiveSessionsPage() {
       {rows.map((session) => <TableRow key={session.session_id} data-session-id={session.session_id} className={tutorTableBodyRow}>{visibleColumns.includes('session') ? <TableCell>{session.long_name ?? session.short_name ?? 'UCAT session'}</TableCell> : null}{visibleColumns.includes('when') ? <TableCell className="[&_span]:text-sm [&_span]:leading-5">{session.start_at ? <CalendarEventTimes start={session.start_at} end={session.end_at ?? session.start_at} timezones={timezones} showDate /> : 'Not scheduled'}</TableCell> : null}{visibleColumns.includes('status') ? <TableCell>{status(session)}</TableCell> : null}<TableCell><UcatRowActions actions={actions(session)} /></TableCell></TableRow>)}
       {rows.length === 0 ? <TableRow><TableCell colSpan={visibleColumns.length + 1} className="py-8 text-center text-muted-foreground">No UCAT sessions found.</TableCell></TableRow> : null}
     </TableBody></Table></div>}
-    {creating ? <CreateOnlineSession onClose={() => { setCreating(false); void sessions.refetch() }} onCreated={(id) => { setCreating(false); void sessions.refetch(); setEditing(id) }} /> : null}
+    {creating ? <CreateOnlineSession onClose={() => { setCreating(false); void sessions.refetch() }} onCreated={() => { setCreating(false); void sessions.refetch() }} /> : null}
     {editing ? <LiveSessionEditor sessionId={editing} onClose={() => setEditing(null)} /> : null}
     {reviewing ? <SessionListReview sessionId={reviewing} onClose={() => setReviewing(null)} /> : null}
   </div>
