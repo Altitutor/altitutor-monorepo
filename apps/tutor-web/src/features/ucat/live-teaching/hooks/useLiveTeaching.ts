@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { liveTeachingApi, type LivePreparationPlacement, type LiveResourcePlacement } from '../api/live-teaching'
+import { liveTeachingApi, type LiveCatalogKind, type LivePreparationPlacement, type LiveResourceKind, type LiveResourcePlacement } from '../api/live-teaching'
 import { getSupabaseClient } from '@/shared/lib/supabase/client'
 
 const liveKeys = {
@@ -13,8 +13,28 @@ export function useLiveWaitingRoster(sessionId: string, enabled: boolean) {
   return useQuery({ queryKey: ['ucat', 'live-session', sessionId, 'roster'], queryFn: () => liveTeachingApi.roster(sessionId), enabled, refetchInterval: 5000, retry: false })
 }
 
-export function useLiveSessionCatalog(sessionId: string) {
-  return useQuery({ queryKey: ['ucat', 'live-session', sessionId, 'catalog'], queryFn: () => liveTeachingApi.catalog(sessionId) })
+export function useLiveCatalogPage(sessionId: string | null, kind: LiveCatalogKind, search: string, page: number, enabled = true) {
+  return useQuery({
+    queryKey: ['ucat', 'live-resource-catalog', sessionId, kind, search, page],
+    queryFn: () => liveTeachingApi.catalogPage(sessionId, kind, search, page),
+    enabled,
+    retry: false,
+    staleTime: 30_000,
+  })
+}
+
+export function useLiveResourceMetadata(sessionId: string | null, placements: readonly LiveResourcePlacement[]) {
+  const keys = [...new Set(placements.map(({ resource_kind, resource_id }) => `${resource_kind}:${resource_id}`))].sort()
+  return useQuery({
+    queryKey: ['ucat', 'live-resource-metadata', sessionId, keys],
+    queryFn: () => liveTeachingApi.resourceMetadata(sessionId, keys.map((key) => {
+      const [kind, id] = key.split(':')
+      return { kind: kind as LiveResourceKind, id }
+    })),
+    enabled: keys.length > 0,
+    staleTime: 60_000,
+    retry: false,
+  })
 }
 
 export function useLiveQuestionPreview(sessionId: string, kind: 'set' | 'stem' | 'question' | 'mock' | null, resourceId: string) {
@@ -41,18 +61,21 @@ export function useSaveLiveLesson() {
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: liveKeys.lessons })
       void client.invalidateQueries({ queryKey: ['ucat', 'live-session'] })
+      void client.invalidateQueries({ queryKey: ['ucat', 'live-resource-catalog'] })
+      void client.invalidateQueries({ queryKey: ['ucat', 'live-resource-metadata'] })
     },
   })
 }
 
-export function useLivePreparation(sessionId: string) {
-  return useQuery({ queryKey: liveKeys.preparation(sessionId), queryFn: () => liveTeachingApi.preparation(sessionId) })
+export function useLivePreparation(sessionId: string, enabled = true) {
+  return useQuery({ queryKey: liveKeys.preparation(sessionId), queryFn: () => liveTeachingApi.preparation(sessionId), enabled })
 }
 
 export function useSaveLivePreparation(sessionId: string) {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: (attachments: LivePreparationPlacement[]) => liveTeachingApi.savePreparation(sessionId, attachments),
+    mutationFn: ({ attachments, expectedAttachmentIds }: { attachments: LivePreparationPlacement[]; expectedAttachmentIds: string[] }) =>
+      liveTeachingApi.savePreparation(sessionId, attachments, expectedAttachmentIds),
     onSuccess: () => { void client.invalidateQueries({ queryKey: liveKeys.preparation(sessionId) }) },
   })
 }

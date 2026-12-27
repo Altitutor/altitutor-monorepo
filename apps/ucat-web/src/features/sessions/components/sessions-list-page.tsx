@@ -41,7 +41,7 @@ function SessionCard({
   const action = lifecycle === "Ended" ? "Review session" : lifecycle === "Live" ? "Join session" : "Enter waiting room";
 
   const href = session.session_id
-    ? `/sessions/${encodeURIComponent(session.session_id)}${legacy ? "" : "/live"}`
+    ? `/sessions/${encodeURIComponent(session.session_id)}${legacy ? "/history" : ""}`
     : "#";
 
   const canNavigate = !!session.session_id && (!legacy || !isAbsentLogged);

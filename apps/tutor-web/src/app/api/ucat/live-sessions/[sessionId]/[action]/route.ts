@@ -17,7 +17,10 @@ const placementSchema = z.union([
     resource_id: resourceIdSchema,
   }).strict(),
 ])
-const preparationSchema = z.object({ attachments: z.array(placementSchema) }).strict()
+const preparationSchema = z.object({
+  attachments: z.array(placementSchema),
+  expected_attachment_ids: z.array(resourceIdSchema),
+}).strict()
 const appendSchema = z.object({ placement: placementSchema, expected_revision: z.number().int().nonnegative() }).strict()
 
 async function requireSessionTutor() {
@@ -98,9 +101,9 @@ type ModulePreviewClient = {
 
 type PreparationClient = {
   rpc: (
-    name: 'ucat_live_replace_attachments',
-    args: { p_actor_user_id: string; p_session_id: string; p_attachments: z.infer<typeof preparationSchema>['attachments'] },
-  ) => Promise<{ error: { code?: string } | null }>
+    name: 'ucat_live_replace_prepared_attachments',
+    args: { p_actor_user_id: string; p_session_id: string; p_expected_attachment_ids: string[]; p_attachments: z.infer<typeof preparationSchema>['attachments'] },
+  ) => Promise<{ error: { code?: string; message?: string } | null }>
 }
 
 type MoveClient = {
@@ -280,13 +283,17 @@ export async function PUT(
   if (!parsed.success) return NextResponse.json({ error: 'Invalid session preparation' }, { status: 400 })
 
   const service = getServiceRoleClient() as unknown as PreparationClient
-  const { error } = await service.rpc('ucat_live_replace_attachments', {
+  const { error } = await service.rpc('ucat_live_replace_prepared_attachments', {
     p_actor_user_id: access.userId,
     p_session_id: sessionId,
+    p_expected_attachment_ids: parsed.data.expected_attachment_ids,
     p_attachments: parsed.data.attachments,
   })
   if (error?.code === '42501') return NextResponse.json({ error: 'Not assigned to this UCAT session' }, { status: 403 })
-  if (error?.code === 'PT409') return NextResponse.json({ error: 'Session already started' }, { status: 409 })
+  if (error?.code === 'PT409') {
+    const message = error.message === 'Session already started' ? error.message : 'Session content has changed. Reload the content before saving again.'
+    return NextResponse.json({ error: message }, { status: 409 })
+  }
   if (error?.code === '22023' || error?.code === '22P02') return NextResponse.json({ error: 'Invalid session preparation' }, { status: 400 })
   if (error) return NextResponse.json({ error: 'Could not save session preparation' }, { status: 500 })
   return NextResponse.json({ ok: true })

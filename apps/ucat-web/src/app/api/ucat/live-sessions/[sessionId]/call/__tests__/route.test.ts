@@ -27,11 +27,11 @@ it("DEV-598 denies an unauthenticated call request before issuing a ticket", asy
 });
 it("DEV-598 reads in-person mode without a video ticket or provider key", async () => {
   delete process.env.UCAT_DAILY_API_KEY;
-  mockMode.mockResolvedValue({ data: false, error: null });
+  mockMode.mockResolvedValue({ data: { online: false, participants: [] }, error: null });
   const response = await GET(request("GET"), context);
-  expect(await response.json()).toEqual({ online: false });
+  expect(await response.json()).toEqual({ online: false, participants: [] });
   expect(response.headers.get("Cache-Control")).toBe("no-store");
-  expect(mockMode).toHaveBeenCalledWith("ucat_live_call_mode", { p_actor_user_id: "10000000-0000-0000-0000-000000000001", p_session_id: "50000000-0000-0000-0000-000000000005", p_role: "student" });
+  expect(mockMode).toHaveBeenCalledWith("ucat_live_call_status", { p_actor_user_id: "10000000-0000-0000-0000-000000000001", p_session_id: "50000000-0000-0000-0000-000000000005", p_role: "student" });
   expect(mockIssue).not.toHaveBeenCalled();
 });
 it("DEV-598 does not expose mode for a student denied by session authorization", async () => {

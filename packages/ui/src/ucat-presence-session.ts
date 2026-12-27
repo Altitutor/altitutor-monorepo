@@ -5,8 +5,15 @@ export type UcatPresenceCommand =
 type PresenceResponse = { revision?: number }
 type SendPresence = (command: UcatPresenceCommand) => Promise<PresenceResponse>
 
+function statusOf(error: unknown) {
+  return error && typeof error === 'object' && 'status' in error ? error.status : undefined
+}
+
 export class UcatPresenceSession {
+  private expectedRevision: number | null = null
   private revision: number | null = null
+  private entered = false
+  private entryUncertain = false
   private stopped = false
   private pending: Promise<boolean> | null = null
 
@@ -31,34 +38,56 @@ export class UcatPresenceSession {
     void this.send({ action: 'leave', revision }).catch(() => undefined)
   }
 
+  private async reserve() {
+    if (this.expectedRevision === null) {
+      const { revision } = await this.send({ action: 'version' })
+      if (this.stopped) return null
+      if (typeof revision !== 'number' || !Number.isInteger(revision) || revision < 0) {
+        throw new Error('Could not verify presence version')
+      }
+      this.expectedRevision = revision
+    }
+
+    // Retry against the same version. A later tab can acquire a new version
+    // without this tab's delayed request displacing it.
+    const { revision } = await this.send({ action: 'reserve', revision: this.expectedRevision })
+    if (revision !== this.expectedRevision + 1) {
+      throw new Error('Could not verify presence reservation')
+    }
+    this.revision = revision
+    if (this.stopped) {
+      this.leave(revision)
+      return null
+    }
+    return revision
+  }
+
+  private async enter(revision: number) {
+    const wasUncertain = this.entryUncertain
+    this.entryUncertain = true
+    try {
+      const response = await this.send({ action: 'enter', revision })
+      if (response.revision !== revision) throw new Error('Could not verify presence entry')
+    } catch (error) {
+      if (this.stopped || !wasUncertain || statusOf(error) !== 409) throw error
+      // A committed entry may have lost its response. Refresh can succeed
+      // only for this same active reservation.
+      await this.send({ action: 'refresh', revision })
+    }
+    this.entered = true
+  }
+
   private async run(): Promise<boolean> {
-    if (this.revision !== null) {
-      await this.send({ action: 'refresh', revision: this.revision })
-      return !this.stopped
-    }
-    let version: PresenceResponse
     try {
-      version = await this.send({ action: 'version' })
-    } catch (error) {
-      if (this.stopped) return false
-      throw error
-    }
-    if (this.stopped) return false
-    if (typeof version.revision !== 'number' || !Number.isInteger(version.revision) || version.revision < 0) throw new Error('Could not verify presence version')
-    let revision: number | null = null
-    try {
-      const reservation = await this.send({ action: 'reserve', revision: version.revision })
-      if (typeof reservation.revision !== 'number' || !Number.isInteger(reservation.revision) || reservation.revision <= 0) throw new Error('Could not verify presence reservation')
-      revision = reservation.revision
-      this.revision = revision
-      if (this.stopped) { this.leave(revision); return false }
-      const entered = await this.send({ action: 'enter', revision })
-      if (entered.revision !== revision) throw new Error('Could not verify presence entry')
+      const revision = this.revision ?? await this.reserve()
+      if (revision === null || this.stopped) return false
+      if (this.entered) await this.send({ action: 'refresh', revision })
+      else await this.enter(revision)
       return !this.stopped
     } catch (error) {
       if (this.stopped) return false
-      this.stopped = true
-      if (revision !== null) this.leave(revision)
+      const status = statusOf(error)
+      if (status === 409 || (this.expectedRevision !== null && (status === 401 || status === 403))) this.stop()
       throw error
     }
   }

@@ -1,28 +1,31 @@
 'use client'
 
+import { useState } from 'react'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@altitutor/ui'
 import { UcatDialogShell } from '@/features/ucat/shared/dialog-shell'
 import { LiveSessionPreparation } from './LiveSessionPreparation'
 import { LiveSessionEditorContext } from './LiveSessionEditorContext'
 import { LiveSessionScheduleEditor } from './LiveSessionScheduleEditor'
-import { LiveResourcePicker, useLiveResourceOptions } from './LiveResourcePicker'
-import type { LiveResourceKind } from '../api/live-teaching'
 
 export function LiveSessionEditor({ sessionId, onClose }: { sessionId: string; onClose: () => void }) {
-  const catalog = useLiveResourceOptions(sessionId)
-  const resourceLabel = (kind: LiveResourceKind, id: string) => {
-    const direct = catalog.options.find((item) => 'resource_kind' in item.placement && item.placement.resource_kind === kind && item.id === id)?.label
-    if (direct) return direct
-    for (const lesson of catalog.options) {
-      const index = lesson.resources?.findIndex((resource) => resource.resource_kind === kind && resource.resource_id === id) ?? -1
-      if (index >= 0) return lesson.children[index]
-    }
-    return `${kind} resource`
-  }
-  return <UcatDialogShell open onClose={onClose} title="Edit session" subtitle="Arrange the content for this session" hideCancel defaultExpanded>
-    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-6">
-      <LiveSessionEditorContext sessionId={sessionId} />
-      <LiveSessionScheduleEditor sessionId={sessionId} />
-      {catalog.loading ? <p role="status">Loading resources…</p> : <LiveSessionPreparation sessionId={sessionId} resourceLabel={resourceLabel} picker={(add) => <LiveResourcePicker catalog={catalog} onAdd={add} />} onClose={onClose} />}
-    </div>
-  </UcatDialogShell>
+  const [tab, setTab] = useState<'details' | 'content'>('details')
+  return (
+    <UcatDialogShell open onClose={onClose} title="Edit session" subtitle="Manage the schedule, roster and teaching content" hideFooter mobileFullscreen defaultExpanded>
+      <Tabs value={tab} onValueChange={(value) => setTab(value as typeof tab)} className="flex h-full min-h-0 flex-col overflow-hidden">
+        <div className="shrink-0 border-b px-6 py-3">
+          <TabsList aria-label="Session editor">
+            <TabsTrigger value="details">Details</TabsTrigger>
+            <TabsTrigger value="content">Content</TabsTrigger>
+          </TabsList>
+        </div>
+        <TabsContent value="details" forceMount className="m-0 min-h-0 flex-1 space-y-4 overflow-auto p-6 data-[state=inactive]:hidden">
+          <LiveSessionEditorContext sessionId={sessionId} />
+          <LiveSessionScheduleEditor sessionId={sessionId} />
+        </TabsContent>
+        <TabsContent value="content" forceMount className="m-0 flex min-h-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden">
+          <LiveSessionPreparation sessionId={sessionId} active={tab === 'content'} onClose={onClose} />
+        </TabsContent>
+      </Tabs>
+    </UcatDialogShell>
+  )
 }

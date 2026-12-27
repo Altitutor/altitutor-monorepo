@@ -18,6 +18,7 @@ import { AttemptMetricColumnHeader } from "./attempt-metric-column-header";
 import { ProgressTablePagination } from "./progress-table-pagination";
 import { UcatTableRowActionLink } from "./ucat-table-row-action-link";
 import { LiveReviewUnavailable } from "./live-review-unavailable";
+import { partialSessionAttemptHref, partialSessionAttemptLabel, progressAttemptDate } from "../lib/partial-session-attempt";
 import { format } from "date-fns";
 import { ProgressGraph, type GraphDataType } from "./progress-graph";
 import {
@@ -164,9 +165,7 @@ export function SetAttemptsCard({ sectionNumber }: SetAttemptsCardProps) {
                 </TableRow>
               ) : (
                 standaloneAttempts.map((a) => {
-                  const dateStr = a.completedAt
-                    ? format(new Date(a.completedAt), "dd MMM yyyy")
-                    : format(new Date(a.attemptedAt), "dd MMM yyyy");
+                  const dateStr = format(new Date(progressAttemptDate(a)), "dd MMM yyyy");
 
                   return (
                     <TableRow key={a.id} className={UCAT_TABLE_BODY_ROW}>
@@ -181,7 +180,7 @@ export function SetAttemptsCard({ sectionNumber }: SetAttemptsCardProps) {
                         ) : null}
                       </TableCell>
                       <TableCell>
-                        {formatAttemptTableMetricValue(
+                        {a.partialSession ? partialSessionAttemptLabel(a.partialSession) : formatAttemptTableMetricValue(
                           tableMetric,
                           {
                             scaledScore: a.scaledScore,
@@ -197,9 +196,9 @@ export function SetAttemptsCard({ sectionNumber }: SetAttemptsCardProps) {
                       <TableCell>
                         {a.reviewAvailable === false ? <LiveReviewUnavailable /> : (
                           <UcatTableRowActionLink
-                            href={setAttemptHref(a.id)}
+                            href={a.partialSession ? partialSessionAttemptHref(a.id) : setAttemptHref(a.id)}
                             label="View attempt"
-                            unreviewed={a.reviewCompletedAt == null}
+                            unreviewed={!a.partialSession && a.reviewCompletedAt == null}
                           />
                         )}
                       </TableCell>

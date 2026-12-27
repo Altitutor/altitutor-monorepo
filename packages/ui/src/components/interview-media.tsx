@@ -15,7 +15,6 @@ import {
   Mic,
   MicOff,
   PictureInPicture,
-  Volume2,
 } from "lucide-react";
 import { cn } from "../lib/cn";
 import { Button } from "./button";
@@ -36,12 +35,9 @@ import {
   InterviewGroupVideoStage,
   type InterviewVideoView,
 } from "./interview-video-stage";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "./tooltip";
+import { TooltipProvider } from "./tooltip";
+import { MediaControl, ParticipantMedia } from "./interview-media-controls";
+import { captureDevices, prepareMediaDevices } from "../lib/interview-media-devices";
 
 export interface InterviewMediaProps {
   onCallFailure?: (failure: InterviewCallFailure) => void;
@@ -64,90 +60,8 @@ const blockedMediaMessage =
 const deviceDeniedMessage =
   "Camera or microphone unavailable. Check browser permissions and try again.";
 
-type DeviceAccess = "granted" | "denied" | "needs-gesture" | "unsupported";
-
-function permissionState(name: "camera" | "microphone") {
-  const query = navigator.permissions?.query?.bind(navigator.permissions);
-  if (!query) return Promise.resolve("unknown");
-  return query({ name: name as PermissionName })
-    .then((status) => status.state)
-    .catch(() => "unknown");
-}
-
-let deviceCapture: Promise<DeviceAccess> | null = null;
-// Daily permits one call object per page. A new layout owner must also await
-// teardown from an unmounted waiting-room/previous-round owner.
+// Daily permits one call object per page across waiting and station layouts.
 let dailyClosing = Promise.resolve();
-
-/** Ask for the camera and microphone. A shared request avoids two prompts from one join. */
-function captureDevices() {
-  if (!deviceCapture) {
-    deviceCapture = (async (): Promise<DeviceAccess> => {
-      prepareMediaDevices();
-      const request = navigator.mediaDevices?.getUserMedia?.bind(
-        navigator.mediaDevices,
-      );
-      if (!request) return "unsupported";
-      try {
-        const stream = await request({ audio: true, video: true });
-        stream.getTracks().forEach((track) => track.stop());
-        return "granted";
-      } catch (error) {
-        const blocked =
-          error instanceof DOMException &&
-          (error.name === "NotAllowedError" || error.name === "SecurityError");
-        if (!blocked) return "denied";
-        const states = await Promise.all([
-          permissionState("camera"),
-          permissionState("microphone"),
-        ]);
-        return states.includes("denied") ? "denied" : "needs-gesture";
-      }
-    })().finally(() => {
-      deviceCapture = null;
-    });
-  }
-  return deviceCapture;
-}
-
-function prepareMediaDevices() {
-  type LegacyGetUserMedia = (
-    constraints: MediaStreamConstraints,
-    success: (stream: MediaStream) => void,
-    failure: (error: Error) => void,
-  ) => void;
-  const nav = navigator as Navigator & {
-    webkitGetUserMedia?: LegacyGetUserMedia;
-    getUserMedia?: LegacyGetUserMedia;
-  };
-  if (typeof nav.mediaDevices?.getUserMedia === "function") return true;
-  const legacy = nav.webkitGetUserMedia ?? nav.getUserMedia;
-  if (!legacy) return false;
-  const devices = nav.mediaDevices ?? ({} as MediaDevices);
-  try {
-    if (!nav.mediaDevices)
-      Object.defineProperty(nav, "mediaDevices", {
-        configurable: true,
-        value: devices,
-      });
-  } catch {
-    return false;
-  }
-  try {
-    nav.mediaDevices.getUserMedia = (constraints) =>
-      new Promise((resolve, reject) => {
-        legacy.call(
-          nav,
-          constraints ?? { audio: true, video: true },
-          resolve,
-          reject,
-        );
-      });
-  } catch {
-    return false;
-  }
-  return typeof nav.mediaDevices.getUserMedia === "function";
-}
 
 function mediaError(failure: unknown) {
   const message =
@@ -157,121 +71,6 @@ function mediaError(failure: unknown) {
   return message.includes("WebRTC not supported")
     ? blockedMediaMessage
     : message;
-}
-
-function MediaControl({
-  label,
-  pressed,
-  disabled,
-  onClick,
-  children,
-}: {
-  label: string;
-  pressed?: boolean;
-  disabled?: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button
-          type="button"
-          size="icon"
-          variant="ghost"
-          disabled={disabled}
-          aria-label={label}
-          aria-pressed={pressed}
-          onClick={onClick}
-          className={cn(
-            "rounded-full text-white hover:bg-white/20 hover:text-white",
-            pressed === false && "bg-red-600 text-white hover:bg-red-500",
-          )}
-        >
-          {children}
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent side="top">{label}</TooltipContent>
-    </Tooltip>
-  );
-}
-
-function ParticipantMedia({ participant }: { participant: DailyParticipant }) {
-  const video = useRef<HTMLVideoElement>(null);
-  const audio = useRef<HTMLAudioElement>(null);
-  const [soundBlocked, setSoundBlocked] = useState(false);
-  const videoTrack =
-    participant.tracks.video.state === "playable"
-      ? participant.tracks.video.persistentTrack
-      : undefined;
-  const audioTrack =
-    participant.tracks.audio.state === "playable"
-      ? participant.tracks.audio.persistentTrack
-      : undefined;
-  useEffect(() => {
-    const element = video.current;
-    if (!element) return;
-    element.srcObject = videoTrack ? new MediaStream([videoTrack]) : null;
-    if (videoTrack) void element.play().catch(() => undefined);
-    return () => {
-      element.srcObject = null;
-    };
-  }, [videoTrack]);
-  useEffect(() => {
-    const element = audio.current;
-    if (!element || participant.local) return;
-    element.srcObject = audioTrack ? new MediaStream([audioTrack]) : null;
-    if (audioTrack)
-      void element
-        .play()
-        .then(() => setSoundBlocked(false))
-        .catch(() => setSoundBlocked(true));
-    return () => {
-      element.pause();
-      element.srcObject = null;
-    };
-  }, [audioTrack, participant.local]);
-  return (
-    <div className="relative h-full min-h-0 overflow-hidden bg-slate-950">
-      <video
-        ref={video}
-        muted
-        playsInline
-        autoPlay
-        aria-label={
-          participant.local
-            ? "Your video preview"
-            : `${participant.user_name || "Participant"} video`
-        }
-        className={`h-full w-full object-contain ${participant.local ? "-scale-x-100" : ""}`}
-      />
-      {!videoTrack && (
-        <div className="absolute inset-0 flex items-center justify-center text-slate-400">
-          <CameraOff className="h-8 w-8" aria-hidden />
-        </div>
-      )}
-      {!participant.local && <audio ref={audio} autoPlay />}
-      <span className="absolute left-2 top-2 rounded bg-black/70 px-2 py-1 text-xs text-white">
-        {participant.local ? "You" : participant.user_name || "Participant"}
-      </span>
-      {soundBlocked && (
-        <Button
-          className="absolute right-2 top-2"
-          size="sm"
-          variant="secondary"
-          onClick={() => {
-            void audio.current
-              ?.play()
-              .then(() => setSoundBlocked(false))
-              .catch(() => setSoundBlocked(true));
-          }}
-        >
-          <Volume2 className="mr-2 h-4 w-4" />
-          Enable sound
-        </Button>
-      )}
-    </div>
-  );
 }
 
 /** Private pair calls use server-issued policy/tokens. UI hiding is additional protection. */

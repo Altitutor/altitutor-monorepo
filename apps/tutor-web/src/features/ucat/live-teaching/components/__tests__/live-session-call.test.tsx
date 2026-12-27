@@ -25,10 +25,10 @@ jest.mock('@altitutor/ui', () => {
   const frame = ({ children }: { children: React.ReactNode }) => <div>{children}</div>
   const hidden = () => null
   const Call = ({ sessionId, roomUncertain, onModeChange }: { sessionId: string; roomUncertain?: boolean; onModeChange?: (mode: 'in-person') => void }) => { jest.requireActual<typeof import('react')>('react').useEffect(() => { mockCallMount(); if (mockInPerson) onModeChange?.('in-person') }, []); return <div>Call for {sessionId}{roomUncertain ? ' Uncertain' : ''}</div> }
-  return { UcatPresenceSession: jest.requireActual<typeof import('@altitutor/ui')>('@altitutor/ui').UcatPresenceSession, useBoundedRoomAccess: jest.requireActual<typeof import('@altitutor/ui')>('@altitutor/ui').useBoundedRoomAccess, RichTextEditor: jest.requireActual<typeof import('@altitutor/ui')>('@altitutor/ui').RichTextEditor, Button: (props: React.ButtonHTMLAttributes<HTMLButtonElement>) => <button {...props} />, UcatSessionCall: Call, AlertDialog: hidden, AlertDialogAction: frame, AlertDialogCancel: frame, AlertDialogContent: frame, AlertDialogDescription: frame, AlertDialogFooter: frame, AlertDialogHeader: frame, AlertDialogTitle: frame, Sheet: hidden, SheetContent: frame, SheetDescription: frame, SheetHeader: frame, SheetTitle: frame }
+  return { UcatRoomHeader: jest.requireActual<typeof import('@altitutor/ui')>('@altitutor/ui').UcatRoomHeader, UcatRoomColumns: jest.requireActual<typeof import('@altitutor/ui')>('@altitutor/ui').UcatRoomColumns, UcatPresenceSession: jest.requireActual<typeof import('@altitutor/ui')>('@altitutor/ui').UcatPresenceSession, useBoundedRoomAccess: jest.requireActual<typeof import('@altitutor/ui')>('@altitutor/ui').useBoundedRoomAccess, RichTextEditor: jest.requireActual<typeof import('@altitutor/ui')>('@altitutor/ui').RichTextEditor, Button: (props: React.ButtonHTMLAttributes<HTMLButtonElement>) => <button {...props} />, UcatSessionCall: Call, AlertDialog: hidden, AlertDialogAction: frame, AlertDialogCancel: frame, AlertDialogContent: frame, AlertDialogDescription: frame, AlertDialogFooter: frame, AlertDialogHeader: frame, AlertDialogTitle: frame, Sheet: hidden, SheetContent: frame, SheetDescription: frame, SheetHeader: frame, SheetTitle: frame }
 })
 jest.mock('@/features/ucat/shared/drag-list', () => ({ mergeVisibleOrderIntoFull: jest.fn(), UcatSortableList: () => null }))
-jest.mock('@/features/sessions/hooks/useSessionsQuery', () => ({ useSessions: () => ({ data: [] }) }))
+jest.mock('@/features/sessions/hooks/useSessionsQuery', () => ({ useSession: () => ({ data: undefined }) }))
 jest.mock('../../api/live-teaching', () => ({ LiveTeachingRequestError: jest.requireActual<typeof import('../../api/live-teaching')>('../../api/live-teaching').LiveTeachingRequestError, liveTeachingApi: { presence: async (_sessionId: string, command: { action: string }) => { if (command.action === 'version') { await mockVersion(); return { revision: 0 } }; if (command.action === 'reserve') return { revision: 1 }; if (command.action === 'leave') return mockLeave(command); await mockJoin(command); return { revision: 1 } } } }))
 jest.mock('../LiveSessionBlocks', () => ({ LiveSessionBlocks: () => <div>Blocks</div> }))
 jest.mock('../TutorSessionReview', () => ({ TutorSessionReview: () => <div>Session review</div>, SetReview: jest.requireActual<typeof import('../TutorSessionReview')>('../TutorSessionReview').SetReview, TrainerReview: jest.requireActual<typeof import('../TutorSessionReview')>('../TutorSessionReview').TrainerReview }))
@@ -123,6 +123,23 @@ it('DEV-598 opens a trainer attempt from the live student roster', async () => {
     await act(async () => { jest.advanceTimersByTime(5000) }); await settle()
     expect(global.fetch).toHaveBeenCalledTimes(2)
   } finally { global.fetch = originalFetch; client.clear() }
+})
+
+it('keeps joining status while room state is available and tutor presence is pending', async () => {
+  let enterRoom: () => void = () => undefined
+  mockJoin.mockImplementationOnce(() => new Promise<void>((resolve) => { enterRoom = resolve }))
+
+  await act(async () => root.render(<LiveSessionRoom sessionId={sessionId} />))
+  await settle()
+
+  expect(container.textContent).not.toContain('Could not verify session access.')
+  expect(container.querySelector('[role="status"]')?.textContent).toBe('Joining session…')
+  expect(container.textContent).not.toContain(`Call for ${sessionId}`)
+
+  await act(async () => enterRoom())
+  await settle()
+  expect(container.textContent).toContain('Waiting room')
+  expect(container.textContent).toContain(`Call for ${sessionId}`)
 })
 
 it('DEV-598 does not mount a tutor call when the first heartbeat is unavailable', async () => {

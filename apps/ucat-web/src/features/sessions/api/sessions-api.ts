@@ -1,4 +1,5 @@
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import { collectPages } from "@/lib/supabase/collect-pages";
 import type { Database } from "@altitutor/shared";
 
 type StudentSessionRow =
@@ -46,14 +47,13 @@ function getClient(): SupabaseClient {
 }
 
 export async function getStudentLegacySessionIds(): Promise<string[]> {
-  const client = getClient() as unknown as {
-    from: (name: "vstudent_ucat_live_legacy_session_archive") => {
-      select: (columns: "session_id") => Promise<{ data: { session_id: string }[] | null; error: { message: string } | null }>;
-    };
-  };
-  const { data, error } = await client.from("vstudent_ucat_live_legacy_session_archive").select("session_id");
-  if (error) throw new Error(error.message);
-  return (data ?? []).map((row) => row.session_id);
+  const client = getClient();
+  const rows = await collectPages((from, to) => client
+    .from("vstudent_ucat_live_legacy_session_archive")
+    .select("session_id")
+    .order("session_id")
+    .range(from, to));
+  return rows.flatMap((row) => row.session_id ? [row.session_id] : []);
 }
 
 /** Adelaide calendar day of `startAtIso` vs “today” in Adelaide (ordering + labels). */
@@ -97,39 +97,26 @@ export function getUcatSessionAdelaideDayStatus(
   return "future";
 }
 
-function sortSessionsChronologicalAsc(sessions: StudentUcatSession[]): void {
-  sessions.sort((a, b) => {
-    const aTime = a.start_at ? new Date(a.start_at).getTime() : 0;
-    const bTime = b.start_at ? new Date(b.start_at).getTime() : 0;
-    return aTime - bTime;
-  });
-}
-
 export async function getStudentUcatSessions(): Promise<StudentUcatSession[]> {
-  const supabase = getClient();
-
-  const { data: sessionsData, error: sessionsError } = await supabase
+  const client = getClient();
+  const rows = await collectPages((from, to) => client
     .from("vstudent_operational_sessions")
-    .select("*");
-  if (sessionsError) throw sessionsError;
-
-  const sessions = (sessionsData ?? []).filter(
-    (s): s is StudentUcatSession =>
-      !!s.session_id &&
-      (s.subject_name ?? "").toUpperCase() === "UCAT",
-  );
-
-  sortSessionsChronologicalAsc(sessions);
-
-  return sessions;
+    .select("*")
+    .eq("subject_name", "UCAT")
+    .order("start_at", { nullsFirst: true })
+    .order("session_id")
+    .range(from, to));
+  return rows.filter((session): session is StudentUcatSession => !!session.session_id && session.subject_name === "UCAT");
 }
 
 export async function getStudentSessionLifecycle(): Promise<StudentLiveSessionState[]> {
-  const { data, error } = await getClient()
+  const client = getClient();
+  const rows = await collectPages((from, to) => client
     .from("vstudent_ucat_session_lifecycle")
-    .select("session_id, started_at, ended_at");
-  if (error) throw error;
-  return (data ?? []).filter((state): state is StudentLiveSessionState => !!state.session_id);
+    .select("session_id, started_at, ended_at")
+    .order("session_id")
+    .range(from, to));
+  return rows.filter((state): state is StudentLiveSessionState => !!state.session_id);
 }
 
 export async function getStudentUcatSessionResources(

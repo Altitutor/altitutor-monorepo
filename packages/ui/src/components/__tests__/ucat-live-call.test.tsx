@@ -19,10 +19,10 @@ jest.mock("@daily-co/daily-js", () => ({ __esModule: true, default: { createCall
 
 let container: HTMLDivElement;
 let root: Root;
-const person = (id: string, name: string, local = false) => ({ session_id: id, user_name: name, local, tracks: { audio: { state: "off" }, video: { state: "off" } } }) as unknown as DailyParticipant;
+const person = (id: string, name: string, local = false) => ({ session_id: id, user_id: id, user_name: name, local, tracks: { audio: { state: "off" }, video: { state: "off" } } }) as unknown as DailyParticipant;
 const getTicket = async () => ({ url: "https://fixture.daily.co/session", token: "fixture-token" });
 async function settle() { await act(async () => { for (let index = 0; index < 20; index++) await Promise.resolve(); }); }
-function button(label: string) { const found = Array.from(container.querySelectorAll("button")).find((item) => item.textContent === label); if (!found) throw new Error(`Missing ${label}`); return found; }
+function button(label: string) { const found = Array.from(container.querySelectorAll("button")).find((item) => (item.getAttribute("aria-label") || item.textContent) === label); if (!found) throw new Error(`Missing ${label}`); return found; }
 
 beforeEach(() => {
   container = document.createElement("div"); document.body.appendChild(container); root = createRoot(container);
@@ -54,7 +54,7 @@ it("DEV-598 opens a group call with camera and microphone off, permits focus, an
 it("DEV-598 lets a student focus the separately supplied tutor cast", async () => {
   await act(async () => root.render(<UcatLiveCall getTicket={getTicket} cast={<p>Which conclusion follows?</p>} />)); await settle();
   expect(container.textContent).toContain("Which conclusion follows?");
-  expect(container.querySelector('[aria-label="Session call grid"]')).not.toBeNull();
+  expect(container.querySelector('[aria-label="Session call focus"]')).not.toBeNull();
   await act(async () => button("Focus tutor cast").click());
   expect(container.querySelector('[aria-label="Session call focus"]')).not.toBeNull();
   expect(container.querySelector('[data-focused="true"]')?.textContent).toContain("Which conclusion follows?");
@@ -87,6 +87,50 @@ it("DEV-598 keeps the camera off and reports a device permission failure", async
   await act(async () => button("Turn camera on").click());
   expect(container.querySelector('[role="alert"]')?.textContent).toContain("Could not change the camera");
   expect(button("Turn camera on")).toBeTruthy();
+});
+
+it("DEV-686 requests both private device permissions from the waiting room without publishing them", async () => {
+  const original = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
+  const stop = jest.fn();
+  const getUserMedia = jest.fn(async () => ({ getTracks: () => [{ stop }, { stop }] }));
+  Object.defineProperty(navigator, "mediaDevices", {
+    configurable: true, value: { getUserMedia, enumerateDevices: jest.fn(async () => []) },
+  });
+  try {
+    await act(async () => root.render(<UcatLiveCall getTicket={getTicket} waiting />)); await settle();
+    expect(getUserMedia).not.toHaveBeenCalled();
+    await act(async () => button("Test audio & video").click()); await settle();
+    expect(getUserMedia).toHaveBeenCalledWith({ audio: true, video: true });
+    expect(stop).toHaveBeenCalledTimes(2);
+    expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain("Your test stays on this device");
+    expect(mockAudio).not.toHaveBeenCalled();
+    expect(mockVideo).not.toHaveBeenCalled();
+    expect(mockJoin).toHaveBeenCalledTimes(1);
+    await act(async () => root.render(<UcatLiveCall getTicket={getTicket} />)); await settle();
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    expect(mockJoin).toHaveBeenCalledTimes(1);
+  } finally {
+    if (original) Object.defineProperty(navigator, "mediaDevices", original);
+    else Reflect.deleteProperty(navigator, "mediaDevices");
+  }
+});
+
+it("DEV-686 names authorized participants and gives unlabeled peers distinguishable tiles", async () => {
+  mockParticipants.mockReturnValue({
+    local: person("local", "Tutor", true),
+    alice: person("alice", "Student"),
+    peerOne: person("peer-one", "Student"),
+    peerTwo: person("peer-two", "Student"),
+  });
+  await act(async () => root.render(<UcatLiveCall getTicket={getTicket}
+    participantNames={new Map([["alice", "Alice Williams"]])} />)); await settle();
+  expect(button("Focus Alice Williams")).toBeTruthy();
+  expect(button("Focus Student 1")).toBeTruthy();
+  expect(button("Focus Student 2")).toBeTruthy();
+  expect(container.querySelector('[data-focused="true"]')?.textContent).toContain("Alice Williams");
+  await act(async () => button("Switch to grid").click());
+  expect(container.querySelector('[aria-label="Session call grid"]')).not.toBeNull();
+  expect(mockJoin).toHaveBeenCalledTimes(1);
 });
 
 it("DEV-598 does not send a meeting token to a non-Daily host", async () => {

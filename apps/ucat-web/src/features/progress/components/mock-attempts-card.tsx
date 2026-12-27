@@ -20,6 +20,7 @@ import { AttemptMetricColumnHeader } from "./attempt-metric-column-header";
 import { ProgressTablePagination } from "./progress-table-pagination";
 import { UcatTableRowActionLink } from "./ucat-table-row-action-link";
 import { LiveReviewUnavailable } from "./live-review-unavailable";
+import { partialSessionAttemptHref, partialSessionAttemptLabel, progressAttemptDate } from "../lib/partial-session-attempt";
 import { ProgressGraph, type GraphDataType } from "./progress-graph";
 import {
   formatAttemptTableMetricValue,
@@ -272,7 +273,7 @@ export function MockAttemptsCard({
                 </TableRow>
               ) : (
                 filteredAttempts.map((attempt) => {
-                  const date = attempt.completedAt ?? attempt.attemptedAt;
+                  const date = progressAttemptDate(attempt);
                   return (
                     <TableRow key={attempt.id} className={UCAT_TABLE_BODY_ROW}>
                       <TableCell>
@@ -280,7 +281,7 @@ export function MockAttemptsCard({
                       </TableCell>
                       <TableCell>{attempt.mockName ?? "—"} {attempt.liveSessionId ? <Badge variant="secondary">Session</Badge> : null}</TableCell>
                       <TableCell>
-                        {formatAttemptTableMetricValue(
+                        {attempt.partialSession ? partialSessionAttemptLabel(attempt.partialSession) : formatAttemptTableMetricValue(
                           tableMetric,
                           {
                             scaledScore: attempt.scaledScore,
@@ -298,9 +299,9 @@ export function MockAttemptsCard({
                       <TableCell>
                         {attempt.reviewAvailable === false ? <LiveReviewUnavailable /> : (
                           <UcatTableRowActionLink
-                            href={`/progress/mocks/mock-attempts/${attempt.id}`}
+                            href={attempt.partialSession ? partialSessionAttemptHref(attempt.id) : `/progress/mocks/mock-attempts/${attempt.id}`}
                             label="View attempt"
-                            unreviewed={attempt.reviewCompletedAt == null}
+                            unreviewed={!attempt.partialSession && attempt.reviewCompletedAt == null}
                           />
                         )}
                       </TableCell>

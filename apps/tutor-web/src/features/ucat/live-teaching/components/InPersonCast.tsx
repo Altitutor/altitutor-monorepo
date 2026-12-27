@@ -1,16 +1,38 @@
 'use client'
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { MonitorUp } from 'lucide-react'
 import { Button, UcatSessionCall, type UcatCastInkStroke } from '@altitutor/ui'
 import { OnlineCast } from './OnlineCast'
 
 type Selection = { kind: 'question' | 'trainer'; blockId: string; itemId: string; moduleBlockId: string | null } | { kind: 'content' | 'file' | 'video'; blockId: string; moduleBlockId: string }
-type Cast = { enabled: boolean; selection: Selection | null; onModeChange: (mode: 'loading' | 'online' | 'in-person' | 'error') => void; present: (selection: Selection) => void; clear: () => void; clearItem: (itemId: string, moduleBlockId: string | null) => void; publishInk: (itemId: string, moduleBlockId: string | null, strokes: Array<Omit<UcatCastInkStroke, 'source'>>) => void }
+type Cast = { enabled: boolean; canOpen: boolean; open: () => void; selection: Selection | null; onModeChange: (mode: 'loading' | 'online' | 'in-person' | 'error') => void; present: (selection: Selection) => void; clear: () => void; clearItem: (itemId: string, moduleBlockId: string | null) => void; publishInk: (itemId: string, moduleBlockId: string | null, strokes: Array<Omit<UcatCastInkStroke, 'source'>>) => void }
 const CastContext = createContext<Cast | null>(null)
 export function useInPersonCast() { return useContext(CastContext) }
-export function InPersonSessionCall({ sessionId, roomUncertain = false }: { sessionId: string; roomUncertain?: boolean }) {
+type CallMode = 'loading' | 'online' | 'in-person' | 'error'
+
+export function InPersonSessionCall({ sessionId, roomUncertain, waiting, onModeChange }: {
+  sessionId: string
+  roomUncertain: boolean
+  waiting: boolean
+  onModeChange: (mode: CallMode) => void
+}) {
   const cast = useInPersonCast()
-  return <UcatSessionCall sessionId={sessionId} roomUncertain={roomUncertain} onModeChange={cast?.onModeChange} />
+  const updateCastMode = cast?.onModeChange
+  const updateMode = useCallback((mode: CallMode) => {
+    updateCastMode?.(mode)
+    onModeChange(mode)
+  }, [onModeChange, updateCastMode])
+  return <UcatSessionCall sessionId={sessionId} roomUncertain={roomUncertain} waiting={waiting} onModeChange={updateMode} />
+}
+
+export function InPersonCastButton() {
+  const cast = useInPersonCast()
+  if (!cast?.canOpen) return null
+  return <Button type="button" variant="outline" onClick={cast.open} className="max-lg:size-9 max-lg:px-0">
+    <MonitorUp aria-hidden />
+    <span className="sr-only lg:not-sr-only">{cast.enabled ? 'Reopen cast window' : 'Open cast window'}</span>
+  </Button>
 }
 
 export function InPersonCast({ sessionId, activeBlockId, revision, allowed, children }: { sessionId: string; activeBlockId: string | null; revision: number; allowed: boolean; children: ReactNode }) {
@@ -36,7 +58,7 @@ export function InPersonCast({ sessionId, activeBlockId, revision, allowed, chil
   useEffect(() => { if (!allowed || mode !== 'in-person') { clear(); setEnabled(false); channel.current?.close(); channel.current = null } }, [allowed, mode, clear])
   useEffect(() => () => { clear(); channel.current?.close(); channel.current = null }, [clear])
 
-  const open = () => {
+  const open = useCallback(() => {
     const id = crypto.randomUUID()
     const windowRef = window.open(`/ucat-cast/${sessionId}?channel=${id}`, 'ucat-in-person-cast', 'popup,width=1280,height=800')
     if (!windowRef) { setError('The cast window was blocked. Allow pop-ups and try again.'); return }
@@ -55,7 +77,7 @@ export function InPersonCast({ sessionId, activeBlockId, revision, allowed, chil
       }
     }
     setError(null); setEnabled(true)
-  }
+  }, [clear, send, sessionId])
   useEffect(() => {
     if (!enabled) return
     const timer = window.setInterval(() => {
@@ -90,6 +112,18 @@ export function InPersonCast({ sessionId, activeBlockId, revision, allowed, chil
     strokes.current = next.map((stroke) => ({ ...stroke, source: current }))
     send({ type: 'ink', generation: current.generation, strokes: strokes.current })
   }, [send, sourceVersion])
-  const value = useMemo(() => ({ enabled, selection, onModeChange, present, clear, clearItem, publishInk }), [enabled, selection, onModeChange, present, clear, clearItem, publishInk])
-  return <CastContext.Provider value={value}>{mode === 'in-person' && allowed ? <div className="flex items-center gap-2"><Button type="button" variant="outline" onClick={open}>{enabled ? 'Reopen cast window' : 'Open cast window'}</Button>{error ? <><p role="alert">{error}</p>{failedSelection.current ? <Button type="button" variant="outline" onClick={() => { if (failedSelection.current) present(failedSelection.current) }}>Retry cast</Button> : null}</> : null}</div> : null}<OnlineCast sessionId={sessionId} activeBlockId={activeBlockId} revision={revision} allowed={allowed && mode === 'online'}>{children}</OnlineCast></CastContext.Provider>
+  const canOpen = mode === 'in-person' && allowed
+  const value = useMemo(() => ({ enabled, canOpen, open, selection, onModeChange, present, clear, clearItem, publishInk }), [enabled, canOpen, open, selection, onModeChange, present, clear, clearItem, publishInk])
+  const controls = canOpen && error ? <div className="flex items-center gap-2">
+    <p role="alert">{error}</p>
+    {failedSelection.current ? <Button type="button" variant="outline" onClick={() => {
+      if (failedSelection.current) present(failedSelection.current)
+    }}>Retry cast</Button> : null}
+  </div> : null
+  return <CastContext.Provider value={value}>
+    <OnlineCast sessionId={sessionId} activeBlockId={activeBlockId} revision={revision} allowed={allowed && mode === 'online'}>
+      {children}
+      {controls}
+    </OnlineCast>
+  </CastContext.Provider>
 }

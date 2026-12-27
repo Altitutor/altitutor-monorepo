@@ -148,7 +148,7 @@ function AppShellInner({ children }: AppShellProps) {
   const effectiveCollapsed = sidebarOverride?.collapsedOverride ?? collapsed;
   const hideTopBar = sidebarOverride?.hideTopBar ?? false;
   const isExamRoute = pathname.startsWith("/exam");
-  const isLiveSessionRoute = /^\/sessions\/[^/]+\/live\/?$/.test(pathname);
+  const isLiveSessionRoute = /^\/sessions\/[\da-f-]{36}(?:\/live)?\/?$/i.test(pathname);
   const isImmersiveRoute = isExamRoute;
   const isTutorialRoute = isQuestionEngineTutorialPath(pathname);
   const examToolbarLayout = isMobile
@@ -408,7 +408,7 @@ function AppShellInner({ children }: AppShellProps) {
                       </ExamExperienceProvider>
                     </UcatLagProvider>
                   ) : isLiveSessionRoute ? (
-                    <div className="min-h-0 flex-1 overflow-auto">{children}</div>
+                    <div className="min-h-0 flex-1 overflow-hidden">{children}</div>
                   ) : (
                     <>
                       {!hideTopBar ? (

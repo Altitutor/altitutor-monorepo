@@ -51,3 +51,32 @@ it('DEV-598 does not offer an unavailable review in the set table or dashboard',
   expect(container.textContent).toContain('Review available after the session ends')
   expect(container.querySelector(`a[href*="${completedMock.attempts[0].id}"]`)).toBeNull()
 })
+
+it('DEV-686 lists partial work after moving on and opens review after End', async () => {
+  const attempt = {
+    ...completedAttempt.attempts[0],
+    completedAt: null,
+    scorePoints: null,
+    totalPoints: null,
+    scaledScore: null,
+    reviewAvailable: true,
+    partialSession: { answeredCount: 2, activityAt: '2026-12-29T01:00:00Z' },
+  } as ProgressAttemptRow
+  const render = (reviewAvailable: boolean) => act(async () => root.render(<AttemptHistoryExplorer
+    source="set"
+    title="Set attempts"
+    defaultMetric="scaled_score"
+    metricOptions={[{ value: 'scaled_score', label: 'Scaled score' }]}
+    previewData={{ series: [], attempts: [{ ...attempt, reviewAvailable }] }}
+  />))
+  await render(false)
+  expect(container.textContent).toContain('Partial · 2 answered')
+  expect(container.textContent).toContain('Review available after the session ends')
+  expect(container.querySelector(`a[href="/progress/session-attempts/${attempt.id}"]`)).toBeNull()
+  await render(true)
+  const review = container.querySelector(`a[href="/progress/session-attempts/${attempt.id}"]`)
+  expect(review?.textContent).toContain(completedAttempt.attempts[0].questionSetName)
+  expect(review?.textContent).toContain('Partial · 2 answered')
+  expect(review?.textContent).not.toContain('310')
+  expect(container.textContent).toContain('View all attempts')
+})

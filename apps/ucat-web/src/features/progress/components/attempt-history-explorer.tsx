@@ -29,6 +29,7 @@ import { AttemptMetricColumnHeader } from "./attempt-metric-column-header";
 import { ProgressTablePagination } from "./progress-table-pagination";
 import { UcatTableRowActionLink } from "./ucat-table-row-action-link";
 import { LiveReviewUnavailable } from "./live-review-unavailable";
+import { partialSessionAttemptHref, partialSessionAttemptLabel, progressAttemptDate } from "../lib/partial-session-attempt";
 import {
   UnreviewedAttemptDot,
   UnreviewedAttemptTooltip,
@@ -76,10 +77,6 @@ export type AttemptHistoryPreviewData = {
   attempts: ProgressAttemptRow[];
 };
 
-function attemptDate(attempt: ProgressAttemptRow): string | null {
-  return attempt.completedAt ?? attempt.attemptedAt ?? null;
-}
-
 function attemptName(attempt: ProgressAttemptRow): string {
   if (attempt.source === "practice") return `${attempt.sectionName} practice`;
   if (attempt.source === "set") return attempt.questionSetName ?? "UCAT set";
@@ -87,6 +84,7 @@ function attemptName(attempt: ProgressAttemptRow): string {
 }
 
 function attemptHref(attempt: ProgressAttemptRow, sectionNumber?: number) {
+  if (attempt.partialSession) return partialSessionAttemptHref(attempt.id);
   if (attempt.source === "practice") {
     return `/progress/practice-sessions/${attempt.id}`;
   }
@@ -102,6 +100,7 @@ function attemptMetricValue(
   attempt: ProgressAttemptRow,
   metric: AttemptTableMetric,
 ): string {
+  if (attempt.partialSession) return partialSessionAttemptLabel(attempt.partialSession);
   if (attempt.source === "practice") {
     return formatAttemptTableMetricValue(
       metric,
@@ -155,7 +154,7 @@ function filterPreviewAttempts(
 
   return attempts
     .filter((attempt) => {
-      const date = attemptDate(attempt);
+      const date = progressAttemptDate(attempt);
       if (!date) return false;
       const dateKey = date.slice(0, 10);
       if (selectedRange) {
@@ -164,7 +163,7 @@ function filterPreviewAttempts(
       return dateRange === "all" || new Date(date) >= cutoff;
     })
     .sort((left, right) =>
-      (attemptDate(right) ?? "").localeCompare(attemptDate(left) ?? ""),
+      (progressAttemptDate(right) ?? "").localeCompare(progressAttemptDate(left) ?? ""),
     );
 }
 
@@ -245,7 +244,8 @@ export function AttemptHistoryExplorer({
     [dateRange, metric, previewData?.series, seriesQuery.data?.points],
   );
   const rawSeries = previewData?.series ?? seriesQuery.data?.points ?? [];
-  const hasAnyAttempts = rawSeries.some((point) => point.attemptCount > 0);
+  const hasAnyAttempts = rawSeries.some((point) => point.attemptCount > 0) ||
+    (previewData?.attempts.length ?? recentQuery.data?.total ?? 0) > 0;
   const recentAttempts = previewData
     ? previewRecentAttempts.slice(0, RECENT_ATTEMPTS_LIMIT)
     : (recentQuery.data?.attempts ?? []);
@@ -358,7 +358,7 @@ export function AttemptHistoryExplorer({
           <div className="mt-4 divide-y divide-border/60">
             {recentAttempts.length > 0 ? (
               recentAttempts.map((attempt) => {
-                const date = attemptDate(attempt);
+                const date = progressAttemptDate(attempt);
                 if (attempt.reviewAvailable === false) {
                   return (
                     <div key={`${attempt.source}-${attempt.id}`} className="flex items-center gap-3 rounded-xl px-2 py-2.5">
@@ -382,7 +382,7 @@ export function AttemptHistoryExplorer({
                       UCAT_FOCUS_RING_INSET,
                     )}
                     aria-label={
-                      attempt.reviewCompletedAt == null
+                      !attempt.partialSession && attempt.reviewCompletedAt == null
                         ? `${attemptName(attempt)}. This attempt is unreviewed.`
                         : undefined
                     }
@@ -403,12 +403,12 @@ export function AttemptHistoryExplorer({
                       className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5"
                       aria-hidden
                     />
-                    {attempt.reviewCompletedAt == null ? (
+                    {!attempt.partialSession && attempt.reviewCompletedAt == null ? (
                       <UnreviewedAttemptDot />
                     ) : null}
                   </Link>
                 );
-                return attempt.reviewCompletedAt == null ? (
+                return !attempt.partialSession && attempt.reviewCompletedAt == null ? (
                   <UnreviewedAttemptTooltip
                     key={`${attempt.source}-${attempt.id}`}
                   >
@@ -421,8 +421,8 @@ export function AttemptHistoryExplorer({
             ) : (
               <p className="py-5 text-sm text-muted-foreground">
                 {selectedRange
-                  ? "No completed attempts in this period."
-                  : "No completed attempts yet."}
+                  ? "No attempts in this period."
+                  : "No attempts yet."}
               </p>
             )}
           </div>
@@ -489,7 +489,7 @@ export function AttemptHistoryExplorer({
               </TableHeader>
               <TableBody>
                 {allAttempts.map((attempt) => {
-                  const date = attemptDate(attempt);
+                  const date = progressAttemptDate(attempt);
                   return (
                     <TableRow
                       key={`${attempt.source}-${attempt.id}`}
@@ -509,7 +509,7 @@ export function AttemptHistoryExplorer({
                           <UcatTableRowActionLink
                             href={attemptHref(attempt, sectionNumber)}
                             label="View attempt"
-                            unreviewed={attempt.reviewCompletedAt == null}
+                            unreviewed={!attempt.partialSession && attempt.reviewCompletedAt == null}
                           />
                         )}
                       </TableCell>

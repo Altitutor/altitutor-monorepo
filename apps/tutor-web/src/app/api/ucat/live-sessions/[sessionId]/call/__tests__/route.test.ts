@@ -28,11 +28,11 @@ it('DEV-598 denies non-tutors before requesting a call ticket', async () => {
 })
 it('DEV-598 reads online mode without a video ticket or provider key', async () => {
   delete process.env.UCAT_DAILY_API_KEY
-  mockMode.mockResolvedValue({ data: true, error: null })
+  mockMode.mockResolvedValue({ data: { online: true, participants: [{ id: '10000000-0000-4000-8000-000000000001', name: 'Alice Williams' }] }, error: null })
   const response = await GET(request('GET'), context)
-  expect(await response.json()).toEqual({ online: true })
+  expect(await response.json()).toEqual({ online: true, participants: [{ id: '10000000-0000-4000-8000-000000000001', name: 'Alice Williams' }] })
   expect(response.headers.get('Cache-Control')).toBe('no-store')
-  expect(mockMode).toHaveBeenCalledWith('ucat_live_call_mode', { p_actor_user_id: '00000000-0000-0000-0000-000000000010', p_session_id: '50000000-0000-0000-0000-000000000005', p_role: 'tutor' })
+  expect(mockMode).toHaveBeenCalledWith('ucat_live_call_status', { p_actor_user_id: '00000000-0000-0000-0000-000000000010', p_session_id: '50000000-0000-0000-0000-000000000005', p_role: 'tutor' })
   expect(mockIssue).not.toHaveBeenCalled()
 })
 it('DEV-598 does not expose mode for a tutor denied by session authorization', async () => {
