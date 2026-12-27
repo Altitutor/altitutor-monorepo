@@ -128,7 +128,7 @@ export function createResourceFileDiagnostic() {
   let failure: { at: number; order: number; denied: DeniedRead; prior?: Observation } | undefined;
   let lastPresentation: Observation | undefined;
   let order = 0;
-  let laterSuccess = false;
+  let recoveryRead: Read | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let attachment: object | undefined;
   let leftAt: number | undefined;
@@ -149,16 +149,24 @@ export function createResourceFileDiagnostic() {
   function finish(disposition: Disposition) {
     if (!failure || complete) return;
     const { at, denied, prior } = failure;
+    const witness = disposition === 'preview_recovered' ? recoveryRead : undefined;
+    recoveryRead = undefined;
     complete = true;
     clearTimeout(timer);
     if (typeof window !== 'undefined') window.removeEventListener('pagehide', leave);
     const now = performance.now();
     if (!sink || now - lastCaptureAt < windowMs) return;
     lastCaptureAt = now;
+    const retainedReads = reads.filter(read => read.startedAt >= at - windowMs);
+    if (witness && !retainedReads.includes(witness)) {
+      // An evicted witness started before all reads still in the buffer.
+      if (retainedReads.length === maxReads) retainedReads.shift();
+      retainedReads.unshift(witness);
+    }
     try {
       sink({
         denied,
-        reads: reads.filter(read => read.startedAt >= at - windowMs).map(read => readEvidence(read, at)),
+        reads: retainedReads.map(read => readEvidence(read, at)),
         presentationAtDenial: prior?.state ?? 'unobserved',
         lastPresentation: lastPresentation?.state ?? 'unobserved',
         presentation: presentation.filter(entry => entry.epoch === epoch && entry.at >= at - windowMs)
@@ -215,7 +223,7 @@ export function createResourceFileDiagnostic() {
         read.completion = { at: now, result };
         if (failure) {
           if (result === 'ok' && caller === failure.denied.caller && read.startedOrder > failure.order) {
-            laterSuccess = true;
+            recoveryRead ??= read;
           }
           return;
         }
@@ -240,7 +248,7 @@ export function createResourceFileDiagnostic() {
     lastPresentation = { state, at: now, epoch: auth.epoch };
     if (presentation.length === maxPresentations) presentation.shift();
     presentation.push(lastPresentation);
-    if (failure && laterSuccess && state === 'pdf_ready') finish('preview_recovered');
+    if (recoveryRead && state === 'pdf_ready') finish('preview_recovered');
   }
 
   function attach() {

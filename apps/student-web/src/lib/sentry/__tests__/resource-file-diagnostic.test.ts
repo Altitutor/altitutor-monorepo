@@ -204,6 +204,43 @@ it('requires a later successful read from the denied caller and a newly rendered
   expect(capture).toHaveBeenCalledWith(expect.objectContaining({ disposition: 'preview_recovered' }));
 });
 
+it('keeps the read that proves recovery when the bounded history rolls over', async () => {
+  const diagnostic = createResourceFileDiagnostic();
+  const fetch = observeResourceFileFetch('public-key', jest.fn()
+    .mockResolvedValueOnce(new Response(null, { status: 401 }))
+    .mockResolvedValue(new Response(null, { status: 200 })));
+  const denied = track(diagnostic, 'detail');
+  await fetch('/vstudent_topics_files', { signal: denied.signal });
+  denied.finish(401, '42501');
+  diagnostic.render('pdf_retry');
+
+  await jest.advanceTimersByTimeAsync(20);
+  const retry = track(diagnostic, 'detail');
+  await fetch('/vstudent_topics_files', { signal: retry.signal });
+  await jest.advanceTimersByTimeAsync(5);
+  retry.finish(200);
+  for (let index = 0; index < 12; index += 1) {
+    await jest.advanceTimersByTimeAsync(10);
+    const list = track(diagnostic, 'list');
+    await fetch('/vstudent_topics_files', { signal: list.signal });
+    list.finish(200);
+  }
+
+  expect(capture).not.toHaveBeenCalled();
+  diagnostic.render('pdf_loading');
+  await jest.advanceTimersByTimeAsync(10);
+  diagnostic.render('pdf_ready');
+
+  expect(capture).toHaveBeenCalledTimes(1);
+  const evidence = capture.mock.calls[0][0] as Parameters<typeof sendResourceFileDiagnostic>[1];
+  expect(evidence.disposition).toBe('preview_recovered');
+  expect(evidence.denied).toMatchObject({ caller: 'detail', finishedMs: 0, result: 'denied' });
+  expect(evidence.reads).toHaveLength(12);
+  expect(evidence.reads[0]).toMatchObject({ caller: 'detail', startedMs: 20, finishedMs: 25, result: 'ok' });
+  expect(evidence.reads.map(read => read.startedMs)).toEqual([20, 45, 55, 65, 75, 85, 95, 105, 115, 125, 135, 145]);
+  expect(evidence.presentation.at(-1)).toEqual({ state: 'pdf_ready', ms: 155 });
+});
+
 it.each(['route_left', 'session_changed'] as const)('retains an in-flight denial after unmount as %s and isolates later observations', async (disposition) => {
   const diagnostic = createResourceFileDiagnostic();
   const detach = diagnostic.attach();
