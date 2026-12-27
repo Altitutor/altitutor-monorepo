@@ -7,6 +7,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useSupabaseClient } from '@/shared/lib/supabase/client';
 import { useAuthStore } from '@/shared/lib/supabase/auth';
 import { observeTimetableAuth, timetableDiagnosticsEnabled } from '@/lib/sentry/timetable-diagnostic';
+import { observeResourceFileAuth, resourceFileDiagnosticsEnabled } from '@/lib/sentry/resource-file-diagnostic';
 
 // Create context
 type AuthContextType = {
@@ -24,7 +25,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const supabase = useSupabaseClient();
   const queryClient = useQueryClient();
   const { setUser, setLoading } = useAuthStore();
-  const timetableAuth = useRef<{ account?: string; subscription?: object }>({});
+  const diagnosticAuth = useRef<{ account?: string; subscription?: object }>({});
 
   useEffect(() => {
     Sentry.setUser(
@@ -35,9 +36,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [session]);
 
   useEffect(() => {
-    const observation = timetableAuth.current;
+    function observeBrowserAuth(present: boolean | undefined, change: Parameters<typeof observeTimetableAuth>[1]) {
+      if (timetableDiagnosticsEnabled) observeTimetableAuth(present, change);
+      if (resourceFileDiagnosticsEnabled) observeResourceFileAuth(present, change);
+    }
+
+    const observation = diagnosticAuth.current;
     const subscriptionIdentity = {};
-    let observing = timetableDiagnosticsEnabled;
+    let observing = timetableDiagnosticsEnabled || resourceFileDiagnosticsEnabled;
     if (observing) observation.subscription = subscriptionIdentity;
     // Get initial session (already validated by middleware)
     supabase.auth.getSession().then(({ data: { session }, error }) => {
@@ -66,7 +72,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           } catch { /* The SDK may expose an unavailable-user proxy. */ }
           const sameAccount = account !== undefined && account === observation.account && _event !== 'PASSWORD_RECOVERY';
           observation.account = account;
-          observeTimetableAuth(
+          observeBrowserAuth(
             _event === 'SIGNED_OUT' || !session ? false : account ? true : undefined,
             !sameAccount ? 'boundary' : _event === 'TOKEN_REFRESHED' ? 'same_account_refresh' : 'same_account_notice',
           );
@@ -127,7 +133,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (observation.subscription !== subscriptionIdentity) return;
         observation.account = undefined;
         observation.subscription = undefined;
-        observeTimetableAuth(undefined, 'boundary');
+        observeBrowserAuth(undefined, 'boundary');
       });
     };
   }, [supabase.auth, setUser, setLoading, queryClient]);

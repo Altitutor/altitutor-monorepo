@@ -2,6 +2,9 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { normalizeSlug } from '@altitutor/shared';
 import { RESOURCE_SIGNED_URL_LIFETIME_SECONDS, resourcesApi } from '../api/resources';
 import type { ResourceSubject, ResourceSubjectNavItem } from '../lib/types';
+import type { createResourceFileDiagnostic } from '@/lib/sentry/resource-file-diagnostic';
+
+type FileDiagnostic = ReturnType<typeof createResourceFileDiagnostic>;
 
 const RESOURCE_SIGNED_URL_REFRESH_SAFETY_SECONDS = 10 * 60;
 const RESOURCE_SIGNED_URL_REFRESH_INTERVAL_MS =
@@ -88,34 +91,34 @@ export function useResourceFileCountsBySubject(subjectId: string | null) {
   });
 }
 
-export function useResourceTopicFiles(topicId: string | null) {
+export function useResourceTopicFiles(topicId: string | null, diagnostic?: FileDiagnostic) {
   return useQuery({
     queryKey: ['resources', 'topic-files', topicId],
     queryFn: () => {
       if (!topicId) throw new Error('Topic ID is required');
-      return resourcesApi.getTopicFiles(topicId);
+      return resourcesApi.getTopicFiles(topicId, diagnostic?.begin('list'));
     },
     enabled: Boolean(topicId),
   });
 }
 
-export function useResourceTopicFile(topicId: string | null, fileCode: string | null) {
+export function useResourceTopicFile(topicId: string | null, fileCode: string | null, diagnostic?: FileDiagnostic) {
   return useQuery({
     queryKey: ['resources', 'topic-file', topicId, fileCode],
     queryFn: () => {
       if (!topicId || !fileCode) throw new Error('Topic ID and file code are required');
-      return resourcesApi.getTopicFileByCode(topicId, fileCode);
+      return resourcesApi.getTopicFileByCode(topicId, fileCode, diagnostic?.begin('detail'));
     },
     enabled: Boolean(topicId && fileCode),
   });
 }
 
-export function useResourceSignedFileUrl(topicId: string | null, fileCode: string | null) {
+export function useResourceSignedFileUrl(topicId: string | null, fileCode: string | null, diagnostic?: FileDiagnostic) {
   return useQuery({
     queryKey: ['resources', 'topic-file-url', topicId, fileCode],
     queryFn: async () => {
       if (!topicId || !fileCode) throw new Error('Topic ID and file code are required');
-      const file = await resourcesApi.getTopicFileByCode(topicId, fileCode);
+      const file = await resourcesApi.getTopicFileByCode(topicId, fileCode, diagnostic?.begin('signed_url_lookup'));
       if (!file) return null;
       return resourcesApi.getSignedFileUrl(file);
     },

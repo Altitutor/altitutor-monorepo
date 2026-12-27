@@ -20,6 +20,7 @@ export function ResourceFileViewer({
   signedUrl,
   frameClassName,
   onRetry,
+  onPdfReady,
   isRetrying = false,
 }: {
   filename: string;
@@ -29,6 +30,7 @@ export function ResourceFileViewer({
   signedUrl: string | null;
   frameClassName?: string;
   onRetry?: () => void;
+  onPdfReady?: () => void;
   isRetrying?: boolean;
 }) {
   const isPdf = isPdfResource(mimetype, filename);
@@ -48,9 +50,10 @@ export function ResourceFileViewer({
     (loadedUrl: string) => {
       if (loadedPdfRef.current.identity === pdfIdentity) {
         loadedPdfRef.current.url = loadedUrl;
+        onPdfReady?.();
       }
     },
-    [pdfIdentity],
+    [pdfIdentity, onPdfReady],
   );
 
   const videoEmbed = useMemo(() => {

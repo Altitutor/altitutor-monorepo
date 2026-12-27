@@ -3,6 +3,7 @@ import { createBrowserClient } from '@supabase/ssr';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@altitutor/shared';
 import { instrumentSupabaseClient } from '@/lib/sentry/instrument-supabase-client';
+import { observeResourceFileFetch, resourceFileDiagnosticsEnabled } from '@/lib/sentry/resource-file-diagnostic';
 
 // Environment variable validation - only check at runtime, not during build
 function validateEnvVars() {
@@ -56,6 +57,9 @@ function getBrowserClient() {
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
+      ...(resourceFileDiagnosticsEnabled && typeof window !== 'undefined'
+        ? { global: { fetch: observeResourceFileFetch(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!) } }
+        : {}),
       cookieOptions: {
         name: getAuthCookieName(),
       },
