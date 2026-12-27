@@ -1,8 +1,9 @@
 'use client';
 
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { parseExternalVideoEmbed } from '@altitutor/shared';
 import { Button } from '@altitutor/ui';
+import type { ResourceFilePresentation } from '@/lib/sentry/resource-file-diagnostic';
 import { ResourcePdfPages } from './resource-pdf-pages';
 
 function isPdfResource(mimetype: string | null, filename: string): boolean {
@@ -20,7 +21,7 @@ export function ResourceFileViewer({
   signedUrl,
   frameClassName,
   onRetry,
-  onPdfReady,
+  onPresentation,
   isRetrying = false,
 }: {
   filename: string;
@@ -30,7 +31,7 @@ export function ResourceFileViewer({
   signedUrl: string | null;
   frameClassName?: string;
   onRetry?: () => void;
-  onPdfReady?: () => void;
+  onPresentation?: (state: ResourceFilePresentation) => void;
   isRetrying?: boolean;
 }) {
   const isPdf = isPdfResource(mimetype, filename);
@@ -50,10 +51,9 @@ export function ResourceFileViewer({
     (loadedUrl: string) => {
       if (loadedPdfRef.current.identity === pdfIdentity) {
         loadedPdfRef.current.url = loadedUrl;
-        onPdfReady?.();
       }
     },
-    [pdfIdentity, onPdfReady],
+    [pdfIdentity],
   );
 
   const videoEmbed = useMemo(() => {
@@ -62,6 +62,13 @@ export function ResourceFileViewer({
     }
     return parseExternalVideoEmbed(externalUrl);
   }, [resourceType, externalUrl]);
+
+  const presentation = externalUrl ? 'external_unobserved'
+    : !signedUrl ? (onRetry ? 'file_retry' : 'file_unavailable')
+    : isPdf ? undefined : isImage ? 'image_unobserved' : 'unsupported';
+  useEffect(() => {
+    if (presentation) onPresentation?.(presentation);
+  }, [onPresentation, presentation]);
 
   if (videoEmbed) {
     return (
@@ -109,6 +116,7 @@ export function ResourceFileViewer({
         filename={filename}
         onReady={handlePdfReady}
         onRetry={onRetry}
+        onPresentation={onPresentation}
         isRetrying={isRetrying}
         className={[
           'h-[calc(100dvh-var(--navbar-height)-4rem)] w-full',

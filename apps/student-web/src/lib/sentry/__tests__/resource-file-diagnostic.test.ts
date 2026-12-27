@@ -10,6 +10,12 @@ import {
 
 const capture = jest.fn();
 
+function track(diagnostic: ReturnType<typeof createResourceFileDiagnostic>, caller: 'detail' | 'list' | 'signed_url_lookup') {
+  const read = diagnostic.begin(caller);
+  if (!read) throw new Error('Expected an active diagnostic read');
+  return read;
+}
+
 beforeEach(() => {
   jest.useFakeTimers();
   capture.mockReset();
@@ -32,15 +38,18 @@ it('links the actual public request to its caller, session ordering and recovere
     auth: { persistSession: false, autoRefreshToken: false },
     global: { fetch: observeResourceFileFetch('private-public-key', fetch) },
   });
-  const detail = diagnostic.begin('detail');
-  const listing = diagnostic.begin('list');
-  const signed = diagnostic.begin('signed_url_lookup');
+  track(diagnostic, 'detail');
+  track(diagnostic, 'list');
+  const signed = track(diagnostic, 'signed_url_lookup');
   const result = await client.from('vstudent_topics_files').select('*')
     .eq('code', 'private-resource').abortSignal(signed.signal);
   signed.finish(result.status, result.error?.code);
-  detail.finish(200);
-  listing.finish(200);
   diagnostic.render('file_retry');
+  const retry = track(diagnostic, 'signed_url_lookup');
+  const retryFetch = observeResourceFileFetch('private-public-key', jest.fn().mockResolvedValue(new Response(null, { status: 200 })));
+  await retryFetch('/vstudent_topics_files', { signal: retry.signal });
+  retry.finish(200);
+  diagnostic.render('pdf_loading');
   diagnostic.render('pdf_ready');
 
   expect(result.error).toMatchObject({ message: 'private-response' });
@@ -55,9 +64,9 @@ it('links the actual public request to its caller, session ordering and recovere
       browserSession: 'absent',
       gatewayRequestId: 'facad000-1111-4111-8111-111111111111',
     },
-    reads: [{ caller: 'detail' }, { caller: 'list' }, { caller: 'signed_url_lookup' }],
-    presentation: ['file_retry', 'pdf_ready'],
-    disposition: 'pdf_ready',
+    reads: [{ caller: 'detail' }, { caller: 'list' }, { caller: 'signed_url_lookup' }, { caller: 'signed_url_lookup', result: 'ok' }],
+    presentation: [{ state: 'file_retry' }, { state: 'pdf_loading' }, { state: 'pdf_ready' }],
+    disposition: 'preview_recovered',
   });
   const sendEnvelope = jest.fn().mockResolvedValue({});
   sendResourceFileDiagnostic({
@@ -73,7 +82,7 @@ it('links the actual public request to its caller, session ordering and recovere
 it('preserves fetch inputs and reports an authenticated claim after a refresh during the read', async () => {
   const diagnostic = createResourceFileDiagnostic();
   observeResourceFileAuth(true, 'boundary');
-  const read = diagnostic.begin('detail');
+  const read = track(diagnostic, 'detail');
   await jest.advanceTimersByTimeAsync(10);
   observeResourceFileAuth(true, 'same_account_refresh');
   const claims = Buffer.from(JSON.stringify({ role: 'authenticated', sub: 'private-subject' })).toString('base64url');
@@ -99,7 +108,7 @@ it('preserves fetch inputs and reports an authenticated claim after a refresh du
       refreshOrder: 'before_dispatch',
       dispatchDelayMs: 10,
     },
-    presentation: ['access_retry'],
+    presentation: [{ state: 'access_retry' }],
     disposition: 'window_elapsed',
   });
   expect(JSON.stringify(evidence)).not.toMatch(/private-|Bearer/);
@@ -107,7 +116,7 @@ it('preserves fetch inputs and reports an authenticated claim after a refresh du
 
 it('keeps ordinary errors and failures outside tracked reads silent', async () => {
   const diagnostic = createResourceFileDiagnostic();
-  const read = diagnostic.begin('list');
+  const read = track(diagnostic, 'list');
   const response = new Response(null, { status: 401 });
   const fetch = jest.fn().mockResolvedValue(response);
   const watchedFetch = observeResourceFileFetch('public-key', fetch);
@@ -124,10 +133,133 @@ it('contains a failing sink and emits at most once per observation window', asyn
   const watchedFetch = observeResourceFileFetch('public-key', jest.fn().mockResolvedValue(new Response(null, { status: 401 })));
   for (let index = 0; index < 2; index++) {
     const diagnostic = createResourceFileDiagnostic();
-    const read = diagnostic.begin('detail');
+    const read = track(diagnostic, 'detail');
     await watchedFetch('/vstudent_topics_files', { signal: read.signal });
     read.finish(401, '42501');
-    expect(() => diagnostic.render('pdf_ready')).not.toThrow();
+    const detach = diagnostic.attach();
+    expect(() => {
+      detach();
+      jest.runAllTicks();
+    }).not.toThrow();
   }
   expect(capture).toHaveBeenCalledTimes(1);
+});
+
+it('keeps a stale preview distinct from recovery after a background denial', async () => {
+  const diagnostic = createResourceFileDiagnostic();
+  const fetch = observeResourceFileFetch('public-key', jest.fn()
+    .mockResolvedValueOnce(new Response(null, { status: 401 }))
+    .mockResolvedValueOnce(new Response(null, { status: 200 })));
+  diagnostic.render('pdf_ready');
+  track(diagnostic, 'list');
+  await jest.advanceTimersByTimeAsync(600_000);
+  const read = track(diagnostic, 'signed_url_lookup');
+  await fetch('/vstudent_topics_files', { signal: read.signal });
+  read.finish(401, '42501');
+  await jest.advanceTimersByTimeAsync(10);
+  const retry = track(diagnostic, 'signed_url_lookup');
+  await fetch('/vstudent_topics_files', { signal: retry.signal });
+  retry.finish(200);
+  diagnostic.render('pdf_ready');
+  expect(capture).not.toHaveBeenCalled();
+  await jest.advanceTimersByTimeAsync(29_990);
+  expect(capture).toHaveBeenCalledWith(expect.objectContaining({
+    presentationAtDenial: 'pdf_ready',
+    disposition: 'preview_retained',
+    presentation: [],
+    reads: [
+      expect.objectContaining({ startedMs: 0, finishedMs: 0, result: 'denied' }),
+      expect.objectContaining({ startedMs: 10, finishedMs: 10, result: 'ok' }),
+    ],
+  }));
+});
+
+it('requires a later successful read from the denied caller and a newly rendered preview', async () => {
+  const diagnostic = createResourceFileDiagnostic();
+  const fetch = observeResourceFileFetch('public-key', jest.fn()
+    .mockResolvedValueOnce(new Response(null, { status: 200 }))
+    .mockResolvedValueOnce(new Response(null, { status: 401 }))
+    .mockResolvedValue(new Response(null, { status: 200 })));
+  const earlier = track(diagnostic, 'signed_url_lookup');
+  await fetch('/vstudent_topics_files', { signal: earlier.signal });
+  const denied = track(diagnostic, 'signed_url_lookup');
+  await fetch('/vstudent_topics_files', { signal: denied.signal });
+  denied.finish(401, '42501');
+  earlier.finish(200);
+
+  const other = track(diagnostic, 'list');
+  await fetch('/vstudent_topics_files', { signal: other.signal });
+  other.finish(200);
+  diagnostic.render('pdf_retry');
+  diagnostic.render('pdf_ready');
+  expect(capture).not.toHaveBeenCalled();
+
+  const retry = track(diagnostic, 'signed_url_lookup');
+  await fetch('/vstudent_topics_files', { signal: retry.signal });
+  retry.finish(200);
+  diagnostic.render('pdf_ready');
+  expect(capture).not.toHaveBeenCalled();
+  diagnostic.render('pdf_loading');
+  diagnostic.render('pdf_ready');
+  expect(capture).toHaveBeenCalledWith(expect.objectContaining({ disposition: 'preview_recovered' }));
+});
+
+it.each(['route_left', 'session_changed'] as const)('retains an in-flight denial after unmount as %s and isolates later observations', async (disposition) => {
+  const diagnostic = createResourceFileDiagnostic();
+  const detach = diagnostic.attach();
+  let respond!: (response: Response) => void;
+  const deferred = new Promise<Response>(resolve => { respond = resolve; });
+  const fetch = observeResourceFileFetch('public-key', jest.fn().mockReturnValue(deferred));
+  const read = track(diagnostic, 'detail');
+  diagnostic.render('pdf_loading');
+  const response = fetch('/vstudent_topics_files', { signal: read.signal });
+  detach();
+  await jest.advanceTimersByTimeAsync(100);
+  if (disposition === 'session_changed') observeResourceFileAuth(true, 'boundary');
+  const nextRoute = createResourceFileDiagnostic();
+  track(nextRoute, 'list');
+  nextRoute.render('pdf_ready');
+  expect(diagnostic.begin('list')).toBeUndefined();
+  diagnostic.render('pdf_retry');
+  respond(new Response(null, { status: 401 }));
+  await response;
+  read.finish(401, '42501');
+  expect(capture).toHaveBeenCalledWith(expect.objectContaining({
+    disposition,
+    presentationAtDenial: 'pdf_loading',
+    lastPresentation: 'pdf_loading',
+    reads: [expect.objectContaining({ caller: 'detail' })],
+    presentation: [{ state: 'pdf_loading', ms: -100 }],
+  }));
+});
+
+it('expires late responses after the grace period and ignores requests dispatched after exit', async () => {
+  const diagnostic = createResourceFileDiagnostic();
+  const detach = diagnostic.attach();
+  const fetch = observeResourceFileFetch('public-key', jest.fn().mockResolvedValue(new Response(null, { status: 401 })));
+  const dispatched = track(diagnostic, 'detail');
+  const pending = track(diagnostic, 'list');
+  await fetch('/vstudent_topics_files', { signal: dispatched.signal });
+  detach();
+  await jest.advanceTimersByTimeAsync(100);
+  await fetch('/vstudent_topics_files', { signal: pending.signal });
+  pending.finish(401, '42501');
+  await jest.advanceTimersByTimeAsync(5_000);
+  dispatched.finish(401, '42501');
+  expect(capture).not.toHaveBeenCalled();
+});
+
+it.each(['image_unobserved', 'unsupported'] as const)('retains an explicit %s rendered outcome', async (state) => {
+  const diagnostic = createResourceFileDiagnostic();
+  const read = track(diagnostic, 'detail');
+  const fetch = observeResourceFileFetch('public-key', jest.fn().mockResolvedValue(new Response(null, { status: 401 })));
+  await fetch('/vstudent_topics_files', { signal: read.signal });
+  read.finish(401, '42501');
+  diagnostic.render(state);
+  await jest.advanceTimersByTimeAsync(30_000);
+  expect(capture).toHaveBeenCalledWith(expect.objectContaining({
+    presentationAtDenial: 'unobserved',
+    lastPresentation: state,
+    disposition: 'window_elapsed',
+  }));
 });

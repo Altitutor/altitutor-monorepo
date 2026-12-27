@@ -5,14 +5,20 @@ export const resourceFileDiagnosticsEnabled =
   process.env.NEXT_PUBLIC_STUDENT_RESOURCE_FILE_DIAGNOSTICS === 'true';
 
 type Caller = 'detail' | 'list' | 'signed_url_lookup';
-type Presentation = 'checking' | 'access_required' | 'access_retry' | 'file_retry' | 'viewer' | 'pdf_ready';
-type Disposition = 'pdf_ready' | 'route_left' | 'window_elapsed' | 'session_changed';
+export type ResourceFilePresentation =
+  | 'checking' | 'access_required' | 'access_retry'
+  | 'file_unavailable' | 'file_retry'
+  | 'pdf_loading' | 'pdf_error' | 'pdf_retry' | 'pdf_ready' | 'pdf_unobserved'
+  | 'image_unobserved' | 'external_unobserved' | 'unsupported';
+type Disposition = 'preview_recovered' | 'preview_retained' | 'route_left' | 'window_elapsed' | 'session_changed';
 type Presence = 'present' | 'absent' | 'unknown';
 type Credential = 'missing' | 'public' | 'authenticated_claim' | 'other_bearer';
 type SessionChange = 'boundary' | 'same_account_refresh' | 'same_account_notice';
 
 const windowMs = 30_000;
+const exitGraceMs = 5_000;
 const maxReads = 12;
+const maxPresentations = 8;
 
 let auth: { epoch: number; presence: Presence; refreshedAt?: number } = { epoch: 0, presence: 'unknown' };
 
@@ -25,12 +31,20 @@ export function observeResourceFileAuth(present: boolean | undefined, change: Se
   };
 }
 
-type ReadStart = {
+type ReadResult = 'ok' | 'denied' | 'other_failure';
+type Read = {
   caller: Caller;
-  ms: number;
+  startedAt: number;
+  startedOrder: number;
   sessionAtStart: Presence;
-  result?: 'ok' | 'denied' | 'other_failure';
+  completion?: { at: number; result: ReadResult };
 };
+type ReadEvidence = Pick<Read, 'caller' | 'sessionAtStart'> & {
+  startedMs: number;
+  finishedMs?: number;
+  result?: ReadResult;
+};
+type Observation = { state: ResourceFilePresentation; at: number; epoch: number };
 type Dispatch = {
   credential: Credential;
   dispatchDelayMs: number;
@@ -39,11 +53,13 @@ type Dispatch = {
   epoch: number;
   gatewayRequestId?: string;
 };
-type DeniedRead = ReadStart & Omit<Dispatch, 'epoch'>;
+type DeniedRead = ReadEvidence & Omit<Dispatch, 'epoch'>;
 type Evidence = {
   denied: DeniedRead;
-  reads: ReadStart[];
-  presentation: Presentation[];
+  reads: ReadEvidence[];
+  presentationAtDenial: ResourceFilePresentation | 'unobserved';
+  lastPresentation: ResourceFilePresentation | 'unobserved';
+  presentation: { state: ResourceFilePresentation; ms: number }[];
   disposition: Disposition;
 };
 
@@ -76,13 +92,14 @@ function credentialClass(header: string | null, publicKey: string): Credential {
 }
 
 // The signal marks this request in memory and is never aborted or sent over HTTP.
-const observedReads = new WeakMap<AbortSignal, { startedAt: number; dispatch?: Dispatch }>();
+type ObservedRead = { startedAt: number; acceptsDispatch: () => boolean; dispatch?: Dispatch };
+const observedReads = new WeakMap<AbortSignal, ObservedRead>();
 const gatewayIdPattern = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 
 export function observeResourceFileFetch(publicKey: string, fetcher: typeof fetch = (...args) => fetch(...args)): typeof fetch {
   return async (input, init) => {
     const attempt = init?.signal && observedReads.get(init.signal);
-    if (!attempt) return fetcher(input, init);
+    if (!attempt?.acceptsDispatch()) return fetcher(input, init);
     const dispatchedAt = performance.now();
     const { epoch, presence, refreshedAt } = auth;
     const dispatch: Dispatch = {
@@ -105,22 +122,33 @@ export function observeResourceFileFetch(publicKey: string, fetcher: typeof fetc
 }
 
 export function createResourceFileDiagnostic() {
-  const createdAt = performance.now();
-  const reads: ReadStart[] = [];
-  let readEpoch = auth.epoch;
-  let denied: DeniedRead | undefined;
-  let failureEpoch: number | undefined;
+  const reads: Read[] = [];
+  const presentation: Observation[] = [];
+  let epoch: number | undefined;
+  let failure: { at: number; order: number; denied: DeniedRead; prior?: Observation } | undefined;
+  let lastPresentation: Observation | undefined;
+  let order = 0;
+  let laterSuccess = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let attachment: object | undefined;
-  let presentation: Presentation[] = [];
+  let leftAt: number | undefined;
   let complete = false;
 
-  function leave() {
-    finish(failureEpoch === auth.epoch ? 'route_left' : 'session_changed');
+  function readEvidence(read: Read, anchor: number): ReadEvidence {
+    return {
+      caller: read.caller,
+      startedMs: Math.round(read.startedAt - anchor),
+      sessionAtStart: read.sessionAtStart,
+      ...(read.completion && {
+        finishedMs: Math.round(read.completion.at - anchor),
+        result: read.completion.result,
+      }),
+    };
   }
 
   function finish(disposition: Disposition) {
-    if (!denied || complete) return;
+    if (!failure || complete) return;
+    const { at, denied, prior } = failure;
     complete = true;
     clearTimeout(timer);
     if (typeof window !== 'undefined') window.removeEventListener('pagehide', leave);
@@ -128,55 +156,91 @@ export function createResourceFileDiagnostic() {
     if (!sink || now - lastCaptureAt < windowMs) return;
     lastCaptureAt = now;
     try {
-      sink({ denied, reads: [...reads], presentation, disposition });
+      sink({
+        denied,
+        reads: reads.filter(read => read.startedAt >= at - windowMs).map(read => readEvidence(read, at)),
+        presentationAtDenial: prior?.state ?? 'unobserved',
+        lastPresentation: lastPresentation?.state ?? 'unobserved',
+        presentation: presentation.filter(entry => entry.epoch === epoch && entry.at >= at - windowMs)
+          .map(entry => ({ state: entry.state, ms: Math.round(entry.at - at) })),
+        disposition,
+      });
     } catch { /* Observability must not affect reads or rendering. */ }
+  }
+
+  function leave() {
+    leftAt ??= performance.now();
+    finish(epoch === auth.epoch ? 'route_left' : 'session_changed');
+  }
+
+  function settle(now: number) {
+    if (!failure || complete) return;
+    if (epoch !== auth.epoch) finish('session_changed');
+    else if (leftAt !== undefined) finish('route_left');
+    else if (now >= failure.at + windowMs) {
+      finish(failure.prior?.state === 'pdf_ready' && failure.prior === lastPresentation
+        ? 'preview_retained'
+        : 'window_elapsed');
+    }
   }
 
   function begin(caller: Caller) {
     const startedAt = performance.now();
-    const read: ReadStart = { caller, ms: Math.round(startedAt - createdAt), sessionAtStart: auth.presence };
-    if (denied && failureEpoch !== auth.epoch) finish('session_changed');
-    if (!denied && readEpoch !== auth.epoch) {
-      reads.length = 0;
-      presentation = [];
-      readEpoch = auth.epoch;
-    }
-    if (!complete) {
-      if (reads.length === maxReads) reads.shift();
-      reads.push(read);
-    }
-    const attempt: { startedAt: number; dispatch?: Dispatch } = { startedAt };
+    settle(startedAt);
+    if (complete || leftAt !== undefined) return;
+    epoch ??= auth.epoch;
+    if (epoch !== auth.epoch) return;
+    if (lastPresentation?.epoch !== epoch) lastPresentation = undefined;
+    const read: Read = { caller, startedAt, startedOrder: ++order, sessionAtStart: auth.presence };
+    if (reads.length === maxReads) reads.shift();
+    reads.push(read);
+    const attempt: ObservedRead = {
+      startedAt,
+      acceptsDispatch: () => !complete && leftAt === undefined && epoch === auth.epoch &&
+        performance.now() - startedAt <= windowMs,
+    };
     const signal = new AbortController().signal;
     observedReads.set(signal, attempt);
     return {
       signal,
       finish(status: number, code?: string) {
-        observedReads.delete(signal);
-        if (complete || (denied && failureEpoch !== auth.epoch)) return;
+        if (!observedReads.delete(signal)) return;
+        const now = performance.now();
+        settle(now);
+        if (complete || !attempt.dispatch || now - startedAt > windowMs ||
+          (leftAt !== undefined && now - leftAt > exitGraceMs)) return;
         const permissionDenied = status === 401 && code === '42501';
-        read.result = permissionDenied ? 'denied' : status >= 200 && status < 300 ? 'ok' : 'other_failure';
-        if (denied || !permissionDenied || !attempt.dispatch) return;
-        const { epoch, ...dispatch } = attempt.dispatch;
-        denied = { ...read, ...dispatch };
-        failureEpoch = epoch;
-        if (epoch !== auth.epoch) finish('session_changed');
-        else if (presentation.at(-1) === 'pdf_ready') finish('pdf_ready');
-        else {
+        if (!permissionDenied && (leftAt !== undefined || epoch !== auth.epoch)) return;
+        const result = permissionDenied ? 'denied' : status >= 200 && status < 300 ? 'ok' : 'other_failure';
+        read.completion = { at: now, result };
+        if (failure) {
+          if (result === 'ok' && caller === failure.denied.caller && read.startedOrder > failure.order) {
+            laterSuccess = true;
+          }
+          return;
+        }
+        if (!permissionDenied) return;
+        const { epoch: dispatchEpoch, ...dispatch } = attempt.dispatch;
+        if (epoch !== dispatchEpoch) return;
+        failure = { at: now, order: ++order, denied: { ...readEvidence(read, now), ...dispatch }, prior: lastPresentation };
+        settle(now);
+        if (!complete) {
           if (typeof window !== 'undefined') window.addEventListener('pagehide', leave, { once: true });
-          timer = setTimeout(() => finish(failureEpoch === auth.epoch ? 'window_elapsed' : 'session_changed'), windowMs);
+          timer = setTimeout(() => settle(performance.now()), windowMs);
         }
       },
     };
   }
 
-  function render(state: Presentation) {
-    if (complete) return;
-    if (denied && failureEpoch !== auth.epoch) {
-      finish('session_changed');
-      return;
-    }
-    if (presentation.at(-1) !== state) presentation = [...presentation.slice(-7), state];
-    if (state === 'pdf_ready') finish('pdf_ready');
+  function render(state: ResourceFilePresentation) {
+    const now = performance.now();
+    settle(now);
+    if (complete || leftAt !== undefined || (epoch !== undefined && epoch !== auth.epoch)) return;
+    if (lastPresentation?.state === state && lastPresentation.epoch === auth.epoch) return;
+    lastPresentation = { state, at: now, epoch: auth.epoch };
+    if (presentation.length === maxPresentations) presentation.shift();
+    presentation.push(lastPresentation);
+    if (failure && laterSuccess && state === 'pdf_ready') finish('preview_recovered');
   }
 
   function attach() {
@@ -185,7 +249,6 @@ export function createResourceFileDiagnostic() {
     return () => queueMicrotask(() => {
       if (attachment !== mounted) return;
       leave();
-      complete = true;
       attachment = undefined;
     });
   }

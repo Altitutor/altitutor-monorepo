@@ -53,15 +53,7 @@ export default function ResourceFileDetailPage() {
   const accessQuery = useResourceAccessBySubject();
 
   const hasAccess = Boolean(subject?.id && accessQuery.data?.get(subject.id)?.length);
-  const accessVerification = !subject ? subjectQuery : !hasAccess ? accessQuery :
-    !topic ? topicQuery : !file ? fileQuery : undefined;
-  const presentation = accessVerification
-    ? accessVerification.isError ? 'access_retry' : accessVerification.isPending ? 'checking' : 'access_required'
-    : signedUrl || file?.externalUrl ? 'viewer' : 'file_retry';
   useEffect(() => diagnostic?.attach(), [diagnostic]);
-  useEffect(() => {
-    diagnostic?.render(presentation);
-  }, [diagnostic, presentation]);
 
   const flashcardsHref = `/resources/${encodeURIComponent(subjectShortName)}/${encodeURIComponent(topicCode)}/flashcards`;
   const sidebarItems = useMemo(
@@ -113,7 +105,7 @@ export default function ResourceFileDetailPage() {
   if (!subject) {
     return (
       <StudentPageContainer>
-        <ResourceAccessDenied verification={subjectQuery} />
+        <ResourceAccessDenied verification={subjectQuery} onPresentation={diagnostic?.render} />
       </StudentPageContainer>
     );
   }
@@ -121,7 +113,7 @@ export default function ResourceFileDetailPage() {
   if (!hasAccess) {
     return (
       <StudentPageContainer>
-        <ResourceAccessDenied verification={accessQuery} />
+        <ResourceAccessDenied verification={accessQuery} onPresentation={diagnostic?.render} />
       </StudentPageContainer>
     );
   }
@@ -129,7 +121,7 @@ export default function ResourceFileDetailPage() {
   if (!topic) {
     return (
       <StudentPageContainer>
-        <ResourceAccessDenied verification={topicQuery} />
+        <ResourceAccessDenied verification={topicQuery} onPresentation={diagnostic?.render} />
       </StudentPageContainer>
     );
   }
@@ -137,7 +129,7 @@ export default function ResourceFileDetailPage() {
   if (!file) {
     return (
       <StudentPageContainer>
-        <ResourceAccessDenied verification={fileQuery} />
+        <ResourceAccessDenied verification={fileQuery} onPresentation={diagnostic?.render} />
       </StudentPageContainer>
     );
   }
@@ -206,7 +198,7 @@ export default function ResourceFileDetailPage() {
               signedUrl={signedUrl ?? null}
               onRetry={() => { void refreshSignedUrl(); }}
               isRetrying={isRefreshingSignedUrl}
-              onPdfReady={diagnostic && (() => diagnostic.render('pdf_ready'))}
+              onPresentation={diagnostic?.render}
             />
           ) : null}
         </div>
