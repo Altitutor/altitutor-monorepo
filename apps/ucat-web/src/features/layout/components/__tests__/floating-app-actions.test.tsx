@@ -1,6 +1,14 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { FloatingAppActions } from "@/features/layout/components/floating-app-actions";
 
+jest.mock("@/features/interface-preferences/hooks/use-ucat-interface-preferences", () => ({
+  useUcatInterfacePreferences: () => ({
+    authLoading: false,
+    canSavePreferences: false,
+    isLoading: false,
+  }),
+}));
+
 jest.mock("@altitutor/ui", () => {
   const actual =
     jest.requireActual<typeof import("@altitutor/ui")>("@altitutor/ui");

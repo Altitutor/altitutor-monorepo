@@ -18,6 +18,10 @@ class MockResizeObserver implements ResizeObserver {
 
 global.ResizeObserver = MockResizeObserver;
 
+jest.mock("@/components/theme/theme-toggle", () => ({
+  ThemeToggle: () => null,
+}));
+
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ replace }),
   useSearchParams: () => new URLSearchParams(search),
