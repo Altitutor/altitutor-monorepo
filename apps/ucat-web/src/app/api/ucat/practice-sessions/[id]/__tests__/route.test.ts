@@ -42,9 +42,11 @@ it.each(["discarded_at", "expired_at"])("reports when a scoped session has %s se
   expect(await response.json()).toMatchObject({ code: "PRACTICE_SESSION_ENDED" });
 });
 
-it("returns a missing scoped session as 404", async () => {
-  setup(null);
+it("reports a definitively missing scoped session as a typed 404", async () => {
+  const sessionRead = setup(null);
   const response = await GET(new NextRequest("http://localhost/api/ucat/practice-sessions/practice-session"), params);
 
+  expect(sessionRead.eq).toHaveBeenCalledWith("student_id", "student");
   expect(response.status).toBe(404);
+  expect(await response.json()).toMatchObject({ code: "PRACTICE_SESSION_NOT_FOUND" });
 });

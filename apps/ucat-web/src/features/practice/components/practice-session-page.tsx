@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { captureException } from "@sentry/nextjs";
 import { useRouter } from "next/navigation";
 import { Skeleton } from "@altitutor/ui";
 import { QuestionEnginePage } from "@/features/question-engine";
@@ -11,6 +12,7 @@ import { useExamExperience } from "@/features/exam-experience/context/exam-exper
 import { SidebarExpandablePanel } from "@/features/layout/components/sidebar-expandable-panel";
 import type { PracticeSessionStartInput } from "@/features/practice/api/create-practice-session";
 import { readPracticeSession } from "@/features/practice/api/read-practice-session";
+import { submitPracticeCompletion } from "@/features/practice/api/submit-practice-completion";
 import { PracticeSessionEndedError } from "@/lib/ucat/practice-sessions/practice-session-ended";
 import { PracticeReducedStartDialog } from "@/features/practice/components/practice-reduced-start-dialog";
 import {
@@ -28,6 +30,7 @@ import {
   getPendingPracticeStart,
   getPracticeSession,
   setPracticeSession,
+  updatePracticeSessionStems,
   type PracticeSessionData,
   type PracticeReviewTiming,
 } from "@/features/practice/lib/session-storage";
@@ -292,7 +295,11 @@ export function PracticeSessionPage() {
   const [liveStats, setLiveStats] = useState<PracticeEngineLiveStats | null>(
     null,
   );
-  const [completionCheckFailed, setCompletionCheckFailed] = useState(false);
+  const [completionRecovery, setCompletionRecovery] = useState<{
+    sessionId: string;
+    status: "pending" | "unavailable" | "submitting";
+  } | null>(null);
+  const retryingCompletionRef = useRef(false);
   const [completionCheckAttempt, setCompletionCheckAttempt] = useState(0);
   const openFinishPracticeDialogRef = useRef<(() => void) | null>(null);
   const completionNavigationRef = useRef(false);
@@ -367,7 +374,7 @@ export function PracticeSessionPage() {
     [openQuotaLimit, router],
   );
 
-  const handlePracticeSessionCompleted = useCallback(
+  const leavePracticeSession = useCallback(
     (attemptHref: string) => {
       completionNavigationRef.current = true;
       clearPracticeSession();
@@ -386,36 +393,42 @@ export function PracticeSessionPage() {
     if (localSession) {
       // The mounted engine owns later writes and terminal transitions.
       const isLaunchReadObsolete = () =>
-        isObsolete() || openedCachedSessionRef.current === localSession.sessionId;
+        isObsolete() || retryingCompletionRef.current ||
+        openedCachedSessionRef.current === localSession.sessionId;
       if (isLaunchReadObsolete()) return;
       // The launch cache can outlive completion in every practice mode.
       void readPracticeSession(localSession.sessionId)
         .then((detail) => {
           if (isLaunchReadObsolete()) return;
           if (detail.completedAt) {
-            handlePracticeSessionCompleted(`/progress/practice-sessions/${localSession.sessionId}`);
+            leavePracticeSession(`/progress/practice-sessions/${localSession.sessionId}`);
+            return;
+          }
+          if (localSession.completionPending) {
+            setCompletionRecovery({
+              sessionId: localSession.sessionId,
+              status: Array.isArray(localSession.completionPending.answers) ? "pending" : "unavailable",
+            });
             return;
           }
           openedCachedSessionRef.current = localSession.sessionId;
-          setCompletionCheckFailed(false);
-          // Only unlimited delivery can add stems from another browser.
-          const resumed = { ...localSession, completionPending: false };
-          if (resumed.mode === "unlimited") resumed.stems = detail.stemsSnapshot ?? [];
-          if (resumed.mode === "unlimited" || localSession.completionPending) {
-            setPracticeSession(resumed);
+          if (localSession.mode === "unlimited") {
+            // Only unlimited delivery can add stems from another browser.
+            const stems = detail.stemsSnapshot ?? [];
+            updatePracticeSessionStems(localSession.sessionId, stems);
+            setSession({ ...localSession, stems });
+          } else {
+            setSession(localSession);
           }
-          setSession(resumed);
         })
         .catch((error: unknown) => {
           if (isLaunchReadObsolete()) return;
           if (error instanceof PracticeSessionEndedError) {
-            clearPracticeSession();
-            setSession(null);
-            router.replace("/practice");
+            leavePracticeSession("/practice");
             return;
           }
           if (localSession.completionPending) {
-            setCompletionCheckFailed(true);
+            setCompletionRecovery({ sessionId: localSession.sessionId, status: "unavailable" });
             return;
           }
           openedCachedSessionRef.current = localSession.sessionId;
@@ -592,7 +605,7 @@ export function PracticeSessionPage() {
     activeExamAttempt,
     completionCheckAttempt,
     createFromPending,
-    handlePracticeSessionCompleted,
+    leavePracticeSession,
     openQuotaLimit,
     quota,
     quotaLoading,
@@ -720,16 +733,59 @@ export function PracticeSessionPage() {
     setTitle,
   ]);
 
-  if (session === "loading" && completionCheckFailed) {
+  async function retrySavedCompletion() {
+    const cached = getPracticeSession();
+    if (
+      !cached?.completionPending?.answers ||
+      cached.sessionId !== completionRecovery?.sessionId ||
+      retryingCompletionRef.current
+    ) return;
+
+    retryingCompletionRef.current = true;
+    setCompletionRecovery({ sessionId: cached.sessionId, status: "submitting" });
+    try {
+      await submitPracticeCompletion({
+        sessionId: cached.sessionId,
+        answers: cached.completionPending.answers,
+      });
+      leavePracticeSession(`/progress/practice-sessions/${cached.sessionId}`);
+    } catch (error) {
+      if (error instanceof PracticeSessionEndedError) {
+        leavePracticeSession("/practice");
+      } else {
+        captureException(error);
+        setCompletionRecovery({ sessionId: cached.sessionId, status: "pending" });
+      }
+    } finally {
+      retryingCompletionRef.current = false;
+    }
+  }
+
+  if (session === "loading" && completionRecovery) {
+    const { status } = completionRecovery;
+    const isSubmitting = status === "submitting";
     return (
-      <div className="space-y-4 p-6">
-        <p role="alert">Couldn't check whether practice finished.</p>
-        <Button onClick={() => {
-          setCompletionCheckFailed(false);
-          setCompletionCheckAttempt((attempt) => attempt + 1);
-        }}>
-          Retry
-        </Button>
+      <div className="space-y-4 p-6" aria-busy={isSubmitting}>
+        <p role={isSubmitting ? "status" : "alert"}>
+          {isSubmitting
+            ? "Finishing practice…"
+            : status === "unavailable"
+              ? "Couldn't check whether practice finished."
+              : "Practice completion is still unconfirmed."}
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <Button disabled={isSubmitting} onClick={() => {
+            setCompletionRecovery(null);
+            setCompletionCheckAttempt((attempt) => attempt + 1);
+          }}>
+            {status === "pending" ? "Check status" : "Retry"}
+          </Button>
+          {status === "pending" ? (
+            <Button variant="outline" onClick={() => void retrySavedCompletion()}>
+              Retry Finish
+            </Button>
+          ) : null}
+        </div>
       </div>
     );
   }
@@ -795,11 +851,10 @@ export function PracticeSessionPage() {
           sessionId={session.sessionId}
           filters={session.filters}
           initialStems={session.stems ?? []}
-          sessionMeta={session}
           timePerQuestionSeconds={session.timePerQuestionSeconds}
           reviewTiming={session.reviewTiming ?? "afterEachStem"}
           confirmNextStemTransitions={preferences.nextQuestionPopupEnabled}
-          onPracticeSessionCompleted={handlePracticeSessionCompleted}
+          onPracticeSessionCompleted={leavePracticeSession}
           onPracticeStatsChange={setLiveStats}
           onRegisterFinishPracticeDialog={handleRegisterFinishPracticeDialog}
         />
@@ -822,7 +877,7 @@ export function PracticeSessionPage() {
         onPracticeStatsChange={setLiveStats}
         timePerQuestionSeconds={session.timePerQuestionSeconds}
         practiceSessionTimeLimitSeconds={practiceSessionTimeLimitSeconds}
-        onPracticeSessionCompleted={handlePracticeSessionCompleted}
+        onPracticeSessionCompleted={leavePracticeSession}
       />
     </div>
   );
@@ -832,7 +887,6 @@ function UnlimitedPracticeEngine({
   sessionId,
   filters,
   initialStems,
-  sessionMeta,
   timePerQuestionSeconds,
   reviewTiming,
   confirmNextStemTransitions,
@@ -843,7 +897,6 @@ function UnlimitedPracticeEngine({
   sessionId: string;
   filters: PracticeSelectionInput;
   initialStems: QuestionStemWithQuestions[];
-  sessionMeta: Extract<PracticeSessionData, { mode: "unlimited" }>;
   timePerQuestionSeconds: number | null;
   reviewTiming: PracticeReviewTiming;
   confirmNextStemTransitions: boolean;
@@ -918,7 +971,7 @@ function UnlimitedPracticeEngine({
         if (cancelled) return;
         if (next) {
           setStems([next]);
-          setPracticeSession({ ...sessionMeta, stems: [next] });
+          updatePracticeSessionStems(sessionId, [next]);
         } else {
           setError("No question stems match these filters.");
         }
@@ -941,7 +994,7 @@ function UnlimitedPracticeEngine({
     return () => {
       cancelled = true;
     };
-  }, [initialStems.length, openQuotaLimit, sessionId, sessionMeta]);
+  }, [initialStems.length, openQuotaLimit, sessionId]);
 
   const handleNeedMoreStems = useCallback(
     async (excludeStemIds: string[]) => {
@@ -959,7 +1012,7 @@ function UnlimitedPracticeEngine({
           setStems((prev) => {
             if (prev.some((stem) => stem.id === next.id)) return prev;
             const updated = [...prev, next];
-            setPracticeSession({ ...sessionMeta, stems: updated });
+            updatePracticeSessionStems(sessionId, updated);
             return updated;
           });
           return { status: "loaded" as const, stems: [next] };
@@ -976,7 +1029,7 @@ function UnlimitedPracticeEngine({
         }
       }
     },
-    [prefetchedStem, reviewTiming, sessionId, sessionMeta],
+    [prefetchedStem, reviewTiming, sessionId],
   );
 
   if (loading) {

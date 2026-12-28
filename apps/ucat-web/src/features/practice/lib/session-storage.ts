@@ -1,3 +1,4 @@
+import type { QuestionAttemptBatchInput } from "@/lib/ucat/question-attempts/persist-question-attempt-batch";
 import type { PracticeSelectionInput } from "@/features/practice/model/types";
 import type { QuestionStemWithQuestions } from "@/features/question-engine/model/types";
 
@@ -51,7 +52,11 @@ export type PracticeSessionData = (
       reviewTiming?: PracticeReviewTiming;
       studyPlan?: StudyPlanPracticeLink;
     }
-) & { completionPending?: boolean };
+) & { completionPending?: PracticeCompletionSnapshot };
+
+export type PracticeCompletionSnapshot = {
+  answers: Omit<QuestionAttemptBatchInput, "score">[];
+};
 
 export function getPracticeSession(): PracticeSessionData | null {
   if (typeof window === "undefined") return null;
@@ -89,10 +94,24 @@ export function setPracticeSession(data: PracticeSessionData): void {
   }
 }
 
-export function markPracticeCompletionPending(sessionId: string): void {
+export function rememberPracticeCompletion(
+  sessionId: string,
+  snapshot: PracticeCompletionSnapshot,
+): PracticeCompletionSnapshot {
   const session = getPracticeSession();
-  if (session?.sessionId === sessionId && !session.completionPending) {
-    setPracticeSession({ ...session, completionPending: true });
+  if (session?.sessionId !== sessionId) return snapshot;
+  if (session.completionPending?.answers) return session.completionPending;
+  setPracticeSession({ ...session, completionPending: snapshot });
+  return snapshot;
+}
+
+export function updatePracticeSessionStems(
+  sessionId: string,
+  stems: QuestionStemWithQuestions[],
+): void {
+  const session = getPracticeSession();
+  if (session?.sessionId === sessionId && session.mode === "unlimited") {
+    setPracticeSession({ ...session, stems });
   }
 }
 

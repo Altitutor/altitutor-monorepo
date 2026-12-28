@@ -2,7 +2,6 @@
 
 import { useCallback, useMemo, useRef } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { captureException } from "@sentry/nextjs";
 import type {
   PlacementSnapshot,
   QuestionEngineExam,
@@ -12,11 +11,7 @@ import type {
 } from "@/features/question-engine/model/types";
 import { useQuotaLimitDialog } from "@/features/ucat-access/context/upsell-dialog-context";
 import { finalizeExamAttempt } from "@/features/exam-attempts/api/exam-attempts-api";
-import { readPracticeSession } from "@/features/practice/api/read-practice-session";
-import {
-  assertPracticeSessionActive,
-  PracticeSessionEndedError,
-} from "@/lib/ucat/practice-sessions/practice-session-ended";
+import { submitPracticeCompletion } from "@/features/practice/api/submit-practice-completion";
 import { SECTION_NAME_TO_NUMBER } from "@/features/sets/lib/section-labels";
 import {
   QuotaExceededError,
@@ -52,11 +47,6 @@ type FinalizeAttemptResponse = {
   success?: boolean;
   earnedDiscount?: boolean;
   discountCents?: number;
-};
-
-type CompletePracticeSessionInput = {
-  sessionId: string;
-  answers: UpsertQuestionAttemptInput[];
 };
 
 type SetAttemptState = {
@@ -296,60 +286,10 @@ export function useQuestionEnginePersistence({
     onError: handleQuotaError,
   });
 
-  type PracticeSessionResponse = {
-    success: true;
-    earnedDiscount?: boolean;
-    discountCents?: number;
-  };
-  const completePracticeSession = useMutation<
-    PracticeSessionResponse,
-    Error,
-    CompletePracticeSessionInput
-  >({
-    // Completion includes the final answer batch and must run behind any
-    // already queued autosaves for the same engine.
+  const completePracticeSession = useMutation({
+    // Keep the final answer batch behind earlier autosaves for this engine.
     scope: { id: "question-attempt-upserts" },
-    mutationFn: async (input) => {
-      const path = `/api/ucat/practice-sessions/${input.sessionId}`;
-      try {
-        const response = await fetch(path, {
-          method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            complete: true,
-            answers: input.answers.map(
-              ({
-                studentQuestionSetAttemptId: _setAttemptId,
-                studentPracticeSessionId: _practiceSessionId,
-                learningModuleBlockId: _learningModuleBlockId,
-                ...answer
-              }) => answer,
-            ),
-          }),
-        });
-        await assertPracticeSessionActive(response);
-        if (response.ok) {
-          const payload: PracticeSessionResponse = await response.json();
-          if (payload?.success === true) return payload;
-        }
-        throw new Error("Failed to complete practice session");
-      } catch (error) {
-        if (error instanceof PracticeSessionEndedError) throw error;
-        // The write can commit before the response is lost. Read back the
-        // same session before offering an idempotent retry.
-        const session = await readPracticeSession(input.sessionId).catch((readError: unknown) => {
-          if (readError instanceof PracticeSessionEndedError) throw readError;
-          return null;
-        });
-        if (session?.completedAt) {
-          captureException(error);
-          return { success: true };
-        }
-        throw error;
-      }
-    },
+    mutationFn: submitPracticeCompletion,
     onSuccess: refreshPracticeStreak,
   });
 

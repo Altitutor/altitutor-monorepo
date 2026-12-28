@@ -352,3 +352,137 @@ test("Lag mode does not apply an Alt+F queued before the Finish snapshot locks",
     respond.release();
   }
 });
+
+test("an incomplete reload read cannot reopen editing while the original Finish may commit", async ({ page }) => {
+  const session = await startPractice(page, { timed: true, fixed: true, atEnd: true });
+  const first = deferred();
+  const release = deferred();
+  let submission: unknown;
+  let browserWrites = 0;
+  await page.route(`**${session.path}`, async (route) => {
+    if (route.request().method() !== "PATCH") return route.continue();
+    browserWrites += 1;
+    submission = route.request().postDataJSON();
+    first.release();
+    await release.promise;
+    await route.abort().catch(() => {});
+  });
+
+  try {
+    await page.clock.install();
+    await page.clock.fastForward(20 * 60_000);
+    await page.getByRole("button", { name: "Review answers", exact: true }).click();
+    await first.promise;
+    page.once("dialog", (dialog) => dialog.accept());
+    const openRead = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === session.path && response.request().method() === "GET");
+    await page.reload();
+    expect((await (await openRead).json()).completedAt).toBeNull();
+    await expect(page.getByRole("alert").filter({ hasText: "Practice completion is still unconfirmed." })).toBeVisible();
+    await expect(page.locator("[data-question-option-id]")).toHaveCount(0);
+    expect(browserWrites).toBe(1);
+
+    // Deliver the original captured request independently of the page that reloaded.
+    const committed = await page.request.patch(session.path, { data: submission });
+    expect(committed.ok()).toBe(true);
+    release.release();
+    await page.getByRole("button", { name: "Check status", exact: true }).click();
+    await waitForResult(page, session);
+    expect(browserWrites).toBe(1);
+  } finally {
+    release.release();
+  }
+});
+
+test("a late next-stem response cannot replace the snapshot used to retry Finish after reload", async ({ page }) => {
+  const session = await startPractice(page);
+  const stemRequested = deferred();
+  const releaseStem = deferred();
+  const finishRequested = deferred();
+  const releaseFinish = deferred();
+  const snapshotKey = PRACTICE_SESSION_KEY;
+  const initialStems: number = await page.evaluate((key) =>
+    JSON.parse(sessionStorage.getItem(key) ?? "{}").stems.length, snapshotKey);
+  let submitted: unknown;
+  let retried: unknown;
+
+  await page.route("**/api/ucat/practice-stems/next", async (route) => {
+    const request = route.request().postDataJSON();
+    if (request.preview || !request.excludeStemIds?.length) return route.continue();
+    const delivered = await route.fetch();
+    expect(delivered.ok()).toBe(true);
+    expect((await delivered.json()).stem).toBeTruthy();
+    stemRequested.release();
+    await releaseStem.promise;
+    await route.fulfill({ response: delivered }).catch(() => {});
+  });
+  await page.route(`**${session.path}`, async (route) => {
+    if (route.request().method() !== "PATCH") return route.continue();
+    if (submitted) {
+      retried = route.request().postDataJSON();
+      return route.continue();
+    }
+    submitted = route.request().postDataJSON();
+    finishRequested.release();
+    await releaseFinish.promise;
+    await route.abort().catch(() => {});
+  });
+
+  try {
+    const next = page.locator('[data-tour="question-engine-next"]');
+    for (let index = 0; index < 8; index += 1) {
+      const submit = (await next.innerText()) === "Submit";
+      await next.click();
+      if (submit) break;
+    }
+    await page.getByRole("button", { name: "Yes", exact: true }).click();
+    for (let index = 0; index < initialStems + 7; index += 1) {
+      const advance = page.getByRole("button", { name: /^Next(?: question)?$/ });
+      const loading = page.getByRole("button", { name: /Loading/ }).first();
+      await expect(advance.or(loading).first()).toBeVisible();
+      if (await loading.isVisible()) break;
+      await advance.click();
+    }
+    await stemRequested.promise;
+    await finishPractice(page);
+    await finishRequested.promise;
+    releaseStem.release();
+    const cached = () => page.evaluate((key) => JSON.parse(sessionStorage.getItem(key) ?? "{}"), snapshotKey);
+    await expect.poll(async () => (await cached()).stems.length).toBeGreaterThan(initialStems);
+    expect((await cached()).completionPending).toBeTruthy();
+
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.reload();
+    await expect(page.locator("[data-question-option-id]")).toHaveCount(0);
+    await page.getByRole("button", { name: "Retry Finish", exact: true }).click();
+    await expect.poll(() => retried).toEqual(submitted);
+    releaseFinish.release();
+    await waitForResult(page, session);
+  } finally {
+    releaseStem.release();
+    releaseFinish.release();
+  }
+});
+
+test("a missing scoped attempt leaves pending Finish recovery without a futile Retry", async ({ page }) => {
+  const session = await startPractice(page);
+  let failedCompletion = false;
+  await page.route(`**${session.path}`, async (route) => {
+    if (route.request().method() === "PATCH") {
+      failedCompletion = true;
+      return route.fulfill({ status: 503, json: { error: "Synthetic unavailable write" } });
+    }
+    if (failedCompletion) {
+      return route.fulfill({
+        status: 404,
+        json: { code: "PRACTICE_SESSION_NOT_FOUND", error: "Practice session not found" },
+      });
+    }
+    await route.continue();
+  });
+  await finishPractice(page);
+  await expect(page.getByRole("alert").filter({ hasText: "This practice session has ended" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Back to practice", exact: true }).click();
+  await expect(page).toHaveURL(/\/practice$/);
+});

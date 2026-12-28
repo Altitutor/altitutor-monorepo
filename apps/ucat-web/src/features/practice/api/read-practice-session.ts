@@ -1,5 +1,9 @@
 import type { QuestionStemWithQuestions } from "@/features/question-engine/model/types";
-import { assertPracticeSessionActive } from "@/lib/ucat/practice-sessions/practice-session-ended";
+import {
+  assertPracticeSessionActive,
+  PRACTICE_SESSION_NOT_FOUND_CODE,
+  PracticeSessionEndedError,
+} from "@/lib/ucat/practice-sessions/practice-session-ended";
 
 const READ_TIMEOUT_MS = 3_000;
 
@@ -14,6 +18,10 @@ export async function readPracticeSession(sessionId: string): Promise<PracticeSe
     cache: "no-store",
     signal: AbortSignal.timeout(READ_TIMEOUT_MS),
   });
+  if (response.status === 404) {
+    const body = (await response.json().catch(() => null)) as { code?: string } | null;
+    if (body?.code === PRACTICE_SESSION_NOT_FOUND_CODE) throw new PracticeSessionEndedError();
+  }
   await assertPracticeSessionActive(response);
   if (!response.ok) throw new Error("Could not load practice session");
   const detail = (await response.json()) as PracticeSessionDetail | null;

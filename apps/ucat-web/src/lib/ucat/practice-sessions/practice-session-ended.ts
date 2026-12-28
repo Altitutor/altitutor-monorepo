@@ -1,5 +1,7 @@
 export const PRACTICE_SESSION_ENDED_CODE = "PRACTICE_SESSION_ENDED" as const;
 
+export const PRACTICE_SESSION_NOT_FOUND_CODE = "PRACTICE_SESSION_NOT_FOUND" as const;
+
 export const PRACTICE_SESSION_ENDED_MESSAGE = "This practice session has ended";
 
 export class PracticeSessionEndedError extends Error {

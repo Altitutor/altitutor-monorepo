@@ -10,6 +10,7 @@ import { ServerTiming } from "@/lib/performance/server-timing";
 import {
   PRACTICE_SESSION_ENDED_CODE,
   PRACTICE_SESSION_ENDED_MESSAGE,
+  PRACTICE_SESSION_NOT_FOUND_CODE,
   PracticeSessionEndedError,
 } from "@/lib/ucat/practice-sessions/practice-session-ended";
 import { waitUntil } from "@vercel/functions";
@@ -76,7 +77,7 @@ export async function GET(_request: NextRequest, props: { params: Promise<{ id: 
   }
   if (!session) {
     return NextResponse.json(
-      { error: "Practice session not found" },
+      { code: PRACTICE_SESSION_NOT_FOUND_CODE, error: "Practice session not found" },
       { status: 404 },
     );
   }

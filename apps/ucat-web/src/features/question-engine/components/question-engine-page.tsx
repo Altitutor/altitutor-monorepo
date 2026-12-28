@@ -30,10 +30,7 @@ import {
   useQuestionEngineState,
   type OnNeedMoreStems,
 } from "@/features/question-engine/hooks/use-question-engine-state";
-import {
-  clearPracticeSession,
-  markPracticeCompletionPending,
-} from "@/features/practice/lib/session-storage";
+import { clearPracticeSession } from "@/features/practice/lib/session-storage";
 import {
   PRACTICE_SESSION_ENDED_MESSAGE,
   PracticeSessionEndedError,
@@ -921,8 +918,6 @@ export function QuestionEnginePage({
     return exam.questions.map((question) => {
       const placementSnapshot = state.placementSnapshots?.[question.id];
       return {
-        studentQuestionSetAttemptId: null,
-        studentPracticeSessionId: practiceSessionId,
         questionId: question.id,
         ...buildPersistedQuestionResponse(
           question,
@@ -1176,7 +1171,6 @@ export function QuestionEnginePage({
     if (practiceSessionId) {
       practiceSubmissionAnswers.current ??= getFinalPracticeAnswers();
       await flushQuestionTiming();
-      markPracticeCompletionPending(practiceSessionId);
       const response = await completePracticeSession.mutateAsync({
         sessionId: practiceSessionId,
         answers: practiceSubmissionAnswers.current,
