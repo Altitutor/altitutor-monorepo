@@ -13,12 +13,17 @@ import {
   DEFAULT_UCAT_INTERFACE_PREFERENCES as defaults,
   type UcatInterfacePreferences,
 } from "@/features/interface-preferences/model/types";
+import { FloatingAppActions } from "@/features/layout/components/floating-app-actions";
 import { SettingsAppPage } from "@/features/settings/components/settings-app-page";
 import { SessionQuestionStemActivity } from "@/features/sessions/components/session-question-stem-activity";
 import { fetchStemForPracticeSession } from "@/features/practice/lib/fetch-stem-for-practice";
 
 jest.mock("@altitutor/ui", () => ({
   Skeleton: () => null,
+  AnimatedHamburgerIcon: () => null,
+  Button: ({ disabled, onClick, children, "aria-label": label }: {
+    disabled?: boolean; onClick?: () => void; children?: React.ReactNode; "aria-label"?: string;
+  }) => <button disabled={disabled} onClick={onClick} aria-label={label}>{children}</button>,
   useToast: () => ({ toast: jest.fn() }),
   Switch: ({ disabled, checked, onCheckedChange, "aria-label": label }: {
     disabled?: boolean; checked: boolean; onCheckedChange: (checked: boolean) => void; "aria-label": string;
@@ -28,8 +33,12 @@ jest.mock("@altitutor/ui", () => ({
     disabled?: boolean; items: unknown[]; onValueChange: (item: unknown) => void; placeholder: string;
   }) => <button disabled={disabled} onClick={() => onValueChange(items[1])}>{placeholder}</button>,
 }));
-jest.mock("next-themes", () => ({ useTheme: () => ({ setTheme: applyTheme }) }));
+jest.mock("next-themes", () => ({ useTheme: () => ({ setTheme: applyTheme, resolvedTheme: "light" }) }));
 jest.mock("@/features/layout", () => ({ UcatPageHeader: () => null, AppShellBottomFloatingDock: () => null }));
+jest.mock("@/features/layout/components/fullscreen-toggle-button", () => ({ FullscreenToggleButton: () => null }));
+jest.mock("@/features/layout/components/header-notification-pills", () => ({ HeaderNotificationPills: () => null }));
+jest.mock("@/features/layout/components/profile-dropdown", () => ({ ProfileDropdown: () => null }));
+jest.mock("@/features/notifications", () => ({ NotificationTray: () => null }));
 jest.mock("@/features/layout/components/app-page-skeleton", () => ({ AppPageSkeleton: () => null }));
 jest.mock("@/features/onboarding", () => ({ UCAT_TOUR_REPLAY_OPTIONS: [], useOnboardingTour: () => ({}) }));
 jest.mock("@/shared/hooks/use-leave-guard", () => ({ useLeaveGuard: jest.fn() }));
@@ -231,4 +240,44 @@ it("disables Settings edits and leaves Theme untouched until Auth identifies an 
   } finally {
     global.fetch = originalFetch;
   }
+});
+
+it("the actual floating Theme action waits for Auth and then uses the account save", async () => {
+  activeAccount = null;
+  authLoading = true;
+  load.mockResolvedValue(defaults);
+  save.mockResolvedValue({ ...defaults, theme: "dark" });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const shellActions = () => (
+    <QueryClientProvider client={client}>
+      <FloatingAppActions isMenuOpen={false} isMobile={false} onToggleNav={jest.fn()} />
+    </QueryClientProvider>
+  );
+  const view = render(shellActions());
+  const theme = screen.getByRole("button", { name: "Toggle theme" });
+  expect(theme).toBeDisabled();
+  fireEvent.click(theme);
+  expect(applyTheme).not.toHaveBeenCalled();
+  expect(save).not.toHaveBeenCalled();
+
+  activeAccount = "first-account";
+  authLoading = false;
+  view.rerender(shellActions());
+  await waitFor(() => expect(theme).toBeEnabled());
+  fireEvent.click(theme);
+  await waitFor(() => expect(save).toHaveBeenCalledWith("first-account", { theme: "dark" }));
+  expect(applyTheme).not.toHaveBeenCalled();
+});
+
+it("the floating Theme action retains device-local behavior after anonymous Auth resolves", async () => {
+  activeAccount = null;
+  const client = new QueryClient();
+  render(
+    <QueryClientProvider client={client}>
+      <FloatingAppActions isMenuOpen={false} isMobile={false} onToggleNav={jest.fn()} />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Toggle theme" }));
+  expect(applyTheme).toHaveBeenCalledWith("dark");
+  expect(save).not.toHaveBeenCalled();
 });

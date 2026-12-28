@@ -1,6 +1,7 @@
 "use client";
 
 import { ToastProvider } from "@altitutor/ui";
+import { AccountThemeSync } from "@/components/theme/account-theme-sync";
 import { ThemeProvider } from "@/components/theme/theme-provider";
 import { ReactQueryProvider } from "@/lib/react-query/provider";
 import { AuthProvider } from "@/features/auth";
@@ -19,7 +20,10 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
           enableSystem
           disableTransitionOnChange
         >
-          <ToastProvider>{children}</ToastProvider>
+          <ToastProvider>
+            <AccountThemeSync />
+            {children}
+          </ToastProvider>
         </ThemeProvider>
       </AuthProvider>
     </ReactQueryProvider>

@@ -9,7 +9,6 @@ import {
 } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import { usePathname, useRouter } from "next/navigation";
-import { useTheme } from "next-themes";
 import { useAuth } from "@/features/auth";
 import { useAuthSessionRecovery } from "@altitutor/shared/hooks";
 import { AppSidebar } from "@/features/layout/components/app-sidebar";
@@ -131,8 +130,7 @@ function AppShellInner({ children }: AppShellProps) {
   useAuthSessionRecovery({ isLoading, hasSession: Boolean(user) });
   const isMobile = useMediaQuery("(max-width: 767px)");
   const reduceMotion = useReducedMotion();
-  const { setTheme } = useTheme();
-  const { preferences, updatePreferences, isSuccess: preferencesLoaded } = useUcatInterfacePreferences();
+  const { preferences, updatePreferences } = useUcatInterfacePreferences();
   const prevIsMobileRef = useRef<boolean | null>(null);
   const preImmersiveCollapsedRef = useRef<boolean | null>(null);
   const compactExamToolbarRef = useRef<HTMLDivElement>(null);
@@ -184,10 +182,6 @@ function AppShellInner({ children }: AppShellProps) {
       detailedExamToolbarRef.current.inert = !examToolbarVisible;
     }
   }, [examToolbarLayout, examToolbarVisible]);
-
-  useEffect(() => {
-    if (preferencesLoaded) setTheme(preferences.theme);
-  }, [preferencesLoaded, preferences.theme, setTheme]);
 
   useEffect(() => {
     if (isImmersiveRoute) {

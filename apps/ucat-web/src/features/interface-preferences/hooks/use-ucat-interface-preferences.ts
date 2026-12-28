@@ -19,6 +19,7 @@ import {
 } from "@/features/interface-preferences/api/interface-preferences-api";
 import {
   DEFAULT_UCAT_INTERFACE_PREFERENCES,
+  type InterfaceTheme,
   type UcatInterfacePreferences,
 } from "@/features/interface-preferences/model/types";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
@@ -94,6 +95,11 @@ export function useUcatInterfacePreferences() {
   return {
     ...query,
     preferences,
+    authLoading,
+    pendingTheme: pendingPatches.reduce<InterfaceTheme | undefined>(
+      (theme, patch) => patch.theme ?? theme,
+      undefined,
+    ),
     canSavePreferences: accountId !== null,
     updatePreferences: (patch: PreferenceEdit["patch"]) => {
       if (!accountId) {

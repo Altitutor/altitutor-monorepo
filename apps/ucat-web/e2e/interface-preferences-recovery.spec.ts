@@ -153,3 +153,59 @@ test("an authenticated old tab can still save without an account header", async 
     await page.request.patch(preferencesPath, { data: original });
   }
 });
+
+test("the floating Theme action rolls back after a failed first read and reconciles a committed retry", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("theme", "light"));
+  let initialFailures = 0;
+  let writes = 0;
+  let allowReadback = false;
+  let releaseFailure!: () => void;
+  const heldFailure = new Promise<void>((resolve) => { releaseFailure = resolve; });
+  await page.route(`**${preferencesPath}`, async (route) => {
+    const request = route.request();
+    if (request.method() === "GET" && !allowReadback) {
+      initialFailures += 1;
+      return route.fulfill({ status: 503, json: { error: "Synthetic preference read failure" } });
+    }
+    if (request.method() !== "PATCH") return route.continue();
+
+    writes += 1;
+    expect(request.headers()[accountHeader]).toBeTruthy();
+    expect(request.postDataJSON()).toEqual({ preferences: { theme: "dark" } });
+    if (writes === 1) {
+      await heldFailure;
+      return route.fulfill({ status: 503, json: { error: "Synthetic rejected save" } });
+    }
+    const committed = await route.fetch();
+    expect(committed.ok()).toBe(true);
+    allowReadback = true;
+    await route.abort("connectionreset");
+  });
+
+  await signInSeededStudent(page, "/settings/app");
+  const original = await (await page.request.get(preferencesPath)).json();
+  const theme = page.getByRole("button", { name: "Toggle theme" });
+  const appearance = page.locator("html");
+  try {
+    await expect.poll(() => initialFailures).toBeGreaterThanOrEqual(2);
+    await expect(theme).toBeEnabled();
+    await expect(page.getByText("Couldn’t load saved interface settings", { exact: true })).toBeVisible();
+    await expect(appearance).toHaveClass(/\blight\b/);
+    await theme.press("Enter", { timeout: 5_000 });
+    await expect.poll(() => writes).toBe(1);
+    await expect(appearance).toHaveClass(/\bdark\b/);
+    releaseFailure();
+
+    await expect(page.getByText("Couldn’t confirm the setting", { exact: true })).toBeVisible();
+    await expect(appearance).toHaveClass(/\blight\b/);
+    await theme.press("Enter", { timeout: 5_000 });
+    await expect.poll(() => allowReadback).toBe(true);
+    await expect(appearance).toHaveClass(/\bdark\b/);
+    expect((await (await page.request.get(preferencesPath)).json()).preferences.theme).toBe("dark");
+    await page.reload();
+    await expect(appearance).toHaveClass(/\bdark\b/);
+  } finally {
+    releaseFailure();
+    await page.request.patch(preferencesPath, { data: original, timeout: 5_000 });
+  }
+});
