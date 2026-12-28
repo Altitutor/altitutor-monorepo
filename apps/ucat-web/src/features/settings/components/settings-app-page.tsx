@@ -4,12 +4,11 @@ import { useEffect, useMemo, useState } from "react";
 import { useTheme } from "next-themes";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { SearchableSelect, Switch, useToast } from "@altitutor/ui";
+import { SearchableSelect, Switch } from "@altitutor/ui";
 import { useUcatInterfacePreferences } from "@/features/interface-preferences/hooks/use-ucat-interface-preferences";
 import type {
   ExamToolbarLayout,
   InterfaceTheme,
-  UcatInterfacePreferences,
 } from "@/features/interface-preferences/model/types";
 import { AppShellBottomFloatingDock, UcatPageHeader } from "@/features/layout";
 import { AppPageSkeleton } from "@/features/layout/components/app-page-skeleton";
@@ -67,7 +66,6 @@ export function SettingsAppPage() {
   const { replayTour } = useOnboardingTour();
   const isMobile = useMediaQuery("(max-width: 767px)");
   const { setTheme } = useTheme();
-  const { toast } = useToast();
   const {
     preferences,
     updatePreferences,
@@ -94,23 +92,6 @@ export function SettingsAppPage() {
       ) ?? TOOLBAR_LAYOUT_OPTIONS[0],
     [preferences.examToolbarLayout],
   );
-
-  const updateInterfacePreference = async (
-    patch: Partial<UcatInterfacePreferences>,
-  ) => {
-    try {
-      await updatePreferences(patch);
-    } catch (cause) {
-      toast({
-        title: "Setting not saved",
-        description:
-          cause instanceof Error
-            ? cause.message
-            : "Please try changing the setting again.",
-        variant: "destructive",
-      });
-    }
-  };
 
   const isDirty = savedTimezone !== null && timezone !== savedTimezone;
   useLeaveGuard(isDirty, SETTINGS_LEAVE_MESSAGE);
@@ -260,7 +241,7 @@ export function SettingsAppPage() {
                   if (!opt) return;
                   const nextTheme: InterfaceTheme = opt.id;
                   setTheme(nextTheme);
-                  void updateInterfacePreference({ theme: nextTheme });
+                  updatePreferences({ theme: nextTheme });
                 }}
                 getItemLabel={(item) => item.label}
                 getItemId={(item) => item.id}
@@ -297,7 +278,7 @@ export function SettingsAppPage() {
                 value={selectedToolbarLayout}
                 onValueChange={(option) => {
                   if (!option) return;
-                  void updateInterfacePreference({
+                  updatePreferences({
                     examToolbarLayout: option.id as ExamToolbarLayout,
                   });
                 }}
@@ -320,7 +301,7 @@ export function SettingsAppPage() {
                 checked={preferences.examToolbarVisible}
                 disabled={preferencesLoading}
                 onCheckedChange={(checked) => {
-                  void updateInterfacePreference({
+                  updatePreferences({
                     examToolbarVisible: checked,
                   });
                 }}
@@ -336,7 +317,7 @@ export function SettingsAppPage() {
                 checked={preferences.lagModeEnabled}
                 disabled={preferencesLoading}
                 onCheckedChange={(checked) => {
-                  void updateInterfacePreference({ lagModeEnabled: checked });
+                  updatePreferences({ lagModeEnabled: checked });
                 }}
                 aria-label="Enable lag mode"
               />
@@ -350,7 +331,7 @@ export function SettingsAppPage() {
                 checked={preferences.studySuggestionsVisible}
                 disabled={preferencesLoading}
                 onCheckedChange={(checked) => {
-                  void updateInterfacePreference({
+                  updatePreferences({
                     studySuggestionsVisible: checked,
                   });
                 }}

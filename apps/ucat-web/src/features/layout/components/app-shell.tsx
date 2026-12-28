@@ -165,7 +165,7 @@ function AppShellInner({ children }: AppShellProps) {
   const hideFloatingStudyPlanCompanion = isLiveSessionRoute || studyPlanCompanionMode === "hidden";
   const handleLagModeChange = useCallback(
     (enabled: boolean) => {
-      void updatePreferences({ lagModeEnabled: enabled });
+      updatePreferences({ lagModeEnabled: enabled });
     },
     [updatePreferences],
   );

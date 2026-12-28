@@ -53,7 +53,7 @@ export function UcatFloatingToolbar({
               onTutorialToolbarVisibleChange?.(!toolbarVisible);
               return;
             }
-            void updatePreferences({
+            updatePreferences({
               examToolbarVisible: !preferences.examToolbarVisible,
             });
           }}

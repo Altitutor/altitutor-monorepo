@@ -257,7 +257,7 @@ export function UcatExamToolbar({
       onLayoutChange(next);
       return;
     }
-    void updatePreferences({ examToolbarLayout: next });
+    updatePreferences({ examToolbarLayout: next });
   };
   const reportBug = () =>
     openUserFeedback({
@@ -309,7 +309,7 @@ export function UcatExamToolbar({
               checked={preferences.nextQuestionPopupEnabled}
               showLabel={hasRoomForActionLabels}
               onCheckedChange={(enabled) => {
-                void updatePreferences({
+                updatePreferences({
                   nextQuestionPopupEnabled: enabled,
                 });
               }}
@@ -469,7 +469,7 @@ export function UcatExamToolbar({
             <div
               className="flex min-h-9 cursor-pointer items-center justify-between gap-3 rounded-md px-2 transition-colors hover:!bg-muted/80"
               onClick={() => {
-                void updatePreferences({
+                updatePreferences({
                   nextQuestionPopupEnabled:
                     !preferences.nextQuestionPopupEnabled,
                 });
@@ -483,7 +483,7 @@ export function UcatExamToolbar({
                 aria-label="Next question popup"
                 checked={preferences.nextQuestionPopupEnabled}
                 onCheckedChange={(enabled) => {
-                  void updatePreferences({
+                  updatePreferences({
                     nextQuestionPopupEnabled: enabled,
                   });
                 }}

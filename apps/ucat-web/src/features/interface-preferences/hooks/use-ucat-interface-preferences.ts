@@ -1,6 +1,8 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useToast } from "@altitutor/ui";
+import { captureException } from "@sentry/nextjs";
 import {
   fetchUcatInterfacePreferences,
   patchUcatInterfacePreferences,
@@ -16,6 +18,7 @@ export const UCAT_INTERFACE_PREFERENCES_QUERY_KEY = [
 
 export function useUcatInterfacePreferences() {
   const queryClient = useQueryClient();
+  const { toast } = useToast();
   const query = useQuery({
     queryKey: UCAT_INTERFACE_PREFERENCES_QUERY_KEY,
     queryFn: fetchUcatInterfacePreferences,
@@ -36,13 +39,19 @@ export function useUcatInterfacePreferences() {
       );
       return { previous };
     },
-    onError: (_error, _patch, context) => {
+    onError: (error, _patch, context) => {
       if (context?.previous) {
         queryClient.setQueryData(
           UCAT_INTERFACE_PREFERENCES_QUERY_KEY,
           context.previous,
         );
       }
+      toast({
+        title: "Setting not saved",
+        description: "Change the setting again to retry.",
+        variant: "destructive",
+      });
+      captureException(error);
     },
     onSuccess: (preferences) => {
       queryClient.setQueryData(
@@ -55,7 +64,7 @@ export function useUcatInterfacePreferences() {
   return {
     ...query,
     preferences: query.data ?? DEFAULT_UCAT_INTERFACE_PREFERENCES,
-    updatePreferences: mutation.mutateAsync,
+    updatePreferences: mutation.mutate,
     isSaving: mutation.isPending,
   };
 }
