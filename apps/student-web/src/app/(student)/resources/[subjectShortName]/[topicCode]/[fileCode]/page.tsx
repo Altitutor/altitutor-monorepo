@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { ArrowLeft, ArrowRight } from 'lucide-react';
@@ -27,25 +27,33 @@ import {
 import { StudentPageContainer } from '@/shared/components/layouts';
 import { studentBtnOutline } from '@/shared/lib/student-visual';
 import { cn } from '@/shared/utils';
+import { createResourceFileDiagnostic, resourceFileDiagnosticsEnabled } from '@/lib/sentry/resource-file-diagnostic';
 
 export default function ResourceFileDetailPage() {
   const params = useParams<{ subjectShortName: string; topicCode: string; fileCode: string }>();
   const subjectShortName = params.subjectShortName;
   const topicCode = params.topicCode;
   const fileCode = params.fileCode;
+  const diagnostic = useMemo(
+    () => resourceFileDiagnosticsEnabled && subjectShortName && topicCode && fileCode
+      ? createResourceFileDiagnostic()
+      : undefined,
+    [subjectShortName, topicCode, fileCode],
+  );
 
   const subjectQuery = useResourceSubject(subjectShortName);
   const subject = subjectQuery.data;
   const topicQuery = useResourceTopic(subject?.id ?? null, topicCode);
   const topic = topicQuery.data;
-  const fileQuery = useResourceTopicFile(topic?.id ?? null, fileCode);
+  const fileQuery = useResourceTopicFile(topic?.id ?? null, fileCode, diagnostic);
   const file = fileQuery.data;
-  const { data: topicFiles } = useResourceTopicFiles(topic?.id ?? null);
+  const { data: topicFiles } = useResourceTopicFiles(topic?.id ?? null, diagnostic);
   const { data: flashcardTopic } = useFlashcardTopic(topic?.id ?? null);
-  const { data: signedUrl, refetch: refreshSignedUrl, isFetching: isRefreshingSignedUrl } = useResourceSignedFileUrl(topic?.id ?? null, fileCode);
+  const { data: signedUrl, refetch: refreshSignedUrl, isFetching: isRefreshingSignedUrl } = useResourceSignedFileUrl(topic?.id ?? null, fileCode, diagnostic);
   const accessQuery = useResourceAccessBySubject();
 
   const hasAccess = Boolean(subject?.id && accessQuery.data?.get(subject.id)?.length);
+  useEffect(() => diagnostic?.attach(), [diagnostic]);
 
   const flashcardsHref = `/resources/${encodeURIComponent(subjectShortName)}/${encodeURIComponent(topicCode)}/flashcards`;
   const sidebarItems = useMemo(
@@ -97,7 +105,7 @@ export default function ResourceFileDetailPage() {
   if (!subject) {
     return (
       <StudentPageContainer>
-        <ResourceAccessDenied verification={subjectQuery} />
+        <ResourceAccessDenied verification={subjectQuery} onPresentation={diagnostic?.render} />
       </StudentPageContainer>
     );
   }
@@ -105,7 +113,7 @@ export default function ResourceFileDetailPage() {
   if (!hasAccess) {
     return (
       <StudentPageContainer>
-        <ResourceAccessDenied verification={accessQuery} />
+        <ResourceAccessDenied verification={accessQuery} onPresentation={diagnostic?.render} />
       </StudentPageContainer>
     );
   }
@@ -113,7 +121,7 @@ export default function ResourceFileDetailPage() {
   if (!topic) {
     return (
       <StudentPageContainer>
-        <ResourceAccessDenied verification={topicQuery} />
+        <ResourceAccessDenied verification={topicQuery} onPresentation={diagnostic?.render} />
       </StudentPageContainer>
     );
   }
@@ -121,7 +129,7 @@ export default function ResourceFileDetailPage() {
   if (!file) {
     return (
       <StudentPageContainer>
-        <ResourceAccessDenied verification={fileQuery} />
+        <ResourceAccessDenied verification={fileQuery} onPresentation={diagnostic?.render} />
       </StudentPageContainer>
     );
   }
@@ -190,6 +198,7 @@ export default function ResourceFileDetailPage() {
               signedUrl={signedUrl ?? null}
               onRetry={() => { void refreshSignedUrl(); }}
               isRetrying={isRefreshingSignedUrl}
+              onPresentation={diagnostic?.render}
             />
           ) : null}
         </div>

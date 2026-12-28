@@ -1,4 +1,5 @@
-import type { ErrorEvent, getClient } from '@sentry/nextjs';
+import type { getClient } from '@sentry/nextjs';
+import { sendBrowserDiagnosticEnvelope } from './browser-diagnostic-envelope';
 
 export const timetableDiagnosticsEnabled =
   process.env.NEXT_PUBLIC_STUDENT_TIMETABLE_DIAGNOSTICS === 'true';
@@ -39,17 +40,7 @@ export function setTimetableDiagnosticSink(capture: typeof sink) {
 
 /** Send a minimal event through the configured SDK transport without its Replay error lifecycle. */
 export function sendTimetableDiagnostic(client: NonNullable<ReturnType<typeof getClient>>, evidence: Evidence) {
-  const { environment, release, tunnel, dsn } = client.getOptions();
-  const id = crypto.randomUUID().replaceAll('-', '');
-  const now = new Date();
-  const event: ErrorEvent = {
-    type: undefined,
-    event_id: id,
-    timestamp: now.getTime() / 1000,
-    platform: 'javascript',
-    environment,
-    release,
-    level: 'info',
+  sendBrowserDiagnosticEnvelope(client, {
     message: 'Student timetable read diagnostic',
     fingerprint: ['student-timetable-read-diagnostic'],
     tags: { 'student_timetable.diagnostic': 'true' },
@@ -62,12 +53,7 @@ export function sendTimetableDiagnostic(client: NonNullable<ReturnType<typeof ge
         outcome: 'error_rendered',
       },
     },
-  };
-  // The SDK emits afterSendEvent for captureEvent/sendEvent, which would add this ID to Replay.
-  void client.sendEnvelope([
-    { event_id: id, sent_at: now.toISOString(), ...(tunnel && dsn ? { dsn } : {}) },
-    [[{ type: 'event' }, event]],
-  ]);
+  });
 }
 
 let budgetStarted = 0;

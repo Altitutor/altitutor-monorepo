@@ -1,8 +1,10 @@
 'use client';
 
+import { useEffect } from 'react';
 import Link from 'next/link';
 import { Button } from '@altitutor/ui';
 import { studentBtnOutline, studentCardCn } from '@/shared/lib/student-visual';
+import type { ResourceFilePresentation } from '@/lib/sentry/resource-file-diagnostic';
 
 type AccessVerification = {
   isPending: boolean;
@@ -13,7 +15,15 @@ type AccessVerification = {
 
 const accessCardClass = studentCardCn('p-8 text-center sm:p-10');
 
-export function ResourceAccessDenied({ verification }: { verification?: AccessVerification }) {
+export function ResourceAccessDenied({ verification, onPresentation }: {
+  verification?: AccessVerification;
+  onPresentation?: (state: ResourceFilePresentation) => void;
+}) {
+  const presentation = verification?.isPending ? 'checking' : verification?.isError ? 'access_retry' : 'access_required';
+  useEffect(() => {
+    onPresentation?.(presentation);
+  }, [onPresentation, presentation]);
+
   if (verification?.isPending) {
     return (
       <div className={accessCardClass} role="status">
