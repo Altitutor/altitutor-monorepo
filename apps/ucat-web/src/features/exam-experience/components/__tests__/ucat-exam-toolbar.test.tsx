@@ -33,6 +33,7 @@ jest.mock(
   "@/features/interface-preferences/hooks/use-ucat-interface-preferences",
   () => ({
     useUcatInterfacePreferences: () => ({
+      canSavePreferences: true,
       preferences: { nextQuestionPopupEnabled: false },
       updatePreferences: jest.fn(),
     }),

@@ -56479,6 +56479,10 @@ export type Database = {
         }
         Returns: string
       }
+      merge_ucat_interface_preferences: {
+        Args: { p_auth_user_id: string; p_patch: Json }
+        Returns: Json
+      }
       migrate_text_to_tiptap_jsonb: { Args: { val: string }; Returns: Json }
       mobile_push_category: {
         Args: { p_scope: string; p_type: string }

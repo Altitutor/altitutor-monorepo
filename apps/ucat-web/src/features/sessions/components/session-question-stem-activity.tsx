@@ -80,7 +80,7 @@ export function SessionQuestionStemActivity({
           <UcatLagProvider
             enabled={preferences.lagModeEnabled}
             onEnabledChange={(enabled) => {
-              void updatePreferences({ lagModeEnabled: enabled });
+              updatePreferences({ lagModeEnabled: enabled });
             }}
           >
             <QuestionEnginePage
