@@ -5,13 +5,15 @@ import { practiceCompletionKey, PRACTICE_SESSION_KEY } from "../src/features/pra
 
 const syncPath = "/api/ucat/exam-attempts/sync";
 const preferencesPath = "/api/ucat/interface-preferences";
+// Practice completions write lasting evidence. Keep it out of the Study Plan learner's history.
+const practiceStudentEmail = "edward.lee@student.test";
 
 async function startPractice(page: Page, options: { lag?: boolean; atEnd?: boolean; timed?: boolean; fixed?: boolean } = {}) {
   const sectionResponse = page.waitForResponse((response) =>
     new URL(response.url()).pathname === "/rest/v1/vstudent_ucat_sections");
   const prefsRequest = page.waitForRequest((request) =>
     request.method() === "GET" && new URL(request.url()).pathname === preferencesPath);
-  await signInSeededStudent(page, "/practice");
+  await signInSeededStudent(page, "/practice", practiceStudentEmail);
   const actor = (await prefsRequest).headers()["x-ucat-preferences-account"];
   const sections: { id: string; section_number: number }[] = await (await sectionResponse).json();
   const verbal = sections.find(({ section_number }) => section_number === 1);
@@ -265,10 +267,14 @@ for (const timed of [false, true]) {
   test(`a committed ${timed ? "timed" : "fixed"} practice opens Progress after a lost confirmation and reload`, async ({ page }) => {
     const session = await startPractice(page, { fixed: true, timed, atEnd: true });
     let confirmedOnServer = false;
-    let allowReadback = false;
+    let waitingForRetry = false;
+    const retryActivated = deferred();
     await page.route(`**${session.path}`, async (route) => {
       if (route.request().method() === "GET") {
-        if (allowReadback) return route.continue();
+        if (waitingForRetry) {
+          await retryActivated.promise;
+          return route.continue().catch(() => {});
+        }
         return route.fulfill({ status: 503, json: { error: "Synthetic unreadable outcome" } });
       }
       const committed = await route.fetch();
@@ -300,8 +306,13 @@ for (const timed of [false, true]) {
     await expect(page.getByRole("alert").filter({ hasText: "Couldn't check whether practice finished." })).toBeVisible();
     await expect(page.locator("[data-question-option-id]")).toHaveCount(0);
     await expect(retryReadback).toBeEnabled();
-    allowReadback = true;
-    await retryReadback.click();
+    // A reload read can be in flight when Retry first becomes available.
+    waitingForRetry = true;
+    try {
+      await retryReadback.click();
+    } finally {
+      retryActivated.release();
+    }
     await waitForResult(page, session);
   });
 }
@@ -614,7 +625,7 @@ for (const stored of ["owned", "legacy frozen", "legacy marker"] as const) {
       if (stored === "owned") expect(otherAccountReads).toBe(0);
       expect(await readCache()).toBe(originalCache);
 
-      // The component can still identify Alice while the route authenticates Bob's cookie.
+      // The component can still identify the initiating account while the route authenticates the second account's cookie.
       const headers = { "x-ucat-practice-account": initiatingAccount! };
       expect((await page.request.get(session.path, { headers })).status()).toBe(409);
       expect((await page.request.patch(session.path, { headers, data: submission })).status()).toBe(409);
@@ -717,9 +728,13 @@ for (const oldOutcome of ["discarded", "committed"] as const) {
     let heldStatus: number | undefined;
     let holdStatus = false;
     let submission: unknown;
+    let initiatingAccount: string | undefined;
     await page.route(`**${old.path}`, async (route) => {
       if (!holdStatus) {
-        if (route.request().method() === "PATCH") submission = route.request().postDataJSON();
+        if (route.request().method() === "PATCH") {
+          submission = route.request().postDataJSON();
+          initiatingAccount = route.request().headers()["x-ucat-practice-account"];
+        }
         return route.fulfill({ status: 503, json: { error: "Synthetic unavailable confirmation" } });
       }
       const result = await route.fetch();
@@ -734,6 +749,9 @@ for (const oldOutcome of ["discarded", "committed"] as const) {
       await finishPractice(page);
       await expect(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
       expect(submission).toBeDefined();
+      expect(initiatingAccount).toBeTruthy();
+      const completionKey = practiceCompletionKey(initiatingAccount!);
+      expect(await page.evaluate((key) => sessionStorage.getItem(key), completionKey)).toBeTruthy();
       const settled = oldOutcome === "discarded"
         ? await page.request.post("/api/ucat/exam-attempts/discard", {
             data: { kind: "practice", attemptId: old.id },
@@ -741,11 +759,6 @@ for (const oldOutcome of ["discarded", "committed"] as const) {
         : await page.request.patch(old.path, { data: submission });
       expect(settled.ok()).toBe(true);
       if (oldOutcome === "discarded") expect(await settled.json()).toMatchObject({ discarded: true });
-
-      holdStatus = true;
-      await page.reload();
-      await readStarted.promise;
-      expect(heldStatus).toBe(oldOutcome === "discarded" ? 410 : 200);
 
       launcher = await page.context().newPage();
       await launcher.goto("/practice");
@@ -755,14 +768,26 @@ for (const oldOutcome of ["discarded", "committed"] as const) {
       expect(launch).toBeTruthy();
       const { sessionId } = JSON.parse(launch!);
       expect(sessionId).not.toBe(old.id);
+
+      // Prepare the replacement before starting the old read's deadline.
+      holdStatus = true;
+      await page.reload();
+      await readStarted.promise;
+      expect(heldStatus).toBe(oldOutcome === "discarded" ? 410 : 200);
+      const deliveredStatus = page.waitForResponse((response) =>
+        new URL(response.url()).pathname === old.path && response.request().method() === "GET");
       // Hold the old read across the same cache update the real launcher writes.
       await page.evaluate(({ key, launch }) => sessionStorage.setItem(key, launch!), {
         key: PRACTICE_SESSION_KEY, launch,
       });
       releaseRead.release();
+      const response = await deliveredStatus;
+      expect(response.status()).toBe(heldStatus);
+      if (oldOutcome === "committed") expect((await response.json()).completedAt).toBeTruthy();
 
       await expect(page.locator("[data-question-option-id]").first()).toBeVisible({ timeout: 8_000 });
       await expect(page).toHaveURL(/\/exam$/);
+      expect(await page.evaluate((key) => sessionStorage.getItem(key), completionKey)).toBeNull();
       await expect.poll(async () => (await (await page.request.get(activeAttemptPath)).json()).active?.attemptId)
         .toBe(sessionId);
     } finally {
