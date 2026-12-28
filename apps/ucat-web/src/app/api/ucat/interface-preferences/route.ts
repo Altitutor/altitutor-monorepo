@@ -7,9 +7,11 @@ import {
   parseUcatInterfacePreferencesPatch,
 } from "@/features/interface-preferences/model/types";
 
+import { UCAT_PREFERENCES_ACCOUNT_HEADER } from "@/features/interface-preferences/api/interface-preferences-api";
+
 const APP_KEY = "ucat-web";
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   const supabase = await getSupabaseServerClient();
   const {
     data: { user },
@@ -20,6 +22,11 @@ export async function GET() {
   }
   if (!user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const expectedAccount = request.headers.get(UCAT_PREFERENCES_ACCOUNT_HEADER);
+  if (expectedAccount !== null && expectedAccount !== user.id) {
+    return NextResponse.json({ error: "Account changed" }, { status: 409 });
   }
 
   const { data, error } = await supabase
@@ -50,6 +57,9 @@ export async function PATCH(request: NextRequest) {
   }
   if (!user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  if (request.headers.get(UCAT_PREFERENCES_ACCOUNT_HEADER) !== user.id) {
+    return NextResponse.json({ error: "Account changed" }, { status: 409 });
   }
   if (!supabaseAdmin) {
     return NextResponse.json(

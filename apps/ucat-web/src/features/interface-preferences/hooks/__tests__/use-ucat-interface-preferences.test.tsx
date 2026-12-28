@@ -6,7 +6,7 @@ import {
   patchUcatInterfacePreferences,
 } from "@/features/interface-preferences/api/interface-preferences-api";
 import {
-  UCAT_INTERFACE_PREFERENCES_QUERY_KEY,
+  ucatInterfacePreferencesQueryKey,
   useUcatInterfacePreferences,
 } from "@/features/interface-preferences/hooks/use-ucat-interface-preferences";
 import {
@@ -18,7 +18,19 @@ import { fetchStemForPracticeSession } from "@/features/practice/lib/fetch-stem-
 
 jest.mock("@altitutor/ui", () => ({ Skeleton: () => null, useToast: () => ({ toast: jest.fn() }) }));
 jest.mock("@sentry/nextjs", () => ({ captureException: jest.fn() }));
-jest.mock("@/features/interface-preferences/api/interface-preferences-api");
+jest.mock("@/features/interface-preferences/api/interface-preferences-api", () => ({
+  ...jest.requireActual("@/features/interface-preferences/api/interface-preferences-api"),
+  fetchUcatInterfacePreferences: jest.fn(),
+  patchUcatInterfacePreferences: jest.fn(),
+}));
+jest.mock("@/features/auth/hooks/use-auth", () => ({
+  useAuth: () => ({ user: { id: activeAccount } }),
+}));
+jest.mock("@/lib/supabase/client", () => ({
+  getSupabaseBrowserClient: () => ({
+    auth: { getSession: async () => ({ data: { session: { user: { id: activeAccount } } } }) },
+  }),
+}));
 jest.mock("@/features/practice/lib/fetch-stem-for-practice");
 jest.mock("@/features/question-engine/components/question-engine-page", () => ({
   QuestionEnginePage: function LagControl() {
@@ -30,6 +42,8 @@ jest.mock("@/features/question-engine/components/question-engine-page", () => ({
   },
 }));
 
+let activeAccount = "first-account";
+const firstAccountKey = ucatInterfacePreferencesQueryKey("first-account");
 const load = jest.mocked(fetchUcatInterfacePreferences);
 const save = jest.mocked(patchUcatInterfacePreferences);
 
@@ -45,17 +59,20 @@ function response() {
 
 function renderPreferences(initial?: UcatInterfacePreferences) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  if (initial) client.setQueryData(UCAT_INTERFACE_PREFERENCES_QUERY_KEY, initial);
+  if (initial) client.setQueryData(firstAccountKey, initial);
   const wrapper = ({ children }: PropsWithChildren) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
-  return renderHook(() => ({
+  return { client, ...renderHook(() => ({
     toolbar: useUcatInterfacePreferences(),
     settings: useUcatInterfacePreferences(),
-  }), { wrapper });
+  }), { wrapper }) };
 }
 
-beforeEach(() => jest.resetAllMocks());
+beforeEach(() => {
+  jest.resetAllMocks();
+  activeAccount = "first-account";
+});
 
 it("keeps the initial read alive when an early write has no cached value", async () => {
   const initial = response();
@@ -119,7 +136,7 @@ it("restores and retries Lag mode from an embedded session question stem", async
   const failed = response();
   save.mockReturnValueOnce(failed.promise).mockResolvedValueOnce({ ...defaults, lagModeEnabled: true });
   const client = new QueryClient();
-  client.setQueryData(UCAT_INTERFACE_PREFERENCES_QUERY_KEY, defaults);
+  client.setQueryData(firstAccountKey, defaults);
   render(
     <QueryClientProvider client={client}>
       <SessionQuestionStemActivity resourceId="resource" stemId="stem" started active completed={false}
@@ -133,6 +150,30 @@ it("restores and retries Lag mode from an embedded session question stem", async
   await act(async () => failed.reject(new Error("write failed")));
   await waitFor(() => expect(lag).toHaveAttribute("aria-pressed", "false"));
   fireEvent.click(lag);
-  await waitFor(() => expect(client.getQueryData(UCAT_INTERFACE_PREFERENCES_QUERY_KEY))
+  await waitFor(() => expect(client.getQueryData(firstAccountKey))
     .toMatchObject({ lagModeEnabled: true }));
+});
+
+it("drops queued edits after the account changes and scopes an in-flight result to its owner", async () => {
+  const inFlight = response();
+  const secondAccount = "second-account";
+  const secondKey = ucatInterfacePreferencesQueryKey(secondAccount);
+  const secondPreferences = { ...defaults, nextQuestionPopupEnabled: false };
+  save.mockReturnValueOnce(inFlight.promise);
+  load.mockResolvedValue(secondPreferences);
+  const { result, rerender, client } = renderPreferences(defaults);
+
+  act(() => result.current.toolbar.updatePreferences({ lagModeEnabled: true }));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  act(() => result.current.settings.updatePreferences({ examToolbarVisible: false }));
+  await waitFor(() => expect(result.current.toolbar.preferences.examToolbarVisible).toBe(false));
+
+  activeAccount = secondAccount;
+  rerender();
+  await waitFor(() => expect(result.current.settings.preferences).toEqual(secondPreferences));
+  await act(async () => inFlight.resolve({ ...defaults, lagModeEnabled: true }));
+  await waitFor(() => expect(client.isMutating()).toBe(0));
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(client.getQueryData(firstAccountKey)).toEqual({ ...defaults, lagModeEnabled: true });
+  expect(client.getQueryData(secondKey)).toEqual(secondPreferences);
 });
