@@ -11,6 +11,7 @@ import type { QuestionStemWithQuestions } from "@/features/question-engine/model
 import { useExamExperience } from "@/features/exam-experience/context/exam-experience-context";
 import { SidebarExpandablePanel } from "@/features/layout/components/sidebar-expandable-panel";
 import type { PracticeSessionStartInput } from "@/features/practice/api/create-practice-session";
+import { useSettlePracticeSession } from "@/features/practice/hooks/use-settle-practice-session";
 import { readPracticeSession } from "@/features/practice/api/read-practice-session";
 import { submitPracticeCompletion } from "@/features/practice/api/submit-practice-completion";
 import { PracticeSessionEndedError } from "@/lib/ucat/practice-sessions/practice-session-ended";
@@ -284,6 +285,7 @@ export function PracticeSessionPage() {
   const router = useRouter();
   const { setTitle, setPractice } = useExamExperience();
   const { preferences } = useUcatInterfacePreferences();
+  const settlePracticeSession = useSettlePracticeSession();
   const { data: quota, isLoading: quotaLoading } = useQuotaUsage();
   const { active: activeExamAttempt, isLoading: activeAttemptLoading } =
     useActiveExamAttempt();
@@ -303,6 +305,11 @@ export function PracticeSessionPage() {
   const [completionCheckAttempt, setCompletionCheckAttempt] = useState(0);
   const openFinishPracticeDialogRef = useRef<(() => void) | null>(null);
   const completionNavigationRef = useRef(false);
+  const mountedForSettlement = useRef(false);
+  useEffect(() => {
+    mountedForSettlement.current = true;
+    return () => { mountedForSettlement.current = false; };
+  }, []);
   const openedCachedSessionRef = useRef<string | null>(null);
   const pendingGateHandledRef = useRef(false);
   const [conflictActive, setConflictActive] =
@@ -375,13 +382,34 @@ export function PracticeSessionPage() {
   );
 
   const leavePracticeSession = useCallback(
-    (attemptHref: string) => {
+    (attemptHref: string, sessionId: string) => {
+      const cached = getPracticeSession();
+      if (cached && cached.sessionId !== sessionId) return;
       completionNavigationRef.current = true;
-      clearPracticeSession();
+      if (cached) clearPracticeSession();
       setSession(null);
       router.replace(attemptHref);
     },
     [router],
+  );
+
+  const settleRecoveredPractice = useCallback(
+    async (
+      sessionId: string,
+      outcome: "completed" | "ended",
+    ) => {
+      const settled = await settlePracticeSession(sessionId, outcome);
+      if (!mountedForSettlement.current || completionNavigationRef.current) return;
+      if (!settled) {
+        setCompletionRecovery({ sessionId, status: "unavailable" });
+        return;
+      }
+      leavePracticeSession(
+        outcome === "completed" ? `/progress/practice-sessions/${sessionId}` : "/practice",
+        sessionId,
+      );
+    },
+    [leavePracticeSession, settlePracticeSession],
   );
 
   useEffect(() => {
@@ -401,8 +429,7 @@ export function PracticeSessionPage() {
         .then((detail) => {
           if (isLaunchReadObsolete()) return;
           if (detail.completedAt) {
-            leavePracticeSession(`/progress/practice-sessions/${localSession.sessionId}`);
-            return;
+            return settleRecoveredPractice(localSession.sessionId, "completed");
           }
           if (localSession.completionPending) {
             setCompletionRecovery({
@@ -424,8 +451,7 @@ export function PracticeSessionPage() {
         .catch((error: unknown) => {
           if (isLaunchReadObsolete()) return;
           if (error instanceof PracticeSessionEndedError) {
-            leavePracticeSession("/practice");
-            return;
+            return settleRecoveredPractice(localSession.sessionId, "ended");
           }
           if (localSession.completionPending) {
             setCompletionRecovery({ sessionId: localSession.sessionId, status: "unavailable" });
@@ -605,7 +631,7 @@ export function PracticeSessionPage() {
     activeExamAttempt,
     completionCheckAttempt,
     createFromPending,
-    leavePracticeSession,
+    settleRecoveredPractice,
     openQuotaLimit,
     quota,
     quotaLoading,
@@ -748,10 +774,10 @@ export function PracticeSessionPage() {
         sessionId: cached.sessionId,
         answers: cached.completionPending.answers,
       });
-      leavePracticeSession(`/progress/practice-sessions/${cached.sessionId}`);
+      await settleRecoveredPractice(cached.sessionId, "completed");
     } catch (error) {
       if (error instanceof PracticeSessionEndedError) {
-        leavePracticeSession("/practice");
+        await settleRecoveredPractice(cached.sessionId, "ended");
       } else {
         captureException(error);
         setCompletionRecovery({ sessionId: cached.sessionId, status: "pending" });
@@ -900,7 +926,7 @@ function UnlimitedPracticeEngine({
   timePerQuestionSeconds: number | null;
   reviewTiming: PracticeReviewTiming;
   confirmNextStemTransitions: boolean;
-  onPracticeSessionCompleted: (attemptHref: string) => void;
+  onPracticeSessionCompleted: (attemptHref: string, sessionId: string) => void;
   onPracticeStatsChange: (stats: PracticeEngineLiveStats | null) => void;
   onRegisterFinishPracticeDialog?: (open: () => void) => void;
 }) {

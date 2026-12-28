@@ -30,7 +30,8 @@ import {
   useQuestionEngineState,
   type OnNeedMoreStems,
 } from "@/features/question-engine/hooks/use-question-engine-state";
-import { clearPracticeSession } from "@/features/practice/lib/session-storage";
+import { useSettlePracticeSession } from "@/features/practice/hooks/use-settle-practice-session";
+import { clearPracticeSession, getPracticeSession } from "@/features/practice/lib/session-storage";
 import {
   PRACTICE_SESSION_ENDED_MESSAGE,
   PracticeSessionEndedError,
@@ -450,7 +451,7 @@ export function QuestionEnginePage({
   /** When provided, used instead of router.back() for Done/Exit. Enables clearing session state before navigating. */
   onBack?: () => void;
   /** Lets the practice page own cleanup and navigation after durable completion. */
-  onPracticeSessionCompleted?: (attemptHref: string) => void;
+  onPracticeSessionCompleted?: (attemptHref: string, sessionId: string) => void;
   /** Unlimited mode: fetch another stem or report why the session cannot continue. */
   onNeedMoreStems?: OnNeedMoreStems;
   /** Unlimited practice: quota was reached while trying to fetch the next stem. */
@@ -514,8 +515,8 @@ export function QuestionEnginePage({
 
   const queryClient = useQueryClient();
   const { reportActivityCompletion } = useStudyPlanCompanion();
-  const { active: activeExamAttempt, clearLocal: clearActiveExamAttempt } =
-    useActiveExamAttempt();
+  const settlePracticeSession = useSettlePracticeSession();
+  const { active: activeExamAttempt } = useActiveExamAttempt();
   const completionReportedRef = useRef<string | null>(null);
   const practiceTimingQueryKey = useMemo(
     () => ["ucat", "practice-question-timing", practiceSessionId] as const,
@@ -1162,7 +1163,7 @@ export function QuestionEnginePage({
   }, [embeddedInLesson, tutorialMode]);
 
   const handleFinishPractice = useCallback(async () => {
-    if (!exam) return;
+    if (!exam) return false;
     await practiceUnitSavePromiseRef.current;
     clientPracticeTimingRef.current = flushActiveClientPracticeQuestionTiming(
       clientPracticeTimingRef.current,
@@ -1175,17 +1176,13 @@ export function QuestionEnginePage({
         sessionId: practiceSessionId,
         answers: practiceSubmissionAnswers.current,
       });
+      if (!(await settlePracticeSession(practiceSessionId, "completed"))) return false;
       if (response.earnedDiscount && (response.discountCents ?? 0) > 0) {
         toast({
           title: "Practice streak discount earned!",
           description: `You earned $${((response.discountCents ?? 0) / 100).toFixed(0)} off your next bill.`,
         });
       }
-      void Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["ucat-quota-usage"] }),
-        queryClient.invalidateQueries({ queryKey: practiceTimingQueryKey }),
-        queryClient.invalidateQueries({ queryKey: ["ucat-study-plan"] }),
-      ]);
     } else if (state.phase === "question") {
       const { startIndex, endIndex } = getStemBoundaries(
         exam.questions,
@@ -1211,14 +1208,14 @@ export function QuestionEnginePage({
     if (practiceSessionId) {
       const attemptHref = `/progress/practice-sessions/${practiceSessionId}`;
       skipBeforeUnloadRef.current = true;
-      clearActiveExamAttempt();
-      void prefetchAttemptResults();
       if (onPracticeSessionCompleted) {
-        onPracticeSessionCompleted(attemptHref);
+        onPracticeSessionCompleted(attemptHref, practiceSessionId);
       } else {
+        if (getPracticeSession()?.sessionId === practiceSessionId) clearPracticeSession();
         router.replace(attemptHref);
       }
     }
+    return true;
   }, [
     exam,
     state.phase,
@@ -1233,12 +1230,9 @@ export function QuestionEnginePage({
     completePracticeSession,
     setState,
     toast,
-    queryClient,
-    prefetchAttemptResults,
-    practiceTimingQueryKey,
     reportQuestionEngineCompletion,
     router,
-    clearActiveExamAttempt,
+    settlePracticeSession,
     flushQuestionTiming,
   ]);
 
@@ -1250,13 +1244,23 @@ export function QuestionEnginePage({
     practiceFinishStatusRef.current = "pending";
     setPracticeFinishStatus("pending");
     try {
-      if (withLag) await runWithLag(handleFinishPractice);
-      else await handleFinishPractice();
+      const completed = withLag
+        ? await runWithLag(handleFinishPractice)
+        : await handleFinishPractice();
+      if (!completed) {
+        practiceFinishStatusRef.current = "failed";
+        setPracticeFinishStatus("failed");
+        return;
+      }
       practiceFinishStatusRef.current = "complete";
       setPracticeFinishStatus("complete");
       setShowConfirmFinishPracticeDialog(false);
     } catch (error) {
-      if (error instanceof PracticeSessionEndedError) {
+      if (
+        error instanceof PracticeSessionEndedError &&
+        practiceSessionId &&
+        await settlePracticeSession(practiceSessionId, "ended")
+      ) {
         practiceFinishStatusRef.current = "ended";
         setPracticeFinishStatus("ended");
         setShowConfirmFinishPracticeDialog(false);
@@ -1266,7 +1270,7 @@ export function QuestionEnginePage({
       setPracticeFinishStatus("failed");
       captureException(error);
     }
-  }, [exam, handleFinishPractice, practice, runWithLag]);
+  }, [exam, handleFinishPractice, practice, practiceSessionId, runWithLag, settlePracticeSession]);
 
   const needsPracticeCompletion =
     practice && (Boolean(practiceSessionId) || reviewTiming === "atEnd");
@@ -2777,8 +2781,7 @@ export function QuestionEnginePage({
               message={PRACTICE_SESSION_ENDED_MESSAGE}
               onExit={() => {
                 skipBeforeUnloadRef.current = true;
-                clearPracticeSession();
-                clearActiveExamAttempt();
+                if (getPracticeSession()?.sessionId === practiceSessionId) clearPracticeSession();
                 router.replace("/practice");
               }}
             />

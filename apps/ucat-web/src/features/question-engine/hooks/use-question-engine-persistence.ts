@@ -290,7 +290,6 @@ export function useQuestionEnginePersistence({
     // Keep the final answer batch behind earlier autosaves for this engine.
     scope: { id: "question-attempt-upserts" },
     mutationFn: submitPracticeCompletion,
-    onSuccess: refreshPracticeStreak,
   });
 
   const withLearnContext = useCallback(

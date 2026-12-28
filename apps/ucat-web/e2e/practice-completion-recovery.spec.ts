@@ -81,6 +81,33 @@ async function waitForResult(page: Page, session: Awaited<ReturnType<typeof star
   ]));
 }
 
+
+const activeAttemptPath = "/api/ucat/exam-attempts/active";
+
+async function expectNoStalePracticeActions(page: Page) {
+  await expect(page.getByRole("link", { name: "Resume", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Discard attempt", exact: true })).toHaveCount(0);
+}
+
+async function launchAnotherPractice(page: Page) {
+  await expect(page.getByRole("heading", { name: "Verbal Reasoning", exact: true }).first()).toBeVisible();
+  await expectNoStalePracticeActions(page);
+  await page.getByRole("link", { name: "Practice questions", exact: true }).first().click();
+  await expect(page).toHaveURL(/\/practice$/);
+  const next = page.getByRole("button", { name: "Next", exact: true });
+  await page.getByRole("button", { name: "Verbal Reasoning", exact: true }).click();
+  await next.click();
+  await page.getByRole("button", { name: /^Untimed/ }).click();
+  await next.click();
+  await page.getByRole("button", { name: /^Unlimited/ }).click();
+  await next.click();
+  await page.getByRole("button", { name: /^Review after each stem/ }).click();
+  await next.click();
+  await page.getByRole("button", { name: "Start practice" }).click();
+  await expect(page).toHaveURL(/\/exam$/);
+  await expect(page.locator("[data-question-option-id]").first()).toBeVisible();
+}
+
 for (const shortcut of ["Y", "N"] as const) {
   test(`Lagged Finish owns completion when Alt+${shortcut} follows the click`, async ({ page }) => {
     const session = await startPractice(page, { lag: true });
@@ -199,17 +226,16 @@ for (const source of ["exhaustion", "timed", "quota"] as const) {
       }
     }
 
-    if (source === "exhaustion") {
-      await expect.poll(() => writes).toBe(1);
-      const prematureTitle = page.getByText(/ – Complete$/);
-      try {
+    try {
+      // Finish waits for queued answers and timing data before sending its PATCH.
+      await expect.poll(() => writes, { timeout: 10_000 }).toBe(1);
+      if (source === "exhaustion") {
+        const prematureTitle = page.getByText(/ – Complete$/);
         await expect(page.getByRole("status").filter({ hasText: "Finishing practice..." })).toBeVisible();
         await expect(prematureTitle).toHaveCount(0, { timeout: 2_000 });
         await expect(page.getByText("Practice complete.", { exact: true })).toHaveCount(0);
-      } finally {
-        respond.release();
       }
-    } else {
+    } finally {
       respond.release();
     }
     await expect(page.getByRole("alert").filter({ hasText: "Couldn't confirm practice completion." })).toBeVisible({ timeout: 4_000 });
@@ -322,6 +348,7 @@ test("an externally discarded practice gives a terminal outcome without Retry", 
   await expect(page.getByText(/ – Complete$/)).toHaveCount(0);
   await page.getByRole("button", { name: "Back to practice", exact: true }).click();
   await expect(page).toHaveURL(/\/practice$/);
+  await expectNoStalePracticeActions(page);
 });
 
 test("Lag mode does not apply an Alt+F queued before the Finish snapshot locks", async ({ page }) => {
@@ -354,13 +381,18 @@ test("Lag mode does not apply an Alt+F queued before the Finish snapshot locks",
 });
 
 test("an incomplete reload read cannot reopen editing while the original Finish may commit", async ({ page }) => {
-  const session = await startPractice(page, { timed: true, fixed: true, atEnd: true });
+  const session = await startPractice(page, { fixed: true, atEnd: true });
   const first = deferred();
   const release = deferred();
+  const releaseReadback = deferred();
+  let holdReadback = false;
   let submission: unknown;
   let browserWrites = 0;
   await page.route(`**${session.path}`, async (route) => {
-    if (route.request().method() !== "PATCH") return route.continue();
+    if (route.request().method() !== "PATCH") {
+      if (holdReadback) await releaseReadback.promise;
+      return route.continue().catch(() => {});
+    }
     browserWrites += 1;
     submission = route.request().postDataJSON();
     first.release();
@@ -369,27 +401,41 @@ test("an incomplete reload read cannot reopen editing while the original Finish 
   });
 
   try {
-    await page.clock.install();
-    await page.clock.fastForward(20 * 60_000);
-    await page.getByRole("button", { name: "Review answers", exact: true }).click();
+    const finish = page.getByRole("button", { name: "Finish", exact: true });
+    const next = page.getByRole("button", { name: "Next", exact: true });
+    for (let index = 0; index < 8; index += 1) {
+      await expect(finish.or(next).first()).toBeVisible();
+      if (await finish.isVisible()) break;
+      await next.click();
+    }
+    await finish.click();
+    await page.getByRole("button", { name: "Yes", exact: true }).click();
     await first.promise;
     page.once("dialog", (dialog) => dialog.accept());
     const openRead = page.waitForResponse((response) =>
       new URL(response.url()).pathname === session.path && response.request().method() === "GET");
+    const activeRead = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === activeAttemptPath && response.request().method() === "GET");
     await page.reload();
+    expect((await (await activeRead).json()).active?.attemptId).toBe(session.id);
     expect((await (await openRead).json()).completedAt).toBeNull();
     await expect(page.getByRole("alert").filter({ hasText: "Practice completion is still unconfirmed." })).toBeVisible();
     await expect(page.locator("[data-question-option-id]")).toHaveCount(0);
     expect(browserWrites).toBe(1);
 
-    // Deliver the original captured request independently of the page that reloaded.
+    // Let the student check status while the original Finish is still pending.
+    holdReadback = true;
+    await page.getByRole("button", { name: "Check status", exact: true }).press("Enter", { timeout: 10_000 });
+    // Deliver the original request outside the reloaded page, then let the read settle.
     const committed = await page.request.patch(session.path, { data: submission });
     expect(committed.ok()).toBe(true);
     release.release();
-    await page.getByRole("button", { name: "Check status", exact: true }).click();
+    releaseReadback.release();
     await waitForResult(page, session);
     expect(browserWrites).toBe(1);
+    await launchAnotherPractice(page);
   } finally {
+    releaseReadback.release();
     release.release();
   }
 });
@@ -452,12 +498,16 @@ test("a late next-stem response cannot replace the snapshot used to retry Finish
     expect((await cached()).completionPending).toBeTruthy();
 
     page.once("dialog", (dialog) => dialog.accept());
+    const activeRead = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === activeAttemptPath && response.request().method() === "GET");
     await page.reload();
+    expect((await (await activeRead).json()).active?.attemptId).toBe(session.id);
     await expect(page.locator("[data-question-option-id]")).toHaveCount(0);
     await page.getByRole("button", { name: "Retry Finish", exact: true }).click();
     await expect.poll(() => retried).toEqual(submitted);
     releaseFinish.release();
     await waitForResult(page, session);
+    await launchAnotherPractice(page);
   } finally {
     releaseStem.release();
     releaseFinish.release();
