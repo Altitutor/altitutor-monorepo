@@ -7,20 +7,7 @@ import type {
 import type { FinalExamQuestionAttemptInput } from "@/lib/ucat/exam-attempt/finalize-attempt";
 import type { StoredExamSnapshot } from "@/lib/ucat/exam-attempt/service";
 import { assertOkOrQuotaExceeded } from "@/lib/ucat/quota/parse-quota-error";
-import {
-  PRACTICE_SESSION_ENDED_CODE,
-  PracticeSessionEndedError,
-} from "@/lib/ucat/practice-sessions/practice-session-ended";
-
-async function assertPracticeSessionActive(response: Response): Promise<void> {
-  if (response.status !== 410) return;
-  const body = (await response.json().catch(() => null)) as {
-    code?: string;
-  } | null;
-  if (body?.code === PRACTICE_SESSION_ENDED_CODE) {
-    throw new PracticeSessionEndedError();
-  }
-}
+import { assertPracticeSessionActive } from "@/lib/ucat/practice-sessions/practice-session-ended";
 
 async function responseError(
   response: Response,
@@ -138,15 +125,16 @@ export async function finalizeExamAttempt(input: {
 export async function discardExamAttempt(input: {
   kind: ExamAttemptKind;
   attemptId: string;
-}): Promise<void> {
+}): Promise<{ practiceAccountId?: string }> {
   const response = await fetch("/api/ucat/exam-attempts/discard", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
   });
   if (!response.ok) throw new Error("Failed to discard exam attempt");
-  const result = (await response.json()) as { discarded?: boolean };
+  const result = (await response.json()) as { discarded?: boolean; practiceAccountId?: string };
   if (result.discarded !== true) {
     throw new Error("Exam attempt was not discarded");
   }
+  return result;
 }
