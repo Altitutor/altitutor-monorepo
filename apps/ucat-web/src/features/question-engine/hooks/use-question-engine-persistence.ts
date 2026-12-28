@@ -2,6 +2,7 @@
 
 import { useCallback, useMemo, useRef } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { captureException } from "@sentry/nextjs";
 import type {
   PlacementSnapshot,
   QuestionEngineExam,
@@ -291,7 +292,7 @@ export function useQuestionEnginePersistence({
   });
 
   type PracticeSessionResponse = {
-    success?: boolean;
+    success: true;
     earnedDiscount?: boolean;
     discountCents?: number;
   };
@@ -304,9 +305,9 @@ export function useQuestionEnginePersistence({
     // already queued autosaves for the same engine.
     scope: { id: "question-attempt-upserts" },
     mutationFn: async (input) => {
-      const response = await fetch(
-        `/api/ucat/practice-sessions/${input.sessionId}`,
-        {
+      const path = `/api/ucat/practice-sessions/${input.sessionId}`;
+      try {
+        const response = await fetch(path, {
           method: "PATCH",
           headers: {
             "Content-Type": "application/json",
@@ -322,12 +323,24 @@ export function useQuestionEnginePersistence({
               }) => answer,
             ),
           }),
-        },
-      );
-      if (!response.ok) {
+        });
+        if (response.ok) {
+          const payload: PracticeSessionResponse = await response.json();
+          if (payload?.success === true) return payload;
+        }
         throw new Error("Failed to complete practice session");
+      } catch (error) {
+        // The write can commit before the response is lost. Read back the
+        // same session before offering an idempotent retry.
+        const readback = await fetch(path, { cache: "no-store" }).catch(() => null);
+        const session: { id?: string; completedAt?: string | null } | null =
+          readback?.ok ? await readback.json().catch(() => null) : null;
+        if (session?.id === input.sessionId && session.completedAt) {
+          captureException(error);
+          return { success: true };
+        }
+        throw error;
       }
-      return response.json() as Promise<PracticeSessionResponse>;
     },
     onSuccess: refreshPracticeStreak,
   });

@@ -185,6 +185,7 @@ export function useExamAttemptLifecycle({
   practiceSessionId,
   attemptStateRef,
   suppressQuestionTimingSyncRef,
+  isLocallyCompletingPractice,
 }: {
   enabled: boolean;
   exam: QuestionEngineExam | undefined;
@@ -197,6 +198,7 @@ export function useExamAttemptLifecycle({
     setAttemptIdsBySetId: Map<string, string>;
   }>;
   suppressQuestionTimingSyncRef?: MutableRefObject<boolean>;
+  isLocallyCompletingPractice?: () => boolean;
 }) {
   const { active, refresh, setLocal, updateLocal, clearLocal } =
     useActiveExamAttempt();
@@ -243,7 +245,7 @@ export function useExamAttemptLifecycle({
       beginBlockedRef.current = true;
       syncBlockedRef.current = true;
       if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
-      if (latestStateRef.current.phase === "practiceComplete") {
+      if (isLocallyCompletingPractice?.() || latestStateRef.current.phase === "practiceComplete") {
         return true;
       }
       if (practiceSessionEndedRef.current) return true;
@@ -257,7 +259,7 @@ export function useExamAttemptLifecycle({
       replaceRoute("/practice");
       return true;
     },
-    [clearLocal, replaceRoute, toast],
+    [clearLocal, isLocallyCompletingPractice, replaceRoute, toast],
   );
 
   const handleQuotaExceeded = useCallback(

@@ -362,6 +362,16 @@ export function PracticeSessionPage() {
     [openQuotaLimit, router],
   );
 
+  const handlePracticeSessionCompleted = useCallback(
+    (attemptHref: string) => {
+      completionNavigationRef.current = true;
+      clearPracticeSession();
+      setSession(null);
+      router.replace(attemptHref);
+    },
+    [router],
+  );
+
   useEffect(() => {
     if (completionNavigationRef.current) return;
 
@@ -386,7 +396,12 @@ export function PracticeSessionPage() {
             stemsSnapshot?: QuestionStemWithQuestions[];
             completedAt?: string | null;
           };
-          if (detail.completedAt) return null;
+          if (detail.completedAt) {
+            if (!isObsolete()) {
+              handlePracticeSessionCompleted(`/progress/practice-sessions/${localSession.sessionId}`);
+            }
+            return null;
+          }
           const reconciled = {
             ...localSession,
             stems: detail.stemsSnapshot ?? [],
@@ -576,6 +591,7 @@ export function PracticeSessionPage() {
     activeAttemptLoading,
     activeExamAttempt,
     createFromPending,
+    handlePracticeSessionCompleted,
     openQuotaLimit,
     quota,
     quotaLoading,
@@ -632,16 +648,6 @@ export function PracticeSessionPage() {
       }
     },
   });
-
-  const handlePracticeSessionCompleted = useCallback(
-    (attemptHref: string) => {
-      completionNavigationRef.current = true;
-      clearPracticeSession();
-      setSession(null);
-      router.replace(attemptHref);
-    },
-    [router],
-  );
 
   const activeSessionId =
     session === "loading" || !session ? null : session.sessionId;
@@ -769,6 +775,7 @@ export function PracticeSessionPage() {
     return (
       <div className="h-full min-h-0 w-full overflow-hidden">
         <UnlimitedPracticeEngine
+          key={session.sessionId}
           sessionId={session.sessionId}
           filters={session.filters}
           initialStems={session.stems ?? []}
@@ -787,6 +794,7 @@ export function PracticeSessionPage() {
   return (
     <div className="h-full min-h-0 w-full overflow-hidden">
       <QuestionEnginePage
+        key={session.sessionId}
         mode="questionStem"
         sourceId="practice"
         questionStems={session.stems}

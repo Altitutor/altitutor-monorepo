@@ -739,10 +739,14 @@ export function QuestionEnginePage({
     useState(false);
   const [showConfirmFinishPracticeDialog, setShowConfirmFinishPracticeDialog] =
     useState(false);
-  const [finishPracticeFailed, setFinishPracticeFailed] = useState(false);
+  const [practiceFinishStatus, setPracticeFinishStatus] = useState<
+    "idle" | "pending" | "failed" | "complete"
+  >("idle");
+  const practiceFinishStatusRef = useRef(practiceFinishStatus);
+  const isFinishingPractice = practiceFinishStatus === "pending";
+  const finishPracticeFailed = practiceFinishStatus === "failed";
   const [showSubmitSetDialog, setShowSubmitSetDialog] = useState(false);
   const [isFinalizingExam, setIsFinalizingExam] = useState(false);
-  const [isFinishingPractice, setIsFinishingPractice] = useState(false);
   const [isSavingPracticeUnit, setIsSavingPracticeUnit] = useState(false);
   const [submittedPracticeQuestionIds, setSubmittedPracticeQuestionIds] =
     useState<Set<string>>(() => new Set());
@@ -832,7 +836,7 @@ export function QuestionEnginePage({
   } | null>(null);
 
   const openFinishPracticeDialog = useCallback(() => {
-    setFinishPracticeFailed(false);
+    if (practiceFinishStatusRef.current !== "idle") return;
     setShowConfirmFinishPracticeDialog(true);
   }, []);
 
@@ -941,6 +945,11 @@ export function QuestionEnginePage({
       ),
     }));
   }, [finalPracticeAnswers]);
+  const practiceSubmissionAnswers = useRef<ReturnType<typeof getFinalPracticeAnswers> | null>(null);
+  const isLocallyCompletingPractice = useCallback(
+    () => practiceFinishStatusRef.current !== "idle",
+    [],
+  );
 
   const prefetchAttemptResults = useCallback(() => {
     if (practiceSessionId) {
@@ -992,6 +1001,7 @@ export function QuestionEnginePage({
     practiceSessionId,
     attemptStateRef,
     suppressQuestionTimingSyncRef,
+    isLocallyCompletingPractice,
   });
   const exitFlushRef = useRef(flushQuestionTiming);
   exitFlushRef.current = flushQuestionTiming;
@@ -1069,6 +1079,7 @@ export function QuestionEnginePage({
 
   useEffect(() => {
     if (!exam || remainingSeconds === null) return;
+    if (practiceFinishStatusRef.current !== "idle") return;
     if (remainingSeconds > 0) {
       timeExpiredFiredRef.current = null;
       return;
@@ -1145,42 +1156,129 @@ export function QuestionEnginePage({
     };
   }, [embeddedInLesson, tutorialMode]);
 
+  const handleFinishPractice = useCallback(async () => {
+    if (!exam) return;
+    await practiceUnitSavePromiseRef.current;
+    clientPracticeTimingRef.current = flushActiveClientPracticeQuestionTiming(
+      clientPracticeTimingRef.current,
+    );
+
+    if (practiceSessionId) {
+      practiceSubmissionAnswers.current ??= getFinalPracticeAnswers();
+      await flushQuestionTiming();
+      const response = await completePracticeSession.mutateAsync({
+        sessionId: practiceSessionId,
+        answers: practiceSubmissionAnswers.current,
+      });
+      if (response.earnedDiscount && (response.discountCents ?? 0) > 0) {
+        toast({
+          title: "Practice streak discount earned!",
+          description: `You earned $${((response.discountCents ?? 0) / 100).toFixed(0)} off your next bill.`,
+        });
+      }
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["ucat-quota-usage"] }),
+        queryClient.invalidateQueries({ queryKey: practiceTimingQueryKey }),
+        queryClient.invalidateQueries({ queryKey: ["ucat-study-plan"] }),
+      ]);
+    } else if (state.phase === "question") {
+      const { startIndex, endIndex } = getStemBoundaries(
+        exam.questions,
+        state.currentIndex,
+        mode as "questions" | "questionStem",
+      );
+      if (disableQuestionAttemptLogging) {
+        onLearnProgress?.();
+      } else {
+        await recordAnswersForUnit(startIndex, endIndex);
+      }
+    }
+
+    reportQuestionEngineCompletion();
+    setState((current) => ({
+      ...current,
+      phase: "practiceComplete",
+      showTimeExpiredDialog: false,
+      viewingQuestionIndex: null,
+      practiceAnswerUnitStartIndex: undefined,
+      practiceAnswerUnitEndIndex: undefined,
+    }));
+    if (practiceSessionId) {
+      const attemptHref = `/progress/practice-sessions/${practiceSessionId}`;
+      skipBeforeUnloadRef.current = true;
+      clearActiveExamAttempt();
+      void prefetchAttemptResults();
+      if (onPracticeSessionCompleted) {
+        onPracticeSessionCompleted(attemptHref);
+      } else {
+        router.replace(attemptHref);
+      }
+    }
+  }, [
+    exam,
+    state.phase,
+    state.currentIndex,
+    mode,
+    recordAnswersForUnit,
+    getFinalPracticeAnswers,
+    disableQuestionAttemptLogging,
+    onLearnProgress,
+    practiceSessionId,
+    onPracticeSessionCompleted,
+    completePracticeSession,
+    setState,
+    toast,
+    queryClient,
+    prefetchAttemptResults,
+    practiceTimingQueryKey,
+    reportQuestionEngineCompletion,
+    router,
+    clearActiveExamAttempt,
+    flushQuestionTiming,
+  ]);
+
+  const confirmFinishPractice = useCallback(async (withLag = false) => {
+    const current = practiceFinishStatusRef.current;
+    if (!practice || !exam || current === "pending" || current === "complete") return;
+
+    // Claim completion before scheduling Lag mode or yielding to a write.
+    practiceFinishStatusRef.current = "pending";
+    setPracticeFinishStatus("pending");
+    try {
+      if (withLag) await runWithLag(handleFinishPractice);
+      else await handleFinishPractice();
+      practiceFinishStatusRef.current = "complete";
+      setPracticeFinishStatus("complete");
+      setShowConfirmFinishPracticeDialog(false);
+    } catch (error) {
+      practiceFinishStatusRef.current = "failed";
+      setPracticeFinishStatus("failed");
+      captureException(error);
+    }
+  }, [exam, handleFinishPractice, practice, runWithLag]);
+
+  const needsPracticeCompletion =
+    practice && (Boolean(practiceSessionId) || reviewTiming === "atEnd");
+  useEffect(() => {
+    if (
+      needsPracticeCompletion &&
+      state.phase === "practiceComplete" &&
+      practiceFinishStatusRef.current === "idle"
+    ) {
+      void confirmFinishPractice();
+    }
+  }, [confirmFinishPractice, needsPracticeCompletion, state.phase]);
+
   const completeExamAndMaybeRedirect = useCallback(async () => {
     setIsFinalizingExam(true);
     try {
-      let completion: {
-        earnedDiscount: boolean;
-        discountCents: number;
-        redirectHref: string | null;
-      };
-      if (practice && practiceSessionId && exam) {
-        clientPracticeTimingRef.current =
-          flushActiveClientPracticeQuestionTiming(
-            clientPracticeTimingRef.current,
-          );
-        await flushQuestionTiming();
-        const response = await completePracticeSession.mutateAsync({
-          sessionId: practiceSessionId,
-          answers: getFinalPracticeAnswers(),
-        });
-        completion = {
-          earnedDiscount: response.earnedDiscount ?? false,
-          discountCents: response.discountCents ?? 0,
-          redirectHref: `/progress/practice-sessions/${practiceSessionId}`,
-        };
-      } else {
-        // Finalization needs the managed attempt ids. A very short set, or a
-        // backgrounded mock that catches up across several expired segments,
-        // can reach completion before the initial lifecycle request settles.
-        await flushQuestionTiming();
-        completion = await handleExamCompleted();
-      }
-      const { earnedDiscount, discountCents, redirectHref } = completion;
+      // A short set or a backgrounded mock may finish before the initial
+      // lifecycle request settles. Wait for the managed attempt IDs.
+      await flushQuestionTiming();
+      const { earnedDiscount, discountCents, redirectHref } =
+        await handleExamCompleted();
       reportQuestionEngineCompletion();
       void queryClient.invalidateQueries({ queryKey: ["ucat-study-plan"] });
-      if (redirectHref && practice && practiceSessionId) {
-        onPracticeSessionCompleted?.(redirectHref);
-      }
       if (earnedDiscount && discountCents > 0) {
         toast({
           title: "Practice streak discount earned!",
@@ -1190,9 +1288,7 @@ export function QuestionEnginePage({
       if (redirectHref) {
         skipBeforeUnloadRef.current = true;
         void prefetchAttemptResults();
-        if (!(practice && practiceSessionId && onPracticeSessionCompleted)) {
-          navigateToAttemptResults(redirectHref);
-        }
+        navigateToAttemptResults(redirectHref);
         return true;
       }
       return false;
@@ -1202,12 +1298,6 @@ export function QuestionEnginePage({
     }
   }, [
     handleExamCompleted,
-    practice,
-    practiceSessionId,
-    onPracticeSessionCompleted,
-    exam,
-    completePracticeSession,
-    getFinalPracticeAnswers,
     flushQuestionTiming,
     queryClient,
     prefetchAttemptResults,
@@ -1218,6 +1308,10 @@ export function QuestionEnginePage({
   const handleEndReview = useCallback(async () => {
     if (isFinalizingExam) return;
     if (!exam) return;
+    if (practice && practiceSessionId) {
+      await confirmFinishPractice();
+      return;
+    }
     if (
       exam.sourceType === "mock" &&
       state.mockCurrentSetIndex != null &&
@@ -1272,6 +1366,9 @@ export function QuestionEnginePage({
   }, [
     isFinalizingExam,
     exam,
+    practice,
+    practiceSessionId,
+    confirmFinishPractice,
     state.mockCurrentSetIndex,
     completeExamAndMaybeRedirect,
     setState,
@@ -1371,149 +1468,6 @@ export function QuestionEnginePage({
   );
   const practiceCorrectCount =
     practiceMarkingResult?.rows.filter((r) => r.points > 0).length ?? 0;
-
-  const handleFinishPractice = useCallback(async () => {
-    if (isFinishingPractice) return;
-    if (!practice || !exam) return;
-
-    setIsFinishingPractice(true);
-    const qs = exam.questions;
-    try {
-      await practiceUnitSavePromiseRef.current;
-      clientPracticeTimingRef.current = flushActiveClientPracticeQuestionTiming(
-        clientPracticeTimingRef.current,
-      );
-
-      if (state.phase === "question") {
-        const { startIndex, endIndex } = getStemBoundaries(
-          qs,
-          state.currentIndex,
-          mode as "questions" | "questionStem",
-        );
-        // Session completion writes every final answer in one server batch.
-        // Non-session practice retains the normal stem submission path.
-        if (!practiceSessionId && !disableQuestionAttemptLogging) {
-          await recordAnswersForUnit(startIndex, endIndex);
-        }
-        if (disableQuestionAttemptLogging) {
-          onLearnProgress?.();
-        }
-        setSubmittedPracticeQuestionIds((current) => {
-          const next = new Set(current);
-          for (let index = startIndex; index <= endIndex; index++) {
-            const questionId = qs[index]?.id;
-            if (questionId) next.add(questionId);
-          }
-          return next;
-        });
-      }
-
-      if (practiceSessionId && practiceMarkingResult) {
-        await flushQuestionTiming();
-        const res = await completePracticeSession.mutateAsync({
-          sessionId: practiceSessionId,
-          answers: getFinalPracticeAnswers(),
-        });
-        if (res?.earnedDiscount && (res?.discountCents ?? 0) > 0) {
-          toast({
-            title: "Practice streak discount earned!",
-            description: `You earned $${((res.discountCents ?? 0) / 100).toFixed(0)} off your next bill.`,
-          });
-        }
-        void Promise.all([
-          queryClient.invalidateQueries({ queryKey: ["ucat-quota-usage"] }),
-          queryClient.invalidateQueries({ queryKey: practiceTimingQueryKey }),
-          queryClient.invalidateQueries({ queryKey: ["ucat-study-plan"] }),
-        ]);
-      }
-
-      if (practiceSessionId) {
-        reportQuestionEngineCompletion();
-        setState((current) => ({
-          ...current,
-          phase: "practiceComplete",
-          viewingQuestionIndex: null,
-          practiceAnswerUnitStartIndex: undefined,
-          practiceAnswerUnitEndIndex: undefined,
-        }));
-        const attemptHref = `/progress/practice-sessions/${practiceSessionId}`;
-        onPracticeSessionCompleted?.(attemptHref);
-        clearActiveExamAttempt();
-        skipBeforeUnloadRef.current = true;
-        void prefetchAttemptResults();
-        if (!onPracticeSessionCompleted) {
-          router.replace(attemptHref);
-        }
-        return;
-      }
-
-      reportQuestionEngineCompletion();
-      setState((current) => ({
-        ...current,
-        phase: "practiceComplete",
-        viewingQuestionIndex: null,
-        practiceAnswerUnitStartIndex: undefined,
-        practiceAnswerUnitEndIndex: undefined,
-      }));
-      setIsFinishingPractice(false);
-    } catch (error) {
-      setIsFinishingPractice(false);
-      throw error;
-    }
-  }, [
-    isFinishingPractice,
-    practice,
-    exam,
-    state.phase,
-    state.currentIndex,
-    mode,
-    recordAnswersForUnit,
-    getFinalPracticeAnswers,
-    disableQuestionAttemptLogging,
-    onLearnProgress,
-    practiceSessionId,
-    onPracticeSessionCompleted,
-    practiceMarkingResult,
-    completePracticeSession,
-    setState,
-    toast,
-    queryClient,
-    prefetchAttemptResults,
-    practiceTimingQueryKey,
-    reportQuestionEngineCompletion,
-    router,
-    clearActiveExamAttempt,
-    flushQuestionTiming,
-  ]);
-
-  const confirmFinishPractice = useCallback(async () => {
-    if (isFinishingPractice) return;
-    setFinishPracticeFailed(false);
-    try {
-      await handleFinishPractice();
-      setShowConfirmFinishPracticeDialog(false);
-    } catch (error) {
-      setFinishPracticeFailed(true);
-      captureException(error);
-    }
-  }, [handleFinishPractice, isFinishingPractice]);
-
-  useEffect(() => {
-    if (
-      practice &&
-      reviewTiming === "atEnd" &&
-      state.phase === "practiceComplete" &&
-      !isFinishingPractice
-    ) {
-      void handleFinishPractice();
-    }
-  }, [
-    handleFinishPractice,
-    isFinishingPractice,
-    practice,
-    reviewTiming,
-    state.phase,
-  ]);
 
   const submitCurrentPracticeUnit = useCallback(
     (options?: { dismissTimeExpiredDialog?: boolean }) => {
@@ -1778,6 +1732,17 @@ export function QuestionEnginePage({
         return;
       }
 
+      const finishStatus = practiceFinishStatusRef.current;
+      if (finishStatus !== "idle") {
+        if (event.altKey) {
+          event.preventDefault();
+          if (finishStatus === "failed" && (event.code === "KeyY" || key === "y")) {
+            void confirmFinishPractice();
+          }
+        }
+        return;
+      }
+
       // Answer selection: A–F via physical key. After Option dead keys (iPadOS),
       // event.key can be composed (e.g. "ã") while event.code stays KeyA.
       const overlayActive =
@@ -1810,6 +1775,7 @@ export function QuestionEnginePage({
           const flaggedCurrent = state.flaggedIds.includes(currentQuestion.id);
           event.preventDefault();
           void runWithLag(() => {
+            if (practiceFinishStatusRef.current !== "idle") return;
             setAnswer(optionId);
             recordAnswer(currentQuestion.id, optionId, flaggedCurrent);
           });
@@ -1875,7 +1841,6 @@ export function QuestionEnginePage({
         }
         if (shortcutKey === "alt+n") {
           event.preventDefault();
-          if (showConfirmFinishPracticeDialog && isFinishingPractice) return;
           setShowConfirmSubmitDialog(false);
           setShowConfirmNextStemDialog(false);
           setShowConfirmFinishPracticeDialog(false);
@@ -2447,6 +2412,7 @@ export function QuestionEnginePage({
   const isSavingPracticeTransition =
     isSavingPracticeUnit && isLeavingPracticeAnswerUnit;
   const isPracticeCompletePhase = state.phase === "practiceComplete";
+  const showPracticeResult = !needsPracticeCompletion || practiceFinishStatus === "complete";
   const isLoadingMorePhase = state.phase === "loadingMore";
   const hasRetainedLoadingContent = immediatePracticeReview
     ? state.viewingQuestionIndex != null &&
@@ -2520,7 +2486,8 @@ export function QuestionEnginePage({
     showConfirmFinishPracticeDialog ||
     showSubmitSetDialog ||
     isFinalizingExam ||
-    isFinishingPractice;
+    isFinishingPractice ||
+    finishPracticeFailed;
 
   const navigatorButton = canOpenNavigator ? (
     <UcatExamActionButton
@@ -2573,7 +2540,7 @@ export function QuestionEnginePage({
   })();
 
   function handleTimeExpiredOk() {
-    if (!exam) return;
+    if (!exam || practiceFinishStatusRef.current !== "idle") return;
 
     if (state.timeExpiredFromInstructions) {
       setState((current) => ({
@@ -2589,13 +2556,7 @@ export function QuestionEnginePage({
       reviewTiming === "atEnd" &&
       (exam.practiceSessionTimeLimitSeconds ?? 0) > 0
     ) {
-      void runWithLag(async () => {
-        setState((current) => ({
-          ...current,
-          showTimeExpiredDialog: false,
-        }));
-        await handleFinishPractice();
-      });
+      void confirmFinishPractice(true);
       return;
     }
 
@@ -2604,15 +2565,21 @@ export function QuestionEnginePage({
       reviewTiming === "atEnd" &&
       (exam.sourceType === "questions" || exam.sourceType === "questionStem")
     ) {
+      const { startIndex, endIndex } = getStemBoundaries(
+        questions,
+        state.currentIndex,
+        exam.sourceType,
+      );
+      const nextQuestionIndex = endIndex + 1;
+      if (nextQuestionIndex >= questions.length && !onNeedMoreStems) {
+        void confirmFinishPractice(true);
+        return;
+      }
       void runWithLag(async () => {
-        const { startIndex, endIndex } = getStemBoundaries(
-          questions,
-          state.currentIndex,
-          exam.sourceType as "questions" | "questionStem",
-        );
+        if (practiceFinishStatusRef.current !== "idle") return;
         await recordAnswersForUnit(startIndex, endIndex);
         await flushQuestionTiming();
-        const nextQuestionIndex = endIndex + 1;
+        if (practiceFinishStatusRef.current !== "idle") return;
         if (nextQuestionIndex >= questions.length && onNeedMoreStems) {
           const seenStemIds = [
             ...new Set(
@@ -2629,14 +2596,6 @@ export function QuestionEnginePage({
             loadingMoreTargetIndex: nextQuestionIndex,
             loadingMoreExcludeStemIds: seenStemIds,
           }));
-          return;
-        }
-        if (nextQuestionIndex >= questions.length) {
-          setState((current) => ({
-            ...current,
-            showTimeExpiredDialog: false,
-          }));
-          await handleFinishPractice();
           return;
         }
         setState((current) => ({
@@ -2786,19 +2745,21 @@ export function QuestionEnginePage({
           </div>
         ) : null}
 
-        {showConfirmFinishPracticeDialog ? (
+        {showConfirmFinishPracticeDialog || finishPracticeFailed ? (
           <div className="absolute inset-0 z-30 grid place-items-center bg-black/20 p-6">
             <ConfirmFinishPracticeDialog
               submitsCurrentStem={state.phase === "question"}
               isSubmitting={isFinishingPractice}
               failed={finishPracticeFailed}
-              onConfirm={() => void runWithLag(confirmFinishPractice)}
-              onCancel={() => setShowConfirmFinishPracticeDialog(false)}
+              onConfirm={() => void confirmFinishPractice(true)}
+              onCancel={() => {
+                if (practiceFinishStatusRef.current === "idle") setShowConfirmFinishPracticeDialog(false);
+              }}
             />
           </div>
         ) : null}
 
-        {state.showTimeExpiredDialog ? (
+        {state.showTimeExpiredDialog && practiceFinishStatus === "idle" ? (
           <div className="absolute inset-0 z-[35] grid place-items-center bg-black/20 p-6">
             <TimeExpiredDialog
               isSetMode={exam?.sourceType === "set"}
@@ -2810,12 +2771,18 @@ export function QuestionEnginePage({
                 reviewTiming === "atEnd" &&
                 (exam?.practiceSessionTimeLimitSeconds ?? 0) > 0
               }
-              onOk={() => void runWithLag(handleTimeExpiredOk)}
+              onOk={() => {
+                if (practice && reviewTiming === "atEnd" && !state.timeExpiredFromInstructions) {
+                  handleTimeExpiredOk();
+                } else {
+                  void runWithLag(handleTimeExpiredOk);
+                }
+              }}
             />
           </div>
         ) : null}
 
-        {state.showEndReviewDialog ? (
+        {state.showEndReviewDialog && practiceFinishStatus === "idle" ? (
           <div className="absolute inset-0 z-40 grid place-items-center bg-black/20 p-6">
             <EndReviewDialog
               incompleteCount={incompleteCount}
@@ -3341,7 +3308,7 @@ export function QuestionEnginePage({
         >
           {isInstructionsPhase && currentInstructionsScreen ? (
             <InstructionsContent screen={currentInstructionsScreen} />
-          ) : isPracticeCompletePhase ? (
+          ) : isPracticeCompletePhase && !showPracticeResult ? null : isPracticeCompletePhase ? (
             <div className="flex flex-col items-center justify-center gap-4 p-8 text-center">
               <p className="text-[14pt]">Practice complete.</p>
               <p className="text-[12pt] text-muted-foreground">
@@ -3425,7 +3392,7 @@ export function QuestionEnginePage({
           ) : currentQuestion ? (
             <QuestionContent
               question={currentQuestion}
-              readOnly={tutorialQuestionLocked}
+              readOnly={tutorialQuestionLocked || practiceFinishStatus !== "idle"}
               highlightText={tutorialHighlightText}
               placementDragOnly
               placementLockedOptionIds={
@@ -3444,7 +3411,7 @@ export function QuestionEnginePage({
               selectedOptionId={state.selectedAnswers[currentQuestion.id]}
               placementSnapshot={state.placementSnapshots?.[currentQuestion.id]}
               onChangePlacementSnapshot={(snapshot) => {
-                if (tutorialQuestionLocked) return;
+                if (tutorialQuestionLocked || practiceFinishStatusRef.current !== "idle") return;
                 setPlacementSnapshot(currentQuestion.id, snapshot);
                 recordPlacementSnapshot(
                   currentQuestion.id,
@@ -3453,7 +3420,7 @@ export function QuestionEnginePage({
                 );
               }}
               onSelectOption={(optionId) => {
-                if (tutorialQuestionLocked) return;
+                if (tutorialQuestionLocked || practiceFinishStatusRef.current !== "idle") return;
                 setAnswer(optionId);
                 recordAnswer(currentQuestion.id, optionId, flaggedCurrent);
               }}
@@ -3557,7 +3524,7 @@ export function QuestionEnginePage({
       ) : null}
 
       <PlanPickerDialogShell
-        open={Boolean(practiceQuotaReached)}
+        open={Boolean(practiceQuotaReached) && practiceFinishStatus === "idle"}
         onOpenChange={() => {}}
         dismissible={false}
         hideCloseButton
@@ -3568,10 +3535,10 @@ export function QuestionEnginePage({
             type="button"
             variant="outline"
             className="w-full sm:w-auto"
-            onClick={() => void handleFinishPractice()}
-            disabled={completePracticeSession.isPending}
+            onClick={() => void confirmFinishPractice()}
+            disabled={isFinishingPractice}
           >
-            {completePracticeSession.isPending
+            {isFinishingPractice
               ? "Finishing..."
               : "Finish session"}
           </Button>

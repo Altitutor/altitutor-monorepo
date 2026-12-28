@@ -114,7 +114,7 @@ export function ConfirmFinishPracticeDialog({
           <UcatExamActionButton
             borders="all"
             onClick={onCancel}
-            disabled={isSubmitting}
+            disabled={isSubmitting || failed}
           >
             <span>
               <span className="underline">N</span>o
