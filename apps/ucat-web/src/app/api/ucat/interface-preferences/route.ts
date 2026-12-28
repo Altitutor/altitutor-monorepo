@@ -58,7 +58,10 @@ export async function PATCH(request: NextRequest) {
   if (!user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  if (request.headers.get(UCAT_PREFERENCES_ACCOUNT_HEADER) !== user.id) {
+  // Older tabs send no account header. New clients bind the edit to its
+  // initiating account, independently of the authenticated cookie check.
+  const expectedAccount = request.headers.get(UCAT_PREFERENCES_ACCOUNT_HEADER);
+  if (expectedAccount !== null && expectedAccount !== user.id) {
     return NextResponse.json({ error: "Account changed" }, { status: 409 });
   }
   if (!supabaseAdmin) {

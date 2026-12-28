@@ -20,7 +20,7 @@ export function UcatFloatingToolbar({
 }) {
   const tutorial = isQuestionEngineTutorialPath(usePathname());
   const isMobile = useMediaQuery("(max-width: 767px)");
-  const { preferences, updatePreferences } = useUcatInterfacePreferences();
+  const { preferences, updatePreferences, canSavePreferences } = useUcatInterfacePreferences();
   const compact =
     isMobile ||
     (tutorial
@@ -48,6 +48,7 @@ export function UcatFloatingToolbar({
           title={toggleLabel}
           aria-label={toggleLabel}
           aria-pressed={toolbarVisible}
+          disabled={!tutorial && !canSavePreferences}
           onClick={() => {
             if (tutorial) {
               onTutorialToolbarVisibleChange?.(!toolbarVisible);

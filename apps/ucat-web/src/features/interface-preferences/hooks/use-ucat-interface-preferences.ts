@@ -2,6 +2,7 @@
 
 import { useMemo } from "react";
 import {
+  skipToken,
   useMutation,
   useMutationState,
   useQuery,
@@ -38,13 +39,12 @@ async function isCurrentAccount(accountId: string) {
 export function useUcatInterfacePreferences() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  const { user } = useAuth();
-  const accountId = user?.id ?? null;
+  const { user, isLoading: authLoading } = useAuth();
+  const accountId = authLoading ? null : user?.id ?? null;
   const mutationKey = ["ucat-interface-preferences", "save", accountId] as const;
   const query = useQuery({
     queryKey: ucatInterfacePreferencesQueryKey(accountId),
-    queryFn: accountId ? ({ signal }) => fetchUcatInterfacePreferences(accountId, signal) : undefined,
-    enabled: accountId !== null,
+    queryFn: accountId ? ({ signal }) => fetchUcatInterfacePreferences(accountId, signal) : skipToken,
     staleTime: 5 * 60 * 1000,
   });
 
@@ -94,8 +94,13 @@ export function useUcatInterfacePreferences() {
   return {
     ...query,
     preferences,
+    canSavePreferences: accountId !== null,
     updatePreferences: (patch: PreferenceEdit["patch"]) => {
-      if (accountId) mutation.mutate({ accountId, patch });
+      if (!accountId) {
+        toast({ title: "Wait for your account to load, then try again." });
+        return;
+      }
+      mutation.mutate({ accountId, patch });
     },
     isSaving: pendingPatches.length > 0,
   };

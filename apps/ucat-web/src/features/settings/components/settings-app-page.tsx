@@ -1,14 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { useTheme } from "next-themes";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { SearchableSelect, Switch } from "@altitutor/ui";
 import { useUcatInterfacePreferences } from "@/features/interface-preferences/hooks/use-ucat-interface-preferences";
 import type {
   ExamToolbarLayout,
-  InterfaceTheme,
 } from "@/features/interface-preferences/model/types";
 import { AppShellBottomFloatingDock, UcatPageHeader } from "@/features/layout";
 import { AppPageSkeleton } from "@/features/layout/components/app-page-skeleton";
@@ -65,13 +63,14 @@ export function SettingsAppPage() {
   const [error, setError] = useState<string | null>(null);
   const { replayTour } = useOnboardingTour();
   const isMobile = useMediaQuery("(max-width: 767px)");
-  const { setTheme } = useTheme();
   const {
     preferences,
     updatePreferences,
+    canSavePreferences,
     isLoading: preferencesLoading,
   } = useUcatInterfacePreferences();
   const [mounted, setMounted] = useState(false);
+  const interfaceControlsDisabled = !canSavePreferences || preferencesLoading;
 
   useEffect(() => {
     setMounted(true);
@@ -239,12 +238,11 @@ export function SettingsAppPage() {
                 value={selectedThemeOption}
                 onValueChange={(opt) => {
                   if (!opt) return;
-                  const nextTheme: InterfaceTheme = opt.id;
-                  setTheme(nextTheme);
-                  updatePreferences({ theme: nextTheme });
+                  updatePreferences({ theme: opt.id });
                 }}
                 getItemLabel={(item) => item.label}
                 getItemId={(item) => item.id}
+                disabled={interfaceControlsDisabled}
                 placeholder="Select theme"
                 searchPlaceholder="Search themes…"
                 emptyMessage="No matching theme."
@@ -287,7 +285,7 @@ export function SettingsAppPage() {
                 placeholder="Select toolbar layout"
                 searchPlaceholder="Search layouts…"
                 emptyMessage="No matching layout."
-                disabled={preferencesLoading || isMobile}
+                disabled={interfaceControlsDisabled || isMobile}
                 triggerClassName={SELECT_TRIGGER}
                 contentWidth={SELECT_CONTENT_WIDTH}
               />
@@ -299,7 +297,7 @@ export function SettingsAppPage() {
             control={
               <Switch
                 checked={preferences.examToolbarVisible}
-                disabled={preferencesLoading}
+                disabled={interfaceControlsDisabled}
                 onCheckedChange={(checked) => {
                   updatePreferences({
                     examToolbarVisible: checked,
@@ -315,7 +313,7 @@ export function SettingsAppPage() {
             control={
               <Switch
                 checked={preferences.lagModeEnabled}
-                disabled={preferencesLoading}
+                disabled={interfaceControlsDisabled}
                 onCheckedChange={(checked) => {
                   updatePreferences({ lagModeEnabled: checked });
                 }}
@@ -329,7 +327,7 @@ export function SettingsAppPage() {
             control={
               <Switch
                 checked={preferences.studySuggestionsVisible}
-                disabled={preferencesLoading}
+                disabled={interfaceControlsDisabled}
                 onCheckedChange={(checked) => {
                   updatePreferences({
                     studySuggestionsVisible: checked,

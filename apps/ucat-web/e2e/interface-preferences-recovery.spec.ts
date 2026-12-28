@@ -135,3 +135,21 @@ test("a Settings write cannot cross the authenticated cookie boundary", async ({
     await next.close();
   }
 });
+
+test("an authenticated old tab can still save without an account header", async ({ page }) => {
+  await signInSeededStudent(page, "/settings/app");
+  const original = await (await page.request.get(preferencesPath)).json();
+  const desired = !original.preferences.studySuggestionsVisible;
+  try {
+    const saved = await page.request.patch(preferencesPath, {
+      data: { preferences: { studySuggestionsVisible: desired } },
+    });
+    expect(saved.status()).toBe(200);
+    const readback = await page.request.get(preferencesPath);
+    expect(await readback.json()).toEqual({
+      preferences: { ...original.preferences, studySuggestionsVisible: desired },
+    });
+  } finally {
+    await page.request.patch(preferencesPath, { data: original });
+  }
+});

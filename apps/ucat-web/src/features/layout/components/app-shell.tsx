@@ -132,7 +132,7 @@ function AppShellInner({ children }: AppShellProps) {
   const isMobile = useMediaQuery("(max-width: 767px)");
   const reduceMotion = useReducedMotion();
   const { setTheme } = useTheme();
-  const { preferences, updatePreferences } = useUcatInterfacePreferences();
+  const { preferences, updatePreferences, isSuccess: preferencesLoaded } = useUcatInterfacePreferences();
   const prevIsMobileRef = useRef<boolean | null>(null);
   const preImmersiveCollapsedRef = useRef<boolean | null>(null);
   const compactExamToolbarRef = useRef<HTMLDivElement>(null);
@@ -186,8 +186,8 @@ function AppShellInner({ children }: AppShellProps) {
   }, [examToolbarLayout, examToolbarVisible]);
 
   useEffect(() => {
-    setTheme(preferences.theme);
-  }, [preferences.theme, setTheme]);
+    if (preferencesLoaded) setTheme(preferences.theme);
+  }, [preferencesLoaded, preferences.theme, setTheme]);
 
   useEffect(() => {
     if (isImmersiveRoute) {

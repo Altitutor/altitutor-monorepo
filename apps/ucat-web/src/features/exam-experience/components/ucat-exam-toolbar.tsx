@@ -113,6 +113,7 @@ function CompactAction({
   showLabel,
   className,
   tourTarget,
+  disabled,
 }: {
   label: string;
   tooltip?: string;
@@ -123,6 +124,7 @@ function CompactAction({
   showLabel: boolean;
   className?: string;
   tourTarget?: string;
+  disabled?: boolean;
 }) {
   const accessibleLabel = tooltip ?? label;
   const button = (
@@ -137,6 +139,7 @@ function CompactAction({
         className,
       )}
       onClick={onClick}
+      disabled={disabled}
     >
       {icon}
       {showLabel ? <span>{label}</span> : null}
@@ -156,10 +159,12 @@ function CompactAction({
 function CompactLagControl({
   checked,
   showLabel,
+  disabled,
   onCheckedChange,
 }: {
   checked: boolean;
   showLabel: boolean;
+  disabled: boolean;
   onCheckedChange: (checked: boolean) => void;
 }) {
   return (
@@ -168,13 +173,14 @@ function CompactLagControl({
         <div
           data-tour="question-engine-toolbar-lag"
           className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-sm font-medium transition-colors hover:!bg-muted hover:!text-foreground"
-          onClick={() => onCheckedChange(!checked)}
+          onClick={disabled ? undefined : () => onCheckedChange(!checked)}
         >
           <Gauge className="h-4 w-4" />
           {showLabel ? <span>Lag mode</span> : null}
           <Switch
             aria-label="Lag mode"
             checked={checked}
+            disabled={disabled}
             onCheckedChange={onCheckedChange}
             onClick={(event) => event.stopPropagation()}
             className="ml-0.5 scale-90"
@@ -192,10 +198,12 @@ function CompactLagControl({
 function CompactNextQuestionPopupControl({
   checked,
   showLabel,
+  disabled,
   onCheckedChange,
 }: {
   checked: boolean;
   showLabel: boolean;
+  disabled: boolean;
   onCheckedChange: (checked: boolean) => void;
 }) {
   return (
@@ -203,13 +211,14 @@ function CompactNextQuestionPopupControl({
       <TooltipTrigger asChild>
         <div
           className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-sm font-medium transition-colors hover:!bg-muted hover:!text-foreground"
-          onClick={() => onCheckedChange(!checked)}
+          onClick={disabled ? undefined : () => onCheckedChange(!checked)}
         >
           <MessageSquareMore className="h-4 w-4" />
           {showLabel ? <span>Next question popup</span> : null}
           <Switch
             aria-label="Next question popup"
             checked={checked}
+            disabled={disabled}
             onCheckedChange={onCheckedChange}
             onClick={(event) => event.stopPropagation()}
             className="ml-0.5 scale-90"
@@ -247,7 +256,7 @@ export function UcatExamToolbar({
   const { title, practice, requestExit } = useExamExperience();
   const { active } = useActiveExamAttempt();
   const { enabled: lagEnabled, setEnabled: setLagEnabled } = useUcatLag();
-  const { preferences, updatePreferences } = useUcatInterfacePreferences();
+  const { preferences, updatePreferences, canSavePreferences } = useUcatInterfacePreferences();
   const hasRoomForActionLabels = useMediaQuery("(min-width: 700px)");
   const activityLabel = getActivityLabel(active?.kind);
 
@@ -301,12 +310,14 @@ export function UcatExamToolbar({
           ) : null}
           <CompactLagControl
             checked={lagEnabled}
+            disabled={!canSavePreferences}
             showLabel={hasRoomForActionLabels}
             onCheckedChange={setLagEnabled}
           />
           {practice?.reviewAfterEachStem ? (
             <CompactNextQuestionPopupControl
               checked={preferences.nextQuestionPopupEnabled}
+              disabled={!canSavePreferences}
               showLabel={hasRoomForActionLabels}
               onCheckedChange={(enabled) => {
                 updatePreferences({
@@ -320,6 +331,7 @@ export function UcatExamToolbar({
             tooltip="Move toolbar to the right"
             icon={<LayoutPanelTop className="h-4 w-4" />}
             onClick={toggleLayout}
+            disabled={!onLayoutChange && !canSavePreferences}
             showLabel={hasRoomForActionLabels}
             className="hidden md:inline-flex"
             tourTarget="question-engine-toolbar-layout"
@@ -445,7 +457,7 @@ export function UcatExamToolbar({
                 <div
                   data-tour="question-engine-toolbar-lag"
                   className="flex h-9 cursor-pointer items-center justify-between rounded-md px-2 transition-colors hover:!bg-muted/80"
-                  onClick={() => setLagEnabled(!lagEnabled)}
+                  onClick={canSavePreferences ? () => setLagEnabled(!lagEnabled) : undefined}
                 >
                   <span className="inline-flex items-center gap-2 text-sm">
                     <Gauge className="h-4 w-4" />
@@ -454,6 +466,7 @@ export function UcatExamToolbar({
                   <Switch
                     aria-label="Lag mode"
                     checked={lagEnabled}
+                    disabled={!canSavePreferences}
                     onCheckedChange={setLagEnabled}
                     onClick={(event) => event.stopPropagation()}
                   />
@@ -468,12 +481,12 @@ export function UcatExamToolbar({
           {practice?.reviewAfterEachStem ? (
             <div
               className="flex min-h-9 cursor-pointer items-center justify-between gap-3 rounded-md px-2 transition-colors hover:!bg-muted/80"
-              onClick={() => {
+              onClick={canSavePreferences ? () => {
                 updatePreferences({
                   nextQuestionPopupEnabled:
                     !preferences.nextQuestionPopupEnabled,
                 });
-              }}
+              } : undefined}
             >
               <span className="inline-flex items-center gap-2 text-sm">
                 <MessageSquareMore className="h-4 w-4 shrink-0" />
@@ -482,6 +495,7 @@ export function UcatExamToolbar({
               <Switch
                 aria-label="Next question popup"
                 checked={preferences.nextQuestionPopupEnabled}
+                disabled={!canSavePreferences}
                 onCheckedChange={(enabled) => {
                   updatePreferences({
                     nextQuestionPopupEnabled: enabled,
@@ -496,6 +510,7 @@ export function UcatExamToolbar({
             variant="ghost"
             className="w-full justify-start gap-2 px-2 hover:!bg-muted/80 hover:!text-foreground"
             onClick={toggleLayout}
+            disabled={!onLayoutChange && !canSavePreferences}
           >
             <LayoutPanelTop className="h-4 w-4" />
             Move toolbar to top

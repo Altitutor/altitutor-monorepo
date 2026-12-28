@@ -13,10 +13,27 @@ import {
   DEFAULT_UCAT_INTERFACE_PREFERENCES as defaults,
   type UcatInterfacePreferences,
 } from "@/features/interface-preferences/model/types";
+import { SettingsAppPage } from "@/features/settings/components/settings-app-page";
 import { SessionQuestionStemActivity } from "@/features/sessions/components/session-question-stem-activity";
 import { fetchStemForPracticeSession } from "@/features/practice/lib/fetch-stem-for-practice";
 
-jest.mock("@altitutor/ui", () => ({ Skeleton: () => null, useToast: () => ({ toast: jest.fn() }) }));
+jest.mock("@altitutor/ui", () => ({
+  Skeleton: () => null,
+  useToast: () => ({ toast: jest.fn() }),
+  Switch: ({ disabled, checked, onCheckedChange, "aria-label": label }: {
+    disabled?: boolean; checked: boolean; onCheckedChange: (checked: boolean) => void; "aria-label": string;
+  }) => <button role="switch" disabled={disabled} aria-label={label} aria-checked={checked}
+    onClick={() => onCheckedChange(!checked)} />,
+  SearchableSelect: ({ disabled, items, onValueChange, placeholder }: {
+    disabled?: boolean; items: unknown[]; onValueChange: (item: unknown) => void; placeholder: string;
+  }) => <button disabled={disabled} onClick={() => onValueChange(items[1])}>{placeholder}</button>,
+}));
+jest.mock("next-themes", () => ({ useTheme: () => ({ setTheme: applyTheme }) }));
+jest.mock("@/features/layout", () => ({ UcatPageHeader: () => null, AppShellBottomFloatingDock: () => null }));
+jest.mock("@/features/layout/components/app-page-skeleton", () => ({ AppPageSkeleton: () => null }));
+jest.mock("@/features/onboarding", () => ({ UCAT_TOUR_REPLAY_OPTIONS: [], useOnboardingTour: () => ({}) }));
+jest.mock("@/shared/hooks/use-leave-guard", () => ({ useLeaveGuard: jest.fn() }));
+jest.mock("@/shared/hooks/use-media-query", () => ({ useMediaQuery: () => false }));
 jest.mock("@sentry/nextjs", () => ({ captureException: jest.fn() }));
 jest.mock("@/features/interface-preferences/api/interface-preferences-api", () => ({
   ...jest.requireActual("@/features/interface-preferences/api/interface-preferences-api"),
@@ -24,7 +41,7 @@ jest.mock("@/features/interface-preferences/api/interface-preferences-api", () =
   patchUcatInterfacePreferences: jest.fn(),
 }));
 jest.mock("@/features/auth/hooks/use-auth", () => ({
-  useAuth: () => ({ user: { id: activeAccount } }),
+  useAuth: () => ({ user: activeAccount ? { id: activeAccount } : null, isLoading: authLoading }),
 }));
 jest.mock("@/lib/supabase/client", () => ({
   getSupabaseBrowserClient: () => ({
@@ -42,7 +59,9 @@ jest.mock("@/features/question-engine/components/question-engine-page", () => ({
   },
 }));
 
-let activeAccount = "first-account";
+let activeAccount: string | null = "first-account";
+let authLoading = false;
+const applyTheme = jest.fn();
 const firstAccountKey = ucatInterfacePreferencesQueryKey("first-account");
 const load = jest.mocked(fetchUcatInterfacePreferences);
 const save = jest.mocked(patchUcatInterfacePreferences);
@@ -72,6 +91,7 @@ function renderPreferences(initial?: UcatInterfacePreferences) {
 beforeEach(() => {
   jest.resetAllMocks();
   activeAccount = "first-account";
+  authLoading = false;
 });
 
 it("keeps the initial read alive when an early write has no cached value", async () => {
@@ -176,4 +196,39 @@ it("drops queued edits after the account changes and scopes an in-flight result 
   expect(save).toHaveBeenCalledTimes(1);
   expect(client.getQueryData(firstAccountKey)).toEqual({ ...defaults, lagModeEnabled: true });
   expect(client.getQueryData(secondKey)).toEqual(secondPreferences);
+});
+
+it("disables Settings edits and leaves Theme untouched until Auth identifies an account", async () => {
+  activeAccount = null;
+  authLoading = true;
+  load.mockResolvedValue(defaults);
+  save.mockResolvedValue({ ...defaults, theme: "dark" });
+  const originalFetch = global.fetch;
+  global.fetch = jest.fn().mockResolvedValue({
+    ok: true, json: async () => ({ timezone: "Australia/Adelaide" }),
+  });
+  const client = new QueryClient();
+  const settings = () => (
+    <QueryClientProvider client={client}><SettingsAppPage /></QueryClientProvider>
+  );
+  try {
+    const view = render(settings());
+    const theme = await screen.findByRole("button", { name: "Select theme" });
+    const lag = screen.getByRole("switch", { name: "Enable lag mode" });
+    expect(theme).toBeDisabled();
+    expect(lag).toBeDisabled();
+    fireEvent.click(theme);
+    expect(save).not.toHaveBeenCalled();
+    expect(applyTheme).not.toHaveBeenCalled();
+
+    activeAccount = "first-account";
+    authLoading = false;
+    view.rerender(settings());
+    await waitFor(() => expect(theme).toBeEnabled());
+    fireEvent.click(theme);
+    await waitFor(() => expect(save).toHaveBeenCalledWith("first-account", { theme: "dark" }));
+    expect(applyTheme).not.toHaveBeenCalled();
+  } finally {
+    global.fetch = originalFetch;
+  }
 });
