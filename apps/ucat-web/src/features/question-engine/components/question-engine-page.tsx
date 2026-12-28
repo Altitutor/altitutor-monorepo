@@ -4,6 +4,7 @@ import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { captureException } from "@sentry/nextjs";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -738,6 +739,7 @@ export function QuestionEnginePage({
     useState(false);
   const [showConfirmFinishPracticeDialog, setShowConfirmFinishPracticeDialog] =
     useState(false);
+  const [finishPracticeFailed, setFinishPracticeFailed] = useState(false);
   const [showSubmitSetDialog, setShowSubmitSetDialog] = useState(false);
   const [isFinalizingExam, setIsFinalizingExam] = useState(false);
   const [isFinishingPractice, setIsFinishingPractice] = useState(false);
@@ -830,6 +832,7 @@ export function QuestionEnginePage({
   } | null>(null);
 
   const openFinishPracticeDialog = useCallback(() => {
+    setFinishPracticeFailed(false);
     setShowConfirmFinishPracticeDialog(true);
   }, []);
 
@@ -1483,6 +1486,18 @@ export function QuestionEnginePage({
     flushQuestionTiming,
   ]);
 
+  const confirmFinishPractice = useCallback(async () => {
+    if (isFinishingPractice) return;
+    setFinishPracticeFailed(false);
+    try {
+      await handleFinishPractice();
+      setShowConfirmFinishPracticeDialog(false);
+    } catch (error) {
+      setFinishPracticeFailed(true);
+      captureException(error);
+    }
+  }, [handleFinishPractice, isFinishingPractice]);
+
   useEffect(() => {
     if (
       practice &&
@@ -1716,10 +1731,11 @@ export function QuestionEnginePage({
       selectFixedPracticeQuestion(firstUnfinishedFixedPracticeIndex);
       return;
     }
-    setShowConfirmFinishPracticeDialog(true);
+    openFinishPracticeDialog();
   }, [
     firstUnfinishedFixedPracticeIndex,
     needsFixedPracticeProgress,
+    openFinishPracticeDialog,
     selectFixedPracticeQuestion,
   ]);
 
@@ -1845,8 +1861,7 @@ export function QuestionEnginePage({
               setShowConfirmSubmitDialog(false);
             })();
           } else if (showConfirmFinishPracticeDialog) {
-            setShowConfirmFinishPracticeDialog(false);
-            void handleFinishPractice();
+            void confirmFinishPractice();
           } else if (showSubmitSetDialog) {
             setShowSubmitSetDialog(false);
             void handleEndReview();
@@ -1860,6 +1875,7 @@ export function QuestionEnginePage({
         }
         if (shortcutKey === "alt+n") {
           event.preventDefault();
+          if (showConfirmFinishPracticeDialog && isFinishingPractice) return;
           setShowConfirmSubmitDialog(false);
           setShowConfirmNextStemDialog(false);
           setShowConfirmFinishPracticeDialog(false);
@@ -2148,7 +2164,7 @@ export function QuestionEnginePage({
     showConfirmNextStemDialog,
     showConfirmFinishPracticeDialog,
     showSubmitSetDialog,
-    handleFinishPractice,
+    confirmFinishPractice,
     handleEndReview,
     hasPreviousQuestion,
     hasPreviousReviewQuestion,
@@ -2775,12 +2791,8 @@ export function QuestionEnginePage({
             <ConfirmFinishPracticeDialog
               submitsCurrentStem={state.phase === "question"}
               isSubmitting={isFinishingPractice}
-              onConfirm={() =>
-                void runWithLag(() => {
-                  setShowConfirmFinishPracticeDialog(false);
-                  void handleFinishPractice();
-                })
-              }
+              failed={finishPracticeFailed}
+              onConfirm={() => void runWithLag(confirmFinishPractice)}
               onCancel={() => setShowConfirmFinishPracticeDialog(false)}
             />
           </div>
