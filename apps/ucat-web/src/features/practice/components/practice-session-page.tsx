@@ -429,8 +429,13 @@ function AccountPracticeSessionPage({ accountId, resumePracticeSessionId }: {
     [openQuotaLimit, router],
   );
 
+  const getSelectedPracticeId = useCallback(
+    () => getResumeTarget() ?? getLaunchForAccount()?.sessionId ?? activePracticeIdRef.current,
+    [getLaunchForAccount, getResumeTarget],
+  );
+
   const continueReplacementPractice = useCallback((sessionId: string) => {
-    const currentId = getResumeTarget() ?? getLaunchForAccount()?.sessionId ?? activePracticeIdRef.current;
+    const currentId = getSelectedPracticeId();
     if (!currentId || currentId === sessionId) return false;
     if (openedCachedSessionRef.current !== currentId) {
       setCompletionRecovery(null);
@@ -438,7 +443,7 @@ function AccountPracticeSessionPage({ accountId, resumePracticeSessionId }: {
       setCompletionCheckAttempt((attempt) => attempt + 1);
     }
     return true;
-  }, [getLaunchForAccount, getResumeTarget]);
+  }, [getSelectedPracticeId]);
 
   const leavePracticeSession = useCallback(
     (attemptHref: string, sessionId: string) => {
@@ -497,13 +502,25 @@ function AccountPracticeSessionPage({ accountId, resumePracticeSessionId }: {
         isObsolete() || retryingCompletionRef.current ||
         openedCachedSessionRef.current === cachedId;
       if (isLaunchReadObsolete()) return;
+      const settleTerminalRead = async (outcome: "completed" | "ended") => {
+        if (!isLaunchReadObsolete()) return settleRecoveredPractice(cachedId, outcome, fromLegacy);
+
+        // A replacement owns the visible session, but this read can still confirm
+        // the outcome of the older, account-scoped pending submission.
+        const selectedId = getSelectedPracticeId();
+        if (
+          mountedForSettlement.current && !completionNavigationRef.current &&
+          selectedId && selectedId !== cachedId &&
+          getPracticeCompletion(accountId)?.sessionId === cachedId
+        ) {
+          await settlePracticeSession(cachedId, outcome);
+        }
+      };
       // The launch cache can outlive completion in every practice mode.
       void readPracticeSession(cachedId, accountId)
         .then((detail) => {
+          if (detail.completedAt) return settleTerminalRead("completed");
           if (isLaunchReadObsolete()) return;
-          if (detail.completedAt) {
-            return settleRecoveredPractice(cachedId, "completed", fromLegacy);
-          }
           if (continueReplacementPractice(cachedId)) return;
           if (pendingCompletion || fromLegacy) {
             const recovery = pendingCompletion ?? adoptLegacyPracticeCompletion(accountId, cachedId);
@@ -523,16 +540,17 @@ function AccountPracticeSessionPage({ accountId, resumePracticeSessionId }: {
           setSession(verified);
         })
         .catch((error: unknown) => {
-          if (isLaunchReadObsolete()) return;
           if (error instanceof PracticeSessionEndedError) {
             if (error.reason === "missing" && !pendingCompletion && (fromLegacy || !localSession?.accountId)) {
               // A scoped miss cannot establish ownership of an older tab record.
+              if (isLaunchReadObsolete()) return;
               unavailableCacheIdsRef.current.add(cachedId);
               setCompletionCheckAttempt((attempt) => attempt + 1);
               return;
             }
-            return settleRecoveredPractice(cachedId, "ended", fromLegacy);
+            return settleTerminalRead("ended");
           }
+          if (isLaunchReadObsolete()) return;
           if (continueReplacementPractice(cachedId)) return;
           if (pendingCompletion || fromLegacy || !localSession?.accountId) {
             setCompletionRecovery({ sessionId: cachedId, status: "unavailable" });
@@ -678,6 +696,8 @@ function AccountPracticeSessionPage({ accountId, resumePracticeSessionId }: {
     createFromPending,
     getLaunchForAccount,
     getResumeTarget,
+    getSelectedPracticeId,
+    settlePracticeSession,
     settleRecoveredPractice,
     openQuotaLimit,
     quota,

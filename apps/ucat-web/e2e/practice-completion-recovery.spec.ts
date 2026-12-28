@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type APIResponse, type Page, type Request } from "@playwright/test";
 import { signInSeededStudent } from "./helpers/auth";
 import type { PracticeSelectionInput } from "../src/features/practice/model/types";
 import { practiceCompletionKey, PRACTICE_SESSION_KEY } from "../src/features/practice/lib/session-storage";
@@ -719,16 +719,34 @@ for (const oldOutcome of ["discarded", "committed"] as const) {
   });
 }
 
-for (const oldOutcome of ["discarded", "committed"] as const) {
-  test(`a late ${oldOutcome} status response leaves the newer Practice open`, async ({ page }) => {
+const lateReadCases = [
+  { oldOutcome: "discarded", quotaFirst: false },
+  { oldOutcome: "discarded", quotaFirst: true },
+  { oldOutcome: "committed", quotaFirst: false },
+  { oldOutcome: "committed", quotaFirst: true },
+  { oldOutcome: "incomplete", quotaFirst: true },
+  { oldOutcome: "aborted", quotaFirst: true },
+] as const;
+
+for (const { oldOutcome, quotaFirst } of lateReadCases) {
+  test(`a late ${oldOutcome} read preserves the replacement Practice (${quotaFirst ? "quota first" : "old status first"})`, async ({ page }) => {
     const old = await startPractice(page);
     page.on("dialog", (dialog) => void dialog.accept());
     const readStarted = deferred();
     const releaseRead = deferred();
+    const releaseQuota = deferred();
+    const quotaPath = "/api/ucat/quota-usage";
     let heldStatus: number | undefined;
     let holdStatus = false;
     let submission: unknown;
     let initiatingAccount: string | undefined;
+    let incompleteRead: APIResponse | undefined;
+    await page.route(`**${quotaPath}`, async (route) => {
+      if (!holdStatus) return route.continue();
+      const result = await route.fetch();
+      await releaseQuota.promise;
+      await route.fulfill({ response: result }).catch(() => {});
+    });
     await page.route(`**${old.path}`, async (route) => {
       if (!holdStatus) {
         if (route.request().method() === "PATCH") {
@@ -737,10 +755,12 @@ for (const oldOutcome of ["discarded", "committed"] as const) {
         }
         return route.fulfill({ status: 503, json: { error: "Synthetic unavailable confirmation" } });
       }
-      const result = await route.fetch();
+      expect(route.request().headers()["x-ucat-practice-account"]).toBe(initiatingAccount);
+      const result = incompleteRead ?? await route.fetch();
       heldStatus = result.status();
       readStarted.release();
       await releaseRead.promise;
+      if (oldOutcome === "aborted") return route.abort().catch(() => {});
       await route.fulfill({ response: result }).catch(() => {});
     });
 
@@ -751,7 +771,16 @@ for (const oldOutcome of ["discarded", "committed"] as const) {
       expect(submission).toBeDefined();
       expect(initiatingAccount).toBeTruthy();
       const completionKey = practiceCompletionKey(initiatingAccount!);
-      expect(await page.evaluate((key) => sessionStorage.getItem(key), completionKey)).toBeTruthy();
+      const readCompletion = () => page.evaluate((key) => sessionStorage.getItem(key), completionKey);
+      const frozenCompletion = await readCompletion();
+      expect(JSON.parse(frozenCompletion ?? "null")).toMatchObject({ sessionId: old.id });
+      if (oldOutcome === "incomplete") {
+        incompleteRead = await page.request.get(old.path, {
+          headers: { "x-ucat-practice-account": initiatingAccount! },
+        });
+        expect(incompleteRead.ok()).toBe(true);
+        expect(await incompleteRead.json()).toMatchObject({ id: old.id, completedAt: null });
+      }
       const settled = oldOutcome === "discarded"
         ? await page.request.post("/api/ucat/exam-attempts/discard", {
             data: { kind: "practice", attemptId: old.id },
@@ -769,33 +798,75 @@ for (const oldOutcome of ["discarded", "committed"] as const) {
       const { sessionId } = JSON.parse(launch!);
       expect(sessionId).not.toBe(old.id);
 
-      // Prepare the replacement before starting the old read's deadline.
+      // The replacement is ready before the old read's deadline begins.
       holdStatus = true;
+      const activeOnReload = page.waitForResponse((response) =>
+        new URL(response.url()).pathname === activeAttemptPath && response.request().method() === "GET");
       await page.reload();
       await readStarted.promise;
+      expect((await (await activeOnReload).json()).active?.attemptId).toBe(sessionId);
       expect(heldStatus).toBe(oldOutcome === "discarded" ? 410 : 200);
-      const deliveredStatus = page.waitForResponse((response) =>
-        new URL(response.url()).pathname === old.path && response.request().method() === "GET");
-      // Hold the old read across the same cache update the real launcher writes.
+      const isOldRead = (request: Request) =>
+        new URL(request.url()).pathname === old.path && request.method() === "GET";
+      const oldReadObserved = oldOutcome === "aborted"
+        ? page.waitForEvent("requestfailed", { predicate: isOldRead }).then(() => null)
+        : page.waitForResponse((response) => isOldRead(response.request()));
+      const replacementRead = page.waitForRequest((request) =>
+        new URL(request.url()).pathname === `/api/ucat/practice-sessions/${sessionId}` && request.method() === "GET");
       await page.evaluate(({ key, launch }) => sessionStorage.setItem(key, launch!), {
         key: PRACTICE_SESSION_KEY, launch,
       });
+      if (quotaFirst) {
+        releaseQuota.release();
+        await replacementRead;
+      }
       releaseRead.release();
-      const response = await deliveredStatus;
-      expect(response.status()).toBe(heldStatus);
-      if (oldOutcome === "committed") expect((await response.json()).completedAt).toBeTruthy();
+      const response = await oldReadObserved;
+      if (response) {
+        expect(response.status()).toBe(heldStatus);
+        if (oldOutcome === "committed") expect((await response.json()).completedAt).toBeTruthy();
+        if (oldOutcome === "incomplete") expect((await response.json()).completedAt).toBeNull();
+      }
+      await replacementRead;
+      releaseQuota.release();
 
-      await expect(page.locator("[data-question-option-id]").first()).toBeVisible({ timeout: 8_000 });
+      await expect(page.locator("[data-question-option-id]").first()).toBeVisible();
       await expect(page).toHaveURL(/\/exam$/);
-      expect(await page.evaluate((key) => sessionStorage.getItem(key), completionKey)).toBeNull();
-      await expect.poll(async () => (await (await page.request.get(activeAttemptPath)).json()).active?.attemptId)
-        .toBe(sessionId);
+      expect((await (await page.request.get(activeAttemptPath)).json()).active?.attemptId).toBe(sessionId);
+      await page.unroute(`**${old.path}`);
+      await page.unroute(`**${quotaPath}`);
+      await launcher.close();
+      launcher = undefined;
+
+      const terminalRead = oldOutcome === "discarded" || oldOutcome === "committed";
+      if (!terminalRead) {
+        expect(await readCompletion()).toBe(frozenCompletion);
+        return;
+      }
+      await expect.poll(readCompletion).toBeNull();
+
+      let oldReadsDuringExit = 0;
+      page.on("request", (request) => { if (isOldRead(request)) oldReadsDuringExit += 1; });
+      await page.getByRole("button", { name: "Exit session", exact: true }).click();
+      await page.getByRole("button", { name: "Exit and discard", exact: true }).click();
+      const discard = page.waitForResponse((result) =>
+        new URL(result.url()).pathname === "/api/ucat/exam-attempts/discard" && result.request().method() === "POST");
+      await page.getByRole("alertdialog").getByRole("button", { name: "Discard attempt", exact: true }).click();
+      const discarded = await discard;
+      expect(discarded.request().postDataJSON()).toMatchObject({ attemptId: sessionId });
+      expect(await discarded.json()).toMatchObject({ discarded: true });
+      await expect(page).toHaveURL(/\/practice$/);
+      await expectNoStalePracticeActions(page);
+      expect(oldReadsDuringExit).toBe(0);
+      expect(await page.evaluate((key) => sessionStorage.getItem(key), PRACTICE_SESSION_KEY)).toBeNull();
     } finally {
+      releaseQuota.release();
       releaseRead.release();
       await launcher?.close();
     }
   });
 }
+
 
 for (const outcome of ["discarded", "completed"] as const) {
   test(`Resume opens the active Practice after another tab ${outcome} the cached attempt`, async ({ page }) => {
