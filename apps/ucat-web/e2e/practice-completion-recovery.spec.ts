@@ -71,7 +71,8 @@ function deferred() {
 }
 
 async function waitForResult(page: Page, session: Awaited<ReturnType<typeof startPractice>>) {
-  await expect(page).toHaveURL(new RegExp(`/progress/practice-sessions/${session.id}$`));
+  // The first navigation can include a cold Next.js compile of the Progress route.
+  await expect(page).toHaveURL(new RegExp(`/progress/practice-sessions/${session.id}$`), { timeout: 15_000 });
   const result = await page.request.get(`/api/ucat/progress/practice-sessions/${session.id}`);
   expect(result.ok()).toBe(true);
   const { completedAt, questionAttempts } = await result.json();
@@ -549,6 +550,8 @@ test("a missing scoped attempt leaves pending Finish recovery without a futile R
 for (const stored of ["owned", "legacy frozen", "legacy marker"] as const) {
   test(`same-tab account switch preserves ${stored} Practice completion for its owner`, async ({ page, browser, baseURL }) => {
     const session = await startPractice(page);
+    const { active } = await (await page.request.get(activeAttemptPath)).json();
+    const resumeHref = stored === "owned" ? String(active.resumeHref) : "/exam";
     const otherContext = await browser.newContext({ baseURL });
     const otherPage = await otherContext.newPage();
     page.on("dialog", (dialog) => void dialog.accept());
@@ -616,11 +619,20 @@ for (const stored of ["owned", "legacy frozen", "legacy marker"] as const) {
       expect((await page.request.get(session.path, { headers })).status()).toBe(409);
       expect((await page.request.patch(session.path, { headers, data: submission })).status()).toBe(409);
 
+      if (stored === "owned") {
+        const scopedRead = page.waitForResponse((response) =>
+          new URL(response.url()).pathname === session.path && response.request().method() === "GET");
+        await page.goto(resumeHref);
+        expect((await scopedRead).status()).toBe(404);
+        await expect(page).toHaveURL(/\/practice$/);
+        expect(await readCache()).toBe(originalCache);
+      }
+
       await page.context().clearCookies();
       await page.context().addCookies(originalCookies);
       otherAccountActive = false;
       rejectWrite = false;
-      await page.goto("/exam");
+      await page.goto(resumeHref);
 
       if (stored === "legacy marker") {
         await expect(page.getByText("Couldn't check whether practice finished.")).toBeVisible();
@@ -756,6 +768,74 @@ for (const oldOutcome of ["discarded", "committed"] as const) {
     } finally {
       releaseRead.release();
       await launcher?.close();
+    }
+  });
+}
+
+for (const outcome of ["discarded", "completed"] as const) {
+  test(`Resume opens the active Practice after another tab ${outcome} the cached attempt`, async ({ page }) => {
+    const old = await startPractice(page);
+    page.on("dialog", (dialog) => void dialog.accept());
+    await page.goto("/practice");
+    const launchId = (tab: Page) => tab.evaluate((key) =>
+      JSON.parse(sessionStorage.getItem(key) ?? "null")?.sessionId ?? null, PRACTICE_SESSION_KEY);
+    expect(await launchId(page)).toBe(old.id);
+
+    const otherTab = await page.context().newPage();
+    try {
+      await otherTab.goto("/practice");
+      expect(await launchId(otherTab)).toBeNull();
+
+      if (outcome === "completed") {
+        await otherTab.getByRole("link", { name: "Resume", exact: true }).click();
+        await expect(otherTab.locator("[data-question-option-id]").first()).toBeVisible();
+        await finishPractice(otherTab);
+        await waitForResult(otherTab, old);
+        await launchAnotherPractice(otherTab);
+      } else {
+        await configurePracticeLaunch(otherTab);
+        const discard = otherTab.waitForResponse((response) =>
+          new URL(response.url()).pathname === "/api/ucat/exam-attempts/discard"
+          && response.request().method() === "POST");
+        await otherTab.getByRole("button", { name: "Discard & start new" }).click();
+        expect(await (await discard).json()).toMatchObject({ discarded: true });
+        await expect(otherTab.locator("[data-question-option-id]").first()).toBeVisible();
+      }
+
+      const replacementId = await launchId(otherTab);
+      expect(replacementId).toBeTruthy();
+      expect(replacementId).not.toBe(old.id);
+      expect(await launchId(page)).toBe(old.id);
+
+      const activeRead = page.waitForResponse((response) =>
+        new URL(response.url()).pathname === activeAttemptPath
+        && response.request().method() === "GET");
+      await page.reload();
+      expect((await (await activeRead).json()).active?.attemptId).toBe(replacementId);
+      expect(await launchId(page)).toBe(old.id);
+      const scopedReads: string[] = [];
+      page.on("request", (request) => {
+        const { pathname } = new URL(request.url());
+        if (request.method() === "GET" && pathname.startsWith("/api/ucat/practice-sessions/")) {
+          scopedReads.push(pathname);
+        }
+      });
+      await page.getByRole("link", { name: "Resume", exact: true }).click();
+      const answer = page.locator("[data-question-option-id]").first();
+      await expect(answer).toBeVisible({ timeout: 8_000 });
+      await expect(page).toHaveURL((url) => url.pathname === "/exam"
+        && url.searchParams.get("practiceSessionId") === replacementId);
+      expect(await launchId(page)).toBe(replacementId);
+      expect(scopedReads).toContain(`/api/ucat/practice-sessions/${replacementId}`);
+      expect(scopedReads).not.toContain(old.path);
+      if (outcome === "discarded") {
+        const optionId = await answer.getAttribute("data-question-option-id");
+        await answer.click();
+        await finishPractice(page);
+        await waitForResult(page, { id: replacementId, optionId, path: `/api/ucat/practice-sessions/${replacementId}` });
+      }
+    } finally {
+      await otherTab.close();
     }
   });
 }

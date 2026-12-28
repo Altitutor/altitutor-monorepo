@@ -13,7 +13,7 @@ import { useExamExperience } from "@/features/exam-experience/context/exam-exper
 import { SidebarExpandablePanel } from "@/features/layout/components/sidebar-expandable-panel";
 import type { PracticeSessionStartInput } from "@/features/practice/api/create-practice-session";
 import { useSettlePracticeSession } from "@/features/practice/hooks/use-settle-practice-session";
-import { readPracticeSession } from "@/features/practice/api/read-practice-session";
+import { readPracticeSession, type PracticeSessionDetail } from "@/features/practice/api/read-practice-session";
 import { submitPracticeCompletion } from "@/features/practice/api/submit-practice-completion";
 import { PracticeSessionEndedError } from "@/lib/ucat/practice-sessions/practice-session-ended";
 import { PracticeReducedStartDialog } from "@/features/practice/components/practice-reduced-start-dialog";
@@ -286,13 +286,39 @@ export function PracticeSessionStatsCards({
   );
 }
 
-export function PracticeSessionPage() {
-  const { user, isLoading } = useAuth();
-  if (isLoading) return <Skeleton className="m-6 h-8 w-56" aria-label="Loading practice session" />;
-  return user ? <AccountPracticeSessionPage key={user.id} accountId={user.id} /> : null;
+function buildResumedPracticeSession(detail: PracticeSessionDetail, accountId: string): PracticeSessionData | null {
+  const filters = detail.filtersSnapshot ?? undefined;
+  const reviewTiming: PracticeReviewTiming = filters?.reviewTiming ?? "afterEachStem";
+  const common = {
+    accountId,
+    sessionId: detail.id,
+    timePerQuestionSeconds: filters?.timePerQuestionSeconds ?? null,
+    startedAtMs: detail.startedAt ? Date.parse(detail.startedAt) : Date.now(),
+    reviewTiming,
+  };
+  if (detail.unlimited && filters) {
+    return { ...common, mode: "unlimited", filters, stems: detail.stemsSnapshot ?? [] };
+  }
+  if (!detail.stemsSnapshot?.length) return null;
+  return { ...common, mode: "set", filters, stems: detail.stemsSnapshot };
 }
 
-function AccountPracticeSessionPage({ accountId }: { accountId: string }) {
+export function PracticeSessionPage({ resumePracticeSessionId }: { resumePracticeSessionId?: string }) {
+  const { user, isLoading } = useAuth();
+  if (isLoading) return <Skeleton className="m-6 h-8 w-56" aria-label="Loading practice session" />;
+  return user ? (
+    <AccountPracticeSessionPage
+      key={`${user.id}:${resumePracticeSessionId ?? "launch"}`}
+      accountId={user.id}
+      resumePracticeSessionId={resumePracticeSessionId}
+    />
+  ) : null;
+}
+
+function AccountPracticeSessionPage({ accountId, resumePracticeSessionId }: {
+  accountId: string;
+  resumePracticeSessionId?: string;
+}) {
   const router = useRouter();
   const { setTitle, setPractice } = useExamExperience();
   const { preferences } = useUcatInterfacePreferences();
@@ -330,6 +356,9 @@ function AccountPracticeSessionPage({ accountId }: { accountId: string }) {
     const launch = getPracticeSession(accountId);
     return launch && !unavailableCacheIdsRef.current.has(launch.sessionId) ? launch : null;
   }, [accountId]);
+  const getResumeTarget = useCallback(() =>
+    resumePracticeSessionId && !unavailableCacheIdsRef.current.has(resumePracticeSessionId)
+      ? resumePracticeSessionId : undefined, [resumePracticeSessionId]);
   const pendingGateHandledRef = useRef(false);
   const [conflictActive, setConflictActive] =
     useState<ActiveExamAttempt | null>(null);
@@ -401,7 +430,7 @@ function AccountPracticeSessionPage({ accountId }: { accountId: string }) {
   );
 
   const continueReplacementPractice = useCallback((sessionId: string) => {
-    const currentId = getLaunchForAccount()?.sessionId ?? activePracticeIdRef.current;
+    const currentId = getResumeTarget() ?? getLaunchForAccount()?.sessionId ?? activePracticeIdRef.current;
     if (!currentId || currentId === sessionId) return false;
     if (openedCachedSessionRef.current !== currentId) {
       setCompletionRecovery(null);
@@ -409,7 +438,7 @@ function AccountPracticeSessionPage({ accountId }: { accountId: string }) {
       setCompletionCheckAttempt((attempt) => attempt + 1);
     }
     return true;
-  }, [getLaunchForAccount]);
+  }, [getLaunchForAccount, getResumeTarget]);
 
   const leavePracticeSession = useCallback(
     (attemptHref: string, sessionId: string) => {
@@ -450,14 +479,17 @@ function AccountPracticeSessionPage({ accountId }: { accountId: string }) {
 
     let cancelled = false;
     const isObsolete = () => cancelled || completionNavigationRef.current;
-    const localSession = getLaunchForAccount();
-    const preferredId = localSession?.sessionId ?? activePracticeId;
+    // Resume selects an attempt even when this tab has a launch for an earlier one.
+    const resumeTarget = getResumeTarget();
+    const launch = getLaunchForAccount();
+    const localSession = !resumeTarget || launch?.sessionId === resumeTarget ? launch : null;
+    const preferredId = resumeTarget ?? localSession?.sessionId ?? activePracticeId;
     const savedCompletion = getPracticeCompletion(accountId);
     const pendingCompletion = !preferredId || savedCompletion?.sessionId === preferredId ? savedCompletion : null;
     const legacyId = pendingCompletion ? undefined : getLegacyPracticeCompletionId();
     const unverifiedLegacyId = legacyId && (!preferredId || legacyId === preferredId)
       && !unavailableCacheIdsRef.current.has(legacyId) ? legacyId : undefined;
-    const cachedId = localSession?.sessionId ?? pendingCompletion?.sessionId ?? unverifiedLegacyId;
+    const cachedId = resumeTarget ?? localSession?.sessionId ?? pendingCompletion?.sessionId ?? unverifiedLegacyId;
     if (cachedId && !unavailableCacheIdsRef.current.has(cachedId)) {
       const fromLegacy = !pendingCompletion && cachedId === unverifiedLegacyId;
       // The mounted engine owns later writes and terminal transitions.
@@ -481,11 +513,12 @@ function AccountPracticeSessionPage({ accountId }: { accountId: string }) {
             });
             return;
           }
-          if (!localSession || getPracticeSession(accountId)?.sessionId !== cachedId) return;
-          openedCachedSessionRef.current = cachedId;
-          const verified = localSession.mode === "unlimited"
-            ? { ...localSession, accountId, stems: detail.stemsSnapshot ?? [] }
+          if (localSession && getPracticeSession(accountId)?.sessionId !== cachedId) return;
+          const verified = !localSession ? buildResumedPracticeSession(detail, accountId)
+            : localSession.mode === "unlimited" ? { ...localSession, accountId, stems: detail.stemsSnapshot ?? [] }
             : { ...localSession, accountId };
+          if (!verified) throw new Error("Could not resume practice session");
+          openedCachedSessionRef.current = cachedId;
           setPracticeSession(verified);
           setSession(verified);
         })
@@ -587,55 +620,14 @@ function AccountPracticeSessionPage({ accountId }: { accountId: string }) {
 
     void (async () => {
       let data: PracticeSessionData | null = null;
-      if (
-        activeExamAttempt?.kind === "practice" &&
-        activeExamAttempt.practiceSessionId
-      ) {
-        const stemsRes = await fetch(
-          `/api/ucat/practice-sessions/${activeExamAttempt.practiceSessionId}`,
-          { headers: { "x-ucat-practice-account": accountId } },
-        );
-        if (stemsRes.ok) {
-          const detail = (await stemsRes.json()) as {
-            stemsSnapshot?: QuestionStemWithQuestions[];
-            filtersSnapshot?: PracticeSelectionInput & {
-              reviewTiming?: PracticeReviewTiming;
-            };
-            unlimited?: boolean;
-            startedAt?: string;
-          };
+      if (activePracticeId && !unavailableCacheIdsRef.current.has(activePracticeId)) {
+        const response = await fetch(`/api/ucat/practice-sessions/${activePracticeId}`, {
+          headers: { "x-ucat-practice-account": accountId },
+        });
+        if (response.ok) {
+          const detail = (await response.json()) as PracticeSessionDetail;
           if (isObsolete()) return;
-          if (detail.unlimited && detail.filtersSnapshot) {
-            data = {
-              mode: "unlimited",
-              accountId,
-              sessionId: activeExamAttempt.practiceSessionId,
-              filters: detail.filtersSnapshot,
-              stems: detail.stemsSnapshot ?? [],
-              timePerQuestionSeconds:
-                detail.filtersSnapshot.timePerQuestionSeconds ?? null,
-              startedAtMs: detail.startedAt
-                ? Date.parse(detail.startedAt)
-                : Date.now(),
-              reviewTiming:
-                detail.filtersSnapshot.reviewTiming ?? "afterEachStem",
-            };
-          } else if (detail.stemsSnapshot?.length) {
-            data = {
-              mode: "set",
-              accountId,
-              sessionId: activeExamAttempt.practiceSessionId,
-              stems: detail.stemsSnapshot,
-              filters: detail.filtersSnapshot,
-              timePerQuestionSeconds:
-                detail.filtersSnapshot?.timePerQuestionSeconds ?? null,
-              startedAtMs: detail.startedAt
-                ? Date.parse(detail.startedAt)
-                : Date.now(),
-              reviewTiming:
-                detail.filtersSnapshot?.reviewTiming ?? "afterEachStem",
-            };
-          }
+          data = buildResumedPracticeSession(detail, accountId);
           if (data) setPracticeSession(data);
         }
       }
@@ -685,6 +677,7 @@ function AccountPracticeSessionPage({ accountId }: { accountId: string }) {
     continueReplacementPractice,
     createFromPending,
     getLaunchForAccount,
+    getResumeTarget,
     settleRecoveredPractice,
     openQuotaLimit,
     quota,

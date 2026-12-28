@@ -1,4 +1,6 @@
 import type { QuestionStemWithQuestions } from "@/features/question-engine/model/types";
+import type { PracticeReviewTiming } from "@/features/practice/lib/session-storage";
+import type { PracticeSelectionInput } from "@/features/practice/model/types";
 import {
   assertPracticeSessionActive,
   PRACTICE_SESSION_NOT_FOUND_CODE,
@@ -7,10 +9,13 @@ import {
 
 const READ_TIMEOUT_MS = 3_000;
 
-type PracticeSessionDetail = {
+export type PracticeSessionDetail = {
   id: string;
   completedAt: string | null;
   stemsSnapshot?: QuestionStemWithQuestions[] | null;
+  filtersSnapshot?: (PracticeSelectionInput & { reviewTiming?: PracticeReviewTiming }) | null;
+  startedAt?: string | null;
+  unlimited?: boolean;
 };
 
 export async function readPracticeSession(sessionId: string, accountId: string): Promise<PracticeSessionDetail> {
