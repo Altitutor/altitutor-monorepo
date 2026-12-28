@@ -3,7 +3,7 @@
 import { NextRequest } from "next/server";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
-import { GET } from "../route";
+import { GET, PATCH } from "../route";
 
 jest.mock("@/lib/sentry/capture-api-error", () => ({ captureApiError: jest.fn() }));
 jest.mock("@/lib/supabase/server", () => ({ getSupabaseServerClient: jest.fn() }));
@@ -50,3 +50,23 @@ it("reports a definitively missing scoped session as a typed 404", async () => {
   expect(response.status).toBe(404);
   expect(await response.json()).toMatchObject({ code: "PRACTICE_SESSION_NOT_FOUND" });
 });
+
+it.each([["GET", GET], ["PATCH", PATCH]] as const)(
+  "rejects an initiating account that differs from the authenticated cookie on %s",
+  async (method, handler) => {
+    setup(null);
+    jest.mocked(supabaseAdmin!.from).mockClear();
+    const request = new NextRequest("http://localhost/api/ucat/practice-sessions/practice-session", {
+      method,
+      headers: {
+        "Content-Type": "application/json",
+        "x-ucat-practice-account": "previous-account",
+      },
+      ...(method === "PATCH" ? { body: JSON.stringify({ complete: false }) } : {}),
+    });
+
+    const response = await handler(request, params);
+    expect(response.status).toBe(409);
+    expect(supabaseAdmin!.from).not.toHaveBeenCalled();
+  },
+);

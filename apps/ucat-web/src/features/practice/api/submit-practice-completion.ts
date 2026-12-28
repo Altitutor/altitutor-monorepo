@@ -1,9 +1,7 @@
 import { captureException } from "@sentry/nextjs";
 import { readPracticeSession } from "@/features/practice/api/read-practice-session";
-import {
-  rememberPracticeCompletion,
-  type PracticeCompletionSnapshot,
-} from "@/features/practice/lib/session-storage";
+import type { PracticeCompletionSnapshot } from "@/features/practice/lib/session-storage";
+import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import {
   assertPracticeSessionActive,
   PracticeSessionEndedError,
@@ -16,15 +14,18 @@ type PracticeCompletionResponse = {
 };
 
 export async function submitPracticeCompletion({
+  accountId,
   sessionId,
   answers,
-}: PracticeCompletionSnapshot & { sessionId: string }): Promise<PracticeCompletionResponse> {
-  const snapshot = rememberPracticeCompletion(sessionId, { answers });
+}: PracticeCompletionSnapshot & { accountId: string; sessionId: string }): Promise<PracticeCompletionResponse> {
+  // Mutations can wait behind earlier saves. Check the account again at dispatch.
+  const { data, error } = await getSupabaseBrowserClient().auth.getSession();
+  if (error || data.session?.user.id !== accountId) throw new Error("Practice account changed");
   try {
     const response = await fetch(`/api/ucat/practice-sessions/${sessionId}`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ complete: true, answers: snapshot.answers }),
+      headers: { "Content-Type": "application/json", "x-ucat-practice-account": accountId },
+      body: JSON.stringify({ complete: true, answers }),
     });
     await assertPracticeSessionActive(response);
     if (response.ok) {
@@ -35,7 +36,7 @@ export async function submitPracticeCompletion({
   } catch (error) {
     if (error instanceof PracticeSessionEndedError) throw error;
     // A committed write can lose its response. Check the same scoped attempt.
-    const session = await readPracticeSession(sessionId).catch((readError: unknown) => {
+    const session = await readPracticeSession(sessionId, accountId).catch((readError: unknown) => {
       if (readError instanceof PracticeSessionEndedError) throw readError;
       return null;
     });

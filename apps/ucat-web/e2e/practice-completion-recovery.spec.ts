@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { signInSeededStudent } from "./helpers/auth";
 import type { PracticeSelectionInput } from "../src/features/practice/model/types";
-import { PRACTICE_SESSION_KEY } from "../src/features/practice/lib/session-storage";
+import { practiceCompletionKey, PRACTICE_SESSION_KEY } from "../src/features/practice/lib/session-storage";
 
 const syncPath = "/api/ucat/exam-attempts/sync";
 const preferencesPath = "/api/ucat/interface-preferences";
@@ -451,6 +451,7 @@ test("a late next-stem response cannot replace the snapshot used to retry Finish
     JSON.parse(sessionStorage.getItem(key) ?? "{}").stems.length, snapshotKey);
   let submitted: unknown;
   let retried: unknown;
+  let ownerId: string | undefined;
 
   await page.route("**/api/ucat/practice-stems/next", async (route) => {
     const request = route.request().postDataJSON();
@@ -469,6 +470,7 @@ test("a late next-stem response cannot replace the snapshot used to retry Finish
       return route.continue();
     }
     submitted = route.request().postDataJSON();
+    ownerId = route.request().headers()["x-ucat-practice-account"];
     finishRequested.release();
     await releaseFinish.promise;
     await route.abort().catch(() => {});
@@ -495,7 +497,10 @@ test("a late next-stem response cannot replace the snapshot used to retry Finish
     releaseStem.release();
     const cached = () => page.evaluate((key) => JSON.parse(sessionStorage.getItem(key) ?? "{}"), snapshotKey);
     await expect.poll(async () => (await cached()).stems.length).toBeGreaterThan(initialStems);
-    expect((await cached()).completionPending).toBeTruthy();
+    expect(ownerId).toBeTruthy();
+    const pending = await page.evaluate((key) => JSON.parse(sessionStorage.getItem(key) ?? "null"),
+      practiceCompletionKey(ownerId!));
+    expect(pending).toEqual({ sessionId: session.id, snapshot: { answers: (submitted as { answers: unknown }).answers } });
 
     page.once("dialog", (dialog) => dialog.accept());
     const activeRead = page.waitForResponse((response) =>
@@ -536,3 +541,99 @@ test("a missing scoped attempt leaves pending Finish recovery without a futile R
   await page.getByRole("button", { name: "Back to practice", exact: true }).click();
   await expect(page).toHaveURL(/\/practice$/);
 });
+
+for (const stored of ["owned", "legacy frozen", "legacy marker"] as const) {
+  test(`same-tab account switch preserves ${stored} Practice completion for its owner`, async ({ page, browser, baseURL }) => {
+    const session = await startPractice(page);
+    const otherContext = await browser.newContext({ baseURL });
+    const otherPage = await otherContext.newPage();
+    page.on("dialog", (dialog) => void dialog.accept());
+    let submission: unknown;
+    let initiatingAccount: string | undefined;
+    let rejectWrite = true;
+    let otherAccountActive = false;
+    let otherAccountWrites = 0;
+    let otherAccountReads = 0;
+
+    await page.route(`**${session.path}`, async (route) => {
+      if (route.request().method() !== "PATCH") {
+        if (otherAccountActive) otherAccountReads += 1;
+        return route.continue();
+      }
+      if (otherAccountActive) otherAccountWrites += 1;
+      if (!rejectWrite) {
+        expect(route.request().postDataJSON()).toEqual(submission);
+        return route.continue();
+      }
+      submission = route.request().postDataJSON();
+      initiatingAccount = route.request().headers()["x-ucat-practice-account"];
+      await route.fulfill({ status: 500, json: { error: "Synthetic pre-write failure" } });
+    });
+
+    try {
+      await finishPractice(page);
+      await expect(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+      expect(submission).toBeDefined();
+      expect(initiatingAccount).toBeTruthy();
+      await signInSeededStudent(otherPage, "/practice", "bob.taylor@student.test");
+
+      const completionKey = practiceCompletionKey(initiatingAccount!);
+
+      if (stored !== "owned") {
+        // Convert the new storage format back to the historical launch record.
+        await page.evaluate(({ key, pendingKey, mode, saved }) => {
+          const launch = JSON.parse(sessionStorage.getItem(key) ?? "{}");
+          sessionStorage.removeItem(pendingKey);
+          delete launch.accountId;
+          launch.completionPending = mode === "legacy marker" ? true : { answers: saved };
+          sessionStorage.setItem(key, JSON.stringify(launch));
+        }, { key: PRACTICE_SESSION_KEY, pendingKey: completionKey, mode: stored,
+          saved: (submission as { answers: unknown }).answers });
+      }
+
+      const storedKey = stored === "owned" ? completionKey : PRACTICE_SESSION_KEY;
+      const readCache = () => page.evaluate((key) => sessionStorage.getItem(key), storedKey);
+      const originalCache = await readCache();
+      expect(originalCache).toBeTruthy();
+
+      const originalCookies = await page.context().cookies();
+      await page.context().clearCookies();
+      await page.context().addCookies(await otherContext.cookies());
+      otherAccountActive = true;
+      await page.reload();
+      await expect(page).toHaveURL(/\/practice$/);
+      await expect(page.getByRole("button", { name: "Retry Finish", exact: true })).toHaveCount(0);
+      expect(otherAccountWrites).toBe(0);
+      if (stored === "owned") expect(otherAccountReads).toBe(0);
+      expect(await readCache()).toBe(originalCache);
+
+      // The component can still identify Alice while the route authenticates Bob's cookie.
+      const headers = { "x-ucat-practice-account": initiatingAccount! };
+      expect((await page.request.get(session.path, { headers })).status()).toBe(409);
+      expect((await page.request.patch(session.path, { headers, data: submission })).status()).toBe(409);
+
+      await page.context().clearCookies();
+      await page.context().addCookies(originalCookies);
+      otherAccountActive = false;
+      rejectWrite = false;
+      await page.goto("/exam");
+
+      if (stored === "legacy marker") {
+        await expect(page.getByText("Couldn't check whether practice finished.")).toBeVisible();
+        await expect(page.getByRole("button", { name: "Retry Finish", exact: true })).toHaveCount(0);
+        // A historical marker alone cannot reconstruct answers to submit.
+        const completed = await page.request.patch(session.path, { data: submission });
+        expect(completed.ok()).toBe(true);
+        await page.getByRole("button", { name: "Retry", exact: true }).click();
+      } else {
+        await expect(page.locator("[data-question-option-id]")).toHaveCount(0);
+        await page.getByRole("button", { name: "Retry Finish", exact: true }).click({ timeout: 8_000 });
+      }
+      await waitForResult(page, session);
+      await expectNoStalePracticeActions(page);
+      expect(await readCache()).toBeNull();
+    } finally {
+      await otherContext.close();
+    }
+  });
+}

@@ -7,7 +7,7 @@ export const PRACTICE_SESSION_ENDED_MESSAGE = "This practice session has ended";
 export class PracticeSessionEndedError extends Error {
   readonly code = PRACTICE_SESSION_ENDED_CODE;
 
-  constructor() {
+  constructor(readonly reason: "ended" | "missing" = "ended") {
     super(PRACTICE_SESSION_ENDED_MESSAGE);
     this.name = "PracticeSessionEndedError";
   }

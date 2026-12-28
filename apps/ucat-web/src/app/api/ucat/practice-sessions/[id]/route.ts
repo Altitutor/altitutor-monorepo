@@ -23,7 +23,12 @@ function endedSessionResponse() {
   );
 }
 
-export async function GET(_request: NextRequest, props: { params: Promise<{ id: string }> }) {
+function rejectsPracticeAccount(request: NextRequest, accountId: string) {
+  const expectedAccount = request.headers.get("x-ucat-practice-account");
+  return expectedAccount !== null && expectedAccount !== accountId;
+}
+
+export async function GET(request: NextRequest, props: { params: Promise<{ id: string }> }) {
   const params = await props.params;
   const supabase = await getSupabaseServerClient();
   const {
@@ -36,6 +41,9 @@ export async function GET(_request: NextRequest, props: { params: Promise<{ id: 
   }
   if (!user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  if (rejectsPracticeAccount(request, user.id)) {
+    return NextResponse.json({ error: "Practice account changed" }, { status: 409 });
   }
 
   if (!supabaseAdmin) {
@@ -111,6 +119,9 @@ export async function PATCH(request: NextRequest, props: { params: Promise<{ id:
 
   if (!user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  if (rejectsPracticeAccount(request, user.id)) {
+    return NextResponse.json({ error: "Practice account changed" }, { status: 409 });
   }
 
   if (!supabaseAdmin) {

@@ -9,6 +9,7 @@ import {
   practiceAttemptDetailQueryKey,
 } from "@/features/progress/hooks/use-practice-attempt-detail";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import { clearPracticeCompletion } from "@/features/practice/lib/session-storage";
 
 export function useSettlePracticeSession() {
   const { user, isLoading } = useAuth();
@@ -25,6 +26,7 @@ export function useSettlePracticeSession() {
       .catch(() => null);
     if (session?.user.id !== accountId || currentAccount.current !== accountId) return false;
 
+    clearPracticeCompletion(accountId, sessionId);
     retirePracticeAttempt(sessionId);
 
     const detailKey = practiceAttemptDetailQueryKey(sessionId);

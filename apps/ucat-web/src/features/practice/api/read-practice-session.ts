@@ -13,14 +13,15 @@ type PracticeSessionDetail = {
   stemsSnapshot?: QuestionStemWithQuestions[] | null;
 };
 
-export async function readPracticeSession(sessionId: string): Promise<PracticeSessionDetail> {
+export async function readPracticeSession(sessionId: string, accountId: string): Promise<PracticeSessionDetail> {
   const response = await fetch(`/api/ucat/practice-sessions/${sessionId}`, {
     cache: "no-store",
+    headers: { "x-ucat-practice-account": accountId },
     signal: AbortSignal.timeout(READ_TIMEOUT_MS),
   });
   if (response.status === 404) {
     const body = (await response.json().catch(() => null)) as { code?: string } | null;
-    if (body?.code === PRACTICE_SESSION_NOT_FOUND_CODE) throw new PracticeSessionEndedError();
+    if (body?.code === PRACTICE_SESSION_NOT_FOUND_CODE) throw new PracticeSessionEndedError("missing");
   }
   await assertPracticeSessionActive(response);
   if (!response.ok) throw new Error("Could not load practice session");

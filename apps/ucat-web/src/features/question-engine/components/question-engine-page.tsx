@@ -31,7 +31,12 @@ import {
   type OnNeedMoreStems,
 } from "@/features/question-engine/hooks/use-question-engine-state";
 import { useSettlePracticeSession } from "@/features/practice/hooks/use-settle-practice-session";
-import { clearPracticeSession, getPracticeSession } from "@/features/practice/lib/session-storage";
+import {
+  clearPracticeSession,
+  getPracticeSession,
+  rememberPracticeCompletion,
+  type PracticeCompletionSnapshot,
+} from "@/features/practice/lib/session-storage";
 import {
   PRACTICE_SESSION_ENDED_MESSAGE,
   PracticeSessionEndedError,
@@ -391,6 +396,7 @@ export function QuestionEnginePage({
   standaloneQuestions,
   practice = false,
   practiceSessionId,
+  practiceAccountId,
   reviewTiming = "afterEachStem",
   onPracticeStatsChange,
   confirmPracticeTransitions = true,
@@ -434,6 +440,7 @@ export function QuestionEnginePage({
   practice?: boolean;
   /** When provided (practice mode): links question attempts to this session for persistence. */
   practiceSessionId?: string | null;
+  practiceAccountId?: string;
   /** Practice sessions only: reveal feedback per stem or after the session boundary. */
   reviewTiming?: PracticeReviewTiming;
   /** Practice session wrapper callback for rendering live stats outside the engine. */
@@ -951,7 +958,7 @@ export function QuestionEnginePage({
       ),
     }));
   }, [finalPracticeAnswers]);
-  const practiceSubmissionAnswers = useRef<ReturnType<typeof getFinalPracticeAnswers> | null>(null);
+  const practiceSubmissionAnswers = useRef<PracticeCompletionSnapshot["answers"] | null>(null);
   const isLocallyCompletingPractice = useCallback(
     () => practiceFinishStatusRef.current !== "idle",
     [],
@@ -1170,11 +1177,16 @@ export function QuestionEnginePage({
     );
 
     if (practiceSessionId) {
-      practiceSubmissionAnswers.current ??= getFinalPracticeAnswers();
+      if (!practiceAccountId) return false;
+      const snapshot = rememberPracticeCompletion(practiceAccountId, practiceSessionId, {
+        answers: practiceSubmissionAnswers.current ?? getFinalPracticeAnswers(),
+      });
+      practiceSubmissionAnswers.current = snapshot.answers;
       await flushQuestionTiming();
       const response = await completePracticeSession.mutateAsync({
+        accountId: practiceAccountId,
         sessionId: practiceSessionId,
-        answers: practiceSubmissionAnswers.current,
+        answers: snapshot.answers,
       });
       if (!(await settlePracticeSession(practiceSessionId, "completed"))) return false;
       if (response.earnedDiscount && (response.discountCents ?? 0) > 0) {
@@ -1226,6 +1238,7 @@ export function QuestionEnginePage({
     disableQuestionAttemptLogging,
     onLearnProgress,
     practiceSessionId,
+    practiceAccountId,
     onPracticeSessionCompleted,
     completePracticeSession,
     setState,
