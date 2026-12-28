@@ -1,10 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import type { Json } from "@altitutor/shared";
 import { captureApiError } from "@/lib/sentry/capture-api-error";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import {
-  DEFAULT_UCAT_INTERFACE_PREFERENCES,
   parseUcatInterfacePreferences,
   parseUcatInterfacePreferencesPatch,
 } from "@/features/interface-preferences/model/types";
@@ -71,42 +69,17 @@ export async function PATCH(request: NextRequest) {
     );
   }
 
-  const { data: existing, error: readError } = await supabaseAdmin
-    .from("user_interface_preferences")
-    .select("preferences")
-    .eq("auth_user_id", user.id)
-    .eq("app_key", APP_KEY)
-    .maybeSingle();
-  if (readError) {
-    captureApiError(readError, "/api/ucat/interface-preferences");
+  const { data, error } = await supabaseAdmin.rpc(
+    "merge_ucat_interface_preferences",
+    { p_auth_user_id: user.id, p_patch: patch },
+  );
+  if (error) {
+    captureApiError(error, "/api/ucat/interface-preferences");
     return NextResponse.json(
       { error: "Failed to save interface preferences" },
       { status: 500 },
     );
   }
 
-  const preferences = {
-    ...DEFAULT_UCAT_INTERFACE_PREFERENCES,
-    ...parseUcatInterfacePreferences(existing?.preferences),
-    ...patch,
-  };
-  const { error: writeError } = await supabaseAdmin
-    .from("user_interface_preferences")
-    .upsert(
-      {
-        auth_user_id: user.id,
-        app_key: APP_KEY,
-        preferences: preferences as unknown as Json,
-      },
-      { onConflict: "auth_user_id,app_key" },
-    );
-  if (writeError) {
-    captureApiError(writeError, "/api/ucat/interface-preferences");
-    return NextResponse.json(
-      { error: "Failed to save interface preferences" },
-      { status: 500 },
-    );
-  }
-
-  return NextResponse.json({ preferences });
+  return NextResponse.json({ preferences: parseUcatInterfacePreferences(data) });
 }

@@ -1,6 +1,12 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo } from "react";
+import {
+  useMutation,
+  useMutationState,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useToast } from "@altitutor/ui";
 import { captureException } from "@sentry/nextjs";
 import {
@@ -9,12 +15,13 @@ import {
 } from "@/features/interface-preferences/api/interface-preferences-api";
 import {
   DEFAULT_UCAT_INTERFACE_PREFERENCES,
-  type UcatInterfacePreferences,
+  parseUcatInterfacePreferencesPatch,
 } from "@/features/interface-preferences/model/types";
 
 export const UCAT_INTERFACE_PREFERENCES_QUERY_KEY = [
   "ucat-interface-preferences",
 ] as const;
+const SAVE_PREFERENCES_KEY = ["ucat-interface-preferences", "save"] as const;
 
 export function useUcatInterfacePreferences() {
   const queryClient = useQueryClient();
@@ -25,27 +32,11 @@ export function useUcatInterfacePreferences() {
     staleTime: 5 * 60 * 1000,
   });
   const mutation = useMutation({
+    mutationKey: SAVE_PREFERENCES_KEY,
+    // All controls share one ordered writer per QueryClient.
+    scope: { id: "ucat-interface-preferences" },
     mutationFn: patchUcatInterfacePreferences,
-    onMutate: async (patch: Partial<UcatInterfacePreferences>) => {
-      await queryClient.cancelQueries({
-        queryKey: UCAT_INTERFACE_PREFERENCES_QUERY_KEY,
-      });
-      const previous = queryClient.getQueryData<UcatInterfacePreferences>(
-        UCAT_INTERFACE_PREFERENCES_QUERY_KEY,
-      );
-      queryClient.setQueryData<UcatInterfacePreferences>(
-        UCAT_INTERFACE_PREFERENCES_QUERY_KEY,
-        { ...(previous ?? DEFAULT_UCAT_INTERFACE_PREFERENCES), ...patch },
-      );
-      return { previous };
-    },
-    onError: (error, _patch, context) => {
-      if (context?.previous) {
-        queryClient.setQueryData(
-          UCAT_INTERFACE_PREFERENCES_QUERY_KEY,
-          context.previous,
-        );
-      }
+    onError: (error) => {
       toast({
         title: "Setting not saved",
         description: "Change the setting again to retry.",
@@ -53,17 +44,31 @@ export function useUcatInterfacePreferences() {
       });
       captureException(error);
     },
-    onSuccess: (preferences) => {
+    onSuccess: async (preferences) => {
+      await queryClient.cancelQueries({
+        queryKey: UCAT_INTERFACE_PREFERENCES_QUERY_KEY,
+        exact: true,
+      });
       queryClient.setQueryData(
         UCAT_INTERFACE_PREFERENCES_QUERY_KEY,
         preferences,
       );
     },
   });
+  // Apply pending edits in enqueue order without changing the confirmed cache.
+  const pendingPatches = useMutationState({
+    filters: { mutationKey: SAVE_PREFERENCES_KEY, exact: true, status: "pending" },
+    select: ({ state }) => parseUcatInterfacePreferencesPatch(state.variables),
+  });
+  const confirmedPreferences = query.data ?? DEFAULT_UCAT_INTERFACE_PREFERENCES;
+  const preferences = useMemo(
+    () => Object.assign({}, confirmedPreferences, ...pendingPatches),
+    [confirmedPreferences, pendingPatches],
+  );
 
   return {
     ...query,
-    preferences: query.data ?? DEFAULT_UCAT_INTERFACE_PREFERENCES,
+    preferences,
     updatePreferences: mutation.mutate,
     isSaving: mutation.isPending,
   };
