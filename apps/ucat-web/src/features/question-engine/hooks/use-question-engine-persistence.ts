@@ -12,6 +12,11 @@ import type {
 } from "@/features/question-engine/model/types";
 import { useQuotaLimitDialog } from "@/features/ucat-access/context/upsell-dialog-context";
 import { finalizeExamAttempt } from "@/features/exam-attempts/api/exam-attempts-api";
+import { readPracticeSession } from "@/features/practice/api/read-practice-session";
+import {
+  assertPracticeSessionActive,
+  PracticeSessionEndedError,
+} from "@/lib/ucat/practice-sessions/practice-session-ended";
 import { SECTION_NAME_TO_NUMBER } from "@/features/sets/lib/section-labels";
 import {
   QuotaExceededError,
@@ -324,18 +329,21 @@ export function useQuestionEnginePersistence({
             ),
           }),
         });
+        await assertPracticeSessionActive(response);
         if (response.ok) {
           const payload: PracticeSessionResponse = await response.json();
           if (payload?.success === true) return payload;
         }
         throw new Error("Failed to complete practice session");
       } catch (error) {
+        if (error instanceof PracticeSessionEndedError) throw error;
         // The write can commit before the response is lost. Read back the
         // same session before offering an idempotent retry.
-        const readback = await fetch(path, { cache: "no-store" }).catch(() => null);
-        const session: { id?: string; completedAt?: string | null } | null =
-          readback?.ok ? await readback.json().catch(() => null) : null;
-        if (session?.id === input.sessionId && session.completedAt) {
+        const session = await readPracticeSession(input.sessionId).catch((readError: unknown) => {
+          if (readError instanceof PracticeSessionEndedError) throw readError;
+          return null;
+        });
+        if (session?.completedAt) {
           captureException(error);
           return { success: true };
         }

@@ -28,7 +28,7 @@ export type PracticeSessionFilterMeta = {
   examTimePerQuestionSeconds?: number | null;
 };
 
-export type PracticeSessionData =
+export type PracticeSessionData = (
   | {
       mode: "set";
       sessionId: string;
@@ -50,7 +50,8 @@ export type PracticeSessionData =
       startedAtMs?: number;
       reviewTiming?: PracticeReviewTiming;
       studyPlan?: StudyPlanPracticeLink;
-    };
+    }
+) & { completionPending?: boolean };
 
 export function getPracticeSession(): PracticeSessionData | null {
   if (typeof window === "undefined") return null;
@@ -85,6 +86,13 @@ export function setPracticeSession(data: PracticeSessionData): void {
     sessionStorage.setItem(PRACTICE_SESSION_KEY, JSON.stringify(data));
   } catch {
     // Ignore quota or other storage errors
+  }
+}
+
+export function markPracticeCompletionPending(sessionId: string): void {
+  const session = getPracticeSession();
+  if (session?.sessionId === sessionId && !session.completionPending) {
+    setPracticeSession({ ...session, completionPending: true });
   }
 }
 

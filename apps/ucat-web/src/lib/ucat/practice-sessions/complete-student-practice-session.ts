@@ -1,3 +1,4 @@
+import { PracticeSessionEndedError } from "@/lib/ucat/practice-sessions/practice-session-ended";
 import type { Json } from "@altitutor/shared";
 import { computeRawScore, type ScoringQuestion } from "@altitutor/ucat-marking";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -119,7 +120,7 @@ export async function completeStudentPracticeSession(
     };
   }
   if (session.discarded_at || session.expired_at) {
-    throw new Error("Attempt is no longer active");
+    throw new PracticeSessionEndedError();
   }
 
   const questions = parsePracticeQuestions(session.stems_snapshot);
@@ -202,7 +203,7 @@ export async function completeStudentPracticeSession(
         questionCount: Number(terminal.question_count ?? 0),
       };
     }
-    throw new Error("Attempt is no longer active");
+    throw new PracticeSessionEndedError();
   }
 
   return {

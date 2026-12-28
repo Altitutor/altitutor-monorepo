@@ -7,8 +7,20 @@ import type { FinalQuestionAttemptInput } from "@/lib/ucat/set-attempts/complete
 import { completeStudentPracticeSession } from "@/lib/ucat/practice-sessions/complete-student-practice-session";
 import { captureUcatLearningActivityCompletedInBackground } from "@/lib/analytics/posthog-server";
 import { ServerTiming } from "@/lib/performance/server-timing";
+import {
+  PRACTICE_SESSION_ENDED_CODE,
+  PRACTICE_SESSION_ENDED_MESSAGE,
+  PracticeSessionEndedError,
+} from "@/lib/ucat/practice-sessions/practice-session-ended";
 import { waitUntil } from "@vercel/functions";
 import { processPendingPreparationRefreshes } from "@/features/preparation/server/preparation-refresh-worker";
+
+function endedSessionResponse() {
+  return NextResponse.json(
+    { code: PRACTICE_SESSION_ENDED_CODE, error: PRACTICE_SESSION_ENDED_MESSAGE },
+    { status: 410 },
+  );
+}
 
 export async function GET(_request: NextRequest, props: { params: Promise<{ id: string }> }) {
   const params = await props.params;
@@ -62,12 +74,14 @@ export async function GET(_request: NextRequest, props: { params: Promise<{ id: 
     captureApiError(error, "/api/ucat/practice-sessions/[id]");
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
-  if (!session || session.discarded_at || session.expired_at) {
+  if (!session) {
     return NextResponse.json(
       { error: "Practice session not found" },
       { status: 404 },
     );
   }
+
+  if (session.discarded_at || session.expired_at) return endedSessionResponse();
 
   return NextResponse.json({
     id: session.id,
@@ -197,6 +211,7 @@ export async function PATCH(request: NextRequest, props: { params: Promise<{ id:
       }),
     );
   } catch (error) {
+    if (error instanceof PracticeSessionEndedError) return endedSessionResponse();
     captureApiError(error, "/api/ucat/practice-sessions/[id]");
     return NextResponse.json(
       {

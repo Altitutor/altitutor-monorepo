@@ -10,3 +10,11 @@ export class PracticeSessionEndedError extends Error {
     this.name = "PracticeSessionEndedError";
   }
 }
+
+export async function assertPracticeSessionActive(response: Response): Promise<void> {
+  if (response.status !== 410) return;
+  const body = (await response.json().catch(() => null)) as { code?: string } | null;
+  if (body?.code === PRACTICE_SESSION_ENDED_CODE) {
+    throw new PracticeSessionEndedError();
+  }
+}

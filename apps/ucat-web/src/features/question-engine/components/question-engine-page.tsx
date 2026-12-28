@@ -30,12 +30,21 @@ import {
   useQuestionEngineState,
   type OnNeedMoreStems,
 } from "@/features/question-engine/hooks/use-question-engine-state";
+import {
+  clearPracticeSession,
+  markPracticeCompletionPending,
+} from "@/features/practice/lib/session-storage";
+import {
+  PRACTICE_SESSION_ENDED_MESSAGE,
+  PracticeSessionEndedError,
+} from "@/lib/ucat/practice-sessions/practice-session-ended";
 import { useUcatLag } from "@/features/question-engine/context/ucat-lag-context";
 import { useExamAttemptExitSync } from "@/features/exam-attempts/context/exam-attempt-exit-sync-context";
 import { useStudyPlanCompanion } from "@/features/study-plan/context/study-plan-companion-context";
 import { useUcatCalculator } from "@/features/question-engine/hooks/use-ucat-calculator";
 import {
   ConfirmFinishPracticeDialog,
+  EndedPracticeDialog,
   ConfirmNextStemDialog,
   ConfirmSubmitDialog,
 } from "@/features/question-engine/components/confirm-practice-transition-dialog";
@@ -740,11 +749,12 @@ export function QuestionEnginePage({
   const [showConfirmFinishPracticeDialog, setShowConfirmFinishPracticeDialog] =
     useState(false);
   const [practiceFinishStatus, setPracticeFinishStatus] = useState<
-    "idle" | "pending" | "failed" | "complete"
+    "idle" | "pending" | "failed" | "complete" | "ended"
   >("idle");
   const practiceFinishStatusRef = useRef(practiceFinishStatus);
   const isFinishingPractice = practiceFinishStatus === "pending";
   const finishPracticeFailed = practiceFinishStatus === "failed";
+  const finishPracticeEnded = practiceFinishStatus === "ended";
   const [showSubmitSetDialog, setShowSubmitSetDialog] = useState(false);
   const [isFinalizingExam, setIsFinalizingExam] = useState(false);
   const [isSavingPracticeUnit, setIsSavingPracticeUnit] = useState(false);
@@ -1166,6 +1176,7 @@ export function QuestionEnginePage({
     if (practiceSessionId) {
       practiceSubmissionAnswers.current ??= getFinalPracticeAnswers();
       await flushQuestionTiming();
+      markPracticeCompletionPending(practiceSessionId);
       const response = await completePracticeSession.mutateAsync({
         sessionId: practiceSessionId,
         answers: practiceSubmissionAnswers.current,
@@ -1239,7 +1250,7 @@ export function QuestionEnginePage({
 
   const confirmFinishPractice = useCallback(async (withLag = false) => {
     const current = practiceFinishStatusRef.current;
-    if (!practice || !exam || current === "pending" || current === "complete") return;
+    if (!practice || !exam || (current !== "idle" && current !== "failed")) return;
 
     // Claim completion before scheduling Lag mode or yielding to a write.
     practiceFinishStatusRef.current = "pending";
@@ -1251,6 +1262,12 @@ export function QuestionEnginePage({
       setPracticeFinishStatus("complete");
       setShowConfirmFinishPracticeDialog(false);
     } catch (error) {
+      if (error instanceof PracticeSessionEndedError) {
+        practiceFinishStatusRef.current = "ended";
+        setPracticeFinishStatus("ended");
+        setShowConfirmFinishPracticeDialog(false);
+        return;
+      }
       practiceFinishStatusRef.current = "failed";
       setPracticeFinishStatus("failed");
       captureException(error);
@@ -1988,7 +2005,7 @@ export function QuestionEnginePage({
         case "toggleFlagForReview":
           if (!allowTutorialControl("flag")) break;
           void runWithLag(() => {
-            toggleFlagCurrent();
+            if (practiceFinishStatusRef.current === "idle") toggleFlagCurrent();
           });
           break;
         case "previousQuestion":
@@ -2487,7 +2504,8 @@ export function QuestionEnginePage({
     showSubmitSetDialog ||
     isFinalizingExam ||
     isFinishingPractice ||
-    finishPracticeFailed;
+    finishPracticeFailed ||
+    finishPracticeEnded;
 
   const navigatorButton = canOpenNavigator ? (
     <UcatExamActionButton
@@ -2759,6 +2777,20 @@ export function QuestionEnginePage({
           </div>
         ) : null}
 
+        {finishPracticeEnded ? (
+          <div className="absolute inset-0 z-30 grid place-items-center bg-black/20 p-6">
+            <EndedPracticeDialog
+              message={PRACTICE_SESSION_ENDED_MESSAGE}
+              onExit={() => {
+                skipBeforeUnloadRef.current = true;
+                clearPracticeSession();
+                clearActiveExamAttempt();
+                router.replace("/practice");
+              }}
+            />
+          </div>
+        ) : null}
+
         {state.showTimeExpiredDialog && practiceFinishStatus === "idle" ? (
           <div className="absolute inset-0 z-[35] grid place-items-center bg-black/20 p-6">
             <TimeExpiredDialog
@@ -2899,7 +2931,7 @@ export function QuestionEnginePage({
           sectionTitle={
             isLoadingMorePhase
               ? `${exam.title} – Loading…`
-              : isPracticeCompletePhase
+              : isPracticeCompletePhase && showPracticeResult
                 ? `${exam.title} – Complete`
                 : isResultsPhase
                   ? `${exam.title} – Results`
@@ -2987,7 +3019,7 @@ export function QuestionEnginePage({
                 onClick={() => {
                   if (!allowTutorialControl("flag")) return;
                   void runWithLag(() => {
-                    toggleFlagCurrent();
+                    if (practiceFinishStatusRef.current === "idle") toggleFlagCurrent();
                   });
                 }}
               >
@@ -3386,7 +3418,9 @@ export function QuestionEnginePage({
               incompleteCount={incompleteCount}
               rows={reviewListRows}
               flaggedIds={state.flaggedIds}
-              onToggleFlag={toggleFlagById}
+              onToggleFlag={(questionId) => {
+                if (practiceFinishStatusRef.current === "idle") toggleFlagById(questionId);
+              }}
               onSelectQuestion={goToReviewQuestionByGlobalIndex}
             />
           ) : currentQuestion ? (

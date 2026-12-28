@@ -10,6 +10,8 @@ import type { QuestionStemWithQuestions } from "@/features/question-engine/model
 import { useExamExperience } from "@/features/exam-experience/context/exam-experience-context";
 import { SidebarExpandablePanel } from "@/features/layout/components/sidebar-expandable-panel";
 import type { PracticeSessionStartInput } from "@/features/practice/api/create-practice-session";
+import { readPracticeSession } from "@/features/practice/api/read-practice-session";
+import { PracticeSessionEndedError } from "@/lib/ucat/practice-sessions/practice-session-ended";
 import { PracticeReducedStartDialog } from "@/features/practice/components/practice-reduced-start-dialog";
 import {
   fetchDeliveredPracticeStem,
@@ -290,8 +292,11 @@ export function PracticeSessionPage() {
   const [liveStats, setLiveStats] = useState<PracticeEngineLiveStats | null>(
     null,
   );
+  const [completionCheckFailed, setCompletionCheckFailed] = useState(false);
+  const [completionCheckAttempt, setCompletionCheckAttempt] = useState(0);
   const openFinishPracticeDialogRef = useRef<(() => void) | null>(null);
   const completionNavigationRef = useRef(false);
+  const openedCachedSessionRef = useRef<string | null>(null);
   const pendingGateHandledRef = useRef(false);
   const [conflictActive, setConflictActive] =
     useState<ActiveExamAttempt | null>(null);
@@ -379,47 +384,42 @@ export function PracticeSessionPage() {
     const isObsolete = () => cancelled || completionNavigationRef.current;
     const localSession = getPracticeSession();
     if (localSession) {
-      if (localSession.mode !== "unlimited") {
-        setSession(localSession);
-        return () => {
-          cancelled = true;
-        };
-      }
-      // Session storage is only a launch cache. Reconcile it with the
-      // server-owned delivery snapshot for unlimited sessions before mounting
-      // the engine, where concurrent next-stem requests can otherwise leave a
-      // racing tab with a question the session did not commit.
-      void fetch(`/api/ucat/practice-sessions/${localSession.sessionId}`)
-        .then(async (response) => {
-          if (!response.ok) return localSession;
-          const detail = (await response.json()) as {
-            stemsSnapshot?: QuestionStemWithQuestions[];
-            completedAt?: string | null;
-          };
+      // The mounted engine owns later writes and terminal transitions.
+      const isLaunchReadObsolete = () =>
+        isObsolete() || openedCachedSessionRef.current === localSession.sessionId;
+      if (isLaunchReadObsolete()) return;
+      // The launch cache can outlive completion in every practice mode.
+      void readPracticeSession(localSession.sessionId)
+        .then((detail) => {
+          if (isLaunchReadObsolete()) return;
           if (detail.completedAt) {
-            if (!isObsolete()) {
-              handlePracticeSessionCompleted(`/progress/practice-sessions/${localSession.sessionId}`);
-            }
-            return null;
+            handlePracticeSessionCompleted(`/progress/practice-sessions/${localSession.sessionId}`);
+            return;
           }
-          const reconciled = {
-            ...localSession,
-            stems: detail.stemsSnapshot ?? [],
-          } as PracticeSessionData;
-          if (isObsolete()) return null;
-          setPracticeSession(reconciled);
-          return reconciled;
+          openedCachedSessionRef.current = localSession.sessionId;
+          setCompletionCheckFailed(false);
+          // Only unlimited delivery can add stems from another browser.
+          const resumed = { ...localSession, completionPending: false };
+          if (resumed.mode === "unlimited") resumed.stems = detail.stemsSnapshot ?? [];
+          if (resumed.mode === "unlimited" || localSession.completionPending) {
+            setPracticeSession(resumed);
+          }
+          setSession(resumed);
         })
-        .catch(() => localSession)
-        .then((reconciled) => {
-          if (isObsolete()) return;
-          if (!reconciled) {
+        .catch((error: unknown) => {
+          if (isLaunchReadObsolete()) return;
+          if (error instanceof PracticeSessionEndedError) {
             clearPracticeSession();
             setSession(null);
             router.replace("/practice");
             return;
           }
-          setSession(reconciled);
+          if (localSession.completionPending) {
+            setCompletionCheckFailed(true);
+            return;
+          }
+          openedCachedSessionRef.current = localSession.sessionId;
+          setSession(localSession);
         });
       return () => {
         cancelled = true;
@@ -590,6 +590,7 @@ export function PracticeSessionPage() {
   }, [
     activeAttemptLoading,
     activeExamAttempt,
+    completionCheckAttempt,
     createFromPending,
     handlePracticeSessionCompleted,
     openQuotaLimit,
@@ -653,6 +654,7 @@ export function PracticeSessionPage() {
     session === "loading" || !session ? null : session.sessionId;
   useEffect(() => {
     if (!activeSessionId) return;
+    openedCachedSessionRef.current = activeSessionId;
     return () => clearLivePractice(activeSessionId);
   }, [activeSessionId, clearLivePractice]);
 
@@ -717,6 +719,20 @@ export function PracticeSessionPage() {
     setPractice,
     setTitle,
   ]);
+
+  if (session === "loading" && completionCheckFailed) {
+    return (
+      <div className="space-y-4 p-6">
+        <p role="alert">Couldn't check whether practice finished.</p>
+        <Button onClick={() => {
+          setCompletionCheckFailed(false);
+          setCompletionCheckAttempt((attempt) => attempt + 1);
+        }}>
+          Retry
+        </Button>
+      </div>
+    );
+  }
 
   if (session === "loading" || conflictActive != null || reducedStart != null) {
     return (

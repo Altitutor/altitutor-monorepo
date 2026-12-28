@@ -126,3 +126,24 @@ export function ConfirmFinishPracticeDialog({
     />
   );
 }
+
+export function EndedPracticeDialog({
+  message,
+  onExit,
+}: {
+  message: string;
+  onExit: () => void;
+}) {
+  return (
+    <QuestionEngineDialog
+      title="Practice session ended"
+      message={<p role="alert">{message}</p>}
+      actions={
+        <UcatExamActionButton borders="all" onClick={onExit}>
+          Back to practice
+        </UcatExamActionButton>
+      }
+      className="max-w-lg"
+    />
+  );
+}

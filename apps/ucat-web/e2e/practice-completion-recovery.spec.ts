@@ -6,10 +6,13 @@ import { PRACTICE_SESSION_KEY } from "../src/features/practice/lib/session-stora
 const syncPath = "/api/ucat/exam-attempts/sync";
 const preferencesPath = "/api/ucat/interface-preferences";
 
-async function startPractice(page: Page, options: { lag?: boolean; atEnd?: boolean; timed?: boolean } = {}) {
+async function startPractice(page: Page, options: { lag?: boolean; atEnd?: boolean; timed?: boolean; fixed?: boolean } = {}) {
   const sectionResponse = page.waitForResponse((response) =>
     new URL(response.url()).pathname === "/rest/v1/vstudent_ucat_sections");
+  const prefsRequest = page.waitForRequest((request) =>
+    request.method() === "GET" && new URL(request.url()).pathname === preferencesPath);
   await signInSeededStudent(page, "/practice");
+  const actor = (await prefsRequest).headers()["x-ucat-preferences-account"];
   const sections: { id: string; section_number: number }[] = await (await sectionResponse).json();
   const verbal = sections.find(({ section_number }) => section_number === 1);
   expect(verbal).toBeDefined();
@@ -22,7 +25,8 @@ async function startPractice(page: Page, options: { lag?: boolean; atEnd?: boole
     });
     expect(discarded.ok()).toBe(true);
   }
-  const prefs = await page.request.patch(preferencesPath, { data: { preferences: {
+  const prefs = await page.request.patch(preferencesPath, { headers: actor
+    ? { "x-ucat-preferences-account": actor } : undefined, data: { preferences: {
     examToolbarLayout: "compact_top", examToolbarVisible: true,
     lagModeEnabled: options.lag ?? false, nextQuestionPopupEnabled: false,
   } } });
@@ -35,14 +39,14 @@ async function startPractice(page: Page, options: { lag?: boolean; atEnd?: boole
   };
   const session = await page.request.post("/api/ucat/practice-sessions", { data: {
     sectionKey: filters.section, ucatSectionId: verbal?.id,
-    filtersSnapshot: { ...filters, reviewTiming }, unlimited: !options.timed,
+    filtersSnapshot: { ...filters, reviewTiming }, unlimited: !options.timed && !options.fixed,
   } });
   expect(session.ok()).toBe(true);
   const { id, stems } = await session.json();
   // Seed the same browser launch cache that the Practice wizard writes.
   await page.evaluate(({ key, value }) => sessionStorage.setItem(key, JSON.stringify(value)), {
     key: PRACTICE_SESSION_KEY,
-    value: { mode: options.timed ? "set" : "unlimited", sessionId: id, stems, filters,
+    value: { mode: options.timed || options.fixed ? "set" : "unlimited", sessionId: id, stems, filters,
       timePerQuestionSeconds: filters.timePerQuestionSeconds, reviewTiming },
   });
   await page.goto("/exam");
@@ -154,10 +158,14 @@ for (const source of ["exhaustion", "timed", "quota"] as const) {
     }
     const session = await startPractice(page, { atEnd: source !== "quota", timed: source === "timed" });
     let writes = 0;
+    const respond = deferred();
     await page.route(`**${session.path}`, async (route) => {
       if (route.request().method() !== "PATCH") return route.continue();
       writes += 1;
-      if (writes === 1) return route.fulfill({ status: 500, json: { error: "synthetic pre-write failure" } });
+      if (writes === 1) {
+        await respond.promise;
+        return route.fulfill({ status: 500, json: { error: "synthetic pre-write failure" } });
+      }
       await route.continue();
     });
     const errors: string[] = [];
@@ -191,8 +199,22 @@ for (const source of ["exhaustion", "timed", "quota"] as const) {
       }
     }
 
+    if (source === "exhaustion") {
+      await expect.poll(() => writes).toBe(1);
+      const prematureTitle = page.getByText(/ – Complete$/);
+      try {
+        await expect(page.getByRole("status").filter({ hasText: "Finishing practice..." })).toBeVisible();
+        await expect(prematureTitle).toHaveCount(0, { timeout: 2_000 });
+        await expect(page.getByText("Practice complete.", { exact: true })).toHaveCount(0);
+      } finally {
+        respond.release();
+      }
+    } else {
+      respond.release();
+    }
     await expect(page.getByRole("alert").filter({ hasText: "Couldn't confirm practice completion." })).toBeVisible({ timeout: 4_000 });
     await expect(page.getByText("Practice complete.", { exact: true })).toHaveCount(0);
+    await expect(page.getByText(/ – Complete$/)).toHaveCount(0);
     expect(writes).toBe(1);
     const open = await page.request.get(session.path);
     expect((await open.json()).completedAt).toBeNull();
@@ -202,3 +224,131 @@ for (const source of ["exhaustion", "timed", "quota"] as const) {
     expect(errors).not.toContain("Failed to complete practice session");
   });
 }
+
+async function finishPractice(page: Page) {
+  await page.getByRole("button", { name: "Finish practice", exact: true }).click();
+  await page.getByRole("button", { name: "Yes", exact: true }).click();
+}
+
+for (const timed of [false, true]) {
+  test(`a committed ${timed ? "timed" : "fixed"} practice opens Progress after a lost confirmation and reload`, async ({ page }) => {
+    const session = await startPractice(page, { fixed: true, timed, atEnd: true });
+    let confirmedOnServer = false;
+    let allowReadback = false;
+    await page.route(`**${session.path}`, async (route) => {
+      if (route.request().method() === "GET") {
+        if (allowReadback) return route.continue();
+        return route.fulfill({ status: 503, json: { error: "Synthetic unreadable outcome" } });
+      }
+      const committed = await route.fetch();
+      expect(committed.ok()).toBe(true);
+      confirmedOnServer = true;
+      await route.abort("connectionreset");
+    });
+
+    if (timed) {
+      await page.clock.install();
+      await page.clock.fastForward(20 * 60_000);
+      await page.getByRole("button", { name: "Review answers", exact: true }).click();
+    } else {
+      const finish = page.getByRole("button", { name: "Finish", exact: true });
+      const next = page.getByRole("button", { name: "Next", exact: true });
+      for (let index = 0; index < 8; index += 1) {
+        await expect(finish.or(next).first()).toBeVisible();
+        if (await finish.isVisible()) break;
+        await next.click();
+      }
+      await finish.click();
+      await page.getByRole("button", { name: "Yes", exact: true }).click();
+    }
+    await expect(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+    expect(confirmedOnServer).toBe(true);
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.reload();
+    const retryReadback = page.getByRole("button", { name: "Retry", exact: true });
+    await expect(page.getByRole("alert").filter({ hasText: "Couldn't check whether practice finished." })).toBeVisible();
+    await expect(page.locator("[data-question-option-id]")).toHaveCount(0);
+    await expect(retryReadback).toBeEnabled();
+    allowReadback = true;
+    await retryReadback.click();
+    await waitForResult(page, session);
+  });
+}
+
+test("a hung completion readback offers bounded Retry and retains the answer", async ({ page }) => {
+  const session = await startPractice(page);
+  const hung = deferred();
+  let writes = 0;
+  let reads = 0;
+  await page.route(`**${session.path}`, async (route) => {
+    if (route.request().method() === "PATCH" && ++writes === 1) {
+      return route.fulfill({ status: 500, json: { error: "Synthetic pre-write failure" } });
+    }
+    if (route.request().method() === "GET" && writes === 1) {
+      reads += 1;
+      await hung.promise;
+      return route.abort().catch(() => {});
+    }
+    await route.continue();
+  });
+
+  try {
+    await finishPractice(page);
+    await expect.poll(() => reads).toBeGreaterThan(0);
+    const retry = page.getByRole("button", { name: "Retry", exact: true });
+    await expect(retry).toBeEnabled({ timeout: 5_000 });
+    await retry.click();
+    await waitForResult(page, session);
+    expect(writes).toBe(2);
+  } finally {
+    hung.release();
+  }
+});
+
+test("an externally discarded practice gives a terminal outcome without Retry", async ({ page }) => {
+  const session = await startPractice(page);
+  await page.route(`**${session.path}`, async (route) => {
+    if (route.request().method() !== "PATCH") return route.continue();
+    const discarded = await page.request.post("/api/ucat/exam-attempts/discard", {
+      data: { kind: "practice", attemptId: session.id },
+    });
+    expect(discarded.ok()).toBe(true);
+    await route.continue();
+  });
+
+  await finishPractice(page);
+  await expect(page.getByRole("alert").filter({ hasText: "This practice session has ended" })).toBeVisible({ timeout: 5_000 });
+  await expect(page.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
+  await expect(page.getByText(/ – Complete$/)).toHaveCount(0);
+  await page.getByRole("button", { name: "Back to practice", exact: true }).click();
+  await expect(page).toHaveURL(/\/practice$/);
+});
+
+test("Lag mode does not apply an Alt+F queued before the Finish snapshot locks", async ({ page }) => {
+  const session = await startPractice(page, { lag: true });
+  const answer = page.locator('[data-tour="question-engine-flag"] span.rounded-sm');
+  await expect(answer).toHaveCount(0);
+  const respond = deferred();
+  let submitted: { isFlagged?: boolean }[] | undefined;
+
+  await page.route(`**${session.path}`, async (route) => {
+    if (route.request().method() !== "PATCH") return route.continue();
+    submitted = route.request().postDataJSON().answers;
+    await respond.promise;
+    await route.continue().catch(() => {});
+  });
+
+  try {
+    await page.clock.install();
+    await page.keyboard.press("Alt+f");
+    await page.getByRole("button", { name: "Finish practice", exact: true }).click();
+    await page.keyboard.press("Alt+y");
+    await page.clock.runFor(1_000);
+    await expect.poll(() => submitted?.[0]?.isFlagged).toBe(false);
+    await expect(answer).toHaveCount(0, { timeout: 2_000 });
+    respond.release();
+    await waitForResult(page, session);
+  } finally {
+    respond.release();
+  }
+});
