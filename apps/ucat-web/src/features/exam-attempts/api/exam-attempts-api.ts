@@ -125,15 +125,16 @@ export async function finalizeExamAttempt(input: {
 export async function discardExamAttempt(input: {
   kind: ExamAttemptKind;
   attemptId: string;
-}): Promise<void> {
+}): Promise<{ practiceAccountId?: string }> {
   const response = await fetch("/api/ucat/exam-attempts/discard", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
   });
   if (!response.ok) throw new Error("Failed to discard exam attempt");
-  const result = (await response.json()) as { discarded?: boolean };
+  const result = (await response.json()) as { discarded?: boolean; practiceAccountId?: string };
   if (result.discarded !== true) {
     throw new Error("Exam attempt was not discarded");
   }
+  return result;
 }

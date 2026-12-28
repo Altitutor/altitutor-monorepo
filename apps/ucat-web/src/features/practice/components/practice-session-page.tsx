@@ -300,6 +300,9 @@ function AccountPracticeSessionPage({ accountId }: { accountId: string }) {
   const { data: quota, isLoading: quotaLoading } = useQuotaUsage();
   const { active: activeExamAttempt, isLoading: activeAttemptLoading } =
     useActiveExamAttempt();
+  const activePracticeId = activeExamAttempt?.kind === "practice" ? activeExamAttempt.practiceSessionId : null;
+  const activePracticeIdRef = useRef(activePracticeId);
+  activePracticeIdRef.current = activePracticeId;
   const { openQuotaLimit } = useQuotaLimitDialog();
   const { clearLivePractice, reportLivePractice } = useStudyPlanCompanion();
   const [session, setSession] = useState<
@@ -323,6 +326,10 @@ function AccountPracticeSessionPage({ accountId }: { accountId: string }) {
   }, []);
   const openedCachedSessionRef = useRef<string | null>(null);
   const unavailableCacheIdsRef = useRef(new Set<string>());
+  const getLaunchForAccount = useCallback(() => {
+    const launch = getPracticeSession(accountId);
+    return launch && !unavailableCacheIdsRef.current.has(launch.sessionId) ? launch : null;
+  }, [accountId]);
   const pendingGateHandledRef = useRef(false);
   const [conflictActive, setConflictActive] =
     useState<ActiveExamAttempt | null>(null);
@@ -393,15 +400,26 @@ function AccountPracticeSessionPage({ accountId }: { accountId: string }) {
     [openQuotaLimit, router],
   );
 
+  const continueReplacementPractice = useCallback((sessionId: string) => {
+    const currentId = getLaunchForAccount()?.sessionId ?? activePracticeIdRef.current;
+    if (!currentId || currentId === sessionId) return false;
+    if (openedCachedSessionRef.current !== currentId) {
+      setCompletionRecovery(null);
+      setSession("loading");
+      setCompletionCheckAttempt((attempt) => attempt + 1);
+    }
+    return true;
+  }, [getLaunchForAccount]);
+
   const leavePracticeSession = useCallback(
     (attemptHref: string, sessionId: string) => {
-      if (!mountedForSettlement.current) return;
+      if (!mountedForSettlement.current || continueReplacementPractice(sessionId)) return;
       completionNavigationRef.current = true;
       if (getPracticeSession(accountId)?.sessionId === sessionId) clearPracticeSession();
       setSession(null);
       router.replace(attemptHref);
     },
-    [accountId, router],
+    [accountId, continueReplacementPractice, router],
   );
 
   const settleRecoveredPractice = useCallback(
@@ -413,7 +431,9 @@ function AccountPracticeSessionPage({ accountId }: { accountId: string }) {
       const settled = await settlePracticeSession(sessionId, outcome);
       if (!mountedForSettlement.current || completionNavigationRef.current) return;
       if (!settled) {
-        setCompletionRecovery({ sessionId, status: "unavailable" });
+        if (!continueReplacementPractice(sessionId)) {
+          setCompletionRecovery({ sessionId, status: "unavailable" });
+        }
         return;
       }
       if (verifiedLegacy) clearLegacyPracticeCompletion(sessionId);
@@ -422,7 +442,7 @@ function AccountPracticeSessionPage({ accountId }: { accountId: string }) {
         sessionId,
       );
     },
-    [leavePracticeSession, settlePracticeSession],
+    [continueReplacementPractice, leavePracticeSession, settlePracticeSession],
   );
 
   useEffect(() => {
@@ -430,11 +450,14 @@ function AccountPracticeSessionPage({ accountId }: { accountId: string }) {
 
     let cancelled = false;
     const isObsolete = () => cancelled || completionNavigationRef.current;
-    const pendingCompletion = getPracticeCompletion(accountId);
+    const localSession = getLaunchForAccount();
+    const preferredId = localSession?.sessionId ?? activePracticeId;
+    const savedCompletion = getPracticeCompletion(accountId);
+    const pendingCompletion = !preferredId || savedCompletion?.sessionId === preferredId ? savedCompletion : null;
     const legacyId = pendingCompletion ? undefined : getLegacyPracticeCompletionId();
-    const unverifiedLegacyId = legacyId && !unavailableCacheIdsRef.current.has(legacyId) ? legacyId : undefined;
-    const localSession = getPracticeSession(accountId);
-    const cachedId = pendingCompletion?.sessionId ?? unverifiedLegacyId ?? localSession?.sessionId;
+    const unverifiedLegacyId = legacyId && (!preferredId || legacyId === preferredId)
+      && !unavailableCacheIdsRef.current.has(legacyId) ? legacyId : undefined;
+    const cachedId = localSession?.sessionId ?? pendingCompletion?.sessionId ?? unverifiedLegacyId;
     if (cachedId && !unavailableCacheIdsRef.current.has(cachedId)) {
       const fromLegacy = !pendingCompletion && cachedId === unverifiedLegacyId;
       // The mounted engine owns later writes and terminal transitions.
@@ -449,6 +472,7 @@ function AccountPracticeSessionPage({ accountId }: { accountId: string }) {
           if (detail.completedAt) {
             return settleRecoveredPractice(cachedId, "completed", fromLegacy);
           }
+          if (continueReplacementPractice(cachedId)) return;
           if (pendingCompletion || fromLegacy) {
             const recovery = pendingCompletion ?? adoptLegacyPracticeCompletion(accountId, cachedId);
             setCompletionRecovery({
@@ -476,6 +500,7 @@ function AccountPracticeSessionPage({ accountId }: { accountId: string }) {
             }
             return settleRecoveredPractice(cachedId, "ended", fromLegacy);
           }
+          if (continueReplacementPractice(cachedId)) return;
           if (pendingCompletion || fromLegacy || !localSession?.accountId) {
             setCompletionRecovery({ sessionId: cachedId, status: "unavailable" });
             return;
@@ -655,8 +680,11 @@ function AccountPracticeSessionPage({ accountId }: { accountId: string }) {
     accountId,
     activeAttemptLoading,
     activeExamAttempt,
+    activePracticeId,
     completionCheckAttempt,
+    continueReplacementPractice,
     createFromPending,
+    getLaunchForAccount,
     settleRecoveredPractice,
     openQuotaLimit,
     quota,
@@ -790,7 +818,8 @@ function AccountPracticeSessionPage({ accountId }: { accountId: string }) {
     if (
       !Array.isArray(cached?.snapshot?.answers) ||
       cached.sessionId !== completionRecovery?.sessionId ||
-      retryingCompletionRef.current
+      retryingCompletionRef.current ||
+      continueReplacementPractice(cached.sessionId)
     ) return;
 
     retryingCompletionRef.current = true;
@@ -805,7 +834,7 @@ function AccountPracticeSessionPage({ accountId }: { accountId: string }) {
     } catch (error) {
       if (error instanceof PracticeSessionEndedError) {
         await settleRecoveredPractice(cached.sessionId, "ended");
-      } else {
+      } else if (!continueReplacementPractice(cached.sessionId)) {
         captureException(error);
         setCompletionRecovery({ sessionId: cached.sessionId, status: "pending" });
       }

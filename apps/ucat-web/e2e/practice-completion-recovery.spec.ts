@@ -94,6 +94,12 @@ async function launchAnotherPractice(page: Page) {
   await expectNoStalePracticeActions(page);
   await page.getByRole("link", { name: "Practice questions", exact: true }).first().click();
   await expect(page).toHaveURL(/\/practice$/);
+  await configurePracticeLaunch(page);
+  await expect(page).toHaveURL(/\/exam$/);
+  await expect(page.locator("[data-question-option-id]").first()).toBeVisible();
+}
+
+async function configurePracticeLaunch(page: Page) {
   const next = page.getByRole("button", { name: "Next", exact: true });
   await page.getByRole("button", { name: "Verbal Reasoning", exact: true }).click();
   await next.click();
@@ -104,8 +110,6 @@ async function launchAnotherPractice(page: Page) {
   await page.getByRole("button", { name: /^Review after each stem/ }).click();
   await next.click();
   await page.getByRole("button", { name: "Start practice" }).click();
-  await expect(page).toHaveURL(/\/exam$/);
-  await expect(page.locator("[data-question-option-id]").first()).toBeVisible();
 }
 
 for (const shortcut of ["Y", "N"] as const) {
@@ -634,6 +638,124 @@ for (const stored of ["owned", "legacy frozen", "legacy marker"] as const) {
       expect(await readCache()).toBeNull();
     } finally {
       await otherContext.close();
+    }
+  });
+}
+
+for (const oldOutcome of ["discarded", "committed"] as const) {
+  test(`a stale ${oldOutcome} Finish cannot divert a replacement Practice launch`, async ({ page }) => {
+    const old = await startPractice(page);
+    page.on("dialog", (dialog) => void dialog.accept());
+    let loseConfirmation = true;
+    let ownerId: string | undefined;
+    await page.route(`**${old.path}`, async (route) => {
+      if (!loseConfirmation) return route.continue();
+      if (route.request().method() === "PATCH") {
+        ownerId = route.request().headers()["x-ucat-practice-account"];
+        if (oldOutcome === "committed") {
+          const committed = await route.fetch();
+          expect(committed.ok()).toBe(true);
+        }
+      }
+      await route.fulfill({ status: 503, json: { error: "Synthetic unavailable confirmation" } });
+    });
+    await finishPractice(page);
+    await expect(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+    expect(ownerId).toBeTruthy();
+    const completionKey = practiceCompletionKey(ownerId!);
+    expect(await page.evaluate((key) => sessionStorage.getItem(key), completionKey)).toBeTruthy();
+
+    loseConfirmation = false;
+    await page.goto("/practice");
+    const replacement = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === "/api/ucat/practice-sessions"
+      && response.request().method() === "POST");
+    await configurePracticeLaunch(page);
+    if (oldOutcome === "discarded") {
+      const discard = page.waitForResponse((response) =>
+        new URL(response.url()).pathname === "/api/ucat/exam-attempts/discard"
+        && response.request().method() === "POST");
+      await page.getByRole("button", { name: "Discard & start new" }).click();
+      expect(await (await discard).json()).toMatchObject({ discarded: true });
+    }
+    const created = await replacement;
+    expect(created.ok()).toBe(true);
+    const { id } = await created.json();
+    expect(id).not.toBe(old.id);
+    const oldStatus = await page.request.get(old.path);
+    if (oldOutcome === "discarded") expect(oldStatus.status()).toBe(410);
+    else expect((await oldStatus.json()).completedAt).toBeTruthy();
+
+    await expect(page).toHaveURL(/\/exam$/, { timeout: 8_000 });
+    await expect(page.locator("[data-question-option-id]").first()).toBeVisible({ timeout: 8_000 });
+    await expect.poll(async () => (await (await page.request.get(activeAttemptPath)).json()).active?.attemptId)
+      .toBe(id);
+    if (oldOutcome === "discarded") {
+      expect(await page.evaluate((key) => sessionStorage.getItem(key), completionKey)).toBeNull();
+    }
+  });
+}
+
+for (const oldOutcome of ["discarded", "committed"] as const) {
+  test(`a late ${oldOutcome} status response leaves the newer Practice open`, async ({ page }) => {
+    const old = await startPractice(page);
+    page.on("dialog", (dialog) => void dialog.accept());
+    const readStarted = deferred();
+    const releaseRead = deferred();
+    let heldStatus: number | undefined;
+    let holdStatus = false;
+    let submission: unknown;
+    await page.route(`**${old.path}`, async (route) => {
+      if (!holdStatus) {
+        if (route.request().method() === "PATCH") submission = route.request().postDataJSON();
+        return route.fulfill({ status: 503, json: { error: "Synthetic unavailable confirmation" } });
+      }
+      const result = await route.fetch();
+      heldStatus = result.status();
+      readStarted.release();
+      await releaseRead.promise;
+      await route.fulfill({ response: result }).catch(() => {});
+    });
+
+    let launcher: Page | undefined;
+    try {
+      await finishPractice(page);
+      await expect(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+      expect(submission).toBeDefined();
+      const settled = oldOutcome === "discarded"
+        ? await page.request.post("/api/ucat/exam-attempts/discard", {
+            data: { kind: "practice", attemptId: old.id },
+          })
+        : await page.request.patch(old.path, { data: submission });
+      expect(settled.ok()).toBe(true);
+      if (oldOutcome === "discarded") expect(await settled.json()).toMatchObject({ discarded: true });
+
+      holdStatus = true;
+      await page.reload();
+      await readStarted.promise;
+      expect(heldStatus).toBe(oldOutcome === "discarded" ? 410 : 200);
+
+      launcher = await page.context().newPage();
+      await launcher.goto("/practice");
+      await configurePracticeLaunch(launcher);
+      await expect(launcher.locator("[data-question-option-id]").first()).toBeVisible();
+      const launch = await launcher.evaluate((key) => sessionStorage.getItem(key), PRACTICE_SESSION_KEY);
+      expect(launch).toBeTruthy();
+      const { sessionId } = JSON.parse(launch!);
+      expect(sessionId).not.toBe(old.id);
+      // Hold the old read across the same cache update the real launcher writes.
+      await page.evaluate(({ key, launch }) => sessionStorage.setItem(key, launch!), {
+        key: PRACTICE_SESSION_KEY, launch,
+      });
+      releaseRead.release();
+
+      await expect(page.locator("[data-question-option-id]").first()).toBeVisible({ timeout: 8_000 });
+      await expect(page).toHaveURL(/\/exam$/);
+      await expect.poll(async () => (await (await page.request.get(activeAttemptPath)).json()).active?.attemptId)
+        .toBe(sessionId);
+    } finally {
+      releaseRead.release();
+      await launcher?.close();
     }
   });
 }
