@@ -184,7 +184,7 @@ function persisted(session) {
       'expired', session.expired_at is not null, 'score', session.score_points,
       'hasEngine', session.engine_snapshot is not null, 'submitted', attempt.is_submitted,
       'answerPresent', attempt.answer_snapshot is not null, 'questionScore', attempt.score,
-      'timeMilliseconds', attempt.time_spent_milliseconds
+      'timeMilliseconds', attempt.time_spent_milliseconds, 'flagged', attempt.is_flagged
     )
     from public.student_practice_sessions session
     left join public.student_question_attempts attempt
@@ -425,6 +425,21 @@ try {
     "Existing single answers still save against a delivered option after its catalogue removal");
 } finally {
   sql(`update public.question_answer_options set deleted_at = null where id = ${uuid(historical.correctId)}`);
+}
+sql(`update public.ucat_questions set answer_scheme = 'situational_judgement_rating'
+  where id = ${uuid(historical.questionId)}`);
+try {
+  const flag = await first("/api/ucat/question-attempts", {
+    method: "POST",
+    body: {
+      studentPracticeSessionId: historical.id, studentQuestionSetAttemptId: null,
+      questionId: historical.questionId, isFlagged: true,
+    },
+  });
+  assert.ok(flag.status === 200 && flag.body.id === originalSave.body.id && persisted(historical).flagged,
+    "A metadata-only save does not revalidate the stored response after a catalogue scheme change");
+} finally {
+  sql(`update public.ucat_questions set answer_scheme = 'single_choice' where id = ${uuid(historical.questionId)}`);
 }
 assert.ok((await discard(first, historical)).body.discarded, "Release the historical fixture");
 

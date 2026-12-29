@@ -25,6 +25,7 @@ declare
   v_attempt_count integer;
   v_attempt_id uuid;
   v_input jsonb;
+  v_answer_assignment text := '';
 begin
   select session.* into v_session
   from public.student_practice_sessions session
@@ -61,22 +62,24 @@ begin
       raise exception 'single_practice_save_requires_one_answer';
     end if;
     v_input := p_attempts -> 0;
-    -- A direct update preserves saves against historically delivered options.
-    -- INSERT ON CONFLICT would validate them as new content before the update.
-    update public.student_question_attempts attempt
-    set answer_snapshot = case when (v_input ->> 'has_answer_snapshot')::boolean
-          then nullif(v_input -> 'answer_snapshot', 'null'::jsonb) else attempt.answer_snapshot end,
-        is_flagged = case when (v_input ->> 'has_is_flagged')::boolean
-          then (v_input ->> 'is_flagged')::boolean else attempt.is_flagged end,
-        is_submitted = attempt.is_submitted or coalesce((v_input ->> 'is_submitted')::boolean, false),
-        was_timed = case when (v_input ->> 'has_was_timed')::boolean
-          then (v_input ->> 'was_timed')::boolean else attempt.was_timed end,
-        mode = coalesce(nullif(v_input ->> 'mode', ''), attempt.mode)
-    where attempt.student_id = p_student_id
-      and attempt.student_practice_session_id = p_session_id
-      and attempt.question_id = (v_input ->> 'question_id')::uuid
-    returning attempt.id into v_attempt_id;
-    if found then
+    -- A direct update preserves historical option saves. Name the answer
+    -- column only when supplied, so metadata-only writes skip its validator.
+    if (v_input ->> 'has_answer_snapshot')::boolean then
+      v_answer_assignment := $query$answer_snapshot = nullif($1 -> 'answer_snapshot', 'null'::jsonb),$query$;
+    end if;
+    execute $query$update public.student_question_attempts attempt set $query$
+      || v_answer_assignment || $query$
+        is_flagged = case when ($1 ->> 'has_is_flagged')::boolean
+          then ($1 ->> 'is_flagged')::boolean else attempt.is_flagged end,
+        is_submitted = attempt.is_submitted or coalesce(($1 ->> 'is_submitted')::boolean, false),
+        was_timed = case when ($1 ->> 'has_was_timed')::boolean
+          then ($1 ->> 'was_timed')::boolean else attempt.was_timed end,
+        mode = coalesce(nullif($1 ->> 'mode', ''), attempt.mode)
+      where attempt.student_id = $2 and attempt.student_practice_session_id = $3
+        and attempt.question_id = ($1 ->> 'question_id')::uuid
+      returning attempt.id$query$
+      into v_attempt_id using v_input, p_student_id, p_session_id;
+    if v_attempt_id is not null then
       return query select 'saved'::text, null::numeric, null::numeric, null::integer, v_attempt_id;
       return;
     end if;
