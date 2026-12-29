@@ -101,11 +101,32 @@ const futureClass = {
 };
 
 async function chooseEffectiveDate(user: ReturnType<typeof userEvent.setup>, date: string) {
-  await user.click(screen.getByRole('button', { name: 'Changes effective from:' }));
+  const trigger = screen.getByRole('button', { name: /^Changes effective from:/ });
+  trigger.focus();
+  await user.keyboard('{Enter}');
   const input = screen.getByRole('textbox', { name: 'Type a date' });
   await user.type(input, date);
   await user.keyboard('{Enter}');
 }
+
+it('includes the initial effective date in the picker accessible name', async () => {
+  openEditor(futureClass);
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Add day / time' })).toBeEnabled());
+
+  expect(screen.getByRole('button', { name: /^Changes effective from:/ }))
+    .toHaveAccessibleName('Changes effective from: 5 Jan 2099');
+});
+
+it('updates the picker accessible name after changing the effective date with the keyboard', async () => {
+  const user = openEditor(futureClass);
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Add day / time' })).toBeEnabled());
+  await chooseEffectiveDate(user, '2099-01-12');
+
+  const trigger = screen.getByRole('button', { name: /^Changes effective from:/ });
+  expect(trigger).toHaveTextContent('12 Jan 2099');
+  expect(trigger).toHaveAccessibleName('Changes effective from: 12 Jan 2099');
+  expect(trigger).toHaveFocus();
+});
 
 it.each(['2099-01-04', '2099-01-13'])('shows the valid range without calling preview for %s', async (date) => {
   const user = openEditor(futureClass);

@@ -253,7 +253,10 @@ export function ClassInfoTab({ classData, subject, subjects, isEditing, isLoadin
             <Label>Session end date:</Label>
             <SmartDatePickerField value={endDate} minDate={effectiveFrom || classData.session_start_date} onChange={(value) => { setEndDate(value ?? ''); markChanged(); }} />
 
-            <Label htmlFor="class-schedule-effective-date">Changes effective from:</Label>
+            <Label htmlFor="class-schedule-effective-date">
+              Changes effective from:
+              <span className="sr-only"> {effectiveFrom ? format(parseISO(effectiveFrom), 'd MMM yyyy') : 'Select date'}</span>
+            </Label>
             <SmartDatePickerField id="class-schedule-effective-date" value={effectiveFrom} minDate={today} onChange={(value) => { setEffectiveFrom(value ?? ''); markChanged(); }} />
 
             <Label>Repeat:</Label>
