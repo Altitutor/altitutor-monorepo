@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { format, parseISO } from 'date-fns';
 import { AlertTriangle, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
 import { DEFAULT_VENUE_TIMEZONE, schedulingDateKey, type Tables } from '@altitutor/shared';
@@ -141,6 +141,7 @@ export function ClassInfoTab({ classData, subject, subjects, isEditing, isLoadin
   const [proposal, setProposal] = useState<ClassScheduleProposal | null>(null);
   const [plan, setPlan] = useState<ClassSchedulePlan | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const actionsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!isEditing || isScheduleLoading || scheduleTimeline === undefined) return;
@@ -161,6 +162,10 @@ export function ClassInfoTab({ classData, subject, subjects, isEditing, isLoadin
     setEndDate(classData.session_end_date);
     setProposal(null); setPlan(null); setError(null);
   }, [classData, earliestEffectiveDate, isEditing, isScheduleLoading, scheduleTimeline, storedSchedule]);
+
+  useEffect(() => {
+    if (error) actionsRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [error]);
 
   const markChanged = () => { setProposal(null); setPlan(null); setError(null); };
   const updateRow = (id: string, patch: Partial<ClassScheduleRow>) => {
@@ -279,8 +284,8 @@ export function ClassInfoTab({ classData, subject, subjects, isEditing, isLoadin
           {plan.removals.length > 0 && <div className="max-h-64 divide-y overflow-y-auto rounded-md border">{plan.removals.map((removal) => <div key={removal.session_id} className="flex justify-between p-3 text-sm"><span>{new Date(removal.start_at).toLocaleString('en-AU', { timeZone: 'Australia/Adelaide' })}</span><span>{removal.action.toLowerCase()}</span></div>)}</div>}
           <Button type="button" variant="outline" disabled={busy} onClick={() => { setPlan(null); setProposal(null); }}>Back to editing</Button>
         </div>}
-        <div className="sticky bottom-0 z-10 -mx-4 mt-auto flex shrink-0 flex-col gap-2 border-t bg-background px-4 py-4">
-          {error && <div role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">{error}</div>}
+        <div ref={actionsRef} className="sticky bottom-0 z-10 -mx-4 mt-auto flex shrink-0 flex-col gap-2 border-t bg-background px-4 py-4">
+          {error && <div role="alert" className="rounded-md bg-red-50 p-3 text-sm text-red-700 dark:bg-red-900/20 dark:text-red-400">{error}</div>}
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" disabled={busy} onClick={onCancelEdit}>Cancel</Button>
             <Button type="submit" disabled={busy || rows.length === 0}>
