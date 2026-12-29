@@ -100,10 +100,23 @@ export async function completeStudentPracticeSession(
   sessionId: string,
   finalAnswers: FinalQuestionAttemptInput[],
 ): Promise<PracticeSessionCompletionResult> {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const result = await completeFromDeliveredSnapshot(admin, studentId, sessionId, finalAnswers);
+    if (result) return result;
+  }
+  throw new Error("Practice questions changed during completion. Please retry.");
+}
+
+async function completeFromDeliveredSnapshot(
+  admin: AdminClient,
+  studentId: string,
+  sessionId: string,
+  finalAnswers: FinalQuestionAttemptInput[],
+): Promise<PracticeSessionCompletionResult | null> {
   const { data: session, error: sessionError } = await admin
     .from("student_practice_sessions")
     .select(
-      "id, completed_at, discarded_at, expired_at, score_points, total_points, question_count, stems_snapshot",
+      "id, completed_at, discarded_at, expired_at, score_points, total_points, question_count, stems_snapshot, stem_delivery_revision",
     )
     .eq("id", sessionId)
     .eq("student_id", studentId)
@@ -161,8 +174,13 @@ export async function completeStudentPracticeSession(
       score: questionScores.get(answer.questionId) ?? 0,
       submittedByStem: true,
     })),
-    { scorePoints: totalRawScore, totalPoints: maxRawScore },
+    {
+      scorePoints: totalRawScore,
+      totalPoints: maxRawScore,
+      stemDeliveryRevision: session.stem_delivery_revision,
+    },
   );
+  if (result.outcome === "snapshot_changed") return null;
 
   return {
     newlyCompleted: result.outcome === "completed",

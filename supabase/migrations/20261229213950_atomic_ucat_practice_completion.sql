@@ -5,7 +5,9 @@ create function public.persist_ucat_practice_answers(
   p_session_id uuid,
   p_attempts jsonb,
   p_score_points numeric default null,
-  p_total_points numeric default null
+  p_total_points numeric default null,
+  p_expected_stem_delivery_revision bigint default null,
+  p_single_save boolean default false
 )
 returns table (
   outcome text,
@@ -22,6 +24,7 @@ declare
   v_session public.student_practice_sessions%rowtype;
   v_attempt_count integer;
   v_attempt_id uuid;
+  v_input jsonb;
 begin
   select session.* into v_session
   from public.student_practice_sessions session
@@ -42,8 +45,41 @@ begin
     return;
   end if;
 
-  if (p_score_points is null) <> (p_total_points is null) then
-    raise exception 'practice_completion_requires_score_and_total';
+  if (p_score_points is null) <> (p_total_points is null)
+    or (p_score_points is null) <> (p_expected_stem_delivery_revision is null)
+    or (p_single_save and p_score_points is not null) then
+    raise exception 'invalid_practice_answer_write';
+  end if;
+  if p_expected_stem_delivery_revision is not null
+    and p_expected_stem_delivery_revision <> v_session.stem_delivery_revision then
+    return query select 'snapshot_changed'::text, null::numeric, null::numeric, null::integer, null::uuid;
+    return;
+  end if;
+
+  if p_single_save then
+    if jsonb_typeof(p_attempts) is distinct from 'array' or jsonb_array_length(p_attempts) <> 1 then
+      raise exception 'single_practice_save_requires_one_answer';
+    end if;
+    v_input := p_attempts -> 0;
+    -- A direct update preserves saves against historically delivered options.
+    -- INSERT ON CONFLICT would validate them as new content before the update.
+    update public.student_question_attempts attempt
+    set answer_snapshot = case when (v_input ->> 'has_answer_snapshot')::boolean
+          then nullif(v_input -> 'answer_snapshot', 'null'::jsonb) else attempt.answer_snapshot end,
+        is_flagged = case when (v_input ->> 'has_is_flagged')::boolean
+          then (v_input ->> 'is_flagged')::boolean else attempt.is_flagged end,
+        is_submitted = attempt.is_submitted or coalesce((v_input ->> 'is_submitted')::boolean, false),
+        was_timed = case when (v_input ->> 'has_was_timed')::boolean
+          then (v_input ->> 'was_timed')::boolean else attempt.was_timed end,
+        mode = coalesce(nullif(v_input ->> 'mode', ''), attempt.mode)
+    where attempt.student_id = p_student_id
+      and attempt.student_practice_session_id = p_session_id
+      and attempt.question_id = (v_input ->> 'question_id')::uuid
+    returning attempt.id into v_attempt_id;
+    if found then
+      return query select 'saved'::text, null::numeric, null::numeric, null::integer, v_attempt_id;
+      return;
+    end if;
   end if;
 
   v_attempt_count := public.upsert_ucat_question_attempt_batch(
@@ -51,7 +87,7 @@ begin
   );
 
   if p_score_points is null then
-    if v_attempt_count = 1 then
+    if p_single_save then
       select attempt.id into strict v_attempt_id
       from public.student_question_attempts attempt
       where attempt.student_id = p_student_id
@@ -67,6 +103,8 @@ begin
       score_points = p_score_points,
       total_points = p_total_points,
       question_count = v_attempt_count,
+      -- Invalidate any stem delivery that read the active session before Finish.
+      stem_delivery_revision = v_session.stem_delivery_revision + 1,
       prefetched_stem_snapshot = null,
       engine_snapshot = null,
       current_segment_ends_at = null
@@ -78,7 +116,7 @@ begin
 end;
 $$;
 
-revoke all on function public.persist_ucat_practice_answers(uuid, uuid, jsonb, numeric, numeric)
+revoke all on function public.persist_ucat_practice_answers(uuid, uuid, jsonb, numeric, numeric, bigint, boolean)
   from public, anon, authenticated;
-grant execute on function public.persist_ucat_practice_answers(uuid, uuid, jsonb, numeric, numeric)
+grant execute on function public.persist_ucat_practice_answers(uuid, uuid, jsonb, numeric, numeric, bigint, boolean)
   to service_role;

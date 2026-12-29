@@ -56549,8 +56549,10 @@ export type Database = {
       persist_ucat_practice_answers: {
         Args: {
           p_attempts: Json
+          p_expected_stem_delivery_revision?: number
           p_score_points?: number
           p_session_id: string
+          p_single_save?: boolean
           p_student_id: string
           p_total_points?: number
         }

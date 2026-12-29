@@ -134,7 +134,7 @@ export async function POST(request: NextRequest) {
       const attempt = await persistPracticeAnswers(supabaseAdmin, student.id, practiceSessionId, [{
         questionId, isFlagged, wasTimed, mode, submittedByStem,
         ...("answerSnapshot" in body && { answerSnapshot: body.answerSnapshot }),
-      }]);
+      }], { single: true });
       return NextResponse.json({ id: attempt.question_attempt_id });
     } catch (error) {
       if (error instanceof PracticeSessionEndedError) return endedPracticeResponse();

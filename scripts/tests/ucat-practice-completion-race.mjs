@@ -67,28 +67,39 @@ async function signIn() {
   return (path, options) => request(portal, path, { ...options, headers });
 }
 
-async function start(client) {
+const filters = {
+  section: "verbal_reasoning", categoryIds: [], unansweredOnly: false, incorrectOnly: false,
+  timeMode: "off", timeSpeedMultiplier: 1, customTimeMinutes: null,
+  questionCount: 1, timePerQuestionSeconds: null, reviewTiming: "afterEachStem",
+};
+
+function deliver(client, session, options = {}) {
+  return client("/api/ucat/practice-stems/next", {
+    method: "POST", body: { input: filters, practiceSessionId: session.id, ...options },
+  });
+}
+
+async function start(client, unlimited = false) {
   const sectionId = sql("select id from public.ucat_sections where section_number = 1");
   const result = await client("/api/ucat/practice-sessions", {
     method: "POST",
     body: {
       sectionKey: "verbal_reasoning",
       ucatSectionId: sectionId,
-      unlimited: false,
-      filtersSnapshot: {
-        section: "verbal_reasoning", categoryIds: [], unansweredOnly: false, incorrectOnly: false,
-        timeMode: "off", timeSpeedMultiplier: 1, customTimeMinutes: null,
-        questionCount: 1, timePerQuestionSeconds: null, reviewTiming: "afterEachStem",
-      },
+      unlimited,
+      filtersSnapshot: filters,
     },
   });
   assert.equal(result.status, 200, "Start the seeded Practice session");
   const { id, stems } = result.body;
-  const [question, ...remaining] = stems.flatMap((stem) => stem.questions);
-  assert.ok(question && remaining.length === 0, "The control needs a single delivered question");
+  const initial = unlimited ? await deliver(client, { id }) : null;
+  if (initial) assert.ok(initial.status === 200 && initial.body.stem, "Deliver the first Unlimited Practice stem");
+  const questions = (initial ? [initial.body.stem] : stems).flatMap((stem) => stem.questions);
+  const [question] = questions;
+  assert.ok(question && (unlimited || questions.length === 1), "The fixed control needs a single delivered question");
   const correct = question.options.find((option) => option.answerKeyValue === "correct" || option.isAnswer);
   assert.ok(correct, "The seeded question must have a correct answer");
-  return { id, questionId: question.id, correctId: correct.id };
+  return { id, questionId: question.id, correctId: correct.id, initialQuestionCount: questions.length };
 }
 
 const practicePath = (session) => `/api/ucat/practice-sessions/${session.id}`;
@@ -232,7 +243,7 @@ const sequential = await progress(first, control);
 assert.ok(sequential.completedAt && sequential.score === 1 && sequential.questionScore === 1 &&
   sequential.selectedCorrectAnswer, "Sequential control retains the correct answer and score");
 
-for (const correctFirst of [true, false]) {
+async function confirmOpposingCompletions(correctFirst) {
   const session = await start(first);
   let beforeRelease;
   const [winner, loser] = await overlap(session,
@@ -257,6 +268,29 @@ for (const correctFirst of [true, false]) {
   const retried = await progress(second, session);
   assertProgress(retried, correctFirst);
   assert.ok(retried.completedAt === completedAt, "Retry preserves the original completion timestamp");
+  assert.equal(sql("select count(*) from dev_690_fixture.completion_timestamps"), "1",
+    "The concurrent loser and retry leave the one winning terminal timestamp write untouched");
+  sql("truncate dev_690_fixture.completion_timestamps");
+}
+
+sql(`create schema dev_690_fixture;
+  grant usage on schema dev_690_fixture to service_role;
+  create table dev_690_fixture.completion_timestamps (changed boolean not null);
+  grant insert on dev_690_fixture.completion_timestamps to service_role;
+  create function dev_690_fixture.audit_completion() returns trigger language plpgsql
+  set search_path = '' as $$
+  begin insert into dev_690_fixture.completion_timestamps values (true); return new; end $$;
+  create trigger dev_690_audit_completion after update of completed_at on public.student_practice_sessions
+  for each row when (new.completed_at is distinct from old.completed_at)
+  execute function dev_690_fixture.audit_completion()`);
+try {
+  await confirmOpposingCompletions(true);
+  await confirmOpposingCompletions(false);
+} finally {
+  sql(`drop trigger dev_690_audit_completion on public.student_practice_sessions;
+    drop function dev_690_fixture.audit_completion();
+    drop table dev_690_fixture.completion_timestamps;
+    drop schema dev_690_fixture`);
 }
 
 for (const completeFirst of [true, false]) {
@@ -309,6 +343,30 @@ for (const terminal of ["discarded", "expired"]) {
   }
 }
 
+for (const terminal of ["discarded", "expired"]) {
+  for (const syncFirst of [true, false]) {
+    const session = await start(first);
+    assert.equal((await sync(second, session, true)).status, 200, "Open a real timing interval before the race");
+    sql(`update public.student_practice_sessions
+      set last_activity_at = now() - interval '8 days',
+        engine_snapshot = jsonb_set(engine_snapshot, '{state,activeQuestionTiming,startedAt}',
+          to_jsonb(clock_timestamp() - interval '3 seconds'))
+      where id = ${uuid(session.id)}`);
+    const syncTiming = () => sync(second, session, false);
+    const end = terminal === "discarded" ? () => discard(first, session) : () => first("/api/ucat/notifications");
+    const ordered = await overlap(session, ...(syncFirst ? [syncTiming, end] : [end, syncTiming]));
+    const [syncResponse, endResponse] = syncFirst ? ordered : ordered.toReversed();
+    assert.equal(endResponse.status, 200, "The lifecycle route retains its response when racing sync");
+    assert.equal(syncResponse.status, syncFirst ? 200 : 410, "An ended session cannot accept a timing sync");
+    const result = persisted(session);
+    const ended = !syncFirst || terminal === "discarded";
+    assert.ok(result[terminal] === ended && (syncFirst ? result.timeMilliseconds >= 3000 : result.timeMilliseconds === 0) &&
+      result.score === null && !result.submitted && !result.completedAt,
+    "Only a sync that wins records time, and activity before expiry keeps the session active without scoring");
+    if (!ended) assert.ok((await discard(first, session)).body.discarded, "Release the revived active fixture");
+  }
+}
+
 for (const batch of [false, true]) {
   for (const completeFirst of [true, false]) {
     const session = await start(first);
@@ -339,11 +397,42 @@ try {
 }
 assert.equal((await complete(first, rollback, true)).status, 200, "A clean retry after rollback succeeds");
 assertProgress(await progress(second, rollback), true);
+
+for (const completeFirst of [true, false]) {
+  const session = await start(first, true);
+  const preview = await deliver(second, session, { preview: true });
+  assert.ok(preview.status === 200 && preview.body.stem, "Prefetch a second Unlimited Practice stem");
+  const finish = () => complete(first, session, true);
+  const nextStem = () => deliver(second, session, { deliverStemId: preview.body.stem.id });
+  const ordered = await overlap(session, ...(completeFirst ? [finish, nextStem] : [nextStem, finish]));
+  const [finishResponse, deliveryResponse] = completeFirst ? ordered : ordered.toReversed();
+  assert.equal(finishResponse.status, 200, "Unlimited Practice completion succeeds");
+  const review = await first(`/api/ucat/progress/practice-sessions/${session.id}`);
+  const count = session.initialQuestionCount + (completeFirst ? 0 : preview.body.stem.questions.length);
+  assert.ok(review.status === 200 && review.body.questionCount === count && review.body.totalPoints === count &&
+    review.body.questionAttempts.length === count && review.body.scorePoints === 1,
+  "Completed Unlimited Practice scores the exact stems delivered before finalization");
+  assert.equal(deliveryResponse.status, completeFirst ? 409 : 200, "A pending delivery cannot write after completion");
+}
+
+const historical = await start(first);
+const originalSave = await saveAnswer(first, historical, true, false);
+assert.equal(originalSave.status, 200, "Save a delivered option before a catalogue change");
+sql(`update public.question_answer_options set deleted_at = now() where id = ${uuid(historical.correctId)}`);
+try {
+  const repeatedSave = await saveAnswer(first, historical, true, false);
+  assert.ok(repeatedSave.status === 200 && repeatedSave.body.id === originalSave.body.id,
+    "Existing single answers still save against a delivered option after its catalogue removal");
+} finally {
+  sql(`update public.question_answer_options set deleted_at = null where id = ${uuid(historical.correctId)}`);
+}
+assert.ok((await discard(first, historical)).body.discarded, "Release the historical fixture");
+
 assert.equal(sql(`select has_function_privilege('service_role',
-  'public.persist_ucat_practice_answers(uuid,uuid,jsonb,numeric,numeric)', 'EXECUTE')
+  'public.persist_ucat_practice_answers(uuid,uuid,jsonb,numeric,numeric,bigint,boolean)', 'EXECUTE')
   and not has_function_privilege('authenticated',
-  'public.persist_ucat_practice_answers(uuid,uuid,jsonb,numeric,numeric)', 'EXECUTE')
+  'public.persist_ucat_practice_answers(uuid,uuid,jsonb,numeric,numeric,bigint,boolean)', 'EXECUTE')
   and not has_function_privilege('anon',
-  'public.persist_ucat_practice_answers(uuid,uuid,jsonb,numeric,numeric)', 'EXECUTE')`), "t",
+  'public.persist_ucat_practice_answers(uuid,uuid,jsonb,numeric,numeric,bigint,boolean)', 'EXECUTE')`), "t",
 "Only the trusted server role can execute the Practice persistence RPC");
-console.log("Verified retry timestamp, both timing sync/answer-save/discard/expiry orders, rollback, recovery and RPC grants.");
+console.log("Verified one terminal timestamp write, both sync/save/discard/expiry/delivery orders, rollback, historical answers and RPC grants.");

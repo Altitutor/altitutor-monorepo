@@ -45,8 +45,9 @@ export async function persistPracticeAnswers(
   studentId: string,
   sessionId: string,
   answers: QuestionAttemptBatchInput[],
-  completion?: { scorePoints: number; totalPoints: number },
+  options?: { single: true } | { scorePoints: number; totalPoints: number; stemDeliveryRevision: number },
 ) {
+  const completion = options && "scorePoints" in options ? options : undefined;
   const { data, error } = await admin.rpc("persist_ucat_practice_answers", {
     p_student_id: studentId,
     p_session_id: sessionId,
@@ -54,7 +55,9 @@ export async function persistPracticeAnswers(
     ...(completion && {
       p_score_points: completion.scorePoints,
       p_total_points: completion.totalPoints,
+      p_expected_stem_delivery_revision: completion.stemDeliveryRevision,
     }),
+    ...(options && "single" in options && { p_single_save: true }),
   }).single();
   if (error) throw new Error(error.message);
   if (
