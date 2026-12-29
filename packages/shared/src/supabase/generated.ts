@@ -56546,6 +56546,24 @@ export type Database = {
         Args: { p_change: Json; p_id: string; p_request_id: string }
         Returns: Json
       }
+      persist_ucat_practice_answers: {
+        Args: {
+          p_attempts: Json
+          p_expected_stem_delivery_revision?: number
+          p_score_points?: number
+          p_session_id: string
+          p_single_save?: boolean
+          p_student_id: string
+          p_total_points?: number
+        }
+        Returns: {
+          outcome: string
+          question_attempt_id: string
+          question_count: number
+          score_points: number
+          total_points: number
+        }[]
+      }
       precreate_admin_shift_sessions: {
         Args: {
           end_date: string

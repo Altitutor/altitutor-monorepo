@@ -12,6 +12,7 @@ import { captureUcatLearningActivityCompletedInBackground } from "@/lib/analytic
 import {
   PRACTICE_SESSION_ENDED_CODE,
   PRACTICE_SESSION_ENDED_MESSAGE,
+  PracticeSessionEndedError,
 } from "@/lib/ucat/practice-sessions/practice-session-ended";
 import { parseQuotaExceededMessage } from "@/lib/ucat/quota/parse-quota-error";
 import { quotaExceededResponse } from "@/lib/ucat/quota/quota-service";
@@ -22,6 +23,13 @@ type BatchRequest = {
   learningModuleBlockId?: string | null;
   attempts?: QuestionAttemptBatchInput[];
 };
+
+function endedPracticeResponse() {
+  return NextResponse.json(
+    { code: PRACTICE_SESSION_ENDED_CODE, error: PRACTICE_SESSION_ENDED_MESSAGE },
+    { status: 410 },
+  );
+}
 
 export async function POST(request: NextRequest) {
   const supabase = await getSupabaseServerClient();
@@ -101,13 +109,7 @@ export async function POST(request: NextRequest) {
       session.discarded_at ||
       session.expired_at
     ) {
-      return NextResponse.json(
-        {
-          code: PRACTICE_SESSION_ENDED_CODE,
-          error: PRACTICE_SESSION_ENDED_MESSAGE,
-        },
-        { status: 410 },
-      );
+      return endedPracticeResponse();
     }
 
     const undeliveredQuestionIds = findUndeliveredPracticeQuestionIds(
@@ -187,6 +189,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ success: true, count: attempts.length });
   } catch (error) {
+    if (error instanceof PracticeSessionEndedError) return endedPracticeResponse();
     const message =
       error instanceof Error
         ? error.message

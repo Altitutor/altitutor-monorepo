@@ -1,4 +1,5 @@
-import type { Json } from "@altitutor/shared";
+import { PracticeSessionEndedError } from "@/lib/ucat/practice-sessions/practice-session-ended";
+import type { Database, Json } from "@altitutor/shared";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 type AdminClient = SupabaseClient;
@@ -21,6 +22,53 @@ export type QuestionAttemptBatchContext = {
   learningModuleBlockId: string | null;
 };
 
+function toAttemptRows(inputs: QuestionAttemptBatchInput[]) {
+  return inputs.map((input) => ({
+    question_id: input.questionId,
+    answer_snapshot: input.answerSnapshot ?? null,
+    has_answer_snapshot: Object.prototype.hasOwnProperty.call(input, "answerSnapshot"),
+    is_flagged: input.isFlagged ?? false,
+    has_is_flagged: typeof input.isFlagged === "boolean",
+    is_submitted: input.submittedByStem === true,
+    was_timed: input.wasTimed ?? false,
+    has_was_timed: typeof input.wasTimed === "boolean",
+    mode: input.mode ?? null,
+    score: input.score ?? 0,
+    has_score: typeof input.score === "number",
+    time_spent_milliseconds: input.timeSpentMilliseconds ?? null,
+    has_time_spent_milliseconds: input.timeSpentMilliseconds != null,
+  }));
+}
+
+export async function persistPracticeAnswers(
+  admin: SupabaseClient<Database>,
+  studentId: string,
+  sessionId: string,
+  answers: QuestionAttemptBatchInput[],
+  options?: { single: true } | { scorePoints: number; totalPoints: number; stemDeliveryRevision: number },
+) {
+  const completion = options && "scorePoints" in options ? options : undefined;
+  const { data, error } = await admin.rpc("persist_ucat_practice_answers", {
+    p_student_id: studentId,
+    p_session_id: sessionId,
+    p_attempts: toAttemptRows(answers),
+    ...(completion && {
+      p_score_points: completion.scorePoints,
+      p_total_points: completion.totalPoints,
+      p_expected_stem_delivery_revision: completion.stemDeliveryRevision,
+    }),
+    ...(options && "single" in options && { p_single_save: true }),
+  }).single();
+  if (error) throw new Error(error.message);
+  if (
+    data.outcome === "ended" || data.outcome === "missing" ||
+    (!completion && data.outcome === "already_completed")
+  ) {
+    throw new PracticeSessionEndedError(data.outcome === "missing" ? "missing" : "ended");
+  }
+  return data;
+}
+
 /**
  * Persists a group of attempts that share one set, practice session, learning
  * block, or standalone context.
@@ -38,11 +86,14 @@ export async function persistQuestionAttemptBatch(
   const inputs = Array.from(inputByQuestionId.values());
   if (inputs.length === 0) return;
 
-  // Set and practice attempts have database-enforced unique parent/question
-  // keys. Persist them with one atomic UPSERT RPC instead of a SELECT followed
-  // by separate update/insert requests. Besides reducing latency, this closes
-  // the check-then-write race while retaining the maximum observed timing.
-  if (context.studentQuestionSetAttemptId || context.studentPracticeSessionId) {
+  if (context.studentPracticeSessionId) {
+    await persistPracticeAnswers(admin, studentId, context.studentPracticeSessionId, inputs);
+    return;
+  }
+
+  // Set attempts have a unique parent/question key. A single upsert retains
+  // the maximum observed timing even when two writes overlap.
+  if (context.studentQuestionSetAttemptId) {
     const rpcClient = admin as unknown as {
       rpc: (
         functionName: "upsert_ucat_question_attempt_batch",
@@ -54,25 +105,8 @@ export async function persistQuestionAttemptBatch(
       {
         p_student_id: studentId,
         p_student_question_set_attempt_id: context.studentQuestionSetAttemptId,
-        p_student_practice_session_id: context.studentPracticeSessionId,
-        p_attempts: inputs.map((input) => ({
-          question_id: input.questionId,
-          answer_snapshot: input.answerSnapshot ?? null,
-          has_answer_snapshot: Object.prototype.hasOwnProperty.call(
-            input,
-            "answerSnapshot",
-          ),
-          is_flagged: input.isFlagged ?? false,
-          has_is_flagged: typeof input.isFlagged === "boolean",
-          is_submitted: input.submittedByStem === true,
-          was_timed: input.wasTimed ?? false,
-          has_was_timed: typeof input.wasTimed === "boolean",
-          mode: input.mode ?? null,
-          score: input.score ?? 0,
-          has_score: typeof input.score === "number",
-          time_spent_milliseconds: input.timeSpentMilliseconds ?? null,
-          has_time_spent_milliseconds: input.timeSpentMilliseconds != null,
-        })),
+        p_student_practice_session_id: null,
+        p_attempts: toAttemptRows(inputs),
       },
     );
     if (error) throw new Error(error.message);
