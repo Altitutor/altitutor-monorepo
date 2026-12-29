@@ -5,13 +5,22 @@ import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { maybeAutoCompleteQuestionBlock } from "@/lib/ucat/learning/progress-service";
 import { findUndeliveredPracticeQuestionIds } from "@/lib/ucat/practice-sessions/authorize-delivered-questions";
+import { persistPracticeAnswers } from "@/lib/ucat/question-attempts/persist-question-attempt-batch";
 import { captureUcatLearningActivityCompletedInBackground } from "@/lib/analytics/posthog-server";
 import {
   PRACTICE_SESSION_ENDED_CODE,
   PRACTICE_SESSION_ENDED_MESSAGE,
+  PracticeSessionEndedError,
 } from "@/lib/ucat/practice-sessions/practice-session-ended";
 import { parseQuotaExceededMessage } from "@/lib/ucat/quota/parse-quota-error";
 import { quotaExceededResponse } from "@/lib/ucat/quota/quota-service";
+
+function endedPracticeResponse() {
+  return NextResponse.json(
+    { code: PRACTICE_SESSION_ENDED_CODE, error: PRACTICE_SESSION_ENDED_MESSAGE },
+    { status: 410 },
+  );
+}
 
 export async function POST(request: NextRequest) {
   const supabase = await getSupabaseServerClient();
@@ -77,19 +86,18 @@ export async function POST(request: NextRequest) {
 
   const isLearnAttempt =
     body.learningModuleBlockId != null && body.learningModuleBlockId !== "";
-  const isPracticeAttempt =
-    !isLearnAttempt &&
-    body.studentPracticeSessionId != null &&
-    body.studentPracticeSessionId !== "" &&
-    body.studentQuestionSetAttemptId === null;
+  const practiceSessionId = body.studentPracticeSessionId || null;
 
-  if (isPracticeAttempt) {
+  if (practiceSessionId) {
+    if (isLearnAttempt || body.studentQuestionSetAttemptId != null) {
+      return NextResponse.json({ error: "Conflicting question attempt contexts" }, { status: 400 });
+    }
     const { data: session, error: sessionError } = await supabaseAdmin
       .from("student_practice_sessions")
       .select(
-        "id, stems_snapshot, unlimited, completed_at, discarded_at, expired_at",
+        "stems_snapshot, completed_at, discarded_at, expired_at",
       )
-      .eq("id", body.studentPracticeSessionId!)
+      .eq("id", practiceSessionId)
       .eq("student_id", student.id)
       .maybeSingle();
 
@@ -107,13 +115,7 @@ export async function POST(request: NextRequest) {
       session.discarded_at ||
       session.expired_at
     ) {
-      return NextResponse.json(
-        {
-          code: PRACTICE_SESSION_ENDED_CODE,
-          error: PRACTICE_SESSION_ENDED_MESSAGE,
-        },
-        { status: 410 },
-      );
+      return endedPracticeResponse();
     }
 
     const undeliveredQuestionIds = findUndeliveredPracticeQuestionIds(
@@ -126,6 +128,22 @@ export async function POST(request: NextRequest) {
         { status: 403 },
       );
     }
+
+    const { questionId, isFlagged, wasTimed, mode, submittedByStem } = body;
+    try {
+      const attempt = await persistPracticeAnswers(supabaseAdmin, student.id, practiceSessionId, [{
+        questionId, isFlagged, wasTimed, mode, submittedByStem,
+        ...("answerSnapshot" in body && { answerSnapshot: body.answerSnapshot }),
+      }]);
+      return NextResponse.json({ id: attempt.question_attempt_id });
+    } catch (error) {
+      if (error instanceof PracticeSessionEndedError) return endedPracticeResponse();
+      const message = error instanceof Error ? error.message : "Failed to save question attempt";
+      const quota = parseQuotaExceededMessage(message);
+      if (quota) return quotaExceededResponse(quota);
+      captureApiError(error, "/api/ucat/question-attempts");
+      return NextResponse.json({ error: message }, { status: 500 });
+    }
   }
 
   let query = supabaseAdmin
@@ -134,14 +152,7 @@ export async function POST(request: NextRequest) {
     .eq("student_id", student.id)
     .eq("question_id", body.questionId);
 
-  if (
-    body.studentPracticeSessionId != null &&
-    body.studentPracticeSessionId !== ""
-  ) {
-    query = query
-      .is("student_question_set_attempt_id", null)
-      .eq("student_practice_session_id", body.studentPracticeSessionId);
-  } else if (isLearnAttempt) {
+  if (isLearnAttempt) {
     query = query.eq("learning_module_block_id", body.learningModuleBlockId!);
   } else if (body.studentQuestionSetAttemptId === null) {
     query = query
@@ -233,14 +244,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ id: existing.id });
   }
 
-  const practiceSessionId =
-    body.studentPracticeSessionId != null &&
-    body.studentPracticeSessionId !== ""
-      ? body.studentPracticeSessionId
-      : null;
-  const setAttemptId = practiceSessionId
-    ? null
-    : body.studentQuestionSetAttemptId;
+  const setAttemptId = body.studentQuestionSetAttemptId;
 
   const insertPayload: {
     student_id: string;
@@ -251,14 +255,13 @@ export async function POST(request: NextRequest) {
     is_flagged: boolean;
     is_submitted: boolean;
     time_spent_seconds: number | null;
-    first_seen_at?: string;
     was_timed: boolean;
     mode: "question" | "question_stem" | "set" | "mock" | "learn" | null;
     learning_module_block_id: string | null;
   } = {
     student_id: student.id,
     student_question_set_attempt_id: setAttemptId,
-    student_practice_session_id: practiceSessionId,
+    student_practice_session_id: null,
     learning_module_block_id: isLearnAttempt
       ? body.learningModuleBlockId!
       : null,
@@ -267,7 +270,6 @@ export async function POST(request: NextRequest) {
     is_flagged: hasFlag ? (body.isFlagged ?? false) : false,
     is_submitted: isSubmitted,
     time_spent_seconds: null,
-    ...(practiceSessionId ? { first_seen_at: new Date().toISOString() } : {}),
     was_timed: body.wasTimed ?? false,
     mode: body.mode ?? null,
   };
@@ -275,11 +277,7 @@ export async function POST(request: NextRequest) {
   const { data: inserted, error: insertError } = await supabaseAdmin
     .from("student_question_attempts")
     .upsert(insertPayload, {
-      onConflict: practiceSessionId
-        ? "student_practice_session_id,question_id"
-        : setAttemptId
-          ? "student_question_set_attempt_id,question_id"
-          : "id",
+      onConflict: setAttemptId ? "student_question_set_attempt_id,question_id" : "id",
     })
     .select("id")
     .maybeSingle();
