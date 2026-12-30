@@ -1,4 +1,6 @@
 'use client';
+
+import { useMessagesDestination } from "../hooks/useMessagesDestination";
 import { useQuickReplies, type QuickReplyThread } from "@/features/quick-replies/hooks";
 import { Mail, MailOpen, UserRound } from 'lucide-react';
 import { useRegisterRecordActions } from '@/features/command-palette/RecordActionsContext';
@@ -9,7 +11,7 @@ import { ConversationList } from '@/features/messages/components/ConversationLis
 import { MessageThread } from '@/features/messages/components/MessageThread';
 import { ConversationHeader } from '@/features/messages/components/ConversationHeader';
 import { PersistedComposer } from '@/features/messages/components/Composer';
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Breadcrumb } from '@/shared/components/Breadcrumb';
 import { ListSettingsMenu } from '@/shared/components/ListSettingsMenu';
@@ -49,14 +51,8 @@ import {
 export function MessagesView() {
   const { searchParams, router } = usePaneNavigation();
   const tabScope = useAccessoryTab();
-  const targetMessageId = searchParams.get("message");
-  const conversationParam = searchParams.get('conversation'); // For backward compatibility
-  const contactParam = searchParams.get('contact');
-  const groupParam = searchParams.get('group');
-  const [activeContactId, setActiveContactId] = useState<string | null>(contactParam);
-  const [composeIntent, setComposeIntent] = useState<{ contactId: string; destinationAddress?: string; senderId?: string } | null>(null);
-  const [activeGroupId, setActiveGroupId] = useState<string | null>(groupParam);
-  const [mobileView, setMobileView] = useState<'list' | 'thread'>(contactParam || groupParam || conversationParam ? 'thread' : 'list');
+  const destination = useMessagesDestination(searchParams, router);
+  const { targetMessageId, conversationParam, activeContactId, activeGroupId, composeIntent, mobileView } = destination;
   const isDesktopSplitPane = usePanelMediaQuery('(min-width: 768px)');
   const [isSearching, setIsSearching] = useState(false);
   const [filterTarget, setFilterTarget] = useState<HTMLDivElement | null>(null);
@@ -80,40 +76,6 @@ export function MessagesView() {
   const markConversationRead = useMarkConversationRead();
   const assignConversation = useAssignConversations();
   const { data: adminStaff = [] } = useActiveAdminStaff();
-
-  // Convert conversationId to contactId if provided (backward compatibility)
-  useEffect(() => {
-    if (conversationParam && !contactParam && !groupParam) {
-      let current = true;
-      const supabase = getSupabaseClient();
-      supabase
-        .from("conversations")
-        .select("contact_id,is_group_chat")
-        .eq("id", conversationParam)
-        .maybeSingle<{ contact_id: string | null; is_group_chat: boolean }>()
-        .then(({ data }) => {
-          if (!current) return;
-          if (data?.is_group_chat) {
-            setActiveGroupId(conversationParam);
-            setActiveContactId(null);
-            return;
-          }
-          if (data?.contact_id) {
-            setActiveContactId(data.contact_id);
-            setActiveGroupId(null);
-            if (targetMessageId) return;
-            // Update URL to use contact instead of conversation
-            const params = new URLSearchParams(searchParams.toString());
-            params.delete("conversation");
-            params.set("contact", data.contact_id);
-            router.replace(`/messages?${params.toString()}`);
-          }
-        });
-      return () => {
-        current = false;
-      };
-    }
-  }, [conversationParam, contactParam, groupParam, searchParams, router, targetMessageId]);
 
   // Fetch active contact details for header
   const { data: activeContact } = useQuery({
@@ -140,20 +102,6 @@ export function MessagesView() {
     },
     enabled: !!activeContactId,
   });
-
-  useEffect(() => {
-    if (contactParam) {
-      setActiveContactId(contactParam);
-      setActiveGroupId(null);
-    } else if (groupParam) {
-      setActiveGroupId(groupParam);
-      setActiveContactId(null);
-    } else if (!conversationParam) {
-      setActiveContactId(null);
-      setActiveGroupId(null);
-    }
-    setMobileView(contactParam || groupParam || conversationParam ? "thread" : "list");
-  }, [contactParam, groupParam, conversationParam]);
 
   const activeAggregated = conversationsByContact?.find(
     (c): c is Extract<ConversationListItem, { kind: "contact" }> =>
@@ -268,32 +216,10 @@ export function MessagesView() {
   ], { active: Boolean(referenceTarget), runOnly: true });
 
   useAccessoryTitle(activeSelection ? conversationTitle : "Messages");
-  const handleConversationSelect = (selection: ConversationSelection) => {
-    setComposeIntent(selection.kind === "contact" ? selection : null);
-    setMobileView("thread");
-    const params = new URLSearchParams(searchParams.toString());
-    for (const key of ["contact", "conversation", "group", "message", "focus"]) {
-      params.delete(key);
-    }
-    if (selection.kind === "contact") {
-      setActiveContactId(selection.contactId);
-      setActiveGroupId(null);
-      params.set("contact", selection.contactId);
-    } else {
-      setActiveGroupId(selection.conversationId);
-      setActiveContactId(null);
-      params.set("group", selection.conversationId);
-    }
-    router.push(`/messages?${params.toString()}`);
-  };
-
+  const handleConversationSelect = destination.select;
   const handleBack = () => {
     setIsSearching(false);
-    const params = new URLSearchParams(searchParams.toString());
-    for (const key of ["contact", "conversation", "group", "message", "focus"]) {
-      params.delete(key);
-    }
-    router.push(params.size ? `/messages?${params}` : "/messages");
+    destination.back();
   };
 
   const handleTitleClick = () => {
@@ -314,14 +240,8 @@ export function MessagesView() {
       handleConversationSelect({
         kind: "contact",
         contactId,
-        destinationAddress:
-          composeIntent?.contactId === activeContactId
-            ? composeIntent.destinationAddress
-            : undefined,
-        senderId:
-          composeIntent?.contactId === activeContactId
-            ? composeIntent.senderId
-            : undefined,
+        destinationAddress: composeIntent?.destinationAddress,
+        senderId: composeIntent?.senderId,
       }),
   });
 
@@ -428,16 +348,8 @@ export function MessagesView() {
                 entityType={linkedEntity.type}
                 entityId={linkedEntity.id}
                 initialContactId={activeContactId}
-                initialDestinationAddress={
-                  composeIntent?.contactId === activeContactId
-                    ? composeIntent.destinationAddress
-                    : undefined
-                }
-                initialSenderId={
-                  composeIntent?.contactId === activeContactId
-                    ? composeIntent.senderId
-                    : undefined
-                }
+                initialDestinationAddress={composeIntent?.destinationAddress}
+                initialSenderId={composeIntent?.senderId}
                 hideHistoryToolbar
                 quickReplies={tabScope?.active !== false}
                 quickReplyUnread={isActiveUnread}
@@ -455,7 +367,7 @@ export function MessagesView() {
                 <MessageThread
                   quickReplyFollowThrough={quickSuggestions.followThrough}
                   activityMessageType={tabScope ? (activeGroup ? "group" : linkedEntity?.type ?? "other") : undefined}
-                  referenceFocus={searchParams.get("focus")}
+                  referenceFocus={destination.focus}
                   targetMessageId={targetMessageId}
                   contactId={activeContactId}
                   conversationId={
@@ -471,19 +383,10 @@ export function MessagesView() {
                 />
                 <PersistedComposer
                   contactId={activeContactId}
-                  initialDestinationAddress={
-                    composeIntent?.contactId === activeContactId
-                      ? composeIntent.destinationAddress
-                      : undefined
-                  }
+                  initialDestinationAddress={composeIntent?.destinationAddress}
                   conversationId={activeGroup?.conversationId}
                   groupChatId={activeGroup?.groupChatId}
-                  initialSenderId={
-                    activeGroup?.ownedNumberId ??
-                    (composeIntent?.contactId === activeContactId
-                      ? composeIntent.senderId
-                      : undefined)
-                  }
+                  initialSenderId={activeGroup?.ownedNumberId ?? composeIntent?.senderId}
                   onTyping={isSearching ? () => setIsSearching(false) : undefined}
                   quickReplyThread={quickReplyThread}
                   quickSuggestions={quickSuggestions}

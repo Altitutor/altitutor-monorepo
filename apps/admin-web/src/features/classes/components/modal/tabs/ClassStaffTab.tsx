@@ -1,3 +1,4 @@
+import { messagesDestination } from "@/features/messages/lib/messages-destination";
 import { requestPane } from '@/shared/components/pane-workspace/pane-routing';
 import { EntityActionChip } from '@/shared/components/EntityActionChip';
 import { classStaffReferenceActions } from '@/features/classes/utils/classReferenceActions';
@@ -104,7 +105,7 @@ export function ClassStaffTab({
     try {
       const conversationId = await ensureConversationForRelated(staffId, 'staff');
       if (conversationId) {
-        if (openInNewPane && requestPane('open', `/messages?conversation=${encodeURIComponent(conversationId)}`)) return;
+        if (openInNewPane && requestPane('open', messagesDestination({ kind: "conversation", conversationId }).href)) return;
         openWindow({ conversationId, title: 'Staff' });
       }
     } catch (error) {

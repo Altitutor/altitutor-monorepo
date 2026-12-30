@@ -1,5 +1,7 @@
 "use client";
 
+import { messagesDestination } from "@/features/messages/lib/messages-destination";
+
 import { sessionsApi } from "@/features/sessions/api/sessions";
 import { useCalendarTimezones } from "@altitutor/ui";
 import { requestPane } from "@/shared/components/pane-workspace/pane-routing";
@@ -246,7 +248,7 @@ function SessionDetailView({ id }: { id: string }) {
         "student",
       );
       if (conversationId) {
-        if (openInNewPane && requestPane("open", `/messages?conversation=${encodeURIComponent(conversationId)}`)) return;
+        if (openInNewPane && requestPane("open", messagesDestination({ kind: "conversation", conversationId }).href)) return;
         openWindow({ conversationId, title: "Student" });
       }
     } catch (error) {
@@ -261,7 +263,7 @@ function SessionDetailView({ id }: { id: string }) {
         "staff",
       );
       if (conversationId) {
-        if (openInNewPane && requestPane("open", `/messages?conversation=${encodeURIComponent(conversationId)}`)) return;
+        if (openInNewPane && requestPane("open", messagesDestination({ kind: "conversation", conversationId }).href)) return;
         openWindow({ conversationId, title: "Staff" });
       }
     } catch (error) {

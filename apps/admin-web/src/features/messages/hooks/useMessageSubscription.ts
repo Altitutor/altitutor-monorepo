@@ -1,5 +1,7 @@
 "use client";
 
+import { messagesDestination } from "@/features/messages/lib/messages-destination";
+
 import { useEffect, useRef } from "react";
 import {
   type QueryClient,
@@ -223,7 +225,7 @@ function startSubscription(queryClient: QueryClient, notify: Notify) {
             if (context?.is_group_chat || !context?.contact_id) {
               window.location.assign(
                 new URL(
-                  `/messages?group=${row.conversation_id}`,
+                  messagesDestination({ kind: "group", conversationId: String(row.conversation_id) }).href,
                   window.location.origin,
                 ),
               );

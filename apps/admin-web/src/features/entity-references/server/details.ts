@@ -1,3 +1,4 @@
+import { messagesDestination } from "@/features/messages/lib/messages-destination";
 import "server-only";
 import { BUSINESS_TIMEZONE } from "@altitutor/shared";
 import { PRIORITY_OPTIONS } from "@/shared/constants/entity-properties";
@@ -413,7 +414,7 @@ export async function referenceDetails(
           kind: "messages",
           id: row.conversation_id,
           title: "Messages",
-          query: `conversation=${encodeURIComponent(row.conversation_id)}&message=${encodeURIComponent(id)}`,
+          query: messagesDestination({ kind: "conversation", conversationId: row.conversation_id, messageId: id }).query,
         },
       };
     }

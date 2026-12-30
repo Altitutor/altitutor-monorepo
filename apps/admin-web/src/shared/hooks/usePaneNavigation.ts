@@ -1,4 +1,6 @@
 "use client";
+
+import { messagesDestinationId } from "@/features/messages/lib/messages-destination";
 import { useMemo } from "react";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import {
@@ -33,7 +35,7 @@ export function accessoryDestination(href: string) {
     return null;
   }
   const id = decodedId ?? (destination.kind === "messages"
-    ? url.searchParams.get("contact") ?? url.searchParams.get("group") ?? url.searchParams.get("conversation")
+    ? messagesDestinationId(url.searchParams)
     : null);
   if (!id) return null;
   return { ...destination, id, query: url.search.slice(1) };
