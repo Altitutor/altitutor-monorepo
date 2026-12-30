@@ -8,6 +8,7 @@ import {
 import { NextRequest } from "next/server";
 import { GET as activeAttempt } from "../exam-attempts/active/route";
 import { GET as lessonDetail } from "../learning-modules/[id]/route";
+import { POST as startLesson } from "../learning-modules/[id]/start/route";
 import { GET as studentProfile } from "../profile/route";
 import { GET as quotaUsage } from "../quota-usage/route";
 import { fetchLessonPracticeRecommendation } from "@/features/learning/server/lesson-practice-recommendation";
@@ -37,6 +38,28 @@ beforeEach(() => {
     auth: { getUser },
     from,
   } as never);
+});
+
+it("retains the existing Auth-error contract for the lesson start mutation", async () => {
+  getUser.mockResolvedValue({
+    data: { user: null },
+    error: new AuthSessionMissingError(),
+  });
+
+  const response = await startLesson(
+    new NextRequest(
+      `http://localhost/api/ucat/learning-modules/${lessonId}/start`,
+      {
+        method: "POST",
+      },
+    ),
+    { params: Promise.resolve({ id: lessonId }) },
+  );
+
+  expect(supabaseAdmin?.from).not.toHaveBeenCalled();
+  expect(supabaseAdmin?.rpc).not.toHaveBeenCalled();
+  expect(response.status).toBe(500);
+  expect(await response.json()).toEqual({ error: "Failed to get user" });
 });
 
 describe.each([
