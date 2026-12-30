@@ -2,6 +2,7 @@ import { captureApiError } from "@/lib/sentry/capture-api-error";
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
+import { protectedReadAuthErrorResponse } from "@/lib/supabase/protected-read-auth-error";
 import { isStudentRecoveryEmail, type Database } from "@altitutor/shared";
 import {
   getSupportedIanaTimeZones,
@@ -24,7 +25,7 @@ export async function GET() {
   } = await supabase.auth.getUser();
 
   if (authError) {
-    return NextResponse.json({ error: "Failed to get user" }, { status: 500 });
+    return protectedReadAuthErrorResponse(authError);
   }
 
   if (!user) {
