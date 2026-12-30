@@ -1,5 +1,7 @@
 "use client";
 
+import { messagesDestination } from "@/features/messages/lib/messages-destination";
+
 import { useState } from "react";
 import { useToast } from "@altitutor/ui";
 import { requestPane } from "@/shared/components/pane-workspace/pane-routing";
@@ -38,7 +40,7 @@ export function useOpenPersonMessages(
         });
         return;
       }
-      const query = new URLSearchParams({ contact: contactId }).toString();
+      const query = messagesDestination({ kind: "contact", contactId }).query;
       if (openInNewPane && requestPane("open", `/messages?${query}`)) return;
       panel.openTab({
         kind: "messages",

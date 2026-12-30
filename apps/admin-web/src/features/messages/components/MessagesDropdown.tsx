@@ -1,5 +1,7 @@
 'use client';
 
+import { messagesDestination } from "@/features/messages/lib/messages-destination";
+
 import { useState, useEffect, useMemo } from 'react';
 import { Button } from '@altitutor/ui';
 import { Popover, PopoverContent, PopoverTrigger } from '@altitutor/ui';
@@ -209,7 +211,7 @@ export function MessagesDropdown() {
                     if (selection.kind === 'contact') {
                       handleConversationClick(selection.contactId);
                     } else {
-                      window.location.assign(new URL(`/messages?group=${selection.conversationId}`, window.location.origin));
+                      window.location.assign(new URL(messagesDestination(selection).href, window.location.origin));
                     }
                   }}
                 />

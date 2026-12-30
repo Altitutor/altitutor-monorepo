@@ -1,4 +1,6 @@
 "use client";
+
+import { messagesDestination } from "@/features/messages/lib/messages-destination";
 import { toast } from "sonner";
 import { EntityReferenceHovers } from "@/features/entity-references/components/EntityReferenceHovers";
 import {
@@ -195,7 +197,7 @@ export function EntityNavigationEvents({ children }: { children: ReactNode }) {
             kind: "messages",
             id: detail.conversationId,
             title: detail.title ?? "Messages",
-            query: `conversation=${encodeURIComponent(detail.conversationId)}`,
+            query: messagesDestination({ kind: "conversation", conversationId: detail.conversationId }).query,
           });
         return;
       }

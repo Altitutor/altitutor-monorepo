@@ -1,3 +1,4 @@
+import { messagesDestination } from "@/features/messages/lib/messages-destination";
 export type AgentPaneTarget = { href: string; title: string };
 export const agentPaneRequestEvent = "admin-agent-pane-request";
 
@@ -64,7 +65,7 @@ export function openReferenceInPane(type: string, id: string, href?: string, act
       };
       const target = details.destination;
       const route = details.href ?? (target?.kind === "messages"
-        ? `/messages?${target.query ?? new URLSearchParams({ contact: target.id })}`
+        ? `/messages?${target.query ?? messagesDestination({ kind: "contact", contactId: target.id }).query}`
         : target?.kind === "email" ? `/email/${encodeURIComponent(target.id)}${target.query ? `?${target.query}` : ""}` : undefined);
       if (route) requestPane(action, route);
     })
