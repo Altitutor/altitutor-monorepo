@@ -25,6 +25,7 @@ struct ProbeHost: UIViewControllerRepresentable {
     private weak var zoomGesture: UIPinchGestureRecognizer?
     private var zoomBaseline: (source: Int, audience: Int)?
     private var liveZoomSeen = false
+    private let model = TeachingModel()
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
@@ -34,7 +35,12 @@ struct ProbeHost: UIViewControllerRepresentable {
     private func prepare() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         self.root = root
-        let session = UUID(), store = try LessonStore(root: root, tutorID: UUID())
+        let tutorID = UUID()
+        let session = UUID(), store = try LessonStore(root: root, tutorID: tutorID)
+        if ProcessInfo.processInfo.arguments.contains(where: { ["print-probe", "log-probe", "board-probe"].contains($0) }) {
+            try await prepareClassroomDialogs(session: session, tutorID: tutorID, store: store)
+            return
+        }
         let zoom = ProcessInfo.processInfo.arguments.contains("zoom-probe")
         let bytes = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 600, height: 800)).pdfData { context in
             context.beginPage()
@@ -168,5 +174,86 @@ struct ProbeHost: UIViewControllerRepresentable {
         super.viewDidDisappear(animated)
         monitor?.invalidate(); coordinator?.stop(); ClassroomState.shared.clear()
         if let root { try? FileManager.default.removeItem(at: root) }
+    }
+
+    private func prepareClassroomDialogs(session: UUID, tutorID: UUID, store: LessonStore) async throws {
+        let bytes = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 600, height: 800)).pdfData { context in
+            context.beginPage()
+            UIColor.white.setFill(); context.cgContext.fill(CGRect(x: 0, y: 0, width: 600, height: 800))
+            UIColor.red.setFill()
+            context.cgContext.fill(CGRect(x: 180, y: 200, width: 80, height: 80))
+            ("Classroom worksheet" as NSString).draw(at: CGPoint(x: 40, y: 50), withAttributes: [.font: UIFont.systemFont(ofSize: 32)])
+        }
+        let record = try store.addLocalDocument(title: "Worksheet.pdf", to: session, pdf: bytes)
+        let item = record.resources[0]
+        let document = item.worksheet
+        let pdf = PDFView(frame: CGRect(x: 0, y: 0, width: view.bounds.width, height: view.bounds.height / 2))
+        self.pdf = pdf
+        pdf.displayMode = .singlePageContinuous; pdf.displayDirection = .vertical
+        pdf.autoScales = true; pdf.isInMarkupMode = true
+        view.addSubview(pdf)
+        addChild(audience)
+        audience.view.frame = CGRect(x: 0, y: view.bounds.height / 2, width: view.bounds.width, height: view.bounds.height / 2)
+        view.addSubview(audience.view); audience.didMove(toParent: self)
+        result.frame = CGRect(x: 0, y: view.bounds.height - 45, width: view.bounds.width, height: 45)
+        result.backgroundColor = .white; result.text = "preparing"; result.accessibilityIdentifier = "casting-result"
+        view.addSubview(result)
+
+        let teachingSession = TeachingSession(
+            id: session, title: "Year 10 Maths", classroomTitle: "SESSION-HOME-CAST",
+            kind: "lesson", subjectID: nil, subjectName: nil,
+            startAt: Date(), endAt: Date().addingTimeInterval(3600), room: "A1",
+            students: [], staff: [], parents: [], logged: false
+        )
+        model.profile = TutorProfile(id: tutorID, userID: UUID(), name: "Tutor", canSubmitLogs: true)
+        model.sessions = [teachingSession]
+        model.selectedSessionID = session
+        model.lesson = record
+        model.activeResourceID = item.id
+        let board = ProcessInfo.processInfo.arguments.contains("board-probe")
+        model.viewer = !board
+        if board {
+            model.showLessonInformation()
+            try await Task.sleep(for: .seconds(1))
+            result.text = ClassroomState.shared.worksheet == nil && ClassroomState.shared.lesson?.title == "SESSION-HOME-CAST"
+                ? "board-shows-session"
+                : "FAIL: board view did not show session information"
+            return
+        }
+
+        ClassroomState.shared.allowWorksheet(document.id)
+        let surface = PDFDocumentSurface(document: document, sessionID: session, store: store, isWorksheet: true,
+            laserMode: .off, navigation: PDFPageNavigation(), onEdit: {}, onError: { [weak self] error in self?.result.text = "ERROR: \(error)" })
+        let coordinator = surface.makeCoordinator(); self.coordinator = coordinator; coordinator.attach(pdf)
+        let deadline = CACurrentMediaTime() + 15
+        while CACurrentMediaTime() < deadline {
+            if ClassroomState.shared.worksheet != nil, redPixels(in: audience.view, scale: 0.25) > 25 { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        guard ClassroomState.shared.worksheet != nil, redPixels(in: audience.view, scale: 0.25) > 25 else {
+            result.text = "FAIL: initial cast worksheet did not render"
+            return
+        }
+        if ProcessInfo.processInfo.arguments.contains("log-probe") {
+            model.showLessonInformation()
+        } else {
+            model.presentPrint(document)
+        }
+        try await Task.sleep(for: .seconds(1))
+        if !keptAnnotatedCast() {
+            result.text = ProcessInfo.processInfo.arguments.contains("log-probe")
+                ? "FAIL: tutor log dialog hid annotated cast and showed session name"
+                : "FAIL: print dialog hid annotated cast and showed session name"
+            return
+        }
+        model.allowActiveWorksheet()
+        try await Task.sleep(for: .seconds(1))
+        result.text = keptAnnotatedCast()
+            ? "dialogs-kept-annotated-cast"
+            : "FAIL: dismissing the dialog hid annotated cast and showed session name"
+    }
+
+    private func keptAnnotatedCast() -> Bool {
+        ClassroomState.shared.worksheet != nil && redPixels(in: audience.view, scale: 0.25) > 25
     }
 }

@@ -27,4 +27,23 @@ final class CastingUITests: XCTestCase {
         XCTAssertTrue(result.waitForExistence(timeout: 15))
         XCTAssertTrue(result.wait(for: \.label, toEqual: "solutions-private", timeout: 15), result.label)
     }
+
+    @MainActor func testPrintDialogKeepsAnnotatedCast() {
+        assertCastingResult(arguments: ["print-probe"], expected: "dialogs-kept-annotated-cast")
+    }
+
+    @MainActor func testTutorLogDialogKeepsAnnotatedCast() {
+        assertCastingResult(arguments: ["log-probe"], expected: "dialogs-kept-annotated-cast")
+    }
+
+    @MainActor func testBoardViewShowsSessionInformation() {
+        assertCastingResult(arguments: ["board-probe"], expected: "board-shows-session")
+    }
+
+    @MainActor private func assertCastingResult(arguments: [String], expected: String) {
+        let app = XCUIApplication(); app.launchArguments = arguments; app.launch()
+        let result = app.staticTexts["casting-result"]
+        XCTAssertTrue(result.waitForExistence(timeout: 15))
+        XCTAssertTrue(result.wait(for: \.label, toEqual: expected, timeout: 25), result.label)
+    }
 }
