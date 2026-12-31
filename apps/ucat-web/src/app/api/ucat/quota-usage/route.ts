@@ -1,6 +1,7 @@
 import { captureApiError } from "@/lib/sentry/capture-api-error";
 import { NextResponse } from "next/server";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
+import { protectedReadAuthErrorResponse } from "@/lib/supabase/protected-read-auth-error";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { getQuotaUsageForStudent } from "@/lib/ucat/quota/quota-service";
 
@@ -16,7 +17,7 @@ export async function GET() {
   } = await supabase.auth.getUser();
 
   if (authError) {
-    return NextResponse.json({ error: "Failed to get user" }, { status: 500 });
+    return protectedReadAuthErrorResponse(authError);
   }
 
   if (!user) {

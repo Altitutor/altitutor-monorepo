@@ -5,6 +5,7 @@ import {
   fetchLessonPracticeRecommendationFromExamples,
 } from "@/features/learning/server/lesson-practice-recommendation";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
+import { protectedReadAuthErrorResponse } from "@/lib/supabase/protected-read-auth-error";
 import { requireStudentAdminClient } from "@/lib/ucat/skill-trainer/api-auth";
 import {
   checkQuotaForAction,
@@ -15,7 +16,7 @@ type RouteContext = { params: Promise<{ id: string }> };
 
 export async function GET(_request: NextRequest, context: RouteContext) {
   const { id } = await context.params;
-  const auth = await requireStudentAdminClient();
+  const auth = await requireStudentAdminClient(protectedReadAuthErrorResponse);
   if (!auth.ok) return auth.response;
 
   const supabase = await getSupabaseServerClient();
