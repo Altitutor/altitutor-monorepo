@@ -39,6 +39,10 @@ Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
   writable: true,
 });
 
+jest.mock("@/components/theme/theme-toggle", () => ({
+  ThemeToggle: () => null,
+}));
+
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ replace, prefetch }),
   useSearchParams: () => new URLSearchParams(searchParamsValue),

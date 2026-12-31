@@ -11,6 +11,7 @@ import type {
 } from "@/features/question-engine/model/types";
 import { useQuotaLimitDialog } from "@/features/ucat-access/context/upsell-dialog-context";
 import { finalizeExamAttempt } from "@/features/exam-attempts/api/exam-attempts-api";
+import { submitPracticeCompletion } from "@/features/practice/api/submit-practice-completion";
 import { SECTION_NAME_TO_NUMBER } from "@/features/sets/lib/section-labels";
 import {
   QuotaExceededError,
@@ -46,11 +47,6 @@ type FinalizeAttemptResponse = {
   success?: boolean;
   earnedDiscount?: boolean;
   discountCents?: number;
-};
-
-type CompletePracticeSessionInput = {
-  sessionId: string;
-  answers: UpsertQuestionAttemptInput[];
 };
 
 type SetAttemptState = {
@@ -290,46 +286,10 @@ export function useQuestionEnginePersistence({
     onError: handleQuotaError,
   });
 
-  type PracticeSessionResponse = {
-    success?: boolean;
-    earnedDiscount?: boolean;
-    discountCents?: number;
-  };
-  const completePracticeSession = useMutation<
-    PracticeSessionResponse,
-    Error,
-    CompletePracticeSessionInput
-  >({
-    // Completion includes the final answer batch and must run behind any
-    // already queued autosaves for the same engine.
+  const completePracticeSession = useMutation({
+    // Keep the final answer batch behind earlier autosaves for this engine.
     scope: { id: "question-attempt-upserts" },
-    mutationFn: async (input) => {
-      const response = await fetch(
-        `/api/ucat/practice-sessions/${input.sessionId}`,
-        {
-          method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            complete: true,
-            answers: input.answers.map(
-              ({
-                studentQuestionSetAttemptId: _setAttemptId,
-                studentPracticeSessionId: _practiceSessionId,
-                learningModuleBlockId: _learningModuleBlockId,
-                ...answer
-              }) => answer,
-            ),
-          }),
-        },
-      );
-      if (!response.ok) {
-        throw new Error("Failed to complete practice session");
-      }
-      return response.json() as Promise<PracticeSessionResponse>;
-    },
-    onSuccess: refreshPracticeStreak,
+    mutationFn: submitPracticeCompletion,
   });
 
   const withLearnContext = useCallback(

@@ -1,6 +1,7 @@
 import { captureApiError } from "@/lib/sentry/capture-api-error";
 import { NextResponse } from "next/server";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
+import { protectedReadAuthErrorResponse } from "@/lib/supabase/protected-read-auth-error";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { getActiveExamAttempt } from "@/lib/ucat/exam-attempt/service";
 import { createDiscoveryTiming } from "@/lib/ucat/exam-attempt/discovery-timing";
@@ -31,7 +32,7 @@ async function discover(timing: ReturnType<typeof createDiscoveryTiming>) {
   } = await timing.measure("auth", () => supabase.auth.getUser());
 
   if (authError) {
-    return NextResponse.json({ error: "Failed to get user" }, { status: 500 });
+    return protectedReadAuthErrorResponse(authError);
   }
   if (!user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });

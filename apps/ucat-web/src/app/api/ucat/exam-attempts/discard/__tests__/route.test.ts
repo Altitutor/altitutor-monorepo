@@ -176,7 +176,11 @@ describe("POST /api/ucat/exam-attempts/discard", () => {
     mockDiscardExamAttempt.mockResolvedValue(discarded);
     const response = await POST(discardRequest("practice", referer));
 
-    await expect(response.json()).resolves.toEqual({ success: true, discarded });
+    await expect(response.json()).resolves.toEqual({
+      success: true,
+      discarded,
+      ...(discarded ? { practiceAccountId: "user-1" } : {}),
+    });
     expect(after).not.toHaveBeenCalled();
     expect(mockFrom).toHaveBeenCalledTimes(1);
   });

@@ -66,7 +66,11 @@ export async function POST(request: NextRequest) {
         body.attemptId,
       );
     }
-    return NextResponse.json({ success: true, discarded });
+    return NextResponse.json({
+      success: true,
+      discarded,
+      ...(body.kind === "practice" && discarded ? { practiceAccountId: user.id } : {}),
+    });
   } catch (error) {
     captureApiError(error, "/api/ucat/exam-attempts/discard");
     return NextResponse.json(

@@ -8,6 +8,8 @@ import {
   fetchActiveExamAttempt,
 } from "../api/exam-attempts-api";
 import {
+  clearLegacyPracticeCompletion,
+  clearPracticeCompletion,
   clearPracticeSession,
   getPracticeSession,
 } from "@/features/practice/lib/session-storage";
@@ -107,10 +109,14 @@ export function useConfirmedExamAttemptDiscard({
     const request = (async () => {
       try {
         if (confirmedRef.current !== key) {
-          await discardExamAttempt({
+          const { practiceAccountId } = await discardExamAttempt({
             kind: target.kind,
             attemptId: target.attemptId,
           });
+          if (target.kind === "practice" && practiceAccountId) {
+            clearPracticeCompletion(practiceAccountId, target.attemptId);
+            clearLegacyPracticeCompletion(target.attemptId);
+          }
           confirmedRef.current = key;
           operation.confirmed = true;
         }

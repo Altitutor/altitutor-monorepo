@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { format } from 'date-fns';
+import { useEffect, useRef, useState } from 'react';
+import { format, parseISO } from 'date-fns';
 import { AlertTriangle, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
 import { DEFAULT_VENUE_TIMEZONE, schedulingDateKey, type Tables } from '@altitutor/shared';
 import { Badge, Button, ClassStatusBadge, DurationPicker, Input, Label, SearchableSelect, SmartDatePickerField, TimePicker, addMinutesToTime, durationMinutesBetween, shiftStartKeepingDuration } from '@altitutor/ui';
@@ -13,7 +13,7 @@ import { useVenueTimezone } from '@/features/scheduling/hooks/useVenueTimezone';
 import { useBillingPricing, useSubjectPricingOverrides } from '@/features/billing';
 import { useApplyClassSchedule, useClassScheduleTimeline, usePreviewClassSchedule } from '../../../hooks/useClassesQuery';
 import type { ClassBillingType, ClassSchedulePlan, ClassScheduleProposal, ClassScheduleRow, ScheduledOfferingType, StoredClassSchedule } from '../../../types/schedule';
-import { buildClassScheduleProposal, resolveClassScheduleRows, validateClassScheduleRows } from '../../../utils/classScheduleForm';
+import { buildClassScheduleProposal, resolveClassScheduleRows, resolveScheduleEffectiveFrom, validateClassScheduleRows } from '../../../utils/classScheduleForm';
 import { calculateStandardClassSessionPrice, resolveStandardClassRate } from '../../../utils/classPricing';
 import { partitionClassScheduleTimeline } from '../../../utils/classScheduleTimeline';
 import { GeneratedTimetablePreview } from '../../GeneratedTimetablePreview';
@@ -122,6 +122,7 @@ export function ClassInfoTab({ classData, subject, subjects, isEditing, isLoadin
   const { data: calendarTimezone } = useCalendarTimezone(isEditing);
   const scheduleTimezone = classData.schedule_timezone ?? DEFAULT_VENUE_TIMEZONE;
   const today = schedulingDateKey(new Date(), scheduleTimezone);
+  const earliestEffectiveDate = resolveScheduleEffectiveFrom(classData.session_start_date, today);
   const { data: scheduleTimeline, isLoading: isScheduleLoading } = useClassScheduleTimeline(classData.id);
   const { data: billingPricing = [], isLoading: isBillingPricingLoading } = useBillingPricing();
   const { data: pricingOverrides = [], isLoading: isPricingOverridesLoading } = useSubjectPricingOverrides();
@@ -140,6 +141,7 @@ export function ClassInfoTab({ classData, subject, subjects, isEditing, isLoadin
   const [proposal, setProposal] = useState<ClassScheduleProposal | null>(null);
   const [plan, setPlan] = useState<ClassSchedulePlan | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const actionsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!isEditing || isScheduleLoading || scheduleTimeline === undefined) return;
@@ -153,15 +155,17 @@ export function ClassInfoTab({ classData, subject, subjects, isEditing, isLoadin
     setFrequencyWeeks(storedSchedule?.frequencyWeeks ?? 1);
     setClassStatus(classData.status === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE');
     setEffectiveFrom(
-      storedSchedule?.effectiveFrom && storedSchedule.effectiveFrom >= today
+      storedSchedule?.effectiveFrom && storedSchedule.effectiveFrom >= earliestEffectiveDate
         ? storedSchedule.effectiveFrom
-        : today < classData.session_start_date
-          ? classData.session_start_date
-          : today
+        : earliestEffectiveDate
     );
     setEndDate(classData.session_end_date);
     setProposal(null); setPlan(null); setError(null);
-  }, [classData, isEditing, isScheduleLoading, scheduleTimeline, storedSchedule, today]);
+  }, [classData, earliestEffectiveDate, isEditing, isScheduleLoading, scheduleTimeline, storedSchedule]);
+
+  useEffect(() => {
+    if (error) actionsRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [error]);
 
   const markChanged = () => { setProposal(null); setPlan(null); setError(null); };
   const updateRow = (id: string, patch: Partial<ClassScheduleRow>) => {
@@ -174,7 +178,14 @@ export function ClassInfoTab({ classData, subject, subjects, isEditing, isLoadin
     const validationError = validateClassScheduleRows(rows);
     if (validationError) return setError(validationError);
     if (!endDate || endDate < classData.session_start_date) return setError('The Class end date must be on or after its start date.');
-    if (effectiveFrom < today || effectiveFrom > endDate) return setError('The effective date must be today or later and inside the Class dates.');
+    if (endDate < earliestEffectiveDate) {
+      return setError(`Extend the session end date to ${format(parseISO(earliestEffectiveDate), 'd MMM yyyy')} or later.`);
+    }
+    if (effectiveFrom < earliestEffectiveDate || effectiveFrom > endDate) {
+      const earliest = format(parseISO(earliestEffectiveDate), 'd MMM yyyy');
+      const latest = format(parseISO(endDate), 'd MMM yyyy');
+      return setError(`Choose an effective date between ${earliest} and ${latest}.`);
+    }
     const nextProposal = buildClassScheduleProposal({
       classId: classData.id, sessionType,
       subjectId: sessionType === 'CLASS' ? subjectId : null,
@@ -213,7 +224,6 @@ export function ClassInfoTab({ classData, subject, subjects, isEditing, isLoadin
   if (isEditing) {
     return (
       <form id="class-edit-form" className="flex min-h-0 flex-1 flex-col gap-6" onSubmit={(event) => { event.preventDefault(); void (plan ? apply() : preview()); }}>
-        {error && <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">{error}</div>}
         {busy && rows.length === 0 ? <div className="flex justify-center p-10"><Loader2 className="h-5 w-5 animate-spin" /></div> : !plan ? <>
           <PropertyForm className="items-center">
             <Label>Offering type:</Label>
@@ -243,8 +253,11 @@ export function ClassInfoTab({ classData, subject, subjects, isEditing, isLoadin
             <Label>Session end date:</Label>
             <SmartDatePickerField value={endDate} minDate={effectiveFrom || classData.session_start_date} onChange={(value) => { setEndDate(value ?? ''); markChanged(); }} />
 
-            <Label>Changes effective from:</Label>
-            <SmartDatePickerField value={effectiveFrom} minDate={today} onChange={(value) => { setEffectiveFrom(value ?? ''); markChanged(); }} />
+            <Label htmlFor="class-schedule-effective-date">
+              Changes effective from:
+              <span className="sr-only"> {effectiveFrom ? format(parseISO(effectiveFrom), 'd MMM yyyy') : 'Select date'}</span>
+            </Label>
+            <SmartDatePickerField id="class-schedule-effective-date" value={effectiveFrom} minDate={today} onChange={(value) => { setEffectiveFrom(value ?? ''); markChanged(); }} />
 
             <Label>Repeat:</Label>
             <SearchableSelect<(typeof FREQUENCIES)[number]> items={FREQUENCIES} value={FREQUENCIES.find((item) => item.value === frequencyWeeks) ?? null} onValueChange={(item) => { setFrequencyWeeks(item?.value ?? 1); markChanged(); }} getItemId={(item) => String(item.value)} getItemLabel={(item) => item.label} disabled={busy} />
@@ -274,12 +287,15 @@ export function ClassInfoTab({ classData, subject, subjects, isEditing, isLoadin
           {plan.removals.length > 0 && <div className="max-h-64 divide-y overflow-y-auto rounded-md border">{plan.removals.map((removal) => <div key={removal.session_id} className="flex justify-between p-3 text-sm"><span>{new Date(removal.start_at).toLocaleString('en-AU', { timeZone: 'Australia/Adelaide' })}</span><span>{removal.action.toLowerCase()}</span></div>)}</div>}
           <Button type="button" variant="outline" disabled={busy} onClick={() => { setPlan(null); setProposal(null); }}>Back to editing</Button>
         </div>}
-        <div className="sticky bottom-0 z-10 -mx-4 mt-auto flex shrink-0 justify-end gap-2 border-t bg-background px-4 py-4">
-          <Button type="button" variant="outline" disabled={busy} onClick={onCancelEdit}>Cancel</Button>
-          <Button type="submit" disabled={busy || rows.length === 0}>
-            {(previewMutation.isPending || applyMutation.isPending) && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            {plan ? 'Apply offering changes' : 'Review changes'}
-          </Button>
+        <div ref={actionsRef} className="sticky bottom-0 z-10 -mx-4 mt-auto flex shrink-0 flex-col gap-2 border-t bg-background px-4 py-4">
+          {error && <div role="alert" className="rounded-md bg-red-50 p-3 text-sm text-red-700 dark:bg-red-900/20 dark:text-red-400">{error}</div>}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" disabled={busy} onClick={onCancelEdit}>Cancel</Button>
+            <Button type="submit" disabled={busy || rows.length === 0}>
+              {(previewMutation.isPending || applyMutation.isPending) && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              {plan ? 'Apply offering changes' : 'Review changes'}
+            </Button>
+          </div>
         </div>
       </form>
     );

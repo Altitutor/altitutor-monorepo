@@ -18,6 +18,7 @@ jest.mock(
   "@/features/interface-preferences/hooks/use-ucat-interface-preferences",
   () => ({
     useUcatInterfacePreferences: () => ({
+      canSavePreferences: true,
       preferences: {
         examToolbarVisible: true,
         examToolbarLayout: "compact_top",

@@ -48,7 +48,7 @@ export function getServerSupabaseClient() {
  * by the deployment scripts for backward compatibility.
  * Supports both SUPABASE_SERVICE_ROLE_KEY and SUPABASE_SECRET_KEY for flexibility.
  */
-export function getServerSupabaseAdmin() {
+export function getServerSupabaseAdmin(fetchImpl?: typeof fetch) {
   // Support both SUPABASE_SERVICE_ROLE_KEY and SUPABASE_SECRET_KEY for backward compatibility
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY;
   
@@ -77,6 +77,7 @@ export function getServerSupabaseAdmin() {
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     serviceRoleKey,
     {
+      global: { fetch: fetchImpl },
       auth: {
         autoRefreshToken: false,
         persistSession: false,

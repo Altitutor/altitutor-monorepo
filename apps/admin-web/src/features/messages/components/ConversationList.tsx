@@ -1,5 +1,7 @@
 'use client';
 
+import { messagesDestination } from "@/features/messages/lib/messages-destination";
+
 import { useState, useMemo, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { AdminPageActionButton } from '@/shared/components/admin-page-action-button';
@@ -201,7 +203,7 @@ export function ConversationList({
                   <div
                     role="button"
                     data-shortcut-list-item
-                    data-pane-href={`/messages?group=${encodeURIComponent(aggregated.conversationId)}`}
+                    data-pane-href={messagesDestination({ kind: "group", conversationId: aggregated.conversationId }).href}
                     tabIndex={0}
                     className={`w-full p-3 text-left hover:bg-muted cursor-pointer ${isActive ? 'md:bg-muted' : ''}`}
                     onClick={() => onSelect({ kind: 'group', conversationId: aggregated.conversationId })}
@@ -261,7 +263,7 @@ export function ConversationList({
                 <div
                   role="button"
                   data-shortcut-list-item
-                  data-pane-href={`/messages?contact=${encodeURIComponent(aggregated.contactId)}`}
+                  data-pane-href={messagesDestination({ kind: "contact", contactId: aggregated.contactId }).href}
                   tabIndex={0}
                   className={`w-full text-left p-3 hover:bg-muted cursor-pointer ${isActive ? 'md:bg-muted' : ''}`}
                   onClick={() => onSelect({ kind: 'contact', contactId: aggregated.contactId })}

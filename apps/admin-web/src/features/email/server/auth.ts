@@ -6,7 +6,7 @@ import {
 import { createClient } from "@/shared/lib/supabase/server-ssr";
 import { getServerSupabaseAdmin } from "@/shared/lib/supabase/server";
 
-export async function emailStaffAccess() {
+export async function emailStaffAccess(adminFetch?: typeof fetch) {
   const db = await createClient();
   const {
     data: { user },
@@ -22,14 +22,19 @@ export async function emailStaffAccess() {
     .eq("role", "ADMINSTAFF")
     .eq("status", "ACTIVE")
     .single();
-  const admin = getServerSupabaseAdmin();
+  const admin = getServerSupabaseAdmin(adminFetch);
   if (staff.error || !staff.data || !admin)
     return { error: "Server configuration unavailable", status: 503 } as const;
   return { db, admin, staff: staff.data };
 }
 
-export async function emailAccess({ reportIdentityOutage = false } = {}) {
-  const access = await emailStaffAccess();
+export async function emailAccess(
+  { reportIdentityOutage = false, adminFetch }: {
+    reportIdentityOutage?: boolean;
+    adminFetch?: typeof fetch;
+  } = {},
+) {
+  const access = await emailStaffAccess(adminFetch);
   if (access.error !== undefined) return { error: access.error, status: access.status };
   try {
     const mailbox = await ensureMailboxIdentity(access.admin);

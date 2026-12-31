@@ -56479,6 +56479,10 @@ export type Database = {
         }
         Returns: string
       }
+      merge_ucat_interface_preferences: {
+        Args: { p_auth_user_id: string; p_patch: Json }
+        Returns: Json
+      }
       migrate_text_to_tiptap_jsonb: { Args: { val: string }; Returns: Json }
       mobile_push_category: {
         Args: { p_scope: string; p_type: string }
@@ -56541,6 +56545,24 @@ export type Database = {
       patch_workspace_workbook: {
         Args: { p_change: Json; p_id: string; p_request_id: string }
         Returns: Json
+      }
+      persist_ucat_practice_answers: {
+        Args: {
+          p_attempts: Json
+          p_expected_stem_delivery_revision?: number
+          p_score_points?: number
+          p_session_id: string
+          p_single_save?: boolean
+          p_student_id: string
+          p_total_points?: number
+        }
+        Returns: {
+          outcome: string
+          question_attempt_id: string
+          question_count: number
+          score_points: number
+          total_points: number
+        }[]
       }
       precreate_admin_shift_sessions: {
         Args: {

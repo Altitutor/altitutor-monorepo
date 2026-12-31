@@ -1,5 +1,7 @@
 "use client";
 
+import { restoreMessagesDestination } from "@/features/messages/lib/messages-destination";
+
 import {
   createContext,
   useCallback,
@@ -46,27 +48,14 @@ export function accessoryHref(destination: AccessoryDestination) {
   return `/${family}${destination.id ? `/${encodeURIComponent(destination.id)}` : ""}${query}`;
 }
 
-function messagesConversationId(query: string, fallback?: string) {
-  const params = new URLSearchParams(query);
-  return (
-    params.get("contact") ??
-    params.get("group") ??
-    params.get("conversation") ??
-    fallback
-  );
-}
-
 function recordDestination<T extends AccessoryDestination>(value: T): T | null {
   if (!kinds.includes(value.kind)) return null;
-  const id = value.kind === "messages"
-    ? messagesConversationId(value.query ?? "", value.id)
-    : value.id;
-  if (!id?.trim()) return null;
-  const query = new URLSearchParams(value.query ?? "");
-  if (value.kind === "messages" && !messagesConversationId(query.toString())) {
-    query.set("contact", id);
-  }
-  return { ...value, id, ...(value.query !== undefined || value.kind === "messages" ? { query: query.toString() } : {}) };
+  const destination = value.kind === "messages"
+    ? restoreMessagesDestination(value.query ?? "", value.id)
+    : { id: value.id, query: value.query };
+  if (!destination?.id?.trim()) return null;
+  const query = new URLSearchParams(destination.query ?? "");
+  return { ...value, id: destination.id, ...(value.query !== undefined || value.kind === "messages" ? { query: query.toString() } : {}) };
 }
 export type AccessoryTab = {
   owner?: AccessoryOwner;
@@ -214,10 +203,7 @@ export function AccessoryPanelProvider({ children }: { children: ReactNode }) {
       if (requestPane("navigate", accessoryHref(record), "primary")) return;
       setWorkspace((current) => {
         const query = tab.query ?? "";
-        const id =
-          tab.kind === "messages"
-            ? messagesConversationId(query, tab.id)
-            : tab.id;
+        const id = tab.id;
         const existing = current.tabs.find((t) => {
           if (t.kind !== tab.kind) return false;
           return t.id === id;
