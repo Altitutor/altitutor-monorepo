@@ -12,7 +12,7 @@ export type JsonValue =
 export interface NormalizedHeartbeat {
   status: "healthy" | "degraded";
   capabilities: string[];
-  metrics: Record<string, number | boolean>;
+  metrics: Record<string, number | boolean | string>;
 }
 
 export function connectorOutcome(value: unknown): ConnectorOutcome | null {
@@ -104,6 +104,7 @@ export function normalizeHeartbeatStatus(value: unknown): NormalizedHeartbeat {
     value.currentClaimAgeMs,
     "status.currentClaimAgeMs",
   );
+  const deploy = normalizeDeployStatus(value.deploy);
   const capabilities = [
     ...(bluebubblesConnected ? ["bluebubbles"] : []),
     ...(privateApiConnected ? ["private-api"] : []),
@@ -136,8 +137,56 @@ export function normalizeHeartbeatStatus(value: unknown): NormalizedHeartbeat {
         ? {}
         : { oldestPendingCompletionAgeMs }),
       ...(currentClaimAgeMs === undefined ? {} : { currentClaimAgeMs }),
+      ...deploy,
     },
   };
+}
+
+const DEPLOY_STATES = new Set([
+  "idle",
+  "running",
+  "deployed",
+  "failed",
+  "skipped",
+  "deferred",
+  "rolled_back",
+  "unknown",
+]);
+
+function normalizeDeployStatus(
+  value: unknown,
+): Record<string, string> {
+  if (value === undefined || value === null) return {};
+  if (!isRecord(value)) throw new Error("status.deploy must be an object");
+  const state = typeof value.state === "string" && DEPLOY_STATES.has(value.state)
+    ? value.state
+    : "unknown";
+  const detail = sanitizeDeployDetail(value.detail);
+  const desiredSha = sanitizeSha(value.desiredSha);
+  const deployedSha = sanitizeSha(value.deployedSha);
+  const updatedAt = typeof value.updatedAt === "string" &&
+      Number.isFinite(Date.parse(value.updatedAt))
+    ? new Date(value.updatedAt).toISOString()
+    : null;
+  return {
+    deployState: state,
+    ...(detail ? { deployDetail: detail } : {}),
+    ...(desiredSha ? { deployDesiredSha: desiredSha } : {}),
+    ...(deployedSha ? { deploySha: deployedSha } : {}),
+    ...(updatedAt ? { deployUpdatedAt: updatedAt } : {}),
+  };
+}
+
+function sanitizeSha(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return /^[0-9a-f]{7,40}$/i.test(trimmed) ? trimmed.toLowerCase() : null;
+}
+
+function sanitizeDeployDetail(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const cleaned = value.replace(/[^\x20-\x7E]/g, " ").replace(/\s+/g, " ").trim();
+  return cleaned ? cleaned.slice(0, 120) : null;
 }
 
 function optionalCount(value: unknown, name: string): number | undefined {
