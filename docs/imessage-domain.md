@@ -79,8 +79,9 @@ processing error or no completion timestamp retain their original body.
 - `{"action":"renew","connectorId":"...","commandId":"...","claimGeneration":1}` extends that
   one active lease. It does not run from the heartbeat and cannot extend past 30 minutes from
   `execution_started_at`.
-- `{"action":"heartbeat","connectorId":"...","status":{"bluebubblesConnected":true,"privateApiConnected":true,"webhookRegistered":true,"outbox":{...},...}}`
-  derives health and stores only sanitized capabilities, booleans, counts, and timestamps.
+- `{"action":"heartbeat","connectorId":"...","build":"<git sha>","deliveryErrorCode":null,"status":{"bluebubblesConnected":true,"privateApiConnected":true,"webhookRegistered":true,"outbox":{...},"deploy":{"state":"idle","deployedSha":"..."},...}}`
+  derives health and stores only sanitized capabilities, booleans, counts, timestamps, the
+  running build SHA, the last delivery error code, and the Mac auto-deploy status.
 - `{"action":"realtime_session","connectorId":"..."}` returns a short-lived Auth access token,
   publishable anon key, and private wake topic so the Mac can subscribe to
   `imessage:connector:wake` without using `service_role`. The wake payload is `{ "v": 1 }` only.
