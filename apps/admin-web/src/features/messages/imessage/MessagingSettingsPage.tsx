@@ -71,6 +71,11 @@ function metricTimestamp(metrics: Record<string, unknown> | null | undefined, ke
   return null;
 }
 
+function metricText(metrics: Record<string, unknown> | null | undefined, keys: string[]) {
+  const value = getMetric(metrics, keys);
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
 function metricAlerts(metrics: Record<string, unknown> | null | undefined) {
   const value = getMetric(metrics, ['alerts', 'activeAlerts']);
   if (!Array.isArray(value)) return [];
@@ -129,6 +134,12 @@ export function MessagingSettingsPage() {
   const outboxDead = metricNumber(metrics, ['outboxDead', 'outbox_dead']);
   const lastForwardedAt = metricTimestamp(metrics, ['lastForwardedAt', 'lastForwardAt', 'last_forwarded_at']);
   const lastReconciledAt = metricTimestamp(metrics, ['lastReconciledAt', 'lastReconcileAt', 'last_reconciled_at']);
+  const reportingHealthy = metricBoolean(metrics, ['reportingHealthy', 'reporting_healthy']);
+  const persistenceHealthy = metricBoolean(metrics, ['persistenceHealthy', 'persistence_healthy']);
+  const wakeConnected = metricBoolean(metrics, ['wakeConnected', 'wake_connected']);
+  const deployState = metricText(metrics, ['deployState', 'deploy_state']);
+  const deployDetail = metricText(metrics, ['deployDetail', 'deploy_detail']);
+  const deploySha = metricText(metrics, ['deploySha', 'deployedSha', 'deploy_sha']);
   const alerts = metricAlerts(metrics);
 
   const handleRestart = async (reason?: string) => {
@@ -170,11 +181,17 @@ export function MessagingSettingsPage() {
           <div><dt className="text-xs text-muted-foreground">BlueBubbles</dt><dd className="mt-1"><HealthValue healthy={bluebubblesConnected} /></dd></div>
           <div><dt className="text-xs text-muted-foreground">Private API</dt><dd className="mt-1"><HealthValue healthy={privateApiConnected} /></dd></div>
           <div><dt className="text-xs text-muted-foreground">Webhook</dt><dd className="mt-1"><HealthValue healthy={webhookRegistered} /></dd></div>
-          <div><dt className="text-xs text-muted-foreground">Safe server info</dt><dd className="mt-1 text-sm">{state?.host_label ?? 'Unknown'}{state?.app_version ? ` · ${state.app_version}` : ''}</dd></div>
+          <div><dt className="text-xs text-muted-foreground">Build</dt><dd className="mt-1 text-sm font-mono">{state?.app_version ?? 'Unknown'}</dd></div>
+          <div><dt className="text-xs text-muted-foreground">Safe server info</dt><dd className="mt-1 text-sm">{state?.host_label ?? 'Unknown'}</dd></div>
           <div><dt className="text-xs text-muted-foreground">Outbox pending</dt><dd className="mt-1 text-sm">{outboxPending ?? 'Unknown'}</dd></div>
           <div><dt className="text-xs text-muted-foreground">Outbox dead</dt><dd className="mt-1 text-sm">{outboxDead ?? 'Unknown'}</dd></div>
           <div><dt className="text-xs text-muted-foreground">Last forward</dt><dd className="mt-1 text-sm">{formatTimestamp(lastForwardedAt)}</dd></div>
           <div><dt className="text-xs text-muted-foreground">Last reconcile</dt><dd className="mt-1 text-sm">{formatTimestamp(lastReconciledAt)}</dd></div>
+          <div><dt className="text-xs text-muted-foreground">Reporting</dt><dd className="mt-1"><HealthValue healthy={reportingHealthy} /></dd></div>
+          <div><dt className="text-xs text-muted-foreground">Persistence</dt><dd className="mt-1"><HealthValue healthy={persistenceHealthy} /></dd></div>
+          <div><dt className="text-xs text-muted-foreground">Realtime wake</dt><dd className="mt-1"><HealthValue healthy={wakeConnected} /></dd></div>
+          <div><dt className="text-xs text-muted-foreground">Deploy</dt><dd className="mt-1 text-sm">{deployState ?? 'Unknown'}{deploySha ? ` · ${deploySha.slice(0, 12)}` : ''}</dd></div>
+          <div className="sm:col-span-2"><dt className="text-xs text-muted-foreground">Deploy detail</dt><dd className="mt-1 text-sm">{deployDetail ?? 'Unknown'}</dd></div>
         </dl>
       </section>
 
