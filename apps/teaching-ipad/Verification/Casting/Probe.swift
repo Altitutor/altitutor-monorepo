@@ -35,6 +35,19 @@ struct ProbeHost: UIViewControllerRepresentable {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         self.root = root
         let session = UUID(), store = try LessonStore(root: root, tutorID: UUID())
+        if ProcessInfo.processInfo.arguments.contains("tools-probe") {
+            result.frame = CGRect(x: 0, y: view.bounds.height - 45, width: view.bounds.width, height: 45)
+            result.backgroundColor = .white; result.accessibilityIdentifier = "casting-result"
+            view.addSubview(result)
+            let picker = TeachingDrawingTools.makePicker(state: TeachingLaserPickerState())
+            let items = picker.toolItems
+            let hidden = items.compactMap { ($0 as? PKToolPickerInkingItem)?.inkingTool.inkType }
+                .contains { TeachingDrawingTools.isHidden($0) }
+            let laserFirst = items.first?.identifier == TeachingDrawingTools.laserIdentifier
+            let drawingSelected = picker.selectedToolItemIdentifier != TeachingDrawingTools.laserIdentifier
+            result.text = !hidden && laserFirst && drawingSelected ? "teaching-tools" : "FAIL: teaching picker tools"
+            return
+        }
         let zoom = ProcessInfo.processInfo.arguments.contains("zoom-probe")
         let bytes = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 600, height: 800)).pdfData { context in
             context.beginPage()
@@ -61,7 +74,12 @@ struct ProbeHost: UIViewControllerRepresentable {
         ClassroomState.shared.allowWorksheet(document.id)
         let worksheet = !ProcessInfo.processInfo.arguments.contains("solutions-probe")
         let surface = PDFDocumentSurface(document: document, sessionID: session, store: store, isWorksheet: worksheet,
-            laserMode: .off, navigation: PDFPageNavigation(), onEdit: {}, onError: { [weak self] error in self?.result.text = "ERROR: \(error)" })
+            laserMode: .off, onLaserMode: { [weak self] mode in
+                guard let self, let coordinator = self.coordinator else { return }
+                coordinator.parent.laserMode = mode
+                coordinator.syncLaserPickerState()
+                coordinator.updateInputMode()
+            }, navigation: PDFPageNavigation(), onEdit: {}, onError: { [weak self] error in self?.result.text = "ERROR: \(error)" })
         let coordinator = surface.makeCoordinator(); self.coordinator = coordinator; coordinator.attach(pdf)
         try await Task.sleep(for: .seconds(1))
         if !zoom {
