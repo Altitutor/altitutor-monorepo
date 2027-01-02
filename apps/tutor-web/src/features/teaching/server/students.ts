@@ -8,7 +8,7 @@ type Client = SupabaseClient<Database>;
 
 async function requireDropInSession(client: Client, sessionID: string) {
   requireUUID(sessionID);
-  const { data, error } = await client.from('vtutor_operational_session_detail').select('session_id,session_type')
+  const { data, error } = await client.from('vtutor_operational_session_detail').select('session_id,session_type,subject_name')
     .eq('session_id', sessionID).maybeSingle();
   if (error) throw new TeachingError(503, 'Attendance is temporarily unavailable.', error);
   if (!data) throw new TeachingError(403, 'This lesson is not assigned to you.');
@@ -16,6 +16,7 @@ async function requireDropInSession(client: Client, sessionID: string) {
   const logs = await client.from('vtutor_tutor_log').select('tutor_log_id').eq('session_id', sessionID).maybeSingle();
   if (logs.error) throw new TeachingError(503, 'Attendance is temporarily unavailable.', logs.error);
   if (logs.data) throw new TeachingError(409, 'This lesson has already been logged.');
+  return data;
 }
 
 /** Mirrors TutorWeb's active/trial student search, returning only names for assigned Homework Help. */
@@ -36,7 +37,8 @@ export async function teachingStudents(client: Client, params: URLSearchParams) 
 }
 
 export async function addTeachingStudent(client: Client, input: { sessionId: string; studentId: string }) {
-  await requireDropInSession(client, input.sessionId);
+  const session = await requireDropInSession(client, input.sessionId);
+  if (session.subject_name === 'UCAT') throw new TeachingError(403, 'Only AdminStaff can change a UCAT session roster.');
   const service = getServiceRoleClient();
   const student = await service.from('students').select('id').eq('id', input.studentId).in('status', ['ACTIVE', 'TRIAL']).maybeSingle();
   if (student.error) throw new TeachingError(503, 'Attendance is temporarily unavailable.', student.error);

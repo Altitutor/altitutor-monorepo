@@ -182,6 +182,7 @@ function ListRow({
           {onRemove ? (
             <Button
               type="button"
+              aria-label="Remove"
               variant={removeButtonVariant === 'destructive' ? 'destructive' : 'outline'}
               size="icon"
               className={

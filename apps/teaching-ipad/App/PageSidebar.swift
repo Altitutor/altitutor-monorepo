@@ -35,6 +35,7 @@ struct PDFEditorView: View {
     let store: LessonStore
     let isWorksheet: Bool
     let laserMode: TeachingLaserMode
+    let onLaserMode: @MainActor (TeachingLaserMode) -> Void
     @Binding var sidebar: Bool
     let onEdit: () -> Void
     let onError: (Error) -> Void
@@ -60,7 +61,7 @@ struct PDFEditorView: View {
                             }
                         })
                 PDFDocumentSurface(document: document, sessionID: sessionID, store: store, isWorksheet: isWorksheet,
-                    laserMode: laserMode, navigation: navigation, onEdit: onEdit, onError: onError)
+                    laserMode: laserMode, onLaserMode: onLaserMode, navigation: navigation, onEdit: onEdit, onError: onError)
                     .accessibilityAction(named: Text("Zoom to fit")) { navigation.editor?.fitCurrentPage() }
                     .overlay(alignment: .topLeading) {
                         if navigation.count > 0 {

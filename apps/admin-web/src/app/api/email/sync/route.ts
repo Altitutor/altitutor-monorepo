@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { emailAccess } from "@/features/email/server/auth";
 import { syncMailbox } from "@/features/email/server/sync";
+import { fetchMailboxSync } from "@/features/email/server/sync-fetch";
 import { getServerSupabaseAdmin } from "@/shared/lib/supabase/server";
 export const maxDuration = 60;
 export async function POST(request: NextRequest) {
@@ -12,14 +13,14 @@ export async function POST(request: NextRequest) {
     expected.length > 0 &&
     supplied.length === expected.length &&
     timingSafeEqual(supplied, expected);
-  const access = cron ? null : await emailAccess();
+  const access = cron ? null : await emailAccess({ adminFetch: fetchMailboxSync });
   if (access && "error" in access)
     return NextResponse.json(
       { error: access.error },
       { status: access.status },
     );
   const db = cron
-    ? getServerSupabaseAdmin()
+    ? getServerSupabaseAdmin(fetchMailboxSync)
     : access && "admin" in access
       ? access.admin
       : null;

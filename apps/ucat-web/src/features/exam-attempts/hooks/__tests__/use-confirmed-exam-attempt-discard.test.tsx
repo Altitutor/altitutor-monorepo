@@ -13,7 +13,9 @@ import {
 } from "../../context/active-exam-attempt-context";
 import { useConfirmedExamAttemptDiscard } from "../use-confirmed-exam-attempt-discard";
 import {
+  getPracticeCompletion,
   getPracticeSession,
+  rememberPracticeCompletion,
   setPracticeSession,
 } from "@/features/practice/lib/session-storage";
 import type { ActiveExamAttempt } from "@/lib/ucat/exam-attempt/types";
@@ -139,6 +141,8 @@ function mount(
 it("keeps work until confirmation, then clears matching work and continues once across repeated clicks", async () => {
   const pending = deferred<Response>();
   discardResponse = () => pending.promise;
+  rememberPracticeCompletion("owner", attempt.attemptId, { answers: [] });
+  rememberPracticeCompletion("other-account", "other-practice", { answers: [] });
   const { onConfirmed } = mount();
   await waitFor(() =>
     expect(screen.getByTestId("active")).toHaveTextContent("practice-1"),
@@ -149,6 +153,7 @@ it("keeps work until confirmation, then clears matching work and continues once 
   });
   expect(screen.getByTestId("pending")).toHaveTextContent("true");
   expect(getPracticeSession()?.sessionId).toBe("practice-1");
+  expect(getPracticeCompletion("owner")?.sessionId).toBe(attempt.attemptId);
   expect(onConfirmed).not.toHaveBeenCalled();
   expect(
     jest
@@ -157,11 +162,13 @@ it("keeps work until confirmation, then clears matching work and continues once 
   ).toHaveLength(1);
   await act(async () => {
     serverActive = null;
-    pending.resolve(response({ discarded: true }));
+    pending.resolve(response({ discarded: true, practiceAccountId: "owner" }));
   });
   await waitFor(() => expect(onConfirmed).toHaveBeenCalledTimes(1));
   expect(screen.getByTestId("active")).toHaveTextContent("none");
   expect(getPracticeSession()).toBeNull();
+  expect(getPracticeCompletion("owner")).toBeNull();
+  expect(getPracticeCompletion("other-account")?.sessionId).toBe("other-practice");
   expect(screen.getByTestId("pending")).toHaveTextContent("false");
 });
 

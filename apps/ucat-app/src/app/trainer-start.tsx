@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useLocalSearchParams } from "expo-router";
+import { useLocalSearchParams, useRoute } from "expo-router";
 import { Stack } from "expo-router/stack";
 import { useQuery } from "@tanstack/react-query";
 import { isUcatSkillTrainerKey } from "@altitutor/shared";
@@ -10,15 +10,22 @@ import { useOpenScreen } from "@/features/navigation/use-open-screen";
 import { api } from "@/lib/api";
 import type { SkillTrainerAttemptState } from "@/features/skill-trainer/types/attempt";
 import { sheetDiagnostics } from "@/features/navigation/sheet-diagnostics-client";
+import { getInitialAndroidSheetDetents } from "@/features/navigation/expandable-sheet";
+import { useReplaceWithFullHeightSheet } from "@/features/navigation/use-replace-with-full-height-sheet";
 export default function TrainerStart() {
-  const params = useLocalSearchParams<{
+  const { trainerKey, taskId, blockId } = useLocalSearchParams<{
     trainerKey?: string;
     taskId?: string;
     blockId?: string;
   }>();
+  const params = { trainerKey, taskId, blockId };
+  const route = useRoute();
+  const replaceSheet = useReplaceWithFullHeightSheet(route);
   const query = useTrainers();
   const open = useOpenScreen();
-  const [howToPlay, setHowToPlay] = useState(false);
+  const androidDetents = getInitialAndroidSheetDetents(route);
+  const [showDetails, setShowDetails] = useState(false);
+  const howToPlay = androidDetents === "full" || showDetails;
   const block = useQuery({
     queryKey: ["trainer-preview", params.blockId],
     enabled: !!params.blockId,
@@ -39,8 +46,9 @@ export default function TrainerStart() {
       <Stack.Screen
         options={{
           title: trainer?.name ?? block.data?.trainerName ?? "Skill trainer",
-          sheetAllowedDetents: howToPlay ? [1] : [0.5, 1],
-          sheetInitialDetentIndex: 0,
+          ...(androidDetents
+            ? {}
+            : { sheetAllowedDetents: howToPlay ? [1] : [0.5, 1] }),
         }}
       />
       {loading ? (
@@ -76,7 +84,13 @@ export default function TrainerStart() {
               secondary
               title="How to play"
               onPress={() =>
-                sheetDiagnostics.requestFullHeight("trainer-start", () => setHowToPlay(true))
+                sheetDiagnostics.requestFullHeight("trainer-start", () => {
+                  if (androidDetents) {
+                    replaceSheet(params);
+                  } else {
+                    setShowDetails(true);
+                  }
+                })
               }
             />
           ) : null}

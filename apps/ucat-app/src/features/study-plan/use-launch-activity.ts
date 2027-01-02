@@ -1,6 +1,6 @@
 import { useOpenScreen } from "@/features/navigation/use-open-screen";
 import { useCurrentAttempt } from "@/features/practice/components/current-attempt";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "expo-router";
 import { api } from "@/lib/api";
 export type LaunchableActivity = {
@@ -18,9 +18,9 @@ export function useLaunchActivity() {
   const openScreen = useOpenScreen();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const pending = useRef(false);
+  const isLaunching = () => pending.current;
   async function performLaunch(task: LaunchableActivity) {
-    setBusy(true);
-    setError(null);
     try {
       if (task.taskType === "review") {
         const path = task.launchPath ?? "";
@@ -89,11 +89,13 @@ export function useLaunchActivity() {
       else router.navigate("/progress");
     } catch (e) {
       setError(e);
-    } finally {
-      setBusy(false);
     }
   }
   async function launch(task: LaunchableActivity) {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setError(null);
     try {
       if (
         task.taskType !== "review" &&
@@ -103,7 +105,10 @@ export function useLaunchActivity() {
       else await performLaunch(task);
     } catch (e) {
       setError(e);
+    } finally {
+      pending.current = false;
+      setBusy(false);
     }
   }
-  return { launch, busy, error };
+  return { launch, busy, error, isLaunching };
 }

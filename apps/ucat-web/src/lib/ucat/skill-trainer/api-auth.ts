@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { AuthError, SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@altitutor/shared";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
@@ -7,8 +7,11 @@ import { supabaseAdmin } from "@/lib/supabase/admin";
 type AdminClient = SupabaseClient<Database>;
 
 type AuthFailure = { ok: false; response: NextResponse };
+type AuthErrorResponse = (error: AuthError) => NextResponse;
 
-export async function requireUserAdminClient(): Promise<
+export async function requireUserAdminClient(
+  authErrorResponse?: AuthErrorResponse,
+): Promise<
   | {
       ok: true;
       userId: string;
@@ -25,10 +28,9 @@ export async function requireUserAdminClient(): Promise<
   if (authError) {
     return {
       ok: false,
-      response: NextResponse.json(
-        { error: "Failed to get user" },
-        { status: 500 },
-      ),
+      response:
+        authErrorResponse?.(authError) ??
+        NextResponse.json({ error: "Failed to get user" }, { status: 500 }),
     };
   }
   if (!user) {
@@ -54,7 +56,9 @@ export async function requireUserAdminClient(): Promise<
   };
 }
 
-export async function requireStudentAdminClient(): Promise<
+export async function requireStudentAdminClient(
+  authErrorResponse?: AuthErrorResponse,
+): Promise<
   | {
       ok: true;
       userId: string;
@@ -64,7 +68,7 @@ export async function requireStudentAdminClient(): Promise<
     }
   | AuthFailure
 > {
-  const auth = await requireUserAdminClient();
+  const auth = await requireUserAdminClient(authErrorResponse);
   if (!auth.ok) return auth;
 
   const { data: student, error: studentError } = await auth.admin

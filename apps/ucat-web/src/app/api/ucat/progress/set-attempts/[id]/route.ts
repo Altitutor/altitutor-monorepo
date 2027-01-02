@@ -28,7 +28,7 @@ import type { AnswerScheme } from "@altitutor/ucat-response-contract";
 import type { AttemptRecentPerformance } from "@/features/progress/lib/attempt-insights";
 import { fetchRecentAttemptPerformance } from "@/features/progress/server/attempt-insight-trend-service";
 import { getQuestionMaximumMarks } from "@/features/question-engine/lib/response-state";
-import { selectedOptionIdFromSnapshot } from "@/features/progress/lib/attempt-response-review";
+import { hasLiveResponse, selectedOptionIdFromSnapshot } from "@/features/progress/lib/attempt-response-review";
 
 export type SetAttemptDetailResponse = {
   id: string;
@@ -96,7 +96,7 @@ export async function GET(_request: Request, props: { params: Promise<{ id: stri
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const { data: attempt, error: attemptError } = await supabase
+  const { data: ordinaryAttempt, error: attemptError } = await supabase
     .from("vstudent_ucat_my_set_attempts")
     .select(
       "id, attempted_at, completed_at, question_set_id, score_points, total_points, scaled_score, time_taken_seconds, set_time_limit_seconds, set_time_limit_at_exam_speed_seconds, effective_pace_multiplier, timing_source, student_set_speed, student_exam_speed, content_snapshot",
@@ -109,6 +109,30 @@ export async function GET(_request: Request, props: { params: Promise<{ id: stri
     return NextResponse.json({ error: attemptError.message }, { status: 500 });
   }
 
+  let attempt = ordinaryAttempt;
+  let scopedLiveReview = false;
+  {
+    const liveClient = supabase as unknown as {
+      from: (relation: "vstudent_ucat_live_set_reviews") => {
+        select: (columns: string) => {
+          eq: (column: string, value: string) => {
+            maybeSingle: () => Promise<{ data: unknown; error: { message: string } | null }>;
+          };
+        };
+      };
+    };
+    const live = await liveClient.from("vstudent_ucat_live_set_reviews")
+      .select("id, attempted_at, completed_at, question_set_id, score_points, total_points, scaled_score, time_taken_seconds, set_time_limit_seconds, set_time_limit_at_exam_speed_seconds, effective_pace_multiplier, timing_source, student_set_speed, student_exam_speed, content_snapshot")
+      .eq("id", attemptId).maybeSingle();
+    if (live.error) {
+      captureApiError(live.error, "/api/ucat/progress/set-attempts/[id]");
+      return NextResponse.json({ error: live.error.message }, { status: 500 });
+    }
+    if (live.data) {
+      attempt = live.data as typeof attempt;
+      scopedLiveReview = true;
+    }
+  }
   if (!attempt) {
     return NextResponse.json(
       { error: "Set attempt not found" },
@@ -138,7 +162,7 @@ export async function GET(_request: Request, props: { params: Promise<{ id: stri
     ),
   );
 
-  const questionAttemptsResult = await supabase
+  const ordinaryQuestionAttempts = await supabase
     .from("vstudent_ucat_my_question_attempts")
     .select(
       "question_id, score, time_spent_seconds, time_burden_seconds, response_type, answer_scheme, category_name, question_stem_category_id, answer_snapshot, is_flagged, attempted_at, content_snapshot",
@@ -146,6 +170,21 @@ export async function GET(_request: Request, props: { params: Promise<{ id: stri
     .eq("student_question_set_attempt_id", attemptId)
     .eq("is_submitted", true);
 
+  let questionAttemptsResult = ordinaryQuestionAttempts;
+  if (scopedLiveReview) {
+    const liveClient = supabase as unknown as {
+      from: (relation: "vstudent_ucat_live_set_question_reviews") => {
+        select: (columns: string) => {
+          eq: (column: string, value: string) => {
+            eq: (column: string, value: boolean) => Promise<unknown>;
+          };
+        };
+      };
+    };
+    questionAttemptsResult = await liveClient.from("vstudent_ucat_live_set_question_reviews")
+      .select("question_id, score, time_spent_seconds, time_burden_seconds, response_type, answer_scheme, category_name, question_stem_category_id, answer_snapshot, is_flagged, attempted_at, content_snapshot")
+      .eq("student_question_set_attempt_id", attemptId).eq("is_submitted", true) as typeof ordinaryQuestionAttempts;
+  }
   const { data: questionAttemptsRaw, error: qaError } = questionAttemptsResult;
 
   if (qaError) {
@@ -213,7 +252,7 @@ export async function GET(_request: Request, props: { params: Promise<{ id: stri
     const snapshotMetadata = snapshotQuestionMetadata(snapshot);
     const questionNumber = index + 1;
     const { score, result } = resolveQuestionAttemptScoreAndResult({
-      attemptData,
+      attemptData: scopedLiveReview && !hasLiveResponse(attemptData?.answerSnapshot) ? undefined : attemptData,
       maximumPoints: getQuestionMaximumMarks(
         snapshotToQuestionItem(
           snapshot,

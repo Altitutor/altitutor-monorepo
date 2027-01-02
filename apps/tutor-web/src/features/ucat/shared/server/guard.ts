@@ -55,5 +55,5 @@ export async function requireUcatTutor() {
     }
   }
 
-  return { ok: true as const, userClient }
+  return { ok: true as const, userClient, actorUserId: session.claims.sub }
 }

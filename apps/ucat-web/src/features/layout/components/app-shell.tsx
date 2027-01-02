@@ -9,7 +9,6 @@ import {
 } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import { usePathname, useRouter } from "next/navigation";
-import { useTheme } from "next-themes";
 import { useAuth } from "@/features/auth";
 import { useAuthSessionRecovery } from "@altitutor/shared/hooks";
 import { AppSidebar } from "@/features/layout/components/app-sidebar";
@@ -131,7 +130,6 @@ function AppShellInner({ children }: AppShellProps) {
   useAuthSessionRecovery({ isLoading, hasSession: Boolean(user) });
   const isMobile = useMediaQuery("(max-width: 767px)");
   const reduceMotion = useReducedMotion();
-  const { setTheme } = useTheme();
   const { preferences, updatePreferences } = useUcatInterfacePreferences();
   const prevIsMobileRef = useRef<boolean | null>(null);
   const preImmersiveCollapsedRef = useRef<boolean | null>(null);
@@ -148,6 +146,7 @@ function AppShellInner({ children }: AppShellProps) {
   const effectiveCollapsed = sidebarOverride?.collapsedOverride ?? collapsed;
   const hideTopBar = sidebarOverride?.hideTopBar ?? false;
   const isExamRoute = pathname.startsWith("/exam");
+  const isLiveSessionRoute = /^\/sessions\/[^/]+\/live\/?$/.test(pathname);
   const isImmersiveRoute = isExamRoute;
   const isTutorialRoute = isQuestionEngineTutorialPath(pathname);
   const examToolbarLayout = isMobile
@@ -161,10 +160,10 @@ function AppShellInner({ children }: AppShellProps) {
   const studyPlanCompanionMode = getStudyPlanCompanionMode(pathname);
   // Fullscreen engines hide the orb entirely. In-progress activities stay
   // mounted so completion celebrations can surface, then go silent again.
-  const hideFloatingStudyPlanCompanion = studyPlanCompanionMode === "hidden";
+  const hideFloatingStudyPlanCompanion = isLiveSessionRoute || studyPlanCompanionMode === "hidden";
   const handleLagModeChange = useCallback(
     (enabled: boolean) => {
-      void updatePreferences({ lagModeEnabled: enabled });
+      updatePreferences({ lagModeEnabled: enabled });
     },
     [updatePreferences],
   );
@@ -183,10 +182,6 @@ function AppShellInner({ children }: AppShellProps) {
       detailedExamToolbarRef.current.inert = !examToolbarVisible;
     }
   }, [examToolbarLayout, examToolbarVisible]);
-
-  useEffect(() => {
-    setTheme(preferences.theme);
-  }, [preferences.theme, setTheme]);
 
   useEffect(() => {
     if (isImmersiveRoute) {
@@ -406,6 +401,8 @@ function AppShellInner({ children }: AppShellProps) {
                         </div>
                       </ExamExperienceProvider>
                     </UcatLagProvider>
+                  ) : isLiveSessionRoute ? (
+                    <div className="min-h-0 flex-1 overflow-auto">{children}</div>
                   ) : (
                     <>
                       {!hideTopBar ? (

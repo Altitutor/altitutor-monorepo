@@ -249,7 +249,7 @@ function blockerAction(blocker: UcatLifecycleBlocker) {
     case 'learning_module':
       return { label: 'View module', href: `/ucat/learning-modules/${blocker.entity_id}` }
     case 'session':
-      return { label: 'View classes', href: '/ucat/classes' }
+      return { label: 'View sessions', href: '/ucat/classes' }
   }
 }
 

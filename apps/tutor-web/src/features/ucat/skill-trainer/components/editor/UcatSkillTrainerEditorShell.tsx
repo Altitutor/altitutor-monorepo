@@ -21,6 +21,7 @@ type Props = {
   isNew?: boolean
   className?: string
   previewContentKey?: string
+  liveImageDraftId?: string
 }
 
 export function UcatSkillTrainerEditorShell({
@@ -31,6 +32,7 @@ export function UcatSkillTrainerEditorShell({
   isNew,
   className,
   previewContentKey,
+  liveImageDraftId,
 }: Props) {
   const [editorMode, setEditorMode] = useState<SkillTrainerEditorMode>('edit')
   const [showAnswer, setShowAnswer] = useState(false)
@@ -47,7 +49,7 @@ export function UcatSkillTrainerEditorShell({
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-background">
           {editorMode === 'edit' ? (
             <div className="p-4">
-              <UcatSkillTrainerContentEditor form={form} />
+              <UcatSkillTrainerContentEditor form={form} liveImageDraftId={liveImageDraftId} />
             </div>
           ) : (
             <UcatSkillTrainerContentPreview

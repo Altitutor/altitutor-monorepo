@@ -1,6 +1,6 @@
-import { useFocusEffect } from "expo-router";
+import { useFocusEffect, useRoute } from "expo-router";
 import { Stack } from "expo-router/stack";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Pressable, Text } from "react-native";
 import {
   Screen,
@@ -14,15 +14,28 @@ import {
 import { useStudyCompanion } from "@/features/study-plan/components/study-orb";
 import { StudyCalendar } from "@/features/study-plan/components/study-calendar";
 import { StudyGoal } from "@/features/study-plan/components/study-goal";
-import { useLaunchActivity } from "@/features/study-plan/use-launch-activity";
+import {
+  useLaunchActivity,
+  type LaunchableActivity,
+} from "@/features/study-plan/use-launch-activity";
 import { openWebSettings } from "@/features/settings/open-web-settings";
 import { withHaptic } from "@/lib/haptics";
 import { sheetDiagnostics } from "@/features/navigation/sheet-diagnostics-client";
+import { getInitialAndroidSheetDetents } from "@/features/navigation/expandable-sheet";
+import { useReplaceWithFullHeightSheet } from "@/features/navigation/use-replace-with-full-height-sheet";
 
 export default function StudyCompanion() {
   const { query, next } = useStudyCompanion();
-  const { launch, busy, error } = useLaunchActivity();
-  const [expanded, setExpanded] = useState(false);
+  const { launch, busy, error, isLaunching } = useLaunchActivity();
+  const route = useRoute();
+  const replaceSheet = useReplaceWithFullHeightSheet(route);
+  const androidDetents = getInitialAndroidSheetDetents(route);
+  const [showDetails, setShowDetails] = useState(false);
+  const expanded = androidDetents === "full" || showDetails;
+  const replacementPending = useRef(false);
+  const [replacement, setReplacement] = useState<"pending" | { error: unknown } | null>(null);
+  const replacing = replacement === "pending";
+  const failure = (replacing ? null : replacement?.error) ?? error;
   const [selected, setSelected] = useState<string | null>(null);
   const c = useColors();
   const { refetch } = query;
@@ -30,6 +43,33 @@ export default function StudyCompanion() {
     void openWebSettings("/settings/study-plan").then(() => {
       void refetch();
     });
+  };
+  const launchFromSheet = (task: LaunchableActivity) => {
+    if (replacementPending.current || isLaunching()) return;
+    setReplacement(null);
+    void launch(task);
+  };
+  const expand = () => {
+    if (!androidDetents) {
+      sheetDiagnostics.requestFullHeight("study-orb", () => setShowDetails(true));
+      return;
+    }
+    if (replacementPending.current || isLaunching()) return;
+
+    // Keep the outgoing sheet guarded until the replacement commits.
+    replacementPending.current = true;
+    setReplacement("pending");
+    try {
+      sheetDiagnostics.requestFullHeight("study-orb", () => {
+        if (!replaceSheet()) {
+          replacementPending.current = false;
+          setReplacement(null);
+        }
+      });
+    } catch (error) {
+      replacementPending.current = false;
+      setReplacement({ error });
+    }
   };
   useFocusEffect(
     useCallback(() => {
@@ -46,8 +86,9 @@ export default function StudyCompanion() {
       <Stack.Screen
         options={{
           title: expanded ? "Study plan" : "Your next step",
-          sheetAllowedDetents: expanded ? [1] : [0.5, 1],
-          sheetInitialDetentIndex: 0,
+          ...(androidDetents
+            ? {}
+            : { sheetAllowedDetents: expanded ? [1] : [0.5, 1] }),
           ...(process.env.EXPO_OS === "ios"
             ? {}
             : {
@@ -87,9 +128,9 @@ export default function StudyCompanion() {
                 <Copy muted>{next.description}</Copy>
                 <Action
                   title={busy ? "Opening…" : "Start activity"}
-                  disabled={busy}
+                  disabled={busy || replacing}
                   onPress={() =>
-                    void launch({
+                    launchFromSheet({
                       ...next,
                       id: "status" in next ? next.id : undefined,
                     })
@@ -108,9 +149,8 @@ export default function StudyCompanion() {
             <Action
               secondary
               title="View study plan"
-              onPress={() =>
-                sheetDiagnostics.requestFullHeight("study-orb", () => setExpanded(true))
-              }
+              disabled={androidDetents === "half_full" && (busy || replacing)}
+              onPress={expand}
             />
           )}
           {expanded && query.data && (
@@ -147,8 +187,8 @@ export default function StudyCompanion() {
                               ? "Continue activity"
                               : "Start activity"
                           }
-                          disabled={busy}
-                          onPress={() => void launch(task)}
+                          disabled={busy || replacing}
+                          onPress={() => launchFromSheet(task)}
                         />
                       )}
                   </Group>
@@ -166,7 +206,7 @@ export default function StudyCompanion() {
           )}
         </>
       )}
-      {error ? <Failure error={error} /> : null}
+      {failure ? <Failure error={failure} /> : null}
     </Screen>
   );
 }

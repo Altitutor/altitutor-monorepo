@@ -1,0 +1,32 @@
+import { expect, test } from '@playwright/test'
+
+test('ALM-10: session table and waiting room use the saved calendar timezone', async ({ page }) => {
+  const session = process.env.TUTOR_E2E_WAITING_SESSION_ID
+  test.skip(process.env.TUTOR_E2E_OWNED_DATABASE !== '1' || !session, 'Requires an owned scheduled UCAT session')
+  await page.route('**/*', (route) => {
+    const url = new URL(route.request().url())
+    if (!['localhost', '127.0.0.1'].includes(url.hostname)) return route.abort()
+    if (url.pathname.endsWith('/call')) return route.fulfill({ status: 403, contentType: 'application/json', body: '{}' })
+    return route.continue()
+  })
+  await page.goto('/login?next=/ucat/classes')
+  await page.getByLabel('Email').fill('john.doe@altitutor.test')
+  await page.getByPlaceholder('Enter your password').fill('test-password')
+  await page.getByRole('button', { name: 'Sign In' }).click()
+  await expect(page.getByRole('heading', { name: 'UCAT Sessions' })).toBeVisible({ timeout: 60_000 })
+  const preference = await page.request.put('/api/scheduling/preferences', { data: { calendarTimezone: 'Australia/Sydney' } })
+  expect(preference.ok()).toBe(true)
+  await page.reload()
+  const row = page.locator(`[data-session-id="${session}"]`)
+  const when = row.getByRole('cell').nth(1)
+  await expect(when).toContainText('12:30')
+  await expect(when).toContainText('Venue')
+  await expect(when).toContainText('12:00')
+  await row.getByRole('button', { name: 'Row actions' }).click()
+  await page.getByRole('menuitem', { name: 'Enter session' }).click()
+  await page.waitForURL(`**/ucat/sessions/${session}`, { timeout: 60_000 })
+  const scheduled = page.getByLabel('Scheduled session time')
+  await expect(scheduled).toContainText('12:30', { timeout: 60_000 })
+  await expect(scheduled).toContainText('Venue')
+  await expect(scheduled).toContainText('12:00')
+})

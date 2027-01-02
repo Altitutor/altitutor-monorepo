@@ -1,3 +1,4 @@
+import type { FormResponseSelection } from '@/features/forms/server/form-response-selection';
 import { loadResponsePages } from '@/features/feedback/server/load-response-pages';
 import { captureApiError, captureApiErrorResponse } from '@/lib/sentry/capture-api-error';
 import { NextResponse } from 'next/server';
@@ -10,6 +11,25 @@ import {
 } from '@altitutor/shared';
 import { requireAdminStaff } from '@/features/pay-tiers/server/requireAdminStaff';
 import { resolveFormBlocks } from '@/features/forms/server/resolve-form-blocks';
+
+const responseSelection = `
+      *,
+      sessions ( id, start_at, short_name, long_name ),
+      forms ( id, name, purpose ),
+      form_versions ( id, version_number, blocks ),
+      respondent_student:students!form_responses_respondent_student_id_fkey ( id, first_name, last_name ),
+      respondent_staff:staff!form_responses_respondent_staff_id_fkey ( id, first_name, last_name ),
+      respondent_parent:parents!form_responses_respondent_parent_id_fkey ( id, first_name, last_name ),
+      recorded_by_staff:staff!form_responses_recorded_by_staff_id_fkey ( id, first_name, last_name ),
+      subject_student:students!form_responses_subject_student_id_fkey ( id, first_name, last_name ),
+      subject_staff:staff!form_responses_subject_staff_id_fkey ( id, first_name, last_name ),
+      subject_parent:parents!form_responses_subject_parent_id_fkey ( id, first_name, last_name ),
+      form_response_answers ( id, question_id, question_label_snapshot, question_type, choice_value, choice_label_snapshot, choice_values, text_value, number_value )
+    `;
+
+const editSelection = 'id, form_id, form_version_id, session_id, respondent_type, respondent_student_id, respondent_staff_id, respondent_parent_id, subject_type, subject_student_id, subject_staff_id, subject_parent_id, forms(name), form_versions(blocks)';
+
+const deleteSelection = 'id, form_id, session_id, subject_student_id, subject_staff_id, subject_parent_id, forms(name)';
 
 function asBlocks(value: unknown): FormBlock[] {
   return Array.isArray(value) ? value as FormBlock[] : [];
@@ -30,20 +50,7 @@ export async function GET(request: Request) {
 
   let query = admin
     .from('form_responses')
-    .select(`
-      *,
-      sessions ( id, start_at, short_name, long_name ),
-      forms ( id, name, purpose ),
-      form_versions ( id, version_number, blocks ),
-      respondent_student:students!form_responses_respondent_student_id_fkey ( id, first_name, last_name ),
-      respondent_staff:staff!form_responses_respondent_staff_id_fkey ( id, first_name, last_name ),
-      respondent_parent:parents!form_responses_respondent_parent_id_fkey ( id, first_name, last_name ),
-      recorded_by_staff:staff!form_responses_recorded_by_staff_id_fkey ( id, first_name, last_name ),
-      subject_student:students!form_responses_subject_student_id_fkey ( id, first_name, last_name ),
-      subject_staff:staff!form_responses_subject_staff_id_fkey ( id, first_name, last_name ),
-      subject_parent:parents!form_responses_subject_parent_id_fkey ( id, first_name, last_name ),
-      form_response_answers ( id, question_id, question_label_snapshot, question_type, choice_value, choice_label_snapshot, choice_values, text_value, number_value )
-    `)
+    .select<typeof responseSelection, FormResponseSelection<typeof responseSelection>>(responseSelection)
     .is('deleted_at', null)
     .order('submitted_at', { ascending: false })
     .order('id', { ascending: false });
@@ -78,7 +85,7 @@ export async function PUT(request: Request) {
   if (!body.responseId) return NextResponse.json({ error: 'Response is required.' }, { status: 400 });
 
   const { data: response, error } = await auth.admin.from('form_responses')
-    .select('id, form_id, form_version_id, session_id, respondent_type, respondent_student_id, respondent_staff_id, respondent_parent_id, subject_type, subject_student_id, subject_staff_id, subject_parent_id, forms(name), form_versions(blocks)')
+    .select<typeof editSelection, FormResponseSelection<typeof editSelection>>(editSelection)
     .eq('id', body.responseId)
     .is('deleted_at', null)
     .maybeSingle();
@@ -124,7 +131,7 @@ export async function DELETE(request: Request) {
   if (!body.responseId) return NextResponse.json({ error: 'Response is required.' }, { status: 400 });
 
   const { data: response, error } = await auth.admin.from('form_responses')
-    .select('id, form_id, session_id, subject_student_id, subject_staff_id, subject_parent_id, forms(name)')
+    .select<typeof deleteSelection, FormResponseSelection<typeof deleteSelection>>(deleteSelection)
     .eq('id', body.responseId)
     .is('deleted_at', null)
     .maybeSingle();

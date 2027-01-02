@@ -5,6 +5,10 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
+    "./ucat/live-sessions/server": {
+      "types": "./dist/ucat/live-sessions/server/index.d.ts",
+      "default": "./dist/ucat/live-sessions/server/index.js"
+    },
     "./ucat/codex-oauth/server": {
       "types": "./dist/ucat/codex-oauth/server/index.d.ts",
       "default": "./dist/ucat/codex-oauth/server/index.js"

@@ -11,10 +11,11 @@ import type {
 const SOURCES = ["set", "practice", "mock"] as const;
 export type ProgressAttemptSource = (typeof SOURCES)[number];
 export type ProgressAttemptFilter = ProgressAttemptSource | "all";
-export type ProgressAttemptRow =
+export type ProgressAttemptRow = (
   | ({ source: "set" } & SetAttemptRow)
   | ({ source: "practice" } & PracticeAttemptRow)
-  | ({ source: "mock" } & MockAttemptRow);
+  | ({ source: "mock" } & MockAttemptRow)
+) & { reviewAvailable: boolean };
 
 export type ProgressAttemptsResponse = {
   attempts: ProgressAttemptRow[];
@@ -155,6 +156,22 @@ export async function GET(request: Request) {
         { status: 500 },
       );
     sectionId = sectionResult.data?.id ?? null;
+    if (!sectionId) {
+      const liveSections = supabase as unknown as {
+        from: (relation: "vstudent_ucat_live_completed_sections") => {
+          select: (columns: string) => {
+            eq: (column: string, value: number) => {
+              maybeSingle: () => Promise<{ data: { id: string } | null; error: { message: string } | null }>;
+            };
+          };
+        };
+      };
+      const liveSection = await liveSections.from("vstudent_ucat_live_completed_sections")
+        .select("id").eq("section_number", sectionNumber).maybeSingle();
+      if (liveSection.error)
+        return NextResponse.json({ error: liveSection.error.message }, { status: 500 });
+      sectionId = liveSection.data?.id ?? null;
+    }
     if (!sectionId)
       return NextResponse.json({
         attempts: [],
@@ -170,7 +187,7 @@ export async function GET(request: Request) {
     };
   };
   let query = dynamicSupabase
-    .from("vstudent_ucat_progress_attempt_history")
+    .from("vstudent_ucat_progress_attempt_history_live")
     .select("*", { count: "exact" });
   if (source !== "all") query = query.eq("source", source);
   if (sectionId) query = query.eq("section_id", sectionId);
@@ -280,6 +297,32 @@ export async function GET(request: Request) {
   }
 
   const attemptIds = (result.data ?? []).map((row) => row.id);
+  const liveReader = supabase as unknown as {
+    from: (relation: "vstudent_ucat_live_completed_attempts") => {
+      select: (columns: string) => {
+        in: (column: string, ids: string[]) => PromiseLike<{ data: { id: string; live_session_id: string }[] | null; error: { message: string } | null }>;
+      };
+    };
+  };
+  const liveResult = attemptIds.length ? await liveReader.from("vstudent_ucat_live_completed_attempts").select("id, live_session_id").in("id", attemptIds) : { data: [], error: null };
+  if (liveResult.error) return NextResponse.json({ error: liveResult.error.message }, { status: 500 });
+  const liveSessionByAttempt = new Map((liveResult.data ?? []).map((row) => [row.id, row.live_session_id]));
+  const liveIds = (source: ProgressAttemptSource) => (result.data ?? [])
+    .filter((row) => row.source === source && liveSessionByAttempt.has(row.id))
+    .map((row) => row.id);
+  const setIds = liveIds("set");
+  const practiceIds = liveIds("practice");
+  const mockIds = liveIds("mock");
+  const liveReviews = await Promise.all([
+    setIds.length ? supabase.from("vstudent_ucat_live_set_reviews").select("id").in("id", setIds) : { data: [], error: null },
+    practiceIds.length ? supabase.from("vstudent_ucat_live_practice_reviews").select("id").in("id", practiceIds) : { data: [], error: null },
+    mockIds.length ? supabase.from("vstudent_ucat_live_mock_reviews").select("id").in("id", mockIds) : { data: [], error: null },
+  ]);
+  const liveReviewError = liveReviews.find((review) => review.error)?.error;
+  if (liveReviewError) return NextResponse.json({ error: liveReviewError.message }, { status: 500 });
+  const availableLiveReviews = new Set(liveReviews.flatMap((review, index) =>
+    (review.data ?? []).flatMap((item) => item.id ? [`${SOURCES[index]}:${item.id}`] : []),
+  ));
   const reviewResult =
     attemptIds.length > 0
       ? await supabase
@@ -309,15 +352,18 @@ export async function GET(request: Request) {
     (row): ProgressAttemptRow => {
       const name =
         extractTextFromRichJson(row.resource_name as JsonLike) || null;
+      const reviewAvailable = !liveSessionByAttempt.has(row.id) || availableLiveReviews.has(`${row.source}:${row.id}`);
       if (row.source === "set") {
         return {
           source: "set",
+          reviewAvailable,
           id: row.id,
           attemptedAt: row.attempted_at,
           completedAt: row.completed_at,
           questionSetId: row.resource_id,
           questionSetName: name,
           studentUcatMockAttemptId: null,
+          liveSessionId: liveSessionByAttempt.get(row.id) ?? null,
           scorePoints: row.score_points,
           totalPoints: row.total_points,
           scaledScore: row.scaled_score,
@@ -335,7 +381,9 @@ export async function GET(request: Request) {
       if (row.source === "practice") {
         return {
           source: "practice",
+          reviewAvailable,
           id: row.id,
+          liveSessionId: liveSessionByAttempt.get(row.id) ?? null,
           attemptedAt: row.attempted_at,
           completedAt: row.completed_at,
           ucatSectionId: row.section_id ?? "",
@@ -352,7 +400,9 @@ export async function GET(request: Request) {
       }
       return {
         source: "mock",
+        reviewAvailable,
         id: row.id,
+        liveSessionId: liveSessionByAttempt.get(row.id) ?? null,
         attemptedAt: row.attempted_at,
         completedAt: row.completed_at,
         ucatMockId: row.resource_id,

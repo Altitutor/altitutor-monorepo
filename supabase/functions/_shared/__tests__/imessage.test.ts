@@ -180,6 +180,27 @@ describe("bridge connector contract", () => {
     expect(heartbeat.metrics.pendingCompletionCount).toBe(2);
     expect(heartbeat.metrics.bluebubblesConnected).toBe(true);
   });
+
+  it("stores sanitized deploy status from the heartbeat", () => {
+    const heartbeat = normalizeHeartbeatStatus({
+      ...fixture.heartbeatRequest.status,
+      deploy: {
+        state: "failed",
+        detail: "git fetch origin main failed",
+        desiredSha: "4d28dac86d9ff2b3238c2241b92c4e5e572daaf4",
+        deployedSha: "not-a-sha",
+        updatedAt: "2026-12-25T06:32:11Z",
+        secret: "nope",
+      },
+    });
+    expect(heartbeat.metrics.deployState).toBe("failed");
+    expect(heartbeat.metrics.deployDetail).toBe("git fetch origin main failed");
+    expect(heartbeat.metrics.deployDesiredSha).toBe(
+      "4d28dac86d9ff2b3238c2241b92c4e5e572daaf4",
+    );
+    expect(heartbeat.metrics).not.toHaveProperty("deploySha");
+    expect(heartbeat.metrics).not.toHaveProperty("secret");
+  });
 });
 
 describe("connector realtime session helpers", () => {

@@ -175,14 +175,17 @@ export const resourcesApi = {
     return counts;
   },
 
-  async getTopicFiles(topicId: string): Promise<ResourceFile[]> {
+  async getTopicFiles(topicId: string, observation?: FileReadObservation): Promise<ResourceFile[]> {
     const supabase = getSupabaseClient();
-    const { data, error } = await supabase
+    const query = supabase
       .from('vstudent_topics_files')
       .select('*')
       .eq('topic_id', topicId)
       .order('type', { ascending: true })
       .order('index', { ascending: true });
+    if (observation) query.abortSignal(observation.signal);
+    const { data, error, status } = await query;
+    observation?.finish(status, error?.code);
 
     if (error) throw error;
     return ((data ?? []) as StudentTopicFileRow[])
@@ -190,14 +193,16 @@ export const resourcesApi = {
       .filter((row): row is ResourceFile => row !== null);
   },
 
-  async getTopicFileByCode(topicId: string, fileCode: string): Promise<ResourceFile | null> {
+  async getTopicFileByCode(topicId: string, fileCode: string, observation?: FileReadObservation): Promise<ResourceFile | null> {
     const supabase = getSupabaseClient();
-    const { data, error } = await supabase
+    const query = supabase
       .from('vstudent_topics_files')
       .select('*')
       .eq('topic_id', topicId)
-      .ilike('code', fileCode)
-      .maybeSingle();
+      .ilike('code', fileCode);
+    if (observation) query.abortSignal(observation.signal);
+    const { data, error, status } = await query.maybeSingle();
+    observation?.finish(status, error?.code);
 
     if (error && error.code !== 'PGRST116') throw error;
     if (!data) return null;
@@ -217,3 +222,5 @@ export const resourcesApi = {
     return data.signedUrl;
   },
 };
+
+type FileReadObservation = { signal: AbortSignal; finish(status: number, code?: string): void };

@@ -8,6 +8,7 @@ import { agentReference } from '@/features/admin-ai/server/tool-references';
 import { readAgentToolParts } from '@/features/admin-ai/chat-content';
 import { resolveAgentMentions } from '@/features/admin-ai/server/references';
 import { createAdminAiModel } from '@/features/admin-ai/server/model';
+import { createReportingTurnDiagnostics, type ReportingTurnPersistence } from '@/features/admin-ai/server/reporting-turn-diagnostics';
 import { getAdminAiClient, getChatApiKey, getChatProfiles, getChatProviderKind, getChatSettings } from '@/features/admin-ai/server/settings';
 import { getAgentWriteContext, getEnabledAgentWrites, proposeAgentWrite } from '@/features/admin-ai/server/write-proposals';
 import { adminChatTools } from '@/features/admin-ai/server/tools';
@@ -121,6 +122,7 @@ export async function POST(request: Request) {
     : { totalMs: 75000, stepMs: 45000 };
   const finishBy = Date.now() + timeout.totalMs;
   let progressRevision = 0;
+  const reportingDiagnostics = createReportingTurnDiagnostics();
   const agent = new ToolLoopAgent({
     model,
     instructions: kind === 'codex' ? undefined : instructions,
@@ -133,7 +135,7 @@ export async function POST(request: Request) {
         proposed = true;
         return id;
       },
-    }),
+    }, reportingDiagnostics?.recordFailure),
     maxRetries: 0,
     stopWhen: [isStepCount(maxToolSteps + 1), () => proposed],
     prepareStep({ stepNumber }) {
@@ -158,22 +160,32 @@ export async function POST(request: Request) {
         return { progress: { phase: part.type === 'reasoning-start' ? 'thinking' : 'waiting', revision: ++progressRevision } };
       }
     },
-    async onEnd({ responseMessage, outcome }) {
-      if (proposed) return; // The proposal transaction already saved this turn.
-      const target = readAgentPaneTarget(responseMessage.parts);
-      const text = responseMessage.parts.flatMap((part) => part.type === 'text' ? [part.text] : []).join('\n').trim()
-        || (target ? `Requested a pane for ${target.title}.` : '');
-      if (outcome.status !== 'completed' || !text.trim()) return;
-      const activity = readAgentToolParts(responseMessage.parts);
-      const entities = [...new Map([...citedContext, ...activity.entities]
-        .map((entity) => [`${entity.type}:${entity.id}`, entity])).values()].slice(0, 24);
-      const reply = chatMessage.parse({
-        id: responseMessage.id,
-        role: 'assistant',
-        ...(entities.length || activity.activities.length ? { metadata: { ...activity, entities } } : {}),
-        parts: [{ type: 'text', text: text.slice(0, 16000) }],
-      });
-      await saveChatTurn(client, threadId, [userMessage, reply], thread, profile.id, reasoningEffort);
+    async onEnd({ responseMessage, outcome, isCancelled }) {
+      let persistence: ReportingTurnPersistence = 'not_attempted';
+      try {
+        if (proposed) {
+          persistence = 'proposal_saved';
+          return; // The proposal transaction already saved this turn.
+        }
+        const target = readAgentPaneTarget(responseMessage.parts);
+        const text = responseMessage.parts.flatMap((part) => part.type === 'text' ? [part.text] : []).join('\n').trim()
+          || (target ? `Requested a pane for ${target.title}.` : '');
+        if (outcome.status !== 'completed' || !text.trim()) return;
+        const activity = readAgentToolParts(responseMessage.parts);
+        const entities = [...new Map([...citedContext, ...activity.entities]
+          .map((entity) => [`${entity.type}:${entity.id}`, entity])).values()].slice(0, 24);
+        const reply = chatMessage.parse({
+          id: responseMessage.id,
+          role: 'assistant',
+          ...(entities.length || activity.activities.length ? { metadata: { ...activity, entities } } : {}),
+          parts: [{ type: 'text', text: text.slice(0, 16000) }],
+        });
+        persistence = 'failed';
+        await saveChatTurn(client, threadId, [userMessage, reply], thread, profile.id, reasoningEffort);
+        persistence = 'saved';
+      } finally {
+        reportingDiagnostics?.finish(isCancelled ? 'cancelled' : outcome.status, persistence);
+      }
     },
     abortSignal: request.signal,
     generateMessageId: () => assistantId,

@@ -1,0 +1,236 @@
+{
+  "setAttempts": [
+    {
+      "id": "6fe45a17-40b2-42bc-b6e4-7bf9cfaf060d",
+      "wasTimed": true,
+      "sectionId": "f659f363-ffcc-4ade-ad2f-8a9dd3a4dfcc",
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00",
+      "completedAt": "2026-12-15T13:08:05.764887+00:00",
+      "scaledScore": 310,
+      "scorePoints": 1,
+      "totalPoints": 44,
+      "effectivePace": 1,
+      "liveSessionId": "50000000-0000-0000-0000-000000000005",
+      "questionSetId": "f3000000-0000-4000-8000-000000000002",
+      "questionSetName": "Verbal Reasoning Full Set 1",
+      "studentSetSpeed": null,
+      "studentExamSpeed": null,
+      "timeTakenSeconds": 0,
+      "reviewCompletedAt": null,
+      "setTimeLimitSeconds": 1320,
+      "studentUcatMockAttemptId": null
+    }
+  ],
+  "mockAttempts": [],
+  "practiceAttempts": [
+    {
+      "id": "a5980000-0000-4000-8000-000000000091",
+      "unlimited": false,
+      "attemptedAt": "2026-12-15T13:04:06.764887+00:00",
+      "completedAt": "2026-12-15T13:08:06.764887+00:00",
+      "scorePoints": 3,
+      "sectionName": "Verbal Reasoning",
+      "totalPoints": 4,
+      "questionCount": 4,
+      "ucatSectionId": "f659f363-ffcc-4ade-ad2f-8a9dd3a4dfcc",
+      "timeTakenSeconds": 240,
+      "reviewCompletedAt": null
+    }
+  ],
+  "questionAttempts": [
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    },
+    {
+      "attemptedAt": "2026-12-15T13:08:06.764887+00:00"
+    }
+  ],
+  "sectionSummaries": [
+    {
+      "section": {
+        "maxScore": 44,
+        "sectionId": "f659f363-ffcc-4ade-ad2f-8a9dd3a4dfcc",
+        "percentage": 2,
+        "sectionName": "Verbal Reasoning",
+        "correctScore": 1,
+        "sectionNumber": 1
+      },
+      "categoryProgress": [
+        {
+          "maxScore": 22,
+          "categoryId": "6e445f57-7ee1-4cc7-8e46-3a928fb2ab7e",
+          "percentage": 0,
+          "categoryName": "Reading Comprehension",
+          "correctScore": 0
+        },
+        {
+          "maxScore": 22,
+          "categoryId": "688dac8f-03e3-43aa-97e3-90a2f7e68b04",
+          "percentage": 5,
+          "categoryName": "True, False, Can't Tell",
+          "correctScore": 1
+        }
+      ]
+    },
+    {
+      "section": {
+        "maxScore": 0,
+        "sectionId": "d777da9c-e74c-4ff2-9d45-93f93e60f73a",
+        "percentage": 0,
+        "sectionName": "Decision Making",
+        "correctScore": 0,
+        "sectionNumber": 2
+      },
+      "categoryProgress": []
+    },
+    {
+      "section": {
+        "maxScore": 0,
+        "sectionId": "71269ce7-2364-454f-b056-7de66399ce77",
+        "percentage": 0,
+        "sectionName": "Quantitative Reasoning",
+        "correctScore": 0,
+        "sectionNumber": 3
+      },
+      "categoryProgress": []
+    },
+    {
+      "section": {
+        "maxScore": 0,
+        "sectionId": "8dfbf286-e952-4581-b065-255ead834628",
+        "percentage": 0,
+        "sectionName": "Situational Judgement",
+        "correctScore": 0,
+        "sectionNumber": 4
+      },
+      "categoryProgress": []
+    }
+  ],
+  "projectionSnapshots": []
+}

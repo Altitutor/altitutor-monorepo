@@ -152,10 +152,8 @@ async function maybeFinalizeResultsAttempt(
   return true;
 }
 
-function resumeHref(kind: ExamAttemptKind, resourceId: string): string {
-  void kind;
-  void resourceId;
-  return "/exam";
+function resumeHref(kind: ExamAttemptKind, attemptId: string): string {
+  return kind === "practice" ? `/exam?practiceSessionId=${encodeURIComponent(attemptId)}` : "/exam";
 }
 
 async function buildResultsHref(
@@ -230,7 +228,7 @@ function rowToActiveAttempt(
     attemptId: row.id,
     resourceId: row.resourceId,
     label: row.label,
-    resumeHref: resumeHref(kind, row.resourceId),
+    resumeHref: resumeHref(kind, row.id),
     exitHref: stored.exam.exitHref,
     resultsHref: row.resultsHref,
     currentSegmentEndsAt: row.current_segment_ends_at,

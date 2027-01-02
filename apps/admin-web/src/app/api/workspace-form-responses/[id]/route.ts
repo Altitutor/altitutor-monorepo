@@ -1,9 +1,12 @@
+import type { FormResponseSelection } from '@/features/forms/server/form-response-selection';
 import type { QueryData } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { draftForm, openWorkspaceForm } from '@/features/forms/server/workspace-form';
 import {
   formResponseQuestionLabels, formResponsesPageSize, formResponseValues, type FormResponseRow, type FormResponseTable,
 } from '@/features/workspace-databases/form-responses';
+
+const responseSelection = 'id,submitted_at,response_json,form_versions(version_number,blocks),form_response_answers(question_id,question_label_snapshot,choice_value,choice_values,choice_label_snapshot)';
 
 const uuid = z.uuid();
 const timestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -24,9 +27,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   if ('response' in access) return access.response;
   const { db, form } = access;
 
-  const responsesQuery = db.from('form_responses').select(
-    'id,submitted_at,response_json,form_versions(version_number,blocks),form_response_answers(question_id,question_label_snapshot,choice_value,choice_values,choice_label_snapshot)',
-  ).eq('form_id', id).is('deleted_at', null);
+  const responsesQuery = db.from('form_responses').select<typeof responseSelection, FormResponseSelection<typeof responseSelection>>(responseSelection).eq('form_id', id).is('deleted_at', null);
   function toResponseRow(row: QueryData<typeof responsesQuery>[number]): FormResponseRow {
     return {
       id: row.id,

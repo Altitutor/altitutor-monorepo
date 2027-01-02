@@ -374,11 +374,10 @@ export function SignupOnboardingWizard({
     navigateAfterSignupComplete,
   ]);
 
-  const goToDashboard = useCallback(() => {
-    // Soft router.replace races middleware when the access view briefly
-    // reports incomplete → /dashboard ↔ /signup/complete soft-nav storm.
-    navigateAfterAuth("/dashboard");
-  }, []);
+  const finishSignupNavigation = useCallback(() => {
+    // A hard navigation avoids racing the signup-complete access gate.
+    navigateAfterAuth(returnTo);
+  }, [returnTo]);
 
   const finishOnboarding = () => {
     setError(null);
@@ -483,7 +482,7 @@ export function SignupOnboardingWizard({
             void completePaidSignup();
           }
         }}
-        onComplete={goToDashboard}
+        onComplete={finishSignupNavigation}
       />
     );
   }

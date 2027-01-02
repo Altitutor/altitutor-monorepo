@@ -16,7 +16,9 @@ function thenableQuery(result: unknown) {
 
 describe("persistQuestionAttemptBatch", () => {
   it("persists practice attempts with one atomic RPC", async () => {
-    const rpc = jest.fn().mockResolvedValue({ data: 2, error: null });
+    const rpc = jest.fn().mockReturnValue({
+      single: jest.fn().mockResolvedValue({ data: { outcome: "saved" }, error: null }),
+    });
 
     await persistQuestionAttemptBatch(
       { rpc } as never,
@@ -54,11 +56,10 @@ describe("persistQuestionAttemptBatch", () => {
     );
 
     expect(rpc).toHaveBeenCalledWith(
-      "upsert_ucat_question_attempt_batch",
+      "persist_ucat_practice_answers",
       expect.objectContaining({
         p_student_id: "student-1",
-        p_student_question_set_attempt_id: null,
-        p_student_practice_session_id: "session-1",
+        p_session_id: "session-1",
         p_attempts: [
           expect.objectContaining({
             question_id: "question-1",
@@ -156,7 +157,9 @@ describe("persistQuestionAttemptBatch", () => {
   });
 
   it("uses client timing as a completion fallback without reducing server timing", async () => {
-    const rpc = jest.fn().mockResolvedValue({ data: 2, error: null });
+    const rpc = jest.fn().mockReturnValue({
+      single: jest.fn().mockResolvedValue({ data: { outcome: "saved" }, error: null }),
+    });
 
     await persistQuestionAttemptBatch(
       { rpc } as never,
@@ -181,7 +184,7 @@ describe("persistQuestionAttemptBatch", () => {
     );
 
     expect(rpc).toHaveBeenCalledWith(
-      "upsert_ucat_question_attempt_batch",
+      "persist_ucat_practice_answers",
       expect.objectContaining({
         p_attempts: [
           expect.objectContaining({

@@ -11,6 +11,7 @@ import {
 import type { ProgressAttemptRow } from "@/app/api/ucat/progress/attempts/route";
 import { Button } from "@/components/ui/button";
 import { useProgressAttempts } from "@/features/progress/hooks/use-progress-attempts";
+import { LiveReviewUnavailable } from "@/features/progress/components/live-review-unavailable";
 import {
   UCAT_CARD_CHROME,
   UCAT_CONTROL_PRESS,
@@ -124,6 +125,18 @@ export function DashboardRecentAttemptsCard() {
         ) : (
           <div className="mt-4 divide-y divide-border/60">
             {attempts.map((attempt) => {
+              if (attempt.reviewAvailable === false) {
+                return (
+                  <div key={`${attempt.source}-${attempt.id}`} className="flex items-center gap-3 rounded-xl px-2 py-2.5">
+                    <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground"><AttemptIcon source={attempt.source} /></span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium">{attemptName(attempt)}</span>
+                      <span className="mt-0.5 block text-xs text-muted-foreground">{attemptScore(attempt)} · {attemptDate(attempt)}</span>
+                      <LiveReviewUnavailable />
+                    </span>
+                  </div>
+                );
+              }
               const attemptLink = (
                 <Link
                   key={`${attempt.source}-${attempt.id}`}

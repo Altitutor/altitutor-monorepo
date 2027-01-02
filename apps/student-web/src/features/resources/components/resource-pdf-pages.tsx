@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@altitutor/ui';
+import type { ResourceFilePresentation } from '@/lib/sentry/resource-file-diagnostic';
 
 type Pdfjs = {
   GlobalWorkerOptions: { workerSrc: string };
@@ -67,6 +68,7 @@ export function ResourcePdfPages({
   className,
   onReady,
   onRetry,
+  onPresentation,
   isRetrying = false,
 }: {
   url: string;
@@ -74,6 +76,7 @@ export function ResourcePdfPages({
   className?: string;
   onReady?: (loadedUrl: string) => void;
   onRetry?: () => void;
+  onPresentation?: (state: ResourceFilePresentation) => void;
   isRetrying?: boolean;
 }) {
   const [retryAttempt, setRetryAttempt] = useState(0);
@@ -81,9 +84,13 @@ export function ResourcePdfPages({
   const pagesRef = useRef<HTMLDivElement>(null);
   const onReadyRef = useRef(onReady);
   onReadyRef.current = onReady;
-  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>(
-    'loading',
-  );
+  const [load, setLoad] = useState<{
+    url: string;
+    retryAttempt: number;
+    status: 'loading' | 'ready' | 'error';
+    hasPages?: boolean;
+  }>({ url, retryAttempt, status: 'loading' });
+  const { status } = load;
 
   useEffect(() => {
     const root = rootRef.current;
@@ -92,7 +99,7 @@ export function ResourcePdfPages({
 
     let cancelled = false;
     let loadingTask: PdfLoadingTask | null = null;
-    setStatus('loading');
+    setLoad({ url, retryAttempt, status: 'loading' });
     pages.replaceChildren();
 
     void (async () => {
@@ -133,11 +140,11 @@ export function ResourcePdfPages({
           pages.appendChild(canvas);
         }
         if (!cancelled) {
-          setStatus('ready');
+          setLoad({ url, retryAttempt, status: 'ready', hasPages: pages.childElementCount > 0 });
           onReadyRef.current?.(url);
         }
       } catch {
-        if (!cancelled) setStatus('error');
+        if (!cancelled) setLoad({ url, retryAttempt, status: 'error' });
       }
     })();
 
@@ -148,6 +155,13 @@ export function ResourcePdfPages({
       if (loadingTask) void loadingTask.destroy().catch(() => undefined);
     };
   }, [url, retryAttempt]);
+
+  const observedStatus = load.url === url && load.retryAttempt === retryAttempt ? status : 'loading';
+  const presentation = observedStatus === 'ready' ? (load.hasPages ? 'pdf_ready' : 'pdf_unobserved')
+    : observedStatus === 'loading' ? 'pdf_loading' : onRetry ? 'pdf_retry' : 'pdf_error';
+  useEffect(() => {
+    onPresentation?.(presentation);
+  }, [onPresentation, presentation]);
 
   return (
     <div

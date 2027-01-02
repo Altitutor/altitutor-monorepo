@@ -18,6 +18,7 @@ import { isStudentAbsentInCalendar, shouldDimSessionInCalendar } from '../utils/
 import { Button } from "@altitutor/ui";
 
 type CalendarSource = Pick<import('../hooks/useSessionsTable').UseSessionsTableReturn,'classesById'|'subjectsById'|'sessionStaff'|'sessionStudents'|'tutorLogs'> & {sessions:Tables<'sessions'>[]};
+const DEFAULT_SLOT_HEIGHT = 132;
 type Props = {
   source?: CalendarSource;
   compact?: boolean;
@@ -57,6 +58,7 @@ export function SessionsCalendarView({ expandToSessions = true, focusedStudentId
   const [selectedAnchor, setAnchor] = useState<Date | null>(parsedInitialDate);
   const anchor = useMemo(() => selectedAnchor ?? parseDateParam(today)!, [selectedAnchor, today]);
   const [selectedRoundId, setSelectedRoundId] = useState<string | null>(null);
+  const [slotHeight, setSlotHeight] = useState(DEFAULT_SLOT_HEIGHT);
   useEffect(() => {if(parsedInitialDate) setAnchor(parsedInitialDate)},[parsedInitialDate]);
   const dayCount = daysVisible ?? (initialViewMode === 'day' ? 1 : 7);
   const rangeStart = useMemo(() => dayCount === 7 ? startOfWeek(anchor, { weekStartsOn: 1 }) : anchor, [anchor, dayCount]);
@@ -103,7 +105,6 @@ export function SessionsCalendarView({ expandToSessions = true, focusedStudentId
     }),
     ...previewSegments.values(),
   ] : [], compact);
-  const slotHeight = 75; // px per hour
 
   const getDaySessions = (d: Date): Tables<'sessions'>[] => {
     const sessions = ((data?.sessions as Tables<'sessions'>[]) || [])
@@ -144,7 +145,11 @@ export function SessionsCalendarView({ expandToSessions = true, focusedStudentId
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3" aria-label="Sessions calendar">
-      <div className="flex shrink-0 items-center justify-end">
+      <div className="flex shrink-0 items-center justify-end gap-3">
+        <label className="flex items-center gap-2 text-xs text-muted-foreground">
+          <span>Zoom</span>
+          <input aria-label="Calendar vertical zoom" type="range" min={60} max={240} step={6} value={slotHeight} onChange={(event) => setSlotHeight(Number(event.target.value))} onDoubleClick={() => setSlotHeight(DEFAULT_SLOT_HEIGHT)} className="w-24 accent-primary" title="Double-click to reset zoom" />
+        </label>
 
 
         <div className="flex gap-2">
@@ -165,7 +170,7 @@ export function SessionsCalendarView({ expandToSessions = true, focusedStudentId
         className="relative min-h-0 min-w-0 flex-1 overflow-auto"
       >
         <div
-          className="grid gap-0 min-h-full relative bg-background"
+          className="grid content-start gap-0 min-h-full relative bg-background"
           style={{ gridTemplateColumns: compact
             ? `60px repeat(${days.length}, minmax(105px, 1fr))`
             : `minmax(80px, 100px) repeat(${days.length}, minmax(150px, 1fr))` }}
@@ -187,16 +192,16 @@ export function SessionsCalendarView({ expandToSessions = true, focusedStudentId
           {/* Rows */}
           {slots.map((hour, idx) => (
             <div key={hour} className="contents">
-              <div className="sticky left-0 z-10 p-2 text-sm bg-muted/30 border-b border-r text-center font-medium h-[75px] flex items-center justify-center">
+              <div style={{ height: slotHeight }} className="sticky left-0 z-10 p-2 text-sm bg-muted/30 border-b border-r text-center font-medium flex items-center justify-center">
                 {format(new Date(2000, 0, 1, hour, 0), 'h a')}
               </div>
               {days.map((d, _dayIdx) => {
                 const isToday = format(d, "yyyy-MM-dd") === today;
                 return (
                   <div key={`${d.toISOString()}-${hour}`} className={cn(
-                    "relative border-b border-r h-[75px]",
+                    "relative border-b border-r",
                     isToday ? "bg-blue-50/30 dark:bg-blue-900/10" : "bg-background"
-                  )}>
+                  )} style={{ height: slotHeight }}>
                     {idx === 0 && (
                       <div className="absolute inset-0" style={{ height: `${slots.length * slotHeight}px` }}>
                         {/* Today indicator line */}

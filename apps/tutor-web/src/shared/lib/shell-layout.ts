@@ -12,10 +12,15 @@ export function isInterviewFullscreenPath(pathname: string): boolean {
   );
 }
 
+export function isUcatLiveSessionPath(pathname: string): boolean {
+  return /^\/ucat\/sessions\/[^/]+\/?$/.test(pathname);
+}
+
 export function shouldHideNavbar(pathname: string): boolean {
   return (
     HIDE_NAVBAR_EXACT_PATHS.has(pathname) ||
     isInterviewFullscreenPath(pathname) ||
+    isUcatLiveSessionPath(pathname) ||
     pathname.startsWith("/invite/") ||
     pathname.startsWith("/form/")
   );

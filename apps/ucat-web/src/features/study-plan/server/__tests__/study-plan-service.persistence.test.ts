@@ -75,8 +75,8 @@ type QueryChain = {
 };
 
 const profile = {
-  id: "profile-1",
-  student_id: "student-1",
+  id: "f5000000-0000-4000-8000-000000000001",
+  student_id: "10000000-0000-0000-0000-000000000001",
   study_plan_enabled: true,
   target_score: 2400,
   test_year: 2026,
@@ -91,9 +91,9 @@ const profile = {
 };
 
 const oldGeneration = {
-  id: "generation-old",
-  student_id: "student-1",
-  profile_id: "profile-1",
+  id: "6c3461ba-66ce-4a5f-8b46-4ea34d7b402f",
+  student_id: "10000000-0000-0000-0000-000000000001",
+  profile_id: "f5000000-0000-4000-8000-000000000001",
   reason: "weekly",
   planning_date: "2026-09-01",
   starts_on: "2026-08-04",
@@ -113,7 +113,7 @@ const oldGeneration = {
 
 const replacementGeneration = {
   ...oldGeneration,
-  id: "generation-new",
+  id: "cc091e39-b2b8-423e-8c99-c396957ba091",
   reason: "significant_activity",
   input_snapshot: { versions: CURRENT_PREPARATION_VERSIONS },
   generated_at: "2026-08-11T00:00:00.000Z",
@@ -157,14 +157,17 @@ function createDatabaseHarness(
   ): QueryResult {
     if (table === "students" && single) {
       return {
-        data: { id: "student-1", timezone: "Australia/Adelaide" },
+        data: {
+          id: "10000000-0000-0000-0000-000000000001",
+          timezone: "Australia/Adelaide",
+        },
         error: null,
       };
     }
     if (table === "vstudent_ucat_my_activity_start" && single) {
       return {
         data: {
-          student_id: "student-1",
+          student_id: "10000000-0000-0000-0000-000000000001",
           timezone: "Australia/Adelaide",
         },
         error: null,
@@ -210,10 +213,10 @@ function createDatabaseHarness(
     ) {
       return {
         data: {
-          id: "task-today",
+          id: "a5980000-0000-4000-8000-000000000829",
           status: options.taskStatus ?? "planned",
           task_type: options.taskType ?? "practice",
-          generation_id: "generation-old",
+          generation_id: "6c3461ba-66ce-4a5f-8b46-4ea34d7b402f",
           scheduled_date: "2026-08-11",
           sort_order: 0,
           started_at: null,
@@ -260,7 +263,7 @@ function createDatabaseHarness(
       return {
         data: [
           {
-            id: "section-1",
+            id: "f659f363-ffcc-4ade-ad2f-8a9dd3a4dfcc",
             name: "Verbal Reasoning",
             section_number: 1,
             number_of_questions: 44,
@@ -277,9 +280,9 @@ function createDatabaseHarness(
       return {
         data: [
           {
-            evidence_session_id: "session-1",
+            evidence_session_id: "50000000-0000-0000-0000-000000000005",
             source: "practice",
-            section_id: "section-1",
+            section_id: "f659f363-ffcc-4ade-ad2f-8a9dd3a4dfcc",
             completed_at: "2026-08-10T01:00:00.000Z",
             prescribed_pace: 1,
             observed_pace: 1,
@@ -378,44 +381,53 @@ function createDatabaseHarness(
   const rpc = admin.rpc as unknown as jest.MockedFunction<
     (name: string, args: unknown) => Promise<QueryResult>
   >;
-  rpc.mockImplementation(async (name, args) => {
-    if (name === "get_ucat_skill_trainers_with_items") {
-      return { data: [], error: null };
+  rpc.mockImplementation((name, args) => {
+    if (name === "ucat_preparation_skill_trainer_activities") {
+      const { p_student_id } = args as { p_student_id: string };
+      return query(name).eq(
+        "student_id",
+        p_student_id,
+      ) as unknown as Promise<QueryResult>;
     }
-    if (name === "get_student_ucat_score_projection_evidence") {
-      return { data: [], error: null };
-    }
-    if (name === "get_student_ucat_completed_benchmark_sections") {
-      return { data: [], error: null };
-    }
-    if (name === "get_student_ucat_activity_tag_weakness_signals") {
-      return { data: [], error: null };
-    }
-    if (name === "ucat_study_plan_task_has_active_work") {
-      return { data: false, error: null };
-    }
-    if (name === "get_student_ucat_study_plan_forecast_history") {
-      return {
-        data: {
-          generations: [
-            {
-              id: activeGeneration.id,
-              generated_at: activeGeneration.generated_at,
-              superseded_at: activeGeneration.superseded_at,
-              projection_snapshot: activeGeneration.projection_snapshot,
-            },
-          ],
-          tasks: [],
-        },
-        error: null,
-      };
-    }
-    if (name === "batch_update_ucat_study_plan_tasks") {
-      const updates = (args as { p_updates?: unknown[] })?.p_updates ?? [];
-      return { data: updates.length, error: null };
-    }
-    replacementPersisted = true;
-    return { data: "generation-new", error: null };
+    return (async () => {
+      if (name === "get_ucat_skill_trainers_with_items") {
+        return { data: [], error: null };
+      }
+      if (name === "get_student_ucat_score_projection_evidence") {
+        return { data: [], error: null };
+      }
+      if (name === "get_student_ucat_completed_benchmark_sections") {
+        return { data: [], error: null };
+      }
+      if (name === "get_student_ucat_activity_tag_weakness_signals") {
+        return { data: [], error: null };
+      }
+      if (name === "ucat_study_plan_task_has_active_work") {
+        return { data: false, error: null };
+      }
+      if (name === "get_student_ucat_study_plan_forecast_history") {
+        return {
+          data: {
+            generations: [
+              {
+                id: activeGeneration.id,
+                generated_at: activeGeneration.generated_at,
+                superseded_at: activeGeneration.superseded_at,
+                projection_snapshot: activeGeneration.projection_snapshot,
+              },
+            ],
+            tasks: [],
+          },
+          error: null,
+        };
+      }
+      if (name === "batch_update_ucat_study_plan_tasks") {
+        const updates = (args as { p_updates?: unknown[] })?.p_updates ?? [];
+        return { data: updates.length, error: null };
+      }
+      replacementPersisted = true;
+      return { data: "cc091e39-b2b8-423e-8c99-c396957ba091", error: null };
+    })();
   });
 
   const studentClient = {
@@ -431,8 +443,8 @@ function mockReplacementPlan() {
       id: "canonical-practice-vr",
       kind: "practice",
       requirement: "optional",
-      sectionId: "section-1",
-      categoryIds: ["category-1"],
+      sectionId: "f659f363-ffcc-4ade-ad2f-8a9dd3a4dfcc",
+      categoryIds: ["688dac8f-03e3-43aa-97e3-90a2f7e68b04"],
       questionTagIds: [],
       learningModuleId: null,
       skillTrainerId: null,
@@ -509,7 +521,7 @@ function mockReplacementPlan() {
   } as never);
 }
 
-describe("Study plan persistence orchestration", () => {
+describe("Study plan persistence orchestration (DEV-398 and ADR 0016)", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     jest.useFakeTimers().setSystemTime(new Date("2026-08-11T01:00:00.000Z"));
@@ -523,7 +535,10 @@ describe("Study plan persistence orchestration", () => {
   it("builds the development catalog preview without loading unused score evidence", async () => {
     const { studentClient } = createDatabaseHarness({ currentPolicy: true });
 
-    await loadDevelopmentCatalogSandboxCase(studentClient, "user-1");
+    await loadDevelopmentCatalogSandboxCase(
+      studentClient,
+      "10000000-0000-0000-0000-000000000001",
+    );
 
     expect(studentClient.from).not.toHaveBeenCalledWith(
       "vstudent_ucat_score_projection_evidence",
@@ -533,7 +548,12 @@ describe("Study plan persistence orchestration", () => {
   it("records a manual skip without regenerating the canonical plan", async () => {
     const { admin, studentClient, updates } = createDatabaseHarness();
 
-    await updateStudyPlanTask(studentClient, "user-1", "task-today", "skip");
+    await updateStudyPlanTask(
+      studentClient,
+      "10000000-0000-0000-0000-000000000001",
+      "a5980000-0000-4000-8000-000000000829",
+      "skip",
+    );
 
     expect(updates).toEqual(
       expect.arrayContaining([
@@ -561,11 +581,16 @@ describe("Study plan persistence orchestration", () => {
       taskStatus: "in_progress",
     });
 
-    await updateStudyPlanTask(studentClient, "user-1", "task-today", "discard");
+    await updateStudyPlanTask(
+      studentClient,
+      "10000000-0000-0000-0000-000000000001",
+      "a5980000-0000-4000-8000-000000000829",
+      "discard",
+    );
 
     expect(admin.rpc).toHaveBeenCalledWith("discard_ucat_study_plan_task", {
-      p_student_id: "student-1",
-      p_task_id: "task-today",
+      p_student_id: "10000000-0000-0000-0000-000000000001",
+      p_task_id: "a5980000-0000-4000-8000-000000000829",
     });
     expect(updates).toHaveLength(0);
   });
@@ -575,11 +600,16 @@ describe("Study plan persistence orchestration", () => {
       taskStatus: "skipped",
     });
 
-    await updateStudyPlanTask(studentClient, "user-1", "task-today", "unskip");
+    await updateStudyPlanTask(
+      studentClient,
+      "10000000-0000-0000-0000-000000000001",
+      "a5980000-0000-4000-8000-000000000829",
+      "unskip",
+    );
 
     expect(admin.rpc).toHaveBeenCalledWith(
       "ucat_study_plan_task_has_active_work",
-      { p_task_id: "task-today" },
+      { p_task_id: "a5980000-0000-4000-8000-000000000829" },
     );
     expect(updates).toEqual(
       expect.arrayContaining([
@@ -596,7 +626,10 @@ describe("Study plan persistence orchestration", () => {
   it("loads current Preparation identity and plan profile through Student facades", async () => {
     const { admin, studentClient } = createDatabaseHarness();
 
-    await getCurrentPreparation(studentClient, "user-1");
+    await getCurrentPreparation(
+      studentClient,
+      "10000000-0000-0000-0000-000000000001",
+    );
 
     expect(studentClient.from).toHaveBeenCalledWith(
       "vstudent_ucat_my_activity_start",
@@ -619,10 +652,14 @@ describe("Study plan persistence orchestration", () => {
       refreshDeadLetteredAt: "2026-08-11T01:00:00.000Z",
     });
 
-    const plan = await getStudyPlan(studentClient, "user-1", {
-      allowAutomaticReplan: false,
-      reconcileTasks: false,
-    });
+    const plan = await getStudyPlan(
+      studentClient,
+      "10000000-0000-0000-0000-000000000001",
+      {
+        allowAutomaticReplan: false,
+        reconcileTasks: false,
+      },
+    );
 
     expect(plan.refreshPending).toBe(false);
     expect(plan.refreshFailed).toBe(true);
@@ -635,8 +672,8 @@ describe("Study plan persistence orchestration", () => {
 
     await updateStudyPlanTask(
       studentClient,
-      "user-1",
-      "task-today",
+      "10000000-0000-0000-0000-000000000001",
+      "a5980000-0000-4000-8000-000000000829",
       "complete",
     );
 
@@ -663,7 +700,9 @@ describe("Study plan persistence orchestration", () => {
       completedMockCount: 1,
     });
 
-    await getStudyPlan(studentClient, "user-1", { reconcileTasks: false });
+    await getStudyPlan(studentClient, "10000000-0000-0000-0000-000000000001", {
+      reconcileTasks: false,
+    });
 
     expect(prepareStudent).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -680,15 +719,17 @@ describe("Study plan persistence orchestration", () => {
   it("replaces an active generation when its preparation policy version is stale", async () => {
     const { admin, studentClient, upserts } = createDatabaseHarness();
 
-    await getStudyPlan(studentClient, "user-1", { reconcileTasks: false });
+    await getStudyPlan(studentClient, "10000000-0000-0000-0000-000000000001", {
+      reconcileTasks: false,
+    });
 
     expect(admin.rpc).toHaveBeenCalledWith(
       "get_student_ucat_score_projection_evidence",
-      { p_student_id: "student-1" },
+      { p_student_id: "10000000-0000-0000-0000-000000000001" },
     );
     expect(admin.rpc).toHaveBeenCalledWith(
       "get_student_ucat_completed_benchmark_sections",
-      { p_student_id: "student-1" },
+      { p_student_id: "10000000-0000-0000-0000-000000000001" },
     );
     expect(studentClient.from).not.toHaveBeenCalledWith(
       "vstudent_ucat_score_projection_evidence",
@@ -713,7 +754,9 @@ describe("Study plan persistence orchestration", () => {
       missedWorkCount: 1,
     });
 
-    await getStudyPlan(studentClient, "user-1", { reconcileTasks: false });
+    await getStudyPlan(studentClient, "10000000-0000-0000-0000-000000000001", {
+      reconcileTasks: false,
+    });
 
     expect(admin.rpc).not.toHaveBeenCalledWith(
       "replace_ucat_study_plan_generation",
@@ -727,15 +770,19 @@ describe("Study plan persistence orchestration", () => {
       recentTimingEvidence: true,
     });
 
-    await saveStudyPlanProfile(studentClient, "user-1", {
-      studyPlanEnabled: false,
-      targetScore: 2400,
-      testYear: 2026,
-      testDate: "2026-09-01",
-      availableDays: [{ weekday: 2 }],
-      preferredMockWeekday: 2,
-      sjtPreference: "a_little",
-    });
+    await saveStudyPlanProfile(
+      studentClient,
+      "10000000-0000-0000-0000-000000000001",
+      {
+        studyPlanEnabled: false,
+        targetScore: 2400,
+        testYear: 2026,
+        testDate: "2026-09-01",
+        availableDays: [{ weekday: 2 }],
+        preferredMockWeekday: 2,
+        sjtPreference: "a_little",
+      },
+    );
 
     expect(prepareStudent).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -777,15 +824,19 @@ describe("Study plan persistence orchestration", () => {
       recentTimingEvidence: true,
     });
 
-    await saveStudyPlanProfile(studentClient, "user-1", {
-      studyPlanEnabled: false,
-      targetScore: 2400,
-      testYear: 2026,
-      testDate: "2026-09-01",
-      availableDays: [{ weekday: 2 }],
-      preferredMockWeekday: 2,
-      sjtPreference: "a_little",
-    });
+    await saveStudyPlanProfile(
+      studentClient,
+      "10000000-0000-0000-0000-000000000001",
+      {
+        studyPlanEnabled: false,
+        targetScore: 2400,
+        testYear: 2026,
+        testDate: "2026-09-01",
+        availableDays: [{ weekday: 2 }],
+        preferredMockWeekday: 2,
+        sjtPreference: "a_little",
+      },
+    );
 
     expect(prepareStudent).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -816,8 +867,8 @@ describe("Study plan persistence orchestration", () => {
       description: "Practice a useful section.",
       rationale: "Reliable evidence shows this is useful next.",
       estimatedMinutes: 20,
-      sectionId: "section-1",
-      questionStemCategoryId: "category-1",
+      sectionId: "f659f363-ffcc-4ade-ad2f-8a9dd3a4dfcc",
+      questionStemCategoryId: "688dac8f-03e3-43aa-97e3-90a2f7e68b04",
       learningModuleId: null,
       questionSetId: null,
       mockId: null,
@@ -830,15 +881,40 @@ describe("Study plan persistence orchestration", () => {
 
     const alternative = await suggestAlternativeStudyGuidance(
       studentClient,
-      "user-1",
+      "10000000-0000-0000-0000-000000000001",
       { excludedKeys: [], currentTaskTypes: [] },
     );
 
-    const candidates = jest.mocked(prepareStudent).mock.results.at(-1)
-      ?.value.activityCandidates;
     expect(buildAlternativeNextStep).toHaveBeenCalledWith(
       expect.objectContaining({
-        activityCandidates: candidates,
+        activityCandidates: [
+          {
+            id: "canonical-practice-vr",
+            kind: "practice",
+            requirement: "optional",
+            sectionId: "f659f363-ffcc-4ade-ad2f-8a9dd3a4dfcc",
+            categoryIds: ["688dac8f-03e3-43aa-97e3-90a2f7e68b04"],
+            questionTagIds: [],
+            learningModuleId: null,
+            skillTrainerId: null,
+            sourceAttemptId: null,
+            scope: "category",
+            dose: { questionCount: 10, sectionEquivalents: 0.25 },
+            duration: { practiceMinutes: 15, reviewMinutes: 5 },
+            objective: "reliable_weakness",
+            reasonCode: "preparation.practice.reliable_weakness",
+            studentReason: "Reliable evidence shows this is useful next.",
+            ranking: {
+              milestone: 1,
+              weakness: 2,
+              uncertainty: 0,
+              targetGap: 0,
+              tagSampling: 0,
+              missedExposure: 0,
+              total: 3,
+            },
+          },
+        ],
         readiness: expect.objectContaining({ sections: [] }),
       }),
       { excludedKeys: [], currentTaskTypes: [] },
@@ -863,8 +939,8 @@ describe("Study plan persistence orchestration", () => {
         rationale: "Reliable evidence shows this is useful next.",
         estimatedMinutes: 20,
         targetUnits: 10,
-        sectionId: "section-1",
-        questionStemCategoryId: "category-1",
+        sectionId: "f659f363-ffcc-4ade-ad2f-8a9dd3a4dfcc",
+        questionStemCategoryId: "688dac8f-03e3-43aa-97e3-90a2f7e68b04",
         questionTagId: null,
         learningModuleId: null,
         questionSetId: null,
@@ -875,16 +951,45 @@ describe("Study plan persistence orchestration", () => {
       },
     ]);
 
-    await createExtraStudyTask(studentClient, "user-1", {
-      minutes: 30,
-      sectionKey: null,
-    });
+    await createExtraStudyTask(
+      studentClient,
+      "10000000-0000-0000-0000-000000000001",
+      {
+        minutes: 30,
+        sectionKey: null,
+      },
+    );
 
-    const candidates = jest.mocked(prepareStudent).mock.results.at(-1)
-      ?.value.activityCandidates;
     expect(generateExtraStudyTasks).toHaveBeenCalledWith(
       expect.objectContaining({
-        activityCandidates: candidates,
+        activityCandidates: [
+          {
+            id: "canonical-practice-vr",
+            kind: "practice",
+            requirement: "optional",
+            sectionId: "f659f363-ffcc-4ade-ad2f-8a9dd3a4dfcc",
+            categoryIds: ["688dac8f-03e3-43aa-97e3-90a2f7e68b04"],
+            questionTagIds: [],
+            learningModuleId: null,
+            skillTrainerId: null,
+            sourceAttemptId: null,
+            scope: "category",
+            dose: { questionCount: 10, sectionEquivalents: 0.25 },
+            duration: { practiceMinutes: 15, reviewMinutes: 5 },
+            objective: "reliable_weakness",
+            reasonCode: "preparation.practice.reliable_weakness",
+            studentReason: "Reliable evidence shows this is useful next.",
+            ranking: {
+              milestone: 1,
+              weakness: 2,
+              uncertainty: 0,
+              targetGap: 0,
+              tagSampling: 0,
+              missedExposure: 0,
+              total: 3,
+            },
+          },
+        ],
         readiness: expect.objectContaining({ sections: [] }),
       }),
     );

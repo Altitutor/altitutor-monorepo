@@ -29,6 +29,8 @@ const VIEW_OPTIONS = [
   { value: 'timing' as const, label: 'Timing' },
 ]
 
+type SectionAttempt = Pick<SetAttemptRow, 'studentUcatMockAttemptId' | 'wasTimed' | 'scaledScore' | 'completedAt' | 'attemptedAt' | 'scorePoints' | 'totalPoints' | 'studentExamSpeed'>
+
 type ChartPoint = {
   date: string
   value: number
@@ -39,7 +41,7 @@ function formatDate(value: string): string {
   return format(new Date(value), 'd MMM')
 }
 
-function buildScorePoints(attempts: SetAttemptRow[]): ChartPoint[] {
+function buildScorePoints(attempts: SectionAttempt[]): ChartPoint[] {
   return attempts
     .filter(
       (attempt) =>
@@ -62,7 +64,7 @@ function buildScorePoints(attempts: SetAttemptRow[]): ChartPoint[] {
     }))
 }
 
-function buildTimingPoints(attempts: SetAttemptRow[]): ChartPoint[] {
+function buildTimingPoints(attempts: SectionAttempt[]): ChartPoint[] {
   return attempts
     .filter(
       (attempt) =>
@@ -108,7 +110,7 @@ export function StudentSectionProgressHero({
   confidence: 'low' | 'medium' | 'high' | null
   projectionHistory: Array<{ date: string; value: number }>
   percentage: number
-  attempts: SetAttemptRow[]
+  attempts: SectionAttempt[]
   categories: SectionCategoryProgress[]
 }) {
   const [view, setView] = useState<'score' | 'timing'>('score')

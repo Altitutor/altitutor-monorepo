@@ -75,6 +75,7 @@ function getPlainTextSelectionOffsets(container: HTMLElement): { start: number; 
 
 type Props = {
   form: UseFormReturn<UcatSkillTrainerItemFormValues>
+  liveImageDraftId?: string
 }
 
 function FieldCard({ title, children, className }: { title: string; children: React.ReactNode; className?: string }) {
@@ -88,16 +89,15 @@ function FieldCard({ title, children, className }: { title: string; children: Re
 
 function PassageEditor({
   form,
+  liveImageDraftId,
   label = 'Passage',
-}: {
-  form: UseFormReturn<UcatSkillTrainerItemFormValues>
-  label?: string
-}) {
+}: Props & { label?: string }) {
   const passage = (form.watch('passage') ?? EMPTY_DOC) as Json
   return (
     <FieldCard title={label}>
       <UcatRichTextEditor
         value={passage}
+        liveImageDraft={liveImageDraftId ? { id: liveImageDraftId, kind: 'trainer' } : undefined}
         onChange={(value) => form.setValue('passage', value as Record<string, unknown>, { shouldDirty: true })}
         className={SKILL_TRAINER_RTE_CLASS}
         placeholder="Enter the VR passage…"
@@ -107,13 +107,13 @@ function PassageEditor({
   )
 }
 
-function FindWordEditor({ form }: Props) {
+function FindWordEditor({ form, liveImageDraftId }: Props) {
   const keywords = form.watch('keywords') ?? []
   const keywordErrors = form.formState.errors.keywords
 
   return (
     <div className="space-y-6">
-      <PassageEditor form={form} />
+      <PassageEditor form={form} liveImageDraftId={liveImageDraftId} />
       <FieldCard title="Keywords">
         <div className="space-y-3">
           {keywords.map((keyword, index) => (
@@ -183,7 +183,7 @@ function FindWordEditor({ form }: Props) {
   )
 }
 
-function FindConceptEditor({ form }: Props) {
+function FindConceptEditor({ form, liveImageDraftId }: Props) {
   const watchedOccurrences = form.watch('occurrences')
   const occurrences = useMemo(
     () => watchedOccurrences ?? EMPTY_OCCURRENCES,
@@ -221,7 +221,7 @@ function FindConceptEditor({ form }: Props) {
 
   return (
     <div className="space-y-6">
-      <PassageEditor form={form} />
+      <PassageEditor form={form} liveImageDraftId={liveImageDraftId} />
       <FieldCard title="Concept">
         <Input
           value={form.watch('concept') ?? ''}
@@ -404,7 +404,7 @@ function NumpadSpeedEditor({ form }: Props) {
   )
 }
 
-function CalculatorMathsEditor({ form }: Props) {
+function CalculatorMathsEditor({ form, liveImageDraftId }: Props) {
   const question = (form.watch('question') ?? EMPTY_DOC) as Json
 
   return (
@@ -412,6 +412,7 @@ function CalculatorMathsEditor({ form }: Props) {
       <FieldCard title="Question">
         <UcatRichTextEditor
           value={question}
+          liveImageDraft={liveImageDraftId ? { id: liveImageDraftId, kind: 'trainer' } : undefined}
           onChange={(value) => form.setValue('question', value as Record<string, unknown>, { shouldDirty: true })}
           className={SKILL_TRAINER_RTE_CLASS}
           placeholder="Enter the QR-style question…"
@@ -430,14 +431,14 @@ function CalculatorMathsEditor({ form }: Props) {
   )
 }
 
-export function UcatSkillTrainerContentEditor({ form }: Props) {
+export function UcatSkillTrainerContentEditor({ form, liveImageDraftId }: Props) {
   const trainerKey = form.watch('trainerKey')
 
   switch (trainerKey) {
     case 'find_word':
-      return <FindWordEditor form={form} />
+      return <FindWordEditor form={form} liveImageDraftId={liveImageDraftId} />
     case 'find_concept':
-      return <FindConceptEditor form={form} />
+      return <FindConceptEditor form={form} liveImageDraftId={liveImageDraftId} />
     case 'quick_syllogism':
       return <QuickSyllogismEditor form={form} />
     case 'mental_maths':
@@ -445,7 +446,7 @@ export function UcatSkillTrainerContentEditor({ form }: Props) {
     case 'numpad_speed':
       return <NumpadSpeedEditor form={form} />
     case 'calculator_maths':
-      return <CalculatorMathsEditor form={form} />
+      return <CalculatorMathsEditor form={form} liveImageDraftId={liveImageDraftId} />
     default:
       return null
   }

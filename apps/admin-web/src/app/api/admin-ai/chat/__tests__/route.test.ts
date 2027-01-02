@@ -1,9 +1,14 @@
 /** @jest-environment node */
 import { MockLanguageModelV4 } from 'ai/test';
+import * as Sentry from '@sentry/nextjs';
 import { POST } from '../route';
 import { createCodexChatModel } from '@/features/admin-ai/server/codex-model';
 import { getAdminAiClient, getChatProfiles, getChatSettings } from '@/features/admin-ai/server/settings';
 import { getChatThread, saveChatTurn } from '@/features/admin-ai/server/threads';
+import { runReportingQuery } from '@/features/admin-mcp/server/reporting';
+import { sanitizeReportingTurnEvent } from '@/features/admin-ai/server/reporting-turn-diagnostics';
+
+jest.mock('@/features/admin-mcp/server/reporting', () => ({ runReportingQuery: jest.fn() }));
 
 const mockResponses = jest.fn();
 jest.mock('@ai-sdk/openai', () => ({
@@ -181,4 +186,180 @@ it('locks reasoning effort to the new chat selection', async () => {
   expect(response.status).toBe(409);
   expect(mockResponses).not.toHaveBeenCalled();
   expect(createCodexChatModel).not.toHaveBeenCalled();
+});
+
+describe('reporting failure diagnostics', () => {
+  const diagnosticMessage = 'Admin chat reporting diagnostic';
+  const events: Sentry.ErrorEvent[] = [];
+  const send = jest.fn(async (_envelope: unknown) => ({ statusCode: 200 }));
+  const report = {
+    rows: [{ marker: 'synthetic-private-row' }], columns: [], returnedRows: 1,
+    truncated: false, rowLimit: 1, catalogVersion: 'fixture', queriedAt: '', elapsedMs: 0,
+  };
+
+  beforeAll(() => {
+    Sentry.init({
+      dsn: 'https://public@sentry.example/1',
+      defaultIntegrations: false,
+      sendClientReports: false,
+      release: 'fixture-release',
+      environment: 'fixture-environment',
+      transport: () => ({ send, flush: async () => true }),
+      beforeSend(event, hint) {
+        if (event.message !== diagnosticMessage) return null;
+        const sanitized = sanitizeReportingTurnEvent(event, hint);
+        if (sanitized) events.push(sanitized);
+        return sanitized;
+      },
+    });
+  });
+
+  afterAll(async () => {
+    await Sentry.close();
+  });
+
+  beforeEach(() => {
+    events.length = 0;
+    jest.mocked(runReportingQuery).mockReset().mockResolvedValue(report);
+    jest.mocked(saveChatTurn).mockReset().mockResolvedValue(undefined);
+  });
+
+  async function runReportingTurn(options: {
+    failure?: 'query' | 'audit-rejected' | 'audit-error';
+    terminal?: 'save-rejected' | 'stream-failed' | 'aborted';
+    enabled?: boolean;
+  }) {
+    jest.replaceProperty(process, 'env', {
+      ...process.env,
+      ADMIN_CHAT_REPORTING_DIAGNOSTICS: options.enabled === false ? undefined : '1',
+      ADMIN_AI_OPENAI_API_KEY: 'synthetic-test-key',
+      NODE_ENV: 'production',
+      ALTITUTOR_WORKTREE_DEV_MANIFEST: undefined,
+    });
+    if (options.failure === 'query') {
+      jest.mocked(runReportingQuery).mockRejectedValueOnce(new Error('synthetic-private-query-error'));
+    }
+    const rpc = jest.fn()
+      .mockImplementation(async (name: string) => ({ data: name === 'is_adminstaff_active', error: null }));
+    if (options.failure === 'audit-rejected') {
+      rpc.mockImplementationOnce(async () => ({ data: true, error: null }));
+      rpc.mockRejectedValueOnce(new Error('synthetic-private-audit-rejection'));
+    } else if (options.failure === 'audit-error') {
+      rpc.mockImplementationOnce(async () => ({ data: true, error: null }));
+      rpc.mockResolvedValueOnce({ data: false, error: { code: 'synthetic-private-audit-code' } });
+    }
+    if (options.terminal === 'save-rejected') {
+      jest.mocked(saveChatTurn).mockRejectedValueOnce(new Error('synthetic-private-save-error'));
+    }
+    jest.mocked(getAdminAiClient).mockResolvedValue({ rpc } as unknown as NonNullable<Awaited<ReturnType<typeof getAdminAiClient>>>);
+    jest.mocked(getChatSettings).mockResolvedValue({
+      model_profile_id: profileId, reasoning_effort: null, system_prompt: 'Synthetic fixture.',
+    });
+    jest.mocked(getChatProfiles).mockResolvedValue([{
+      id: profileId, name: 'Fixture', model: 'gpt-6.1-terra', temperature: 0.4, max_completion_tokens: 1024,
+      provider: {
+        id: 'synthetic-provider', name: 'OpenAI', base_url: 'https://api.openai.com/v1',
+        secret_env_var_name: 'OPENAI_API_KEY', provider_kind: 'chat_completions', is_enabled: true,
+      },
+    }]);
+    jest.mocked(getChatThread).mockResolvedValue(null);
+    const abort = new AbortController();
+    function reportingStep(toolCallId: string) {
+      return { stream: new ReadableStream({
+        start(controller) {
+          controller.enqueue({
+            type: 'tool-call', toolName: 'query_admin_reporting', toolCallId,
+            input: JSON.stringify({ sql: 'synthetic-private-query-input', rowLimit: 1 }),
+          });
+          controller.enqueue({ type: 'finish', usage, finishReason: { unified: 'tool-calls', raw: undefined } });
+          controller.close();
+        },
+      }) };
+    }
+    const model = new MockLanguageModelV4({
+      doStream: async () => {
+        if (model.doStreamCalls.length === 1) return reportingStep('synthetic-private-first-call');
+        if (options.terminal === 'stream-failed') throw new Error('synthetic-private-provider-error');
+        if (options.terminal === 'aborted') {
+          abort.abort();
+          throw abort.signal.reason;
+        }
+        if (model.doStreamCalls.length === 2 && options.failure) return reportingStep('synthetic-private-next-call');
+        return { stream: new ReadableStream({
+          start(controller) {
+            controller.enqueue({ type: 'text-start', id: 'text' });
+            controller.enqueue({ type: 'text-delta', id: 'text', delta: 'synthetic-private-reply' });
+            controller.enqueue({ type: 'text-end', id: 'text' });
+            controller.enqueue({ type: 'finish', usage, finishReason: { unified: 'stop', raw: undefined } });
+            controller.close();
+          },
+        }) };
+      },
+    });
+    mockResponses.mockReturnValue(model);
+    const stream = await Sentry.withIsolationScope(async (scope) => {
+      Sentry.setUser({ id: 'synthetic-private-actor' });
+      Sentry.setContext('fixture', { value: 'synthetic-private-context' });
+      Sentry.addBreadcrumb({ message: 'synthetic-private-breadcrumb' });
+      scope.addAttachment({ filename: 'synthetic-private-attachment', data: 'synthetic-private-data' });
+      const response = await POST(new Request(turnRequest(), { signal: abort.signal }));
+      expect(response.status).toBe(200);
+      return await response.text().catch((error: unknown) => error);
+    });
+    await Sentry.flush(1000);
+    return { rpc, stream, model };
+  }
+
+  it.each([
+    ['query', true, false],
+    ['audit-rejected', false, true],
+    ['audit-error', false, true],
+  ] as const)('records %s and a later saved reply without exposing request data', async (failure, queryFailed, auditFailed) => {
+    const { rpc, stream, model } = await runReportingTurn({ failure });
+    expect(stream).toContain('tool-output-error');
+    expect(JSON.stringify(model.doStreamCalls[1].prompt)).toContain('The Altitutor tool could not complete this request.');
+    expect(stream).toContain('tool-output-available');
+    expect(stream).toContain('"finishReason":"stop"');
+    expect(rpc.mock.calls.map(([name]) => name)).toEqual(queryFailed
+      ? ['is_adminstaff_active', 'is_adminstaff_active', 'admin_record_reporting_query']
+      : ['is_adminstaff_active', 'admin_record_reporting_query', 'is_adminstaff_active', 'admin_record_reporting_query']);
+    expect(saveChatTurn).toHaveBeenCalledTimes(1);
+    expect(events).toHaveLength(1);
+    expect(events[0].contexts).toEqual({ reporting_turn: {
+      schema: 1, tool: 'query_admin_reporting', query_failed: queryFailed, audit_failed: auditFailed,
+      stream: 'completed', persistence: 'saved',
+    } });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0]).toEqual([expect.anything(), [expect.anything()]]);
+    expect(JSON.stringify(send.mock.calls[0][0])).not.toMatch(/synthetic-private-|request_details|trace_id/);
+  });
+
+  it.each([
+    ['save-rejected', 'completed', 'failed'],
+    ['stream-failed', 'failed', 'not_attempted'],
+    ['aborted', 'aborted', 'not_attempted'],
+  ] as const)('records %s as a distinct terminal outcome', async (terminal, stream, persistence) => {
+    if (terminal === 'stream-failed') jest.spyOn(console, 'error').mockImplementation(() => {});
+    const { stream: output } = await runReportingTurn({ failure: 'query', terminal });
+    if (terminal === 'save-rejected') expect(output).toEqual(new Error('synthetic-private-save-error'));
+    expect(saveChatTurn).toHaveBeenCalledTimes(terminal === 'save-rejected' ? 1 : 0);
+    expect(events).toHaveLength(1);
+    expect(events[0].contexts?.reporting_turn).toMatchObject({ stream, persistence });
+    expect(JSON.stringify(events)).not.toContain('synthetic-private-');
+  });
+
+  it.each([{ failure: 'query', enabled: false }, {}] as const)('emits nothing for default-off or success-only controls', async (options) => {
+    const { stream } = await runReportingTurn(options);
+    expect(stream).toContain('"finishReason":"stop"');
+    expect(saveChatTurn).toHaveBeenCalledTimes(1);
+    expect(events).toHaveLength(0);
+  });
+
+  it('preserves the stream and save when the telemetry transport rejects', async () => {
+    send.mockRejectedValueOnce(new Error('Synthetic telemetry transport failure.'));
+    const { stream } = await runReportingTurn({ failure: 'query' });
+    expect(stream).toContain('"finishReason":"stop"');
+    expect(saveChatTurn).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
 });

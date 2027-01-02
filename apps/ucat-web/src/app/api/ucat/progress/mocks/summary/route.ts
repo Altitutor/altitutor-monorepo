@@ -23,16 +23,13 @@ export async function GET() {
   if (!user)
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  const dynamic = supabase as unknown as {
-    from: (relation: string) => ReturnType<typeof supabase.from>;
-  };
   const [summaryRes, scoresRes, sectionsRes, totalRes, reviewedRes] =
     await Promise.all([
-      dynamic
+      supabase
         .from("vstudent_ucat_mock_progress_summary")
         .select("attempt_count, average_scaled_score")
         .maybeSingle(),
-      dynamic
+      supabase
         .from("vstudent_ucat_mock_section_progress")
         .select("section_id, average_scaled_score"),
       supabase

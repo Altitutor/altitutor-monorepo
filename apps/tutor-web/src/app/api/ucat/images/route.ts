@@ -15,6 +15,12 @@ export async function POST(request: NextRequest) {
     const form = await request.formData()
     const file = form.get('file')
     const stemId = form.get('stemId')
+    const draftId = form.get('liveImageDraftId')
+    const sourceKind = form.get('liveImageSourceKind')
+    const hasReceipt = draftId !== null || sourceKind !== null
+    if (hasReceipt && (typeof draftId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(draftId) || (sourceKind !== 'lesson' && sourceKind !== 'trainer'))) {
+      return NextResponse.json({ error: 'Invalid image draft' }, { status: 400 })
+    }
     if (!(file instanceof File) || !file.type.startsWith('image/')) {
       return NextResponse.json({ error: 'A valid image is required' }, { status: 400 })
     }
@@ -47,12 +53,19 @@ export async function POST(request: NextRequest) {
       storage_path: uploaded.path,
       created_by: tutorId,
     }
-    const { data: fileRow, error: fileError } = await service
-      .from('files')
-      .insert(insert)
-      .select('id')
-      .single()
-    if (fileError || !fileRow) {
+    let fileId: string | null = null
+    let fileError: unknown
+    if (hasReceipt && typeof draftId === 'string' && typeof sourceKind === 'string') {
+      const register = service as unknown as { rpc: (name: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }> }
+      const result = await register.rpc('ucat_register_live_image_upload', { p_staff_id: tutorId, p_draft_id: draftId, p_source_kind: sourceKind, p_file: insert })
+      fileError = result.error
+      if (typeof result.data === 'string') fileId = result.data
+    } else {
+      const result = await service.from('files').insert(insert).select('id').single()
+      fileError = result.error
+      fileId = result.data?.id ?? null
+    }
+    if (fileError || !fileId) {
       await service.storage.from(BUCKET).remove([uploaded.path])
       throw fileError ?? new Error('Failed to create file record')
     }
@@ -62,7 +75,7 @@ export async function POST(request: NextRequest) {
       .createSignedUrl(uploaded.path, 3600)
     if (signedError || !signed) throw signedError ?? new Error('Failed to sign image')
 
-    return NextResponse.json({ fileId: fileRow.id, storagePath: uploaded.path, signedUrl: signed.signedUrl })
+    return NextResponse.json({ fileId, storagePath: uploaded.path, signedUrl: signed.signedUrl })
   } catch (error) {
     captureApiError(error, '/api/ucat/images')
     return NextResponse.json({ error: 'Failed to upload image' }, { status: 500 })

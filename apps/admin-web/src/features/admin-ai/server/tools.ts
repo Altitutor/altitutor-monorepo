@@ -2,7 +2,7 @@ import 'server-only';
 import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 import { extractTextFromNoteContent } from '@/shared/utils/noteContentUtils';
-import { defineAdminTools } from '@/features/admin-mcp/server/register-tools';
+import { defineAdminTools, type ReportingFailureStage } from '@/features/admin-mcp/server/register-tools';
 import { agentEntityInfo } from './references';
 import { agentNavigationInput } from '../navigation';
 import { resolveAgentNavigation } from './navigation';
@@ -22,7 +22,7 @@ const documentResult = z.object({
 export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof getAdminAiClient>>>, writes?: {
   enabled: ReadonlySet<string>;
   propose: (name: string, input: unknown) => Promise<string>;
-}) {
+}, onReportingFailure?: (stage: ReportingFailureStage) => void) {
   const tools: ToolSet = {};
   const referenceLookups = new Map<string, Promise<AgentEntity | null>>();
   function getToolReference(candidate: Pick<AgentEntity, 'type' | 'id'>) {
@@ -55,7 +55,12 @@ export function adminChatTools(client: NonNullable<Awaited<ReturnType<typeof get
       async execute(input, { abortSignal }) {
         const { data, error } = await client.rpc('is_adminstaff_active');
         if (error || data !== true) throw new Error('Administrator access required.');
-        const result = await execute(definition.inputSchema.parse(input), { userClient: () => client, signal: abortSignal, includeFileDownloadUrl: false });
+        const result = await execute(definition.inputSchema.parse(input), {
+          userClient: () => client,
+          signal: abortSignal,
+          includeFileDownloadUrl: false,
+          onReportingFailure: name === 'query_admin_reporting' ? onReportingFailure : undefined,
+        });
         if (result.isError) {
           const failure = result.content.some((part) =>
             part.type === 'text' && part.text === 'Reporting connection is not configured.',

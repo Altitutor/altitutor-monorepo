@@ -9,6 +9,7 @@ const read = jest.mocked(mergeRead);
 const request = jest.mocked(mergeRequest);
 const first = "fd510000-0000-4000-8000-000000000001";
 const second = "fd510000-0000-4000-8000-000000000002";
+const invalidSelection = "Select two different existing students";
 const student = {
   first_name: "Merge",
   last_name: "Fixture",
@@ -24,9 +25,9 @@ const student = {
   login_email: null,
 };
 
-function mount() {
+function mount(retry: number | false = false) {
   const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
+    defaultOptions: { queries: { retry, retryDelay: 0 } },
   });
   return render(
     <QueryClientProvider client={client}>
@@ -119,4 +120,74 @@ it("keeps separate dismisses a suggestion without merging records", async () => 
   expect(request).not.toHaveBeenCalledWith(
     expect.objectContaining({ action: "merge" }),
   );
+});
+
+it("reports a rejected selection without retrying the same preview", async () => {
+  const user = userEvent.setup();
+  request.mockRejectedValue(new Error(invalidSelection));
+  mount(3);
+
+  await user.click(await screen.findByRole("button", { name: "Review" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(invalidSelection);
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(request).toHaveBeenCalledWith({
+    action: "preview",
+    retained: first,
+    source: second,
+  });
+  expect(
+    screen.queryByRole("button", { name: "Confirm student merge" }),
+  ).not.toBeInTheDocument();
+});
+
+it("refreshes candidates when leaving a rejected selection", async () => {
+  const user = userEvent.setup();
+  request.mockRejectedValue(new Error(invalidSelection));
+  mount();
+  const review = await screen.findByRole("button", { name: "Review" });
+  read.mockResolvedValue([]);
+
+  await user.click(review);
+  await user.click(await screen.findByRole("button", { name: "Back" }));
+
+  expect(await screen.findByText(/No matching candidates/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Review" })).not.toBeInTheDocument();
+});
+
+it("uses the current error and ordinary Back when reopening a cached rejected preview", async () => {
+  const user = userEvent.setup();
+  const currentError = "Temporary connection failure";
+  request
+    .mockRejectedValueOnce(new Error(invalidSelection))
+    .mockRejectedValueOnce(new Error(currentError));
+  mount();
+
+  await user.click(await screen.findByRole("button", { name: "Review" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(invalidSelection);
+  await user.click(screen.getByRole("button", { name: "Back" }));
+
+  const review = await screen.findByRole("button", { name: "Review" });
+  const readsAfterSelectionRecovery = read.mock.calls.length;
+  await user.click(review);
+
+  expect(await screen.findByText(currentError)).toHaveAttribute("role", "alert");
+  expect(request).toHaveBeenCalledTimes(2);
+  await user.click(screen.getByRole("button", { name: "Back" }));
+
+  expect(screen.getByRole("button", { name: "Review" })).toBeInTheDocument();
+  expect(read).toHaveBeenCalledTimes(readsAfterSelectionRecovery);
+});
+
+it("retries a transient preview failure and opens the review", async () => {
+  const user = userEvent.setup();
+  request.mockRejectedValueOnce(new Error("Temporary connection failure"));
+  mount(3);
+
+  await user.click(await screen.findByRole("button", { name: "Review" }));
+
+  expect(
+    await screen.findByRole("region", { name: "Merge preview" }),
+  ).toBeInTheDocument();
+  expect(request).toHaveBeenCalledTimes(2);
 });

@@ -240,6 +240,7 @@ export function UcatSkillTrainerQuestionsPage() {
     content: Record<string, unknown>
     isActive: boolean
     approvalStatus?: 'approved' | 'pending' | 'rejected'
+    liveImageDraftId?: string
   }) => {
     const id = await upsert.mutateAsync(payload)
     if (payload.itemId && payload.approvalStatus) {

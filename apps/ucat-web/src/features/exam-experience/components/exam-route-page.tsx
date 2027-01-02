@@ -6,7 +6,7 @@ import { useActiveExamAttempt } from "@/features/exam-attempts/context/active-ex
 import { PracticeSessionPage } from "@/features/practice/components/practice-session-page";
 import { QuestionEnginePage } from "@/features/question-engine";
 
-export function ExamRoutePage() {
+export function ExamRoutePage({ resumePracticeSessionId }: { resumePracticeSessionId?: string }) {
   const { active, isLoading } = useActiveExamAttempt();
 
   if (isLoading) {
@@ -28,5 +28,5 @@ export function ExamRoutePage() {
     );
   }
 
-  return <PracticeSessionPage />;
+  return <PracticeSessionPage resumePracticeSessionId={resumePracticeSessionId} />;
 }

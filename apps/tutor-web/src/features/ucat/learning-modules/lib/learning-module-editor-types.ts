@@ -5,6 +5,7 @@ import type { UcatLearningModuleBlockType } from '@/features/ucat/learning-modul
 export type DraftBlock = {
   id: string | null
   clientId: string
+  liveImageDraftId?: string
   block_type: UcatLearningModuleBlockType
   require_completion_before_next: boolean
   content: Record<string, unknown>
@@ -27,6 +28,7 @@ export function newDraftBlock(type: UcatLearningModuleBlockType = 'text'): Draft
   return {
     id: null,
     clientId: `block-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    liveImageDraftId: crypto.randomUUID(),
     block_type: type,
     require_completion_before_next: true,
     content:

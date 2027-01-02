@@ -158,6 +158,11 @@ class OwnedDatabaseTests(unittest.TestCase):
         helper = helper.replace("'--port', '57340'", "'--port', '" + str(preview_port) + "'").replace("('127.0.0.1', 57340)", "('127.0.0.1', " + str(preview_port) + ")")
         (self.repo/'scripts/owned_database.py').write_text(helper)
         shutil.copy2(SCRIPT.with_name('checkall.sh'), self.repo / 'scripts/checkall.sh')
+        (self.repo / 'scripts/run-ucat-signup-phases.sh').write_text(
+            'set -e\n'
+            'python3 scripts/owned_database.py verify-inner\n'
+            'printf \'["signup-phases", []]\\n\' >> "$FIXTURE_LOG"\n'
+        )
         (self.repo / 'supabase/scripts').mkdir()
         shutil.copy2(SCRIPT.parents[1] / 'supabase/scripts/apply-ucat-test-seed.sh', self.repo / 'supabase/scripts/apply-ucat-test-seed.sh')
         # Simulate HTTP consumers while retaining their real lease checks.
@@ -323,6 +328,7 @@ class OwnedDatabaseTests(unittest.TestCase):
         self.assertIn(('node', ['node_modules/jest/bin/jest.js', '--config', 'apps/ucat-web/jest.config.js',
                                 '--runInBand', '--testMatch', '**/generation-replacement.integration.ts']), actions)
         self.assertIn(('student-registration',[]),actions)
+        self.assertIn(('signup-phases',[]),actions)
         self.assertIn(('pnpm',['--filter','ucat-web','test:e2e:critical']),actions)
         self.assertIn(('imessage-inbound',[]),actions)
         self.assertIn(('interview-concurrency',[]),actions)
@@ -332,7 +338,8 @@ class OwnedDatabaseTests(unittest.TestCase):
         self.assertLess(actions.index(('imessage-inbound',[])),actions.index(('interview-station-upgrade',[])))
         self.assertLess(actions.index(('interview-station-upgrade',[])),actions.index(('interview-concurrency',[])))
         self.assertLess(actions.index(('supabase',['test','db'])),actions.index(('interview-concurrency',[])))
-        self.assertLess(actions.index(('interview-concurrency',[])),actions.index(('pnpm',['--filter','ucat-web','test:e2e:critical'])))
+        self.assertLess(actions.index(('interview-concurrency',[])),actions.index(('signup-phases',[])))
+        self.assertLess(actions.index(('signup-phases',[])),actions.index(('pnpm',['--filter','ucat-web','test:e2e:critical'])))
         self.assertEqual(actions[-1],('supabase',['stop','--project-id',self.project,'--no-backup']))
 
     def test_full_gate_configures_app_builds_without_configuring_unit_previews(self):

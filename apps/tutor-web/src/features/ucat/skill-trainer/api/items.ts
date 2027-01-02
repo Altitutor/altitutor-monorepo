@@ -66,6 +66,7 @@ export const ucatSkillTrainerItemsApi = {
     content: Record<string, unknown>
     sourceQuestionStemId?: string | null
     isActive?: boolean
+    liveImageDraftId?: string
   }): Promise<string> {
     const res = await fetch('/api/ucat/skill-trainer-items', {
       method: 'POST',
@@ -76,6 +77,7 @@ export const ucatSkillTrainerItemsApi = {
         content: payload.content,
         sourceQuestionStemId: payload.sourceQuestionStemId,
         isActive: payload.isActive,
+        liveImageDraftId: payload.liveImageDraftId,
       }),
     })
     if (!res.ok) {

@@ -6,9 +6,14 @@ type StudentSessionRow =
 type StudentSessionResourceRow =
   Database["public"]["Views"]["vstudent_ucat_sessions_resources"]["Row"];
 
+export type StudentLiveSessionState = {
+  session_id: string;
+  started_at: string | null;
+  ended_at: string | null;
+};
+
 export type StudentUcatSession = StudentSessionRow & {
   session_id: string;
-  class_id: string;
   subject_name: string;
 };
 
@@ -38,6 +43,17 @@ type SupabaseClient = ReturnType<typeof getSupabaseBrowserClient>;
 
 function getClient(): SupabaseClient {
   return getSupabaseBrowserClient();
+}
+
+export async function getStudentLegacySessionIds(): Promise<string[]> {
+  const client = getClient() as unknown as {
+    from: (name: "vstudent_ucat_live_legacy_session_archive") => {
+      select: (columns: "session_id") => Promise<{ data: { session_id: string }[] | null; error: { message: string } | null }>;
+    };
+  };
+  const { data, error } = await client.from("vstudent_ucat_live_legacy_session_archive").select("session_id");
+  if (error) throw new Error(error.message);
+  return (data ?? []).map((row) => row.session_id);
 }
 
 /** Adelaide calendar day of `startAtIso` vs “today” in Adelaide (ordering + labels). */
@@ -100,13 +116,20 @@ export async function getStudentUcatSessions(): Promise<StudentUcatSession[]> {
   const sessions = (sessionsData ?? []).filter(
     (s): s is StudentUcatSession =>
       !!s.session_id &&
-      !!s.class_id &&
       (s.subject_name ?? "").toUpperCase() === "UCAT",
   );
 
   sortSessionsChronologicalAsc(sessions);
 
   return sessions;
+}
+
+export async function getStudentSessionLifecycle(): Promise<StudentLiveSessionState[]> {
+  const { data, error } = await getClient()
+    .from("vstudent_ucat_session_lifecycle")
+    .select("session_id, started_at, ended_at");
+  if (error) throw error;
+  return (data ?? []).filter((state): state is StudentLiveSessionState => !!state.session_id);
 }
 
 export async function getStudentUcatSessionResources(

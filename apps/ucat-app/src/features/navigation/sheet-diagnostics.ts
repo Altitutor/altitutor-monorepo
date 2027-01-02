@@ -21,13 +21,15 @@ type Phase =
   | "transition_end"
   | "detent_change"
   | "request_full_height";
+type InitialDetents = "half" | "half_full" | "full";
+
 export type SheetBreadcrumb = {
   category: "ucat.sheet";
   level: "info";
   data: {
     schema: 1;
     route: keyof typeof initialDetents;
-    initial_detents: "half" | "half_full";
+    initial_detents: InitialDetents;
     phase: Phase;
     closing?: boolean;
     index?: number;
@@ -63,6 +65,7 @@ export function createSheetDiagnostics(
       SheetBreadcrumb["data"],
       "closing" | "index" | "stable" | "requested_detents"
     > = {},
+    detents?: InitialDetents,
   ) {
     if (!enabled || !Object.hasOwn(initialDetents, route)) return;
     const name = route as keyof typeof initialDetents;
@@ -73,7 +76,7 @@ export function createSheetDiagnostics(
         data: {
           schema: 1,
           route: name,
-          initial_detents: initialDetents[name],
+          initial_detents: detents ?? initialDetents[name],
           phase,
           ...fields,
         },
@@ -84,17 +87,19 @@ export function createSheetDiagnostics(
   }
 
   return {
-    listeners(route: string) {
+    listeners(route: string, detents?: InitialDetents) {
+      const observe = (phase: Phase, fields?: Parameters<typeof emit>[2]) =>
+        emit(route, phase, fields, detents);
       return {
-        focus: () => emit(route, "focus"),
-        blur: () => emit(route, "blur"),
+        focus: () => observe("focus"),
+        blur: () => observe("blur"),
         transitionStart: ({ data }: { data: { closing: boolean } }) => {
           if (typeof data.closing === "boolean")
-            emit(route, "transition_start", { closing: data.closing });
+            observe("transition_start", { closing: data.closing });
         },
         transitionEnd: ({ data }: { data: { closing: boolean } }) => {
           if (typeof data.closing === "boolean")
-            emit(route, "transition_end", { closing: data.closing });
+            observe("transition_end", { closing: data.closing });
         },
         sheetDetentChange: ({
           data,
@@ -107,7 +112,7 @@ export function createSheetDiagnostics(
             data.index <= 2 &&
             typeof data.stable === "boolean"
           )
-            emit(route, "detent_change", {
+            observe("detent_change", {
               index: data.index,
               stable: data.stable,
             });

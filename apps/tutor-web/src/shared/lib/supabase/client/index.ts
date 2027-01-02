@@ -2,6 +2,7 @@ import { createBrowserClient } from '@supabase/ssr';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@altitutor/shared';
 import { instrumentSupabaseClient } from '@/lib/sentry/instrument-supabase-client';
+import { withStemPickerTimeoutMarker } from '@/lib/sentry/stem-picker-evidence';
 
 // Environment variable validation - only check at runtime, not during build
 function validateEnvVars() {
@@ -55,6 +56,9 @@ function getBrowserClient() {
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
+      global: process.env.NEXT_PUBLIC_SENTRY_DSN
+        ? { fetch: withStemPickerTimeoutMarker((input, init) => fetch(input, init)) }
+        : undefined,
       cookieOptions: {
         name: process.env.NEXT_PUBLIC_AUTH_COOKIE_NAME || "tutor-auth",
       },

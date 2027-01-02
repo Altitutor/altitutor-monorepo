@@ -185,6 +185,7 @@ jobs:
           CI_RELEASE_GATE: ${{ inputs.production && 'true' || 'false' }}
         run: |
           trap 'rm -rf apps/tutor-web/.next-e2e' EXIT
+          pnpm --filter tutor-web test:browser
           pnpm --filter tutor-web test:e2e
 
       - name: Run UCAT desktop browser journeys

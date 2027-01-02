@@ -223,6 +223,7 @@ async function countPracticeUsage(
     .eq("student_id", studentId)
     .not("student_practice_session_id", "is", null)
     .is("student_question_set_attempt_id", null)
+    .is("live_session_id", null)
     .not("first_seen_at", "is", null)
     .gte("first_seen_at", periodStart);
 
@@ -254,6 +255,7 @@ async function countStandaloneSetStarts(
     .select("question_set_id")
     .eq("student_id", studentId)
     .is("student_ucat_mock_attempt_id", null)
+    .is("live_session_id", null)
     .gte("attempted_at", periodStart);
 
   if (error) throw new Error(error.message);
@@ -276,6 +278,7 @@ async function countMockStarts(
     .from("student_ucat_mock_attempts")
     .select("ucat_mock_id")
     .eq("student_id", studentId)
+    .is("live_session_id", null)
     .gte("attempted_at", periodStart);
 
   if (error) throw new Error(error.message);
@@ -451,6 +454,7 @@ export async function countNewPracticeQuestionsForStudent(
     .in("question_id", uniqueQuestionIds)
     .not("student_practice_session_id", "is", null)
     .is("student_question_set_attempt_id", null)
+    .is("live_session_id", null)
     .or("answer_snapshot.not.is.null,is_submitted.eq.true")
     .gte("attempted_at", periodStart);
 
@@ -629,6 +633,7 @@ async function checkPracticeSubmitQuota(
     .eq("question_id", questionId)
     .not("student_practice_session_id", "is", null)
     .is("student_question_set_attempt_id", null)
+    .is("live_session_id", null)
     .not("first_seen_at", "is", null)
     .gte("first_seen_at", countStart)
     .maybeSingle();

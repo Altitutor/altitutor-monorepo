@@ -3,6 +3,9 @@ const { withSentryConfig } = require("@sentry/nextjs/config");
 const deploymentEnvironment =
   process.env.VERCEL_TARGET_ENV || process.env.VERCEL_ENV || "local";
 
+const useWebpackMemoryOptimizations =
+  deploymentEnvironment === "preview" || deploymentEnvironment === "production";
+
 const isSentrySourceMapUploadConfigured = Boolean(
   process.env.SENTRY_AUTH_TOKEN &&
     process.env.SENTRY_ORG &&
@@ -24,10 +27,17 @@ const nextConfig = {
       process.env.ALTITUTOR_TYPECHECK_VERIFIED === "true",
   },
   experimental: {
-    // Reclaim each compiler's memory before starting the next one on Preview.
-    webpackBuildWorker: deploymentEnvironment === "preview" ? true : undefined,
-    webpackMemoryOptimizations: deploymentEnvironment === "preview",
+    // Reclaim each compiler's memory before starting the next hosted phase.
+    webpackBuildWorker: useWebpackMemoryOptimizations ? true : undefined,
+    webpackMemoryOptimizations: useWebpackMemoryOptimizations,
   },
+  webpack: useWebpackMemoryOptimizations
+    ? (config, { dev }) => {
+        // Serializing the production module cache can exceed the build container's memory.
+        if (!dev) config.cache = false;
+        return config;
+      }
+    : undefined,
   reactStrictMode: true,
   distDir: process.env.NEXT_DIST_DIR || ".next",
   transpilePackages: ["@altitutor/email", "@altitutor/shared", "@altitutor/ui"],

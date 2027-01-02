@@ -288,6 +288,16 @@ export const studentsApi = {
     return { students: (data ?? []) as unknown as Tables<'students'>[], total: count ?? 0 };
   },
   
+  liveUcatRosterCandidates: async (sessionId: string, search: string): Promise<Tables<'students'>[] | null> => {
+    const supabase = getSupabaseClient() as SupabaseClient<Database>;
+    const { data, error } = await supabase.rpc('ucat_live_admin_roster_candidates', {
+      p_session_id: sessionId,
+      p_search: search.trim(),
+    });
+    if (error) throw error;
+    return data === null ? null : data as unknown as Tables<'students'>[];
+  },
+
   /**
    * Minimal fields for table display only
    * Returns: id, first_name, last_name, status, curriculum, year_level, school

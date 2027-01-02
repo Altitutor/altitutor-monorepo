@@ -350,6 +350,7 @@ function makeAttempt(
   if (source === "practice") {
     return {
       source,
+      reviewAvailable: true,
       id: `preview-practice-${section.number}-${index}`,
       attemptedAt: completedAt,
       completedAt,
@@ -365,6 +366,7 @@ function makeAttempt(
   if (source === "set") {
     return {
       source,
+      reviewAvailable: true,
       id: `preview-set-${section.number}-${index}`,
       attemptedAt: completedAt,
       completedAt,
@@ -385,6 +387,7 @@ function makeAttempt(
   }
   return {
     source,
+    reviewAvailable: true,
     id: `preview-mock-${section.number}-${index}`,
     attemptedAt: completedAt,
     completedAt,

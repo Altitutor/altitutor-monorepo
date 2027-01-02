@@ -33,31 +33,41 @@ export function useCurrentAttempt() {
       await start();
       return;
     }
-    Alert.alert(
-      "Continue your current attempt?",
-      `You have an unfinished ${active.label}.`,
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Discard attempt and continue",
-          style: "destructive",
-          onPress: () => {
-            void discardAttempt(active)
-              .then(async () => {
-                await client.invalidateQueries({ queryKey: ["active"] });
-                await start();
-              })
-              .catch((error) =>
-                Alert.alert(
-                  "Unable to start",
-                  error instanceof Error ? error.message : "Please try again.",
-                ),
-              );
+    // The web Alert implementation does not offer callbacks.
+    if (process.env.EXPO_OS === "web") return;
+
+    // Hold the caller's launch state through the choice and any selected start.
+    const choice = await new Promise<"cancel" | "discard" | "resume">((resolve) => {
+      Alert.alert(
+        "Continue your current attempt?",
+        `You have an unfinished ${active.label}.`,
+        [
+          { text: "Cancel", style: "cancel", onPress: () => resolve("cancel") },
+          {
+            text: "Discard attempt and continue",
+            style: "destructive",
+            onPress: () => resolve("discard"),
           },
-        },
-        { text: "Continue current attempt", onPress: () => resume(active) },
-      ],
-    );
+          {
+            text: "Continue current attempt",
+            onPress: () => resolve("resume"),
+          },
+        ],
+        { onDismiss: () => resolve("cancel") },
+      );
+    });
+    if (choice === "resume") resume(active);
+    if (choice !== "discard") return;
+    try {
+      await discardAttempt(active);
+      await client.invalidateQueries({ queryKey: ["active"] });
+      await start();
+    } catch (error) {
+      Alert.alert(
+        "Unable to start",
+        error instanceof Error ? error.message : "Please try again.",
+      );
+    }
   }
   return { query, resume, beforeStart };
 }

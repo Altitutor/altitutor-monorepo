@@ -96,17 +96,6 @@ struct TeachingNavigation: View {
         if let session = model.session {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if model.viewer, let item = model.activeResource {
-                    if item.worksheet.source.isPDF || (model.solutions && item.solutions?.source.isPDF == true) {
-                        Button {
-                            model.laserMode = model.laserMode.next
-                        } label: {
-                            Label("Laser pointer", systemImage: model.laserMode.symbol)
-                        }.tint(model.laserMode == .off ? nil : .red)
-                            .accessibilityValue(model.laserMode.label)
-                            .accessibilityHint(model.laserMode.hint)
-                            .accessibilityAddTraits(model.laserMode == .off ? [] : .isSelected)
-                            .accessibilityIdentifier("teaching-laser")
-                    }
                     Button { library = false; model.presentPrint(item.worksheet) } label: { Label("Print to office", systemImage: "printer") }
                         .disabled(model.offline || item.worksheet.source.externalURL != nil || !item.worksheet.source.isPDF)
                 }
@@ -407,7 +396,8 @@ struct DocumentPane: View {
                 ContentUnavailableView { Label("External resource", systemImage: "link") } description: { Text(document.source.title) } actions: { Link("Open resource", destination: external).buttonStyle(.borderedProminent) }
             } else if document.source.isPDF {
                 PDFEditorView(document: document, sessionID: sessionID, store: store, isWorksheet: worksheet,
-                    laserMode: model.laserMode, sidebar: worksheet ? $model.pageSidebar : $solutionsSidebar,
+                    laserMode: model.laserMode, onLaserMode: { model.laserMode = $0 },
+                    sidebar: worksheet ? $model.pageSidebar : $solutionsSidebar,
                     onEdit: { model.documentRevision = UUID() }, onError: model.report)
             } else if let url = try? store.documentURL(sessionID: sessionID, document: document), let image = UIImage(contentsOfFile: url.path) {
                 Image(uiImage: image).resizable().scaledToFit().padding()

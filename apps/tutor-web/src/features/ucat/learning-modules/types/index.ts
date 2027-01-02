@@ -58,6 +58,7 @@ export type UcatLearningModuleBlockRow = {
 export type UcatLearningModuleBlockPayload = {
   /** Existing block ID. Omit for a new block. */
   id?: string
+  live_image_draft_id?: string
   block_type: UcatLearningModuleBlockType
   index: number
   require_completion_before_next: boolean

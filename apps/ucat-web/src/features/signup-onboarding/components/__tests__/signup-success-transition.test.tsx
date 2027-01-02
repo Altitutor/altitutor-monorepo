@@ -2,6 +2,10 @@ import React from "react";
 import { act, render, screen } from "@testing-library/react";
 import { SignupSuccessTransition } from "@/features/signup-onboarding/components/signup-success-transition";
 
+jest.mock("@/components/theme/theme-toggle", () => ({
+  ThemeToggle: () => null,
+}));
+
 jest.mock("motion/react", () => {
   const React = jest.requireActual("react") as typeof import("react");
   type MotionProps = React.PropsWithChildren<

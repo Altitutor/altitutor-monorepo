@@ -4,32 +4,11 @@ import UIKit.UIGestureRecognizerSubclass
 enum TeachingLaserMode {
     case off, dot, trail
 
-    var next: Self {
-        switch self {
-        case .off: .dot
-        case .dot: .trail
-        case .trail: .off
-        }
-    }
     var label: String {
         switch self {
         case .off: "Off"
         case .dot: "Dot"
         case .trail: "Trail"
-        }
-    }
-    var hint: String {
-        switch self {
-        case .off: "Switch to laser dot"
-        case .dot: "Switch to laser trail"
-        case .trail: "Turn off the laser"
-        }
-    }
-    var symbol: String {
-        switch self {
-        case .off: "dot.scope"
-        case .dot: "scope"
-        case .trail: "scribble"
         }
     }
 }

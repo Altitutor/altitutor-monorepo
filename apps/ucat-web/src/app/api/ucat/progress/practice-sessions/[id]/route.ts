@@ -91,7 +91,7 @@ export async function GET(_request: Request, props: { params: Promise<{ id: stri
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const { data: session, error: sessionError } = await supabase
+  const { data: ordinarySession, error: sessionError } = await supabase
     .from("vstudent_ucat_my_practice_sessions")
     .select(
       "id, ucat_section_id, section_name, section_key, score_points, total_points, question_count, started_at, completed_at, stems_snapshot",
@@ -104,6 +104,28 @@ export async function GET(_request: Request, props: { params: Promise<{ id: stri
     return NextResponse.json({ error: sessionError.message }, { status: 500 });
   }
 
+  let session = ordinarySession;
+  let scopedLiveReview = false;
+  if (!session) {
+    const liveClient = supabase as unknown as {
+      from: (relation: "vstudent_ucat_live_practice_reviews") => {
+        select: (columns: string) => {
+          eq: (column: string, value: string) => {
+            maybeSingle: () => Promise<{ data: unknown; error: { message: string } | null }>;
+          };
+        };
+      };
+    };
+    const live = await liveClient.from("vstudent_ucat_live_practice_reviews")
+      .select("id, ucat_section_id, section_name, section_key, score_points, total_points, question_count, started_at, completed_at, stems_snapshot")
+      .eq("id", sessionId).maybeSingle();
+    if (live.error) {
+      captureApiError(live.error, "/api/ucat/progress/practice-sessions/[id]");
+      return NextResponse.json({ error: live.error.message }, { status: 500 });
+    }
+    session = live.data as typeof session;
+    scopedLiveReview = session !== null;
+  }
   if (!session) {
     return NextResponse.json(
       { error: "Practice session not found" },
@@ -136,7 +158,7 @@ export async function GET(_request: Request, props: { params: Promise<{ id: stri
   );
 
   const questionIds = orderedQuestions.map((q) => q.questionId);
-  const [questionAttemptsResult, questionMetadata, remediationCatalog] =
+  const [ordinaryQuestionAttempts, questionMetadata, remediationCatalog] =
     await Promise.all([
       supabase
         .from("vstudent_ucat_my_question_attempts")
@@ -149,6 +171,21 @@ export async function GET(_request: Request, props: { params: Promise<{ id: stri
       fetchRemediationCatalog(supabase),
     ]);
 
+  let questionAttemptsResult = ordinaryQuestionAttempts;
+  if (scopedLiveReview) {
+    const liveClient = supabase as unknown as {
+      from: (relation: "vstudent_ucat_live_practice_question_reviews") => {
+        select: (columns: string) => {
+          eq: (column: string, value: string) => {
+            eq: (column: string, value: boolean) => Promise<unknown>;
+          };
+        };
+      };
+    };
+    questionAttemptsResult = await liveClient.from("vstudent_ucat_live_practice_question_reviews")
+      .select("question_id, score, time_spent_seconds, time_burden_seconds, response_type, answer_scheme, category_name, question_stem_category_id, answer_snapshot, is_flagged")
+      .eq("student_practice_session_id", sessionId).eq("is_submitted", true) as typeof ordinaryQuestionAttempts;
+  }
   const { data: questionAttemptsRaw, error: qaError } = questionAttemptsResult;
 
   if (qaError) {

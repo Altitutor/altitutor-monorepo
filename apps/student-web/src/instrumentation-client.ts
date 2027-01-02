@@ -8,6 +8,9 @@ import {
 } from "@/lib/privacy/mobile-auth-telemetry";
 import { sanitizeStudentAnalyticsUrl } from "@/shared/lib/analytics/posthog";
 
+import { sendTimetableDiagnostic, setTimetableDiagnosticSink, timetableDiagnosticsEnabled } from '@/lib/sentry/timetable-diagnostic';
+import { resourceFileDiagnosticsEnabled, sendResourceFileDiagnostic, setResourceFileDiagnosticSink } from '@/lib/sentry/resource-file-diagnostic';
+
 const dsn = process.env.NEXT_PUBLIC_SENTRY_DSN;
 const hostname = typeof window === "undefined" ? undefined : window.location.hostname;
 const collection = resolveSentryCollection({
@@ -104,5 +107,19 @@ Sentry.init({
     }),
   ],
 });
+
+if (collection.errors && timetableDiagnosticsEnabled) {
+  setTimetableDiagnosticSink(evidence => {
+    const client = Sentry.getClient();
+    if (client && !isMobileAuthBrowserContext()) sendTimetableDiagnostic(client, evidence);
+  });
+}
+
+if (collection.errors && resourceFileDiagnosticsEnabled) {
+  setResourceFileDiagnosticSink(evidence => {
+    const client = Sentry.getClient();
+    if (client && !isMobileAuthBrowserContext()) sendResourceFileDiagnostic(client, evidence);
+  });
+}
 
 export const onRouterTransitionStart = Sentry.captureRouterTransitionStart;

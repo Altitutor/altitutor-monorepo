@@ -92,6 +92,7 @@ test('recovers an OTA using EAS 24.9 branch and group response formats', async (
   const group = '00000000-0000-4000-9000-000000000001';
   const id = '00000000-0000-4000-9000-000000000002';
   const message = `mobile-cd:${release.source}:production:ios`;
+  let listedMessage;
   const eas = async (command, args) => {
     if (command === 'channel:list') {
       assert.equal(args[args.indexOf('--limit') + 1], '25');
@@ -102,11 +103,19 @@ test('recovers an OTA using EAS 24.9 branch and group response formats', async (
     if (command === 'channel:view') return { currentPage: { updateBranches: [{ id: 'main-branch', name: 'production' }] } };
     if (command === 'update:list') {
       assert.deepEqual(args.slice(0, 2), ['--branch', 'production']);
-      return { currentPage: [{ group, message: `[Dec 2 12:30 by robot] ${message}`, rolloutPercentage: 10 }] };
+      return { currentPage: [{ group, message: listedMessage, rolloutPercentage: 10 }] };
     }
     if (command === 'update:view') return [{ group, id, message, platform: 'ios', branch: 'production',
       runtimeVersion: release.runtime, gitCommitHash: release.source, createdAt: '2026-12-02T00:00:00Z' }];
     throw new Error('Unexpected EAS command');
   };
-  assert.deepEqual(await expoProviders(release, { eas }).update(), { group, id, source: release.source, rolloutPercentage: 10, createdAt: '2026-12-02T00:00:00Z' });
+  const provider = expoProviders(release, { eas });
+  const expected = { group, id, source: release.source, rolloutPercentage: 10, createdAt: '2026-12-02T00:00:00Z' };
+  for (listedMessage of [`[Dec 2 12:30 by robot] ${message}`, `"${message}" (2 minutes ago by GitHub App · @Altitutor (robot))`]) {
+    assert.deepEqual(await provider.update(), expected);
+    assert.deepEqual(await provider.activeCanary(), expected);
+  }
+  listedMessage = `"prefix ${message}" (2 minutes ago by robot)`;
+  assert.equal(await provider.update(), null);
+  assert.equal(await provider.activeCanary(), null);
 });

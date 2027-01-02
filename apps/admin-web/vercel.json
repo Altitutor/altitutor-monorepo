@@ -1,6 +1,6 @@
 {
   "installCommand": "cd ../.. && pnpm install --frozen-lockfile",
-  "buildCommand": "cd ../.. && pnpm exec turbo run build --filter=admin-web^... && if [ \"$VERCEL_ENV\" = preview ]; then pnpm --filter=admin-web run build:preview; else pnpm --filter=admin-web run build; fi",
+  "buildCommand": "cd ../.. && pnpm exec turbo run build --filter=admin-web^... && pnpm --filter=admin-web run build:vercel",
   "devCommand": "cd ../.. && pnpm turbo run dev --filter=admin-web",
   "git": {
     "deploymentEnabled": false

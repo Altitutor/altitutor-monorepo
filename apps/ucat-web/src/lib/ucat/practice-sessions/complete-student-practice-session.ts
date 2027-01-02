@@ -1,3 +1,4 @@
+import { PracticeSessionEndedError } from "@/lib/ucat/practice-sessions/practice-session-ended";
 import type { Json } from "@altitutor/shared";
 import { computeRawScore, type ScoringQuestion } from "@altitutor/ucat-marking";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -7,7 +8,7 @@ import {
   type QuestionStemWithQuestions,
 } from "@/features/question-engine/model/types";
 import type { FinalQuestionAttemptInput } from "@/lib/ucat/set-attempts/complete-student-set-attempt";
-import { persistQuestionAttemptBatch } from "@/lib/ucat/question-attempts/persist-question-attempt-batch";
+import { persistPracticeAnswers } from "@/lib/ucat/question-attempts/persist-question-attempt-batch";
 import {
   responseDefinitionForQuestion,
   restorePersistedQuestionResponse,
@@ -99,10 +100,23 @@ export async function completeStudentPracticeSession(
   sessionId: string,
   finalAnswers: FinalQuestionAttemptInput[],
 ): Promise<PracticeSessionCompletionResult> {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const result = await completeFromDeliveredSnapshot(admin, studentId, sessionId, finalAnswers);
+    if (result) return result;
+  }
+  throw new Error("Practice questions changed during completion. Please retry.");
+}
+
+async function completeFromDeliveredSnapshot(
+  admin: AdminClient,
+  studentId: string,
+  sessionId: string,
+  finalAnswers: FinalQuestionAttemptInput[],
+): Promise<PracticeSessionCompletionResult | null> {
   const { data: session, error: sessionError } = await admin
     .from("student_practice_sessions")
     .select(
-      "id, completed_at, discarded_at, expired_at, score_points, total_points, question_count, stems_snapshot",
+      "id, completed_at, discarded_at, expired_at, score_points, total_points, question_count, stems_snapshot, stem_delivery_revision",
     )
     .eq("id", sessionId)
     .eq("student_id", studentId)
@@ -119,7 +133,7 @@ export async function completeStudentPracticeSession(
     };
   }
   if (session.discarded_at || session.expired_at) {
-    throw new Error("Attempt is no longer active");
+    throw new PracticeSessionEndedError();
   }
 
   const questions = parsePracticeQuestions(session.stems_snapshot);
@@ -151,64 +165,27 @@ export async function completeStudentPracticeSession(
     new Map(answers.map((answer) => [answer.questionId, answer])),
   );
 
-  await persistQuestionAttemptBatch(
+  const result = await persistPracticeAnswers(
     admin,
     studentId,
-    {
-      studentQuestionSetAttemptId: null,
-      studentPracticeSessionId: sessionId,
-      learningModuleBlockId: null,
-    },
+    sessionId,
     answers.map((answer) => ({
       ...answer,
       score: questionScores.get(answer.questionId) ?? 0,
       submittedByStem: true,
     })),
+    {
+      scorePoints: totalRawScore,
+      totalPoints: maxRawScore,
+      stemDeliveryRevision: session.stem_delivery_revision,
+    },
   );
-
-  const { data: updatedSession, error: updateSessionError } = await admin
-    .from("student_practice_sessions")
-    .update({
-      completed_at: new Date().toISOString(),
-      score_points: totalRawScore,
-      total_points: maxRawScore,
-      question_count: questions.length,
-      prefetched_stem_snapshot: null,
-      engine_snapshot: null,
-      current_segment_ends_at: null,
-    })
-    .eq("id", sessionId)
-    .eq("student_id", studentId)
-    .is("completed_at", null)
-    .is("discarded_at", null)
-    .is("expired_at", null)
-    .select("id")
-    .maybeSingle();
-
-  if (updateSessionError) throw new Error(updateSessionError.message);
-  if (!updatedSession) {
-    const { data: terminal, error: terminalError } = await admin
-      .from("student_practice_sessions")
-      .select("completed_at, score_points, total_points, question_count")
-      .eq("id", sessionId)
-      .eq("student_id", studentId)
-      .maybeSingle();
-    if (terminalError) throw new Error(terminalError.message);
-    if (terminal?.completed_at) {
-      return {
-        newlyCompleted: false,
-        scorePoints: Number(terminal.score_points ?? 0),
-        totalPoints: Number(terminal.total_points ?? 0),
-        questionCount: Number(terminal.question_count ?? 0),
-      };
-    }
-    throw new Error("Attempt is no longer active");
-  }
+  if (result.outcome === "snapshot_changed") return null;
 
   return {
-    newlyCompleted: true,
-    scorePoints: totalRawScore,
-    totalPoints: maxRawScore,
-    questionCount: questions.length,
+    newlyCompleted: result.outcome === "completed",
+    scorePoints: Number(result.score_points ?? 0),
+    totalPoints: Number(result.total_points ?? 0),
+    questionCount: Number(result.question_count ?? 0),
   };
 }

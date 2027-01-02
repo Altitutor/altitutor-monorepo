@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import type {
   CalculatorMathsItemContent,
   FindConceptItemContent,
@@ -6,6 +7,21 @@ import type {
   NumpadSpeedItemContent,
   QuickSyllogismItemContent,
 } from "@altitutor/shared";
+
+export function asQuickSyllogismPrompt(raw: unknown) {
+  const parsed = z.object({ statement: z.string(), premises: z.array(z.string()).optional(), conclusion: z.string().optional() }).safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+
+export function asMentalMathsPrompt(raw: unknown) {
+  const parsed = z.object({ expression: z.string() }).safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+
+export function asCalculatorMathsPrompt(raw: unknown) {
+  const parsed = z.object({ expression: z.string().optional(), question: z.record(z.string(), z.unknown()).optional() }).safeParse(raw);
+  return parsed.success && (parsed.data.expression || parsed.data.question) ? parsed.data : null;
+}
 
 export function asFindWordContent(raw: unknown): FindWordItemContent | null {
   if (!raw || typeof raw !== "object") return null;

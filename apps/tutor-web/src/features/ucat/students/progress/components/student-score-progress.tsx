@@ -13,7 +13,12 @@ import {
   YAxis,
 } from 'recharts'
 import { format } from 'date-fns'
-import type { ProgressResponse, SectionProgress } from '@altitutor/shared'
+import type { SectionProgress, SetAttemptRow } from '@altitutor/shared'
+
+type ScoreProgressData = {
+  sectionProgress: SectionProgress[]
+  setAttempts: Pick<SetAttemptRow, 'studentUcatMockAttemptId' | 'wasTimed' | 'scaledScore' | 'sectionId' | 'completedAt' | 'attemptedAt'>[]
+}
 import { cn } from '@/shared/utils'
 
 type TrajectoryPoint = {
@@ -21,7 +26,7 @@ type TrajectoryPoint = {
   value: number
 }
 
-function buildTrajectory(data: ProgressResponse): TrajectoryPoint[] {
+function buildTrajectory(data: ScoreProgressData): TrajectoryPoint[] {
   const cognitiveSections = new Map(
     data.sectionProgress
       .filter((section) => section.sectionNumber <= 3)
@@ -88,7 +93,7 @@ export function StudentScoreProgress({
   data,
   studentName,
 }: {
-  data: ProgressResponse
+  data: ScoreProgressData
   studentName?: string
 }) {
   const trajectory = useMemo(() => buildTrajectory(data), [data])

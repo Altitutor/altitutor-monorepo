@@ -16,6 +16,39 @@ REVOKE ALL ON public.vinternal_student_billing_customers, public.vinternal_strip
 REVOKE ALL ON TABLE public.public_link_revocations
   FROM PUBLIC, anon, authenticated, service_role;
 
+DO $online_cast_grants$
+BEGIN
+  IF pg_catalog.to_regclass('public.ucat_online_cast_configuration') IS NOT NULL THEN
+    REVOKE ALL ON TABLE public.ucat_online_cast_configuration FROM PUBLIC, anon, authenticated, service_role;
+  END IF;
+  IF pg_catalog.to_regclass('public.ucat_online_cast_state') IS NOT NULL THEN
+    REVOKE ALL ON TABLE public.ucat_online_cast_state FROM PUBLIC, anon, authenticated, service_role;
+  END IF;
+  IF pg_catalog.to_regclass('public.ucat_online_cast_lesson_media') IS NOT NULL THEN
+    REVOKE ALL ON TABLE public.ucat_online_cast_lesson_media FROM PUBLIC, anon, authenticated, service_role;
+  END IF;
+  IF pg_catalog.to_regprocedure('public.ucat_online_cast_enabled()') IS NOT NULL THEN
+    REVOKE ALL ON FUNCTION public.ucat_online_cast_enabled() FROM PUBLIC, anon, authenticated, service_role;
+  END IF;
+END
+$online_cast_grants$;
+
+DO $authored_image_link_grants$
+BEGIN
+  IF pg_catalog.to_regclass('public.ucat_live_authored_image_links') IS NOT NULL THEN
+    REVOKE ALL ON TABLE public.ucat_live_authored_image_links FROM PUBLIC, anon, authenticated, service_role;
+  END IF;
+END
+$authored_image_link_grants$;
+
+DO $presence_incarnation_grants$
+BEGIN
+  IF pg_catalog.to_regclass('public.ucat_live_presence_incarnations') IS NOT NULL THEN
+    REVOKE ALL ON TABLE public.ucat_live_presence_incarnations FROM PUBLIC, anon, authenticated;
+  END IF;
+END
+$presence_incarnation_grants$;
+
 -- Cached quick replies are private to the server, even after fixture-wide grants.
 REVOKE ALL ON TABLE public.admin_quick_reply_generations, public.admin_quick_reply_follow_through
   FROM PUBLIC, anon, authenticated;

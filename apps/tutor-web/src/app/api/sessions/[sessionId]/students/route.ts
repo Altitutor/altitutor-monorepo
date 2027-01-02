@@ -62,7 +62,7 @@ export async function POST(request: NextRequest, props: { params: Promise<{ sess
     // Verify the session is accessible by this tutor
     const { data: sessionAccess, error: sessionError } = await userClient
       .from('vtutor_sessions')
-      .select('session_id')
+      .select('session_id, subject_name')
       .eq('session_id', params.sessionId)
       .maybeSingle();
     
@@ -82,6 +82,13 @@ export async function POST(request: NextRequest, props: { params: Promise<{ sess
       );
     }
     
+    if (sessionAccess.subject_name === 'UCAT') {
+      return NextResponse.json(
+        { error: 'Only AdminStaff can change a UCAT session roster' },
+        { status: 403 }
+      );
+    }
+
     // Use service role client to insert (bypasses RLS)
     const serviceClient = getServiceRoleClient();
     

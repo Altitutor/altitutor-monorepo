@@ -12,6 +12,7 @@ import { UcatAccessShell } from "@/features/ucat-access/components/ucat-access-s
 import { PortalAccessUnavailable } from "@/features/auth/components/portal-access-unavailable";
 import { loadUcatPortalAccess } from "@/features/auth/server/portal-access";
 import { UcatAuthenticatedVisit } from "@/features/preparation/components/ucat-authenticated-visit";
+import { pathWithReturnIntent } from "@/features/auth/lib/return-intent";
 
 type AuthenticatedLayoutProps = {
   children?: React.ReactNode;
@@ -20,14 +21,18 @@ type AuthenticatedLayoutProps = {
 export default async function AuthenticatedLayout({
   children,
 }: AuthenticatedLayoutProps) {
-  const verifiedUserId = (await headers()).get(VERIFIED_USER_ID_HEADER);
+  const requestHeaders = await headers();
+  const verifiedUserId = requestHeaders.get(VERIFIED_USER_ID_HEADER);
   const result = await loadUcatPortalAccess(verifiedUserId);
   if (result.status === "unauthenticated") redirect("/login");
   if (result.status === "unavailable") return <PortalAccessUnavailable />;
 
   const { access, userId } = result;
   if (access.activeStaffRole) redirect("/auth/staff-account");
-  if (access.signupCompleted !== true) redirect("/signup/complete");
+  if (access.signupCompleted !== true) {
+    const returnTo = requestHeaders.get("x-ucat-signup-return");
+    redirect(returnTo ? pathWithReturnIntent("/signup/complete", returnTo) : "/signup/complete");
+  }
 
   const queryClient = new QueryClient();
   queryClient.setQueryData(["ucat-access", userId], {

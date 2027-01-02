@@ -51,11 +51,11 @@ export function InterviewRoundCalendarCard({
         label: "Open interview",
       }}
     >
-      <div data-shortcut-record className="relative h-full [&>button]:pr-8">
+      <div data-shortcut-record className="group relative h-full [&>button]:pr-8">
         <RoundCard name={round.name} onClick={onOpen} timezones={timezones} tooltipRange={timezones ? { start: round.scheduledAt, end: round.endAt } : undefined} />
         <div className="absolute right-1 top-1">
           <DropdownMenu>
-            <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="h-6 w-6" data-shortcut-menu aria-keyshortcuts="M" aria-label="Interview actions"><MoreVertical className="h-4 w-4" /></Button></DropdownMenuTrigger>
+            <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="size-7 rounded-full opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 [@media(hover:none)]:opacity-100" data-shortcut-menu aria-keyshortcuts="M" aria-label="Interview actions"><MoreVertical className="h-4 w-4" /></Button></DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuItem onSelect={onOpen}>Open interview</DropdownMenuItem>
               <DropdownMenuItem asChild><Link href={interviewRoundRoomUrl(round)}>Open interview room</Link></DropdownMenuItem>

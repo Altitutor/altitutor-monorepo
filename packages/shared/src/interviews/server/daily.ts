@@ -98,6 +98,14 @@ export class DailyInterviewProvider {
     });
     return string(result.token);
   }
+  async extendRoom(room: string, expires: number): Promise<void> {
+    await this.request(`/rooms/${encodeURIComponent(room)}`, "POST", {
+      properties: { exp: expires, eject_at_room_exp: true },
+    });
+  }
+  async ejectUser(room: string, userId: string): Promise<void> {
+    await this.request(`/rooms/${encodeURIComponent(room)}/eject`, "POST", { user_ids: [userId], ban: true });
+  }
   async closeRoom(room: string): Promise<void> {
     const deadline = performance.now() + 14_500;
     const deleteRoom = async (timeoutMs: number) => {

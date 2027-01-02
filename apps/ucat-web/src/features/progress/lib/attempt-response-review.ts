@@ -11,6 +11,17 @@ export type StoredQuestionAttemptResponse = {
   answerSnapshot?: unknown;
 };
 
+export function hasLiveResponse(snapshot: unknown): boolean {
+  if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) return false;
+  const response = (snapshot as { response?: unknown }).response;
+  if (!response || typeof response !== "object" || Array.isArray(response)) return false;
+  const value = response as { selectedOptionId?: unknown; placements?: unknown };
+  return typeof value.selectedOptionId === "string" || (
+    !!value.placements && typeof value.placements === "object" && !Array.isArray(value.placements)
+    && Object.keys(value.placements).length > 0
+  );
+}
+
 export function selectedOptionIdFromSnapshot(snapshot: unknown): string | null {
   if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) {
     return null;
