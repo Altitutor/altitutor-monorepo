@@ -28,6 +28,33 @@ final class CastingUITests: XCTestCase {
         XCTAssertTrue(result.wait(for: \.label, toEqual: "solutions-private", timeout: 15), result.label)
     }
 
+    @MainActor func testTeachingPickerShowsLaserAndHidesUnwantedInks() {
+        let app = XCUIApplication(); app.launchArguments = ["tools-probe"]; app.launch()
+        let result = app.staticTexts["casting-result"]
+        XCTAssertTrue(result.waitForExistence(timeout: 15))
+        XCTAssertTrue(result.wait(for: \.label, toEqual: "teaching-tools", timeout: 15), result.label)
+    }
+
+    @MainActor func testLaserPickerOffersDotAndTrail() {
+        let app = XCUIApplication(); app.launch()
+        let result = app.staticTexts["casting-result"]
+        XCTAssertTrue(result.waitForExistence(timeout: 15))
+        XCTAssertTrue(result.wait(for: \.label, toEqual: "ready-for-ink", timeout: 15), result.label)
+        XCTAssertTrue(app.buttons["Pen"].wait(for: \.isSelected, toEqual: true, timeout: 5))
+        XCTAssertFalse(app.buttons["Pencil"].exists)
+        XCTAssertFalse(app.buttons["Crayon"].exists)
+        XCTAssertFalse(app.buttons["Marker"].exists)
+        let laser = app.buttons["Laser pointer"]
+        XCTAssertTrue(laser.waitForExistence(timeout: 5))
+        laser.tap()
+        XCTAssertTrue(laser.wait(for: \.isSelected, toEqual: true, timeout: 5))
+        laser.tap()
+        XCTAssertTrue(app.buttons["Laser Dot"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Laser Trail"].exists)
+        app.buttons["Pen"].tap()
+        XCTAssertTrue(app.buttons["Pen"].wait(for: \.isSelected, toEqual: true, timeout: 5))
+    }
+
     @MainActor func testPrintDialogKeepsAnnotatedCast() {
         assertCastingResult(arguments: ["print-probe"], expected: "dialogs-kept-annotated-cast")
     }

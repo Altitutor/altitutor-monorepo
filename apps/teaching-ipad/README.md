@@ -45,9 +45,13 @@ Show/Hide solutions stays fixed in the file-tab row while tabs scroll beneath
 it and slides the solutions pane in and out. Tabs and library files show file
 codes before filenames; selected glass tabs use semantic text contrast. Drag
 the divider to resize the two panes; ink and viewports remain
-independent. Double-tap either PDF to fit the page. Tap the laser button to cycle
-through off, a temporary dot, and a trailing path that fades after lift. Both
-laser modes follow the Pencil toolbar’s Draw With Finger setting.
+independent. Double-tap either PDF to fit the page. The Pencil toolbar includes
+the laser as its first tool. Choosing it shows a temporary dot. Tap the selected
+laser again for Dot and Trail; Trail leaves a path that fades after lift. Choosing
+another tool turns the laser off. Both laser modes follow the Pencil toolbar’s
+Draw With Finger setting.
+The toolbar omits the coloring pencil, crayon, felt tip, watercolor brush, and
+calligraphy pens.
 
 Use the temporary page indicator or swipe inward from the left edge to open page
 thumbnails. Tap a thumbnail to jump; its ellipsis menu inserts a matching blank
@@ -169,8 +173,9 @@ credentials.
 
 - `python3 apps/teaching-ipad/Verification/Casting/run.py --output /tmp/teaching-casting-<unique-name>`
   runs offline native integration tests for ink before lift, zoom during UIKit
-  tracking, solutions privacy, and keeping an open worksheet on the classroom
-  display while print or log actions run. It builds a disposable copy with a synthetic
+  tracking, solutions privacy, the teaching Pencil toolbar, and keeping an open
+  worksheet on the classroom display while print or log actions run. It builds a
+  disposable copy with a synthetic
   worksheet entry point; the shipped app has no test entry point. The runner
   creates and deletes its own iPad simulator, retaining artifacts at the supplied
   new directory. `--simulator <UDID>` reuses a caller-owned device and leaves it

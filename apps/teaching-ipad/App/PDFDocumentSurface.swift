@@ -12,7 +12,8 @@ struct PDFDocumentSurface: UIViewRepresentable {
     let sessionID: UUID
     let store: LessonStore
     let isWorksheet: Bool
-    let laserMode: TeachingLaserMode
+    var laserMode: TeachingLaserMode
+    let onLaserMode: @MainActor (TeachingLaserMode) -> Void
     let navigation: PDFPageNavigation
     let onEdit: () -> Void
     let onError: (Error) -> Void
@@ -27,15 +28,18 @@ struct PDFDocumentSurface: UIViewRepresentable {
     }
     func updateUIView(_ view: PDFView, context: Context) {
         context.coordinator.parent = self
+        context.coordinator.syncLaserPickerState()
         context.coordinator.updateInputMode()
     }
     static func dismantleUIView(_ view: PDFView, coordinator: Coordinator) { coordinator.stop() }
 
-    @MainActor final class Coordinator: NSObject, @MainActor PDFPageOverlayViewProvider, PKCanvasViewDelegate, UIGestureRecognizerDelegate {
+    @MainActor final class Coordinator: NSObject, @MainActor PDFPageOverlayViewProvider, PKCanvasViewDelegate, UIGestureRecognizerDelegate, PKToolPickerObserver {
         var parent: PDFDocumentSurface
         weak var view: PDFView?
         var canvases: [Int: PKCanvasView] = [:]
-        private let toolPicker = PKToolPicker()
+        private let toolPicker: PKToolPicker
+        private let laserPickerState = TeachingLaserPickerState()
+        private var ownsLaser = false
         private lazy var fitTap = UITapGestureRecognizer(target: self, action: #selector(zoomToFit(_:)))
         private lazy var laserGesture = TeachingLaserGesture(target: self, action: #selector(pointLaser(_:)))
         private let laserOverlay = TeachingLaserOverlay()
@@ -62,9 +66,15 @@ struct PDFDocumentSurface: UIViewRepresentable {
         private var closeObserver: NSObjectProtocol?
         private var pauseObserver: NSObjectProtocol?
         private var resumeObserver: NSObjectProtocol?
-        init(_ parent: PDFDocumentSurface) { self.parent = parent }
+        init(_ parent: PDFDocumentSurface) {
+            self.parent = parent
+            laserPickerState.mode = parent.laserMode
+            laserPickerState.onChange = parent.onLaserMode
+            toolPicker = TeachingDrawingTools.makePicker(state: laserPickerState)
+        }
         func attach(_ view: PDFView) {
             self.view = view
+            toolPicker.addObserver(self)
             fitTap.numberOfTapsRequired = 2
             fitTap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
             fitTap.delegate = self
@@ -116,6 +126,23 @@ struct PDFDocumentSurface: UIViewRepresentable {
                     MainActor.assumeIsolated { self?.persist(); self?.clearLaser() }
                 }
             } catch { parent.onError(error) }
+        }
+        func syncLaserPickerState() {
+            laserPickerState.mode = parent.laserMode
+            laserPickerState.onChange = parent.onLaserMode
+        }
+        func toolPickerSelectedToolItemDidChange(_ toolPicker: PKToolPicker) {
+            let laser = toolPicker.selectedToolItemIdentifier == TeachingDrawingTools.laserIdentifier
+            if laser {
+                ownsLaser = true
+                if parent.laserMode == .off { parent.onLaserMode(.dot) }
+                laserPickerState.mode = parent.laserMode == .trail ? .trail : .dot
+            } else if ownsLaser {
+                ownsLaser = false
+                if parent.laserMode != .off { parent.onLaserMode(.off) }
+                laserPickerState.mode = .off
+            }
+            laserPickerState.onChange = parent.onLaserMode
         }
         func updateInputMode() {
             let next = active && !toolsPaused ? parent.laserMode : .off
@@ -319,6 +346,7 @@ struct PDFDocumentSurface: UIViewRepresentable {
             if let pauseObserver { NotificationCenter.default.removeObserver(pauseObserver) }
             if let resumeObserver { NotificationCenter.default.removeObserver(resumeObserver) }
             hideTools()
+            toolPicker.removeObserver(self)
             for canvas in canvases.values { toolPicker.removeObserver(canvas) }
             view?.pageOverlayViewProvider = nil
         }
@@ -422,6 +450,9 @@ struct PDFDocumentSurface: UIViewRepresentable {
                 guard let self, self.active, !self.toolsPaused, self.toolPresentation == presentation,
                       let canvas, canvas.window != nil else { return }
                 if self.parent.isWorksheet { canvas.becomeFirstResponder() }
+                if self.parent.laserMode == .off, self.toolPicker.selectedToolItemIdentifier == TeachingDrawingTools.laserIdentifier {
+                    TeachingDrawingTools.selectPen(on: self.toolPicker)
+                }
                 self.toolPicker.setVisible(true, forFirstResponder: canvas)
             }
         }
