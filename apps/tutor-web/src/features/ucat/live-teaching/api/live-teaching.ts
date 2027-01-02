@@ -1,4 +1,3 @@
-import type { Json } from '@altitutor/shared'
 import type { StemDetailRow } from '@/features/ucat/questions/api/questions'
 import type { DraftBlock } from '@/features/ucat/learning-modules/lib/learning-module-editor-types'
 
@@ -30,14 +29,22 @@ export type LivePreparationPlacement = { lesson_id: string } | LiveResourcePlace
 export type LiveBlock = LiveResourcePlacement & { id: string; position: number; visited_at: string | null }
 export type LiveSessionState = { started_at: string; ended_at: string | null; active_block_id: string | null; revision: number }
 export type LiveSessionParticipant = { id: string; name: string; role: 'student' | 'tutor'; present: boolean }
-export type LiveSessionCatalog = {
-  lessons: { id: string; name: string; resources: (LiveResourcePlacement & { question_text: Json | null })[] }[]
-  sets: { id: string; name: unknown }[]
-  mocks: { id: string; name: string | null }[]
-  modules: { id: string; name: string }[]
-  trainers: { id: string; name: string; key: string }[]
-  stems: { id: string; name: unknown }[]
-  questions: { id: string; name: unknown }[]
+export type LiveCatalogFilters = Record<string, unknown[]>
+export type LiveCatalogKind = 'lesson' | 'learning-module' | 'skill-trainer' | 'questions' | 'set' | 'mock'
+
+export type LiveResourceMetadata = {
+  id: string
+  kind: LiveResourceKind
+  label: string | null
+  stemId: string | null
+  trainerKey: string | null
+}
+
+export type LiveCatalogItem = LiveResourceMetadata | {
+  id: string
+  kind: 'lesson'
+  label: string
+  resources: LiveResourceMetadata[]
 }
 
 export class LiveTeachingRequestError extends Error {
@@ -64,8 +71,20 @@ export const liveTeachingApi = {
   async roster(sessionId: string): Promise<LiveSessionParticipant[]> {
     return (await request<{ participants: LiveSessionParticipant[] }>(`/api/ucat/live-sessions/${sessionId}/roster`, { cache: 'no-store' })).participants
   },
-  async catalog(sessionId: string): Promise<LiveSessionCatalog> {
-    return (await request<{ catalog: LiveSessionCatalog }>(`/api/ucat/live-sessions/${sessionId}/catalog`)).catalog
+  async catalogPage(sessionId: string | null, kind: LiveCatalogKind, search: string, page: number, filters: LiveCatalogFilters) {
+    const params = new URLSearchParams({ kind, search, page: String(page) })
+    if (sessionId) params.set('sessionId', sessionId)
+    if (Object.keys(filters).length !== 0) params.set('filters', JSON.stringify(filters))
+    return request<{ items: LiveCatalogItem[]; hasMore: boolean }>(`/api/ucat/live-resources?${params}`)
+  },
+  async resourceMetadata(sessionId: string | null, resources: { id: string; kind: LiveResourceKind }[]) {
+    const batches = []
+    for (let offset = 0; offset < resources.length; offset += 100) {
+      batches.push(request<{ items: LiveResourceMetadata[] }>('/api/ucat/live-resources', json('POST', {
+        sessionId, resources: resources.slice(offset, offset + 100),
+      })))
+    }
+    return (await Promise.all(batches)).flatMap((batch) => batch.items)
   },
   async questionPreview(sessionId: string, kind: 'set' | 'stem' | 'question' | 'mock', resourceId: string): Promise<(StemDetailRow & { group_id: string | null; group_label: string | null })[]> {
     return (await request<{ stems: (StemDetailRow & { group_id: string | null; group_label: string | null })[] }>(`/api/ucat/live-sessions/${sessionId}/question-preview?kind=${kind}&resourceId=${encodeURIComponent(resourceId)}`)).stems
@@ -95,8 +114,8 @@ export const liveTeachingApi = {
   async preparation(sessionId: string): Promise<LiveAttachment[]> {
     return (await request<{ attachments: LiveAttachment[] }>(`/api/ucat/live-sessions/${sessionId}/preparation`)).attachments
   },
-  async savePreparation(sessionId: string, attachments: LivePreparationPlacement[]): Promise<void> {
-    await request(`/api/ucat/live-sessions/${sessionId}/preparation`, json('PUT', { attachments }))
+  async savePreparation(sessionId: string, attachments: LivePreparationPlacement[], expectedAttachmentIds: string[]): Promise<void> {
+    await request(`/api/ucat/live-sessions/${sessionId}/preparation`, json('PUT', { attachments, expected_attachment_ids: expectedAttachmentIds }))
   },
   async blocks(sessionId: string): Promise<LiveBlock[]> {
     return (await request<{ blocks: LiveBlock[] }>(`/api/ucat/live-sessions/${sessionId}/blocks`)).blocks
@@ -120,6 +139,15 @@ export const liveTeachingApi = {
     await request(`/api/ucat/live-sessions/${sessionId}/${action}`, { method: 'POST' })
   },
   async presence(sessionId: string, command: import('@altitutor/ui').UcatPresenceCommand): Promise<{ revision?: number }> {
-    return request(`/api/ucat/live-sessions/${sessionId}/presence`, { ...json('POST', command), keepalive: command.action === 'leave' })
+    const url = `/api/ucat/live-sessions/${sessionId}/presence`
+    const options = json('POST', command)
+    if (command.action === 'leave') return request(url, { ...options, keepalive: true })
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), 8_000)
+    try {
+      return await request(url, { ...options, signal: controller.signal })
+    } finally {
+      clearTimeout(timeout)
+    }
   },
 }

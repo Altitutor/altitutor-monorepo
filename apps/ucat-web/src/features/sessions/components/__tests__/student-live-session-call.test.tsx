@@ -4,9 +4,13 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { StudentLiveSession } from "../student-live-session";
 
 const mockPush = jest.fn();
+const mockCastSnapshot = jest.fn(() => ({ access: "checking", snapshot: null } as unknown));
+jest.mock("../../hooks/use-online-cast-snapshot", () => ({
+  useOnlineCastSnapshot: () => mockCastSnapshot(),
+}));
 jest.mock("next/navigation", () => ({ useRouter: () => ({ push: mockPush }) }));
 jest.mock("next/link", () => ({ __esModule: true, default: ({ children }: { children: React.ReactNode }) => children }));
-jest.mock("@altitutor/ui", () => ({ UcatPresenceSession: jest.requireActual<typeof import("@altitutor/ui")>("@altitutor/ui").UcatPresenceSession, useBoundedRoomAccess: jest.requireActual<typeof import("@altitutor/ui")>("@altitutor/ui").useBoundedRoomAccess, UcatSessionCall: ({ sessionId, roomUncertain }: { sessionId: string; roomUncertain?: boolean }) => <div>Call for {sessionId}{roomUncertain ? <span>Uncertain</span> : <button>Reconnect</button>}</div> }));
+jest.mock("@altitutor/ui", () => ({ UcatRoomHeader: jest.requireActual<typeof import("@altitutor/ui")>("@altitutor/ui").UcatRoomHeader, UcatRoomColumns: jest.requireActual<typeof import("@altitutor/ui")>("@altitutor/ui").UcatRoomColumns, UcatPresenceSession: jest.requireActual<typeof import("@altitutor/ui")>("@altitutor/ui").UcatPresenceSession, useBoundedRoomAccess: jest.requireActual<typeof import("@altitutor/ui")>("@altitutor/ui").useBoundedRoomAccess, UcatSessionCall: ({ sessionId, roomUncertain, cast }: { sessionId: string; roomUncertain?: boolean; cast?: React.ReactNode }) => <div>Call for {sessionId}{roomUncertain ? <span>Uncertain</span> : <button>Reconnect</button>}{cast && <div data-testid="cast-tile">{cast}</div>}</div> }));
 jest.mock("@/components/ui/button", () => ({ Button: ({ asChild: _asChild, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { asChild?: boolean }) => <button {...props} /> }));
 jest.mock("../student-live-set", () => ({ StudentLiveSet: () => <div>Set</div> }));
 jest.mock("../student-live-trainer", () => ({ StudentLiveTrainer: () => <div>Trainer</div> }));
@@ -30,7 +34,7 @@ function setup(initialState?: unknown) {
   render(<QueryClientProvider client={client}><StudentLiveSession sessionId={sessionId} /></QueryClientProvider>);
   return client;
 }
-afterEach(() => { global.fetch = originalFetch; mockPush.mockClear(); });
+afterEach(() => { global.fetch = originalFetch; mockPush.mockClear(); mockCastSnapshot.mockClear(); });
 
 it("DEV-598 keeps the student call in the waiting room and live session", async () => {
   let currentState = { ...state, started_at: null as string | null };
@@ -218,4 +222,23 @@ it("DEV-598 waits for a fresh join before mounting the call or saved work on Rej
   await act(async () => finishJoin(response({ revision: 1 })));
   await waitFor(() => expect(screen.getByText(`Call for ${sessionId}`)).toBeTruthy());
   expect(screen.getByText("Set")).toBeTruthy();
+});
+
+it("only adds the group cast tile when the tutor is presenting content", async () => {
+  let castState: unknown = { access: "available", snapshot: { status: "waiting" } };
+  mockCastSnapshot.mockImplementation(() => castState);
+  global.fetch = jest.fn(async (url, init) => success(url, init, {
+    ...state, started_at: "2026-12-18T09:00:00Z",
+  }));
+  try {
+    const client = setup();
+    await screen.findByText("Current block");
+    expect(screen.queryByTestId("cast-tile")).toBeNull();
+
+    castState = { access: "available", snapshot: { status: "media", kind: "file", generation: 1 } };
+    await act(async () => client.invalidateQueries({ queryKey: ["ucat", "live-session", sessionId] }));
+    expect(await screen.findByTitle("Presented PDF")).toBeTruthy();
+  } finally {
+    mockCastSnapshot.mockImplementation(() => ({ access: "checking", snapshot: null }));
+  }
 });

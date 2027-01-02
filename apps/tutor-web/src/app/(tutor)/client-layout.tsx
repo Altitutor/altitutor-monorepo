@@ -62,16 +62,15 @@ type NavItem =
 type NavLinkItem = { title: string; href: string; icon: LucideIcon };
 
 const ucatDropdownChildren: DropdownChild[] = [
-  { type: 'heading', title: 'Learn and practice' },
+  { type: 'heading', title: 'Content' },
   { title: 'Learning modules', href: '/ucat/learning-modules', icon: BookOpen },
   { title: 'Skill trainer', href: '/ucat/skill-trainer-questions', icon: Dumbbell },
-  { type: 'heading', title: 'Questions' },
   { title: 'Questions', href: '/ucat/questions', icon: FileQuestion },
   { title: 'Sets', href: '/ucat/sets', icon: Layers },
   { title: 'Mocks', href: '/ucat/mocks', icon: ScrollText },
   { type: 'heading', title: 'Session content' },
   { title: 'Lessons', href: '/ucat/lessons', icon: BookOpen },
-  { type: 'heading', title: 'Students' },
+  { type: 'heading', title: 'Scheduling' },
   { title: 'Students', href: '/ucat/students', icon: Users },
   { title: 'Sessions', href: '/ucat/classes', icon: School },
   { type: 'heading', title: 'Settings' },

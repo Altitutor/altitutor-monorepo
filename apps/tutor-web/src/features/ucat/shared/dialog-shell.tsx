@@ -42,6 +42,7 @@ export function UcatDialogShell({
   saveDisabled,
   isSaving,
   hideCancel = false,
+  hideFooter = false,
   footerActions,
   headerControls,
   headerActions,
@@ -63,6 +64,7 @@ export function UcatDialogShell({
   saveDisabled?: boolean
   isSaving?: boolean
   hideCancel?: boolean
+  hideFooter?: boolean
   footerActions?: ReactNode
   /** Primary mode controls shown immediately before the expand button. */
   headerControls?: ReactNode
@@ -141,7 +143,7 @@ export function UcatDialogShell({
 
         <div className="flex flex-1 min-h-0 flex-col overflow-hidden">{children}</div>
 
-        <DialogFooter
+        {!hideFooter ? <DialogFooter
           className={cn(
             'flex-shrink-0 flex-row items-center gap-3 px-6 py-4 sm:justify-start',
             tutorDialogFooterStrip,
@@ -174,7 +176,7 @@ export function UcatDialogShell({
               ) : null}
             </div>
           </div>
-        </DialogFooter>
+        </DialogFooter> : null}
       </DialogContent>
     </Dialog>
   )

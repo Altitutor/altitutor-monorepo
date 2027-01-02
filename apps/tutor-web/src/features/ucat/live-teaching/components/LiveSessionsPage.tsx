@@ -33,7 +33,21 @@ export function LiveSessionsPage() {
     .filter((session) => [session.long_name, session.short_name, session.start_at].some((value) => value?.toLowerCase().includes(search.toLowerCase().trim())))
     .sort((a, b) => (a.start_at ?? '').localeCompare(b.start_at ?? '')), [search, sessions.data])
   const status = (session: Session) => session.session_status !== 'ACTIVE' ? (session.session_status ?? 'Unknown') : liveStates.isLoading ? 'Loading…' : liveStates.isError ? 'Unavailable' : liveStates.data?.find((state) => state.session_id === session.session_id)?.ended_at ? 'Ended' : liveStates.data?.some((state) => state.session_id === session.session_id) ? 'Live' : 'Scheduled'
-  const actions = (session: Session) => [{ label: 'Edit session', icon: <Pencil className="h-4 w-4" />, onClick: () => setEditing(session.session_id) }, ...(session.session_status === 'ACTIVE' ? [{ label: status(session) === 'Ended' ? 'Review session' : status(session) === 'Live' ? 'Rejoin' : 'Enter session', icon: <DoorOpen className="h-4 w-4" />, onClick: () => { if (status(session) === 'Ended') setReviewing(session.session_id); else router.push(`/ucat/sessions/${session.session_id}`) } }] : [])]
+  const actions = (session: Session) => {
+    if (session.session_status !== 'ACTIVE') return []
+    const phase = status(session)
+    return [
+      ...(phase === 'Scheduled' ? [{ label: 'Edit session', icon: <Pencil className="h-4 w-4" />, onClick: () => setEditing(session.session_id) }] : []),
+      {
+        label: phase === 'Ended' ? 'Review session' : phase === 'Live' ? 'Rejoin' : 'Enter session',
+        icon: <DoorOpen className="h-4 w-4" />,
+        onClick: () => {
+          if (phase === 'Ended') setReviewing(session.session_id)
+          else router.push(`/ucat/sessions/${session.session_id}`)
+        },
+      },
+    ]
+  }
   if (sessions.isLoading) return <UcatPageSkeleton rows={8} />
   return <div className="space-y-6 py-8 md:py-10">
     <UcatPageHeader title="UCAT Sessions" description="Prepare your UCAT sessions" backHref="/ucat" breadcrumbs={[{ label: 'UCAT', href: '/ucat' }, { label: 'Sessions' }]} actions={<Button onClick={() => setCreating(true)}>New online session</Button>} />
@@ -42,7 +56,7 @@ export function LiveSessionsPage() {
       {rows.map((session) => <TableRow key={session.session_id} data-session-id={session.session_id} className={tutorTableBodyRow}>{visibleColumns.includes('session') ? <TableCell>{session.long_name ?? session.short_name ?? 'UCAT session'}</TableCell> : null}{visibleColumns.includes('when') ? <TableCell className="[&_span]:text-sm [&_span]:leading-5">{session.start_at ? <CalendarEventTimes start={session.start_at} end={session.end_at ?? session.start_at} timezones={timezones} showDate /> : 'Not scheduled'}</TableCell> : null}{visibleColumns.includes('status') ? <TableCell>{status(session)}</TableCell> : null}<TableCell><UcatRowActions actions={actions(session)} /></TableCell></TableRow>)}
       {rows.length === 0 ? <TableRow><TableCell colSpan={visibleColumns.length + 1} className="py-8 text-center text-muted-foreground">No UCAT sessions found.</TableCell></TableRow> : null}
     </TableBody></Table></div>}
-    {creating ? <CreateOnlineSession onClose={() => { setCreating(false); void sessions.refetch() }} onCreated={(id) => { setCreating(false); void sessions.refetch(); setEditing(id) }} /> : null}
+    {creating ? <CreateOnlineSession onClose={() => { setCreating(false); void sessions.refetch() }} onCreated={() => { setCreating(false); void sessions.refetch() }} /> : null}
     {editing ? <LiveSessionEditor sessionId={editing} onClose={() => setEditing(null)} /> : null}
     {reviewing ? <SessionListReview sessionId={reviewing} onClose={() => setReviewing(null)} /> : null}
   </div>
@@ -51,7 +65,7 @@ export function LiveSessionsPage() {
 
 function SessionListReview({ sessionId, onClose }: { sessionId: string; onClose: () => void }) {
   const blocks = useLiveBlocks(sessionId)
-  const catalog = useLiveResourceOptions(sessionId)
+  const catalog = useLiveResourceOptions(sessionId, blocks.data ?? [])
   const blockTitles = (blocks.data ?? []).map((block) => ({
     id: block.id,
     title: catalog.options.find((item) => 'resource_kind' in item.placement && item.placement.resource_kind === block.resource_kind && item.id === block.resource_id)?.label ?? `${block.resource_kind} resource`,

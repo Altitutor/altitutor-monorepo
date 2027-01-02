@@ -1,6 +1,7 @@
 import { isJwtIssuedInFutureError, isUnauthenticatedSessionError } from '@altitutor/shared'
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
+import { placementSchema } from '@/features/ucat/live-teaching/server/preparation-schema'
 import { createClient } from '@/shared/lib/supabase/server-ssr'
 import { getServiceRoleClient } from '@/shared/lib/supabase/service-role'
 
@@ -10,14 +11,10 @@ const modulePreviewSchema = z.object({ blocks: z.array(z.object({ block_type: z.
 const endSchema = z.object({ expected_revision: z.number().int().nonnegative() }).strict()
 const moveSchema = z.object({ block_id: z.string().uuid(), expected_revision: z.number().int().nonnegative() }).strict()
 const reorderSchema = z.object({ block_ids: z.array(z.string().uuid()), expected_revision: z.number().int().nonnegative() }).strict()
-const placementSchema = z.union([
-  z.object({ lesson_id: z.string().uuid() }).strict(),
-  z.object({
-    resource_kind: z.enum(['learning-module', 'question', 'stem', 'set', 'mock', 'skill-trainer']),
-    resource_id: resourceIdSchema,
-  }).strict(),
-])
-const preparationSchema = z.object({ attachments: z.array(placementSchema) }).strict()
+const preparationSchema = z.object({
+  attachments: z.array(placementSchema),
+  expected_attachment_ids: z.array(resourceIdSchema),
+}).strict()
 const appendSchema = z.object({ placement: placementSchema, expected_revision: z.number().int().nonnegative() }).strict()
 
 async function requireSessionTutor() {
@@ -98,9 +95,9 @@ type ModulePreviewClient = {
 
 type PreparationClient = {
   rpc: (
-    name: 'ucat_live_replace_attachments',
-    args: { p_actor_user_id: string; p_session_id: string; p_attachments: z.infer<typeof preparationSchema>['attachments'] },
-  ) => Promise<{ error: { code?: string } | null }>
+    name: 'ucat_live_replace_prepared_attachments',
+    args: { p_actor_user_id: string; p_session_id: string; p_expected_attachment_ids: string[]; p_attachments: z.infer<typeof preparationSchema>['attachments'] },
+  ) => Promise<{ error: { code?: string; message?: string } | null }>
 }
 
 type MoveClient = {
@@ -280,13 +277,17 @@ export async function PUT(
   if (!parsed.success) return NextResponse.json({ error: 'Invalid session preparation' }, { status: 400 })
 
   const service = getServiceRoleClient() as unknown as PreparationClient
-  const { error } = await service.rpc('ucat_live_replace_attachments', {
+  const { error } = await service.rpc('ucat_live_replace_prepared_attachments', {
     p_actor_user_id: access.userId,
     p_session_id: sessionId,
+    p_expected_attachment_ids: parsed.data.expected_attachment_ids,
     p_attachments: parsed.data.attachments,
   })
   if (error?.code === '42501') return NextResponse.json({ error: 'Not assigned to this UCAT session' }, { status: 403 })
-  if (error?.code === 'PT409') return NextResponse.json({ error: 'Session already started' }, { status: 409 })
+  if (error?.code === 'PT409') {
+    const message = error.message === 'Session already started' ? error.message : 'Session content has changed. Reload the content before saving again.'
+    return NextResponse.json({ error: message }, { status: 409 })
+  }
   if (error?.code === '22023' || error?.code === '22P02') return NextResponse.json({ error: 'Invalid session preparation' }, { status: 400 })
   if (error) return NextResponse.json({ error: 'Could not save session preparation' }, { status: 500 })
   return NextResponse.json({ ok: true })
@@ -306,14 +307,19 @@ export async function POST(
   if (action === 'presence') {
     const parsed = z.discriminatedUnion('action', [
       z.object({ action: z.literal('version') }).strict(),
-      z.object({ action: z.enum(['reserve', 'enter', 'refresh', 'leave']), revision: z.number().int().min(0).max(2147483647) }).strict(),
+      z.object({ action: z.literal('reserve'), revision: z.number().int().min(0).max(2147483646), requestId: z.string().uuid().optional() }).strict(),
+      z.object({ action: z.enum(['enter', 'refresh', 'leave']), revision: z.number().int().min(0).max(2147483647) }).strict(),
     ]).safeParse(await request.json().catch(() => null))
     if (!parsed.success) return NextResponse.json({ error: 'Invalid presence command' }, { status: 400 })
-    const service = getServiceRoleClient() as unknown as { rpc: (name: 'ucat_live_presence_command', args: Record<string, unknown>) => Promise<{ data: unknown; error: { code?: string } | null }> }
-    const { data, error } = await service.rpc('ucat_live_presence_command', {
-      p_actor_user_id: access.userId, p_session_id: sessionId, p_actor_role: 'tutor',
-      p_action: parsed.data.action, p_revision: 'revision' in parsed.data ? parsed.data.revision : null,
-    })
+    const service = getServiceRoleClient() as unknown as { rpc: (name: 'ucat_live_presence_command' | 'ucat_live_reserve_presence', args: Record<string, unknown>) => Promise<{ data: unknown; error: { code?: string } | null }> }
+    const actor = { p_actor_user_id: access.userId, p_session_id: sessionId, p_actor_role: 'tutor' }
+    const { data, error } = parsed.data.action === 'reserve' && parsed.data.requestId
+      ? await service.rpc('ucat_live_reserve_presence', {
+        ...actor, p_revision: parsed.data.revision, p_request_id: parsed.data.requestId,
+      })
+      : await service.rpc('ucat_live_presence_command', {
+        ...actor, p_action: parsed.data.action, p_revision: 'revision' in parsed.data ? parsed.data.revision : null,
+      })
     if (error?.code === '42501') return NextResponse.json({ error: 'Not assigned to this UCAT session' }, { status: 403 })
     if (error?.code === 'PT409') return NextResponse.json({ error: 'Presence has changed' }, { status: 409 })
     if (error?.code === '22023') return NextResponse.json({ error: 'Invalid presence command' }, { status: 400 })

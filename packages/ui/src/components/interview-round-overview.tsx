@@ -44,11 +44,32 @@ function InviteLink({ label, href }: { label: string; href: string }) {
           onFocus={(event) => event.currentTarget.select()}
           aria-label={label}
         />
-        <Button variant="outline" onClick={() => void copy()}>
+        <Button type="button" variant="outline" onClick={() => void copy()}>
           {copied ? "Copied" : "Copy"}
         </Button>
       </div>
     </label>
+  );
+}
+
+export function PortalJoinLinks({
+  tutorJoinUrl,
+  studentJoinUrl,
+  description,
+}: {
+  tutorJoinUrl: string;
+  studentJoinUrl: string;
+  description: string;
+}) {
+  return (
+    <section className="space-y-4 rounded-xl border bg-card p-5">
+      <h2 className="font-semibold">Join links</h2>
+      <p className="text-sm text-muted-foreground">{description}</p>
+      <div className="grid gap-4 md:grid-cols-2">
+        <InviteLink label="Tutor link" href={tutorJoinUrl} />
+        <InviteLink label="Student link" href={studentJoinUrl} />
+      </div>
+    </section>
   );
 }
 
@@ -113,17 +134,11 @@ export function InterviewRoundOverview({
           </section>
         ))}
       </div>
-      <section className="space-y-4 rounded-xl border bg-card p-5">
-        <h2 className="font-semibold">Join links</h2>
-        <p className="text-sm text-muted-foreground">
-          Send a link to someone on this round. They sign in first, then land in
-          the waiting room. Anyone who is not added to the round cannot enter.
-        </p>
-        <div className="grid gap-4 md:grid-cols-2">
-          <InviteLink label="Tutor link" href={tutorJoinUrl} />
-          <InviteLink label="Student link" href={studentJoinUrl} />
-        </div>
-      </section>
+      <PortalJoinLinks
+        tutorJoinUrl={tutorJoinUrl}
+        studentJoinUrl={studentJoinUrl}
+        description="Send a link to someone on this round. They sign in first, then land in the waiting room. Anyone who is not added to the round cannot enter."
+      />
       {children}
     </div>
   );

@@ -38,10 +38,12 @@ it('DEV-598 keeps repeated Lesson occurrences separate and expands recorded nest
       { id: 'a5980000-0000-4000-8000-000000000022', position: 1, resource_kind: 'learning-module', resource_id: 'f2000000-0000-4000-8000-000000000001', visited_at: null },
       { id: 'a5980000-0000-4000-8000-000000000023', position: 2, resource_kind: 'mock', resource_id: 'a1000000-0000-4000-8000-000000000001', visited_at: '2026-12-15T00:00:00Z' },
     ]} titles={[]} work={[
+      { student_id: '10000000-0000-0000-0000-000000000001', student_first_name: 'Alice', student_last_name: 'Williams', block_id: 'a5980000-0000-4000-8000-000000000021', position: 0, resource_kind: 'learning-module', label: 'Decision making', completed: true, score: 2, total: 3, trainer_points: 17 },
       { student_id: '10000000-0000-0000-0000-000000000001', student_first_name: 'Alice', student_last_name: 'Williams', block_id: 'a5980000-0000-4000-8000-000000000021', module_block_id: 'a5980000-0000-4000-8000-000000000024', position: 0, resource_kind: 'skill-trainer', label: 'Mental maths', completed: false, score: 10, total: null, items_completed: 2 },
       { student_id: '10000000-0000-0000-0000-000000000001', student_first_name: 'Alice', student_last_name: 'Williams', block_id: 'a5980000-0000-4000-8000-000000000023', position: 2, resource_kind: 'mock', label: 'Mock', completed: false, score: null, total: null },
     ]} />))
     const blocks = container.querySelectorAll(':scope > ol > li')
+    expect(blocks[0].textContent).toContain('Complete · 2 / 3 points · Skill trainer points: 17')
     expect(blocks[0].textContent).toContain('Mental maths')
     const summary = blocks[0].querySelector('details')
     expect(summary?.querySelector('summary')?.textContent).toBe('Review trainer attempt')

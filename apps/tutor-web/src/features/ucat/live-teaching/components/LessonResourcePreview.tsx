@@ -7,70 +7,126 @@ import { isUcatSkillTrainerKey } from '@altitutor/shared'
 import { UcatLearningModuleLessonPreview } from '@/features/ucat/learning-modules/components/UcatLearningModuleLessonPreview'
 import { useUcatLearningModule, useUcatLearningModuleBlocks } from '@/features/ucat/learning-modules/hooks/useUcatLearningModules'
 import { UcatRichContentBlock } from '@/features/ucat/question-engine-preview/UcatRichContentBlock'
-import { useUcatQuestionDetail } from '@/features/ucat/questions/hooks/useUcatQuestions'
+import { useUcatQuestionCatalogByStemIds, useUcatQuestionDetail } from '@/features/ucat/questions/hooks/useUcatQuestions'
 import { UcatSetPreviewContent } from '@/features/ucat/sets/components/UcatSetPreviewContent'
 import { useUcatSetDetail } from '@/features/ucat/sets/hooks/useUcatSets'
 import { ucatSetsApi } from '@/features/ucat/sets/api/sets'
 import { useUcatMockDetail } from '@/features/ucat/mocks/hooks/useUcatMocks'
 import { useUcatSkillTrainerItems } from '@/features/ucat/skill-trainer/hooks/useUcatSkillTrainerItems'
-import type { LessonResourceOption, useLessonResourceCatalog } from '../hooks/useLessonResourceCatalog'
+import { proseMirrorToPlainText } from '@/features/ucat/shared/lib/rich-text'
+import { useLiveResourceMetadata } from '../hooks/useLiveTeaching'
+import type { LiveResourcePlacement } from '../api/live-teaching'
+import type { LiveResourceOption } from './LiveResourcePicker'
+import { TrainerAnswers } from './TrainerAnswers'
 
-type Catalog = ReturnType<typeof useLessonResourceCatalog>
-
-export function LessonResourcePreview({ option, catalog }: { option: LessonResourceOption; catalog: Catalog }) {
-  if (option.resource_kind === 'set') return <SetPreview id={option.resource_id} catalog={catalog} />
-  if (option.resource_kind === 'mock') return <MockPreview id={option.resource_id} catalog={catalog} />
-  if (option.resource_kind === 'learning-module') return <ModulePreview id={option.resource_id} catalog={catalog} />
-  if (option.resource_kind === 'skill-trainer') return <TrainerPreview trainerKey={option.trainerKey ?? ''} />
-  if (option.resource_kind === 'question') return <QuestionPreview option={option} catalog={catalog} />
-  return <div className="min-h-0 flex-1"><UcatSetPreviewContent stemIds={[option.resource_id]} stemCatalog={catalog.stems} showAnswer={false} /></div>
+export function LessonResourcePreview({ item, rehearsal = false }: { item: LiveResourceOption; rehearsal?: boolean }) {
+  if (!('resource_kind' in item.placement)) return null
+  switch (item.placement.resource_kind) {
+    case 'set': return <SetPreview id={item.id} rehearsal={rehearsal} />
+    case 'mock': return <MockPreview id={item.id} rehearsal={rehearsal} />
+    case 'learning-module': return <ModulePreview id={item.id} rehearsal={rehearsal} />
+    case 'skill-trainer': return <TrainerPreview trainerKey={item.trainerKey} rehearsal={rehearsal} />
+    case 'question': return <QuestionPreview stemId={item.stemId ?? null} questionId={item.id} rehearsal={rehearsal} />
+    case 'stem': return <QuestionPreview stemId={item.id} rehearsal={rehearsal} />
+  }
 }
 
-function SetPreview({ id, catalog }: { id: string; catalog: Catalog }) {
+function SetPreview({ id, rehearsal }: { id: string; rehearsal: boolean }) {
   const query = useUcatSetDetail(id)
   if (query.isLoading) return <p role="status">Loading set…</p>
   if (query.isError || !query.data) return <p role="alert">Could not load this set.</p>
   const stems = (query.data.stems as { stem_id: string }[] | null) ?? []
-  return <div className="min-h-0 flex-1"><UcatSetPreviewContent stemIds={stems.map((stem) => stem.stem_id)} stemCatalog={catalog.stems} showAnswer={false} /></div>
+  return <StemSequence stemIds={stems.map((stem) => stem.stem_id)} rehearsal={rehearsal} />
 }
 
-function QuestionPreview({ option, catalog }: { option: LessonResourceOption; catalog: Catalog }) {
-  const query = useUcatQuestionDetail(option.stemId ?? null)
+function QuestionPreview({ stemId, questionId, rehearsal }: { stemId: string | null; questionId?: string; rehearsal: boolean }) {
+  const query = useUcatQuestionDetail(stemId)
   if (query.isLoading) return <p role="status">Loading question…</p>
   if (query.isError || !query.data) return <p role="alert">Could not load this question.</p>
-  const questions = query.data.questions.filter((question) => question.id === option.resource_id)
-  if (!questions.length) return <p role="alert">This question is unavailable.</p>
+  const questions = questionId ? query.data.questions.filter((question) => question.id === questionId) : query.data.questions
   const detail = { ...query.data, questions }
-  const stem = catalog.stems.find((item) => item.id === detail.id)
-  return <div className="min-h-0 flex-1"><UcatSetPreviewContent stemIds={[detail.id]} stemCatalog={[{ id: detail.id, text: stem?.text ?? '', questionsCount: 1 }]} scopedDetails={[detail]} showAnswer={false} /></div>
+  return (
+    <div className="min-h-0 flex-1">
+      <UcatSetPreviewContent stemIds={[detail.id]} stemCatalog={[{ id: detail.id, text: proseMirrorToPlainText(detail.stem_text), questionsCount: questions.length }]} scopedDetails={[detail]} showAnswer={false} interactive={rehearsal} showAnswerPanel={rehearsal} />
+    </div>
+  )
 }
 
-function MockPreview({ id, catalog }: { id: string; catalog: Catalog }) {
+function StemSequence({ stemIds, groups, rehearsal }: {
+  stemIds: string[]
+  groups?: { id: string; label: string; stemIds: string[] }[]
+  rehearsal: boolean
+}) {
+  const query = useUcatQuestionCatalogByStemIds(stemIds)
+  if (query.isLoading) return <p role="status">Loading questions…</p>
+  if (query.isError) return <p role="alert">Could not load these questions.</p>
+  const catalog = (query.data ?? []).flatMap((row) => row.id
+    ? [{ id: row.id, text: proseMirrorToPlainText(row.stem_text), questionsCount: row.question_count }]
+    : [])
+  return <div className="min-h-0 flex-1"><UcatSetPreviewContent stemIds={stemIds} stemCatalog={catalog} navigatorGroups={groups} showAnswer={false} interactive={rehearsal} showAnswerPanel={rehearsal} /></div>
+}
+
+function MockPreview({ id, rehearsal }: { id: string; rehearsal: boolean }) {
   const mock = useUcatMockDetail(id)
   const sets = ((mock.data?.sets as { id?: string; set_id?: string; question_set_id?: string }[] | null) ?? []).flatMap((item) => item.set_id ?? item.question_set_id ?? item.id ?? [])
   const queries = useQueries({ queries: sets.map((setId) => ({ queryKey: ['ucat', 'lesson-preview-set', setId], queryFn: () => ucatSetsApi.detail(setId) })) })
   if (mock.isLoading || queries.some((query) => query.isLoading)) return <p role="status">Loading mock…</p>
   if (mock.isError || !mock.data || queries.some((query) => query.isError)) return <p role="alert">Could not load this mock.</p>
-  const groups = sets.map((setId, index) => ({ id: setId, label: catalog.sets.find((item) => item.id === setId)?.display_name ?? `Set ${index + 1}`, stemIds: ((queries[index].data?.stems as { stem_id: string }[] | null) ?? []).map((stem) => stem.stem_id) }))
-  return <div className="min-h-0 flex-1"><UcatSetPreviewContent stemIds={groups.flatMap((group) => group.stemIds)} stemCatalog={catalog.stems} navigatorGroups={groups} showAnswer={false} /></div>
+  const groups = sets.map((setId, index) => ({
+    id: setId,
+    label: queries[index].data?.display_name ?? `Set ${index + 1}`,
+    stemIds: ((queries[index].data?.stems as { stem_id: string }[] | null) ?? []).map((stem) => stem.stem_id),
+  }))
+  return <StemSequence stemIds={groups.flatMap((group) => group.stemIds)} groups={groups} rehearsal={rehearsal} />
 }
 
-function ModulePreview({ id, catalog }: { id: string; catalog: Catalog }) {
+function ModulePreview({ id, rehearsal }: { id: string; rehearsal: boolean }) {
   const lesson = useUcatLearningModule(id)
   const blocks = useUcatLearningModuleBlocks(id)
-  if (lesson.isLoading || blocks.isLoading) return <p role="status">Loading learning module…</p>
+  const placements = (blocks.data ?? []).flatMap((block): LiveResourcePlacement[] => {
+    if (block.question_id) return [{ resource_kind: 'question', resource_id: block.question_id }]
+    if (block.question_stem_id) return [{ resource_kind: 'stem', resource_id: block.question_stem_id }]
+    return block.skill_trainer_id ? [{ resource_kind: 'skill-trainer', resource_id: block.skill_trainer_id }] : []
+  })
+  const metadata = useLiveResourceMetadata(null, placements)
+  if (lesson.isLoading || blocks.isLoading || metadata.isLoading) return <p role="status">Loading learning module…</p>
   if (lesson.isError || blocks.isError || !lesson.data || !blocks.data) return <p role="alert">Could not load this learning module.</p>
-  const draft = blocks.data.map((block) => ({ ...block, clientId: block.id, content: block.content && typeof block.content === 'object' && !Array.isArray(block.content) ? block.content as Record<string, unknown> : {} }))
-  return <div className="min-h-0 flex-1 overflow-auto"><UcatLearningModuleLessonPreview title={lesson.data.title} description={lesson.data.description ?? ''} blocks={draft} stemOptions={catalog.stems} questionOptions={catalog.questions} renderSkillTrainer={(trainerId) => { const trainer = catalog.options.find((item) => item.resource_kind === 'skill-trainer' && item.resource_id === trainerId); return trainer ? <TrainerPreview trainerKey={trainer.trainerKey ?? ''} /> : <p role="alert">This skill trainer is unavailable.</p> }} /></div>
+  const draft = blocks.data.map((block) => ({
+    ...block,
+    clientId: block.id,
+    question_stem_id: block.question_stem_id ?? metadata.data?.find((item) => item.kind === 'question' && item.id === block.question_id)?.stemId ?? null,
+    content: block.content && typeof block.content === 'object' && !Array.isArray(block.content) ? block.content as Record<string, unknown> : {},
+  }))
+  const stemOptions = (metadata.data ?? []).filter((item) => item.kind === 'stem').map((item) => ({ id: item.id, text: item.label ?? 'Question stem' }))
+  return (
+    <div className="min-h-0 flex-1 overflow-auto">
+      <UcatLearningModuleLessonPreview live={rehearsal} title={lesson.data.title} description={lesson.data.description ?? ''} blocks={draft} stemOptions={stemOptions} renderSkillTrainer={(trainerId) => (
+        <TrainerPreview trainerKey={metadata.data?.find((item) => item.kind === 'skill-trainer' && item.id === trainerId)?.trainerKey} rehearsal={rehearsal} />
+      )} />
+    </div>
+  )
 }
 
-function TrainerPreview({ trainerKey }: { trainerKey: string }) {
-  const query = useUcatSkillTrainerItems({ trainerKey, approvalStatus: 'approved' })
+function TrainerPreview({ trainerKey, rehearsal }: { trainerKey?: string | null; rehearsal: boolean }) {
+  const query = useUcatSkillTrainerItems({ trainerKey: trainerKey ?? '', approvalStatus: 'approved' })
   const [index, setIndex] = useState(0)
   if (query.isLoading) return <p role="status">Loading skill trainer…</p>
-  if (query.isError || !isUcatSkillTrainerKey(trainerKey)) return <p role="alert">Could not load this skill trainer.</p>
+  const key = trainerKey ?? ''
+  if (query.isError || !isUcatSkillTrainerKey(key)) return <p role="alert">Could not load the skill trainer.</p>
   const items = (query.data ?? []).filter((item) => item.is_active)
   const item = items[index]
   if (!item) return <p>No approved active questions are available.</p>
-  return <div className="flex min-h-0 flex-1 flex-col gap-3"><p>Question {index + 1} of {items.length}</p><div className="min-h-0 flex-1 overflow-auto"><SkillTrainerItemPreview trainerKey={trainerKey} content={item.content} contentKey={item.id} showAnswer={false} RichContent={({ json, plainText, className }) => <UcatRichContentBlock json={json} plainText={plainText} className={className} />} /></div><div className="flex gap-2"><Button type="button" variant="outline" disabled={index === 0} onClick={() => setIndex(index - 1)}>Previous</Button><Button type="button" variant="outline" disabled={index >= items.length - 1} onClick={() => setIndex(index + 1)}>Next</Button></div></div>
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
+      <p>Question {index + 1} of {items.length}</p>
+      <div className="min-h-0 flex-1 overflow-auto">
+        <SkillTrainerItemPreview trainerKey={key} content={item.content} contentKey={item.id} showAnswer={false} RichContent={({ json, plainText, className }) => <UcatRichContentBlock json={json} plainText={plainText} className={className} />} />
+        {rehearsal ? <TrainerAnswers trainerKey={key} content={item.content} /> : null}
+      </div>
+      <div className="flex gap-2">
+        <Button type="button" variant="outline" disabled={index === 0} onClick={() => setIndex(index - 1)}>Previous</Button>
+        <Button type="button" variant="outline" disabled={index >= items.length - 1} onClick={() => setIndex(index + 1)}>Next</Button>
+      </div>
+    </div>
+  )
 }

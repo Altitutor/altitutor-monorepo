@@ -15,6 +15,8 @@ jest.mock('@altitutor/ui', () => {
   return {
   UcatPresenceSession: jest.requireActual<typeof import('@altitutor/ui')>('@altitutor/ui').UcatPresenceSession, useBoundedRoomAccess: jest.requireActual<typeof import('@altitutor/ui')>('@altitutor/ui').useBoundedRoomAccess, Button: (props: React.ButtonHTMLAttributes<HTMLButtonElement>) => <button {...props} />,
   UcatSessionCall: () => null,
+  UcatRoomHeader: jest.requireActual<typeof import('@altitutor/ui')>('@altitutor/ui').UcatRoomHeader,
+  UcatRoomColumns: jest.requireActual<typeof import('@altitutor/ui')>('@altitutor/ui').UcatRoomColumns,
   AlertDialog: ({ open, children }: { open: boolean; children: React.ReactNode }) => open ? <div role="alertdialog">{children}</div> : null,
   AlertDialogAction: (props: React.ButtonHTMLAttributes<HTMLButtonElement>) => <button {...props} />,
   AlertDialogCancel: mockFrame, AlertDialogContent: mockFrame, AlertDialogDescription: mockFrame, AlertDialogFooter: mockFrame, AlertDialogHeader: mockFrame, AlertDialogTitle: mockFrame,
@@ -22,7 +24,7 @@ jest.mock('@altitutor/ui', () => {
   }
 })
 jest.mock('@/features/ucat/shared/drag-list', () => ({ mergeVisibleOrderIntoFull: jest.fn(), UcatSortableList: () => null }))
-jest.mock('@/features/sessions/hooks/useSessionsQuery', () => ({ useSessions: () => ({ data: [] }) }))
+jest.mock('@/features/sessions/hooks/useSessionsQuery', () => ({ useSession: () => ({ data: undefined }) }))
 jest.mock('../../api/live-teaching', () => ({ LiveTeachingRequestError: jest.requireActual<typeof import('../../api/live-teaching')>('../../api/live-teaching').LiveTeachingRequestError, liveTeachingApi: { presence: async (_session: string, command: { action: string }) => ({ revision: command.action === 'version' ? 0 : 1 }) } }))
 jest.mock('../LiveSessionBlocks', () => ({ LiveSessionBlocks: () => null }))
 jest.mock('../TutorSessionReview', () => ({ TutorSessionReview: () => null, SetReview: () => null, TrainerReview: () => null }))

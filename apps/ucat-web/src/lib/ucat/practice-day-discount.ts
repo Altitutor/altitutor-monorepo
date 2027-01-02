@@ -78,7 +78,7 @@ export async function maybeGrantPracticeDayDiscount(
     return { earnedDiscount: false, discountCents: 0 };
   }
 
-  const [studentResult, configResult] = await Promise.all([
+  const [studentResult, configResult, ucatSubjectId] = await Promise.all([
     supabase
       .from("students")
       .select("id, timezone")
@@ -89,6 +89,7 @@ export async function maybeGrantPracticeDayDiscount(
       .select("min_questions_per_day")
       .limit(1)
       .maybeSingle(),
+    getUcatSubjectId(supabase),
   ]);
   const { data: student, error: studentErr } = studentResult;
 
@@ -105,39 +106,6 @@ export async function maybeGrantPracticeDayDiscount(
     return { earnedDiscount: false, discountCents: 0 };
   }
 
-  const minQuestions = config.min_questions_per_day ?? 20;
-
-  const { data: countData, error: countErr } = await supabase.rpc(
-    "count_submitted_attempts_today",
-    { p_student_id: studentId, p_timezone: tz },
-  );
-
-  const count =
-    typeof countData === "number"
-      ? countData
-      : typeof countData === "string"
-        ? parseInt(countData, 10) || 0
-        : 0;
-  if (countErr || count < minQuestions) {
-    return { earnedDiscount: false, discountCents: 0 };
-  }
-
-  const [existingCreditResult, ucatSubjectId] = await Promise.all([
-    supabase
-      .from("student_ucat_practice_day_credits")
-      .select("id")
-      .eq("student_id", studentId)
-      .eq("credit_date", dateStr)
-      .is("forfeited_at", null)
-      .maybeSingle(),
-    getUcatSubjectId(supabase),
-  ]);
-  const { data: existingCredit } = existingCreditResult;
-
-  if (existingCredit) {
-    return { earnedDiscount: false, discountCents: 0 };
-  }
-
   if (!ucatSubjectId) {
     return { earnedDiscount: false, discountCents: 0 };
   }
@@ -149,10 +117,36 @@ export async function maybeGrantPracticeDayDiscount(
     )
     .eq("student_id", studentId)
     .eq("subject_id", ucatSubjectId)
-    .in("status", ["trialing", "active"])
+    .in("status", ["trialing", "active", "past_due"])
     .maybeSingle();
 
   if (!sub?.stripe_subscription_id) {
+    return { earnedDiscount: false, discountCents: 0 };
+  }
+  const stripeSubscriptionId = sub.stripe_subscription_id;
+
+  const [countResult, existingCreditResult] = await Promise.all([
+    supabase.rpc("count_submitted_attempts_for_practice_subscription", {
+      p_student_id: studentId,
+      p_timezone: tz,
+      p_stripe_subscription_id: stripeSubscriptionId,
+    }),
+    supabase
+      .from("student_ucat_practice_day_credits")
+      .select("id")
+      .eq("student_id", studentId)
+      .eq("credit_date", dateStr)
+      .is("forfeited_at", null)
+      .maybeSingle(),
+  ]);
+  const count = Number(countResult.data);
+  if (
+    countResult.error ||
+    countResult.data == null ||
+    !Number.isSafeInteger(count) ||
+    count < (config.min_questions_per_day ?? 20) ||
+    existingCreditResult.data
+  ) {
     return { earnedDiscount: false, discountCents: 0 };
   }
 
@@ -221,7 +215,7 @@ export async function maybeGrantPracticeDayDiscount(
     const description = "Practice day discount";
     const params = {
       customer: customerId,
-      subscription: sub.stripe_subscription_id,
+      subscription: stripeSubscriptionId,
       amount: -discountCents,
       currency: "aud",
       description: `${description} (${earnedDate})`,

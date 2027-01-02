@@ -36,6 +36,14 @@ test('DEV-598: inactive expiry remains partial while active expiry completes onc
   } else if (phase === 'set-start') {
     await startSet(page)
     await page.getByRole('radio').first().waitFor({ timeout: 60_000 })
+    const progress = await page.request.get('/api/ucat/progress/attempts?source=set&pageSize=50')
+    expect(progress.ok()).toBe(true)
+    const { attempts } = await progress.json()
+    expect(attempts).toEqual(expect.arrayContaining([expect.objectContaining({
+      liveSessionId: session,
+      reviewAvailable: false,
+      partialSession: expect.objectContaining({ answeredCount: 1 }),
+    })]))
   } else if (phase === 'set-complete') {
     await expect(page.getByRole('heading', { name: 'Set complete' })).toBeVisible({ timeout: 90_000 })
     await waitForStatePolls(page)
@@ -59,6 +67,23 @@ test('DEV-598: inactive expiry remains partial while active expiry completes onc
     await expect(page.getByRole('heading', { name: 'Session review' })).toBeVisible({ timeout: 90_000 })
     const review = await page.evaluate(async (id) => { const response = await fetch(`/api/ucat/live-sessions/${id}/review`); return response.json() }, session)
     expect(review).toEqual(expect.arrayContaining([expect.objectContaining({ block_id: blocks[0], completed: false, answered: 1 }), expect.objectContaining({ block_id: blocks[2], completed: false, answered: 1 })]))
+
+    const progress = await page.request.get('/api/ucat/progress/attempts?source=all&pageSize=50')
+    expect(progress.ok()).toBe(true)
+    const { attempts } = await progress.json() as {
+      attempts: Array<{ id: string; source: string; liveSessionId?: string; partialSession?: { answeredCount: number }; scaledScore?: number | null }>
+    }
+    const partial = attempts.filter((attempt) => attempt.liveSessionId === session && attempt.partialSession)
+    expect(partial).toEqual(expect.arrayContaining([
+      expect.objectContaining({ source: 'set', partialSession: expect.objectContaining({ answeredCount: 1 }), scaledScore: null }),
+      expect.objectContaining({ source: 'mock', partialSession: expect.objectContaining({ answeredCount: 1 }), scaledScore: null }),
+    ]))
+    const setAttempt = partial.find((attempt) => attempt.source === 'set')
+    if (!setAttempt) throw new Error('The interrupted set is missing from Progress')
+    await page.goto(`/progress/session-attempts/${setAttempt.id}`)
+    await expect(page.getByText('Partial', { exact: true })).toBeVisible()
+    await page.getByText('Review answers', { exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Question 1' })).toBeVisible()
   } else throw new Error(`Unknown interrupted-timing browser phase: ${phase}`)
 })
 

@@ -2,14 +2,27 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import type { DailyCall, DailyParticipant } from "@daily-co/daily-js";
+import { Camera, CameraOff, Columns, Mic, MicOff, PictureInPicture } from "lucide-react";
 import { Button } from "./button";
-import { InterviewGroupVideoStage } from "./interview-video-stage";
+import { TooltipProvider } from "./tooltip";
+import { cn } from "../lib/cn";
+import { captureDevices } from "../lib/interview-media-devices";
+import { InterviewDeviceSettings } from "./interview-device-settings";
+import { MediaControl, ParticipantMedia } from "./interview-media-controls";
+import { WaitingRoomMedia } from "./interview-waiting-media";
+import {
+  InterviewGroupVideoStage,
+  InterviewVideoStage,
+  type InterviewVideoView,
+} from "./interview-video-stage";
 
 export type UcatLiveCallTicket = { url: string; token: string };
 
 type Props = {
   getTicket: (signal: AbortSignal) => Promise<UcatLiveCallTicket>;
   cast?: React.ReactNode;
+  waiting?: boolean;
+  participantNames?: ReadonlyMap<string, string>;
   allowAdmission?: boolean;
   canAdmit?: () => boolean;
   onJoinedChange?: (joined: boolean) => void;
@@ -22,40 +35,19 @@ function closeCall(instance: DailyCall) {
   void closing.catch(() => undefined);
 }
 
-function Participant({ participant, focus }: { participant: DailyParticipant; focus: () => void }) {
-  const video = useRef<HTMLVideoElement>(null);
-  const [soundBlocked, setSoundBlocked] = useState(false);
-  const videoTrack = participant.tracks.video.state === "playable" ? participant.tracks.video.persistentTrack : undefined;
-  const audioTrack = !participant.local && participant.tracks.audio.state === "playable" ? participant.tracks.audio.persistentTrack : undefined;
-  useEffect(() => {
-    const element = video.current;
-    if (!element) return;
-    let current = true;
-    const tracks = [videoTrack, audioTrack].filter((track): track is MediaStreamTrack => Boolean(track));
-    element.srcObject = tracks.length ? new MediaStream(tracks) : null;
-    if (tracks.length) void element.play().then(() => { if (current) setSoundBlocked(false); }).catch(() => { if (current && audioTrack) setSoundBlocked(true); });
-    return () => { current = false; element.srcObject = null; };
-  }, [audioTrack, videoTrack]);
-  return <div className="relative h-full w-full bg-slate-900 text-white">
-    <video ref={video} autoPlay playsInline muted={participant.local} className="h-full w-full object-cover" />
-    <button type="button" onClick={focus} className="absolute inset-0 w-full text-left" aria-label={`Focus ${participant.local ? "your video" : participant.user_name || "participant"}`}>
-      {!videoTrack ? <span className="absolute inset-0 flex items-center justify-center">Camera off</span> : null}
-      <span className="absolute bottom-2 left-2 rounded bg-black/70 px-2 py-1 text-xs">{participant.local ? "You" : participant.user_name || "Participant"}</span>
-    </button>
-    {soundBlocked ? <Button type="button" size="sm" className="absolute right-2 top-2" onClick={() => { void video.current?.play().then(() => setSoundBlocked(false)).catch(() => setSoundBlocked(true)); }}>Enable sound</Button> : null}
-  </div>;
-}
-
-export function UcatLiveCall({ getTicket, cast, allowAdmission = true, canAdmit, onJoinedChange }: Props) {
+export function UcatLiveCall({ getTicket, cast, waiting = false, participantNames, allowAdmission = true, canAdmit, onJoinedChange }: Props) {
   const call = useRef<DailyCall | null>(null);
   const [participants, setParticipants] = useState<DailyParticipant[]>([]);
   const [focus, setFocus] = useState<string | null>(null);
   const [speaker, setSpeaker] = useState<string | null>(null);
-  const [grid, setGrid] = useState(true);
+  const [grid, setGrid] = useState(false);
+  const [pairView, setPairView] = useState<InterviewVideoView>("pip");
+  const inputSelection = useRef({ audio: "", video: "" });
   const [audio, setAudio] = useState(false);
   const [video, setVideo] = useState(false);
   const [devicePending, setDevicePending] = useState(false);
   const [deviceError, setDeviceError] = useState<string | null>(null);
+  const [testError, setTestError] = useState("");
   const [status, setStatus] = useState("Connecting to the call…");
   const [error, setError] = useState<string | null>(null);
   const [connectionAttempt, setConnectionAttempt] = useState(0);
@@ -87,7 +79,15 @@ export function UcatLiveCall({ getTicket, cast, allowAdmission = true, canAdmit,
             closeCall(old);
           });
         if (canAdmit && !canAdmit()) throw new Error("Call authorization is not current");
-        await instance.join({ url: ticket.url, token: ticket.token, startAudioOff: true, startVideoOff: true });
+        const { audio: audioDeviceId, video: videoDeviceId } = inputSelection.current;
+        await instance.join({
+          url: ticket.url,
+          token: ticket.token,
+          startAudioOff: true,
+          startVideoOff: true,
+          ...(audioDeviceId ? { audioSource: audioDeviceId } : {}),
+          ...(videoDeviceId ? { videoSource: videoDeviceId } : {}),
+        });
         if (!disposed) { update(); setStatus(""); onJoinedChange?.(true); }
       } catch {
         if (instance) { if (call.current === instance) call.current = null; closeCall(instance); instance = null; }
@@ -113,10 +113,134 @@ export function UcatLiveCall({ getTicket, cast, allowAdmission = true, canAdmit,
     } catch { if (call.current === instance) setDeviceError(`Could not change the ${kind === "audio" ? "microphone" : "camera"}. Check browser permissions.`); }
     finally { if (call.current === instance) setDevicePending(false); }
   };
-  return <section aria-label="Session call" className="space-y-2">
-    {status ? <p role="status">{status}</p> : null}{error || deviceError ? <p role="alert">{error ?? deviceError}</p> : null}
-    {error && allowAdmission ? <Button type="button" variant="outline" onClick={() => { setError(null); setStatus("Connecting to the call…"); setConnectionAttempt((value) => value + 1); }}>Reconnect</Button> : null}
-    <InterviewGroupVideoStage aspectVideo label={grid ? "Session call grid" : "Session call focus"} grid={grid} activeSpeakerId={focus && (focus === "tutor-cast" ? Boolean(cast) : participants.some((participant) => participant.session_id === focus)) ? focus : speaker} participants={[...participants.map((participant) => ({ id: participant.session_id, content: <Participant participant={participant} focus={() => { setFocus(participant.session_id); setGrid(false); }} /> })), ...(cast ? [{ id: "tutor-cast", content: <div className="relative h-full w-full bg-slate-900"><div className="h-full overflow-auto">{cast}</div><button type="button" className="absolute bottom-2 left-2 rounded bg-black/70 px-2 py-1 text-xs text-white" onClick={() => { setFocus("tutor-cast"); setGrid(false); }}>Focus tutor cast</button></div> }] : [])]} />
-    <div className="flex flex-wrap gap-2"><Button type="button" variant="outline" disabled={!call.current || Boolean(status) || Boolean(error) || devicePending} onClick={() => void toggle("audio")}>{audio ? "Mute microphone" : "Turn microphone on"}</Button><Button type="button" variant="outline" disabled={!call.current || Boolean(status) || Boolean(error) || devicePending} onClick={() => void toggle("video")}>{video ? "Turn camera off" : "Turn camera on"}</Button><Button type="button" variant="outline" onClick={() => { setFocus(null); setGrid((current) => !current); }}>{grid ? "Speaker view" : "Grid view"}</Button></div>
-  </section>;
+  const ready = !!call.current && !status && !error;
+  const blocked = !ready || devicePending;
+  const focused = focus && (focus === "tutor-cast" ? !!cast : participants.some(({ session_id }) => session_id === focus));
+  const activeSpeaker = focused ? focus : speaker ?? participants.find(({ local }) => !local)?.session_id ?? null;
+  const aliases = { Student: 0, Tutor: 0 };
+  const namedParticipants = participants.map((participant) => {
+    const providerName = participant.user_name;
+    const name = participantNames?.get(participant.user_id) || (
+      !participant.local && (providerName === "Student" || providerName === "Tutor")
+        ? providerName + " " + ++aliases[providerName]
+        : providerName
+    );
+    return { participant, name };
+  });
+  const local = namedParticipants.find(({ participant }) => participant.local);
+  const remote = namedParticipants.find(({ participant }) => !participant.local);
+  const pair = !waiting && !cast && namedParticipants.length === 2 && local && remote
+    ? { local, remote }
+    : null;
+  const tiles = pair ? [] : namedParticipants.map(({ participant, name }) => ({
+    id: participant.session_id,
+    content: <ParticipantMedia participant={participant} name={name} onFocus={() => {
+      setFocus(participant.session_id);
+      setGrid(false);
+    }} />,
+  }));
+  if (cast) {
+    tiles.push({
+      id: "tutor-cast",
+      content: <div className="relative h-full w-full bg-slate-900">
+        <div className="h-full overflow-auto">{cast}</div>
+        <button type="button" className="absolute bottom-2 left-2 rounded bg-black/70 px-2 py-1 text-xs text-white"
+          onClick={() => { setFocus("tutor-cast"); setGrid(false); }}>
+          Focus tutor cast
+        </button>
+      </div>,
+    });
+  }
+
+  const notice = (status || error || deviceError) && (
+    <div className="pointer-events-none absolute inset-x-3 bottom-3 z-20 space-y-2">
+      {status && <p role="status" className="text-xs text-white/80">{status}</p>}
+      {(error || deviceError) && (
+        <div role="alert" className="pointer-events-auto space-y-2 rounded-md bg-black/80 p-3 text-sm text-white">
+          <p>{error || deviceError}</p>
+          {error && allowAdmission && (
+            <Button type="button" variant="outline" size="sm"
+              className="border-white/40 bg-transparent text-white hover:bg-white/10 hover:text-white"
+              onClick={() => {
+                setError(null);
+                setStatus("Connecting to the call…");
+                setConnectionAttempt((value) => value + 1);
+              }}
+            >
+              Reconnect
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <WaitingRoomMedia available={waiting && allowAdmission}
+      disabled={audio || video || devicePending} keepCallMounted
+      description="Check your camera and listen to a test clip before the session starts. Your test stays on this device."
+      onOpen={() => {
+        setTestError("");
+        void captureDevices().then((access) => {
+          if (access !== "granted") setTestError("Allow your browser to use your camera and microphone, then try the device checks below.");
+        });
+      }}
+      feedback={testError && <p role="alert" className="text-sm text-destructive">{testError}</p>}>
+      <section aria-label="Session call" className={cn(
+        "relative mx-auto w-full overflow-hidden rounded-xl bg-slate-950",
+        !waiting && "max-w-[52rem]",
+      )}>
+        {waiting && (
+          <div className="flex items-center justify-between gap-2 px-3 pt-3 text-sm text-white">
+            <span>Waiting room · {participants.length} connected</span>
+            <span className="text-xs text-slate-300">Not recorded</span>
+          </div>
+        )}
+        {pair ? (
+          <InterviewVideoStage
+            localVideo={<ParticipantMedia {...pair.local} />}
+            remoteVideo={<ParticipantMedia {...pair.remote} />}
+            view={pairView}
+          >
+            {notice}
+          </InterviewVideoStage>
+        ) : (
+          <InterviewGroupVideoStage aspectVideo={!waiting} label={grid ? "Session call grid" : "Session call focus"}
+            grid={grid} activeSpeakerId={activeSpeaker} participants={tiles}>
+            {notice}
+          </InterviewGroupVideoStage>
+        )}
+        <TooltipProvider delayDuration={200}>
+          <div className="flex justify-center p-3">
+            <div className="flex items-center gap-2 rounded-full bg-black/70 px-3 py-2">
+              <MediaControl label={audio ? "Mute microphone" : "Turn microphone on"} pressed={audio}
+                disabled={blocked || (!allowAdmission && !audio)} onClick={() => void toggle("audio")}>
+                {audio ? <Mic aria-hidden /> : <MicOff aria-hidden />}
+              </MediaControl>
+              <MediaControl label={video ? "Turn camera off" : "Turn camera on"} pressed={video}
+                disabled={blocked || (!allowAdmission && !video)} onClick={() => void toggle("video")}>
+                {video ? <Camera aria-hidden /> : <CameraOff aria-hidden />}
+              </MediaControl>
+              {pair ? (
+                <MediaControl label={pairView === "pip" ? "Switch to side by side" : "Switch to picture in picture"}
+                  onClick={() => setPairView(pairView === "pip" ? "side-by-side" : "pip")}>
+                  {pairView === "pip" ? <Columns aria-hidden /> : <PictureInPicture aria-hidden />}
+                </MediaControl>
+              ) : (
+                <MediaControl label={grid || focused ? "Switch to speaker focus" : "Switch to grid"} onClick={() => {
+                  setFocus(null);
+                  setGrid(!grid && !focused);
+                }}>
+                  {grid || focused ? <PictureInPicture aria-hidden /> : <Columns aria-hidden />}
+                </MediaControl>
+              )}
+              <InterviewDeviceSettings call={call.current} callRef={call} selection={inputSelection}
+                disabled={blocked || !allowAdmission} canSend={allowAdmission}
+                micOn={audio} cameraOn={video} />
+            </div>
+          </div>
+        </TooltipProvider>
+      </section>
+    </WaitingRoomMedia>
+  );
 }

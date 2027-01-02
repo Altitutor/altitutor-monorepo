@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createOnlineCastSelectionController, type OnlineCastInkSelection, type OnlineCastSelection, type OnlineCastSelectionState } from '../lib/online-cast-selection'
 
-type Cast = { sessionId: string; enabled: boolean; ink: OnlineCastInkSelection | null; selection: OnlineCastSelection | null; select: (selection: OnlineCastSelection | null) => void; clearItem: (itemId: string, moduleBlockId?: string | null) => void }
+type Cast = { sessionId: string; enabled: boolean; status: OnlineCastSelectionState['status']; ink: OnlineCastInkSelection | null; selection: OnlineCastSelection | null; select: (selection: OnlineCastSelection | null) => void; clearItem: (itemId: string, moduleBlockId?: string | null) => void }
 const OnlineCastContext = createContext<Cast | null>(null)
 export function useOnlineCast() { return useContext(OnlineCastContext) }
 
@@ -53,6 +53,15 @@ export function OnlineCast({ sessionId, activeBlockId, revision, allowed, childr
       entry?.controller.select(null)
     }
   }, [entry])
-  const value = useMemo(() => ({ sessionId, enabled, ink, selection: selected.current, select, clearItem }), [sessionId, enabled, ink, select, clearItem])
-  return <OnlineCastContext.Provider value={value}>{enabled && selectionState.status === 'unavailable' ? <p role="alert" className="text-sm text-destructive">Cast update could not be confirmed. Check what participants see before trying again.</p> : null}{enabled && ink ? <button type="button" className="rounded border px-2 py-1 text-sm" onClick={() => select(null)}>Stop presenting</button> : null}{children}</OnlineCastContext.Provider>
+  const value = useMemo(() => ({ sessionId, enabled, status: selectionState.status, ink, selection: selected.current, select, clearItem }), [sessionId, enabled, selectionState.status, ink, select, clearItem])
+  return <OnlineCastContext.Provider value={value}>{children}</OnlineCastContext.Provider>
+}
+
+export function OnlineCastControls() {
+  const cast = useOnlineCast()
+  if (!cast?.enabled) return null
+  return <>
+    {cast.status === 'unavailable' ? <p role="alert" className="text-sm text-destructive">Cast update could not be confirmed. Check what participants see before trying again.</p> : null}
+    {cast.ink ? <button type="button" className="self-start rounded border px-2 py-1 text-sm" onClick={() => cast.select(null)}>Stop presenting</button> : null}
+  </>
 }

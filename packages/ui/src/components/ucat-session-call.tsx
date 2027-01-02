@@ -3,13 +3,14 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { UcatLiveCall, type UcatLiveCallTicket } from "./ucat-live-call";
 
-type Props = { sessionId: string; cast?: React.ReactNode; roomUncertain?: boolean; onModeChange?: (mode: "loading" | "online" | "in-person" | "error") => void };
+type Props = { sessionId: string; waiting?: boolean; cast?: React.ReactNode; roomUncertain?: boolean; onModeChange?: (mode: "loading" | "online" | "in-person" | "error") => void };
 type Mode = "loading" | "online" | "in-person" | "error" | "stale";
 const AUTHORIZATION_WINDOW_MS = 30_000;
 
-export function UcatSessionCall({ sessionId, cast, roomUncertain = false, onModeChange }: Props) {
+export function UcatSessionCall({ sessionId, waiting, cast, roomUncertain = false, onModeChange }: Props) {
   const endpoint = `/api/ucat/live-sessions/${encodeURIComponent(sessionId)}/call`;
   const [mode, setMode] = useState<{ endpoint: string; value: Mode }>({ endpoint, value: "loading" });
+  const [participantNames, setParticipantNames] = useState<ReadonlyMap<string, string>>();
   const fresh = useRef(false);
   const roomFresh = useRef(!roomUncertain);
   roomFresh.current = !roomUncertain;
@@ -37,6 +38,7 @@ export function UcatSessionCall({ sessionId, cast, roomUncertain = false, onMode
     let expiresAt = 0;
     fresh.current = false; joined.current = false;
     setMode({ endpoint, value: "loading" });
+    setParticipantNames(undefined);
     const unavailable = (denied = false) => {
       fresh.current = false;
       setMode({ endpoint, value: !denied && joined.current && Date.now() < expiresAt ? "stale" : "error" });
@@ -59,6 +61,15 @@ export function UcatSessionCall({ sessionId, cast, roomUncertain = false, onMode
         validUntil.current = expiresAt;
         if (expiration !== null) window.clearTimeout(expiration);
         expiration = window.setTimeout(() => { if (active) { fresh.current = false; setMode({ endpoint, value: "error" }); } }, AUTHORIZATION_WINDOW_MS);
+        const names = new Map<string, string>();
+        if ("participants" in value && Array.isArray(value.participants)) {
+          for (const participant of value.participants) {
+            if (participant && typeof participant === "object" && typeof participant.id === "string" && typeof participant.name === "string") {
+              names.set(participant.id, participant.name);
+            }
+          }
+        }
+        setParticipantNames(names);
         setMode({ endpoint, value: value.online ? "online" : "in-person" });
       } catch { if (active && controller === request) unavailable(); }
       finally { window.clearTimeout(timeout); if (deadline === timeout) deadline = null; if (controller === request) controller = null; }
@@ -78,5 +89,5 @@ export function UcatSessionCall({ sessionId, cast, roomUncertain = false, onMode
   if (mode.value === "in-person") return null;
   if (roomUncertain && !joined.current) return <p role="alert">Could not check the session call. Trying again…</p>;
   const uncertain = roomUncertain || mode.value === "stale";
-  return <><UcatLiveCall getTicket={getTicket} canAdmit={canAdmit} cast={!uncertain ? cast : undefined} allowAdmission={!uncertain} onJoinedChange={onJoinedChange} />{uncertain ? <p role="status">Checking session access; reconnect is temporarily unavailable.</p> : null}</>;
+  return <><UcatLiveCall waiting={waiting} participantNames={uncertain ? undefined : participantNames} getTicket={getTicket} canAdmit={canAdmit} cast={!uncertain ? cast : undefined} allowAdmission={!uncertain} onJoinedChange={onJoinedChange} />{uncertain ? <p role="status">Checking session access; reconnect is temporarily unavailable.</p> : null}</>;
 }

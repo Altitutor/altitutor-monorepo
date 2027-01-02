@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { OnlineCast, useOnlineCast } from '../OnlineCast'
+import { OnlineCast, OnlineCastControls, useOnlineCast } from '../OnlineCast'
 
 const sessionId = 'a5980000-0000-4000-8000-000000000072'
 const blockId = 'a5980000-0000-4000-8000-000000000073'
@@ -24,7 +24,7 @@ it('DEV-598 tells the presenter when an online cast selection cannot be confirme
     return { ok: true, json: async () => ({ available: true }) } as Response
   })
   Object.defineProperty(globalThis, 'fetch', { configurable: true, writable: true, value: request })
-  render(<OnlineCast sessionId={sessionId} activeBlockId={blockId} revision={1} allowed><PresentQuestion /></OnlineCast>)
+  render(<OnlineCast sessionId={sessionId} activeBlockId={blockId} revision={1} allowed><OnlineCastControls /><PresentQuestion /></OnlineCast>)
   await waitFor(() => expect(screen.getByRole('button', { name: 'Present question' })).toBeEnabled())
   fireEvent.click(screen.getByRole('button', { name: 'Present question' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('Cast update could not be confirmed')

@@ -52,7 +52,7 @@ test('DEV-598: assigned students see upcoming, live and ended sessions until rem
   await page.getByLabel('Email address').fill('alice.williams@student.test')
   await page.getByLabel('Password').fill('test-password')
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
-  const card = page.locator(`a[href='/sessions/${session}/live']`)
+  const card = page.locator(`a[href='/sessions/${session}']`)
   await expect(card).toContainText('Upcoming', { timeout: 90_000 })
   await expect(card).toContainText('Enter waiting room')
   sql(`SELECT public.ucat_live_join('${tutor}','${session}'); SELECT public.ucat_live_start('${tutor}','${session}'); UPDATE public.sessions SET start_at=now()-interval '2 days',end_at=now()-interval '2 days'+interval '90 minutes' WHERE id='${session}'`)

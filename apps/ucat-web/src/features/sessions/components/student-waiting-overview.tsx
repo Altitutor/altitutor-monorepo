@@ -29,8 +29,7 @@ export function useStudentSessionOverview(sessionId: string, enabled = true) {
   });
 }
 
-export function StudentWaitingOverview({ sessionId }: { sessionId: string }) {
-  const overview = useStudentSessionOverview(sessionId);
+export function StudentWaitingOverview({ overview }: { overview: ReturnType<typeof useStudentSessionOverview> }) {
   if (overview.isPending) return <p role="status">Loading session details…</p>;
   if (overview.isError) return <p role="alert">{overview.error.message}</p>;
   const { start_at: start, end_at: end, name, online, room, tutors, students } = overview.data;

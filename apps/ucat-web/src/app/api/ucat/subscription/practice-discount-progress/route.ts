@@ -27,10 +27,10 @@ export async function GET() {
     return NextResponse.json({ error: "Student not found" }, { status: 404 });
   }
 
-  const status = await getPracticeDiscountDashboardStatus(
-    supabaseAdmin,
-    studentId,
-  );
-
-  return NextResponse.json(status);
+  try {
+    const status = await getPracticeDiscountDashboardStatus(supabaseAdmin, studentId);
+    return NextResponse.json(status);
+  } catch {
+    return NextResponse.json({ error: "Could not load practice-day progress" }, { status: 503 });
+  }
 }

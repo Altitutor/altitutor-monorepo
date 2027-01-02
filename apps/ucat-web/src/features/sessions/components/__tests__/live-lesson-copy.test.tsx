@@ -12,6 +12,9 @@ it('DEV-598 omits the worked-solution notice while the adjacent Lesson text rema
   client.setQueryData(['ucat', 'live-session', sessionId, 'module', blockId], {
     title: 'Reading comprehension foundations',
     description: null,
+    activityCount: 0,
+    completeCount: 0,
+    completion: null,
     blocks: [
       { id: 'a5980000-0000-4000-8000-000000000101', block_type: 'question', content: null, skill_trainer_id: null, question_id: 'b5980000-0000-4000-8000-000000000001', question_stem_id: null },
       { id: 'a5980000-0000-4000-8000-000000000102', block_type: 'text', content: null, skill_trainer_id: null, question_id: null, question_stem_id: null },

@@ -1,4 +1,5 @@
 import {
+  buildPracticeProgress,
   practiceDiscountRecentWindowDays,
   resolveBillingDateInWindow,
 } from "@/lib/ucat/practice-day-discount-dashboard";
@@ -90,4 +91,27 @@ describe("practice-day-discount-dashboard window", () => {
       ),
     ).toBe("2026-06-12");
   });
+});
+
+it("uses the authoritative count for today while retaining the historical chart", () => {
+  jest.useFakeTimers();
+  try {
+    jest.setSystemTime(new Date("2026-12-28T12:00:00Z"));
+    const progress = buildPracticeProgress(
+      5,
+      "UTC",
+      [
+        { attempted_at: "2026-12-27T12:00:00Z" },
+        { attempted_at: "2026-12-28T09:00:00Z" },
+      ],
+      new Set(),
+      2,
+      null,
+      3,
+    );
+    expect(progress.today).toMatchObject({ questionsDone: 3, remainingQuestions: 2 });
+    expect(progress.recentDays.map(({ questionsDone }) => questionsDone)).toEqual([1, 3]);
+  } finally {
+    jest.useRealTimers();
+  }
 });

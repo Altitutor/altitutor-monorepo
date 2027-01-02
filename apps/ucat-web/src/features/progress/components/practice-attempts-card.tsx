@@ -2,6 +2,7 @@
 
 import { useId, useMemo, useState } from "react";
 import {
+  Badge,
   Card,
   CardContent,
   CardHeader,
@@ -15,12 +16,13 @@ import {
 } from "@altitutor/ui";
 import { ProgressTablePagination } from "./progress-table-pagination";
 import { UcatTableRowActionLink } from "./ucat-table-row-action-link";
+import { LiveReviewUnavailable } from "./live-review-unavailable";
 import { format } from "date-fns";
 import { ProgressGraph, type GraphDataType } from "./progress-graph";
 import {
   formatAttemptTableMetricValue,
 } from "../lib/attempt-table-metric";
-import type { PracticeAttemptRow } from "@altitutor/shared";
+import { partialSessionAttemptHref, partialSessionAttemptLabel, progressAttemptDate } from "../lib/partial-session-attempt";
 import {
   UCAT_CARD_CHROME,
   UCAT_CARD_CONTENT_AFTER_HEADER,
@@ -64,8 +66,8 @@ export function PracticeAttemptsCard({
     dateRange,
     sectionNumber,
   });
-  const filteredAttempts = (attemptsQuery.data?.attempts ??
-    []) as PracticeAttemptRow[];
+  const filteredAttempts = (attemptsQuery.data?.attempts ?? [])
+    .filter((attempt) => attempt.source === "practice");
   const metricOptions = PRACTICE_GRAPH_DATA_TYPES;
 
   const handleDateRangeChange = (nextRange: GraphDateRange) => {
@@ -136,20 +138,18 @@ export function PracticeAttemptsCard({
                 </TableRow>
               ) : (
                 filteredAttempts.map((a) => {
-                  const dateStr = a.completedAt
-                    ? format(new Date(a.completedAt), "dd MMM yyyy")
-                    : a.attemptedAt
-                      ? format(new Date(a.attemptedAt), "dd MMM yyyy")
-                      : "—";
+                  const date = progressAttemptDate(a);
+                  const dateStr = date ? format(new Date(date), "dd MMM yyyy") : "—";
                   return (
                     <TableRow key={a.id} className={UCAT_TABLE_BODY_ROW}>
                       <TableCell>{dateStr}</TableCell>
                       <TableCell className="font-medium">
                         {a.sectionName}
                         {a.unlimited ? " (unlimited)" : ""}
+                        {a.liveSessionId ? <> <Badge variant="secondary">Session</Badge></> : null}
                       </TableCell>
                       <TableCell>
-                        {formatAttemptTableMetricValue(
+                        {a.partialSession ? partialSessionAttemptLabel(a.partialSession) : formatAttemptTableMetricValue(
                           "raw_score",
                           {
                             scorePoints: a.scorePoints,
@@ -161,11 +161,13 @@ export function PracticeAttemptsCard({
                         )}
                       </TableCell>
                       <TableCell>
-                        <UcatTableRowActionLink
-                          href={`/progress/practice-sessions/${a.id}`}
-                          label="View session"
-                          unreviewed={a.reviewCompletedAt == null}
-                        />
+                        {a.reviewAvailable === false ? <LiveReviewUnavailable /> : (
+                          <UcatTableRowActionLink
+                            href={a.partialSession ? partialSessionAttemptHref(a.id) : `/progress/practice-sessions/${a.id}`}
+                            label="View session"
+                            unreviewed={!a.partialSession && a.reviewCompletedAt == null}
+                          />
+                        )}
                       </TableCell>
                     </TableRow>
                   );

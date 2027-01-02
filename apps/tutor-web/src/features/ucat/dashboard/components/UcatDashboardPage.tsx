@@ -32,7 +32,7 @@ type UcatNavCard = {
 
 const sections: { heading: string; cards: UcatNavCard[] }[] = [
   {
-    heading: 'Learn and practice',
+    heading: 'Content',
     cards: [
       {
         title: 'Learning modules',
@@ -46,11 +46,6 @@ const sections: { heading: string; cards: UcatNavCard[] }[] = [
         href: '/ucat/skill-trainer-questions',
         icon: Dumbbell,
       },
-    ],
-  },
-  {
-    heading: 'Questions',
-    cards: [
       {
         title: 'Questions',
         description: 'Manage question stems and their response contracts',
@@ -83,7 +78,7 @@ const sections: { heading: string; cards: UcatNavCard[] }[] = [
     ],
   },
   {
-    heading: 'Students',
+    heading: 'Scheduling',
     cards: [
       {
         title: 'Students',
@@ -156,7 +151,7 @@ export function UcatDashboardPage() {
       <TutorPageContainer className="space-y-8">
         <Skeleton className="h-8 w-36" />
         <Skeleton className="h-4 w-72" />
-        {[2, 3, 2, 4].map((count, sectionIndex) => (
+        {[5, 1, 2, 4].map((count, sectionIndex) => (
           <div key={sectionIndex} className="space-y-4">
             <Skeleton className="h-8 w-40" />
             <ul className="grid gap-4 sm:grid-cols-2">

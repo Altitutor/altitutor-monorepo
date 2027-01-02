@@ -15,7 +15,10 @@ export type ProgressAttemptRow = (
   | ({ source: "set" } & SetAttemptRow)
   | ({ source: "practice" } & PracticeAttemptRow)
   | ({ source: "mock" } & MockAttemptRow)
-) & { reviewAvailable: boolean };
+) & {
+  reviewAvailable: boolean;
+  partialSession?: { answeredCount: number; activityAt: string };
+};
 
 export type ProgressAttemptsResponse = {
   attempts: ProgressAttemptRow[];
@@ -34,6 +37,10 @@ type HistoryRow = {
   unlimited: boolean;
   attempted_at: string;
   completed_at: string | null;
+  activity_at: string;
+  partial_live_session_id: string | null;
+  partial_answered_count: number | null;
+  partial_review_available: boolean | null;
   score_points: number | null;
   total_points: number | null;
   scaled_score: number | null;
@@ -158,7 +165,7 @@ export async function GET(request: Request) {
     sectionId = sectionResult.data?.id ?? null;
     if (!sectionId) {
       const liveSections = supabase as unknown as {
-        from: (relation: "vstudent_ucat_live_completed_sections") => {
+        from: (relation: "vstudent_ucat_session_progress_sections") => {
           select: (columns: string) => {
             eq: (column: string, value: number) => {
               maybeSingle: () => Promise<{ data: { id: string } | null; error: { message: string } | null }>;
@@ -166,7 +173,7 @@ export async function GET(request: Request) {
           };
         };
       };
-      const liveSection = await liveSections.from("vstudent_ucat_live_completed_sections")
+      const liveSection = await liveSections.from("vstudent_ucat_session_progress_sections")
         .select("id").eq("section_number", sectionNumber).maybeSingle();
       if (liveSection.error)
         return NextResponse.json({ error: liveSection.error.message }, { status: 500 });
@@ -187,7 +194,7 @@ export async function GET(request: Request) {
     };
   };
   let query = dynamicSupabase
-    .from("vstudent_ucat_progress_attempt_history_live")
+    .from("vstudent_ucat_progress_attempt_activity")
     .select("*", { count: "exact" });
   if (source !== "all") query = query.eq("source", source);
   if (sectionId) query = query.eq("section_id", sectionId);
@@ -195,19 +202,19 @@ export async function GET(request: Request) {
   if (days != null) {
     const cutoff = new Date();
     cutoff.setDate(cutoff.getDate() - days + 1);
-    query = query.gte("completed_at", cutoff.toISOString());
+    query = query.gte("activity_at", cutoff.toISOString());
   }
   if (exactDate != null) {
     const rangeEnd = dateTo ?? exactDate;
     const nextDate = new Date(`${rangeEnd}T00:00:00.000Z`);
     nextDate.setUTCDate(nextDate.getUTCDate() + 1);
     query = query
-      .gte("completed_at", `${exactDate}T00:00:00.000Z`)
-      .lt("completed_at", nextDate.toISOString());
+      .gte("activity_at", `${exactDate}T00:00:00.000Z`)
+      .lt("activity_at", nextDate.toISOString());
   }
   const from = (page - 1) * pageSize;
   const result = await query
-    .order("completed_at", { ascending: false })
+    .order("activity_at", { ascending: false })
     .order("id", { ascending: false })
     .range(from, from + pageSize - 1);
 
@@ -215,12 +222,12 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: result.error.message }, { status: 500 });
 
   const mockAttemptIds = (result.data ?? [])
-    .filter((row) => row.source === "mock")
+    .filter((row) => row.source === "mock" && !row.partial_live_session_id)
     .map((row) => row.id);
   const mockSetAttemptsResult =
     mockAttemptIds.length > 0
       ? await supabase
-          .from("student_question_set_attempts")
+          .from("vstudent_ucat_my_set_attempts")
           .select(
             "student_ucat_mock_attempt_id, question_set_id, score_points, total_points",
           )
@@ -234,9 +241,7 @@ export async function GET(request: Request) {
   }
   const mockQuestionSetIds = Array.from(
     new Set(
-      (mockSetAttemptsResult.data ?? []).map(
-        (attempt) => attempt.question_set_id,
-      ),
+      (mockSetAttemptsResult.data ?? []).flatMap((attempt) => attempt.question_set_id ? [attempt.question_set_id] : []),
     ),
   );
   const questionSetsResult =
@@ -271,10 +276,11 @@ export async function GET(request: Request) {
   >();
   for (const setAttempt of mockSetAttemptsResult.data ?? []) {
     const mockAttemptId = setAttempt.student_ucat_mock_attempt_id;
+    if (!mockAttemptId || !setAttempt.question_set_id) continue;
     const sectionNumber = sectionNumberByQuestionSetId.get(
       setAttempt.question_set_id,
     );
-    if (!mockAttemptId || !sectionNumber) continue;
+    if (!sectionNumber) continue;
     const breakdown = rawScoreBreakdownByMockAttemptId.get(mockAttemptId) ?? [];
     const section = breakdown.find(
       (item) => item.sectionNumber === sectionNumber,
@@ -352,7 +358,14 @@ export async function GET(request: Request) {
     (row): ProgressAttemptRow => {
       const name =
         extractTextFromRichJson(row.resource_name as JsonLike) || null;
-      const reviewAvailable = !liveSessionByAttempt.has(row.id) || availableLiveReviews.has(`${row.source}:${row.id}`);
+      const partialSession = row.partial_live_session_id && row.partial_answered_count != null
+        ? { answeredCount: row.partial_answered_count, activityAt: row.activity_at }
+        : undefined;
+      const liveSessionId = row.partial_live_session_id ?? liveSessionByAttempt.get(row.id) ?? null;
+      const reviewAvailable = partialSession
+        ? row.partial_review_available === true
+        : !liveSessionId || availableLiveReviews.has(`${row.source}:${row.id}`);
+      const sessionDetails = { liveSessionId, ...(partialSession ? { partialSession } : {}) };
       if (row.source === "set") {
         return {
           source: "set",
@@ -363,7 +376,7 @@ export async function GET(request: Request) {
           questionSetId: row.resource_id,
           questionSetName: name,
           studentUcatMockAttemptId: null,
-          liveSessionId: liveSessionByAttempt.get(row.id) ?? null,
+          ...sessionDetails,
           scorePoints: row.score_points,
           totalPoints: row.total_points,
           scaledScore: row.scaled_score,
@@ -383,7 +396,7 @@ export async function GET(request: Request) {
           source: "practice",
           reviewAvailable,
           id: row.id,
-          liveSessionId: liveSessionByAttempt.get(row.id) ?? null,
+          ...sessionDetails,
           attemptedAt: row.attempted_at,
           completedAt: row.completed_at,
           ucatSectionId: row.section_id ?? "",
@@ -402,7 +415,7 @@ export async function GET(request: Request) {
         source: "mock",
         reviewAvailable,
         id: row.id,
-        liveSessionId: liveSessionByAttempt.get(row.id) ?? null,
+        ...sessionDetails,
         attemptedAt: row.attempted_at,
         completedAt: row.completed_at,
         ucatMockId: row.resource_id,

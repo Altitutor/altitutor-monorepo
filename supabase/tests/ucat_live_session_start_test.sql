@@ -458,6 +458,13 @@ JOIN public.question_answer_options option ON option.question_id = question.id A
 WHERE attempt.student_id = '10000000-0000-0000-0000-000000000001'
   AND question.answer_scheme IN ('single_choice', 'situational_judgement_rating') ORDER BY member.index, question.index, option.index LIMIT 1;
 SELECT is((SELECT count(*) FROM live_single_choice), 1::bigint, 'Seeded live set supplies a single-choice question');
+INSERT INTO public.student_subscriptions (student_id, subject_id, stripe_subscription_id, status, plan_tier, billing_interval)
+SELECT '10000000-0000-0000-0000-000000000001', id, 'sub_dev686_completed_fixture', 'active', 'unlimited', 'month'
+FROM public.subjects WHERE name = 'UCAT'
+ON CONFLICT (student_id, subject_id) DO UPDATE
+SET status = 'active', stripe_subscription_id = 'sub_dev686_completed_fixture';
+UPDATE public.students SET ucat_online_tier_override = 'default' WHERE id = '10000000-0000-0000-0000-000000000001';
+CREATE TEMP TABLE live_practice_credit_baseline AS SELECT public.count_submitted_attempts_today('10000000-0000-0000-0000-000000000001', 'Australia/Adelaide') AS count;
 SELECT is(
   public.ucat_live_student_save_single_choice((SELECT user_id FROM public.students WHERE id = '10000000-0000-0000-0000-000000000001'),
     '50000000-0000-0000-0000-000000000005', (SELECT active_block_id FROM public.ucat_live_sessions WHERE session_id = '50000000-0000-0000-0000-000000000005'),
@@ -605,7 +612,6 @@ SELECT throws_ok($$SELECT public.ucat_live_student_finish_set((SELECT user_id FR
 SELECT is(public.ucat_live_student_score_input((SELECT user_id FROM public.students WHERE id = '10000000-0000-0000-0000-000000000001'),
   '50000000-0000-0000-0000-000000000005', (SELECT active_block_id FROM public.ucat_live_sessions WHERE session_id = '50000000-0000-0000-0000-000000000005'))->'marking_snapshot',
   (SELECT marking_snapshot FROM original_live_marking), 'DEV-598: the service marks the frozen live-set definition');
-CREATE TEMP TABLE live_practice_credit_baseline AS SELECT public.count_submitted_attempts_today('10000000-0000-0000-0000-000000000001', 'Australia/Adelaide') AS count;
 CREATE TEMP TABLE live_question_scores AS SELECT jsonb_object_agg(question->>'question_id', CASE WHEN question->>'question_id' = (SELECT question_id::text FROM live_single_choice) THEN 1 ELSE 0 END) AS scores FROM original_live_marking, LATERAL jsonb_array_elements(marking_snapshot) question;
 DELETE FROM public.ucat_student_preparation_refresh_requests WHERE student_id = '10000000-0000-0000-0000-000000000001';
 SELECT is(public.ucat_live_student_record_score((SELECT user_id FROM public.students WHERE id = '10000000-0000-0000-0000-000000000001'),
@@ -670,6 +676,7 @@ SELECT throws_ok($$SELECT public.ucat_live_student_record_score((SELECT user_id 
   'PT409', 'The live score is already recorded', 'DEV-598: a recorded score cannot be replaced');
 SELECT is((SELECT attempt_id FROM public.ucat_active_exam_attempts WHERE student_id = '10000000-0000-0000-0000-000000000001'),
   (SELECT id FROM live_self_study), 'DEV-598: recording a live score preserves the self-study attempt');
+DELETE FROM public.student_subscriptions WHERE stripe_subscription_id = 'sub_dev686_completed_fixture';
 SELECT ok(NOT EXISTS (SELECT 1 FROM public.students_online_access_manual access JOIN public.subjects subject ON subject.id = access.subject_id WHERE access.student_id = '10000000-0000-0000-0000-000000000001' AND subject.name = 'UCAT')
   AND NOT EXISTS (SELECT 1 FROM public.student_subscriptions subscription JOIN public.subjects subject ON subject.id = subscription.subject_id WHERE subscription.student_id = '10000000-0000-0000-0000-000000000001' AND subject.name = 'UCAT' AND subscription.status IN ('trialing', 'active', 'past_due'))
   AND NOT EXISTS (SELECT 1 FROM public.classes_students enrollment JOIN public.classes class ON class.id = enrollment.class_id JOIN public.subjects subject ON subject.id = class.subject_id WHERE enrollment.student_id = '10000000-0000-0000-0000-000000000001' AND enrollment.unenrolled_at IS NULL AND subject.name = 'UCAT'),

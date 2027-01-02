@@ -141,16 +141,16 @@ export function useRecordUcatAiAssessmentDecision() {
   })
 }
 
-export function useUcatSections() {
-  return useQuery({ queryKey: ucatKeys.sections(), queryFn: ucatQuestionsApi.getSections })
+export function useUcatSections(enabled = true) {
+  return useQuery({ queryKey: ucatKeys.sections(), queryFn: ucatQuestionsApi.getSections, enabled })
 }
 
-export function useUcatCategories() {
-  return useQuery({ queryKey: ucatKeys.categories(), queryFn: ucatQuestionsApi.getCategories })
+export function useUcatCategories(enabled = true) {
+  return useQuery({ queryKey: ucatKeys.categories(), queryFn: ucatQuestionsApi.getCategories, enabled })
 }
 
-export function useUcatTags() {
-  return useQuery({ queryKey: ucatKeys.tags(), queryFn: ucatQuestionsApi.getTags })
+export function useUcatTags(enabled = true) {
+  return useQuery({ queryKey: ucatKeys.tags(), queryFn: ucatQuestionsApi.getTags, enabled })
 }
 
 export type UcatStemCatalogItem = {

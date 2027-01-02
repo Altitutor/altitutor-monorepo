@@ -15971,6 +15971,13 @@ export type Database = {
             foreignKeyName: "student_practice_sessions_live_block_id_fkey"
             columns: ["live_block_id"]
             isOneToOne: false
+            referencedRelation: "vtutor_ucat_live_module_results"
+            referencedColumns: ["block_id"]
+          },
+          {
+            foreignKeyName: "student_practice_sessions_live_block_id_fkey"
+            columns: ["live_block_id"]
+            isOneToOne: false
             referencedRelation: "vtutor_ucat_live_session_blocks"
             referencedColumns: ["id"]
           },
@@ -16276,6 +16283,7 @@ export type Database = {
           is_submitted: boolean
           learning_module_block_id: string | null
           live_block_id: string | null
+          live_practice_subscription_id: string | null
           live_question_attempt_id: string | null
           live_session_id: string | null
           mode: string | null
@@ -16299,6 +16307,7 @@ export type Database = {
           is_submitted?: boolean
           learning_module_block_id?: string | null
           live_block_id?: string | null
+          live_practice_subscription_id?: string | null
           live_question_attempt_id?: string | null
           live_session_id?: string | null
           mode?: string | null
@@ -16322,6 +16331,7 @@ export type Database = {
           is_submitted?: boolean
           learning_module_block_id?: string | null
           live_block_id?: string | null
+          live_practice_subscription_id?: string | null
           live_question_attempt_id?: string | null
           live_session_id?: string | null
           mode?: string | null
@@ -16369,6 +16379,13 @@ export type Database = {
             columns: ["live_block_id"]
             isOneToOne: false
             referencedRelation: "vtutor_ucat_live_lesson_progress"
+            referencedColumns: ["block_id"]
+          },
+          {
+            foreignKeyName: "student_question_attempts_live_block_id_fkey"
+            columns: ["live_block_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_live_module_results"
             referencedColumns: ["block_id"]
           },
           {
@@ -16703,6 +16720,13 @@ export type Database = {
             columns: ["live_block_id"]
             isOneToOne: false
             referencedRelation: "vtutor_ucat_live_lesson_progress"
+            referencedColumns: ["block_id"]
+          },
+          {
+            foreignKeyName: "student_question_set_attempts_live_block_id_fkey"
+            columns: ["live_block_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_live_module_results"
             referencedColumns: ["block_id"]
           },
           {
@@ -17866,6 +17890,13 @@ export type Database = {
             columns: ["live_block_id"]
             isOneToOne: false
             referencedRelation: "vtutor_ucat_live_lesson_progress"
+            referencedColumns: ["block_id"]
+          },
+          {
+            foreignKeyName: "student_ucat_mock_attempts_live_block_id_fkey"
+            columns: ["live_block_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_live_module_results"
             referencedColumns: ["block_id"]
           },
           {
@@ -26330,12 +26361,15 @@ export type Database = {
       }
       ucat_live_legacy_session_archive: {
         Row: {
+          converted_at: string | null
           session_id: string
         }
         Insert: {
+          converted_at?: string | null
           session_id: string
         }
         Update: {
+          converted_at?: string | null
           session_id?: string
         }
         Relationships: [
@@ -26530,6 +26564,13 @@ export type Database = {
             foreignKeyName: "ucat_live_module_trainer_queues_block_id_fkey"
             columns: ["block_id"]
             isOneToOne: false
+            referencedRelation: "vtutor_ucat_live_module_results"
+            referencedColumns: ["block_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_module_trainer_queues_block_id_fkey"
+            columns: ["block_id"]
+            isOneToOne: false
             referencedRelation: "vtutor_ucat_live_session_blocks"
             referencedColumns: ["id"]
           },
@@ -26560,6 +26601,7 @@ export type Database = {
         Row: {
           actor_role: string
           actor_user_id: string
+          reservation_request_id: string | null
           revision: number
           session_id: string
           state: string
@@ -26567,6 +26609,7 @@ export type Database = {
         Insert: {
           actor_role: string
           actor_user_id: string
+          reservation_request_id?: string | null
           revision: number
           session_id: string
           state: string
@@ -26574,6 +26617,7 @@ export type Database = {
         Update: {
           actor_role?: string
           actor_user_id?: string
+          reservation_request_id?: string | null
           revision?: number
           session_id?: string
           state?: string
@@ -26808,6 +26852,7 @@ export type Database = {
       ucat_live_session_blocks: {
         Row: {
           id: string
+          last_departed_at: string | null
           position: number
           resource_id: string
           resource_kind: string
@@ -26817,6 +26862,7 @@ export type Database = {
         }
         Insert: {
           id?: string
+          last_departed_at?: string | null
           position: number
           resource_id: string
           resource_kind: string
@@ -26826,6 +26872,7 @@ export type Database = {
         }
         Update: {
           id?: string
+          last_departed_at?: string | null
           position?: number
           resource_id?: string
           resource_kind?: string
@@ -27139,6 +27186,13 @@ export type Database = {
             foreignKeyName: "ucat_live_sessions_active_block_fkey"
             columns: ["active_block_id"]
             isOneToOne: false
+            referencedRelation: "vtutor_ucat_live_module_results"
+            referencedColumns: ["block_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_sessions_active_block_fkey"
+            columns: ["active_block_id"]
+            isOneToOne: false
             referencedRelation: "vtutor_ucat_live_session_blocks"
             referencedColumns: ["id"]
           },
@@ -27244,6 +27298,7 @@ export type Database = {
       }
       ucat_live_student_mock_attempts: {
         Row: {
+          answer_activity: Json
           block_id: string
           completed_at: string | null
           current_marked_outcomes: Json | null
@@ -27253,6 +27308,7 @@ export type Database = {
           id: string
           inactive_since: string | null
           interrupted_at: string | null
+          last_response_at: string | null
           marking_snapshot: Json
           mock_content_snapshot: Json
           mock_id: string
@@ -27267,6 +27323,7 @@ export type Database = {
           student_id: string
         }
         Insert: {
+          answer_activity?: Json
           block_id: string
           completed_at?: string | null
           current_marked_outcomes?: Json | null
@@ -27276,6 +27333,7 @@ export type Database = {
           id?: string
           inactive_since?: string | null
           interrupted_at?: string | null
+          last_response_at?: string | null
           marking_snapshot: Json
           mock_content_snapshot: Json
           mock_id: string
@@ -27290,6 +27348,7 @@ export type Database = {
           student_id: string
         }
         Update: {
+          answer_activity?: Json
           block_id?: string
           completed_at?: string | null
           current_marked_outcomes?: Json | null
@@ -27299,6 +27358,7 @@ export type Database = {
           id?: string
           inactive_since?: string | null
           interrupted_at?: string | null
+          last_response_at?: string | null
           marking_snapshot?: Json
           mock_content_snapshot?: Json
           mock_id?: string
@@ -27325,6 +27385,13 @@ export type Database = {
             columns: ["block_id"]
             isOneToOne: false
             referencedRelation: "vtutor_ucat_live_lesson_progress"
+            referencedColumns: ["block_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_student_mock_attempts_block_id_fkey"
+            columns: ["block_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_live_module_results"
             referencedColumns: ["block_id"]
           },
           {
@@ -27469,6 +27536,104 @@ export type Database = {
           },
           {
             foreignKeyName: "ucat_live_student_mock_attempts_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_student_progress_summary"
+            referencedColumns: ["student_id"]
+          },
+        ]
+      }
+      ucat_live_student_module_completions: {
+        Row: {
+          block_id: string
+          completed_at: string
+          score_points: number | null
+          student_id: string
+          total_points: number | null
+          trainer_points: number | null
+        }
+        Insert: {
+          block_id: string
+          completed_at?: string
+          score_points?: number | null
+          student_id: string
+          total_points?: number | null
+          trainer_points?: number | null
+        }
+        Update: {
+          block_id?: string
+          completed_at?: string
+          score_points?: number | null
+          student_id?: string
+          total_points?: number | null
+          trainer_points?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ucat_live_student_module_completions_block_id_fkey"
+            columns: ["block_id"]
+            isOneToOne: false
+            referencedRelation: "ucat_live_session_blocks"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_student_module_completions_block_id_fkey"
+            columns: ["block_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_live_lesson_progress"
+            referencedColumns: ["block_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_student_module_completions_block_id_fkey"
+            columns: ["block_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_live_module_results"
+            referencedColumns: ["block_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_student_module_completions_block_id_fkey"
+            columns: ["block_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_live_session_blocks"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_student_module_completions_block_id_fkey"
+            columns: ["block_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_live_trainer_progress"
+            referencedColumns: ["block_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_student_module_completions_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "students"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_student_module_completions_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "vadmin_reconciliation_students_without_payment_method"
+            referencedColumns: ["student_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_student_module_completions_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_profile"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_student_module_completions_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_students"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ucat_live_student_module_completions_student_id_fkey"
             columns: ["student_id"]
             isOneToOne: false
             referencedRelation: "vtutor_ucat_student_progress_summary"
@@ -27793,6 +27958,7 @@ export type Database = {
       }
       ucat_live_student_question_attempts: {
         Row: {
+          answer_activity: Json
           block_id: string
           completed_at: string | null
           current_correct_count: number | null
@@ -27800,6 +27966,7 @@ export type Database = {
           current_score_points: number | null
           current_score_responses: Json | null
           id: string
+          last_response_at: string | null
           marking_snapshot: Json
           module_block_id: string | null
           module_question_kind: string | null
@@ -27811,6 +27978,7 @@ export type Database = {
           total_points: number | null
         }
         Insert: {
+          answer_activity?: Json
           block_id: string
           completed_at?: string | null
           current_correct_count?: number | null
@@ -27818,6 +27986,7 @@ export type Database = {
           current_score_points?: number | null
           current_score_responses?: Json | null
           id?: string
+          last_response_at?: string | null
           marking_snapshot: Json
           module_block_id?: string | null
           module_question_kind?: string | null
@@ -27829,6 +27998,7 @@ export type Database = {
           total_points?: number | null
         }
         Update: {
+          answer_activity?: Json
           block_id?: string
           completed_at?: string | null
           current_correct_count?: number | null
@@ -27836,6 +28006,7 @@ export type Database = {
           current_score_points?: number | null
           current_score_responses?: Json | null
           id?: string
+          last_response_at?: string | null
           marking_snapshot?: Json
           module_block_id?: string | null
           module_question_kind?: string | null
@@ -27859,6 +28030,13 @@ export type Database = {
             columns: ["block_id"]
             isOneToOne: false
             referencedRelation: "vtutor_ucat_live_lesson_progress"
+            referencedColumns: ["block_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_student_question_attempts_block_id_fkey"
+            columns: ["block_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_live_module_results"
             referencedColumns: ["block_id"]
           },
           {
@@ -27935,6 +28113,7 @@ export type Database = {
       }
       ucat_live_student_set_attempts: {
         Row: {
+          answer_activity: Json
           block_id: string
           completed_at: string | null
           current_correct_count: number | null
@@ -27945,6 +28124,7 @@ export type Database = {
           id: string
           inactive_since: string | null
           interrupted_at: string | null
+          last_response_at: string | null
           marking_snapshot: Json
           question_set_id: string
           responses: Json
@@ -27956,6 +28136,7 @@ export type Database = {
           total_points: number | null
         }
         Insert: {
+          answer_activity?: Json
           block_id: string
           completed_at?: string | null
           current_correct_count?: number | null
@@ -27966,6 +28147,7 @@ export type Database = {
           id?: string
           inactive_since?: string | null
           interrupted_at?: string | null
+          last_response_at?: string | null
           marking_snapshot: Json
           question_set_id: string
           responses?: Json
@@ -27977,6 +28159,7 @@ export type Database = {
           total_points?: number | null
         }
         Update: {
+          answer_activity?: Json
           block_id?: string
           completed_at?: string | null
           current_correct_count?: number | null
@@ -27987,6 +28170,7 @@ export type Database = {
           id?: string
           inactive_since?: string | null
           interrupted_at?: string | null
+          last_response_at?: string | null
           marking_snapshot?: Json
           question_set_id?: string
           responses?: Json
@@ -28010,6 +28194,13 @@ export type Database = {
             columns: ["block_id"]
             isOneToOne: false
             referencedRelation: "vtutor_ucat_live_lesson_progress"
+            referencedColumns: ["block_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_student_set_attempts_block_id_fkey"
+            columns: ["block_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_live_module_results"
             referencedColumns: ["block_id"]
           },
           {
@@ -28170,6 +28361,13 @@ export type Database = {
             columns: ["block_id"]
             isOneToOne: false
             referencedRelation: "vtutor_ucat_live_lesson_progress"
+            referencedColumns: ["block_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_student_trainer_attempts_block_id_fkey"
+            columns: ["block_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_live_module_results"
             referencedColumns: ["block_id"]
           },
           {
@@ -40913,6 +41111,26 @@ export type Database = {
           },
         ]
       }
+      vstudent_ucat_partial_session_attempts: {
+        Row: {
+          activity_at: string | null
+          answered_count: number | null
+          attempted_at: string | null
+          block_id: string | null
+          id: string | null
+          live_session_id: string | null
+          module_block_id: string | null
+          question_count: number | null
+          resource_id: string | null
+          resource_name: Json | null
+          review_available: boolean | null
+          section_id: string | null
+          section_name: string | null
+          source: string | null
+          was_timed: boolean | null
+        }
+        Relationships: []
+      }
       vstudent_ucat_practice_stem_index: {
         Row: {
           id: string | null
@@ -41172,6 +41390,36 @@ export type Database = {
           section_equivalents: number | null
           section_id: string | null
           source: string | null
+        }
+        Relationships: []
+      }
+      vstudent_ucat_progress_attempt_activity: {
+        Row: {
+          activity_at: string | null
+          attempted_at: string | null
+          completed_at: string | null
+          id: string | null
+          partial_answered_count: number | null
+          partial_live_session_id: string | null
+          partial_review_available: boolean | null
+          prescribed_pace: number | null
+          question_count: number | null
+          resource_id: string | null
+          resource_name: Json | null
+          scaled_score: number | null
+          scaled_score_max: number | null
+          score_points: number | null
+          section_id: string | null
+          section_name: string | null
+          source: string | null
+          student_exam_speed: number | null
+          student_set_speed: number | null
+          time_limit_seconds: number | null
+          time_taken_seconds: number | null
+          timing_source: string | null
+          total_points: number | null
+          unlimited: boolean | null
+          was_timed: boolean | null
         }
         Relationships: []
       }
@@ -42513,6 +42761,13 @@ export type Database = {
           ended_at: string | null
           session_id: string | null
           started_at: string | null
+        }
+        Relationships: []
+      }
+      vstudent_ucat_session_progress_sections: {
+        Row: {
+          id: string | null
+          section_number: number | null
         }
         Relationships: []
       }
@@ -50028,6 +50283,151 @@ export type Database = {
         }
         Relationships: []
       }
+      vtutor_ucat_live_module_results: {
+        Row: {
+          block_id: string | null
+          completed: boolean | null
+          ended: boolean | null
+          label: string | null
+          position: number | null
+          resource_kind: string | null
+          score: number | null
+          session_id: string | null
+          student_first_name: string | null
+          student_id: string | null
+          student_last_name: string | null
+          total: number | null
+          trainer_points: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "sessions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vadmin_reconciliation_unlogged_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_operational_session_base"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_operational_session_detail"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_operational_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_session_base"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_session_detail"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_ucat_session_lifecycle"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_operational_session_detail"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_operational_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_session_detail"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_sessions"
+            referencedColumns: ["session_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "students"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sessions_students_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "vadmin_reconciliation_students_without_payment_method"
+            referencedColumns: ["student_id"]
+          },
+          {
+            foreignKeyName: "sessions_students_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "vstudent_profile"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sessions_students_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_students"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sessions_students_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_student_progress_summary"
+            referencedColumns: ["student_id"]
+          },
+        ]
+      }
       vtutor_ucat_live_module_student_work: {
         Row: {
           block_id: string | null
@@ -50228,6 +50628,13 @@ export type Database = {
             columns: ["active_block_id"]
             isOneToOne: false
             referencedRelation: "vtutor_ucat_live_lesson_progress"
+            referencedColumns: ["block_id"]
+          },
+          {
+            foreignKeyName: "ucat_live_sessions_active_block_fkey"
+            columns: ["active_block_id"]
+            isOneToOne: false
+            referencedRelation: "vtutor_ucat_live_module_results"
             referencedColumns: ["block_id"]
           },
           {
@@ -54954,6 +55361,14 @@ export type Database = {
         }
         Returns: number
       }
+      count_submitted_attempts_for_practice_subscription: {
+        Args: {
+          p_stripe_subscription_id: string
+          p_student_id: string
+          p_timezone: string
+        }
+        Returns: number
+      }
       count_submitted_attempts_today: {
         Args: { p_student_id: string; p_timezone?: string }
         Returns: number
@@ -55961,6 +56376,10 @@ export type Database = {
         Returns: string
       }
       get_student_ucat_progress_summary: { Args: never; Returns: Json }
+      get_student_ucat_progress_summary_before_partial: {
+        Args: never
+        Returns: Json
+      }
       get_student_ucat_progress_summary_nonlive: { Args: never; Returns: Json }
       get_student_ucat_question_engine_payload: {
         Args: { p_source_id: string; p_source_type: string }
@@ -56001,6 +56420,10 @@ export type Database = {
         }
       }
       get_student_ucat_section_progress_summary: {
+        Args: { p_section_number: number }
+        Returns: Json
+      }
+      get_student_ucat_section_progress_summary_before_partial: {
         Args: { p_section_number: number }
         Returns: Json
       }
@@ -58380,6 +58803,7 @@ export type Database = {
         Args: { p_content_id: string; p_content_type: string }
         Returns: Json
       }
+      ucat_count_saved_answers: { Args: { p_responses: Json }; Returns: number }
       ucat_current_ai_assessment_prompt_version: {
         Args: never
         Returns: number
@@ -58482,6 +58906,10 @@ export type Database = {
           p_session_id: string
         }
         Returns: undefined
+      }
+      ucat_live_call_status: {
+        Args: { p_actor_user_id: string; p_role: string; p_session_id: string }
+        Returns: Json
       }
       ucat_live_cast_authored_image_assets: {
         Args: { p_document: Json; p_kind: string; p_source_id: string }
@@ -58703,12 +59131,38 @@ export type Database = {
         Args: { p_document: Json; p_item_id: string }
         Returns: Json
       }
+      ucat_live_convert_future_legacy_sessions: {
+        Args: { p_cutover: string }
+        Returns: number
+      }
+      ucat_live_count_answers_between: {
+        Args: {
+          p_answer_activity: Json
+          p_from: string
+          p_mock: boolean
+          p_responses: Json
+          p_subscription_id: string
+          p_until: string
+        }
+        Returns: number
+      }
       ucat_live_create_online_session: {
         Args: {
           p_actor_user_id: string
           p_duration_minutes: number
           p_name: string
           p_start_at: string
+        }
+        Returns: string
+      }
+      ucat_live_create_prepared_online_session: {
+        Args: {
+          p_actor_user_id: string
+          p_attachments: Json
+          p_duration_minutes: number
+          p_name: string
+          p_start_at: string
+          p_student_ids: string[]
         }
         Returns: string
       }
@@ -58731,6 +59185,16 @@ export type Database = {
       ucat_live_media_actor: {
         Args: { p_actor_user_id: string; p_role: string; p_session_id: string }
         Returns: Json
+      }
+      ucat_live_module_activity_totals: {
+        Args: { p_block_id: string; p_module_id: string; p_student_id: string }
+        Returns: {
+          activity_count: number
+          complete_count: number
+          score_points: number
+          total_points: number
+          trainer_points: number
+        }[]
       }
       ucat_live_module_question_review_payload: {
         Args: {
@@ -58758,6 +59222,24 @@ export type Database = {
           p_session_id: string
         }
         Returns: undefined
+      }
+      ucat_live_nonblank_answer_keys: {
+        Args: { p_mock: boolean; p_responses: Json }
+        Returns: {
+          answer_key: string
+        }[]
+      }
+      ucat_live_online_session_candidates: {
+        Args: { p_actor_user_id: string; p_search: string }
+        Returns: Json
+      }
+      ucat_live_practice_day_candidate: {
+        Args: { p_actor_user_id: string }
+        Returns: string
+      }
+      ucat_live_practice_subscription_id: {
+        Args: { p_student_id: string }
+        Returns: string
       }
       ucat_live_presence_command: {
         Args: {
@@ -58790,12 +59272,85 @@ export type Database = {
         }
         Returns: undefined
       }
+      ucat_live_replace_prepared_attachments: {
+        Args: {
+          p_actor_user_id: string
+          p_attachments: Json
+          p_expected_attachment_ids: string[]
+          p_session_id: string
+        }
+        Returns: undefined
+      }
+      ucat_live_replace_standalone_roster: {
+        Args: {
+          p_actor_user_id: string
+          p_expected_student_ids: string[]
+          p_session_id: string
+          p_student_ids: string[]
+        }
+        Returns: undefined
+      }
+      ucat_live_reserve_presence: {
+        Args: {
+          p_actor_role: string
+          p_actor_user_id: string
+          p_request_id: string
+          p_revision: number
+          p_session_id: string
+        }
+        Returns: Json
+      }
+      ucat_live_resource_catalog_access: {
+        Args: { p_actor_user_id: string; p_session_id: string }
+        Returns: undefined
+      }
+      ucat_live_resource_catalog_page:
+        | {
+            Args: {
+              p_actor_user_id: string
+              p_kind: string
+              p_limit: number
+              p_offset: number
+              p_search: string
+              p_session_id: string
+            }
+            Returns: Json
+          }
+        | {
+            Args: {
+              p_actor_user_id: string
+              p_filters: Json
+              p_kind: string
+              p_limit: number
+              p_offset: number
+              p_search: string
+              p_session_id: string
+            }
+            Returns: Json
+          }
       ucat_live_resource_exists: {
         Args: { p_kind: string; p_resource_id: string }
         Returns: boolean
       }
+      ucat_live_resource_metadata: {
+        Args: {
+          p_actor_user_id: string
+          p_resources: Json
+          p_session_id: string
+        }
+        Returns: Json
+      }
+      ucat_live_resource_metadata_item: {
+        Args: { p_id: string; p_kind: string }
+        Returns: Json
+      }
       ucat_live_resource_selectable: {
         Args: { p_kind: string; p_resource_id: string }
+        Returns: boolean
+      }
+      ucat_live_roster_candidates: { Args: { p_search: string }; Returns: Json }
+      ucat_live_roster_student_eligible: {
+        Args: { p_student_id: string }
         Returns: boolean
       }
       ucat_live_save_lesson: {
@@ -58848,6 +59403,18 @@ export type Database = {
         Args: { p_block_id: string; p_session_id: string; p_student_id: string }
         Returns: Json
       }
+      ucat_live_standalone_roster: {
+        Args: {
+          p_actor_user_id: string
+          p_search?: string
+          p_session_id: string
+        }
+        Returns: Json
+      }
+      ucat_live_standalone_roster_actor: {
+        Args: { p_actor_user_id: string; p_session_id: string }
+        Returns: string
+      }
       ucat_live_start: {
         Args: { p_actor_user_id: string; p_session_id: string }
         Returns: undefined
@@ -58857,6 +59424,14 @@ export type Database = {
         Returns: Json
       }
       ucat_live_student_current_score_input: {
+        Args: {
+          p_actor_user_id: string
+          p_block_id: string
+          p_session_id: string
+        }
+        Returns: Json
+      }
+      ucat_live_student_finish_module: {
         Args: {
           p_actor_user_id: string
           p_block_id: string
