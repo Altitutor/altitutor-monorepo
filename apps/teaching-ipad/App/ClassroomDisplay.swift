@@ -20,7 +20,10 @@ struct ClassroomLesson {
     func showLesson(title: String, time: String, room: String, tutor: String) {
         allowedWorksheet = nil; worksheet = nil; lesson = ClassroomLesson(title: title, time: time, room: room, tutor: tutor)
     }
-    func allowWorksheet(_ id: UUID) { allowedWorksheet = id; worksheet = nil }
+    func allowWorksheet(_ id: UUID) {
+        allowedWorksheet = id
+        if worksheet?.id != id { worksheet = nil }
+    }
     func publishWorksheet(id: UUID, source: PDFView) {
         guard allowedWorksheet == id else { return }
         if worksheet?.id != id || worksheet?.source !== source {
