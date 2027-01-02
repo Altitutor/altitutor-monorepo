@@ -366,6 +366,10 @@ enum TeachingRoute: Hashable { case lesson(UUID), document }
     func showLessonInformation() {
         NotificationCenter.default.post(name: Notification.Name("TeachingPausePDF"), object: nil)
         guard let session, let profile else { ClassroomState.shared.clear(); return }
+        // An open worksheet stays on the classroom display, including while print or log dialogs are up.
+        if viewer, let item = activeResource, item.worksheet.source.isPDF, item.worksheet.source.externalURL == nil {
+            return
+        }
         ClassroomState.shared.showLesson(title: session.classroomTitle, time: "\(Self.time(session.startAt))–\(Self.time(session.endAt))", room: session.room ?? "", tutor: profile.name)
     }
     func leaveLesson() { planTask?.cancel(); planTask = nil; previousLesson = []; lessonRefreshError = nil; annotationCandidates = []; annotationsReady = false; printRequest = nil; route = []; selectedSessionID = nil; lesson = nil; activeResourceID = nil; viewer = false; ClassroomState.shared.clear() }
